@@ -37,6 +37,12 @@ Open a saved draft and select **Start Shadow**. To sample future public activity
 
 Open **Shadow runs**, select **Shared-account replays**, choose two saved strategy revisions, enter one shared starting balance in simulated USD and select the UTC replay start. Upload a local JSON observation file of up to 64 events (256 KiB). Use **Step once** to inspect each reservation and match, or **Run remaining tape** to advance until complete. Each saved replay has a bookmarkable URL. Reopening its page preserves controls and obligations. For the tape format and operator commands, use the [shared-cash and finite-depth replay commands](docs/tasks/m5-joint-shadow.md).
 
+## Reuse observations and review a simulated period
+
+Open **Shadow runs**, inspect a run and choose **Use these observations in a shared replay**. Select a recorded window, two saved strategies following its wallet, and a starting budget. The experiment retains its original observations, input coverage and receipt times. Open **Model and input identity** to check them. Recorded observations advance the settlement clock. Poll-only ticks and observations across unresolved data gaps are excluded.
+
+The same run detail offers a UTC date range report. Compare opening and closing cash, reservations, historical purchase cost, actual simulated shares, settlement and posted returns. The downloaded JSON contains the displayed evidence with its journal ceiling and export time. An inconsistent financial receipt can leave a balance unavailable.
+
 ## Download and recover a workspace backup
 
 Open **Operations → Workspace backup → Prepare backup** through the local SSH tunnel. When the receipt appears, select **Download SQL backup** and keep the SHA-256 separately. Save both on an owner-controlled device outside the source host. The unencrypted SQL file contains private workspace settings, selections, watchlists, drafts and simulated financial history. Protect it like the workspace itself.
