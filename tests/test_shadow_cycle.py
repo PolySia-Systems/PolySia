@@ -114,6 +114,21 @@ class ShadowCycle(unittest.TestCase):
                 subscribe(run, False)
         self.assertEqual(cycle()["subscriptions"], 0)
 
+    def test_public_poll_releases_ownership_after_success_and_provider_failure(self):
+        from polysia.shadow_public import poll
+        with foundation.connect() as db:
+            run = create(db, leader=LEADER, budget=Decimal("25"), entry=Decimal("4.04"),
+                         policy=1, source="public", start_ms=now_ms())
+        with patch("polysia.shadow_public.fetch", return_value=([], False, now_ms(), {})):
+            self.assertEqual(poll(run)["observed"], 0)
+        self.assertIsNone(report(run)["state"]["poll_token"])
+        with patch("polysia.shadow_public.fetch", side_effect=RuntimeError("test outage")):
+            with self.assertRaisesRegex(RuntimeError, "Public read failed"):
+                poll(run)
+        state = report(run)["state"]
+        self.assertIsNone(state["poll_token"])
+        self.assertTrue(state["gap"])
+
     def test_independent_native_matches_survive_replaced_poll_threads(self):
         from threading import Barrier
         for batch in range(3):
