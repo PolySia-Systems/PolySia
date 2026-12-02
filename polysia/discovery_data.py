@@ -27,7 +27,7 @@ class DiscoveryError(Exception):
         self.status = status
 
 
-def _read(key, operation):
+def public_read(key, operation):
     global _retry_after
     with _lock:
         cached = _cache.get(key)
@@ -89,7 +89,7 @@ def leaderboard(period, cursor=None):
                      for row in page.items],
         }
 
-    return _read(("board", period, cursor), fetch)
+    return public_read(("board", period, cursor), fetch)
 
 
 def trader(address, period):
@@ -110,12 +110,12 @@ def trader(address, period):
 
     failures = 0
     try:
-        board = _read(("standing", address, period), standing)
+        board = public_read(("standing", address, period), standing)
     except DiscoveryError:
         board = {}
         failures += 1
     try:
-        stats = _read(("profile", address), profile)
+        stats = public_read(("profile", address), profile)
     except DiscoveryError:
         stats = {}
         failures += 1

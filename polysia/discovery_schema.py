@@ -15,6 +15,8 @@ DRAFT_FIELDS = ("id", "revision", "address", "name", "budget_usd", "entry_usd")
 
 
 def migrate(db):
+    from polysia import watch_accounts
+    watch_accounts.migrate(db)
     db.execute("""
         CREATE TABLE IF NOT EXISTS discovery_selections (
             address text PRIMARY KEY CHECK (address ~ '^0x[0-9a-f]{40}$'),

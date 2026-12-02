@@ -11,3 +11,4 @@
 #run-evidence dd{text-align:right}
 @media(max-width:600px){.list-item{flex-wrap:wrap}.bar nav{gap:1rem}}
 #run-evidence dt,#run-evidence dd{overflow-wrap:anywhere;max-width:100%}
+@media(max-width:600px){.bar nav{flex-wrap:wrap;gap:0 .9rem}}

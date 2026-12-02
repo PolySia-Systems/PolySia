@@ -71,16 +71,16 @@ class DiscoveryTests(unittest.TestCase):
 
         key = ("test", str(uuid4()))
         with patch.object(data, "monotonic", return_value=100):
-            initial = data._read(key, fetch)
+            initial = data.public_read(key, fetch)
         with patch.object(data, "monotonic", return_value=190):
-            fallback = data._read(key, unavailable)
+            fallback = data.public_read(key, unavailable)
         self.assertEqual(fallback, dict(initial, stale=True))
         with patch.object(data, "monotonic", return_value=4000), self.assertRaises(data.DiscoveryError):
-            data._read(key, unavailable)
+            data.public_read(key, unavailable)
 
     def test_partial_profile_preserves_unknown_and_zero(self):
         stats = {"available": True, "markets_traded": 0, "trade_count": 0, "observed_at": "2026-01-01T12:00:00Z"}
-        with patch.object(data, "_read", side_effect=[data.DiscoveryError(503, "outage"), stats]):
+        with patch.object(data, "public_read", side_effect=[data.DiscoveryError(503, "outage"), stats]):
             detail = data.trader(ADDRESS, "week")
         self.assertTrue(detail["partial"])
         self.assertEqual(detail["stats"]["trade_count"], 0)

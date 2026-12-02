@@ -1,0 +1,90 @@
+import {test, expect} from "@playwright/test";
+
+test("public wallet remains view only across rename, reload and removal", async ({page}) => {
+  const title="Wallet QA "+Date.now();
+  // Read an unrelated current public board participant in this disposable namespace.
+  const board=await page.request.get("/api/leaderboard?period=week");
+  expect(board.ok()).toBe(true);
+  const address=(await board.json()).rows[0].address;
+  await page.goto("/accounts");
+  await page.getByText("Add or rename a wallet").click();
+  await page.getByLabel("Trading wallet address").fill(address);
+  await page.getByLabel("Private label").fill(title);
+  await page.getByRole("button",{name:"Save wallet",exact:true}).click();
+  await expect(page.locator("#wallet-detail")).toContainText("Trading disabled",{timeout:35000});
+  await expect(page.locator("#wallet-detail")).toContainText(address);
+  await expect(page.locator("#wallet-detail")).toContainText("Public portfolio value");
+  const original=await (await page.request.get("/api/watched")).json();
+  const wallet=original.wallets.find(w=>w.address===address);
+  const changed=await page.request.post("/api/watch",{headers:{origin:new URL(page.url()).origin},
+    data:{address,label:title+" renamed"}});
+  expect(changed.ok()).toBe(true);
+  expect((await changed.json()).id).toBe(wallet.id);
+  await page.reload();
+  await page.getByRole("button",{name:title+" renamed",exact:true}).click();
+  await expect(page.locator("#wallet-detail")).toContainText("Ownership unverified");
+  await page.getByRole("button",{name:"Remove from watched wallets"}).click();
+  await expect(page.locator("#feedback")).toContainText("removed");
+  const after=await (await page.request.get("/api/watched")).json();
+  expect(after.wallets.some(w=>w.id===wallet.id)).toBe(false);
+});
+
+test("failed refresh retains wallet-specific timestamps and partial results", async ({page}) => {
+  const id="00000000-0000-4000-9000-000000000001";
+  const item={id,address:"0x"+"7".repeat(40),label:"Public sample"};
+  let attempt=0;
+  await page.route("**/api/watched",r=>r.fulfill({json:{wallets:[item]}}));
+  await page.route("**/api/watch-view?*",r=>{
+    attempt++;
+    if(attempt===2) return r.fulfill({status:503,json:{error:"Provider interrupted."}});
+    const stamp="2026-03-01T10:00:00Z";
+    const portfolio={usdc:"3.25",observed_at:stamp};
+    const positions={items:[],more:false,observed_at:stamp};
+    return r.fulfill({json:{...item,portfolio:attempt===3?{unavailable:true}:portfolio,positions}});
+  });
+  await page.goto("/accounts");
+  await expect(page.locator("#wallet-detail")).toContainText("3.25 USDC");
+  await page.getByRole("button",{name:"Refresh public data"}).click();
+  await expect(page.locator("#wallet-detail")).toContainText("Provider interrupted.");
+  await expect(page.locator("#wallet-detail")).toContainText("3.25 USDC · Last available result");
+  await expect(page.locator("#wallet-detail")).toContainText("Trading disabled");
+  await page.getByRole("button",{name:"Retry",exact:true}).click();
+  await expect(page.locator("#wallet-detail")).toContainText("Some public data could not be refreshed");
+  await expect(page.locator("#wallet-detail")).toContainText("3.25 USDC · Last available result");
+  await expect(page.locator("#wallet-detail small")).toHaveText("Observed 2026-03-01T10:00:00.000Z");
+  await page.getByRole("button",{name:"Retry",exact:true}).click();
+  await expect(page.locator("#wallet-detail")).toContainText("3.25 USDC · Observed");
+});
+
+test("late wallet save respects selection and removal survives a list outage", async ({page}) => {
+  const wallets=["One","Two","Three"].map((label,i)=>({
+    id:"00000000-0000-4000-9000-00000000000"+(i+1),address:"0x"+String(i+1).repeat(40),label
+  }));
+  let offline=false, delayedRoute;
+  const waiting=new Promise(resolve=>{delayedRoute=resolve;});
+  let release;
+  const saved=new Promise(resolve=>{release=resolve;});
+  await page.route("**/api/watched",r=>offline ? r.fulfill({status:503,json:{error:"List offline."}}) : r.fulfill({json:{wallets}}));
+  await page.route("**/api/watch-view?*",r=>{
+    const wallet=wallets.find(w=>w.id===new URL(r.request().url()).searchParams.get("id"));
+    return r.fulfill({json:{...wallet,portfolio:{unavailable:true},positions:{unavailable:true}}});
+  });
+  await page.route("**/api/watch",async r=>{delayedRoute();await saved;await r.fulfill({json:wallets[0]});});
+  await page.route("**/api/unwatch",r=>{offline=true;return r.fulfill({json:{removed:true}});});
+  await page.goto("/accounts");
+  await expect(page.locator("#wallet-detail h3")).toHaveText("One");
+  await page.getByText("Add or rename a wallet").click();
+  await page.getByLabel("Trading wallet address").fill(wallets[0].address);
+  await page.getByLabel("Private label").fill("One");
+  await page.getByRole("button",{name:"Save wallet",exact:true}).click();
+  await waiting;
+  await page.getByRole("button",{name:"Two",exact:true}).click();
+  await expect(page.locator("#wallet-detail h3")).toHaveText("Two");
+  release(); await expect(page.locator("#feedback")).toContainText("Wallet saved");
+  await expect(page.locator("#wallet-detail h3")).toHaveText("Two");
+  await page.getByRole("button",{name:"Remove from watched wallets"}).click();
+  await expect(page.locator("#wallet-list")).toContainText("Last successful list read");
+  await expect(page.getByRole("button",{name:"Two",exact:true})).toHaveCount(0);
+  await page.getByRole("button",{name:"Three",exact:true}).click();
+  await expect(page.locator("#wallet-detail h3")).toHaveText("Three");
+});
