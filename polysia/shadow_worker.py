@@ -6,7 +6,7 @@ from time import monotonic, sleep
 
 import psycopg
 
-from polysia.foundation import connect, validate_mode
+from polysia.foundation import MaintenanceActive, connect, validate_mode
 from polysia.shadow_public import poll
 from polysia.shadow_store import ObsoletePoll
 
@@ -37,7 +37,10 @@ def run(cycles=1, *, serve=False):
         raise ValueError("Choose between one and 24 worker cycles")
     while serve or cycles > 0:
         started = monotonic()
-        result = cycle()
+        try:
+            result = cycle()
+        except MaintenanceActive:
+            result = {"deferred":"workspace update in progress"}
         print(json.dumps(result, sort_keys=True), flush=True)
         cycles -= 1
         if serve or cycles > 0:

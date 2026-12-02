@@ -15,6 +15,7 @@ dl{border-top:1px solid #b8c5bb}dl div{display:flex;justify-content:space-betwee
 button{background:#163d32;color:white;font:inherit;font-weight:650;padding:.65rem 1rem;border:0;border-radius:.35rem;cursor:pointer}button:disabled{opacity:.65}button:focus-visible{outline:3px solid #ba7336;outline-offset:3px}
 #backup-receipt{overflow-wrap:anywhere}#backup-receipt a{color:#1b553e}
 </style>
+<script defer src="/assets/release.js"></script>
 </head>
 <body>
 <header><a href="/" style="color:inherit">PolySia</a></header>
@@ -31,6 +32,12 @@ button{background:#163d32;color:white;font:inherit;font-weight:650;padding:.65re
 <div><dt>Schema revision</dt><dd>{{SCHEMA}}</dd></div>
 <div><dt>Python</dt><dd>{{PYTHON}}</dd></div>
 </dl>
+<section aria-labelledby="software-heading">
+<h2 id="software-heading">Software update</h2>
+<p id="update-status" style="overflow-wrap:anywhere" role="status">Reading update status…</p>
+<button type="button" id="update-apply" hidden>Install staged release</button>
+<button type="button" id="update-refresh">Refresh update status</button>
+</section>
 <section aria-labelledby="backup-title">
 <h2 id="backup-title">Workspace backup</h2>
 <p>Save a private copy of your settings, saved work and simulated financial history on a device you control. Keep the SHA-256 receipt separately for recovery.</p>

@@ -1,6 +1,7 @@
 """M0 schema, read-only readiness and isolated persistence probes."""
 
 import argparse
+from weakref import finalize
 from functools import cache
 from importlib.metadata import PackageNotFoundError, version
 from importlib.util import find_spec
@@ -24,13 +25,48 @@ def validate_mode():
         raise ValueError("This release requires POLYSIA_EXECUTION_MODE=shadow and POLYSIA_LIVE_ENABLED=false.")
 
 
-def connect():
+class MaintenanceActive(psycopg.OperationalError):
+    """The host is replacing an application image."""
+
+
+def database():
     return psycopg.connect(connect_timeout=3, options="-c statement_timeout=5000")
+
+
+class WorkspaceConnection(psycopg.Connection):
+    def close(self):
+        try:
+            super().close()
+        finally:
+            release = getattr(self, "_release_workspace_lock", None)
+            if release:
+                release()
+
+
+def connect():
+    """Keep normal workspace transactions outside the host update window."""
+    import fcntl
+
+    directory = Path("/run/polysia-update/state")
+    descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise MaintenanceActive("Workspace update in progress. Retry after Operations verifies the release.")
+        if (directory / "workspace-hold.json").exists():
+            raise MaintenanceActive("Workspace update recovery in progress. Check Operations.")
+        connection = WorkspaceConnection.connect(connect_timeout=3, options="-c statement_timeout=5000")
+        connection._release_workspace_lock = finalize(connection, os.close, descriptor)
+        return connection
+    except BaseException:
+        os.close(descriptor)
+        raise
 
 
 def migrate():
     validate_mode()
-    with connect() as db:
+    with database() as db:
         db.execute("SELECT pg_advisory_xact_lock(81074001)")
         db.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version integer PRIMARY KEY)")
         versions = [row[0] for row in db.execute("SELECT version FROM schema_migrations ORDER BY version")]
@@ -72,7 +108,7 @@ def status():
              "mode": "shadow", "live_enabled": False, "python": platform.python_version(),
              "release": installed_release()}
     try:
-        with connect() as db:
+        with database() as db:
             db.execute("SET TRANSACTION READ ONLY")
             revision = db.execute("SELECT max(version) FROM schema_migrations").fetchone()[0]
             state.update(database=db.info.parameter_status("server_version"), schema=revision)

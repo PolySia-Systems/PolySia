@@ -33,6 +33,8 @@ services:
       POLYSIA_LIVE_ENABLED: ${POLYSIA_LIVE_ENABLED:-false}
     volumes:
       - socket:/var/run/postgresql:ro
+      - update-state:/run/polysia-update/state:ro
+      - update-inbox:/run/polysia-update/inbox
     ports:
       - "127.0.0.1:${POLYSIA_PORT:-18765}:8000"
     healthcheck:
@@ -51,6 +53,7 @@ services:
     environment: *runtime_environment
     volumes:
       - socket:/var/run/postgresql:ro
+      - update-state:/run/polysia-update/state:ro
     logging:
       driver: json-file
       options:
@@ -59,3 +62,5 @@ services:
 volumes:
   socket:
   database:
+  update-state:
+  update-inbox:
