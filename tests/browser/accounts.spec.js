@@ -28,3 +28,30 @@ test("public wallet remains view only across rename, reload and removal", async 
   const after=await (await page.request.get("/api/watched")).json();
   expect(after.wallets.some(w=>w.id===wallet.id)).toBe(false);
 });
+
+test("failed refresh retains wallet-specific timestamps and partial results", async ({page}) => {
+  const id="00000000-0000-4000-9000-000000000001";
+  const item={id,address:"0x"+"7".repeat(40),label:"Public sample"};
+  let attempt=0;
+  await page.route("**/api/watched",r=>r.fulfill({json:{wallets:[item]}}));
+  await page.route("**/api/watch-view?*",r=>{
+    attempt++;
+    if(attempt===2) return r.fulfill({status:503,json:{error:"Provider interrupted."}});
+    const stamp="2026-03-01T10:00:00Z";
+    const portfolio={usdc:"3.25",observed_at:stamp};
+    const positions={items:[],more:false,observed_at:stamp};
+    return r.fulfill({json:{...item,portfolio:attempt===3?{unavailable:true}:portfolio,positions}});
+  });
+  await page.goto("/accounts");
+  await expect(page.locator("#wallet-detail")).toContainText("3.25 USDC");
+  await page.getByRole("button",{name:"Refresh public data"}).click();
+  await expect(page.locator("#wallet-detail")).toContainText("Provider interrupted.");
+  await expect(page.locator("#wallet-detail")).toContainText("3.25 USDC · Last available result");
+  await expect(page.locator("#wallet-detail")).toContainText("Trading disabled");
+  await page.getByRole("button",{name:"Retry",exact:true}).click();
+  await expect(page.locator("#wallet-detail")).toContainText("Some public data could not be refreshed");
+  await expect(page.locator("#wallet-detail")).toContainText("3.25 USDC · Last available result");
+  await expect(page.locator("#wallet-detail small")).toHaveText("Observed 2026-03-01T10:00:00.000Z");
+  await page.getByRole("button",{name:"Retry",exact:true}).click();
+  await expect(page.locator("#wallet-detail")).toContainText("3.25 USDC · Observed");
+});

@@ -22,13 +22,8 @@ async function api(path, body) {
 function source(group) {
   return (group.stale ? "Last available result · " : "Observed ") + new Date(group.observed_at).toISOString();
 }
-async function inspect(id) {
-  selected=id;
-  const version=++readVersion;
-  detail.replaceChildren(text("p","Reading the public portfolio…"));
-  try {
-    const v=await api("watch-view?"+new URLSearchParams({id}));
-    if (version!==readVersion) return;
+const reports = new Map();
+function renderReport(id, v, status = "", retry = false) {
     const wallet=text("p",v.address); wallet.className="wallet";
     const p=v.portfolio, pos=v.positions;
     detail.replaceChildren(text("h3",v.label),wallet,text("p","View only · Ownership unverified · Trading disabled"),
@@ -51,13 +46,41 @@ async function inspect(id) {
       remove.disabled=true;
       try {
         await api("unwatch",{id});
+        reports.delete(id);
         if(selected===id){selected=null; ++readVersion; detail.replaceChildren(text("p","Select a saved wallet."));}
         await refresh(); feedback.textContent="Wallet removed from your local watch list.";
       } catch(error){feedback.textContent=error.message;} finally {remove.disabled=false;}
     });
-    detail.append(button("Refresh public data",()=>inspect(id)),remove);
+    if (status) detail.append(text("p",status));
+    detail.append(button(retry ? "Retry" : "Refresh public data",()=>inspect(id)),remove);
+}
+
+async function inspect(id) {
+  selected=id;
+  const version=++readVersion;
+  const previous=reports.get(id);
+  if(previous) renderReport(id,previous,"Refreshing public data…");
+  else detail.replaceChildren(text("p","Reading the public portfolio…"));
+  try {
+    const v=await api("watch-view?"+new URLSearchParams({id}));
+    if (version!==readVersion) return;
+    if(v.id !== id) throw new Error("The returned wallet differs from the selection.");
+    let partial = false;
+    for (const key of ["portfolio","positions"]) {
+      if(v[key].unavailable) {
+        partial = true;
+        if(previous && !previous[key].unavailable) v[key]={...previous[key],stale:true};
+      }
+    }
+    reports.set(id,v);
+    renderReport(id,v,partial ? "Some public data could not be refreshed." : "",partial);
   } catch(error) {
-    if(version===readVersion) detail.replaceChildren(text("p",error.message),button("Retry",()=>inspect(id)));
+    if(version!==readVersion) return;
+    if(previous) {
+      const stale={...previous, portfolio:{...previous.portfolio,stale:true},positions:{...previous.positions,stale:true}};
+      reports.set(id,stale);
+      renderReport(id,stale,error.message,true);
+    } else detail.replaceChildren(text("p",error.message),button("Retry",()=>inspect(id)));
   }
 }
 async function refresh(auto=false) {
