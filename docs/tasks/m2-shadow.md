@@ -1,8 +1,8 @@
 # M2 bounded Shadow cycle
 
-**Status:** Partial. Executor evidence covers one operator-managed, nonfinancial run. Independent candidate review and integration belong to the coordinator. No product economic conclusion follows from this fixture.
+**Status:** Partial. Executor evidence covers bounded operator-managed and explicitly supervised nonfinancial runs. Independent candidate review and integration belong to the coordinator. No product economic conclusion follows from this fixture.
 
-**Identity:** Base `802ffee6593f94f1bc751b5eeb1448f817bf9e53`, first transactional candidate `c83a2f2c83b937ddca1e9696ccf1ab70dee83b8d`, qualified code `588b37b94e5f80c44e2397a8846a687d1c8520a5`, branch `feat/shadow-cycle`. The Shadow worktree is separate from the M1 branch. The read-only M1 qualification seam used `discovery_schema.py` and `discovery_data.py` from `8009d1af6d5f7ed8377b48b2485406a7df1b630c`.
+**Identity:** Base `802ffee6593f94f1bc751b5eeb1448f817bf9e53`, first transactional candidate `c83a2f2c83b937ddca1e9696ccf1ab70dee83b8d`, initial qualified code `588b37b94e5f80c44e2397a8846a687d1c8520a5`, current qualified code `db8631fbe25cd918baeeea5fda613b77ac1a83e5`, branch `feat/shadow-cycle`. The Shadow worktree is separate from the M1 branch. The read-only M1 qualification seam used `discovery_schema.py` and `discovery_data.py` from `8009d1af6d5f7ed8377b48b2485406a7df1b630c`.
 
 **Contract and checkpoint:** Master Plan 2.0 sections 8, 10 and 11. The executor resumed the preceding packet against the unchanged baseline and acknowledged the reviewer's requirements for source-sale attribution, finite recovery and independent cash. The coordinator received both candidate identities. The packet began 15:10 UTC on 2026-12-02 and reached the 30-minute checkpoint with a tested candidate, CLI export and restart evidence. The 90-minute investigation allowance was not exhausted.
 
@@ -21,7 +21,7 @@ python3 tools/ops.py shadow recover "$RUN"
 python3 tools/ops.py shadow export "$RUN" > shadow-run.json
 ```
 
-Activation snapshots one leader, version-1 hold-through-resolution policy, budget and first eligible fixed entry per outcome. It creates a new run with independent hypothetical funds. Stale draft revisions fail. A run waits for its next explicit poll. A poll reads at most 20 public activities, four candidate books and the current set of open-lot resolutions, with a 16-second SDK deadline. Operator gaps beyond 30 seconds or page truncation suspend entries and require review and resume. Resume sets a fresh entry cutoff. A late observation, missing book time, unsupported activity or insufficient minimum can produce zero entries. Only verified binary V2 outcome identities are eligible.
+Activation is idempotent for a saved draft UUID/revision, including concurrent callers. Reusing the activation does not resubscribe a removed run. Save a newer revision or duplicate the draft for an independent second run. Each new activation snapshots one leader, version-1 hold-through-resolution policy, budget and first eligible fixed entry per outcome. It creates a new run with independent hypothetical funds. Stale draft revisions fail. A run waits for its next explicit poll. A poll reads at most 20 public activities, four candidate books and the current set of open-lot resolutions, with a 16-second SDK deadline. Operator gaps beyond 30 seconds or page truncation suspend entries and require review and resume. Resume sets a fresh entry cutoff. A late observation, missing book time, unsupported activity or insufficient minimum can produce zero entries. Only verified binary V2 outcome identities are eligible.
 
 For a reproducible synthetic run, choose the reduction policy explicitly. Copy the returned UUID into `RUN`. The example assumes UTC epoch milliseconds, synthetic USD collateral, a USD 20 budget and USD 10 first-entry cap including assumed fees.
 
@@ -66,6 +66,26 @@ python3 tools/ops.py shadow status 88a5e689-b8ba-497b-93a5-5af4ed082d98
 
 The same draft revision, USD 20.00 spendable and `paused=true` survived database restart and independent one-shot CLI processes. This namespace retains its qualification database. No poll loop or trading worker is running.
 
+## Explicit supervision and activation races
+
+At the 15:40 UTC checkpoint the coordinator extended the packet to bounded supervised public polling and concurrent saved-draft activation. The executor acknowledged both revisions before proceeding. Code candidate `db8631fbe25cd918baeeea5fda613b77ac1a83e5` adds a 2-run limit across the installation, a per-run 10-second cadence, independent concurrent 16-second SDK deadlines and one-shot or supervisor-owned execution. New runs start unsubscribed unless the user explicitly enables supervision during activation. Use `shadow supervise <run>` for an existing run. Removing a subscription with `shadow unsupervise <run>` pauses entries, suppresses unsent buys, increments its generation and preserves existing obligations. Re-subscribing preserves that pause. Use a separate `shadow resume <run>` when fresh input is intended. A worker acquiring a run recovers its pending intention before a new observation poll. Each result write checks current ownership under the same row lock as state or journal writes. A competing process cannot reuse an obsolete poll after ownership changes.
+
+The supervisor service command is `python -m polysia.shadow worker --serve`. `python3 tools/ops.py shadow worker --cycles 1` runs one explicit bounded poll cycle. An empty subscription set makes zero SDK calls. Routine status and export do not subscribe a run. With the worker absent, use status, export or explicit one-shot polling for existing exposure. A read gap exceeding the qualified window requires a fresh resume.
+
+On Helsinki, the new immutable candidate was extracted into `/opt/polysia-shadow-qual/db8631fbe25cd918baeeea5fda613b77ac1a83e5`. `docker compose -p polysia-shadow-qual build app` produced image ID `sha256:74ef1dbd7c92155de351565850a7477aff122eefcde6f06460e921bc0f032f93`. From that directory the executor ran the following. Both extra read-only files are the two M1 modules at the exact revision recorded above, required because this feature branch starts at M0.
+
+```sh
+docker compose -p polysia-shadow-qual run --rm --no-deps -T -e POLYSIA_SHADOW_TEST_DB=1 \
+  -v "$PWD/tests:/app/tests:ro" \
+  -v /opt/polysia-shadow-qual/impl-check/polysia/discovery_data.py:/app/polysia/discovery_data.py:ro \
+  -v /opt/polysia-shadow-qual/impl-check/polysia/discovery_schema.py:/app/polysia/discovery_schema.py:ro \
+  app python -m unittest discover -s tests -p test_shadow_cycle.py -v
+```
+
+All eight tests passed in 2.486 seconds, with zero skipped. Four concurrent activations yielded one run UUID. A changed revision required a new activation and preserved the old run's entry cap. With two subscribed runs, a third subscription failed visibly. One deliberately held source call remained pending while the other run completed its poll and the operator read real PostgreSQL state. A second worker deferred its two overlapping polls. Removing/re-enabling the slow subscription fenced its old in-flight result. The pause survived rejoining and a subsequent explicit resume advanced the admission cutoff. This mixed-load check used a controlled source delay, actual database locks and real independent threads.
+
+A separate installed test ran exactly one actual SDK poll against the paused public sample. The initial `worker --cycles 1` returned `{"polls":[],"subscriptions":0}`. After `supervise`, the sample retained its pause and generation 1. Its one-shot worker returned `observed=0, clipped=false, observed_ms=1796226444260`. The executor immediately ran `unsupervise`. With no subscribed fixtures, `docker compose -p polysia-shadow-qual run -d --no-deps --name polysia-shadow-qual-worker-stop-test app python -m polysia.shadow worker --serve` started a real supervisor process. Its log reported zero subscriptions. The executor stopped and removed that container with `docker stop -t 5` and `docker rm` on its exact created ID. Independent `shadow status` returned the retained paused run while the worker was absent. A fresh worker invocation again reported zero subscriptions. The test stopped with no active worker or subscriptions. A prolonged production soak and a genuinely delayed external provider response remain unqualified.
+
 ## Acceptance boundaries and next action
 
 | ID | Executor evidence and remaining boundary |
@@ -73,7 +93,7 @@ The same draft revision, USD 20.00 spendable and `paused=true` survived database
 | Q02, A02, A11 | Installed CLI and draft revision snapshots exercised. Browser activation, preview-to-run parity and integrated release checks remain due. |
 | A03, A04 | Replayed copied-lot partial entry/reduction/exit, split input and terminal payout. Public v1 uses wallet-relative SDK trade activities. V2 attributed sale inputs require labeled replay evidence. Broader aggregate/complementary actions and reliable public source-lot attribution are unsupported. |
 | A05, A07 | Independent hypothetical capital and explicit Predictions eligibility. Joint simulated accounts, live execution, Perps and selection-return claims are unsupported. |
-| A13, A14, A15 | One leader per run, 64 intents, 512 ordinary observations and one pending order. Concurrent duplicate/recovery and bounded fresh-cutoff tests passed. Sole engine absence, mixed sustained load and long-running source continuity remain unqualified. |
+| A13, A14, A15 | One leader per run, 64 intents, 512 ordinary observations and one pending order. Two supervised runs, slow source isolation, remove/rejoin fencing, real supervised process removal/return, concurrent duplicate/recovery and fresh-cutoff tests passed. Long-running source continuity and package removal remain unqualified. |
 | A16 | Full-run JSON reconciles this fixture. Dated period exports and rendered reconciliation remain due. A public position reaching a provider-confirmed final payout has not been witnessed end to end. |
 | A18 | Repository branch, tests, fixture, commands, candidate hashes and retained namespace identify the continuation. Independent acceptance remains pending. |
 
