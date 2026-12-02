@@ -28,6 +28,15 @@ class DiscoveryError(Exception):
         self.status = status
 
 
+def fresh_cached_read(key):
+    """Reuse a completed public observation without initiating another provider read."""
+    with _lock:
+        item = _cache.get(key)
+        if item and monotonic() - item[0] < FRESH_SECONDS:
+            return dict(item[1])
+    return None
+
+
 def public_read(key, operation, *, source=SOURCE, provider="data"):
     def stale_or_error():
         # Caller holds the lock. A later definitive failure may have removed the entry.

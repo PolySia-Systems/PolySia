@@ -31,10 +31,12 @@ let knownWallets = null, walletListObserved = null, selectedVersion = 0;
 const overviewValue = document.querySelector("#overview-value");
 const overviewRefresh = document.querySelector("#overview-refresh");
 let overviewRead = null, overviewVersion = 0, overviewBusy = false, overviewMessage = "";
-let overviewExpiry = null, overviewHistorical = false, listFailure = "";
+const previousGroup = document.querySelector("#overview-previous");
+const nextGroup = document.querySelector("#overview-next");
+let overviewExpiry = null, expiresAt = null, overviewHistorical = false, listFailure = "";
 
 function setWallets(wallets) {
-  const identity = wallet => wallet.id + ":" + wallet.address;
+  const identity = wallet => wallet.id + ":" + wallet.address + ":" + wallet.label;
   const signature = members => members.map(identity).sort().join("|");
   if (!knownWallets || signature(wallets) !== signature(knownWallets)) {
     ++overviewVersion;
@@ -64,6 +66,7 @@ function readTime(value) {
 
 function renderOverview() {
   const v = overviewRead;
+  const groupHadFocus = [previousGroup, nextGroup].includes(document.activeElement);
   overviewValue.replaceChildren();
   if (v && v.wallet_count) {
     const historical = overviewHistorical || !!listFailure;
@@ -78,26 +81,40 @@ function renderOverview() {
       const newest = readTime(v.newest_observed_at);
       overviewValue.append(text("small", "Provider reads " + oldest + (newest === oldest ? "" : " to " + newest) + "."));
     }
-    if (v.wallets.some(w => w.status === "deferred")) {
-      overviewValue.append(text("p", "Each overview reads up to " + v.limit +
-        " wallets in address order. Inspect other wallets individually."));
+    if (v.pages > 1) {
+      overviewValue.append(text("p", "Group " + v.page + " of " + v.pages + " · up to " + v.limit +
+        " wallets per read, in address order. Other groups contribute while their readings are fresh."));
     }
   } else if (knownWallets?.length) {
     overviewValue.append(text("p", "Read the saved wallets to compare their public position values."));
   }
   if (overviewMessage) overviewValue.append(text("p", overviewMessage));
+  previousGroup.hidden = !(v?.pages > 1 && v.page > 1);
+  nextGroup.hidden = !(v?.pages > 1 && v.page < v.pages);
+  previousGroup.disabled = nextGroup.disabled = overviewBusy || !!listFailure;
   overviewRefresh.disabled = !knownWallets?.length || overviewBusy || !!listFailure;
   overviewRefresh.textContent = overviewBusy ? "Reading position values…" : v ? "Refresh position values" : "Read position values";
+  if (groupHadFocus && document.activeElement.hidden && !overviewRefresh.disabled) overviewRefresh.focus();
 }
 
-async function readOverview() {
+function checkOverviewAge() {
+  if (overviewRead && !overviewHistorical && expiresAt !== null && Date.now() >= expiresAt) {
+    overviewHistorical = true;
+    renderWalletList();
+  }
+}
+document.addEventListener("visibilitychange", checkOverviewAge);
+window.addEventListener("pageshow", checkOverviewAge);
+
+async function readOverview(page = overviewRead?.page || 1) {
+  const started = Date.now();
   const version = ++overviewVersion;
   ++listVersion;
   overviewBusy = true;
   overviewMessage = "";
   renderOverview();
   try {
-    const v = await api("watched?overview=1");
+    const v = await api("watched?overview=1" + (page > 1 ? "&page=" + page : ""));
     if (version !== overviewVersion) return;
     if (v.currency !== "USDC") {
       const error = new Error("The returned valuation currency could not be verified.");
@@ -117,13 +134,12 @@ async function readOverview() {
     overviewRead = v;
     overviewHistorical = false;
     clearTimeout(overviewExpiry);
+    expiresAt = null;
     if (v.oldest_observed_at) {
       const remaining = Date.parse(v.oldest_observed_at) + v.fresh_seconds * 1000 - Date.parse(v.read_at);
-      overviewExpiry = setTimeout(() => {
-        if (overviewRead !== v) return;
-        overviewHistorical = true;
-        renderWalletList();
-      }, Math.max(0, remaining));
+      expiresAt = started + remaining;
+      overviewHistorical = Date.now() >= expiresAt;
+      if (!overviewHistorical) overviewExpiry = setTimeout(checkOverviewAge, expiresAt - Date.now());
     }
   } catch (error) {
     if (version !== overviewVersion) return;
@@ -137,7 +153,9 @@ async function readOverview() {
   overviewBusy = false;
   renderWalletList();
 }
-overviewRefresh.onclick = readOverview;
+overviewRefresh.onclick = () => readOverview();
+previousGroup.onclick = () => readOverview(overviewRead.page - 1);
+nextGroup.onclick = () => readOverview(overviewRead.page + 1);
 
 function renderReport(id, v, status = "", retry = false) {
     const wallet=text("p",v.address); wallet.className="wallet";

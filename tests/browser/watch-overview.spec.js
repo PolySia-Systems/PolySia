@@ -68,3 +68,36 @@ test("public value shows coverage, excludes stale and missing values, and reject
   await expect(page.locator("#wallet-detail")).not.toContainText(wallets[1].address);
   await expect(read).toBeEnabled();
 });
+
+test("an owner can inspect five wallets in two groups and see the evidence age", async ({page}) => {
+  const members=Array.from({length:5}, (_,i)=>({id:String(i),label:"Wallet "+(i+1),address:"0x"+String(i+1).repeat(40)}));
+  const stamp="2026-12-03T08:00:00.000Z";
+  await page.clock.install({time:new Date(stamp)});
+  await page.route("**/api/watched",r=>r.fulfill({json:{wallets:members}}));
+  await page.route("**/api/watch-view?*",r=>r.fulfill({json:{...members[0],positions:{unavailable:true},portfolio:{unavailable:true}}}));
+  const pages=[];
+  await page.route("**/api/watched?overview=1*",r=>{
+    const group=Number(new URL(r.request().url()).searchParams.get("page") || 1);
+    pages.push(group);
+    const complete=group===2;
+    const rows=members.map((w,i)=>complete || i<4 ? {...w,status:"fresh",usdc:"1",observed_at:stamp} : {...w,status:"deferred"});
+    return r.fulfill({json:{wallets:rows,currency:"USDC",wallet_count:5,fresh_count:complete?5:4,
+      subtotal_usdc:complete?"5":"4", complete,read_at:stamp,oldest_observed_at:stamp,
+      newest_observed_at:stamp,fresh_seconds:60,limit:4,page:group,pages:2}});
+  });
+  await page.goto("/accounts");
+  await page.getByRole("button",{name:"Read position values"}).click();
+  const result=page.locator("#overview-value");
+  await expect(result).toContainText("4 of 5 wallets covered");
+  const next=page.getByRole("button",{name:"Next group"});
+  await next.focus();
+  await next.press("Enter");
+  await expect(result).toContainText("Total public position value · 5 USDC");
+  await expect(result).toContainText("Group 2 of 2");
+  await page.clock.fastForward(61000);
+  await expect(result).toContainText("Last report");
+  await expect(page.locator("#wallet-list")).toContainText("Last available");
+  expect(pages).toEqual([1,2]);
+  await page.getByRole("button",{name:"Previous group"}).click();
+  await expect(result).toContainText("Group 1 of 2");
+});

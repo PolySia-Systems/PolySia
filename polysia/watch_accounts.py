@@ -99,13 +99,17 @@ def read_position_value(address):
         return {"unavailable":True, "temporary":error.status == 503}
 
 
-def overview():
+def overview(page=1):
     if not _overview_capacity.acquire(blocking=False):
         raise discovery_data.DiscoveryError(503, "A wallet overview is being read. Retry shortly.")
     try:
         wallets = sorted(list_wallets(), key=lambda row: row["address"])
         # The unique canonical address in watched_wallets is the counting identity.
-        batch = wallets[:OVERVIEW_LIMIT]
+        pages = max(1, (len(wallets) + OVERVIEW_LIMIT - 1) // OVERVIEW_LIMIT)
+        page = min(page, pages)
+        offset = (page - 1) * OVERVIEW_LIMIT
+        batch = wallets[offset:offset + OVERVIEW_LIMIT]
+        original = {w["id"]:w["address"] for w in wallets}
         values = {}
         if batch:
             with ThreadPoolExecutor(max_workers=len(batch)) as pool:
@@ -121,6 +125,10 @@ def overview():
     observed = []
     for row in current:
         entry = values.get(row["id"])
+        if not entry and original.get(row["id"]) == row["address"]:
+            cached = discovery_data.fresh_cached_read(("watch", "portfolio", row["address"]))
+            if cached:
+                entry = row["address"], cached
         detail = {"status":"deferred"}
         if entry and entry[0] == row["address"]:
             value = entry[1]
@@ -140,7 +148,9 @@ def overview():
     with localcontext() as context:
         context.prec = 770
         subtotal = format(sum(amounts), "f") if amounts else None
+    current_pages = max(1, (len(rows) + OVERVIEW_LIMIT - 1) // OVERVIEW_LIMIT)
     return dict(wallets=rows, currency="USDC", source=discovery_data.SOURCE,
+                page=min(page, current_pages), pages=current_pages,
                 read_at=now.isoformat(), oldest_observed_at=min(observed).isoformat() if observed else None,
                 newest_observed_at=max(observed).isoformat() if observed else None,
                 fresh_seconds=discovery_data.FRESH_SECONDS, limit=OVERVIEW_LIMIT,
@@ -180,8 +190,11 @@ def dispatch(name, fields):
     if name == "resolve-wallet":
         return resolve_wallet(fields)
     if name == "watched":
-        if fields == {"overview":"1"}:
-            return overview()
+        if fields.get("overview") == "1" and set(fields) <= {"overview", "page"}:
+            page = fields.get("page", "1")
+            if not isinstance(page, str) or not page.isascii() or not page.isdigit() or not 1 <= len(page) <= 8 or int(page) < 1:
+                raise discovery_data.DiscoveryError(400, "Choose a positive overview page.")
+            return overview(int(page))
         if fields:
             raise discovery_data.DiscoveryError(400, "Wallet listing takes no filters.")
         return {"wallets":list_wallets()}

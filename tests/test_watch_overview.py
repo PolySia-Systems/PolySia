@@ -56,6 +56,34 @@ class Overview(unittest.TestCase):
             self.assertFalse(missing["complete"])
             self.assertIsNone(missing["subtotal_usdc"])
 
+    def test_second_group_completes_only_with_unexpired_cached_rows(self):
+        from collections import OrderedDict
+        members = [member(i) for i in range(1, 6)]
+        calls = []
+        epoch = data.monotonic()
+        def priced(address):
+            async def provider(_):
+                calls.append(address)
+                return {"usdc":"1.2"}
+            return data.public_read(("watch", "portfolio", address), provider)
+        with patch.object(data, "_cache", OrderedDict()), patch.object(watch, "list_wallets", return_value=members), \
+                patch.object(watch, "read_position_value", side_effect=priced):
+            first = watch.overview()
+            self.assertEqual((first["page"], first["pages"], first["fresh_count"]), (1, 2, 4))
+            next_page = watch.dispatch("watched", {"overview":"1", "page":"2"})
+            self.assertEqual(next_page["fresh_count"], 5)
+            self.assertTrue(next_page["complete"])
+            self.assertEqual(next_page["subtotal_usdc"], "6.0")
+            self.assertCountEqual(calls, [w["address"] for w in members])
+            with patch.object(data, "monotonic", return_value=epoch + 121):
+                expired = watch.overview(2)
+                self.assertFalse(expired["complete"])
+                self.assertEqual(expired["subtotal_usdc"], "1.2")
+                self.assertEqual(expired["fresh_count"], 1)
+        for page in ("0", "-1", "abc", "100000000"):
+            with self.assertRaises(data.DiscoveryError):
+                watch.dispatch("watched", {"overview":"1", "page":page})
+
     def test_mutation_during_read_relabels_and_discards_removed_or_readded_values(self):
         a,b,c = [member(i) for i in range(1,4)]
         current = [dict(a, label="Renamed"), dict(b, id="replacement"), c]
