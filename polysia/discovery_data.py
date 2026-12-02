@@ -1,0 +1,135 @@
+"""Bounded, credential-free reads from the official Predictions Data API v2."""
+
+import asyncio
+from collections import OrderedDict
+from datetime import UTC, datetime
+from threading import BoundedSemaphore, Lock
+from time import monotonic
+
+from polymarket import AsyncPublicClient
+from polymarket.errors import PolymarketError, RateLimitError, RequestRejectedError, UnexpectedResponseError, UserInputError
+from pydantic import ValidationError
+
+
+PAGE_SIZE = 12
+FRESH_SECONDS = 60
+MAX_STALE_SECONDS = 3600
+_cache = OrderedDict()
+_lock = Lock()
+_capacity = BoundedSemaphore(4)
+_retry_after = 0.0
+SOURCE = "Polymarket Predictions Data API v2"
+
+
+class DiscoveryError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def _read(key, operation):
+    global _retry_after
+    with _lock:
+        cached = _cache.get(key)
+        if cached:
+            _cache.move_to_end(key)
+        cooling_down = monotonic() < _retry_after
+    if cached and monotonic() - cached[0] < FRESH_SECONDS:
+        return cached[1]
+
+    def unavailable():
+        if cached and monotonic() - cached[0] <= MAX_STALE_SECONDS:
+            return dict(cached[1], stale=True)
+        raise DiscoveryError(503, "Public data is temporarily unavailable. Please try again shortly.")
+
+    if cooling_down or not _capacity.acquire(blocking=False):
+        return unavailable()
+    try:
+        async def fetch():
+            async with asyncio.timeout(12), AsyncPublicClient() as client:
+                return await operation(client)
+
+        payload = asyncio.run(fetch())
+    except RateLimitError as error:
+        with _lock:
+            _retry_after = max(_retry_after, monotonic() + (error.retry_after or 30))
+        return unavailable()
+    except UserInputError:
+        raise DiscoveryError(400, "The continuation cursor is invalid for this query. Reload the first page.")
+    except RequestRejectedError as error:
+        if error.status == 400 and key[0] == "board" and key[-1]:
+            raise DiscoveryError(409, "This leaderboard cursor has expired or changed. Reload the first page.")
+        return unavailable()
+    except (TimeoutError, PolymarketError, ValidationError):
+        return unavailable()
+    finally:
+        _capacity.release()
+    result = dict(payload, source=SOURCE, observed_at=datetime.now(UTC).isoformat(), stale=False)
+    with _lock:
+        _cache[key] = (monotonic(), result)
+        _cache.move_to_end(key)
+        if len(_cache) > 160:
+            _cache.popitem(last=False)
+    return result
+
+
+def leaderboard(period, cursor=None):
+    # https://docs.polymarket.com/api-reference/boards/get-the-trader-leaderboard
+    async def fetch(client):
+        query = client.list_trader_leaderboard(
+            category="overall", window=period, sort_by="PNL", page_size=PAGE_SIZE
+        )
+        if cursor:
+            query = query.from_cursor(cursor)
+        page = await query.first_page()
+        return {
+            "period": period, "next_cursor": page.next_cursor,
+            "rows": [{"address": row.wallet.lower(), "name": row.user_name or row.wallet,
+                      "rank": row.rank, "pnl": str(row.pnl), "volume": str(row.volume)}
+                     for row in page.items],
+        }
+
+    return _read(("board", period, cursor), fetch)
+
+
+def trader(address, period):
+    async def standing(client):
+        row = await client.get_trader_leaderboard_standing(user=address, category="overall", window=period)
+        if row and row.wallet.lower() != address:
+            raise UnexpectedResponseError("Returned standing belongs to another wallet.")
+        return {"available": row is not None, "rank": row.pnl_rank if row else None,
+                "volume_rank": row.volume_rank if row else None, "pnl": str(row.pnl) if row else None,
+                "volume": str(row.volume) if row else None, "name": row.user_name if row else None}
+
+    async def profile(client):
+        row = await client.get_user_stats(user=address)
+        return {"available": row is not None, "markets_traded": row.traded_market_count if row else None,
+                "profile_wallet": row.wallet.lower() if row else None,
+                "trade_count_as_of": row.all_time_pnl.timestamp.isoformat() if row and row.all_time_pnl else None,
+                "trade_count": row.all_time_pnl.trade_count if row and row.all_time_pnl else None}
+
+    failures = 0
+    try:
+        board = _read(("standing", address, period), standing)
+    except DiscoveryError:
+        board = {}
+        failures += 1
+    try:
+        stats = _read(("profile", address), profile)
+    except DiscoveryError:
+        stats = {}
+        failures += 1
+
+    if not board.get("available") and not stats.get("available"):
+        if failures:
+            raise DiscoveryError(503, "Wallet evidence is temporarily unavailable. Try again shortly.")
+        raise DiscoveryError(404, "Polymarket returned no standing or profile statistics for this address.")
+    times = [value["observed_at"] for value in (board, stats) if value.get("available")]
+    return {"address": address, "period": period, "name": board.get("name") or address,
+            "rank": board.get("rank"), "volume_rank": board.get("volume_rank"),
+            "pnl": board.get("pnl"), "volume": board.get("volume"),
+            "stats": {field: stats.get(field) for field in
+                      ("markets_traded", "trade_count", "trade_count_as_of", "profile_wallet")},
+            "source": SOURCE, "observed_at": min(times), "standing_observed_at": board.get("observed_at"),
+            "stats_observed_at": stats.get("observed_at"), "stale": bool(board.get("stale") or stats.get("stale")),
+            "partial": not (board.get("available") and stats.get("available") and stats.get("trade_count") is not None)}

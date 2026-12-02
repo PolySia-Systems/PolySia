@@ -1,0 +1,55 @@
+import {test, expect} from "@playwright/test";
+
+const wallet = "0x" + "1".repeat(40);
+const initial = ["A", "B"].map((name,index)=>({
+  id: "00000000-0000-4000-8000-00000000000" + index, name, address:wallet,
+  revision:1, budget_usd:"50.00", entry_usd:"5.00", preview:name
+}));
+
+test("late save for draft A does not alter draft B",async ({page})=>{
+  const sent = [];
+  let release, arrive;
+  const pending = new Promise(resolve=>{release=resolve;});
+  const started = new Promise(resolve=>{arrive=resolve;});
+  await page.route("**/api/**",async route=>{
+    const op=new URL(route.request().url()).pathname;
+    let payload;
+    if(op==="/api/workspace") payload={revision:0,period:"week",selections:[],drafts:initial};
+    else if(op==="/api/leaderboard") payload={rows:[],next_cursor:null};
+    else if(op==="/api/preview") payload={preview:route.request().postDataJSON().name};
+    else if(op==="/api/draft") {
+      const body=route.request().postDataJSON(); sent.push(body);
+      if(sent.length===1){arrive(); await pending;}
+      payload={...body,revision:body.revision+1,preview:body.name};
+    }
+    await route.fulfill({json:payload});
+  });
+  await page.goto("/#saved");
+  const edits=page.locator("#draft-list").getByRole("button",{name:"Edit"});
+  await edits.nth(0).click();
+  await page.getByRole("button",{name:"Save draft",exact:true}).click();
+  await started;
+  await edits.nth(1).click();
+  const response=page.waitForResponse(resp=>resp.url().endsWith("/api/draft"));
+  release(); await response;
+  await expect(page.getByLabel("Draft name")).toHaveValue("B");
+  await page.getByRole("button",{name:"Save draft",exact:true}).click();
+  await expect.poll(()=>sent.length).toBe(2);
+  expect(sent.map(d=>[d.id,d.revision,d.name])).toEqual(initial.map(d=>[d.id,d.revision,d.name]));
+});
+
+test("expired cursor can return to page one without changing the period",async ({page})=>{
+  let firstPages=0;
+  await page.route("**/api/workspace",route=>route.fulfill({json:{period:"month",revision:1,selections:[],drafts:[]}}));
+  await page.route("**/api/leaderboard?*",async route=>{
+    const params=new URL(route.request().url()).searchParams;
+    if(params.get("cursor")) return route.fulfill({status:409,json:{error:"Cursor expired."}});
+    firstPages++;
+    await route.fulfill({json:{period:params.get("period"),rows:[{address:wallet,name:"Sample",rank:1,pnl:"2",volume:"4"}],next_cursor:"expired"}});
+  });
+  await page.goto("/");
+  await page.getByRole("button",{name:"Load more traders"}).click();
+  await page.getByRole("button",{name:"Reload first page"}).click();
+  await expect.poll(()=>firstPages).toBe(2);
+  await expect(page.getByRole("combobox",{name:"Period",exact:true})).toHaveValue("month");
+});

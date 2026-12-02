@@ -1,0 +1,144 @@
+"""M1 public data boundary, faithful preview, and workspace persistence checks."""
+
+from concurrent.futures import ThreadPoolExecutor
+from email.message import Message
+from io import BytesIO
+import json
+import os
+import unittest
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+from psycopg import sql
+from polymarket.errors import TransportError
+
+from polysia import discovery_api as api, discovery_data as data, discovery_schema as store
+from polysia.foundation import connect
+
+
+ADDRESS = "0x" + "1" * 40
+
+
+def draft():
+    return {"id": str(uuid4()), "revision": 0, "name": "First strategy", "address": ADDRESS,
+            "budget_usd": "75", "entry_usd": "5.25"}
+
+
+class DiscoveryTests(unittest.TestCase):
+    def request(self, method, path, body=b"", host="127.0.0.1:8000", origin="http://127.0.0.1:8000"):
+        handler = Mock(path=path, rfile=BytesIO(body))
+        handler.headers = Message()
+        handler.headers["Host"] = host
+        handler.headers["Content-Type"] = "application/json"
+        handler.headers["Content-Length"] = str(len(body))
+        if origin is not None:
+            handler.headers["Origin"] = origin
+        self.assertTrue(api.handle(handler, method, path.split("?")[0]))
+        status, _, answer = handler.reply.call_args.args
+        return status, json.loads(answer)
+
+    def test_exact_budget_and_preview(self):
+        body = draft()
+        status, answer = self.request("POST", "/api/preview", json.dumps(body).encode())
+        self.assertEqual(status, 200)
+        for expected in (ADDRESS, "First strategy", "$75.00", "$5.25", "resolution", "No account"):
+            self.assertIn(expected, answer["preview"])
+        for entry in ("75.01", "1.001", "-0.01", 1.01, "NaN", "1e2", "0"):
+            with self.subTest(entry=entry):
+                body["entry_usd"] = entry
+                self.assertEqual(self.request("POST", "/api/preview", json.dumps(body).encode())[0], 400)
+
+    def test_mutation_requires_http_loopback_origin_and_host(self):
+        for origin, host in [(None, "localhost"), ("https://localhost", "localhost"),
+                             ("http://example.test", "localhost"), ("http://example.test", "example.test"),
+                             ("http://localhost:8001", "localhost:8000")]:
+            with self.subTest(origin=origin, host=host):
+                self.assertEqual(self.request("POST", "/api/settings", b"{}", host, origin)[0], 403)
+        self.assertEqual(self.request("GET", "/api/workspace", host="example.test")[0], 403)
+
+    def test_reject_ambiguous_size_and_fields(self):
+        self.assertEqual(self.request("POST", "/api/settings", b'{"revision":0,"revision":0,"period":"day"}')[0], 400)
+        self.assertEqual(self.request("POST", "/api/settings", b"x" * 4097)[0], 413)
+        self.assertEqual(self.request("GET", "/api/trader?address=x")[0], 400)
+        self.assertEqual(self.request("GET", "/api/leaderboard?period=week&period=all")[0], 400)
+
+    def test_cache_on_outage_retains_provenance_and_expires(self):
+        async def fetch(client):
+            return {"rows": []}
+
+        async def unavailable(client):
+            raise TransportError("test outage")
+
+        key = ("test", str(uuid4()))
+        with patch.object(data, "monotonic", return_value=100):
+            initial = data._read(key, fetch)
+        with patch.object(data, "monotonic", return_value=190):
+            fallback = data._read(key, unavailable)
+        self.assertEqual(fallback, dict(initial, stale=True))
+        with patch.object(data, "monotonic", return_value=4000), self.assertRaises(data.DiscoveryError):
+            data._read(key, unavailable)
+
+    def test_partial_profile_preserves_unknown_and_zero(self):
+        stats = {"available": True, "markets_traded": 0, "trade_count": 0, "observed_at": "2026-01-01T12:00:00Z"}
+        with patch.object(data, "_read", side_effect=[data.DiscoveryError(503, "outage"), stats]):
+            detail = data.trader(ADDRESS, "week")
+        self.assertTrue(detail["partial"])
+        self.assertEqual(detail["stats"]["trade_count"], 0)
+        self.assertIsNone(detail["pnl"])
+        self.assertIsNone(detail["rank"])
+
+
+@unittest.skipUnless(os.getenv("POLYSIA_TEST_DATABASE") == "1", "Requires PostgreSQL test workspace")
+class PostgresTests(unittest.TestCase):
+    """Create and drop only this test's newly generated disposable schema."""
+
+    def test_revision_and_first_observation_across_connections(self):
+        schema = sql.Identifier("discovery_test_" + uuid4().hex)
+
+        def scoped():
+            db = connect()
+            db.execute(sql.SQL("SET search_path TO {}").format(schema))
+            db.commit()
+            return db
+
+        with connect() as db:
+            db.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
+        self.addCleanup(self.drop, schema)
+        with patch.object(store, "connect", scoped):
+            with scoped() as db:
+                store.migrate(db)
+                store.migrate(db)
+            body = store.draft_definition(draft())
+            with self.assertRaises(data.DiscoveryError):
+                store.save_draft(body)
+            first = {"name": "Public observation", "address": ADDRESS, "period": "week", "rank": 4}
+            store.save_selection(first)
+            store.save_selection(dict(first, rank=7))
+            saved = store.save_draft(body)
+            with self.assertRaises(data.DiscoveryError):
+                store.save_draft(body)
+            edit = dict(body, revision=saved["revision"], budget_usd="50.00")
+
+            def save_once():
+                try:
+                    return store.save_draft(edit)["revision"]
+                except data.DiscoveryError as error:
+                    return error.status
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                self.assertEqual(sorted(task.result() for task in [pool.submit(save_once), pool.submit(save_once)]),
+                                 [2, 409])
+            self.assertEqual(store.save_settings("day", 0), {"period": "day", "revision": 1})
+            with self.assertRaises(data.DiscoveryError):
+                store.save_settings("all", 0)
+            workspace = store.workspace()
+            self.assertEqual(workspace["period"], "day")
+            self.assertEqual([s["evidence"] for s in workspace["selections"]], [first])
+            self.assertEqual(len(workspace["drafts"]), 1)
+            self.assertIn("$50.00", workspace["drafts"][0]["preview"])
+            self.assertEqual(workspace["drafts"][0]["revision"], 2)
+
+    @staticmethod
+    def drop(schema):
+        with connect() as db:
+            db.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(schema))

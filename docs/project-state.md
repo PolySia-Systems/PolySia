@@ -2,7 +2,7 @@
 
 **Plan:** 2.0 — Greenfield Final
 **Prepared:** 2026-12-02
-**Product status:** M0 independently accepted for its scoped foundation. M1 owner-accessible discovery and editable drafts in qualification.
+**Product status:** M0 independently accepted for its scoped foundation. The minimum M1 Predictions and draft journey was independently accepted on Helsinki.
 **Current stage:** Laptop implementation and Helsinki qualification.
 
 This is the active state entry point. Keep current decisions, actionable facts and links here; move completed task details to their task records without removing evidence.
@@ -29,18 +29,11 @@ Record nonsecret identity and access references only. Secret values, database co
 
 ## 2. Current task
 
-**ID:** M0 — Fresh foundation and decisive proof
-**Owner:** Coordinator, with bounded engine and runtime execution packets.
-**Status:** Scoped M0 accepted after independent review. See [M0 record](reviews/m0.md).
-**Base / candidate revision:** 6802ad4342bb50f7d20b736133b4a3cee1471b25 → 802ffee6593f94f1bc751b5eeb1448f817bf9e53 (M0).
-**Acceptance:** G00; applicable portions of Q02, A12, A18 and A19
-**Scope:** Actual target and instructions; exact V2/Python 3.14/PostgreSQL 18 pins; official SDK public read; separate Nautilus adapter metadata; tiny engine-backed simulation; basic persistence; real observation/check/review/resume loop.
-**Excluded from M0 completion:** Complete product, all account routes, full financial recovery, brand approval, funded trades, paid ingestion and every optional skill.
-**Allowance:** Use Master Plan defaults; record actual start, time/consumption accounting and any justified adjustment before the investigation.
-**Next action:** Integrate the accepted foundation using the required check. Continue qualifying the M1 browser journey in its own test namespace and record the candidate, repeatable browser checks and review. The latest M0 deployment is /opt/polysia-dev/current. On the host run python3 tools/ops.py status --json from that directory.
-**Next product outcome:** M1 real discovery → trader inspection → saved selection → saved/editable draft and faithful preview.
+**M1 product candidate** `205491f41b4a5a48f98c9b6b7c126c0845ce18ef` passed independent review in isolated Helsinki QA. See the [M1 evidence and finding](reviews/m1.md). M0 acceptance is recorded in [the foundation review](reviews/m0.md).
 
-The M0 [runtime](tasks/m0-runtime.md) and [engine](tasks/m0-engine.md) probes passed on Helsinki, including a simulated fill with no venue submission. On the exact candidate the database retained its predeployment data and the isolated failed write returned SQLSTATE 23505 with rollback. See [candidate CI](https://github.com/PolySia-Systems/PolySia/actions/runs/46911748548) and [blocked sample CI](https://github.com/PolySia-Systems/PolySia/actions/runs/46911881844). A documentary version check is not an M0 pass. If a capability is blocked, record the precise failed step and proceed only with independent work on verified foundations.
+**Active outcome** M2 — activate a saved draft in Shadow, inspect an engine-backed cycle, control entries, recover and export. The coordinator owns integration. The executor owns the bounded engine and worker packet. Require independent review before acceptance. Remaining A01/A02 discovery and builder breadth, human feedback, and broader financial/recovery requirements remain open. No signing or funding capability is required for this work.
+
+**Resume** Inspect the current protected branch and running release. In Helsinki, use `cd /opt/polysia-dev/current && python3 tools/ops.py status --json`. Use the separate QA project for writable browser checks. The development stack is loopback-only.
 
 ## 3. Accepted planning decisions
 
