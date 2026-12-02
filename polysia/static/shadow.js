@@ -36,6 +36,7 @@ async function showRun(id) {
     for (const [label,value] of [
       ["Input",config.source],["Entry control",state.gap ? "Observation gap" : state.paused ? "Paused" : "Enabled"],
       ["Public monitoring",config.source === "public" ? (state.supervised ? "Subscribed" : "Off") : "Replay clock"],
+      ["Run capacity",state.truncated ? "Copy result truncated · settlement monitored" : state.capacity_reached ? "Observation limit · exits and settlement only" : "Within declared limits"],
       ["Draft revision", config.draft?.revision ?? "Replay fixture"],
       ["Exit policy",config.policy === 1 ? "Hold through resolution" : "Reduce with attributed source sales"],
       ["Last public poll",config.source === "public" ? (state.last_poll_ms ? observed(state.last_poll_ms) : "Awaiting first poll") : "Replay input"],
@@ -82,6 +83,7 @@ async function showRun(id) {
           if(requestId === reading) {await showRun(id);await showRuns();}
         } catch(error) {announce(error.message);} finally {toggle.disabled=false;}
       });
+      if (state.capacity_reached || state.intent_limit) control.disabled = true;
       buttons.append(control,toggle);
     }
     const download=element("a","Download evidence");
