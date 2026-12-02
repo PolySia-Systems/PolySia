@@ -6,6 +6,7 @@ const refresh = document.querySelector("#update-refresh");
 let selected = null, serial = 0, timer;
 const phases = {
   unconfigured: "No operator-staged release is configured.",
+  withdrawn: "The operator withdrew this release offer.",
   staged: "Ready to install",
   requested: "Request saved. You can close this page.",
   applying: "Installing. This workspace may briefly disconnect.",

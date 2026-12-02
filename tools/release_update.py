@@ -134,7 +134,17 @@ class Installation:
         write_json(self.manifest, job, 0o600)
         write_json(self.state/"notice.json", {key:job[key] for key in ("id","target","phase","detail")}, 0o644)
 
+    def withdraw(self):
+        check(self.manifest.is_file(), "No release is staged.")
+        with (self.state/"offer.lock").open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            job = json.loads(self.manifest.read_text())
+            check(job["phase"] == "staged" and not (self.inbox/job["id"]).exists(),
+                  "Cannot withdraw an accepted release.")
+            self.publish(dict(job, phase="withdrawn", detail="Offer withdrawn by operator."))
+
     def enable(self):
+        self.offer_lock()
         agent = self.control/"agent"
         agent.mkdir(mode=0o700, exist_ok=True)
         for name in ("ops.py", "release_update.py"):
@@ -174,17 +184,26 @@ WantedBy=multi-user.target
         command("systemctl", "enable", unit+".service", unit+".path")
         command("systemctl", "start", unit+".path")
 
+    def offer_lock(self):
+        lock = self.state/"offer.lock"
+        lock.touch(exist_ok=True)
+        lock.chmod(0o644)
+
     def stage(self, revision, image):
+        self.offer_lock()
         command("systemctl", "is-active", self.project+"-update.path")
         if self.manifest.exists():
             last = json.loads(self.manifest.read_text())
-            check(last["phase"] in ("verified", "rolled_back"),
+            check(last["phase"] in ("verified", "rolled_back", "withdrawn"),
                   "Finish or recover the existing staged release before offering another.")
+            self.release_hold(last)
         health = status(self.project,self.port)
         check(health.get("ready") and health.get("mode") == "shadow" and health.get("live_enabled") is False,
               "The current Shadow installation must be healthy.")
         previous = health.get("release",{}).get("source_revision") or ""
         old, target = self.release(previous), self.release(revision)
+        check(all("workspace-hold.json" in (p/"polysia/foundation.py").read_text()
+                  for p in (old,target)), "Both releases must support the workspace update interlock.")
         check(previous != revision and (self.root/"current").resolve() == old, "Current release mismatch.")
         check(all((old/f).read_bytes() == (target/f).read_bytes() for f in COMPATIBLE),
               "This upgrade changes deployment or storage definitions. Use the operator migration path.")
@@ -200,6 +219,17 @@ WantedBy=multi-user.target
                           before=before[0], image=image))
 
     def apply(self, job, *, rollback=False):
+        fd = os.open(self.state, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise UpdateError("A workspace operation is still in progress. Retry once it completes.")
+            self.replace_services(job,rollback=rollback)
+        finally:
+            os.close(fd)
+
+    def replace_services(self, job, *, rollback=False):
         old, target = self.release(job["base"]), self.release(job["target"])
         check((self.root/"current").resolve() in (old,target), "Another installation replaced this release.")
         check(all(x in (job["before"],job["image"]) for x in self.services(resuming=job["phase"] in ("failed","applying","rolling_back","rollback_failed"))),
@@ -211,10 +241,12 @@ WantedBy=multi-user.target
                         "-d","polysia","-c",QUIET) != "t":
             raise UpdateError("Pause active supervision and resolve pending Shadow work before retrying.")
         # The workspace is offline during the second check, which fences UI/worker writes.
+        write_json(self.state/"workspace-hold.json", {"id":job["id"]}, 0o644)
         self.compose(old,"stop",*reversed(SERVICES))
         if self.compose(old,"exec","-T","--user","nobody","db","psql","-XqAt","-v","ON_ERROR_STOP=1",
                         "-d","polysia","-c",QUIET) != "t":
             self.compose(old,"start",*SERVICES)
+            self.release_hold(job)
             raise UpdateError("Activity changed during update. Previous services were restarted.")
         command("docker","image","tag",image,self.project+"-app")
         self.compose(destination,"up","--no-deps","--no-build","--pull","never","-d","--wait",
@@ -242,7 +274,8 @@ WantedBy=multi-user.target
             published = {}
         if (published.get("id"), published.get("phase")) != (job["id"], job["phase"]):
             self.publish(job)
-        if job["phase"] in ("verified","rolled_back"):
+        if job["phase"] in ("verified","rolled_back","withdrawn"):
+            self.release_hold(job)
             return
         marker = self.inbox / job["id"]
         if job["phase"] == "staged" and not marker.exists():
@@ -260,7 +293,13 @@ WantedBy=multi-user.target
             detail = str(error) if isinstance(error, UpdateError) else "Host operation interrupted. Inspect and retry."
             self.publish(dict(job,phase="rollback_failed" if rollback else "failed",detail=detail))
             raise
+        self.release_hold(job)
         marker.rmdir()
+
+    def release_hold(self, job):
+        hold = self.state/"workspace-hold.json"
+        if hold.is_file() and json.loads(hold.read_text()).get("id") == job["id"]:
+            hold.unlink()
 
 
 def main():
@@ -271,7 +310,7 @@ def main():
     stage = actions.add_parser("stage",help="Offer one operator-qualified immutable local image.")
     stage.add_argument("revision")
     stage.add_argument("image")
-    for action in ("enable","process","retry","rollback","status"):
+    for action in ("enable","withdraw","process","retry","rollback","status"):
         actions.add_parser(action)
     args = parser.parse_args()
     check(os.geteuid() == 0, "Run this host operator command with installation privileges.")
@@ -282,6 +321,8 @@ def main():
     with install.lock():
         if args.action == "stage":
             install.stage(args.revision,args.image)
+        elif args.action == "withdraw":
+            install.withdraw()
         elif args.action != "status":
             install.process(args.action)
         if install.manifest.exists():

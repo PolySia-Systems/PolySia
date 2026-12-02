@@ -52,6 +52,7 @@ services:
     environment: *runtime_environment
     volumes:
       - socket:/var/run/postgresql:ro
+      - update-state:/run/polysia-update/state:ro
     logging:
       driver: json-file
       options:

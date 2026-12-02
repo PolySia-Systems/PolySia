@@ -1,4 +1,5 @@
 """Read the host's public release notice and request exactly that staged update."""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -26,6 +27,15 @@ def notice():
 
 
 def request(fields):
+    try:
+        with (ROOT / "state" / "offer.lock").open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            return accept(fields)
+    except FileNotFoundError:
+        raise DiscoveryError(409, "No release has been staged.")
+
+
+def accept(fields):
     data = notice()
     if set(fields) != {"id"} or fields["id"] != data.get("id") or not data.get("id"):
         raise DiscoveryError(409, "The staged release changed. Refresh before updating.")
