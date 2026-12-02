@@ -27,7 +27,7 @@ class DiscoveryError(Exception):
         self.status = status
 
 
-def public_read(key, operation):
+def public_read(key, operation, *, source=SOURCE):
     global _retry_after
     with _lock:
         cached = _cache.get(key)
@@ -60,11 +60,13 @@ def public_read(key, operation):
         if error.status == 400 and key[0] == "board" and key[-1]:
             raise DiscoveryError(409, "This leaderboard cursor has expired or changed. Reload the first page.")
         return unavailable()
-    except (TimeoutError, PolymarketError, ValidationError):
+    except (UnexpectedResponseError, ValidationError) as error:
+        raise DiscoveryError(502, "The provider response is incompatible with the expected public data contract.") from error
+    except (TimeoutError, PolymarketError):
         return unavailable()
     finally:
         _capacity.release()
-    result = dict(payload, source=SOURCE, observed_at=datetime.now(UTC).isoformat(), stale=False)
+    result = dict(payload, source=source, observed_at=datetime.now(UTC).isoformat(), stale=False)
     with _lock:
         _cache[key] = (monotonic(), result)
         _cache.move_to_end(key)
@@ -73,11 +75,11 @@ def public_read(key, operation):
     return result
 
 
-def leaderboard(period, cursor=None):
+def leaderboard(period, cursor=None, *, category="overall"):
     # https://docs.polymarket.com/api-reference/boards/get-the-trader-leaderboard
     async def fetch(client):
         query = client.list_trader_leaderboard(
-            category="overall", window=period, sort_by="PNL", page_size=PAGE_SIZE
+            category=category, window=period, sort_by="PNL", page_size=PAGE_SIZE
         )
         if cursor:
             query = query.from_cursor(cursor)
@@ -89,7 +91,7 @@ def leaderboard(period, cursor=None):
                      for row in page.items],
         }
 
-    return public_read(("board", period, cursor), fetch)
+    return public_read(("board", category, period, cursor), fetch)
 
 
 def trader(address, period):
@@ -111,12 +113,16 @@ def trader(address, period):
     failures = 0
     try:
         board = public_read(("standing", address, period), standing)
-    except DiscoveryError:
+    except DiscoveryError as error:
+        if error.status != 503:
+            raise
         board = {}
         failures += 1
     try:
         stats = public_read(("profile", address), profile)
-    except DiscoveryError:
+    except DiscoveryError as error:
+        if error.status != 503:
+            raise
         stats = {}
         failures += 1
 
