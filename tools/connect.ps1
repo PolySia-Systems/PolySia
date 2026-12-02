@@ -1,0 +1,38 @@
+# Keep the owner workspace reachable through the laptop's configured SSH alias.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)]
+    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9._-]*$')]
+    [string] $Server
+)
+
+$ErrorActionPreference = 'Stop'
+$port = 18765
+$forward = "127.0.0.1:${port}:127.0.0.1:${port}"
+$ssh = (Get-Command ssh.exe -CommandType Application -ErrorAction Stop).Source
+$retry = 0
+
+while ($true) {
+    $occupied = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue
+    if ($occupied) {
+        try {
+            $state = Invoke-RestMethod -Uri "http://127.0.0.1:$port/health" -TimeoutSec 5
+            if ($state.application -eq 'polysia' -and $state.environment -eq 'polysia-dev' -and
+                    $state.mode -eq 'shadow' -and $state.live_enabled -eq $false) {
+                Write-Output "The workspace is already reachable at http://127.0.0.1:$port/"
+                exit 0
+            }
+        } catch { }
+        throw "Local port $port is already in use. Inspect the existing connection."
+    }
+
+    $started = [DateTime]::UtcNow
+    Write-Output "Connecting the owner workspace at http://127.0.0.1:$port/. Press Ctrl+C to disconnect."
+    & $ssh -NT -o BatchMode=yes -o ConnectTimeout=10 -o ExitOnForwardFailure=yes `
+        -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -L $forward $Server
+    if ($LASTEXITCODE -eq 0) { exit 0 }
+    if (([DateTime]::UtcNow - $started).TotalSeconds -ge 60) { $retry = 0 }
+    $retry++
+    if ($retry -gt 6) { throw "SSH could not maintain the tunnel. Check SSH access and the network, then reconnect." }
+    Start-Sleep -Seconds ([Math]::Min(30, [Math]::Pow(2, $retry)))
+}
