@@ -1,5 +1,7 @@
 """Public wallet identity evidence and authority boundaries at the pinned SDK."""
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -41,3 +43,31 @@ class WalletIdentity(unittest.TestCase):
             self.lookup(signer,[SimpleNamespace(wallet=wallet),SimpleNamespace(wallet=signer)])
         with self.assertRaises(discovery_data.DiscoveryError):
             self.lookup(signer,[None])
+
+    def test_definitive_result_supersedes_older_inflight_read(self):
+        started, release = Event(), Event()
+        key = ("identity-order", "synthetic")
+
+        async def slow(_):
+            started.set()
+            if not release.wait(5):
+                raise AssertionError("Earlier request was never released.")
+            return {"wallet":"earlier"}
+
+        async def missing(_):
+            raise discovery_data.DiscoveryError(404, "Missing profile.")
+
+        with ThreadPoolExecutor() as pool:
+            earlier = pool.submit(discovery_data.public_read, key, slow)
+            try:
+                self.assertTrue(started.wait(5))
+                with self.assertRaises(discovery_data.DiscoveryError) as definitive:
+                    discovery_data.public_read(key,missing)
+                self.assertEqual(definitive.exception.status,404)
+            finally:
+                release.set()
+            with self.assertRaises(discovery_data.DiscoveryError) as late:
+                earlier.result(timeout=5)
+            self.assertEqual(late.exception.status,503)
+        self.assertNotIn(key,discovery_data._cache)
+        self.assertNotIn(key,discovery_data._latest_read)
