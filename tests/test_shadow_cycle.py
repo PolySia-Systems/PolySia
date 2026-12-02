@@ -1,0 +1,257 @@
+"""PostgreSQL and the real pinned Nautilus matching engine. Use an isolated test namespace."""
+
+import asyncio
+import os
+from importlib.util import find_spec
+from threading import Event
+from time import monotonic, sleep
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
+from unittest.mock import patch
+from uuid import uuid4
+
+import psycopg
+
+from polysia import foundation
+from polysia.shadow import replay, report
+from polysia.shadow_cycle import control, observe, recover
+from polysia.shadow_store import activate_draft, create, now_ms, subscribe
+from polysia.shadow_worker import cycle
+
+
+START = 1_800_000_000_000
+LEADER = "0x" + "1" * 40
+
+
+def event(name, side="BUY", asset="YES01", offset=1000, **changes):
+    when = START + offset
+    result = dict(id=name, leader=LEADER, asset=asset, side=side, source_ms=when - 100,
+                  received_ms=when, price="0.40" if side == "BUY" else "0.39",
+                  shares="100", source_lot="first-execution", source_lot_size="100",
+                  book=dict(bid="0.39", ask="0.40", bid_size="2", ask_size="10",
+                            tick="0.01", minimum="1", source_ms=when - 50, received_ms=when))
+    return dict(result, **changes)
+
+
+@unittest.skipUnless(os.getenv("POLYSIA_SHADOW_TEST_DB") == "1", "requires explicitly isolated PostgreSQL")
+class ShadowCycle(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        foundation.migrate()
+
+    def run_id(self, policy=2):
+        with foundation.connect() as db:
+            return create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
+                          policy=policy, source="replay", start_ms=START)
+
+    @unittest.skipUnless(find_spec("polysia.discovery_schema"), "requires integrated M1 saved-draft schema")
+    def test_concurrent_activation_keeps_one_run_and_respects_removed_subscription(self):
+        from polysia.discovery_schema import save_draft, save_selection
+        save_selection(dict(address=LEADER, name="Shadow qualification"))
+        draft = dict(id=str(uuid4()), revision=0, address=LEADER, name="Activation race",
+                     budget_usd="20.00", entry_usd="10.00")
+        save_draft(draft)
+        with ThreadPoolExecutor(4) as pool:
+            runs = list(pool.map(lambda _: activate_draft(draft["id"], 1), range(4)))
+        self.assertEqual(len(set(runs)), 1)
+        self.assertFalse(report(runs[0])["state"]["supervised"])
+        subscribe(runs[0], True)
+        subscribe(runs[0], False)
+        self.assertEqual(activate_draft(draft["id"], 1, supervised=True), runs[0])
+        self.assertFalse(report(runs[0])["state"]["supervised"])
+        save_draft(dict(draft, revision=1, entry_usd="5.00"))
+        with self.assertRaisesRegex(ValueError, "revised"):
+            activate_draft(draft["id"], 1)
+        newer = activate_draft(draft["id"], 2)
+        self.assertNotEqual(newer, runs[0])
+        self.assertEqual(Decimal(report(runs[0])["config"]["entry"]), 10)
+
+    def test_bounded_worker_independent_progress_and_removal_fence(self):
+        self.assertEqual(cycle()["subscriptions"], 0)
+        runs = []
+        for digit in "234":
+            with foundation.connect() as db:
+                runs.append(create(db, leader="0x" + digit * 40, budget=Decimal("20"), entry=Decimal("10"),
+                                   policy=1, source="public", start_ms=now_ms()))
+        slow, fast = sorted(runs[:2])
+        slow_leader = report(slow)["config"]["leader"]
+        slow_started, release = Event(), Event()
+        async def bounded_fetch(cfg, floor, lots):
+            if cfg["leader"] == slow_leader:
+                slow_started.set()
+                await asyncio.to_thread(release.wait, 6)
+            return [], False, now_ms(), {}
+        try:
+            subscribe(slow, True)
+            subscribe(fast, True)
+            with self.assertRaisesRegex(ValueError, "Two supervised"):
+                subscribe(runs[2], True)
+            with patch("polysia.shadow_public.fetch", side_effect=bounded_fetch), ThreadPoolExecutor(1) as pool:
+                invocation = pool.submit(cycle)
+                self.assertTrue(slow_started.wait(3))
+                deadline = monotonic() + 2
+                while report(fast)["state"]["last_poll_ms"] is None and monotonic() < deadline:
+                    sleep(.02)
+                self.assertIsNotNone(report(fast)["state"]["last_poll_ms"])
+                self.assertFalse(invocation.done())
+                competing = cycle()
+                self.assertTrue(all("deferred" in row for row in competing["polls"]))
+                stopped = subscribe(slow, False)
+                self.assertTrue(stopped["paused"])
+                rejoined = subscribe(slow, True)
+                self.assertTrue(rejoined["paused"])
+                release.set()
+                completed = invocation.result(timeout=3)
+                self.assertIn("subscription or worker ownership changed", [row.get("deferred") for row in completed["polls"]])
+                self.assertIsNone(report(slow)["state"]["last_poll_ms"])
+                cutoff = control(slow, "resume")["floor_ms"]
+                cycle()
+                self.assertGreaterEqual(report(slow)["state"]["last_poll_ms"], cutoff)
+        finally:
+            release.set()
+            for run in runs[:2]:
+                subscribe(run, False)
+        self.assertEqual(cycle()["subscriptions"], 0)
+
+    def test_partial_match_reduction_exit_and_fee_reconciliation(self):
+        run = self.run_id()
+        buy = event("buy")
+        self.assertEqual(observe(run, buy), "recorded")
+        self.assertEqual(Decimal(report(run)["state"]["reserved"]), Decimal("9.999"))
+        self.assertEqual(len(recover(run)["fills"]), 1)
+        self.assertEqual(observe(run, buy), "duplicate")
+        self.assertEqual(observe(run, event("repeat", offset=1200)), "first entry already attempted for outcome")
+        self.assertIn("another source lot", observe(run, event("foreign", "SELL", offset=1400, source_lot="other")))
+        self.assertIn("missing", observe(run, event("unattributed", "SELL", offset=1500, source_lot=None)))
+        sell = event("reduce", "SELL", offset=2000, shares="30")
+        replay(run, [sell])
+        self.assertEqual(Decimal(report(run)["state"]["lots"]["YES01"]["size"]), 8)
+        close = event("exit", "SELL", offset=3000, shares="70")
+        close["book"]["bid_size"] = "20"
+        replay(run, [close])
+        export = report(run, export=True)
+        self.assertEqual(Decimal(export["state"]["cash"]), Decimal("19.821"))
+        self.assertEqual(Decimal(export["state"]["fees"]), Decimal(".079"))
+        self.assertEqual(Decimal(export["state"]["lots"]["YES01"]["size"]), 0)
+        self.assertEqual([o["result"]["status"] for o in export["intents"]], ["CANCELED", "CANCELED", "FILLED"])
+        self.assertEqual(recover(run), "idle")
+
+    def test_attributed_sales_survive_adverse_price_and_pending_match(self):
+        for blocked in ("adverse", "pending"):
+            with self.subTest(blocked=blocked):
+                run = self.run_id()
+                replay(run, [event("buy")])
+                first = event("first", "SELL", offset=2000, shares="30")
+                if blocked == "adverse":
+                    first["price"] = "0.45"
+                observe(run, first)
+                last = event("last", "SELL", offset=3000, shares="70")
+                last["book"]["bid_size"] = "20"
+                replay(run, [last, last])
+                lot = report(run)["state"]["lots"]["YES01"]
+                self.assertEqual(Decimal(lot["source_sold"]), 100)
+                self.assertEqual(Decimal(lot["size"]), 0)
+
+    def test_resolution_before_entry_fences_later_fills_and_payout(self):
+        run = self.run_id(policy=1)
+        terminal = event("terminal", "RESOLVE", offset=2000, payout="1")
+        self.assertIn("no unresolved", observe(run, terminal))
+        self.assertIn("terminal", observe(run, event("late-buy", offset=3000)))
+        self.assertEqual(observe(run, terminal), "duplicate")
+        snap = report(run, export=True)
+        self.assertEqual(snap["state"]["lots"], {})
+        self.assertEqual(snap["intents"], [])
+        self.assertEqual(Decimal(snap["spendable_usd"]), 20)
+        self.assertEqual(Decimal(snap["pending_settlement_usd"]), 0)
+
+    def test_gap_between_terminal_evidence_and_application(self):
+        run = self.run_id(policy=1)
+        replay(run, [event("buy")])
+        control(run, "gap", START + 3000)
+        terminal = event("terminal", "RESOLVE", offset=2000, payout="1")
+        self.assertEqual(observe(run, terminal), "recorded")
+        self.assertEqual(observe(run, terminal), "duplicate")
+        replay(run, [event("timer", "TICK", offset=63001)])
+        snapshot = report(run, export=True)
+        self.assertTrue(snapshot["state"]["gap"])
+        self.assertTrue(snapshot["state"]["lots"]["YES01"]["resolved"])
+        self.assertEqual(sum(r["kind"] == "modeled_capital_return" for r in snapshot["journal"]), 1)
+
+    def test_resolution_hold_zero_and_deferred_cash(self):
+        run = self.run_id(policy=1)
+        replay(run, [event("buy1"), event("buy2", asset="NO02", offset=1500)])
+        self.assertIn("holds", observe(run, event("sale", "SELL", offset=1800)))
+        replay(run, [event("resolution1", "RESOLVE", offset=2000, payout="1"),
+                     event("resolution2", "RESOLVE", asset="NO02", offset=2100, payout="0")])
+        snap = report(run)
+        self.assertEqual(Decimal(snap["spendable_usd"]), Decimal("11.92"))
+        self.assertEqual(Decimal(snap["pending_settlement_usd"]), 10)
+        replay(run, [event("clock", "TICK", offset=63000)])
+        snap = report(run, export=True)
+        self.assertEqual(Decimal(snap["spendable_usd"]), Decimal("21.92"))
+        self.assertEqual(Decimal(snap["pending_settlement_usd"]), 0)
+        self.assertEqual(sum(r["kind"] == "modeled_capital_return" for r in snap["journal"]), 2)
+
+    def test_fragments_same_budget_and_copied_lot_denominator(self):
+        full, fragments = self.run_id(), self.run_id()
+        replay(full, [event("whole"), event("sell30", "SELL", offset=2000, shares="30")])
+        replay(fragments, [event("first-fragment", shares="20"), event("rest", offset=1500, shares="80"),
+                           event("sell30", "SELL", offset=2000, shares="30")])
+        self.assertEqual(report(full)["state"]["lots"], report(fragments)["state"]["lots"])
+        self.assertEqual(report(full)["state"]["cash"], report(fragments)["state"]["cash"])
+        self.assertEqual(len(report(fragments, export=True)["intents"]), 2)
+
+    def test_persistence_fault_rollback_and_concurrent_redelivery(self):
+        run = self.run_id()
+        buy = event("buy")
+        with ThreadPoolExecutor(4) as pool:
+            outcomes = list(pool.map(lambda _: observe(run, buy), range(4)))
+        self.assertEqual(outcomes.count("recorded"), 1)
+        self.assertEqual(outcomes.count("duplicate"), 3)
+        def fail_storage(db, *_):
+            db.execute("SELECT 1 / 0")
+        with patch("polysia.shadow_cycle.save", side_effect=fail_storage):
+            with self.assertRaises(psycopg.errors.DivisionByZero):
+                recover(run)
+        pending = report(run, export=True)
+        self.assertIsNone(pending["intents"][0]["result"])
+        self.assertIsNotNone(pending["state"]["pending"])
+        self.assertGreater(Decimal(pending["state"]["reserved"]), 0)
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(lambda _: recover(run), range(2)))
+        self.assertEqual(results.count("idle"), 1)
+        self.assertEqual(Decimal(report(run)["state"]["cash"]), Decimal("15.96"))
+
+    def test_cutoffs_pause_gaps_and_unsent_supersession(self):
+        run = self.run_id()
+        self.assertIn("outside", observe(run, event("old", offset=-100)))
+        observe(run, event("buy"))
+        control(run, "pause", START + 1100)
+        self.assertEqual(recover(run), "idle")
+        self.assertEqual(Decimal(report(run)["state"]["reserved"]), 0)
+        self.assertIn("paused", observe(run, event("during", offset=1200)))
+        control(run, "resume", START + 2000)
+        self.assertIn("outside", observe(run, event("missed", offset=1500, received_ms=START + 2200)))
+        observe(run, event("approved", offset=3000))
+        sale = event("sale", "SELL", offset=3200)
+        self.assertIn("no copied", observe(run, sale))
+        self.assertEqual(recover(run), "idle")
+        control(run, "gap", START + 3300)
+        self.assertIn("gap", observe(run, event("new", offset=3400)))
+        control(run, "resume", START + 4000)
+        replay(run, [event("superseded", offset=5000), event("already-sold", "SELL", offset=5000)])
+        self.assertEqual(Decimal(report(run)["spendable_usd"]), 20)
+
+    def test_minimum_timing_zero_tolerance_and_conflict(self):
+        run = self.run_id()
+        book = event("x")["book"]
+        self.assertIn("minimum", observe(run, event("big", book=dict(book, minimum="30"))))
+        self.assertIn("timing", observe(run, event("unknown", book=None)))
+        self.assertIn("deviation", observe(run, event("mismatch", price="0.39")))
+        self.assertIn("conflicting", observe(run, event("big", price="0.50")))
+        self.assertTrue(report(run)["state"]["gap"])
+
+
+if __name__ == "__main__":
+    unittest.main()

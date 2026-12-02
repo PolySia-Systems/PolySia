@@ -1,0 +1,107 @@
+[
+  {
+    "id": "entry",
+    "leader": "0x1111111111111111111111111111111111111111",
+    "asset": "YES01",
+    "side": "BUY",
+    "source_ms": 1800000000900,
+    "received_ms": 1800000001000,
+    "price": "0.40",
+    "shares": "100",
+    "source_lot": "YES01-lot",
+    "source_lot_size": "100",
+    "book": {
+      "bid": "0.39",
+      "ask": "0.40",
+      "bid_size": "10",
+      "ask_size": "10",
+      "minimum": "1",
+      "tick": "0.01",
+      "source_ms": 1800000000950,
+      "received_ms": 1800000001000
+    }
+  },
+  {
+    "id": "partial-reduction",
+    "leader": "0x1111111111111111111111111111111111111111",
+    "asset": "YES01",
+    "side": "SELL",
+    "source_ms": 1800000001900,
+    "received_ms": 1800000002000,
+    "price": "0.39",
+    "shares": "30",
+    "source_lot": "YES01-lot",
+    "source_lot_size": "100",
+    "book": {
+      "bid": "0.39",
+      "ask": "0.40",
+      "bid_size": "2",
+      "ask_size": "2",
+      "minimum": "1",
+      "tick": "0.01",
+      "source_ms": 1800000001950,
+      "received_ms": 1800000002000
+    }
+  },
+  {
+    "id": "exit",
+    "leader": "0x1111111111111111111111111111111111111111",
+    "asset": "YES01",
+    "side": "SELL",
+    "source_ms": 1800000002900,
+    "received_ms": 1800000003000,
+    "price": "0.39",
+    "shares": "70",
+    "source_lot": "YES01-lot",
+    "source_lot_size": "100",
+    "book": {
+      "bid": "0.39",
+      "ask": "0.40",
+      "bid_size": "20",
+      "ask_size": "20",
+      "minimum": "1",
+      "tick": "0.01",
+      "source_ms": 1800000002950,
+      "received_ms": 1800000003000
+    }
+  },
+  {
+    "id": "second-entry",
+    "leader": "0x1111111111111111111111111111111111111111",
+    "asset": "NO02",
+    "side": "BUY",
+    "source_ms": 1800000003900,
+    "received_ms": 1800000004000,
+    "price": "0.40",
+    "shares": "100",
+    "source_lot": "NO02-lot",
+    "source_lot_size": "100",
+    "book": {
+      "bid": "0.39",
+      "ask": "0.40",
+      "bid_size": "4",
+      "ask_size": "4",
+      "minimum": "1",
+      "tick": "0.01",
+      "source_ms": 1800000003950,
+      "received_ms": 1800000004000
+    }
+  },
+  {
+    "id": "resolution",
+    "leader": "0x1111111111111111111111111111111111111111",
+    "asset": "NO02",
+    "side": "RESOLVE",
+    "source_ms": 1800000005000,
+    "received_ms": 1800000005000,
+    "payout": "1"
+  },
+  {
+    "id": "settlement-clock",
+    "leader": "0x1111111111111111111111111111111111111111",
+    "asset": "NO02",
+    "side": "TICK",
+    "source_ms": 1800000066000,
+    "received_ms": 1800000066000
+  }
+]

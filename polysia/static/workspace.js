@@ -92,8 +92,10 @@ async function loadBoard(append=false) {
 function showWorkspace() {
   const saved = location.hash === "#saved";
   byId("saved").hidden = !saved;
-  byId("discovery").hidden = saved;
-  for (const [id, active] of [["nav-discover",!saved],["nav-saved",saved]]) {
+  const runs = location.hash === "#runs";
+  byId("runs").hidden = !runs;
+  byId("discovery").hidden = saved || runs;
+  for (const [id, active] of [["nav-discover",!saved && !runs],["nav-saved",saved],["nav-runs",runs]]) {
     if (active) byId(id).setAttribute("aria-current","page");
     else byId(id).removeAttribute("aria-current");
   }
@@ -118,7 +120,12 @@ function renderSaved() {
   for (const item of workspace.drafts) {
     const row = element("div",undefined,"list-item"), name = element("strong",item.name);
     name.append(element("span","Budget $" + format(item.budget_usd),"subline"));
-    row.append(name,action("Edit",()=>openDraft({address:item.address},item)));
+    const buttons = element("div", undefined, "run-actions");
+    const startRun = action("Start Shadow", () => activateSaved(item, startRun));
+    buttons.append(action("Edit", () => openDraft({address:item.address},item)),
+      action("Duplicate", () => openDraft({address:item.address}, {...item,
+        id:crypto.randomUUID(), revision:0, name:(item.name.slice(0,74) + " copy")})), startRun);
+    row.append(name,buttons);
     drafts.append(row);
   }
 }
