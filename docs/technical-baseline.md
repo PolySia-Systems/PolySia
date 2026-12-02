@@ -72,6 +72,7 @@ The coordinator assigns a finite effort/time allowance and a **cumulative no-pro
 | Proof | Minimum useful evidence | What it does not establish |
 | --- | --- | --- |
 | Install and identify | Reproducible V2 install on the selected CPython 3.14 host; exact versions, origin, dependencies, and successful imports. | Production suitability or feature correctness. |
+| Official SDK public read | Pin the compatible published polymarket-client release; call a public SDK method without signing credentials on Helsinki. Record method, request scope, UTC observation time and actual response identity or count. | A separate required proof from the Nautilus adapter, with no order path or trading authority. |
 | Adapter/API fit | Actual installed Polymarket adapter loads representative public market metadata using the supported API; protocol/identifier mapping is inspectable. | Trading permissions or complete data coverage. |
 | Synthetic execution | A small controlled input produces a simulated order lifecycle, fill/result, and attributable output through the selected engine. | A venue fill; a dry-run connectivity check is not sufficient. |
 | Persistence | PostgreSQL 18 connection, minimum migrations, saved state surviving restart, and a controlled write-failure observation. | Complete financial recovery under every failure. |

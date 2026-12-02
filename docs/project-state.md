@@ -34,7 +34,7 @@ Record nonsecret identity and access references only. Secret values, database co
 **Status:** In progress.
 **Base / candidate revision:** Original planning source fded68147d0fbb60ff2cf8b0bb15ae492253a950; current candidates tracked by Git and task evidence.
 **Acceptance:** G00; applicable portions of Q02, A12, A18 and A19
-**Scope:** Actual target and instructions; exact V2/Python 3.14/PostgreSQL 18 pins; tiny engine-backed simulation; basic persistence; real observation/check/review/resume loop.
+**Scope:** Actual target and instructions; exact V2/Python 3.14/PostgreSQL 18 pins; official SDK public read; separate Nautilus adapter metadata; tiny engine-backed simulation; basic persistence; real observation/check/review/resume loop.
 **Excluded from M0 completion:** Complete product, all account routes, full financial recovery, brand approval, funded trades, paid ingestion and every optional skill.
 **Allowance:** Use Master Plan defaults; record actual start, time/consumption accounting and any justified adjustment before the investigation.
 **Next action:** Run the engine, runtime and handoff proofs and record outcomes.

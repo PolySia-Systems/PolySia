@@ -152,7 +152,8 @@ commitments as well as when a consequential delivery candidate is ready.
 
 Execute M0: verify and pin the latest suitable released Nautilus V2,
 CPython 3.14 and PostgreSQL 18 set; demonstrate a synthetic approved intent
-through the engine to a simulated result, installed-adapter public metadata,
+through the engine to a simulated result, a credential-free official SDK public read,
+separately exercised installed Nautilus adapter metadata,
 database migration/restart and controlled write-failure observations,
 observable commands, and one review plus safe stop/resume or cold handoff,
 including adoption of an accepted task revision and the representative
