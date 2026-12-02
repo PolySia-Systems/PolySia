@@ -36,12 +36,32 @@ function lock(value) {
 
 async function action(work) {
   if (busy) return;
+  const trigger = document.activeElement;
+  const member = trigger?.dataset.member;
   lock(true);
   try { await work(); }
-  catch (error) { notice(error.message + " Refresh saved evidence before retrying."); }
+  catch (error) {
+    let message = error.message;
+    if (current) {
+      try {
+        render(await request("joint-report", {replay:current.joint_replay}, "GET"));
+        message += " The latest saved evidence is shown.";
+      } catch {
+        message += " Showing the last loaded evidence. Refresh before retrying.";
+      }
+    } else {
+      message += " Check the inputs before retrying.";
+    }
+    notice(message);
+  }
   finally {
     lock(false);
     if (current) render(current);
+    if (document.activeElement === document.body && trigger) {
+      const replacement = member ? document.querySelector('[data-member="' + member + '"]') : trigger;
+      if (replacement?.isConnected && !replacement.disabled && !replacement.hidden) replacement.focus();
+      else if (current) $("account-heading").focus();
+    }
   }
 }
 
@@ -63,6 +83,7 @@ function memberCard(data, id) {
   const card = document.createElement("section");
   const button = element("button", state.paused ? "Resume entries" : "Pause entries");
   button.className = "outline";
+  button.dataset.member = id;
   button.ariaLabel = button.textContent + " for " + member.name;
   button.disabled = busy || data.finished || data.state.restore_hold;
   button.onclick = () => action(async () => {
