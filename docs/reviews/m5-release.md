@@ -1,0 +1,9 @@
+# Operator-staged app updates
+
+**Verdict** ACCEPT for Q02/A10/A12/A17 application-only Shadow updates at `c8a60c8f3422cd8436516863934334ad831d5018` relative to `2fe12e0dacf2d29c8db68a73c48d42c404b4b1a3`. A separate reviewer used its own Helsinki Compose project, actual Chrome and synthetic paused ledger. The coordinator installed the host units in that namespace. The reviewer controlled the failure timing and observed the outcome.
+
+The first candidates lost a browser-accepted request during restaging, admitted a new simulated IOC from the supported CLI after the final check, and missed a second durable request. The final implementation serializes acceptance and withdrawal, fences workspace connections throughout replacement, retains a hold across controller interruption, and rechecks durable requests with a systemd timer. Foreign Origin returned 403; unsupported fields and stale offer IDs were rejected.
+
+With the filesystem watcher deliberately stopped, the timer picked up the accepted request after the browser closed and reopened. Both services used image `sha256:cf1ac004bc9cba87edaf7e580b62e4cb7b08892c2b7541099c3df49c1e352656`. Running revision and source symlink matched. A later repeat kept the same container IDs and ledger. A transaction already in progress blocked replacement. An independent one-off CLI could not mutate the ledger after the final quiet check, after a controller crash, or while the failed update awaited recovery. Six discovery regressions including PostgreSQL passed.
+
+A forced post-start failure recovered the original image, source symlink and paused ledger. A subsequent compatible update succeeded. The additional coordinator exercise used an image that exited at startup, recovered the previous application, then installed the correct image. No external financial state or schema migration was part of these drills. [Commands and scope](../tasks/m5-release.md)
