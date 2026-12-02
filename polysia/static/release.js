@@ -9,6 +9,9 @@ const phases = {
   staged: "Ready to install",
   requested: "Request saved. You can close this page.",
   applying: "Installing. This workspace may briefly disconnect.",
+  rolling_back: "The operator is restoring the previous release.",
+  rollback_failed: "The operator needs to repair release recovery.",
+  rolled_back: "The previous release is running and verified.",
   verified: "Installed and checked on this host.",
   failed: "Installation needs operator attention."
 };
@@ -28,7 +31,7 @@ async function readRelease(submit = false) {
     feedback.textContent = [phases[data.phase] || "Unknown update state.", data.target, data.detail].filter(Boolean).join(" · ");
     apply.hidden = data.phase !== "staged";
     apply.disabled = false;
-    if (["requested","applying"].includes(data.phase)) timer = setTimeout(readRelease, 3000);
+    if (["requested","applying","rolling_back"].includes(data.phase)) timer = setTimeout(readRelease, 3000);
   } catch (error) {
     if (request !== serial) return;
     feedback.textContent = "Waiting for the workspace. " + error.message;

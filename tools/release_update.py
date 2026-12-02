@@ -178,7 +178,7 @@ WantedBy=multi-user.target
         command("systemctl", "is-active", self.project+"-update.path")
         if self.manifest.exists():
             last = json.loads(self.manifest.read_text())
-            check(last["phase"] == "verified",
+            check(last["phase"] in ("verified", "rolled_back"),
                   "Finish or recover the existing staged release before offering another.")
         health = status(self.project,self.port)
         check(health.get("ready") and health.get("mode") == "shadow" and health.get("live_enabled") is False,
@@ -199,13 +199,14 @@ WantedBy=multi-user.target
         self.publish(dict(id=uuid4().hex, phase="staged", detail="", base=previous, target=revision,
                           before=before[0], image=image))
 
-    def apply(self, job):
+    def apply(self, job, *, rollback=False):
         old, target = self.release(job["base"]), self.release(job["target"])
         check((self.root/"current").resolve() in (old,target), "Another installation replaced this release.")
-        check(all(x in (job["before"],job["image"]) for x in self.services(resuming=job["phase"] in ("failed","applying"))),
+        check(all(x in (job["before"],job["image"]) for x in self.services(resuming=job["phase"] in ("failed","applying","rolling_back","rollback_failed"))),
               "The running application differs from the staged images.")
-        check(self.image_revision(job["image"]) == job["target"], "The staged image failed verification.")
-        self.publish(dict(job,phase="applying",detail=""))
+        destination, image, revision = (old, job["before"], job["base"]) if rollback else (target, job["image"], job["target"])
+        check(self.image_revision(image) == revision, "Recovery image identity mismatch.")
+        self.publish(dict(job,phase="rolling_back" if rollback else "applying",detail=""))
         if self.compose(old,"exec","-T","--user","nobody","db","psql","-XqAt","-v","ON_ERROR_STOP=1",
                         "-d","polysia","-c",QUIET) != "t":
             raise UpdateError("Pause active supervision and resolve pending Shadow work before retrying.")
@@ -215,20 +216,21 @@ WantedBy=multi-user.target
                         "-d","polysia","-c",QUIET) != "t":
             self.compose(old,"start",*SERVICES)
             raise UpdateError("Activity changed during update. Previous services were restarted.")
-        command("docker","image","tag",job["image"],self.project+"-app")
-        self.compose(target,"up","--no-deps","--no-build","--pull","never","-d","--wait",
+        command("docker","image","tag",image,self.project+"-app")
+        self.compose(destination,"up","--no-deps","--no-build","--pull","never","-d","--wait",
                      "--wait-timeout","90",*SERVICES)
         health = status(self.project,self.port)
-        check(self.services() == [job["image"]]*2 and health.get("ready") and health.get("live_enabled") is False
-              and health.get("release",{}).get("source_revision") == job["target"],
+        check(self.services() == [image]*2 and health.get("ready") and health.get("live_enabled") is False
+              and health.get("release",{}).get("source_revision") == revision,
               "The updated services have not verified the target image and revision.")
         link = self.root/(".current-"+job["id"])
         link.unlink(missing_ok=True)
-        link.symlink_to(target)
+        link.symlink_to(destination)
         os.replace(link,self.root/"current")
-        self.publish(dict(job,phase="verified",detail=""))
+        self.publish(dict(job,phase="rolled_back" if rollback else "verified",
+                          detail=("Restored "+revision) if rollback else ""))
 
-    def process(self, retry=False):
+    def process(self, action):
         if not self.manifest.exists():
             return
         job = json.loads(self.manifest.read_text())
@@ -240,19 +242,23 @@ WantedBy=multi-user.target
             published = {}
         if (published.get("id"), published.get("phase")) != (job["id"], job["phase"]):
             self.publish(job)
-        if job["phase"] == "verified":
+        if job["phase"] in ("verified","rolled_back"):
             return
         marker = self.inbox / job["id"]
         if job["phase"] == "staged" and not marker.exists():
             return
-        if job["phase"] == "failed" and not retry:
+        if action == "rollback":
+            check(job["phase"] in ("failed","rollback_failed","rolling_back"),
+                  "An operator rollback requires a failed application-only update.")
+        if job["phase"] in ("failed","rollback_failed") and action == "process":
             return
+        rollback = action == "rollback" or job["phase"] in ("rolling_back","rollback_failed")
         check(stat.S_ISDIR(marker.lstat().st_mode), "Invalid release request marker.")
         try:
-            self.apply(job)
+            self.apply(job,rollback=rollback)
         except (UpdateError, OSError, subprocess.SubprocessError) as error:
             detail = str(error) if isinstance(error, UpdateError) else "Host operation interrupted. Inspect and retry."
-            self.publish(dict(job,phase="failed",detail=detail))
+            self.publish(dict(job,phase="rollback_failed" if rollback else "failed",detail=detail))
             raise
         marker.rmdir()
 
@@ -265,7 +271,7 @@ def main():
     stage = actions.add_parser("stage",help="Offer one operator-qualified immutable local image.")
     stage.add_argument("revision")
     stage.add_argument("image")
-    for action in ("enable","process","retry","status"):
+    for action in ("enable","process","retry","rollback","status"):
         actions.add_parser(action)
     args = parser.parse_args()
     check(os.geteuid() == 0, "Run this host operator command with installation privileges.")
@@ -277,7 +283,7 @@ def main():
         if args.action == "stage":
             install.stage(args.revision,args.image)
         elif args.action != "status":
-            install.process(retry=args.action == "retry")
+            install.process(args.action)
         if install.manifest.exists():
             print(json.dumps(json.loads(install.manifest.read_text()),sort_keys=True))
 
