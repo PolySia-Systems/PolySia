@@ -79,4 +79,3 @@ def schedule(request, members):
         for key in recipients:
             claims.append((event["received_ms"], bool(key), key, event["leader"], event["id"], index))
     return [[index, key] for _, _, key, _, _, index in sorted(claims)]
-
