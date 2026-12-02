@@ -1,0 +1,133 @@
+"""PostgreSQL and the real pinned Nautilus matching engine. Use an isolated test namespace."""
+
+import os
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
+from unittest.mock import patch
+from uuid import uuid4
+
+import psycopg
+
+from polysia import foundation
+from polysia.shadow import replay, report
+from polysia.shadow_cycle import control, observe, recover
+from polysia.shadow_store import create
+
+
+START = 1_800_000_000_000
+LEADER = "0x" + "1" * 40
+
+
+def event(name, side="BUY", asset="YES01", offset=1000, **changes):
+    when = START + offset
+    result = dict(id=name, leader=LEADER, asset=asset, side=side, source_ms=when - 100,
+                  received_ms=when, price="0.40" if side == "BUY" else "0.39",
+                  shares="100", source_lot="first-execution",
+                  book=dict(bid="0.39", ask="0.40", bid_size="2", ask_size="10",
+                            tick="0.01", minimum="1", source_ms=when - 50, received_ms=when))
+    return dict(result, **changes)
+
+
+@unittest.skipUnless(os.getenv("POLYSIA_SHADOW_TEST_DB") == "1", "requires explicitly isolated PostgreSQL")
+class ShadowCycle(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        foundation.migrate()
+
+    def run_id(self, policy=2):
+        with foundation.connect() as db:
+            return create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
+                          policy=policy, source="replay", start_ms=START)
+
+    def test_partial_match_reduction_exit_and_fee_reconciliation(self):
+        run = self.run_id()
+        buy = event("buy")
+        self.assertEqual(observe(run, buy), "recorded")
+        self.assertEqual(Decimal(report(run)["state"]["reserved"]), Decimal("9.999"))
+        self.assertEqual(len(recover(run)["fills"]), 1)
+        self.assertEqual(observe(run, buy), "duplicate")
+        self.assertEqual(observe(run, event("repeat", offset=1200)), "first entry already attempted for outcome")
+        self.assertIn("another source lot", observe(run, event("foreign", "SELL", offset=1400, source_lot="other")))
+        self.assertIn("missing", observe(run, event("unattributed", "SELL", offset=1500, source_lot=None)))
+        sell = event("reduce", "SELL", offset=2000, shares="30")
+        replay(run, [sell])
+        self.assertEqual(Decimal(report(run)["state"]["lots"]["YES01"]["size"]), 8)
+        close = event("exit", "SELL", offset=3000, shares="70")
+        close["book"]["bid_size"] = "20"
+        replay(run, [close])
+        export = report(run, export=True)
+        self.assertEqual(Decimal(export["state"]["cash"]), Decimal("19.821"))
+        self.assertEqual(Decimal(export["state"]["fees"]), Decimal(".079"))
+        self.assertEqual(Decimal(export["state"]["lots"]["YES01"]["size"]), 0)
+        self.assertEqual([o["result"]["status"] for o in export["intents"]], ["CANCELED", "CANCELED", "FILLED"])
+        self.assertEqual(recover(run), "idle")
+
+    def test_resolution_hold_zero_and_deferred_cash(self):
+        run = self.run_id(policy=1)
+        replay(run, [event("buy1"), event("buy2", asset="NO02", offset=1500)])
+        self.assertIn("holds", observe(run, event("sale", "SELL", offset=1800)))
+        replay(run, [event("resolution1", "RESOLVE", offset=2000, payout="1"),
+                     event("resolution2", "RESOLVE", asset="NO02", offset=2100, payout="0")])
+        snap = report(run)
+        self.assertEqual(Decimal(snap["spendable_usd"]), Decimal("11.92"))
+        self.assertEqual(Decimal(snap["pending_settlement_usd"]), 10)
+        replay(run, [event("clock", "TICK", offset=63000)])
+        snap = report(run, export=True)
+        self.assertEqual(Decimal(snap["spendable_usd"]), Decimal("21.92"))
+        self.assertEqual(Decimal(snap["pending_settlement_usd"]), 0)
+        self.assertEqual(sum(r["kind"] == "modeled_capital_return" for r in snap["journal"]), 2)
+
+    def test_persistence_fault_rollback_and_concurrent_redelivery(self):
+        run = self.run_id()
+        buy = event("buy")
+        with ThreadPoolExecutor(4) as pool:
+            outcomes = list(pool.map(lambda _: observe(run, buy), range(4)))
+        self.assertEqual(outcomes.count("recorded"), 1)
+        self.assertEqual(outcomes.count("duplicate"), 3)
+        def fail_storage(db, *_):
+            db.execute("SELECT 1 / 0")
+        with patch("polysia.shadow_cycle.save", side_effect=fail_storage):
+            with self.assertRaises(psycopg.errors.DivisionByZero):
+                recover(run)
+        pending = report(run, export=True)
+        self.assertIsNone(pending["intents"][0]["result"])
+        self.assertIsNotNone(pending["state"]["pending"])
+        self.assertGreater(Decimal(pending["state"]["reserved"]), 0)
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(lambda _: recover(run), range(2)))
+        self.assertEqual(results.count("idle"), 1)
+        self.assertEqual(Decimal(report(run)["state"]["cash"]), Decimal("15.96"))
+
+    def test_cutoffs_pause_gaps_and_unsent_supersession(self):
+        run = self.run_id()
+        self.assertIn("outside", observe(run, event("old", offset=-100)))
+        observe(run, event("buy"))
+        control(run, "pause", START + 1100)
+        self.assertEqual(recover(run), "idle")
+        self.assertEqual(Decimal(report(run)["state"]["reserved"]), 0)
+        self.assertIn("paused", observe(run, event("during", offset=1200)))
+        control(run, "resume", START + 2000)
+        self.assertIn("outside", observe(run, event("missed", offset=1500, received_ms=START + 2200)))
+        observe(run, event("approved", offset=3000))
+        sale = event("sale", "SELL", offset=3200)
+        self.assertIn("no copied", observe(run, sale))
+        self.assertEqual(recover(run), "idle")
+        control(run, "gap", START + 3300)
+        self.assertIn("gap", observe(run, event("new", offset=3400)))
+        control(run, "resume", START + 4000)
+        replay(run, [event("superseded", offset=5000), event("already-sold", "SELL", offset=5000)])
+        self.assertEqual(Decimal(report(run)["spendable_usd"]), 20)
+
+    def test_minimum_timing_zero_tolerance_and_conflict(self):
+        run = self.run_id()
+        book = event("x")["book"]
+        self.assertIn("minimum", observe(run, event("big", book=dict(book, minimum="30"))))
+        self.assertIn("timing", observe(run, event("unknown", book=None)))
+        self.assertIn("deviation", observe(run, event("mismatch", price=".39".rjust(4, "0"))))
+        self.assertIn("conflicting", observe(run, event("big", price="0.50")))
+        self.assertTrue(report(run)["state"]["gap"])
+
+
+if __name__ == "__main__":
+    unittest.main()
