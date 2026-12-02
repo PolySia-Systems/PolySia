@@ -1,0 +1,70 @@
+"""Loopback development service. The host publishes this through an SSH tunnel."""
+
+import json
+from html import escape
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib.util import find_spec
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from polysia.foundation import migrate, status
+
+if find_spec("polysia.discovery_web") is not None:
+    from polysia import discovery_web
+else:
+    discovery_web = None
+
+
+class Handler(BaseHTTPRequestHandler):
+    def reply(self, status_code: int, content_type: str, body: bytes):
+        self.send_response(status_code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_request(self, code="-", size="-"):
+        # Record HTTP results without URLs, query strings, cookies or payloads.
+        self.log_message("%s %s", self.command, code)
+
+    def do_GET(self):
+        self.dispatch("GET")
+
+    def do_POST(self):
+        self.dispatch("POST")
+
+    def dispatch(self, method):
+        path = urlsplit(self.path).path
+        if method == "GET" and path in ("/health", "/operations"):
+            return self.operations(path)
+        if discovery_web is not None and discovery_web.handle(self, method, path):
+            return
+        if method == "GET" and path == "/":
+            return self.operations(path)
+        self.reply(404, "text/plain; charset=utf-8", b"Page not found.")
+
+    def operations(self, path):
+        state = status()
+        code = 200 if state["ready"] else 503
+        if path == "/health":
+            return self.reply(code, "application/json", json.dumps(state).encode())
+        page = Path(__file__).with_name("operations.html").read_text(encoding="utf-8")
+        replacements = {
+            "STATUS": "Ready" if state["ready"] else "Needs attention",
+            "DETAIL": "Database and schema checks passed." if state["ready"]
+                      else "Check the database service, then run setup again.",
+            "DATABASE": state.get("database", "Unavailable"), "SCHEMA": state.get("schema", "Unavailable"),
+            "PYTHON": state["python"],
+        }
+        for key, value in replacements.items():
+            page = page.replace("{{" + key + "}}", escape(str(value)))
+        self.reply(code, "text/html; charset=utf-8", page.encode())
+
+
+if __name__ == "__main__":
+    migrate()
+    with ThreadingHTTPServer(("0.0.0.0", 8000), Handler) as server:
+        print("PolySia development HTTP service ready on port 8000.", flush=True)
+        server.serve_forever()

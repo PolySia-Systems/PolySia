@@ -9,9 +9,9 @@ The Master Plan owns the full criteria. This file maps them to milestones and ob
 
 | ID | Contract | First due / completion scope | Current result | Evidence |
 | --- | --- | --- | --- | --- |
-| G00 | Fresh foundation and independent-review check | M0 | unverified | None |
+| G00 | Fresh foundation and independent-review check | M0 | verified | [M0 candidate and independent review](reviews/m0.md) |
 | Q01 | Brand and rendered quality | M1 reference journey; every later offered screen/mode | unverified | None |
-| Q02 | Operator CLI | First delivered operator command; maintenance coverage by M5 | unverified | None |
+| Q02 | Operator CLI | First delivered operator command; maintenance coverage by M5 | partial | [M0 candidate and independent review](reviews/m0.md) |
 | A01 | Real discovery | M1 supported Predictions journey; remaining discovery/beginner scope tracked through M5 | unverified | None |
 | A02 | Builder and run lifecycle | M1 draft/preview; M2/M3 supported run/account lifecycle | unverified | None |
 | A03 | Policy edge cases | M2; relevant real execution at M4 | unverified | None |
@@ -23,14 +23,14 @@ The Master Plan owns the full criteria. This file maps them to milestones and ob
 | A09 | Returning user and accounts | M1 saved state; M3/M5 account and review lifecycle | unverified | None |
 | A10 | Failure and interface continuity | M1 and every affected UI increment | unverified | None |
 | A11 | Everyday configuration | First offered setting; financial revisions by M2/M4 | unverified | None |
-| A12 | Operator journey | M0 documented foundation; M1 installed access; broader maintenance by M5 | unverified | None |
+| A12 | Operator journey | M0 documented foundation; M1 installed access; broader maintenance by M5 | partial | [M0 candidate and independent review](reviews/m0.md) |
 | A13 | Component removal and return | M2 worker lifecycle; M4 financial handover | unverified | None |
 | A14 | Load and pause | M2 declared Shadow load; M4 live load/control | unverified | None |
 | A15 | Data recovery and comparison | First persistent observation; claimed comparisons when offered | unverified | None |
 | A16 | Financial evidence and export | M2 simulated evidence; M4 actual evidence; maintenance export by M5 | unverified | None |
 | A17 | Update and host loss | First supported release/update/recovery; full owner maintenance by M5 | unverified | None |
-| A18 | Execution continuity | M0 and every meaningful handoff | unverified | None |
-| A19 | Trusted acceptance and input boundaries | M0 harness; financial effect boundary before M4 | unverified | None |
+| A18 | Execution continuity | M0 and every meaningful handoff | partial | [M0 candidate and independent review](reviews/m0.md) |
+| A19 | Trusted acceptance and input boundaries | M0 harness; financial effect boundary before M4 | partial | [M0 candidate and independent review](reviews/m0.md) |
 
 “First due” does not waive later parts of the criterion. Unsupported capabilities remain explicit product gaps unless an authorized scope decision changes the Master Plan. The financial journey's additional requirements in §11 apply whenever their corresponding capability is offered.
 

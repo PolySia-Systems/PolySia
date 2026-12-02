@@ -76,7 +76,7 @@ Install only reviewed, relevant, compatible capabilities using existing authoriz
 
 ## Commands and project records
 
-**This is a planning-only repository baseline. Application run/test/build/install commands do not exist yet.** M0 must choose and implement one small authoritative command surface, document it in `README.md`, and replace this notice with verified command pointers. Do not claim `make test`, `pnpm test`, a deployment command or a CLI subcommand works merely because it appears in a plan.
+Use the operator commands in [README.md](README.md#run-the-development-release) and `python3 tools/ops.py --help` for current setup, startup, focused probes and diagnostics. Verify the candidate build before updating acceptance.
 
 The eventual command surface covers environment setup, app start/stop, focused checks, build, diagnostics and the supported database lifecycle. CI calls the same underlying checks. Start with the smallest meaningful set; add backup/restore/upgrade as their outcomes become due.
 
