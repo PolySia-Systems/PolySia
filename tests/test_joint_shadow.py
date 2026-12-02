@@ -115,6 +115,44 @@ class JointReplay(unittest.TestCase):
         self.assertEqual(D(r["shared_spendable_usd"]), D("2.02"))
         self.assertEqual(D(self.complete(run)["shared_spendable_usd"]), D("6.02"))
 
+    def test_market_receipts_supersede_attached_books_before_strategy_decisions(self):
+        revs = self.drafts((A, B))
+        early = observation("old", A, 200, source_ms=START + 70)
+        early["book"].update(source_ms=START + 90, received_ms=START + 100, ask_size="4")
+        late = observation("new", B, 300, source_ms=START + 120)
+        late["book"].update(source_ms=START + 150, received_ms=START + 160, ask_size="4")
+        def result(first, second):
+            run = joint.create(uuid4(), revs, "4.04", START, [second, first])
+            return self.complete(run)["state"]
+        st = result(early, late)
+        fills = [j for j in st["journal"] if j["kind"] == "matched"]
+        self.assertEqual(len(fills), 1)
+        self.assertEqual(fills[0]["order"]["book"]["source_ms"], START + 150)
+        self.assertEqual(D(fills[0]["result"]["fills"][0]["size"]), 4)
+        self.assertEqual(D(st["cash_usd"]), D("2.02"))
+        higher = dict(late, book=dict(late["book"], ask="0.80"))
+        self.assertEqual(D(result(early, higher)["cash_usd"]), D("4.04"))
+        delayed = dict(late, book=dict(late["book"], received_ms=START + 250))
+        self.assertIn("prior simulated consumption", result(early, delayed)["journal"][-1]["kind"])
+        fresh = dict(late, book=dict(late["book"], source_ms=START + 220, received_ms=START + 250))
+        self.assertEqual(D(result(early, fresh)["cash_usd"]), 0)
+
+    def test_invalid_clock_cannot_return_cash_and_control_history_survives_cycles(self):
+        revs = self.drafts()
+        buy = observation()
+        resolve = dict(id="resolved", leader=A, asset="YES01", side="RESOLVE",
+                       source_ms=START + 250, received_ms=START + 300, payout="1")
+        clock = dict(resolve, id="clock", side="TICK", received_ms=START + 60300, source_ms=START + 60500)
+        run = joint.create(uuid4(), revs, "4.04", START, [buy, resolve, clock])
+        for _ in range(2):
+            for action in ("pause", "resume"):
+                joint.control(run, action, revs[0][0])
+        st = self.complete(run)["state"]
+        self.assertEqual([x["action"] for x in st["controls"]], ["pause", "resume"] * 2)
+        self.assertEqual(st["clock_ms"], START + 300)
+        self.assertEqual(D(st["cash_usd"]), D("1.515"))
+        self.assertEqual(sum(D(m["lots"]["YES01"]["receivable_usd"]) for m in st["members"].values()), 5)
+
     def test_conflicts_revision_trace_and_market_constraints(self):
         revs = self.drafts()
         e = observation()

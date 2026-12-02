@@ -6,7 +6,7 @@ from uuid import uuid5
 from psycopg.types.json import Jsonb
 
 from polysia.foundation import connect, validate_mode
-from polysia.joint_tape import PRIORITY, canonical_request, schedule
+from polysia.joint_tape import PRIORITY, canonical_request, current_book, schedule
 from polysia.shadow_cycle import CENT, MAX_DELAY_MS, fee
 
 
@@ -40,7 +40,7 @@ def create(run, drafts, cash, start_ms, events):
                       settlement_model="Payout becomes spendable at the first event at least 60 seconds after receipt.",
                       valuation="Open shares are unmarked. Outcomes apply only to this replay.")
         state = dict(cursor=0, clock_ms=start_ms, cash_usd=request["starting_cash_usd"], fees_usd="0",
-                     pending=None, remaining_asks={}, newest_books={}, terminal={}, journal=[], restore_hold=False,
+                     pending=None, remaining_asks={}, last_fills={}, terminal={}, journal=[], controls=[], restore_hold=False,
                      members={k:dict(available_usd=m["budget_usd"], fees_usd="0", lots={}, paused=False,
                                      floor_ms=start_ms) for k, m in members.items()})
         db.execute("INSERT INTO shadow_joint_replays VALUES (%s,%s,%s,%s)",
@@ -104,7 +104,7 @@ def _resolve(state, event):
     return "modeled resolution"
 
 
-def _entry(run, cfg, state, member_id, event):
+def _entry(run, cfg, state, member_id, event, book):
     member = state["members"][member_id]
     asset = event["asset"]
     when = event["received_ms"]
@@ -116,13 +116,10 @@ def _entry(run, cfg, state, member_id, event):
         return "resolved or already attempted outcome"
     if when - event["source_ms"] > MAX_DELAY_MS:
         return "leader observation exceeded 30-second delay"
-    book = event.get("book")
     if not book or not (event["source_ms"] <= book["received_ms"] <= when
                         and when - book["received_ms"] <= MAX_DELAY_MS
                         and 0 <= book["received_ms"] - book["source_ms"] <= MAX_DELAY_MS):
         return "missing or stale follower book timing"
-    if book["source_ms"] < state["newest_books"].get(asset, 0):
-        return "superseded follower book"
     bid, ask, tick = (D(book[k]) for k in ("bid", "ask", "tick"))
     if not (bid < ask < 1 and bid % tick == 0 and ask % tick == 0):
         return "invalid spread or price increment"
@@ -131,6 +128,9 @@ def _entry(run, cfg, state, member_id, event):
     if ask > D(event["price"]):
         return "price exceeds leader limit"
     key = f"{asset}/{book['source_ms']}/ask"
+    last = state["last_fills"].get(asset)
+    if last and key != last["ask_key"] and book["source_ms"] <= last["decision_ms"]:
+        return "new snapshot predates or coincides with prior simulated consumption"
     depth = state["remaining_asks"].get(key, book["ask_size"])
     if D(depth) <= 0:
         return "shared ask depth exhausted"
@@ -170,6 +170,8 @@ def _post(state):
             or debit > min(D(intent["reserve_usd"]), cash, D(member["available_usd"]))):
         raise RuntimeError("Shared book, approved IOC or cash reservation did not reconcile")
     state["remaining_asks"][intent["ask_key"]] = str(depth - shares)
+    if shares:
+        state["last_fills"][order["asset"]] = dict(ask_key=intent["ask_key"], decision_ms=intent["received_ms"])
     state["cash_usd"] = str(cash - debit)
     state["fees_usd"] = str(D(state["fees_usd"]) + cost)
     member["available_usd"] = str(D(member["available_usd"]) - debit)
@@ -204,11 +206,8 @@ def advance(run):
         if not in_window:
             decision = "outside replay window"
         elif event["side"] == "BUY":
-            book = event.get("book")
-            if book and book["source_ms"] <= book["received_ms"] <= when:
-                asset = event["asset"]
-                state["newest_books"][asset] = max(book["source_ms"], state["newest_books"].get(asset, 0))
-            decision = _entry(run, config, state, member_id, event)
+            book = current_book(request["events"], event["asset"], when)
+            decision = _entry(run, config, state, member_id, event, book)
         elif event["side"] == "RESOLVE":
             decision = _resolve(state, event)
         else:
@@ -235,14 +234,20 @@ def control(run, action, member_id=None):
                 raise ValueError("Choose a member draft UUID and pause or resume")
             member = state["members"][key]
             if action == "pause":
-                member["paused_at_cursor"] = state["cursor"]
+                if not member["paused"]:
+                    state["controls"].append(dict(action=action, member=key, cursor=state["cursor"],
+                                                  clock_ms=state["clock_ms"]))
                 member["paused"] = True
                 pending = state["pending"]
                 if pending and pending["member"] == key:
                     state["journal"].append(dict(pending, kind="unsent_entry_suppressed"))
                     state.update(pending=None, cursor=state["cursor"] + 1)
             elif member["paused"]:
-                member.update(paused=False, floor_ms=state["clock_ms"], resumed_at_cursor=state["cursor"])
+                if len(state["controls"]) >= 128:
+                    raise ValueError("Joint replay control history limit reached. Entries stay paused.")
+                state["controls"].append(dict(action=action, member=key, cursor=state["cursor"],
+                                              clock_ms=state["clock_ms"]))
+                member.update(paused=False, floor_ms=state["clock_ms"])
         _save(db, run, state)
     return dict(action=action, replay=str(run), member=str(member_id) if member_id else None)
 

@@ -39,24 +39,32 @@ def canonical_request(drafts, cash, start_ms, events):
         if side == "BUY":
             number(event["price"], maximum=Decimal(1))
             number(event["shares"])
-            book = event.get("book")
-            if book is not None:
-                for field in ("received_ms", "source_ms"):
-                    timestamp(book[field])
-                for field in BOOK_FACTS:
-                    if field in ("bid", "ask", "tick"):
-                        number(book[field], maximum=Decimal(1), places=4)
-                    else:
-                        number(book[field], places=2, zero=field != "minimum")
-                identity = (event["asset"], book["source_ms"])
-                facts = tuple(Decimal(book[f]) for f in BOOK_FACTS)
-                if snapshots.setdefault(identity, facts) != facts:
-                    raise ValueError("Conflicting depth or market rules for the same book snapshot")
+        book = event.get("book")
+        if book is not None:
+            for field in ("received_ms", "source_ms"):
+                timestamp(book[field])
+            for field in BOOK_FACTS:
+                if field in ("bid", "ask", "tick"):
+                    number(book[field], maximum=Decimal(1), places=4)
+                else:
+                    number(book[field], places=2, zero=field != "minimum")
+            identity = (event["asset"], book["source_ms"])
+            facts = tuple(Decimal(book[f]) for f in BOOK_FACTS)
+            if snapshots.setdefault(identity, facts) != facts:
+                raise ValueError("Conflicting depth or market rules for the same book snapshot")
         identity = (event["leader"], event["id"])
         if unique.setdefault(identity, event) != event:
             raise ValueError("Conflicting source observation identity")
     ordered = sorted(unique.values(), key=lambda e: (e["received_ms"], e["leader"], e["id"]))
     return dict(revisions=revisions, starting_cash_usd=f"{capital:.2f}", start_ms=timestamp(start_ms), events=ordered)
+
+
+def current_book(events, asset, when):
+    """Books have their own receive clock. A later source event may carry an already received quote."""
+    arrived = (e["book"] for e in events if e["asset"] == asset and e.get("book")
+               and e["book"]["source_ms"] <= e["book"]["received_ms"] <= when)
+    # A redelivery of immutable market facts does not refresh their age or replenish depth.
+    return max(arrived, key=lambda b: (b["source_ms"], -b["received_ms"]), default=None)
 
 
 def schedule(request, members):
