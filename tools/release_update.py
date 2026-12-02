@@ -235,7 +235,11 @@ WantedBy=multi-user.target
         job = json.loads(self.manifest.read_text())
         # Recover an interrupted publication from the trusted host record.
         notice = self.state/"notice.json"
-        if not notice.is_file() or json.loads(notice.read_text()).get("phase") != job["phase"] or json.loads(notice.read_text()).get("id") != job["id"]:
+        try:
+            published = json.loads(notice.read_text())
+        except (FileNotFoundError, ValueError):
+            published = {}
+        if (published.get("id"), published.get("phase")) != (job["id"], job["phase"]):
             self.publish(job)
         if job["phase"] == "verified":
             return
