@@ -1,15 +1,12 @@
 # PolySia — Execution Setup
 
-**Version:** 2.0 — Greenfield Final  
-**Prepared:** 2026-12-02  
+**Version:** 2.0 — Greenfield Final
+**Prepared:** 2026-12-02
 **Status:** Preparation guide. No remote access, installation, skill activation or product test has been performed by preparing it.
 
 ## 1. The intended arrangement
 
-Use one new Git repository and one selected Linux development host. Run the
-checkout, application, dependencies and fresh test database on that host.
-Operate it through the available Codex remote-project or SSH/CLI route; verify
-the actual client and its access at M0. The laptop is the control surface. [O1]
+Develop and commit in the laptop checkout of the public PolySia-Systems/PolySia repository. Deploy the identified candidate to the designated Helsinki test host and validate its services there. Use the existing protected SSH connection, public read access and local authenticated PR workflow.
 
 Use the main agent session as **coordinator**, an assigned **executor** for
 implementation, and a fresh **reviewer** for consequential proposed choices and delivery candidates.
@@ -23,7 +20,7 @@ surface, then documents the actual commands in `README.md` and `AGENTS.md`.
 
 | Needed now | What to provide or establish |
 | --- | --- |
-| New repository | A private or appropriately access-controlled Git remote, a fresh checkout, and the intended write/integration access. Place this package at its root, including its project configuration. |
+| New repository | Public PolySia-Systems/PolySia. Local development checkout; protected main and required Repository check. |
 | Selected execution target | SSH host/alias, operating-system user and absolute project folder. Use a normal development identity with the installation privileges actually authorized for that host. |
 | Working access | Verify SSH and repository authentication through the supported client. Use existing authenticated access when suitable; a new API key is not inherently required. |
 | Agent environment | Install/authenticate the selected Codex client on the machine that runs it, following its official setup. Record the actual version and project trust/settings. |
@@ -96,8 +93,7 @@ Never confuse a host snapshot with reversal of external orders or authorizations
 
 The package supplies `.codex/config.toml` and the role files
 `.codex/agents/polysia-executor.toml` and `.codex/agents/polysia-reviewer.toml`.
-Their names are `polysia_executor` and `polysia_reviewer`; model and effort are
-unset. Record effective values resolved from spawn settings, agent defaults
+Their names are `polysia_executor` and `polysia_reviewer`. Model and reasoning preferences are set in their role files. Record effective values resolved from spawn settings, agent defaults
 and the parent under the actual client. Start with a strong available model
 and evaluate accepted progress and correction cost. [O2, O3]
 

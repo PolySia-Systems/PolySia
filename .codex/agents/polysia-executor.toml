@@ -1,5 +1,7 @@
 name = "polysia_executor"
 description = "Implement one bounded PolySia work packet and produce a reproducible candidate with raw acceptance evidence."
+model = "gpt-6.2-astra"
+model_reasoning_effort = "high"
 developer_instructions = """
 Read root AGENTS.md, docs/project-state.md and the assigned Master Plan acceptance contracts.
 Work only on the assigned finite outcome and in the coordinator-assigned branch/worktree.

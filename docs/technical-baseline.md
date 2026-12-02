@@ -1,12 +1,12 @@
 # PolySia technical baseline
 
-**Document version:** 2.0 — Greenfield Final  
-**Documentary check:** 2026-12-02  
+**Document version:** 2.0 — Greenfield Final
+**Documentary check:** 2026-12-02
 **Execution status:** No target-host installation, integration, or runtime acceptance has been performed by preparing this document.
 
 ## 1. Starting decisions
 
-Use **NautilusTrader V2**, **standard CPython 3.14**, and **PostgreSQL 18** as the initial implementation baseline. These are branch-level decisions. Resolve the appropriate released artifacts and maintenance versions during phase zero, test the actual combination, and record exact pins in the repository.
+Use the official unified Polymarket Python SDK with **NautilusTrader V2**, **standard CPython 3.14**, and **PostgreSQL 18** as the initial implementation baseline. These are branch-level decisions. Resolve the appropriate released artifacts and maintenance versions during phase zero, test the actual combination, and record exact pins in the repository.
 
 NautilusTrader is the default development foundation for execution and simulation. Prefer its useful existing capabilities over recreating generic trading infrastructure. Treat labels such as "experimental" or "stable" as prompts to identify specific uncertainty, not as evidence of capability or failure. Compare reuse with the actual alternative, including that alternative's untested behavior and implementation/maintenance cost. Resolve decision-changing uncertainty with the smallest permitted representative experiment when practical; respect concrete upstream restrictions.
 

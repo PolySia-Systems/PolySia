@@ -1,7 +1,7 @@
 # PolySia — final planning-package checks
 
-**Date:** 2026-12-02  
-**Package:** 2.0 — Greenfield Final  
+**Date:** 2026-12-02
+**Package:** 2.0 — Greenfield Final
 **Scoped review verdict:** ACCEPT for beginning the bounded M0 implementation.
 
 ## What was reviewed
@@ -26,6 +26,8 @@ One material instruction conflict was corrected: the executor role now follows t
 | Reviewed identity | The independent reviewer and package assembler computed the same 14-source aggregate below |
 
 ## Identity and reproduction
+
+This receipt and the root SHA256SUMS describe the original submitted package at Git commit fded68147d0fbb60ff2cf8b0bb15ae492253a950. Verify the manifest against that revision. Subsequent project decisions and software are identified by their own Git revisions.
 
 Reviewed source aggregate SHA-256:
 

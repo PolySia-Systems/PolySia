@@ -1,5 +1,7 @@
 name = "polysia_reviewer"
 description = "Independently review consequential PolySia choices and delivery candidates against product outcomes and actual evidence."
+model = "gpt-6.2-astra"
+model_reasoning_effort = "xhigh"
 developer_instructions = """
 Read root AGENTS.md and the assigned product/acceptance contracts from the repository.
 Review the supplied proposal or base/candidate revisions plus raw artifacts. Form your own judgment.

@@ -1,9 +1,9 @@
 # PolySia — current project state
 
-**Plan:** 2.0 — Greenfield Final  
-**Prepared:** 2026-12-02  
-**Product status:** Not implemented.  
-**Current stage:** Planning package prepared; actual M0 execution has not started.
+**Plan:** 2.0 — Greenfield Final
+**Prepared:** 2026-12-02
+**Product status:** M0 implementation in progress. Acceptance evidence is recorded separately.
+**Current stage:** Laptop implementation and Helsinki qualification.
 
 This is the active state entry point. Keep current decisions, actionable facts and links here; move completed task details to their task records without removing evidence.
 
@@ -11,17 +11,17 @@ This is the active state entry point. Keep current decisions, actionable facts a
 
 | Field | Current value |
 | --- | --- |
-| Repository URL / root | Not supplied; record the selected checkout |
-| Main branch and active revision | Not established; record actual values at execution entry |
-| Execution host / OS / architecture | Not supplied or inspected |
-| Selected agent client/version and model | Not established; record actual availability |
-| Effective instruction sources | Not inspected on the execution host |
+| Repository URL / root | https://github.com/PolySia-Systems/PolySia ; local development checkout |
+| Main branch and active revision | Protected main. See task branch and Git history for candidate identities. |
+| Execution host / OS / architecture | Helsinki test host, Ubuntu 26.04 LTS x86_64; SSH, Git and Docker verified |
+| Selected agent client/version and model | Local Codex. Project preferences in .codex/config.toml and both role files. |
+| Effective instruction sources | Owner instructions, global guidance, repository AGENTS.md and scoped role instructions |
 | UI access route / observation tool | Not established |
 | Runtime/dependency locks | Not created; documentary versions are in `technical-baseline.md` |
 | Database / migration identity | Not provisioned or tested |
-| Skills/plugins installed | None established by this package; actual host inventory pending |
+| Skills/plugins installed | Local Addy workflows, UI/UX Pro Max, Impeccable and Playwright discoverable; record representative use at the relevant milestone. |
 | Test/review resource isolation | Not established |
-| CI / trusted integration enforcement | Not configured or verified |
+| CI / trusted integration enforcement | PR + required Repository check from GitHub Actions, administrator enforcement, zero required GitHub approvals; separate candidate review is procedural. |
 | Funded trading authority | None established by this package |
 | Paid data/background consumption | None established by this package |
 
@@ -29,18 +29,18 @@ Record nonsecret identity and access references only. Secret values, database co
 
 ## 2. Current task
 
-**ID:** M0 — Fresh foundation and decisive proof  
-**Owner:** Coordinator, to be assigned in the selected execution environment  
-**Status:** Not started  
-**Base / candidate revision:** Not established  
-**Acceptance:** G00; applicable portions of Q02, A12, A18 and A19  
-**Scope:** Actual target and instructions; exact V2/Python 3.14/PostgreSQL 18 pins; tiny engine-backed simulation; basic persistence; real observation/check/review/resume loop.  
-**Excluded from M0 completion:** Complete product, all account routes, full financial recovery, brand approval, funded trades, paid ingestion and every optional skill.  
-**Allowance:** Use Master Plan defaults; record actual start, time/consumption accounting and any justified adjustment before the investigation.  
-**Next action:** Follow the coordinator startup prompt in `POLYSIA_EXECUTION_SETUP.md` on the selected fresh target. Establish working commands in `README.md`; they do not exist yet.  
+**ID:** M0 — Fresh foundation and decisive proof
+**Owner:** Coordinator, with bounded engine and runtime execution packets.
+**Status:** In progress.
+**Base / candidate revision:** Original planning source fded68147d0fbb60ff2cf8b0bb15ae492253a950; current candidates tracked by Git and task evidence.
+**Acceptance:** G00; applicable portions of Q02, A12, A18 and A19
+**Scope:** Actual target and instructions; exact V2/Python 3.14/PostgreSQL 18 pins; tiny engine-backed simulation; basic persistence; real observation/check/review/resume loop.
+**Excluded from M0 completion:** Complete product, all account routes, full financial recovery, brand approval, funded trades, paid ingestion and every optional skill.
+**Allowance:** Use Master Plan defaults; record actual start, time/consumption accounting and any justified adjustment before the investigation.
+**Next action:** Run the engine, runtime and handoff proofs and record outcomes.
 **Next product outcome:** M1 real discovery → trader inspection → saved selection → saved/editable draft and faithful preview.
 
-M0 has no observed results yet. A documentary version check is not an M0 pass. If a capability is blocked, record the precise failed step and proceed only with independent work on verified foundations.
+The preflight established host access and repository permissions. Product proofs are pending. A documentary version check is not an M0 pass. If a capability is blocked, record the precise failed step and proceed only with independent work on verified foundations.
 
 ## 3. Accepted planning decisions
 
@@ -61,8 +61,8 @@ These are planning decisions, not claims that an implementation works. The coord
 
 | Needed by | Input | Why / who acts |
 | --- | --- | --- |
-| Before actual M0 | New repository identity and selected SSH/remote project target | Owner identifies the target; executor inspects accessible facts |
-| Before target changes | Actual write/install permissions and existing agent/Git authentication | Owner provides access through the normal protected route; no token in chat or Git URL |
+| Before actual M0 | Repository and Helsinki development target supplied | Verified through GitHub and SSH |
+| Before target changes | Routine development/installation on the designated test host authorized | No new owner input required |
 | M0 observation | A supported browser route to the installed app | Executor configures an authorized local/tunnel route; SSH alone is not evidence |
 | First UI feedback | Owner tries the delivered journey and reports confusion/preferences | Human usability evidence; pending feedback does not block unrelated work |
 | M0/M1 feasibility, when decision-changing | Intended existing-account wallet type/connection route, nonsecret facts only | Establish before a foundational account-specific commitment; if unknown, record the gap and continue independent work |

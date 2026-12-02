@@ -1,6 +1,6 @@
 # PolySia — acceptance and evidence index
 
-**Baseline:** Master Plan 2.0 — Greenfield Final, §11.  
+**Baseline:** Master Plan 2.0 — Greenfield Final, §11.
 **Initial state:** Every application requirement below is **unverified**. Evidence is created by the actual work against the declared scope and candidate.
 
 The Master Plan owns the full criteria. This file maps them to milestones and observed evidence; do not copy all requirements into another competing specification. A milestone can verify a declared supported subset while broader scope remains open.

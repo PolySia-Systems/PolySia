@@ -1,8 +1,8 @@
 # PolySia — Master Plan
 
-**Document version:** 2.0 — Greenfield Final  
-**Updated:** 2 December 2026  
-**Language:** English  
+**Document version:** 2.0 — Greenfield Final
+**Updated:** 2 December 2026
+**Language:** English
 **Status:** Planning baseline for a new implementation. No application, host readiness, installed skill, engine integration, acceptance result or funded-trading permission is established by this document. Start with the bounded foundation milestone M0 in §10.
 
 ## 1. Purpose and authority
@@ -177,7 +177,7 @@ Resolve the exact version at M0 from official release/package records, record th
 
 Current V2 documentation warns that plain installation can resolve to V1. Verify the installed `2.` version and actual imported API; installation success alone does not satisfy this baseline. Standard CPython 3.14 is within the documented V2 support range, but the complete dependency set and actual host still require testing. Do not replace system Python. [N9, PY1]
 
-The official SDK/API and the engine can coexist with distinct ownership. Use current official SDK/API capabilities for discovery, account authorization or a demonstrated adapter gap. Keep **one authoritative route for each order** and a narrow integration boundary. An SDK is not a second production runner or a shortcut around reservations, identity, reconciliation or pauses.
+Use the newest compatible official release of Polymarket's unified Python SDK (polymarket-client, upstream Polymarket/py-sdk) alongside NautilusTrader V2. Exercise an actual supported SDK workflow. Use it for public discovery, account authorization or a demonstrated adapter gap. Nautilus owns order submission. Keep **one authoritative route for each order** and a narrow integration boundary. An SDK is not a second production runner or a shortcut around reservations, identity, reconciliation or pauses.
 
 ### Reuse boundary
 
@@ -241,7 +241,7 @@ Track intent, unfilled order remainder, matched fills and settlement separately.
 
 ## 7. Reuse policy for the rest of the product
 
-Evaluate mature reusable capabilities before implementing generic infrastructure. Choose them when they reduce total delivery and maintenance effort. Check consequential gaps, released behavior, installation/upgrade burden, licensing/attribution and recovery in a short task decision; do not launch separate audit projects. Custom work should fill demonstrated gaps or provide PolySia-specific value.
+Before building a new capability, independently look for existing project code, upstream products, modules, components and skills that solve the user's actual problem. Include suitable published experimental releases. For a consequential choice, record the candidate used, the smallest adaptation, any remaining gap and the representative evidence. A reviewer checks the actual implementation against these claims before expansion. Choose them when they reduce total delivery and maintenance effort. Check consequential gaps, released behavior, installation/upgrade burden, licensing/attribution and recovery in a short task decision; do not launch separate audit projects. Custom work should fill demonstrated gaps or provide PolySia-specific value.
 
 Treat labels such as experimental, stable, mature, modern or professional as prompts for a specific intended-use question. A label alone establishes neither fitness nor failure. Use exact-version evidence and, when uncertainty can change the decision, the smallest permitted representative experiment. An authoritative mandatory incompatibility can already settle a question. Compare adoption and rejection using comparable evidence, including the actual alternative's untested behavior and the costs of integration, validation, operation, maintenance and AI execution. A successful narrow experiment establishes only its observed scope; respect concrete upstream restrictions and mode-specific release gates.
 
@@ -260,7 +260,7 @@ NautilusTrader 2.x, standard CPython 3.14 and PostgreSQL 18 are selected startin
 
 Use existing tooling for low-maintenance update proposals and affected checks where useful. A newer release is a proposal, not a moving milestone target or automatic live upgrade. Preserve upstream production restrictions (§5); dated version examples do not select the implementation. Separate engine changes from unrelated upgrades when useful for diagnosis.
 
-Prefer the official SDK when its tested release reduces the job; use documented APIs for necessary gaps behind the same boundary. New integrations with Polymarket's Predictions Data API should target its current V2 contract; Perps and optional providers retain their own verified contracts. Data response version, market trading protocol and SDK package version are separate compatibility decisions; a single “V2 supported” flag is insufficient. Pin selected artifacts and verify required methods rather than adopting every latest prerelease. [D6, D7]
+The official SDK is a required dependency. Verify its exact release and behavior on Helsinki. Use documented direct reads only for demonstrated gaps behind the same integration boundary. New integrations with Polymarket's Predictions Data API should target its current V2 contract; Perps and optional providers retain their own verified contracts. Data response version, market trading protocol and SDK package version are separate compatibility decisions; a single “V2 supported” flag is insufficient. Pin selected artifacts and verify required methods rather than adopting every latest prerelease. [D6, D7]
 
 For a React implementation, shadcn/ui is a reasonable starting candidate. Choose one supported primitive foundation after checking the current official documentation; do not mix Base UI and Radix examples or treat a remembered default as the selected implementation. [U1]
 
@@ -406,7 +406,7 @@ Reuse the export path for a selected run/period containing mode/account, effecti
 
 ## 10. Delivery sequence and engineering harness
 
-Use one project and finite, reviewable outcomes. A harness means repeatable work, observable results, feedback, enforced checks where available and recoverable state. Installing skills or opening several agent chats does not establish it. Use the existing coding harness; do not build a custom orchestrator before product value.
+Develop and commit on the owner's laptop. Deploy each review candidate to the designated disposable Helsinki Linux host for practical validation. Publish the plan, code, decisions and sanitized evidence in PolySia-Systems/PolySia. Keep credentials and operational account data outside Git. Use one project and finite, reviewable outcomes. A harness means repeatable work, observable results, feedback, enforced checks where available and recoverable state. Installing skills or opening several agent chats does not establish it. Use the existing coding harness; do not build a custom orchestrator before product value.
 
 ### Milestones and dependencies
 

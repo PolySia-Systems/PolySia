@@ -2,15 +2,15 @@
 
 PolySia is a planned self-hosted Polymarket discovery and copy-trading product. This repository starter defines a new implementation, with **NautilusTrader V2, standard CPython 3.14 and PostgreSQL 18** as its initial technical baseline.
 
-**Current status:** planning and execution instructions only. No application, target-host setup, installed skills, runtime compatibility, trading permission or product acceptance is established by these files. All application evidence starts unverified.
+**Current status:** M0 is underway. The acceptance ledger records the evidence for each delivered scope.
 
 For a simple Persian owner guide, read [START_HERE_FA.md](START_HERE_FA.md).
 
 ## Start
 
-1. Put the complete contents of this package, including `.codex/` and `.gitignore`, at the root of the new repository.
-2. Select the fresh execution host/project and establish the normal protected Git/agent access. Use [Execution Setup](POLYSIA_EXECUTION_SETUP.md) for the minimal owner preparation.
-3. Open a fresh coordinator session in that repository and use the startup prompt in the setup guide. The coordinator performs M0, then continues to M1 when the required foundations pass.
+1. Open a local checkout of this repository on the development laptop.
+2. Read the current task and evidence in [project state](docs/project-state.md).
+3. Develop locally and validate the identified revision on the authorized Helsinki host.
 
 **Application commands are not implemented yet.** M0 must create, execute and document the authoritative setup/run/check/build/diagnostic commands here. The `.codex` files are starting configuration; verify their support and actual loading in the selected client.
 
@@ -26,7 +26,7 @@ For a simple Persian owner guide, read [START_HERE_FA.md](START_HERE_FA.md).
 | [docs/acceptance.md](docs/acceptance.md) | Requirement IDs and scoped evidence status |
 | [docs/technical-baseline.md](docs/technical-baseline.md) | Dated official release findings and the small M0 integration proof |
 | [docs/capabilities.md](docs/capabilities.md) | Task-specific skill/tool choices, provenance and installation proof |
-| [.codex/config.toml](.codex/config.toml) | Small project-level agent-concurrency configuration, no permission/model override |
+| [.codex/config.toml](.codex/config.toml) | Small project-level agent-concurrency configuration, project model preferences and agent concurrency |
 | [.codex/agents/polysia-executor.toml](.codex/agents/polysia-executor.toml) | Executor role definition |
 | [.codex/agents/polysia-reviewer.toml](.codex/agents/polysia-reviewer.toml) | Reviewer role definition; instructions alone are not a security sandbox |
 
