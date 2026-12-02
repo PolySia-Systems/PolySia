@@ -33,7 +33,9 @@ Record nonsecret identity and access references only. Secret values, database co
 
 **M2 product candidate** `d77ef80e73b19d19e17e44314dd8fd26fcfc90e7` passed independent review for the bounded nontrading copy cycle. See [the review](reviews/m2.md) and [operating commands](tasks/m2-shadow.md).
 
-**Active outcomes** M3 public account viewing and route feasibility, plus M5 workspace recovery and discovery breadth. Authenticated ownership, delegated access, full period exports, sustained forward observation and funded use remain open. No signing material belongs in project records. No background public monitoring is needed unless an operator explicitly selects a run.
+**Accepted subsets** M3 public account viewing and M5 logical backup/restore passed independent review at `67fe0add32f27cd8a830fefe54d44fed500beacd`. See [watch and recovery evidence](reviews/watch-recovery.md).
+
+**Active outcomes** M5 discovery breadth, period reporting and ongoing account-route qualification. Authenticated ownership, delegated access, full period exports, sustained forward observation and funded use remain open. No signing material belongs in project records. No background public monitoring is needed unless an operator explicitly selects a run.
 
 **Resume** Inspect the current protected branch and running release. In Helsinki, use `cd /opt/polysia-dev/current && python3 tools/ops.py status --json`. Use the separate QA project for writable browser checks. The development stack is loopback-only.
 
