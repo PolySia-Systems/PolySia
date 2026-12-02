@@ -114,6 +114,29 @@ class ShadowCycle(unittest.TestCase):
                 subscribe(run, False)
         self.assertEqual(cycle()["subscriptions"], 0)
 
+    def test_independent_native_matches_survive_replaced_poll_threads(self):
+        from threading import Barrier
+        for batch in range(3):
+            run_ids = []
+            for slot in range(2):
+                with foundation.connect() as db:
+                    run = create(db, leader=LEADER, budget=Decimal("25"), entry=Decimal("4.04"),
+                                 policy=1, source="replay", start_ms=START)
+                self.assertEqual(observe(run, event(f"entry-{slot}"), source="replay"), "recorded")
+                run_ids.append(run)
+            ready = Barrier(2)
+            def match_run(run):
+                ready.wait(timeout=10)
+                return recover(run)
+            with ThreadPoolExecutor(2) as pool:
+                results = list(pool.map(match_run, run_ids))
+            for run, result in zip(run_ids, results):
+                self.assertEqual(len(result["fills"]), 1)
+                state = report(run)["state"]
+                self.assertEqual(Decimal(state["cash"]), Decimal("20.96"))
+                self.assertIsNone(state["pending"])
+                self.assertEqual(recover(run), "idle")
+
     def test_partial_match_reduction_exit_and_fee_reconciliation(self):
         run = self.run_id()
         buy = event("buy")
