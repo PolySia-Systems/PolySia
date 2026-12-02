@@ -192,4 +192,3 @@ class JointReplay(unittest.TestCase):
         run = joint.create(uuid4(), capped, "100", START, [cheap, later])
         st = self.complete(run)["state"]
         self.assertTrue(all("NO02" not in m["lots"] for m in st["members"].values()))
-

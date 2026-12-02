@@ -113,4 +113,3 @@ if __name__ == "__main__":
         run()
     except subprocess.CalledProcessError as exc:
         sys.exit(f"Qualification command failed ({exc.returncode}): {exc.stderr}")
-
