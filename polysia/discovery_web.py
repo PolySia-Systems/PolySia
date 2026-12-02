@@ -10,6 +10,7 @@ ASSETS = {
     "/joint-shadow": ("joint.html", "text/html; charset=utf-8"),
     "/assets/joint.js": ("joint.js", "text/javascript; charset=utf-8"),
     "/assets/joint.css": ("joint.css", "text/css; charset=utf-8"),
+    "/assets/release.js": ("release.js", "text/javascript; charset=utf-8"),
     "/assets/backup.js": ("backup.js", "text/javascript; charset=utf-8"),
     "/accounts": ("accounts.html", "text/html; charset=utf-8"),
     "/assets/accounts.js": ("accounts.js", "text/javascript; charset=utf-8"),

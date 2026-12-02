@@ -57,3 +57,25 @@ Inspect the selections and drafts through the protected tunnel described in the 
 A checksum error leaves existing services intact. Retrieve another verified copy and retry. A rejected import rolls back and the CLI removes its generated target. If the host loses power, use the generated project printed on stderr to inspect any interrupted target. Leave it stopped and retry into a new project from the verified copy. Inspect an interrupted backup's private staging file and remove it only once another completed generation is verified. Recovery creates separate volumes, so previous installations and the original archive remain available throughout.
 
 The operator commands cover logical recovery for the supported stored schema. A host replacement also requires protected access recovery, the application release and the independent archive. The owner can download a compatible archive from Operations. Application updates and reconciliation of actual venue obligations have separate acceptance criteria.
+
+## Apply an operator-staged application update
+
+The Linux host operator qualifies a release on Helsinki, retains a private verified backup and selects the full Git archive revision plus the exact tested Docker image ID. Place the matching trusted Git archive under `/opt/<project>/releases/<revision>`. The installation must already run an archive build supporting the update controls, with a matching `current` symlink. The owner screen can request one staged release. It accepts no code, image reference or URL from the browser.
+
+On the designated installation, substitute its actual project and loopback port below. Install the root-controlled host service once, then stage the qualified image. The service uses the local Docker installation. The web application receives read-only release status and a separate request volume. It has no access to the Docker socket. Run the initial setup from the reviewed operator checkout. A later host-agent replacement requires an explicit operator installation.
+
+```sh
+python3 tools/release_update.py --project polysia-dev --port 18765 enable
+python3 tools/release_update.py --project polysia-dev --port 18765 stage "$TARGET_REVISION" "$TESTED_IMAGE_ID"
+```
+
+In **Operations → Software update**, verify the target and select **Install staged release**. The host persists the request. Systemd watches for new requests and also rechecks persisted work every 30 seconds if a filesystem notification is missed. Reopening Operations shows its progress. The application briefly disconnects during replacement. A completed update checks that both services use the staged image, that HTTP/SQL readiness succeeds, and that the running application reports the expected commit.
+
+The host controller supports compatible application-only changes. Commands verify local image identity and the release source marker; the host operator establishes trust from the reviewed build receipt. Changes to the checked deployment and storage definitions need the separate migration procedure. Pause monitoring and reconcile pending simulated actions before updating. Keep the Postgres database and its volumes in place. One outstanding offer is allowed per installation. The operator can withdraw it with `withdraw` until the owner accepts. Accepted requests keep their identity through recovery. During replacement, normal workspace and CLI transactions defer. Health status remains readable. A persisted hold keeps application writes disabled across a host controller interruption. A repeated request reuses the same ID. A failed trial stays recorded. Inspect `systemctl status <project>-update.service` and the specific installation's runtime, resolve the reported blocker and retry the same release through the operator path.
+
+```sh
+python3 tools/release_update.py --project polysia-dev --port 18765 status
+python3 tools/release_update.py --project polysia-dev --port 18765 retry
+```
+
+When the target fails to start or verify, use `python3 tools/release_update.py --project polysia-dev --port 18765 rollback` on the host. This reuses the saved previous image ID and deployment configuration, rechecks pending work, verifies both running services and republishes their original revision. A second offer can be staged after successful rollback. The previous image remains tagged locally. Recovery after an incompatible schema or an external financial effect requires separate reconciliation. Archive import is an explicit recovery operation. Release offers and update requests are host-specific and are excluded from workspace backups. [Docker Compose update options](https://docs.docker.com/reference/cli/docker/compose/up/) · [systemd path activation](https://www.freedesktop.org/software/systemd/man/latest/systemd.path.html)
