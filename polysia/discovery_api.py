@@ -8,7 +8,7 @@ import psycopg
 
 from polysia import discovery_data as data, discovery_schema as store
 from polysia.discovery_data import DiscoveryError
-from polysia import shadow_workspace
+from polysia import explore, shadow_workspace
 
 
 ROUTES = {"leaderboard": "GET", "trader": "GET", "workspace": "GET", "selection": "POST",
@@ -16,6 +16,7 @@ ROUTES = {"leaderboard": "GET", "trader": "GET", "workspace": "GET", "selection"
 
 
 ROUTES.update(shadow_workspace.ROUTES)
+ROUTES.update(explore.ROUTES)
 
 
 def _pairs(pairs):
@@ -90,6 +91,8 @@ def _dispatch(handler, method, name):
         return store.save_settings(store.period_value(body["period"]), store.revision_value(body["revision"]))
     if name in shadow_workspace.ROUTES:
         return shadow_workspace.dispatch(name, query)
+    if name in explore.ROUTES:
+        return explore.dispatch(name, query)
     if name == "workspace":
         _fields(query, ())
         return store.workspace()

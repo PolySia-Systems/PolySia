@@ -1,0 +1,9 @@
+.layout>div,.layout>aside{min-width:0}.layout section{margin-bottom:1rem}
+.filters{display:flex;gap:.7rem;align-items:end}.filters label,.filters select{margin:0}.filters label{color:var(--muted)}
+.context{color:var(--muted);font-size:.92rem;padding:0 1.4rem;margin:0 0 1rem}
+.scroll{overflow-x:auto}.panel table{margin:0}.panel td{overflow-wrap:anywhere}
+#rankings input{margin:0;width:1.15rem;height:1.15rem}.stack button{margin:.25rem .25rem .25rem 0}
+#fit,#search-results{overflow-wrap:anywhere}#fit:not(:empty),#search-results:not(:empty){border-top:1px solid var(--line);margin-top:.9rem;padding-top:.7rem}
+#evidence dd{max-width:65%;overflow-wrap:anywhere;text-align:right}.stack p:last-child{margin-bottom:0}
+.compare-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:1rem}.compare-list article{margin:0;padding:1rem;overflow-wrap:anywhere;background:#f8f7fb;box-shadow:none}.compare-list h3{margin-top:0}.compare-list p{margin-bottom:.55rem}
+@media(max-width:600px){.board .panel-head{align-items:flex-start;flex-direction:column}.context{padding:0 1rem}.filters{width:100%}.filters label:first-child{flex:1}.filters select{font-size:.88rem}.board td,.board th{font-size:.8rem}.board .number{white-space:normal}.board .trader{font-size:.82rem}.board th:last-child,.board td:last-child{padding-right:.5rem}.intro{flex-wrap:wrap}}
