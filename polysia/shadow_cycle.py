@@ -106,7 +106,7 @@ def observe(run_id, event, *, source="replay", superseded=False):
                               (run_id, event["id"])).fetchone()
         if existing:
             # Delivery time and a later book can differ on an overlap. Source facts must agree.
-            keys = ("source_ms", "asset", "side", "price", "shares", "payout", "leader", "source_lot")
+            keys = ("source_ms", "asset", "side", "price", "shares", "payout", "leader", "source_lot", "source_lot_size")
             if any(existing[0].get(k) != event.get(k) for k in keys):
                 cancel_unsent(db, run_id, state, "conflicting observation identity", when)
                 state["gap"] = True
@@ -116,10 +116,20 @@ def observe(run_id, event, *, source="replay", superseded=False):
             return "duplicate"
         count = db.execute("SELECT count(*) FROM shadow_observations WHERE run_id=%s", (run_id,)).fetchone()[0]
         if count >= MAX_OBSERVATIONS:
-            raise ValueError("Run reached its 512-observation capacity; inspect and export the run")
+            if not state.get("capacity_reached"):
+                state["capacity_reached"] = True
+                append(db, run_id, "observation_capacity", when, dict(max_observations=MAX_OBSERVATIONS))
+                save(db, run_id, state)
+            # Preserve the finite tail of existing obligations when new input is full.
+            lot = state["lots"].get(asset)
+            final_resolution = side == "RESOLVE" and lot and not lot["resolved"]
+            due_tick = side == "TICK" and any(item["due_ms"] <= when for item in state["receivables"])
+            if not final_resolution and not due_tick:
+                return "run capacity reached; remaining lots await settlement"
         db.execute("INSERT INTO shadow_observations VALUES (%s,%s,%s)", (run_id, event["id"], Jsonb(event)))
         append(db, run_id, "observed", when, dict(source_id=event["id"], asset=asset, action=side))
-        if observed <= state["floor_ms"] or when < state["cursor_ms"] or observed > when:
+        cutoff = state["floor_ms"] if side == "BUY" else cfg["start_ms"]
+        if observed <= cutoff or when < state["cursor_ms"] or observed > when:
             return journal_skip(db, run_id, event, "outside active observation window")
         state["cursor_ms"] = when
         settle_due(db, run_id, state, when)
@@ -152,6 +162,8 @@ def decide(db, run_id, cfg, state, event, superseded):
         return event["unsupported"]
     if cfg["policy"] == 2 and not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,120}", str(event.get("source_lot") or "")):
         return "missing source lot attribution"
+    if side == "BUY" and cfg["policy"] == 2 and not event.get("source_lot_size"):
+        return "missing total size of attributed source lot"
     if side == "SELL" and lot and cfg["policy"] == 2 and event["source_lot"] != lot["source_lot"]:
         return "sale belongs to another source lot"
     if side == "SELL" and cfg["policy"] == 2 and state["pending"]:
@@ -185,9 +197,18 @@ def decide(db, run_id, cfg, state, event, superseded):
         number(book[field], places=2)
     leader_px = number(event["price"], maximum=D(1))
     leader_qty = number(event["shares"])
+    denominator = leader_qty
+    if cfg["policy"] == 2 and side == "BUY":
+        denominator = number(event["source_lot_size"])
+        if denominator < leader_qty:
+            return "source fragment exceeds attributed source lot"
     limit = ask if side == "BUY" else bid
     if (side == "BUY" and limit > leader_px) or (side == "SELL" and limit < leader_px):
         return "price exceeds zero adverse deviation from leader"
+    if db.execute("SELECT 1 FROM shadow_intents WHERE run_id=%s AND asset=%s "
+                  "AND intent->'book'->>'source_ms'=%s AND NOT(coalesce(result, '{}'::jsonb) ? 'suppressed')",
+                  (run_id, asset, str(book["source_ms"]))).fetchone():
+        return "snapshot already allocated; wait for fresh follower liquidity"
     if side == "BUY":
         size = (D(cfg["entry"]) / (limit * D("1.01"))).quantize(CENT, rounding=ROUND_DOWN)
         reserve = size * limit + fee(size * limit)
@@ -211,7 +232,8 @@ def decide(db, run_id, cfg, state, event, superseded):
         return "bounded run reached 64 intents"
     intent_id = str(uuid4())
     intent = dict(id=intent_id, side=side, asset=asset, size=str(size), limit=str(limit), book=book,
-                  reserve=str(reserve), source_id=event["id"], source_lot=event.get("source_lot"), source_qty=str(leader_qty), received_ms=when)
+                  reserve=str(reserve), source_id=event["id"], source_lot=event.get("source_lot"), source_qty=str(denominator), received_ms=when,
+                  condition=event.get("condition"), outcome_index=event.get("outcome_index"))
     db.execute("INSERT INTO shadow_intents(id,run_id,asset,intent) VALUES (%s,%s,%s,%s)",
                (intent_id, run_id, asset, Jsonb(intent)))
     state.update(pending=intent_id, reserved=str(reserve))
@@ -252,7 +274,8 @@ def recover(run_id):
             cash -= gross + cost
             state["lots"][intent["asset"]] = dict(original_size=str(size), size=str(size),
                                                  source_qty=intent["source_qty"], source_sold="0",
-                                                 source_lot=intent["source_lot"],
+                                                 source_lot=intent["source_lot"], condition=intent.get("condition"),
+                                                 outcome_index=intent.get("outcome_index"),
                                                  cost_basis_usd=str(gross + cost), resolved=False)
         else:
             lot = state["lots"][intent["asset"]]

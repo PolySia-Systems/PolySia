@@ -13,7 +13,7 @@ from polysia.shadow_cycle import MAX_DELAY_MS, control, observe, recover, settle
 from polysia.shadow_store import append, now_ms, read, save
 
 
-async def fetch(cfg, floor_ms):
+async def fetch(cfg, floor_ms, lots):
     async with asyncio.timeout(16), AsyncPublicClient() as client:
         page = await client.list_activity(user=cfg["leader"], sort_direction="DESC", page_size=20,
                                           start=floor_ms // 1000).first_page()
@@ -32,7 +32,7 @@ async def fetch(cfg, floor_ms):
                          side="UNSUPPORTED", reason="unsupported participant activity " + str(row.type))
             if isinstance(row, TradeActivity):
                 event.update(asset=str(row.asset_id), side=str(row.side), shares=str(row.shares), price=str(row.price),
-                             slug=row.slug, condition=str(row.condition_id))
+                             slug=row.slug, condition=str(row.condition_id), outcome_index=row.outcome_index)
                 if (event["side"] == "BUY" and not page.next_cursor and
                         floor_ms < source_ms <= arrival and arrival - source_ms <= MAX_DELAY_MS):
                     key = (row.asset_id, row.condition_id, row.slug, row.outcome)
@@ -40,8 +40,9 @@ async def fetch(cfg, floor_ms):
                         market = await client.get_market(slug=row.slug)
                         if (str(market.version) == "v2" and market.condition_id == row.condition_id
                                 and market.state.accepting_orders is True and market.state.closed is False
-                                and any(o.position_id == row.asset_id and o.label == row.outcome
-                                        for o in (market.outcomes.yes, market.outcomes.no))):
+                                and row.outcome_index in (0, 1)
+                                and (market.outcomes.yes, market.outcomes.no)[row.outcome_index].position_id == row.asset_id
+                                and (market.outcomes.yes, market.outcomes.no)[row.outcome_index].label == row.outcome):
                             book = await client.get_order_book(asset_id=row.asset_id)
                             received = now_ms()
                             if (book.asset_id == row.asset_id and book.condition_id == row.condition_id
@@ -57,11 +58,35 @@ async def fetch(cfg, floor_ms):
                         books.setdefault(key, None)
                     event["book"] = books.get(key)
             rows.append(event)
+        open_lots = {asset: lot for asset, lot in lots.items()
+                     if lot.get("condition") and not lot["resolved"] and Decimal(lot["size"]) > 0}
+        resolution_states = {}
+        if open_lots:
+            resolutions = await client.get_resolutions(condition_ids=sorted({lot["condition"] for lot in open_lots.values()}))
+            resolution_states = {lot["condition"]: {"status": "unavailable"} for lot in open_lots.values()}
+            for resolved in resolutions:
+                if resolved.condition_id not in resolution_states:
+                    continue
+                resolution_states[resolved.condition_id] = dict(status=str(resolved.status), disputed=resolved.was_disputed,
+                                                                updated=resolved.last_updated_at.isoformat(),
+                                                                payouts_available=resolved.payouts is not None)
+                if str(resolved.status) != "resolved" or resolved.payouts is None or sum(resolved.payouts) != 1:
+                    continue
+                for asset, lot in open_lots.items():
+                    if resolved.condition_id != lot["condition"] or lot["outcome_index"] not in (0, 1):
+                        continue
+                    # Observation is verified now; original resolution time stays distinct.
+                    arrived = now_ms()
+                    rows.append(dict(id="resolution:" + asset, asset=asset, leader=cfg["leader"], side="RESOLVE",
+                                     source_ms=int(resolved.last_updated_at.timestamp() * 1000), received_ms=arrived, payout=str(resolved.payouts[lot["outcome_index"]]),
+                                     lifecycle=str(resolved.status), condition=resolved.condition_id,
+                                     provider_updated=resolved.last_updated_at.isoformat(),
+                                     resolved_at=resolved.resolved_at.isoformat() if resolved.resolved_at else None))
         # One decision batch after all lookups, preserving actual activity and book arrival separately.
         done = now_ms()
         for event in rows:
             event["received_ms"] = done
-        return rows, bool(page.next_cursor), done
+        return rows, bool(page.next_cursor), done, resolution_states
 
 
 def poll(run_id):
@@ -73,11 +98,11 @@ def poll(run_id):
         cfg, state = read(guard, run_id)
         if cfg["source"] != "public":
             raise ValueError("Poll requires an activated public draft")
-        floor = max(state["floor_ms"], (state["last_poll_ms"] or cfg["start_ms"]) - 2000)
+        floor = max(state["floor_ms"], (state["last_poll_ms"] or cfg["start_ms"]) - MAX_DELAY_MS)
         if now_ms() - (state["last_poll_ms"] or state["floor_ms"]) > MAX_DELAY_MS and not state["gap"]:
             control(run_id, "gap", reason="more than 30 seconds between observations")
         try:
-            rows, clipped, done = asyncio.run(fetch(cfg, floor))
+            rows, clipped, done, resolutions = asyncio.run(fetch(cfg, floor, state["lots"]))
         except Exception as exc:
             control(run_id, "gap", reason="public read failed: " + type(exc).__name__)
             raise RuntimeError("Public read failed. Inspect the run and resume from a fresh cutoff.") from exc
@@ -93,6 +118,7 @@ def poll(run_id):
             _, current = read(db, run_id, locked=True)
             settle_due(db, run_id, current, done)
             current["last_poll_ms"] = done
+            current["latest_resolution_evidence"] = resolutions
             save(db, run_id, current)
-            append(db, run_id, "public_poll", done, dict(count=len(rows), clipped=clipped, floor_ms=floor))
+            append(db, run_id, "public_poll", done, dict(count=len(rows), clipped=clipped, floor_ms=floor, resolutions=resolutions))
         return dict(observed=len(rows), clipped=clipped, observed_ms=done, decisions=outcomes)

@@ -38,10 +38,12 @@ def replay(run_id, events):
     if not isinstance(events, list) or not 1 <= len(events) <= 64:
         raise ValueError("Supply a finite array of 1â€“64 observations")
     # Later reliable sales already in the same delivered batch can supersede an unsent entry.
+    with connect() as db:
+        cfg, _ = read(db, run_id)
+    if cfg["source"] != "replay":
+        raise ValueError("JSON replay is only available to replay runs")
     decisions = []
     for index, event in enumerate(events):
-        with connect() as db:
-            cfg, _ = read(db, run_id)
         superseded = cfg["policy"] == 2 and any(
             later.get("side") == "SELL" and later.get("asset") == event.get("asset")
             and later.get("leader") == cfg["leader"] and later.get("source_lot") == event.get("source_lot")
@@ -58,6 +60,7 @@ def replay(run_id, events):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
+    commands.add_parser("list", help="List the 50 newest Shadow runs and current entry controls.")
     activate = commands.add_parser("activate", help="Snapshot a saved v1 draft for one public Shadow run.")
     activate.add_argument("draft", type=UUID)
     activate.add_argument("revision", type=int)
@@ -85,6 +88,14 @@ def main(argv=None):
     args = parser.parse_args(argv)
     validate_mode()
     match args.action:
+        case "list":
+            with connect() as db:
+                db.execute("SET TRANSACTION READ ONLY")
+                rows = db.execute("SELECT id::text,config,state FROM shadow_runs "
+                                  "ORDER BY (config->>'start_ms')::bigint DESC,id LIMIT 50")
+                result = [dict(run=run, source=cfg["source"], leader=cfg["leader"], policy=cfg["policy"],
+                               started_ms=cfg["start_ms"], paused=state["paused"], gap=state["gap"],
+                               pending=state["pending"]) for run, cfg, state in rows]
         case "activate":
             result = dict(run=str(activate_draft(str(args.draft), args.revision)), source="public", policy=1)
         case "start-replay":

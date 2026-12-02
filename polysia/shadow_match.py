@@ -41,9 +41,9 @@ class ShadowOrders(Strategy):
             client_order_id=ClientOrderId(intent["id"]), time_in_force=TimeInForce.IOC,
         )
         if (str(order.instrument_id), str(order.client_order_id), order.side,
-            Decimal(str(order.price)), Decimal(str(order.quantity))) != (
+            Decimal(str(order.price)), Decimal(str(order.quantity)), order.time_in_force) != (
             intent["asset"] + ".SHADOW", intent["id"], side,
-            Decimal(intent["limit"]), Decimal(intent["size"])
+            Decimal(intent["limit"]), Decimal(intent["size"]), TimeInForce.IOC
         ):
             raise RuntimeError("Normalized IOC differs from approved intent")
         self.submit_order(order)
@@ -96,6 +96,13 @@ def match_history(intents, budget):
             if order.status not in (OrderStatus.FILLED, OrderStatus.CANCELED):
                 raise RuntimeError(f"Unresolved simulated IOC state {order.status}")
             fills = [f for f in events if isinstance(f, OrderFilled)]
+            approved_side = OrderSide.BUY if intent["side"] == "BUY" else OrderSide.SELL
+            if any(str(f.client_order_id) != intent["id"] or f.instrument_id != instrument.id
+                   or f.order_side != approved_side or Decimal(str(f.last_qty)) <= 0
+                   or (approved_side == OrderSide.BUY and Decimal(str(f.last_px)) > Decimal(intent["limit"]))
+                   or (approved_side == OrderSide.SELL and Decimal(str(f.last_px)) < Decimal(intent["limit"]))
+                   for f in fills):
+                raise RuntimeError("Engine fill cannot be attributed to the approved IOC")
             result = {
                 "status": str(order.status),
                 "fills": [{"size": str(f.last_qty), "price": str(f.last_px),

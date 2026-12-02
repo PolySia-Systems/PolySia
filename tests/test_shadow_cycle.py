@@ -23,7 +23,7 @@ def event(name, side="BUY", asset="YES01", offset=1000, **changes):
     when = START + offset
     result = dict(id=name, leader=LEADER, asset=asset, side=side, source_ms=when - 100,
                   received_ms=when, price="0.40" if side == "BUY" else "0.39",
-                  shares="100", source_lot="first-execution",
+                  shares="100", source_lot="first-execution", source_lot_size="100",
                   book=dict(bid="0.39", ask="0.40", bid_size="2", ask_size="10",
                             tick="0.01", minimum="1", source_ms=when - 50, received_ms=when))
     return dict(result, **changes)
@@ -78,6 +78,15 @@ class ShadowCycle(unittest.TestCase):
         self.assertEqual(Decimal(snap["pending_settlement_usd"]), 0)
         self.assertEqual(sum(r["kind"] == "modeled_capital_return" for r in snap["journal"]), 2)
 
+    def test_fragments_same_budget_and_copied_lot_denominator(self):
+        full, fragments = self.run_id(), self.run_id()
+        replay(full, [event("whole"), event("sell30", "SELL", offset=2000, shares="30")])
+        replay(fragments, [event("first-fragment", shares="20"), event("rest", offset=1500, shares="80"),
+                           event("sell30", "SELL", offset=2000, shares="30")])
+        self.assertEqual(report(full)["state"]["lots"], report(fragments)["state"]["lots"])
+        self.assertEqual(report(full)["state"]["cash"], report(fragments)["state"]["cash"])
+        self.assertEqual(len(report(fragments, export=True)["intents"]), 2)
+
     def test_persistence_fault_rollback_and_concurrent_redelivery(self):
         run = self.run_id()
         buy = event("buy")
@@ -124,7 +133,7 @@ class ShadowCycle(unittest.TestCase):
         book = event("x")["book"]
         self.assertIn("minimum", observe(run, event("big", book=dict(book, minimum="30"))))
         self.assertIn("timing", observe(run, event("unknown", book=None)))
-        self.assertIn("deviation", observe(run, event("mismatch", price=".39".rjust(4, "0"))))
+        self.assertIn("deviation", observe(run, event("mismatch", price="0.39")))
         self.assertIn("conflicting", observe(run, event("big", price="0.50")))
         self.assertTrue(report(run)["state"]["gap"])
 

@@ -74,7 +74,10 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None):
                   mode="shadow", source=source, draft=draft, start_ms=start_ms,
                   fee_model="assumed 1% of gross notional in simulated USD, rounded up to 0.000001",
                   settlement_model="modeled cash return after 60 seconds",
-                  model_version=1, engine_version="2.0.0rc10", sdk_version="0.21.0")
+                  capacity=dict(leaders=1, max_observations=512, max_intents=64, pending_orders=1),
+                  adverse_deviation="zero versus leader fill price", slippage="IOC limit at executable top of book",
+                  latency_limit_ms=30000, allocation="independent simulated USD, unleveraged",
+                  risk="entire allocated stake at risk", model_version=1, engine_version="2.0.0rc10", sdk_version="0.21.0")
     state = dict(cash=str(budget), reserved="0", fees="0", lots={}, receivables=[],
                  cursor_ms=start_ms, floor_ms=start_ms, paused=False, gap=False,
                  pending=None, last_poll_ms=None)
