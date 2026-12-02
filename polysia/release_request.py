@@ -1,5 +1,4 @@
 """Read the host's public release notice and request exactly that staged update."""
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -27,6 +26,8 @@ def notice():
 
 
 def request(fields):
+    import fcntl
+
     try:
         with (ROOT / "state" / "offer.lock").open("rb") as lock:
             fcntl.flock(lock, fcntl.LOCK_SH)

@@ -2,7 +2,6 @@
 
 import argparse
 from weakref import finalize
-import fcntl
 from functools import cache
 from importlib.metadata import PackageNotFoundError, version
 from importlib.util import find_spec
@@ -46,6 +45,8 @@ class WorkspaceConnection(psycopg.Connection):
 
 def connect():
     """Keep normal workspace transactions outside the host update window."""
+    import fcntl
+
     directory = Path("/run/polysia-update/state")
     descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     try:

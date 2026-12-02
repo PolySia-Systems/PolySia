@@ -202,7 +202,7 @@ WantedBy=multi-user.target
               "The current Shadow installation must be healthy.")
         previous = health.get("release",{}).get("source_revision") or ""
         old, target = self.release(previous), self.release(revision)
-        check(all("workspace-hold.json" in (p/"polysia/foundation.py").read_text()
+        check(all((p/"polysia/update-contract.txt").read_text().strip() == "1"
                   for p in (old,target)), "Both releases must support the workspace update interlock.")
         check(previous != revision and (self.root/"current").resolve() == old, "Current release mismatch.")
         check(all((old/f).read_bytes() == (target/f).read_bytes() for f in COMPATIBLE),
