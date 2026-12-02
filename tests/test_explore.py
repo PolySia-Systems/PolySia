@@ -11,6 +11,19 @@ from polysia import discovery_data as data, explore
 
 
 class ExploreTests(TestCase):
+    def test_perps_throttling_does_not_suspend_other_sources(self):
+        async def limited(_):
+            raise explore.RateLimitError("temporarily limited", retry_after=60)
+        async def healthy(_):
+            return {"ok":True}
+        with patch.object(data, "_retry_after", {}):
+            with self.assertRaises(data.DiscoveryError):
+                data.public_read(("perps-limit",str(uuid4())), limited, provider="perps")
+            for provider in ("data","gamma"):
+                self.assertTrue(data.public_read(("read",str(uuid4())), healthy, provider=provider)["ok"])
+            with self.assertRaises(data.DiscoveryError):
+                data.public_read(("perps-limit",str(uuid4())), healthy, provider="perps")
+
     def test_incompatible_source_is_distinct_from_transient_outage(self):
         for error, expected in ((TransportError("outage"), 503), (UnexpectedResponseError("schema"), 502)):
             async def fail(client):

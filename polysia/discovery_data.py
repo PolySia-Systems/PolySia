@@ -17,7 +17,7 @@ MAX_STALE_SECONDS = 3600
 _cache = OrderedDict()
 _lock = Lock()
 _capacity = BoundedSemaphore(4)
-_retry_after = 0.0
+_retry_after = {}
 SOURCE = "Polymarket Predictions Data API v2"
 
 
@@ -27,13 +27,12 @@ class DiscoveryError(Exception):
         self.status = status
 
 
-def public_read(key, operation, *, source=SOURCE):
-    global _retry_after
+def public_read(key, operation, *, source=SOURCE, provider="data"):
     with _lock:
         cached = _cache.get(key)
         if cached:
             _cache.move_to_end(key)
-        cooling_down = monotonic() < _retry_after
+        cooling_down = monotonic() < _retry_after.get(provider, 0)
     if cached and monotonic() - cached[0] < FRESH_SECONDS:
         return cached[1]
 
@@ -52,7 +51,7 @@ def public_read(key, operation, *, source=SOURCE):
         payload = asyncio.run(fetch())
     except RateLimitError as error:
         with _lock:
-            _retry_after = max(_retry_after, monotonic() + (error.retry_after or 30))
+            _retry_after[provider] = max(_retry_after.get(provider, 0), monotonic() + (error.retry_after or 30))
         return unavailable()
     except UserInputError:
         raise DiscoveryError(400, "The continuation cursor is invalid for this query. Reload the first page.")

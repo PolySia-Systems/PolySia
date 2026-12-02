@@ -87,7 +87,7 @@ def perps(period, cursor=None, address=None):
         return dict(rows=rows, provider_at=updated, total=raw["total"],
                     next_cursor=str(following) if not address and rows and following < min(1000, raw["total"]) else None)
 
-    return data.public_read(("perps", period, cursor, address), fetch, source=PERPS)
+    return data.public_read(("perps", period, cursor, address), fetch, source=PERPS, provider="perps")
 
 
 def standing(family, period, address):
@@ -113,7 +113,7 @@ def profile_search(term, cursor):
                     for group in page.items for p in group.profiles if p.wallet]
         return dict(profiles=profiles, next_cursor=page.next_cursor, depth_limited=page.limit_reached)
 
-    return data.public_read(("profile-search", term, cursor), fetch, source=GAMMA)
+    return data.public_read(("profile-search", term, cursor), fetch, source=GAMMA, provider="gamma")
 
 
 def market_sample(address):
@@ -149,7 +149,7 @@ def market_sample(address):
         return dict(result, book=dict(ask=str(ask.price), depth=str(ask.size), minimum=str(minimum),
                                       at=book.timestamp.isoformat(), minimum_cost=str(gross + fee(gross))))
 
-    return data.public_read(("market-sample", address), fetch, source=SAMPLE)
+    return data.public_read(("market-sample", address), fetch, source=SAMPLE, provider="market-sample")
 
 
 def dispatch(name, query):
