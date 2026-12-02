@@ -4,7 +4,7 @@ const byId = id => document.getElementById(id);
 const money = new Intl.NumberFormat("en-US", {maximumFractionDigits: 2});
 const periods = {day:"Day", week:"Week", month:"Month", all:"Lifetime"};
 let workspace = {period:"week", revision:0, selections:[], drafts:[]};
-let workspaceReady = false;
+let workspaceReady = false, workspaceObserved = null, workspaceRequest = 0;
 let period = "week", nextCursor = null, boardRequest = 0, traderRequest = 0;
 let draft = null, previewRevision = 0, editorGeneration = 0;
 
@@ -51,7 +51,7 @@ async function loadBoard(append=false) {
     byId("observed").textContent = "";
   }
   byId("metric").textContent = period === "all" ? "Lifetime PnL is realized-only, in USDC. Volume is measured in shares." : "Period PnL is the change in marked equity net of flows, in USDC. Volume is measured in shares.";
-  byId("board-notice").textContent = append ? "Loading the next page…" : "Loading leaderboard…";
+  byId("board-notice").textContent = append ? "Loading the next pageâ€¦" : "Loading leaderboardâ€¦";
   byId("retry-board").hidden = true;
   byId("more").hidden = true;
   const query = new URLSearchParams({period});
@@ -65,7 +65,7 @@ async function loadBoard(append=false) {
       existing.add(trader.address);
       const row = element("tr"), name = element("td");
       row.dataset.address = trader.address;
-      const label = trader.name || trader.address.slice(0,10) + "…";
+      const label = trader.name || trader.address.slice(0,10) + "â€¦";
       name.append(action(label, () => inspect(trader.address), "trader"));
       row.append(element("td", format(trader.rank)), name, element("td",format(trader.pnl),"number"),element("td",format(trader.volume),"number vol"));
       byId("board-rows").append(row);
@@ -97,8 +97,10 @@ function renderSaved() {
   const list = byId("selection-list"), drafts = byId("draft-list");
   list.replaceChildren(); drafts.replaceChildren();
   if (!workspaceReady) {
-    list.append(element("p","Saved workspace unavailable."),action("Retry workspace",refresh));
-    return;
+    list.append(element("p",workspaceObserved
+      ? "Showing the last saved workspace read at " + observed(workspaceObserved) + ". Refresh unavailable."
+      : "Saved workspace unavailable."),action("Retry workspace",refresh));
+    if (!workspaceObserved) return;
   }
   if (!workspace.selections.length) list.append(element("p","Select a trader from the leaderboard to save them here."));
   if (!workspace.drafts.length) drafts.append(element("p","Your saved strategy drafts will appear here."));
@@ -115,18 +117,23 @@ function renderSaved() {
   }
 }
 async function refresh() {
+  const id = ++workspaceRequest;
   try {
-    workspace = await request("workspace");
+    const latest = await request("workspace");
+    if (id !== workspaceRequest) return workspaceReady;
+    workspace = latest;
+    workspaceObserved = new Date().toISOString();
     workspaceReady = true; renderSaved();
     return true;
   } catch (error) {
+    if (id !== workspaceRequest) return workspaceReady;
     workspaceReady = false; renderSaved(); announce(error.message);
     return false;
   }
 }
 async function inspect(address) {
   const id = ++traderRequest;
-  byId("inspection").replaceChildren(element("p","Loading trader evidence…"));
+  byId("inspection").replaceChildren(element("p","Loading trader evidenceâ€¦"));
   for (const row of byId("board-rows").children) row.classList.toggle("selected",row.dataset.address === address);
   byId("inspect-title").focus();
   try {
@@ -134,8 +141,8 @@ async function inspect(address) {
     if (id !== traderRequest) return;
     const list = element("dl");
     for (const [label,value] of [
-      [periods[period] + " PnL · USDC",data.pnl],[periods[period] + " volume · shares",data.volume],
-      ["PnL rank",data.rank],["Volume rank",data.volume_rank],["Markets traded · lifetime",data.stats?.markets_traded],["Fills · lifetime",data.stats?.trade_count]
+      [periods[period] + " PnL Â· USDC",data.pnl],[periods[period] + " volume Â· shares",data.volume],
+      ["PnL rank",data.rank],["Volume rank",data.volume_rank],["Markets traded Â· lifetime",data.stats?.markets_traded],["Fills Â· lifetime",data.stats?.trade_count]
     ]) {
       const row = element("div"); row.append(element("dt",label),element("dd",format(value))); list.append(row);
     }
@@ -159,7 +166,7 @@ function openDraft(trader,item) {
   byId("draft-name").value = draft.name;
   byId("budget").value = draft.budget_usd;
   byId("entry").value = draft.entry_usd;
-  byId("leader").textContent = "Selected wallet · " + draft.address;
+  byId("leader").textContent = "Selected wallet Â· " + draft.address;
   byId("leader").classList.add("wallet");
   byId("editor").hidden = false; byId("edit-title").focus(); updatePreview();
 }
@@ -170,7 +177,7 @@ let previewTimer;
 function updatePreview() {
   const seq = ++previewRevision;
   clearTimeout(previewTimer);
-  byId("preview").textContent = "Updating preview…";
+  byId("preview").textContent = "Updating previewâ€¦";
   previewTimer = setTimeout(async()=>{
     try {
       const result = await request("preview",draftData());
@@ -191,8 +198,10 @@ byId("draft-form").addEventListener("submit",async event=>{
       draft = saved;
       if (previewRevision === previewAtSubmit) byId("preview").textContent = saved.preview;
     }
-    await refresh();
-    if (generation === editorGeneration) announce(previewRevision === previewAtSubmit
+    const refreshed = await refresh();
+    if (generation === editorGeneration) announce(!refreshed
+      ? "Draft saved. Workspace refresh failed. Retry from Saved workspace."
+      : previewRevision === previewAtSubmit
       ? "Draft saved. You can reopen it from Saved workspace."
       : "Previous edits saved. Your latest changes are still unsaved.");
   } catch (error) {

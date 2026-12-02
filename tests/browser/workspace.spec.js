@@ -3,7 +3,7 @@ import {test, expect} from "@playwright/test";
 test("real Predictions leaderboard to durable editable draft", async ({page}) => {
   const title = "Research check " + Date.now();
   await page.goto("/");
-  const period = page.getByLabel("Period", {exact:true});
+  const period = page.getByRole("combobox",{name:"Period",exact:true});
   await period.selectOption("month");
   await expect(page.locator("#board-rows .trader").first()).toBeVisible({timeout:30000});
   const count = await page.locator("#board-rows tr").count();
