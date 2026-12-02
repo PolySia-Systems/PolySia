@@ -19,6 +19,7 @@ test("reuse saved observations in two drafts without preparing a file", async ({
   await expect(page).toHaveURL(/joint-shadow\?replay=/);
   await page.getByText("Model and input identity").click();
   await expect(page.locator("#source-origin")).toContainText("Recorded replay inputs");
+  await expect(page.locator("#source-origin")).toContainText("Source at selection");
   const link = page.getByRole("link", {name:"Download full replay evidence"});
   const data = await (await request.get(await link.getAttribute("href"))).json();
   const original = await (await request.get("/api/run-export?run=" + data.request.recorded.run)).json();

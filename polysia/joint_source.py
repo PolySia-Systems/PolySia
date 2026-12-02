@@ -3,6 +3,7 @@
 import hashlib
 import json
 
+from polysia.foundation import connect
 from polysia.joint_tape import MAX_EVENTS
 from polysia.shadow_store import read
 
@@ -64,6 +65,12 @@ def windows(db, run):
         batch.append((seq, event))
         byte_count += size
     close()
+    recorded_count = excluded + sum(len(group) for _, group in groups)
+    ceiling = db.execute("SELECT max(seq) FROM shadow_journal WHERE run_id=%s", (run,)).fetchone()[0]
+    coverage = dict(observations=recorded_count, exclusions=excluded, gaps_or_conflicts=gaps,
+                    eligible_windows=len(groups), through_journal_seq=ceiling,
+                    clock="Recorded observations only. Poll-only settlement clocks are excluded.",
+                    scope="Recorded sample. Missing activity between windows is unknown.")
     blocks = []
     for entry_floor, group in groups:
         events = [event for _, event in group]
@@ -72,13 +79,16 @@ def windows(db, run):
                       first_seq=group[0][0], last_seq=group[-1][0], first_ms=min(times), entry_floor_ms=entry_floor,
                       last_ms=max(times), count=len(events))
         origin["digest"] = hashlib.sha256(material([origin, events])).hexdigest()
+        # Coverage belongs to the reviewed choice as well as the events. Later bookkeeping
+        # can advance the journal ceiling without changing the usable evidence.
+        origin["coverage"] = coverage
+        origin["digest"] = hashlib.sha256(material([origin["digest"], recorded_count, excluded, gaps, len(groups)])).hexdigest()
         blocks.append((origin, events))
     return dict(run=str(run), source=cfg["source"], leader=cfg["leader"],
                 excluded=excluded, gaps=gaps), blocks
 
 
 def preview(run):
-    from polysia.foundation import connect
     with connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         summary, blocks = windows(db, run)

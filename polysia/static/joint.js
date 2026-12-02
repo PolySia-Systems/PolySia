@@ -158,7 +158,7 @@ function render(data) {
   $("assumptions").textContent = data.config.priority + " Fee model: " + data.config.fee_model + ". " + data.config.valuation;
   const input = data.request.recorded;
   $("source-origin").textContent = input
-    ? sourceLabel(input.source) + " · Run " + input.run + " · " + windowLabel(input)
+    ? sourceLabel(input.source) + " · Run " + input.run + " · " + windowLabel(input) + ". " + coverageLabel(input.coverage)
     : "Caller-supplied replay observations.";
   $("fingerprint").textContent = (data.config.model_version || "Legacy model") + " | SHA-256 " +
     (data.config.snapshot_sha256 || "unavailable");
@@ -244,9 +244,17 @@ function sourceLabel(source) {
   return source === "public" ? "Recorded public observations" : "Recorded replay inputs";
 }
 
+function coverageLabel(coverage) {
+  if (!coverage) return "Coverage at selection was not recorded.";
+  return "Source at selection: " + coverage.observations + " recorded, " + coverage.exclusions + " excluded, " +
+    coverage.gaps_or_conflicts + " gaps or conflicts. " + coverage.scope + " " + coverage.clock;
+}
+
 function windowLabel(window) {
   const utc = ms => new Date(ms).toISOString().replace("T", " ").replace("Z", "");
-  return window.count + " observations · " + utc(window.first_ms) + " — " + utc(window.last_ms) + " UTC";
+  const count = window.count + (window.count === 1 ? " observation" : " observations");
+  const dates = utc(window.first_ms) + (window.first_ms === window.last_ms ? "" : " — " + utc(window.last_ms));
+  return count + " · " + dates + " UTC";
 }
 
 async function load() {
@@ -259,7 +267,18 @@ async function load() {
     $("window").required = true;
     $("launch").disabled = true;
     const source = await request("joint-source", {run:sourceRun}, "GET");
-    for (const window of source.windows) $("window").add(new Option(windowLabel(window), window.digest));
+    $("setup").parentNode.insertBefore($("setup"), $("open").previousElementSibling);
+    $("create").prepend($("stored-input"));
+    source.windows.forEach((window, index) => {
+      $("window").add(new Option("Window " + (index + 1) + " · " + window.count +
+        (window.count === 1 ? " observation" : " observations"), window.digest));
+    });
+    function describeWindow() {
+      const window = source.windows[$("window").selectedIndex];
+      $("window-time").textContent = window ? windowLabel(window) : "";
+    }
+    $("window").onchange = describeWindow;
+    describeWindow();
     $("source-info").textContent = sourceLabel(source.source) + " · " + source.gaps + " recorded gaps or conflicts · " +
       source.excluded + " observations excluded. Missing data between windows is unknown.";
     drafts = drafts.filter(d => d.address === source.leader);

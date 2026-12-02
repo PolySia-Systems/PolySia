@@ -48,6 +48,7 @@ class JointReplay(unittest.TestCase):
         shadow_cycle.observe(source, entry, source="replay")
         origin, = joint_source.preview(source)["windows"]
         self.assertEqual(origin["source"], "replay")
+        self.assertEqual(origin["coverage"]["observations"], 1)
         drafts = self.drafts()
         recorded = (source, origin["digest"])
         run = joint.create(uuid4(), drafts, "4.04", None, None, recorded=recorded)
