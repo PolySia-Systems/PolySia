@@ -38,6 +38,9 @@ jobs:
       - name: Check discovery contracts and concurrent draft edits
         run: |
           docker compose --project-name polysia-ci run --rm --no-deps -T -e POLYSIA_TEST_DATABASE=1 -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" app python -m unittest -v tests/test_discovery.py
+      - name: Exercise Shadow reservations, recovery and worker ownership
+        run: |
+          docker compose --project-name polysia-ci run --rm --no-deps -T -e POLYSIA_SHADOW_TEST_DB=1 -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" app python -m unittest discover -s tests -p test_shadow_cycle.py -v
       - name: Check editor integrity and recovery in Chromium
         working-directory: tests/browser
         env:
