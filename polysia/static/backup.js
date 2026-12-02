@@ -6,8 +6,6 @@ let fileUrl;
 
 prepare.addEventListener("click", async () => {
   prepare.disabled = true;
-  receipt.hidden = true;
-  if (fileUrl) URL.revokeObjectURL(fileUrl);
   statusLine.textContent = "Preparing a consistent database snapshotâ€¦";
   try {
     const response = await fetch("/operations/backup", {method:"POST", body:"", cache:"no-store"});
@@ -21,14 +19,17 @@ prepare.addEventListener("click", async () => {
       throw new Error("The backup receipt is incomplete. Prepare a new backup.");
     const blob = await response.blob();
     if (blob.size !== size) throw new Error("Download interrupted. Prepare a new backup.");
-    fileUrl = URL.createObjectURL(blob);
+    const nextUrl = URL.createObjectURL(blob);
+    if (fileUrl) URL.revokeObjectURL(fileUrl);
+    fileUrl = nextUrl;
     file.href = fileUrl;
     file.download = "polysia-" + checksum + ".sql";
     document.querySelector("#backup-sha").textContent = checksum;
+    document.querySelector("#backup-time").textContent = new Date().toLocaleString();
     receipt.hidden = false;
     statusLine.textContent = "Ready to save Â· " + size.toLocaleString() + " bytes";
   } catch (error) {
-    statusLine.textContent = error.message + " You can retry here.";
+    statusLine.textContent = error.message + (fileUrl ? " Your previous backup is still available." : "") + " You can retry here.";
   } finally {
     prepare.disabled = false;
   }

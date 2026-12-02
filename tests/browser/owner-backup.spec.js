@@ -27,6 +27,15 @@ test("prepare, retry and independently verify the downloaded owner backup", asyn
   const checksum = createHash("sha256").update(bytes).digest("hex");
   await expect(page.locator("#backup-sha")).toHaveText(checksum);
   expect(download.suggestedFilename()).toBe("polysia-" + checksum + ".sql");
+  const previousUrl = await link.getAttribute("href");
+  const previousTime = await page.locator("#backup-time").innerText();
+  await page.route("**/operations/backup", route => route.fulfill({status:503, contentType:"application/json",
+    body:JSON.stringify({error:"Backup temporarily unavailable."})}), {times:1});
+  await button.click();
+  await expect(page.getByText(/previous backup is still available/)).toBeVisible();
+  expect(await link.getAttribute("href")).toBe(previousUrl);
+  await expect(page.locator("#backup-time")).toHaveText(previousTime);
+  await expect(page.locator("#backup-sha")).toHaveText(checksum);
   await page.setViewportSize({width:390,height:844});
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({path:testInfo.outputPath("owner-backup-ready.png"),fullPage:true});
