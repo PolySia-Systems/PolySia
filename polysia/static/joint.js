@@ -1,0 +1,248 @@
+const $ = id => document.getElementById(id);
+const element = (tag, text) => Object.assign(document.createElement(tag), {textContent:text});
+const notice = text => { $("feedback").textContent = text; };
+let current;
+let drafts = [];
+let busy = false;
+let launchKey;
+let stopPlayback = false;
+
+async function request(name, fields, method = "POST") {
+  let url = "/api/" + name;
+  const options = {method, cache:"no-store"};
+  if (method === "GET") url += "?" + new URLSearchParams(fields);
+  else {
+    options.headers = {"Content-Type":"application/json"};
+    options.body = JSON.stringify(fields);
+  }
+  const response = await fetch(url, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "The replay request failed.");
+  return data;
+}
+
+function lock(value) {
+  busy = value;
+  for (const control of document.querySelectorAll("main button, aside select, aside input")) {
+    if (value) {
+      control.dataset.wasDisabled = String(control.disabled);
+      control.disabled = true;
+    } else if (control.dataset.wasDisabled !== undefined) {
+      control.disabled = control.dataset.wasDisabled === "true";
+      delete control.dataset.wasDisabled;
+    }
+  }
+}
+
+async function action(work) {
+  if (busy) return;
+  const trigger = document.activeElement;
+  const member = trigger?.dataset.member;
+  lock(true);
+  try { await work(); }
+  catch (error) {
+    let message = error.message;
+    if (current) {
+      try {
+        render(await request("joint-report", {replay:current.joint_replay}, "GET"));
+        message += " The latest saved evidence is shown.";
+      } catch {
+        message += " Showing the last loaded evidence. Refresh before retrying.";
+      }
+    } else {
+      message += " Check the inputs before retrying.";
+    }
+    notice(message);
+  }
+  finally {
+    lock(false);
+    if (current) render(current);
+    if (document.activeElement === document.body && trigger) {
+      const replacement = member ? document.querySelector('[data-member="' + member + '"]') : trigger;
+      if (replacement?.isConnected && !replacement.disabled && !replacement.hidden) replacement.focus();
+      else if (current) $("account-heading").focus();
+    }
+  }
+}
+
+const dollars = value => "$" + String(value).replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1");
+const at = ms => new Date(ms).toISOString();
+function showBalances(data) {
+  const values = [["Starting cash", data.request.starting_cash_usd], ["Shared cash", data.state.cash_usd],
+    ["Reserved", data.reserved_usd], ["Spendable", data.shared_spendable_usd], ["Fees paid", data.state.fees_usd]];
+  $("balances").replaceChildren(...values.map(([label, amount]) => {
+    const row = document.createElement("div");
+    row.append(element("dt", label), element("dd", dollars(amount)));
+    return row;
+  }));
+}
+
+function memberCard(data, id) {
+  const member = data.config.members[id];
+  const state = data.state.members[id];
+  const card = document.createElement("section");
+  const button = element("button", state.paused ? "Resume entries" : "Pause entries");
+  button.className = "outline";
+  button.dataset.member = id;
+  button.ariaLabel = button.textContent + " for " + member.name;
+  button.disabled = busy || data.finished || data.state.restore_hold;
+  button.onclick = () => action(async () => {
+    render(await request(state.paused ? "joint-resume" : "joint-pause",
+      {replay:data.joint_replay, version:data.version, member:id}));
+    notice(member.name + (state.paused ? " resumed." : " paused. Its unsubmitted entry was suppressed if present."));
+  });
+  const heading = document.createElement("header");
+  heading.append(element("h4", member.name + " (revision " + member.revision + ")"),
+    element("span", state.paused ? "Entries paused" : "Entries enabled"));
+  const ids = document.createElement("details");
+  ids.append(element("summary", "Draft and leader identifiers"), element("p", "Draft " + id),
+    element("p", "Leader " + member.leader));
+  const amounts = document.createElement("dl");
+  amounts.className = "member-amounts";
+  for (const [label, value] of [["Fixed entry", member.entry_usd], ["Budget", member.budget_usd],
+                                ["Available allocation", state.available_usd], ["Fees", state.fees_usd]]) {
+    const row = document.createElement("div");
+    row.append(element("dt", label), element("dd", dollars(value)));
+    amounts.append(row);
+  }
+  card.append(heading, amounts);
+  for (const [asset, lot] of Object.entries(state.lots)) {
+    let description;
+    if (lot.returned_ms !== undefined) {
+      const posted = data.state.journal.find(j => j.kind === "capital_return" && j.member === id && j.asset === asset);
+      description = posted ? "Settled " + asset + ": " + dollars(posted.returned_usd) + " returned to shared cash" :
+        "Settled " + asset + ": returned amount unavailable";
+    } else if (lot.payout !== undefined) {
+      description = Number(lot.payout) === 0 ? asset + " resolved with zero payout" :
+        asset + " resolved: " + dollars(lot.receivable_usd) + " awaiting settlement";
+    } else {
+      description = asset + ": " + lot.shares + " open shares";
+    }
+    card.append(element("p", description + " | Historical purchase cost " + dollars(lot.cost_basis_usd)));
+  }
+  card.append(ids);
+  if (!data.finished) card.append(button);
+  return card;
+}
+
+function render(data) {
+  current = data;
+  $("detail").hidden = false;
+  $("empty").hidden = true;
+  $("identity").textContent = data.joint_replay;
+  const pending = data.state.pending;
+  const mode = data.state.restore_hold ? "Restored replay held" : data.finished ? "Replay finished" : "Replay in progress";
+  $("phase").textContent = mode + " | Decision " + data.state.cursor + " of " + data.config.schedule.length +
+    " | " + at(data.state.clock_ms) + (pending ? " | Pending BUY for " + data.config.members[pending.member].name +
+    ", " + pending.order.size + " shares at " + dollars(pending.order.limit) : "");
+  showBalances(data);
+  $("step").hidden = $("run").hidden = data.finished;
+  $("step-help").hidden = data.finished;
+  $("step").disabled = $("run").disabled = busy || data.finished || data.state.restore_hold;
+  $("refresh").disabled = busy;
+  $("release").hidden = !data.state.restore_hold;
+  $("release").disabled = busy;
+  $("members").replaceChildren(...Object.keys(data.config.members).sort().map(id => memberCard(data, id)));
+  $("history").replaceChildren(...data.state.journal.slice().reverse().map(item => {
+    const strategy = data.config.members[item.member]?.name;
+    const fills = item.result?.fills.map(f => f.size + " shares at " + dollars(f.price)).join(", ");
+    const extra = item.kind === "matched" ? " | " + (fills || "0 fills") + " | Fee " + dollars(item.fee_usd) +
+      " | Cash " + dollars(item.cash_after_usd) + " | Ask shares left " + item.ask_after :
+      item.kind === "capital_return" ? " | " + item.asset + " | " + dollars(item.returned_usd) + " returned to shared cash" : "";
+    const kind = item.kind === "unsent_entry_suppressed" ? "Unsubmitted entry suppressed" :
+      item.kind.replaceAll("_", " ");
+    return element("li", kind + (strategy ? " | " + strategy : "") +
+      (item.source_id ? " | " + item.source_id : "") + extra);
+  }));
+  $("assumptions").textContent = data.config.priority + " Fee model: " + data.config.fee_model + ". " + data.config.valuation;
+  $("fingerprint").textContent = (data.config.model_version || "Legacy model") + " | SHA-256 " +
+    (data.config.snapshot_sha256 || "unavailable");
+  $("export").href = "/api/joint-report?" + new URLSearchParams({replay:data.joint_replay});
+  $("export").download = "polysia-shared-" + data.joint_replay + ".json";
+  if (!$("saved").querySelector('option[value="' + data.joint_replay + '"]')) {
+    $("saved").add(new Option(Object.values(data.config.members).map(m => m.name).join(" + ") + " | " + data.joint_replay,
+      data.joint_replay));
+  }
+  $("saved").value = data.joint_replay;
+  history.replaceState(null, "", "/joint-shadow?replay=" + data.joint_replay);
+}
+
+async function openReplay(id) {
+  render(await request("joint-report", {replay:id}, "GET"));
+  $("setup").open = false;
+  $("account-heading").focus();
+}
+
+$("open").onsubmit = event => {
+  event.preventDefault();
+  action(async () => { await openReplay($("saved").value); notice("Opened saved replay."); });
+};
+$("create").onsubmit = event => {
+  event.preventDefault();
+  action(async () => {
+    const selected = [$("first").value, $("second").value].map(id => drafts.find(d => d.id === id));
+    if (selected.some(d => !d) || selected[0].id === selected[1].id) throw new Error("Choose two distinct saved drafts.");
+    const file = $("tape").files[0];
+    if (!file || file.size > 262144) throw new Error("Choose a JSON file of up to 256 KiB.");
+    const tape = await file.text();
+    const payload = {drafts:selected.map(d => [d.id, d.revision]), cash:$("cash").value.trim(),
+      start_ms:Date.parse($("start").value + "Z"), tape};
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(payload))));
+    const inputKey = Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
+    const previous = launchKey || JSON.parse(sessionStorage.getItem("polysia-joint-submission") || "null");
+    launchKey = previous?.input === inputKey ? previous : {input:inputKey, id:crypto.randomUUID()};
+    sessionStorage.setItem("polysia-joint-submission", JSON.stringify(launchKey));
+    const saved = await request("joint-start", {replay:launchKey.id, ...payload});
+    launchKey = null;
+    sessionStorage.removeItem("polysia-joint-submission");
+    render(saved);
+    $("setup").open = false;
+    $("account-heading").focus();
+    notice(saved.finished ? "Opened the completed replay." : "Shared account saved. Step once to inspect its next decision.");
+  });
+};
+$("refresh").onclick = () => action(async () => { await openReplay(current.joint_replay); notice("Evidence refreshed."); });
+$("release").onclick = () => action(async () => {
+  render(await request("joint-release", {replay:current.joint_replay, version:current.version}));
+  notice("Restored replay released. Member entry pauses are preserved.");
+});
+async function advance(all) {
+  if (!all) {
+    render(await request("joint-step", {replay:current.joint_replay, version:current.version}));
+    notice("Processed one step.");
+    return;
+  }
+  let count = 0;
+  let latest = current;
+  stopPlayback = false;
+  $("stop").hidden = false;
+  $("stop").disabled = false;
+  try {
+    do {
+      latest = await request("joint-step", {replay:latest.joint_replay, version:latest.version, compact:true});
+      notice("Processed " + (++count) + " steps. You can stop after the current step.");
+    } while (!latest.finished && !stopPlayback && count < 257);
+    await openReplay(latest.joint_replay);
+    notice(current.finished ? "Replay finished." : "Playback stopped. Confirmed steps are saved.");
+  } finally { $("stop").hidden = true; }
+}
+$("stop").onclick = () => { stopPlayback = true; $("stop").disabled = true; };
+$("step").onclick = () => action(() => advance(false));
+$("run").onclick = () => action(() => advance(true));
+
+async function load() {
+  const [workspace, list] = await Promise.all([request("workspace", {}, "GET"), request("joint-list", {}, "GET")]);
+  drafts = workspace.drafts;
+  for (const id of ["first", "second"]) {
+    $(id).replaceChildren(new Option("Select a saved strategy", ""));
+    for (const d of drafts) $(id).add(new Option(d.name + " (revision " + d.revision + ") | " + d.id, d.id));
+  }
+  if (drafts.length < 2) {
+    $("draft-help").textContent = "Save two strategy drafts in Saved workspace before creating a replay.";
+    $("launch").disabled = true;
+  }
+  for (const r of list.replays) $("saved").add(new Option(Object.values(r.members).map(m => m.name).join(" + ") + " | " + r.id, r.id));
+  const id = new URLSearchParams(location.search).get("replay");
+  if (id) await openReplay(id);
+}
+load().catch(error => notice(error.message + " Reload this page to try again."));
