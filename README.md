@@ -12,7 +12,22 @@ For a simple Persian owner guide, read [START_HERE_FA.md](START_HERE_FA.md).
 2. Read the current task and evidence in [project state](docs/project-state.md).
 3. Develop locally and validate the identified revision on the authorized Helsinki host.
 
-**Application commands are not implemented yet.** M0 must create, execute and document the authoritative setup/run/check/build/diagnostic commands here. The `.codex` files are starting configuration; verify their support and actual loading in the selected client.
+## Run the development release
+
+Use the Linux x86_64 checkout on the designated host with Docker Compose and host Python 3.10+ for operator commands. Docker builds the pinned standard CPython 3.14.10 environment. PostgreSQL 18.7 uses a local Unix socket. The HTTP service binds to host loopback.
+
+```sh
+python3 tools/ops.py setup
+python3 tools/ops.py start
+python3 tools/ops.py status --json
+python3 tools/ops.py check --json
+python3 tools/ops.py simulate
+python3 tools/ops.py public
+```
+
+The check uses an isolated Compose namespace. It confirms persistence across restart and transaction rollback. The simulation exercises an approved synthetic intent in a backtest. The public probe independently reads a market through the official SDK and installed Nautilus adapter. It requires network access. Both probes operate without a trading credential.
+
+Forward port 18765 from the laptop with `ssh -NT -L 127.0.0.1:18765:127.0.0.1:18765 YOUR_HELSINKI_ALIAS`. Open [the local workspace](http://127.0.0.1:18765/) or [operations](http://127.0.0.1:18765/operations). Run `python3 tools/ops.py stop` on the host to stop services and retain data. For diagnosis, use `docker compose ps`, `docker compose logs --tail 60 app` and `python3 tools/ops.py --help` in the same checkout.
 
 ## Where each fact belongs
 

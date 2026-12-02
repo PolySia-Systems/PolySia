@@ -1,0 +1,43 @@
+name: ${POLYSIA_PROJECT:-polysia-dev}
+services:
+  db:
+    image: postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    network_mode: none
+    environment:
+      POSTGRES_DB: polysia
+      POSTGRES_PASSWORD_FILE: /proc/sys/kernel/random/uuid
+      POSTGRES_INITDB_ARGS: --auth-local=peer --auth-host=reject
+    command: ["postgres", "-c", "listen_addresses="]
+    volumes:
+      - database:/var/lib/postgresql
+      - socket:/var/run/postgresql
+      - ./deploy/001-owner.sql:/docker-entrypoint-initdb.d/001-owner.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "polysia"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: /var/run/postgresql
+      PGDATABASE: polysia
+      PGUSER: nobody
+      POLYSIA_ENVIRONMENT_NAME: ${COMPOSE_PROJECT_NAME}
+      POLYSIA_EXECUTION_MODE: ${POLYSIA_EXECUTION_MODE:-shadow}
+      POLYSIA_LIVE_ENABLED: ${POLYSIA_LIVE_ENABLED:-false}
+    volumes:
+      - socket:/var/run/postgresql:ro
+    ports:
+      - "127.0.0.1:${POLYSIA_PORT:-18765}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health',timeout=4).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+volumes:
+  socket:
+  database:

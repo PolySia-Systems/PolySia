@@ -21,3 +21,20 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: git diff --check "$BASE_SHA" HEAD
+
+      - name: Build locked environment and run database failure checks
+        env:
+          POLYSIA_PROJECT: polysia-ci
+        run: |
+          python3 tools/ops.py setup
+          python3 tools/ops.py start
+          python3 tools/ops.py status --json
+          python3 tools/ops.py check --json
+      - name: Exercise engine and reject deficient results
+        run: |
+          image=$(docker compose --project-name polysia-ci images -q app)
+          test -n "$image"
+          docker run --rm --network none -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" "$image" python -m unittest -v tests/test_engine_probe.py
+      - name: Release CI resources
+        if: always()
+        run: docker compose --project-name polysia-ci down --volumes
