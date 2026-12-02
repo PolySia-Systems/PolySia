@@ -41,7 +41,9 @@ Record nonsecret identity and access references only. Secret values, database co
 
 **Shared replay** Two saved v1 drafts can share simulated capital and available depth in a bounded operator replay. The [independent review](reviews/m5-joint-shadow.md) includes database restart, restore and recovery isolation.
 
-**Active outcomes** Owner backup from the browser and release maintenance. Authenticated ownership, delegated access, complete historical position/correction accounting, sustained forward observation and funded use remain open. No signing material belongs in project records. No background public monitoring is needed unless an operator explicitly selects a run.
+**Owner backup** Browser download and independent CLI restore passed [independent review](reviews/m5-owner-backup.md).
+
+**Active outcomes** Staged application upgrades and owner-facing coordinated Shadow replay. Authenticated ownership, delegated access, complete historical position/correction accounting, sustained forward observation and funded use remain open. No signing material belongs in project records. No background public monitoring is needed unless an operator explicitly selects a run.
 
 **Resume** Protected release `75ee56afc4d05c278d60db7254bcf47ccc52b9d3` was installed with application and database ready, and its running Compose release directory matched the operator symlink. A private address-only watch was imported through the owner tunnel. The independent encrypted laptop backup was decrypted in memory and its digest matched the host receipt. No account information is embedded here. Inspect the current protected branch and running release. In Helsinki, use `cd /opt/polysia-dev/current && python3 tools/ops.py status --json`. Use the separate QA project for writable browser checks. The development stack is loopback-only.
 

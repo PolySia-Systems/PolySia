@@ -1,7 +1,7 @@
 """M0 schema, read-only readiness and isolated persistence probes."""
 
 import argparse
-from contextlib import contextmanager
+from weakref import finalize
 import fcntl
 from functools import cache
 from importlib.metadata import PackageNotFoundError, version
@@ -34,7 +34,16 @@ def database():
     return psycopg.connect(connect_timeout=3, options="-c statement_timeout=5000")
 
 
-@contextmanager
+class WorkspaceConnection(psycopg.Connection):
+    def close(self):
+        try:
+            super().close()
+        finally:
+            release = getattr(self, "_release_workspace_lock", None)
+            if release:
+                release()
+
+
 def connect():
     """Keep normal workspace transactions outside the host update window."""
     directory = Path("/run/polysia-update/state")
@@ -46,10 +55,12 @@ def connect():
             raise MaintenanceActive("Workspace update in progress. Retry after Operations verifies the release.")
         if (directory / "workspace-hold.json").exists():
             raise MaintenanceActive("Workspace update recovery in progress. Check Operations.")
-        with database() as connection:
-            yield connection
-    finally:
+        connection = WorkspaceConnection.connect(connect_timeout=3, options="-c statement_timeout=5000")
+        connection._release_workspace_lock = finalize(connection, os.close, descriptor)
+        return connection
+    except BaseException:
         os.close(descriptor)
+        raise
 
 
 def migrate():

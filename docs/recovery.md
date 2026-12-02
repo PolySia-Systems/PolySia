@@ -56,7 +56,7 @@ Inspect the selections and drafts through the protected tunnel described in the 
 
 A checksum error leaves existing services intact. Retrieve another verified copy and retry. A rejected import rolls back and the CLI removes its generated target. If the host loses power, use the generated project printed on stderr to inspect any interrupted target. Leave it stopped and retry into a new project from the verified copy. Inspect an interrupted backup's private staging file and remove it only once another completed generation is verified. Recovery creates separate volumes, so previous installations and the original archive remain available throughout.
 
-The operator commands cover logical recovery for the supported stored schema. A host replacement also requires protected access recovery, the application release and the independent archive. UI maintenance, updates and reconciliation of real venue obligations have separate acceptance criteria.
+The operator commands cover logical recovery for the supported stored schema. A host replacement also requires protected access recovery, the application release and the independent archive. The owner can download a compatible archive from Operations. Application updates and reconciliation of actual venue obligations have separate acceptance criteria.
 
 ## Apply an operator-staged application update
 

@@ -1,9 +1,22 @@
 FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
+FROM postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 AS pgclient
+# Only pg_dump and the client libraries absent from the pinned Trixie Python runtime.
+RUN set -eu; mkdir -p /pgclient/lib /pgclient/licenses; \
+    cp /usr/lib/postgresql/18/bin/pg_dump /pgclient/; \
+    cp /usr/share/doc/postgresql-client-18/copyright /pgclient/licenses/postgresql-client-18; \
+    for lib in libpq.so.5 libgssapi_krb5.so.2 libldap.so.2 libkrb5.so.3 libk5crypto.so.3 \
+               libcom_err.so.2 libkrb5support.so.0 liblber.so.2 libsasl2.so.2 libkeyutils.so.1; do \
+      path=$(readlink -f "/usr/lib/x86_64-linux-gnu/$lib"); cp "$path" "/pgclient/lib/$lib"; \
+      pkg=$(dpkg-query -S "$path" | cut -d: -f1); cp "/usr/share/doc/$pkg/copyright" "/pgclient/licenses/$pkg"; \
+    done
+
 FROM python:3.14.10-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604
 WORKDIR /app
 COPY --from=uv /uv /usr/local/bin/uv
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-build --no-cache
+COPY --from=pgclient /pgclient /opt/pgclient
+RUN LD_LIBRARY_PATH=/opt/pgclient/lib /opt/pgclient/pg_dump --version | grep -F '18.7'
 COPY polysia ./polysia
 ENV PATH="/app/.venv/bin:${PATH}" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER 65534:65534

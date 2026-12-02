@@ -13,7 +13,8 @@ services:
       - socket:/var/run/postgresql
       - ./deploy/001-owner.sql:/docker-entrypoint-initdb.d/001-owner.sql:ro
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "polysia"]
+      # The image's temporary initialization server also answers pg_isready.
+      test: ["CMD-SHELL", "grep -qx postgres /proc/1/comm && pg_isready -U postgres -d polysia"]
       interval: 2s
       timeout: 2s
       retries: 30
