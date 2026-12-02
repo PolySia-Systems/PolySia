@@ -25,13 +25,17 @@ python3 tools/ops.py public
 
 The check uses an isolated Compose namespace. It confirms persistence across restart and transaction rollback. The simulation exercises an approved synthetic intent in a backtest. The public probe independently reads a market through the official SDK and installed Nautilus adapter. It requires network access. Both probes operate without a trading credential.
 
-Forward port 18765 from the laptop with `ssh -NT -L 127.0.0.1:18765:127.0.0.1:18765 YOUR_HELSINKI_ALIAS`. Open [the local workspace](http://127.0.0.1:18765/) or [operations](http://127.0.0.1:18765/operations). Run `python3 tools/ops.py stop` on the host to stop services and retain data. For diagnosis, use `docker compose ps`, `docker compose logs --tail 60 app` and `python3 tools/ops.py --help` in the same checkout.
+On Windows, run `.\tools\connect.ps1 -Server YOUR_HELSINKI_ALIAS` in PowerShell to keep the owner SSH tunnel connected. Leave that terminal open and use Ctrl+C to disconnect. The launcher retries transient disconnects and checks an existing local workspace. For a single SSH session, forward port 18765 with `ssh -NT -L 127.0.0.1:18765:127.0.0.1:18765 YOUR_HELSINKI_ALIAS`. Open [the local workspace](http://127.0.0.1:18765/) or [operations](http://127.0.0.1:18765/operations). Run `python3 tools/ops.py stop` on the host to stop services and retain data. For diagnosis, use `docker compose ps`, `docker compose logs --tail 60 app` and `python3 tools/ops.py --help` in the same checkout.
 
 Open **Wallets** to inspect public Predictions positions and valuation. Add a public trading wallet with a private label, or import the public-only laptop record with `python tools/import_watch.py` over the owner SSH tunnel. The view and its source/authority limits are documented in [the account record](docs/tasks/m3-account.md).
+
+The Operations screen and `python3 tools/ops.py status --json` report the installed engine and SDK versions. Builds from `git archive <commit>` also report their embedded source revision. A direct working-copy build displays an unversioned status. Use the actual image digest and trusted deployment receipt when qualifying a release.
 
 Back up and restore the installed workspace using the [operator recovery guide](docs/recovery.md).
 
 Open a saved draft and select **Start Shadow**. To sample future public activity, select **Monitor public activity** for that run. **Pause new entries** preserves simulated obligations. Inspect an outcome and its ledger through **Shadow runs** and **Download evidence**. For controlled replay and recovery, use the [Shadow operator commands](docs/tasks/m2-shadow.md). [Independent M2 review](docs/reviews/m2.md)
+
+To replay two saved strategy revisions on one hypothetical account, use the [shared-cash and finite-depth replay commands](docs/tasks/m5-joint-shadow.md).
 
 ## Where each fact belongs
 

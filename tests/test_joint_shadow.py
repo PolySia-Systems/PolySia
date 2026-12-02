@@ -1,0 +1,194 @@
+"""Two real saved v1 drafts, one simulated account, PostgreSQL and the pinned Nautilus matcher."""
+
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal as D
+import os
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+import psycopg
+
+from polysia import foundation, joint_shadow as joint
+from polysia.discovery_schema import save_draft, save_selection
+
+START = 1_800_000_000_000
+A = "0x" + "1" * 40
+B = "0x" + "2" * 40
+
+
+def observation(source="entry", leader=A, received=100, **changes):
+    when = START + received
+    return dict(dict(id=source, leader=leader, asset="YES01", side="BUY", source_ms=when - 10,
+                     received_ms=when, price="0.50", shares="100", book=dict(
+                         ask="0.50", bid="0.49", tick="0.01", minimum="1", bid_size="5",
+                         ask_size="5", source_ms=when - 5, received_ms=when)), **changes)
+
+
+@unittest.skipUnless(os.getenv("POLYSIA_SHADOW_TEST_DB") == "1", "requires explicitly isolated PostgreSQL")
+class JointReplay(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        foundation.migrate()
+
+    def drafts(self, leaders=(A, A), cap="20.00"):
+        ids = sorted([str(uuid4()), str(uuid4())])
+        for key, leader in zip(ids, leaders):
+            save_selection(dict(address=leader, name="Joint Shadow fixture"))
+            save_draft(dict(id=key, revision=0, address=leader, name="Joint fixture",
+                            budget_usd=cap, entry_usd="2.02"))
+        return [(key, 1) for key in ids]
+
+    def complete(self, run):
+        for _ in range(260):
+            if joint.advance(run) == "finished":
+                return joint.report(run)
+        self.fail("Replay did not reach its declared bound")
+
+    def test_partial_depth_double_delivery_fault_and_concurrent_restart(self):
+        revs = self.drafts()
+        run = uuid4()
+        event = observation()
+        joint.create(run, revs, "4.04", START, [event, event])
+        self.assertEqual(joint.advance(run), "approved")
+        def fail(db, *_):
+            db.execute("SELECT 1 / 0")
+        with patch("polysia.joint_shadow._save", side_effect=fail):
+            with self.assertRaises(psycopg.errors.DivisionByZero):
+                joint.advance(run)
+        before = joint.report(run)
+        self.assertEqual(D(before["reserved_usd"]), D("2.02"))
+        self.assertEqual(D(before["shared_spendable_usd"]), D("2.02"))
+        self.assertEqual(before["state"]["cursor"], 0)
+        joint.create(run, revs[::-1], "4.04", START, [event])
+        with ThreadPoolExecutor(4) as pool:
+            list(pool.map(lambda _: self.complete(run), range(4)))
+        end = joint.report(run)
+        fills = [j for j in end["state"]["journal"] if j["kind"] == "matched"]
+        self.assertEqual([x["member"] for x in fills], [key for key, _ in revs])
+        self.assertEqual([(D(x["ask_before"]), D(x["ask_after"])) for x in fills], [(5, 1), (1, 0)])
+        self.assertEqual([D(j["result"]["fills"][0]["size"]) for j in fills], [4, 1])
+        self.assertEqual(D(end["shared_spendable_usd"]), D("1.515"))
+        self.assertEqual(D(end["state"]["fees_usd"]), D("0.025"))
+        self.assertEqual(joint.advance(run), "finished")
+        self.assertEqual(end, joint.report(run))
+        with self.assertRaisesRegex(ValueError, "different request"):
+            joint.create(run, revs, "4.05", START, [event])
+
+    def test_receipt_priority_scarce_cash_same_timestamp_and_refresh(self):
+        revs = self.drafts((B, A))
+        first = observation("zzz", B)
+        second = observation("aaa", A)
+        run = joint.create(uuid4(), revs, "2.02", START, [second, first])
+        end = self.complete(run)["state"]
+        self.assertEqual(D(end["cash_usd"]), 0)
+        self.assertEqual(end["members"][revs[0][0]]["lots"]["YES01"]["acquired_shares"], "4.00")
+        self.assertFalse(end["members"][revs[1][0]]["lots"])
+        self.assertIn("shared cash", end["journal"][-1]["kind"])
+        earlier = observation("aaa", A, received=90)
+        run = joint.create(uuid4(), revs, "2.02", START, [first, earlier])
+        self.assertIn("YES01", self.complete(run)["state"]["members"][revs[1][0]]["lots"])
+        fresh = observation("yyy", A, received=200)
+        run = joint.create(uuid4(), revs, "4.04", START, [fresh, first])
+        st = self.complete(run)["state"]
+        self.assertEqual(D(st["cash_usd"]), 0)
+        self.assertEqual(len(st["remaining_asks"]), 2)
+        self.assertEqual([D(v) for v in st["remaining_asks"].values()], [1, 1])
+
+    def test_pause_fences_pending_member_preserves_other_and_settlement(self):
+        revs = self.drafts()
+        buy = observation()
+        resolution = dict(id="resolved", leader=A, asset="YES01", side="RESOLVE",
+                          source_ms=START + 200, received_ms=START + 300, payout="1")
+        clock = dict(resolution, id="clock", side="TICK", received_ms=START + 60300)
+        run = joint.create(uuid4(), revs, "4.04", START, [clock, resolution, buy])
+        self.assertEqual(joint.advance(run), "approved")
+        joint.control(run, "pause", revs[0][0])
+        self.assertEqual(D(joint.report(run)["reserved_usd"]), 0)
+        self.assertEqual(joint.advance(run), "approved")
+        self.assertEqual(joint.advance(run), "matched")
+        joint.control(run, "pause", revs[1][0])
+        self.assertEqual(joint.advance(run), "modeled resolution")
+        r = joint.report(run)
+        lot = r["state"]["members"][revs[1][0]]["lots"]["YES01"]
+        self.assertEqual(D(lot["receivable_usd"]), 4)
+        self.assertEqual(D(r["shared_spendable_usd"]), D("2.02"))
+        self.assertEqual(D(self.complete(run)["shared_spendable_usd"]), D("6.02"))
+
+    def test_market_receipts_supersede_attached_books_before_strategy_decisions(self):
+        revs = self.drafts((A, B))
+        early = observation("old", A, 200, source_ms=START + 70)
+        early["book"].update(source_ms=START + 90, received_ms=START + 100, ask_size="4")
+        late = observation("new", B, 300, source_ms=START + 120)
+        late["book"].update(source_ms=START + 150, received_ms=START + 160, ask_size="4")
+        def result(first, second):
+            run = joint.create(uuid4(), revs, "4.04", START, [second, first])
+            return self.complete(run)["state"]
+        st = result(early, late)
+        fills = [j for j in st["journal"] if j["kind"] == "matched"]
+        self.assertEqual(len(fills), 1)
+        self.assertEqual(fills[0]["order"]["book"]["source_ms"], START + 150)
+        self.assertEqual(D(fills[0]["result"]["fills"][0]["size"]), 4)
+        self.assertEqual(D(st["cash_usd"]), D("2.02"))
+        higher = dict(late, book=dict(late["book"], ask="0.80"))
+        self.assertEqual(D(result(early, higher)["cash_usd"]), D("4.04"))
+        delayed = dict(late, book=dict(late["book"], received_ms=START + 250))
+        self.assertIn("prior simulated consumption", result(early, delayed)["journal"][-1]["kind"])
+        fresh = dict(late, book=dict(late["book"], source_ms=START + 220, received_ms=START + 250))
+        self.assertEqual(D(result(early, fresh)["cash_usd"]), 0)
+
+    def test_invalid_clock_cannot_return_cash_and_control_history_survives_cycles(self):
+        revs = self.drafts()
+        buy = observation()
+        resolve = dict(id="resolved", leader=A, asset="YES01", side="RESOLVE",
+                       source_ms=START + 250, received_ms=START + 300, payout="1")
+        clock = dict(resolve, id="clock", side="TICK", received_ms=START + 60300, source_ms=START + 60500)
+        run = joint.create(uuid4(), revs, "4.04", START, [buy, resolve, clock])
+        for _ in range(2):
+            for action in ("pause", "resume"):
+                joint.control(run, action, revs[0][0])
+        st = self.complete(run)["state"]
+        self.assertEqual([x["action"] for x in st["controls"]], ["pause", "resume"] * 2)
+        self.assertEqual(st["clock_ms"], START + 300)
+        self.assertEqual(D(st["cash_usd"]), D("1.515"))
+        self.assertEqual(sum(D(m["lots"]["YES01"]["receivable_usd"]) for m in st["members"].values()), 5)
+
+    def test_snapshot_identity_preserves_revision_and_fences_unknown_or_changed_inputs(self):
+        revs = self.drafts()
+        ev = observation()
+        run = joint.create(uuid4(), revs, "4.04", START, [ev])
+        base = joint.report(run)
+        other = joint.create(uuid4(), revs[::-1], "4.04", START, [ev, ev])
+        self.assertEqual(base["config"]["snapshot_sha256"], joint.report(other)["config"]["snapshot_sha256"])
+        with foundation.connect() as db:
+            db.execute("UPDATE shadow_joint_replays SET config=config - 'model_version' WHERE id=%s", (run,))
+            db.execute("UPDATE shadow_joint_replays SET request=jsonb_set(request,'{starting_cash_usd}',"
+                       "to_jsonb('40.00'::text)) WHERE id=%s", (other,))
+        self.assertFalse(joint.report(run)["finished"])
+        with self.assertRaisesRegex(ValueError, "Unsupported joint replay model"):
+            joint.advance(run)
+        with self.assertRaisesRegex(ValueError, "snapshot digest"):
+            joint.control(other, "release")
+
+    def test_conflicts_revision_trace_and_market_constraints(self):
+        revs = self.drafts()
+        e = observation()
+        with self.assertRaisesRegex(ValueError, "book snapshot"):
+            joint.create(uuid4(), revs, "4.04", START, [e, dict(e, id="x", book=dict(e["book"], ask_size="10"))])
+        with self.assertRaisesRegex(ValueError, "observation identity"):
+            joint.create(uuid4(), revs, "4.04", START, [e, dict(e, shares="99")])
+        with self.assertRaisesRegex(ValueError, "revised"):
+            joint.create(uuid4(), [(revs[0][0], 2), revs[1]], "4.04", START, [e])
+        for update, reason in (({"tick":"0.03"}, "increment"), ({"minimum":"5"}, "minimum"),
+                               ({"received_ms":START + 101}, "timing")):
+            with self.subTest(reason=reason):
+                run = joint.create(uuid4(), revs, "4.04", START, [dict(e, book=dict(e["book"], **update))])
+                st = self.complete(run)["state"]
+                self.assertEqual(D(st["cash_usd"]), D("4.04"))
+                self.assertIn(reason, st["journal"][-1]["kind"])
+        cheap = observation("cheap")
+        later = observation("other", received=200, asset="NO02")
+        capped = self.drafts(cap="2.02")
+        run = joint.create(uuid4(), capped, "100", START, [cheap, later])
+        st = self.complete(run)["state"]
+        self.assertTrue(all("NO02" not in m["lots"] for m in st["members"].values()))

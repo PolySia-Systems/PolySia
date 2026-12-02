@@ -1,10 +1,14 @@
 """M0 schema, read-only readiness and isolated persistence probes."""
 
 import argparse
+from functools import cache
+from importlib.metadata import PackageNotFoundError, version
 from importlib.util import find_spec
 import json
 import os
+from pathlib import Path
 import platform
+import re
 import sys
 from uuid import UUID, uuid4
 
@@ -42,12 +46,31 @@ def migrate():
 
         from polysia import shadow_store
         shadow_store.migrate(db)
+        from polysia import joint_shadow
+        joint_shadow.migrate(db)
+
+
+@cache
+def installed_release():
+    try:
+        revision = Path(__file__).with_name("release.txt").read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        revision = ""
+    packages = {}
+    for package in ("nautilus-trader", "polymarket-client"):
+        try:
+            packages[package] = version(package)
+        except PackageNotFoundError:
+            packages[package] = None
+    return {"source_revision": revision if re.fullmatch(r"[a-f0-9]{40}", revision) else None,
+            "packages": packages}
 
 
 def status():
     validate_mode()
     state = {"application": "polysia", "environment": os.getenv("POLYSIA_ENVIRONMENT_NAME"),
-             "mode": "shadow", "live_enabled": False, "python": platform.python_version()}
+             "mode": "shadow", "live_enabled": False, "python": platform.python_version(),
+             "release": installed_release()}
     try:
         with connect() as db:
             db.execute("SET TRANSACTION READ ONLY")
