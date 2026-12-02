@@ -107,8 +107,18 @@ function memberCard(data, id) {
   }
   card.append(heading, amounts);
   for (const [asset, lot] of Object.entries(state.lots)) {
-    card.append(element("p", asset + ": " + lot.shares + " open shares; cost basis " + dollars(lot.cost_basis_usd) +
-      (lot.receivable_usd !== undefined ? "; awaiting settlement " + dollars(lot.receivable_usd) : "")));
+    let description;
+    if (lot.returned_ms !== undefined) {
+      const posted = data.state.journal.find(j => j.kind === "capital_return" && j.member === id && j.asset === asset);
+      description = posted ? "Settled " + asset + ": " + dollars(posted.returned_usd) + " returned to shared cash" :
+        "Settled " + asset + ": returned amount unavailable";
+    } else if (lot.payout !== undefined) {
+      description = Number(lot.payout) === 0 ? asset + " resolved with zero payout" :
+        asset + " resolved: " + dollars(lot.receivable_usd) + " awaiting settlement";
+    } else {
+      description = asset + ": " + lot.shares + " open shares";
+    }
+    card.append(element("p", description + " | Historical purchase cost " + dollars(lot.cost_basis_usd)));
   }
   card.append(ids);
   if (!data.finished) card.append(button);
@@ -137,7 +147,8 @@ function render(data) {
     const strategy = data.config.members[item.member]?.name;
     const fills = item.result?.fills.map(f => f.size + " shares at " + dollars(f.price)).join(", ");
     const extra = item.kind === "matched" ? " | " + (fills || "0 fills") + " | Fee " + dollars(item.fee_usd) +
-      " | Cash " + dollars(item.cash_after_usd) + " | Ask shares left " + item.ask_after : "";
+      " | Cash " + dollars(item.cash_after_usd) + " | Ask shares left " + item.ask_after :
+      item.kind === "capital_return" ? " | " + item.asset + " | " + dollars(item.returned_usd) + " returned to shared cash" : "";
     const kind = item.kind === "unsent_entry_suppressed" ? "Unsubmitted entry suppressed" :
       item.kind.replaceAll("_", " ");
     return element("li", kind + (strategy ? " | " + strategy : "") +
@@ -181,10 +192,13 @@ $("create").onsubmit = event => {
     const previous = launchKey || JSON.parse(sessionStorage.getItem("polysia-joint-submission") || "null");
     launchKey = previous?.input === inputKey ? previous : {input:inputKey, id:crypto.randomUUID()};
     sessionStorage.setItem("polysia-joint-submission", JSON.stringify(launchKey));
-    render(await request("joint-start", {replay:launchKey.id, ...payload}));
+    const saved = await request("joint-start", {replay:launchKey.id, ...payload});
+    launchKey = null;
+    sessionStorage.removeItem("polysia-joint-submission");
+    render(saved);
     $("setup").open = false;
     $("account-heading").focus();
-    notice("Saved the shared account. Step once to inspect its first decision.");
+    notice(saved.finished ? "Opened the completed replay." : "Shared account saved. Step once to inspect its next decision.");
   });
 };
 $("refresh").onclick = () => action(async () => { await openReplay(current.joint_replay); notice("Evidence refreshed."); });

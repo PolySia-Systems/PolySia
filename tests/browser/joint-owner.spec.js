@@ -69,7 +69,7 @@ test("launch, retry, reopen and control two saved revisions on one Shadow accoun
   await page.locator("#setup summary").click();
   await first.selectOption(a);
   await second.selectOption(b);
-  await page.getByLabel("Shared starting cash").fill("4.05");
+  await page.getByLabel("Shared starting cash").fill("4.04");
   await page.getByLabel("Start time").fill("2027-01-15T08:00:00");
   await page.getByLabel("Observation file").setInputFiles(file(JSON.stringify([buy])));
   await launch.click();
@@ -79,7 +79,33 @@ test("launch, retry, reopen and control two saved revisions on one Shadow accoun
   await expect(page.locator("#history")).toContainText("1.00 shares at $0.5");
   await expect(page.locator("#history")).toContainText("4.00 shares at $0.5");
   const shared = await (await request.get("/api/joint-report?replay=" + await page.locator("#identity").textContent())).json();
-  expect(Number(shared.shared_spendable_usd)).toBe(1.525);
+  expect(Number(shared.shared_spendable_usd)).toBe(1.515);
   expect(Number(shared.state.fees_usd)).toBe(.025);
   await page.screenshot({path:testInfo.outputPath("joint-shared-depth.png"),fullPage:true});
+});
+
+
+test("present returned positive and zero payouts as settled historical positions", async ({page,request}) => {
+  await page.goto("/joint-shadow");
+  const drafts = (await (await request.get("/api/workspace")).json()).drafts.filter(d =>
+    ["Amber test strategy","Violet test strategy"].includes(d.name));
+  expect(drafts).toHaveLength(2);
+  const headers = {Origin:new URL(page.url()).origin};
+  for (const payout of ["1","0"]) {
+    const replay = crypto.randomUUID();
+    const resolution = {id:"resolved", leader, asset:"YES01", side:"RESOLVE",
+      source_ms:anchor + 1500, received_ms:anchor + 2000, payout};
+    const clock = {...resolution, id:"returned", side:"TICK", received_ms:anchor + 63000};
+    const response = await request.post("/api/joint-start", {headers, data:{replay, cash:"4.04", start_ms:anchor,
+      drafts:drafts.map(d=>[d.id,d.revision]), tape:JSON.stringify([buy,resolution,clock])}});
+    expect(response.ok()).toBeTruthy();
+    await page.goto("/joint-shadow?replay=" + replay);
+    await page.getByRole("button",{name:"Run remaining tape"}).click();
+    await expect(page.locator("#phase")).toContainText("Replay finished",{timeout:45000});
+    const members = page.locator("#members");
+    await expect(members).toContainText("Settled YES01: $" + (payout === "1" ? "4" : "0") + " returned to shared cash");
+    await expect(members).toContainText("Historical purchase cost $2.02");
+    await expect(members).not.toContainText("awaiting settlement");
+    await expect(page.locator("#history")).toContainText("YES01 | $" + (payout === "1" ? "4" : "0") + " returned to shared cash");
+  }
 });
