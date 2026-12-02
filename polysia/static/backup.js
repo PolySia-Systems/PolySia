@@ -6,7 +6,7 @@ let fileUrl;
 
 prepare.addEventListener("click", async () => {
   prepare.disabled = true;
-  statusLine.textContent = "Preparing a consistent database snapshotâ€¦";
+  statusLine.textContent = "Preparing a consistent database snapshot...";
   try {
     const response = await fetch("/operations/backup", {method:"POST", body:"", cache:"no-store"});
     if (!response.ok) {
@@ -30,7 +30,7 @@ prepare.addEventListener("click", async () => {
     document.querySelector("#backup-sha").textContent = checksum;
     document.querySelector("#backup-time").textContent = new Date().toLocaleString();
     receipt.hidden = false;
-    statusLine.textContent = "Ready to save Â· " + size.toLocaleString() + " bytes";
+    statusLine.textContent = "Ready to save: " + size.toLocaleString() + " bytes";
   } catch (error) {
     statusLine.textContent = error.message + (fileUrl ? " Your previous backup is still available." : "") + " You can retry here.";
   } finally {
