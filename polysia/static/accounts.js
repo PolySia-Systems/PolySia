@@ -23,6 +23,7 @@ function source(group) {
   return (group.stale ? "Last available result · " : "Observed ") + new Date(group.observed_at).toISOString();
 }
 const reports = new Map();
+let knownWallets = null, walletListObserved = null, selectedVersion = 0;
 function renderReport(id, v, status = "", retry = false) {
     const wallet=text("p",v.address); wallet.className="wallet";
     const p=v.portfolio, pos=v.positions;
@@ -47,6 +48,8 @@ function renderReport(id, v, status = "", retry = false) {
       try {
         await api("unwatch",{id});
         reports.delete(id);
+        if(knownWallets) knownWallets=knownWallets.filter(wallet=>wallet.id!==id);
+        ++listVersion; renderWalletList();
         if(selected===id){selected=null; ++readVersion; detail.replaceChildren(text("p","Select a saved wallet."));}
         await refresh(); feedback.textContent="Wallet removed from your local watch list.";
       } catch(error){feedback.textContent=error.message;} finally {remove.disabled=false;}
@@ -56,6 +59,7 @@ function renderReport(id, v, status = "", retry = false) {
 }
 
 async function inspect(id) {
+  ++selectedVersion;
   selected=id;
   const version=++readVersion;
   const previous=reports.get(id);
@@ -83,27 +87,38 @@ async function inspect(id) {
     } else detail.replaceChildren(text("p",error.message),button("Retry",()=>inspect(id)));
   }
 }
+function renderWalletList(error) {
+  list.replaceChildren();
+  if(error) {
+    const age=walletListObserved ? " Last successful list read " + walletListObserved + "." : "";
+    list.append(text("p",error + age),button("Retry wallet list",()=>refresh(true)));
+  }
+  for(const wallet of knownWallets || []) {
+    const row=document.createElement("div"); row.className="list-item";
+    row.append(button(wallet.label,()=>inspect(wallet.id))); list.append(row);
+  }
+  if(knownWallets && !knownWallets.length) list.append(text("p","Add a public trading wallet to watch its positions."));
+}
 async function refresh(auto=false) {
   const n=++listVersion;
   try {
     const {wallets}=await api("watched");
     if(n!==listVersion) return;
-    list.replaceChildren();
-    for(const wallet of wallets) {
-      const row=document.createElement("div"); row.className="list-item";
-      row.append(button(wallet.label,()=>inspect(wallet.id))); list.append(row);
-    }
-    if(!wallets.length) list.append(text("p","Add a public trading wallet to watch its positions."));
+    knownWallets=wallets;walletListObserved=new Date().toISOString();
+    renderWalletList();
     if(auto && wallets.length && !selected) await inspect(wallets[0].id);
-  } catch(error){if(n===listVersion) list.replaceChildren(text("p",error.message),button("Retry wallet list",()=>refresh(true)));}
+  } catch(error){if(n===listVersion) renderWalletList(error.message);}
 }
 form.onsubmit=async event=>{
   event.preventDefault();
+  const atSubmit=selectedVersion;
   const submit=form.querySelector("button");submit.disabled=true;
   try {
     const saved=await api("watch",Object.fromEntries(new FormData(form)));
+    knownWallets=[...(knownWallets || []).filter(w=>w.id!==saved.id),saved];
+    ++listVersion; renderWalletList();
     await refresh(); form.reset(); document.querySelector("#add-wallet").open=false;
-    feedback.textContent="Wallet saved."; await inspect(saved.id);
+    feedback.textContent="Wallet saved."; if(selectedVersion===atSubmit) await inspect(saved.id);
   } catch(error){feedback.textContent=error.message;} finally {submit.disabled=false;}
 };
 refresh(true);
