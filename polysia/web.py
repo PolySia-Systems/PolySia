@@ -57,6 +57,9 @@ class Handler(BaseHTTPRequestHandler):
                       else "Check the database service, then run setup again.",
             "DATABASE": state.get("database", "Unavailable"), "SCHEMA": state.get("schema", "Unavailable"),
             "PYTHON": state["python"],
+            "REVISION": state["release"]["source_revision"] or "Unversioned working copy",
+            "ENGINE": state["release"]["packages"]["nautilus-trader"] or "Unavailable",
+            "SDK": state["release"]["packages"]["polymarket-client"] or "Unavailable",
         }
         for key, value in replacements.items():
             page = page.replace("{{" + key + "}}", escape(str(value)))

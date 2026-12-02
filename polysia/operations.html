@@ -14,11 +14,14 @@ dl{border-top:1px solid #b8c5bb}dl div{display:flex;justify-content:space-betwee
 </style>
 </head>
 <body>
-<header>PolySia</header>
+<header><a href="/" style="color:inherit">PolySia</a></header>
 <main>
 <h1>Environment status</h1>
 <section class="summary" aria-label="Service health"><strong>{{STATUS}}</strong><p>{{DETAIL}}</p></section>
 <dl>
+<div><dt>Source revision</dt><dd style="overflow-wrap:anywhere;min-width:0"><code>{{REVISION}}</code></dd></div>
+<div><dt>NautilusTrader</dt><dd>{{ENGINE}}</dd></div>
+<div><dt>Polymarket SDK</dt><dd>{{SDK}}</dd></div>
 <div><dt>Execution mode</dt><dd>Shadow</dd></div>
 <div><dt>Funded trading</dt><dd>Disabled</dd></div>
 <div><dt>PostgreSQL</dt><dd>{{DATABASE}}</dd></div>
