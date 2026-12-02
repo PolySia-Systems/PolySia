@@ -244,6 +244,116 @@ class ShadowCycle(unittest.TestCase):
         with self.assertRaises(ValueError):
             report(run, export=True, dates=(tomorrow.isoformat(),day.isoformat()))
 
+    def test_period_restatements_reservations_and_suppression(self):
+        day = "2027-01-15"
+        next_day = "2027-01-16"
+        def window(run, date):
+            return report(run, export=True, dates=(date, date))
+        pending = self.run_id()
+        observe(pending, event("approve"))
+        first = window(pending, day)
+        self.assertEqual(Decimal(first["period"]["closing"]["reserved_usd"]), Decimal("9.999"))
+        self.assertEqual(first["period"]["closing"]["assets"], {})
+        self.assertEqual(first["period"]["closing"]["pending_intents"], 1)
+        self.assertIsNone(first["intents"][0]["result"])
+        control(pending, "pause", START + 86_400_000)
+        previous = window(pending, day)
+        self.assertEqual(previous["period"]["closing"], first["period"]["closing"])
+        self.assertIn("suppressed", previous["intents"][0]["result"])
+        self.assertIn("at export", previous["raw_intent_result_basis"])
+        cancelled = window(pending, next_day)["period"]
+        self.assertEqual(cancelled["opening"], previous["period"]["closing"])
+        self.assertEqual(Decimal(cancelled["closing"]["spendable_usd"]), 20)
+        self.assertEqual(cancelled["closing"]["pending_intents"], 0)
+
+        delayed = self.run_id()
+        observe(delayed, event("buy"))
+        then = window(delayed, day)["period"]
+        recover(delayed)
+        restated = window(delayed, day)["period"]
+        self.assertGreater(restated["journal_through_seq"], then["journal_through_seq"])
+        self.assertEqual(Decimal(restated["closing"]["assets"]["YES01"]["open_units"]), 10)
+        self.assertEqual(Decimal(restated["cash_change_usd"]), Decimal("15.96"))
+        self.assertIn("restate", restated["basis"])
+
+    def test_period_costs_sales_pending_zero_payout_and_eventual_return(self):
+        run = self.run_id()
+        replay(run, [event("buy"), event("buy-no", asset="NO02", offset=1200)])
+        replay(run, [event("sale", "SELL", offset=86_401_000, shares="30")])
+        replay(run, [event("yes-resolves", "RESOLVE", offset=2 * 86_400_000 + 1000, payout="1"),
+                     event("no-resolves", "RESOLVE", asset="NO02", offset=2 * 86_400_000 + 1100, payout="0")])
+        def on(date):
+            return report(run, export=True, dates=(date, date))["period"]
+        before, purchase, sale, resolved, quiet = map(on, ("2027-01-14", "2027-01-15", "2027-01-16",
+                                                          "2027-01-17", "2027-01-18"))
+        self.assertEqual(before["closing"], purchase["opening"])
+        self.assertEqual(purchase["closing"], sale["opening"])
+        self.assertEqual(sale["closing"], resolved["opening"])
+        self.assertEqual(resolved["closing"], quiet["opening"])
+        self.assertEqual(quiet["opening"], quiet["closing"])
+        sold = sale["closing"]["assets"]["YES01"]
+        self.assertEqual(Decimal(sold["open_units"]), 8)
+        self.assertEqual(Decimal(sold["purchase_cost_usd"]), Decimal("4.04"))
+        self.assertEqual(Decimal(sold["fees_usd"]), Decimal(".0478"))
+        self.assertEqual(Decimal(sale["activity"]["sale_gross_usd"]), Decimal(".78"))
+        self.assertEqual(Decimal(sale["cash_change_usd"]), Decimal(".7722"))
+        self.assertEqual(quiet["closing"]["assets"]["NO02"]["settlement"], "awaiting_return")
+        self.assertEqual(Decimal(quiet["closing"]["assets"]["NO02"]["receivable_usd"]), 0)
+        self.assertEqual(Decimal(quiet["closing"]["receivable_usd"]), 8)
+        replay(run, [event("clock", "TICK", offset=4 * 86_400_000 + 1000)])
+        settled = on("2027-01-19")
+        self.assertEqual(quiet["closing"], settled["opening"])
+        self.assertEqual(Decimal(settled["activity"]["returned_usd"]), 8)
+        for asset, expected in (("YES01", 8), ("NO02", 0)):
+            holding = settled["closing"]["assets"][asset]
+            self.assertEqual(holding["settlement"], "returned")
+            self.assertEqual(Decimal(holding["returned_usd"]), expected)
+            self.assertEqual(Decimal(holding["open_units"]), 0)
+        self.assertEqual(Decimal(settled["closing_cash_usd"]), Decimal(report(run)["state"]["cash"]))
+
+    def test_period_legacy_fields_unknown_financial_entries_and_unusable_fills(self):
+        from psycopg.types.json import Jsonb
+        from polysia.shadow_store import append
+        run = self.run_id()
+        replay(run, [event("buy")])
+        with foundation.connect() as db:
+            db.execute("UPDATE shadow_journal SET evidence=evidence-'condition'-'source_entry_ms'-'outcome_index' "
+                       "WHERE run_id=%s AND kind='approved'", (run,))
+            append(db, run, "restored_paused", START + 1001, {})
+            append(db, run, "future_cash_correction", START + 86_400_000, {"amount":"3"})
+        day = ("2027-01-15",) * 2
+        legacy = report(run, export=True, dates=day)["period"]
+        self.assertEqual(Decimal(legacy["closing"]["assets"]["YES01"]["open_units"]), 10)
+        failed = report(run, export=True, dates=("2027-01-16",) * 2)["period"]
+        self.assertEqual(failed["opening"], legacy["closing"])
+        self.assertEqual(failed["evidence_issue"]["kind"], "future_cash_correction")
+        self.assertIsNone(failed["closing_cash_usd"])
+        self.assertIsNone(failed["activity"])
+        with foundation.connect() as db:
+            db.execute("UPDATE shadow_journal SET evidence=jsonb_set(evidence,'{result}',%s) "
+                       "WHERE run_id=%s AND kind='matched'", (Jsonb({}), run))
+        missing = report(run, export=True, dates=day)["period"]
+        self.assertEqual(missing["evidence_issue"]["kind"], "matched")
+        self.assertIsNone(missing["closing"])
+
+    def test_period_zero_fills_and_missing_activation(self):
+        run = self.run_id()
+        replay(run, [event("buy")])
+        with foundation.connect() as db:
+            db.execute("UPDATE shadow_journal SET evidence=evidence || "
+                       """'{"result":{"fills":[]},"gross_usd":"0","fee_usd":"0","settled_cash_usd":"20"}'::jsonb """
+                       "WHERE run_id=%s AND kind='matched'", (run,))
+        day = ("2027-01-15",) * 2
+        zero = report(run, export=True, dates=day)["period"]
+        self.assertEqual(Decimal(zero["closing_cash_usd"]), 20)
+        self.assertEqual(Decimal(zero["closing"]["assets"]["YES01"]["open_units"]), 0)
+        self.assertEqual(zero["closing"]["pending_intents"], 0)
+        with foundation.connect() as db:
+            db.execute("DELETE FROM shadow_journal WHERE run_id=%s AND kind='activated'", (run,))
+        unknown = report(run, export=True, dates=day)["period"]
+        self.assertEqual(unknown["evidence_issue"]["kind"], "activated")
+        self.assertIsNone(unknown["closing_cash_usd"])
+
     def test_persistence_fault_rollback_and_concurrent_redelivery(self):
         run = self.run_id()
         buy = event("buy")
