@@ -37,6 +37,12 @@ Open a saved draft and select **Start Shadow**. To sample future public activity
 
 Open **Shadow runs**, select **Shared-account replays**, choose two saved strategy revisions, enter one shared starting balance in simulated USD and select the UTC replay start. Upload a local JSON observation file of up to 64 events (256 KiB). Use **Step once** to inspect each reservation and match, or **Run remaining tape** to advance until complete. Each saved replay has a bookmarkable URL. Reopening its page preserves controls and obligations. For the tape format and operator commands, use the [shared-cash and finite-depth replay commands](docs/tasks/m5-joint-shadow.md).
 
+## Download and recover a workspace backup
+
+Open **Operations → Workspace backup → Prepare backup** through the local SSH tunnel. When the receipt appears, select **Download SQL backup** and keep the SHA-256 separately. Save both on an owner-controlled device outside the source host. The unencrypted SQL file contains private workspace settings, selections, watchlists, drafts and simulated financial history. Protect it like the workspace itself.
+
+The same archive builder is available while the website is stopped. On the installed Helsinki checkout, use `python3 tools/maintenance.py backup /private/owner-backups/workspace.sql` with the source database running and the release image built. For recovery, copy the owner-held archive to a mode-700 directory outside the checkout, set the file to mode 600 and run `python3 tools/maintenance.py restore /private/owner-backups/workspace.sql --sha256 "$RECEIPT"`. The operator command creates a new database-only project and returns its name. Inspect retained obligations before starting the restored workspace. If interrupted during preparation or download, use **Prepare backup** again. The owner browser holds one bounded archive in memory until the tab closes or a new preparation replaces it. [Backup contents and recovery drill](docs/tasks/m5-maintenance.md)
+
 ## Where each fact belongs
 
 | File | Purpose |

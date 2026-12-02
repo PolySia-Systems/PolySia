@@ -279,4 +279,3 @@ def control(run, action, member_id=None, *, expected=None):
                 member.update(paused=False, floor_ms=state["clock_ms"])
         _save(db, run, state)
     return dict(action=action, replay=str(run), member=str(member_id) if member_id else None)
-
