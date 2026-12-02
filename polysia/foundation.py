@@ -46,6 +46,8 @@ def migrate():
 
         from polysia import shadow_store
         shadow_store.migrate(db)
+        from polysia import joint_shadow
+        joint_shadow.migrate(db)
 
 
 @cache
