@@ -20,8 +20,8 @@ The Master Plan owns the full criteria. This file maps them to milestones and ob
 | A06 | Coverage and search | M1 declared scope; broader discovery by M5 | partial | [M1 scope and limits](reviews/m1.md), [M5 research and UTC report](reviews/m5-discovery.md) |
 | A07 | Ranking versus copying | M1 explanations; M2/M4 simulation/execution subset | partial | [M1](reviews/m1.md), [M2](reviews/m2.md), [M5 research and UTC report](reviews/m5-discovery.md) |
 | A08 | Optional provider lifecycle | Only when an optional provider is offered | unverified | None |
-| A09 | Returning user and accounts | M1 saved state; M3/M5 account and review lifecycle | partial | [M1 scope and limits](reviews/m1.md), [watch and recovery](reviews/watch-recovery.md) |
-| A10 | Failure and interface continuity | M1 and every affected UI increment | partial | [M1](reviews/m1.md), [M2](reviews/m2.md), [watch and recovery](reviews/watch-recovery.md), [M5 research and UTC report](reviews/m5-discovery.md) |
+| A09 | Returning user and accounts | M1 saved state; M3/M5 account and review lifecycle | partial | [M1 scope and limits](reviews/m1.md), [watch and recovery](reviews/watch-recovery.md), [identity lookup](reviews/m3-identity.md) |
+| A10 | Failure and interface continuity | M1 and every affected UI increment | partial | [M1](reviews/m1.md), [M2](reviews/m2.md), [watch and recovery](reviews/watch-recovery.md), [M5 research and UTC report](reviews/m5-discovery.md), [identity lookup](reviews/m3-identity.md) |
 | A11 | Everyday configuration | First offered setting; financial revisions by M2/M4 | partial | [M1](reviews/m1.md), [M2](reviews/m2.md) |
 | A12 | Operator journey | M0 documented foundation; M1 installed access; broader maintenance by M5 | partial | [M0 candidate and independent review](reviews/m0.md), [watch and recovery](reviews/watch-recovery.md) |
 | A13 | Component removal and return | M2 worker lifecycle; M4 financial handover | partial | [M2 bounded cycle](reviews/m2.md) |

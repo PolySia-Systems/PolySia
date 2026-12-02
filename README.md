@@ -1,8 +1,6 @@
-# PolySia — Greenfield Final execution baseline
+# PolySia
 
-PolySia is a planned self-hosted Polymarket discovery and copy-trading product. This repository starter defines a new implementation, with **NautilusTrader V2, standard CPython 3.14 and PostgreSQL 18** as its initial technical baseline.
-
-M0 and the minimum M1 Predictions discovery and strategy-draft journey passed independent Helsinki review. See the [acceptance ledger](docs/acceptance.md) for supported scope.
+PolySia is a self-hosted workspace for researching Polymarket traders, saving strategy drafts and running simulations in NautilusTrader V2. The Helsinki development release supports public Predictions, Combos and Perps discovery, watched wallets and a simulated Predictions copy strategy. Funded trading is disabled. See the [acceptance ledger](docs/acceptance.md) for verified scope.
 
 For a simple Persian owner guide, read [START_HERE_FA.md](START_HERE_FA.md).
 

@@ -14,6 +14,24 @@ The command writes a new owner-only file and prints one JSON receipt with its SH
 
 The snapshot includes workspace settings, watched wallet addresses and private labels when present, selections, drafts, their revisions, Shadow configuration, run state, intents, results, observations, journal, database sequences and foundation probes. It excludes PostgreSQL roles, OS accounts, SSH keys, Docker configuration, provider credentials and credentials kept outside these tables. Treat the archive as sensitive, including names and associated public wallet addresses. The command accepts the supported schema and Shadow mode, caps the file at 256 MiB, and refuses to replace an existing filename. It uses PostgreSQL's consistent database snapshot while the original service stays available.
 
+### Recover a Windows-protected laptop copy
+
+If an operator stored the archive using Windows DPAPI CurrentUser, keep the accompanying receipt. Sign in to the same Windows account with its DPAPI keys available. In PowerShell, set `$encryptedArchive` to the private .dpapi file and `$receiptPath` to its JSON receipt. The following writes a new archive beside the encrypted file in its existing owner-restricted directory. Transfer the verified archive over SSH to an owner-only restore directory on the replacement host.
+
+```powershell
+$receipt = Get-Content -Raw -LiteralPath $receiptPath | ConvertFrom-Json
+$plain = [Security.Cryptography.ProtectedData]::Unprotect(
+    [IO.File]::ReadAllBytes($encryptedArchive), $null,
+    [Security.Cryptography.DataProtectionScope]::CurrentUser)
+try {
+    $actual = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($plain))
+    if ($actual -ne $receipt.sha256) { throw 'Archive digest mismatch.' }
+    $archive = [IO.Path]::ChangeExtension($encryptedArchive, '.dump')
+    $file = [IO.File]::Open($archive, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try { $file.Write($plain) } finally { $file.Dispose() }
+} finally { [Array]::Clear($plain) }
+```
+
 ## Restore into an independent installation
 
 Recover owner SSH access and the matching trusted checkout separately. Install Docker Compose as described in the README. Copy your archive into an owner-only directory outside the checkout and give the file mode 600. Recover the original digest from your protected receipt. Use only a trusted archive you created. A digest checks integrity, while the origin of the receipt establishes trust.

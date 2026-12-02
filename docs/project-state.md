@@ -2,7 +2,7 @@
 
 **Plan:** 2.0 — Greenfield Final
 **Prepared:** 2026-12-02
-**Product status:** M0 independently accepted for its scoped foundation. The minimum M1 Predictions and draft journey was independently accepted on Helsinki.
+**Product status:** Running Shadow release on Helsinki with public three-family discovery, saved drafts, watch-only accounts, a single-strategy simulated copy cycle, UTC cash reports and operator backup/recovery. The wider M3/M5 scope and funded M4 remain open.
 **Current stage:** Laptop implementation and Helsinki qualification.
 
 This is the active state entry point. Keep current decisions, actionable facts and links here; move completed task details to their task records without removing evidence.
@@ -37,9 +37,11 @@ Record nonsecret identity and access references only. Secret values, database co
 
 **M5 accepted subsets** The real three-family discovery journey, comparison, budget handoff, outage recovery and UTC cash export passed independent review at `84526198897953c2a4ab2c85732ee1ef99a16f89`. See [the scope and evidence](reviews/m5-discovery.md).
 
-**Active outcomes** Public account route qualification and coordinated two-strategy Shadow replay. Authenticated ownership, delegated access, complete historical position/correction accounting, sustained forward observation and funded use remain open. No signing material belongs in project records. No background public monitoring is needed unless an operator explicitly selects a run.
+**Public identity** The signer-to-trading-wallet lookup and its outage/overlap handling passed [independent review](reviews/m3-identity.md).
 
-**Resume** Inspect the current protected branch and running release. In Helsinki, use `cd /opt/polysia-dev/current && python3 tools/ops.py status --json`. Use the separate QA project for writable browser checks. The development stack is loopback-only.
+**Active outcomes** Coordinated two-strategy Shadow replay and owner backup from the browser. Authenticated ownership, delegated access, complete historical position/correction accounting, sustained forward observation and funded use remain open. No signing material belongs in project records. No background public monitoring is needed unless an operator explicitly selects a run.
+
+**Resume** Protected release `75ee56afc4d05c278d60db7254bcf47ccc52b9d3` was installed with application and database ready, and its running Compose release directory matched the operator symlink. A private address-only watch was imported through the owner tunnel. The independent encrypted laptop backup was decrypted in memory and its digest matched the host receipt. No account information is embedded here. Inspect the current protected branch and running release. In Helsinki, use `cd /opt/polysia-dev/current && python3 tools/ops.py status --json`. Use the separate QA project for writable browser checks. The development stack is loopback-only.
 
 ## 3. Accepted planning decisions
 
