@@ -55,6 +55,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(code, "application/json", json.dumps(state).encode())
         page = Path(__file__).with_name("operations.html").read_text(encoding="utf-8")
         replacements = {
+            "READY": "true" if state["ready"] else "false",
             "STATUS": "Ready" if state["ready"] else "Needs attention",
             "DETAIL": "Database and schema checks passed." if state["ready"]
                       else "Check the database service, then run setup again.",
