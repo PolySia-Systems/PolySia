@@ -1,0 +1,11 @@
+# Project-scoped starting configuration for current Codex clients.
+# Verify the actual installed client's schema and project trust at M0.
+# Project model preferences; permissions and authenticated access are inherited.
+# This file neither grants external/financial authority nor installs plugins.
+
+model = "gpt-6.2-astra"
+model_reasoning_effort = "xhigh"
+
+[agents]
+enabled = true
+max_concurrent_threads_per_session = 2
