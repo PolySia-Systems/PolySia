@@ -54,7 +54,7 @@ test("launch, retry, reopen and control two saved revisions on one Shadow accoun
   await expect(page.locator("#identity")).toHaveText(replay);
   await expect(page.locator("#members")).toContainText("Entries paused");
   await page.getByRole("button",{name:"Run remaining tape"}).click();
-  await expect(page.locator("#phase")).toContainText("Replay finished");
+  await expect(page.locator("#phase")).toContainText("Replay finished", {timeout:45000});
   await expect(page.locator("#history")).toContainText("4.00 shares at $0.5");
   const evidence = await (await request.get("/api/joint-report?replay=" + replay)).json();
   expect(Number(evidence.shared_spendable_usd)).toBe(2.02);
@@ -75,7 +75,7 @@ test("launch, retry, reopen and control two saved revisions on one Shadow accoun
   await launch.click();
   await expect(page.locator("#identity")).not.toHaveText(replay);
   await page.getByRole("button",{name:"Run remaining tape"}).click();
-  await expect(page.locator("#phase")).toContainText("Replay finished");
+  await expect(page.locator("#phase")).toContainText("Replay finished", {timeout:45000});
   await expect(page.locator("#history")).toContainText("1.00 shares at $0.5");
   await expect(page.locator("#history")).toContainText("4.00 shares at $0.5");
   const shared = await (await request.get("/api/joint-report?replay=" + await page.locator("#identity").textContent())).json();

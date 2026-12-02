@@ -1,6 +1,9 @@
 """Private owner HTTP adapter for the existing finite two-strategy Shadow replay."""
 
 import json
+import subprocess
+import sys
+from threading import BoundedSemaphore
 from uuid import UUID
 
 from polysia import joint_shadow
@@ -9,6 +12,32 @@ from polysia.foundation import connect
 
 ROUTES = {"joint-list":"GET", "joint-report":"GET", "joint-start":"POST", "joint-step":"POST",
           "joint-pause":"POST", "joint-resume":"POST", "joint-release":"POST"}
+
+
+MATCH_SLOTS = BoundedSemaphore(2)
+
+
+def step(run, version):
+    # The pinned native matcher can crash a threaded web interpreter when a later
+    # request constructs its next engine on a different thread. Only pending IOCs
+    # need the isolated process. Approval and posting retain the same SQL fence.
+    current = joint_shadow.report(run)
+    joint_shadow.check_view(current["state"], version)
+    if not current["state"]["pending"]:
+        joint_shadow.advance(run, expected=version)
+        return
+    if not MATCH_SLOTS.acquire(blocking=False):
+        raise ValueError("Both simulation workers are busy. Refresh and retry this step.")
+    try:
+        result = subprocess.run([sys.executable, "-m", "polysia.joint_workspace", str(run), version],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                timeout=45, check=False)
+        if result.returncode:
+            raise ValueError("Simulation did not confirm this step. Refresh the saved reservation and retry.")
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ValueError("Simulation interrupted. Refresh the saved reservation before retrying.") from error
+    finally:
+        MATCH_SLOTS.release()
 
 
 def listing(fields):
@@ -48,7 +77,7 @@ def dispatch(name, fields):
             if set(fields) != required or not isinstance(fields["version"], str):
                 raise ValueError("Refresh the joint replay before changing its state")
             if name == "joint-step":
-                joint_shadow.advance(run, expected=fields["version"])
+                step(run, fields["version"])
             else:
                 joint_shadow.control(run, name.removeprefix("joint-"), fields.get("member"),
                                      expected=fields["version"])
@@ -59,3 +88,7 @@ def dispatch(name, fields):
         return result
     except (ValueError, KeyError, TypeError, RecursionError, ArithmeticError, RuntimeError) as error:
         raise DiscoveryError(409, f"Joint replay could not proceed. {error}") from error
+
+
+if __name__ == "__main__":
+    joint_shadow.advance(UUID(sys.argv[1]), expected=sys.argv[2])
