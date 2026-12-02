@@ -4,7 +4,7 @@ import path from "node:path";
 
 // Isolated interaction regression. Zero-valued records deliberately exercise valid zero,
 // an absent rank, and the budget handoff. This is separate from the real-source journey.
-test("isolated UI keeps scope, wallet and exact budget through an outage", async ({page}) => {
+test("isolated UI keeps scope, wallet and exact budget through an outage", async ({page}, testInfo) => {
   const base = "http://127.0.0.1:19812";
   const assets = path.resolve(import.meta.dirname, "../../polysia/static");
   const wallets = ["0x" + "1".repeat(40), "0x" + "2".repeat(40)];
@@ -46,8 +46,10 @@ test("isolated UI keeps scope, wallet and exact budget through an outage", async
   await page.getByLabel("Simulation budget (USD)").fill("3.27");
   await page.getByRole("button",{name:"Check budget"}).click();
   await expect(page.locator("#fit")).toContainText("$3.27");
+  await page.screenshot({path:testInfo.outputPath("offline-desktop.png"),fullPage:true});
   await page.setViewportSize({width:375,height:812});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({path:testInfo.outputPath("offline-narrow.png"),fullPage:true});
   await page.getByRole("button",{name:"Save same-budget draft"}).click();
   await expect(page).toHaveURL(base + "/#saved");
   expect(selected).toMatchObject({address:wallets[1],period:"week"});
