@@ -2,7 +2,7 @@
 
 **Plan:** 2.0 — Greenfield Final
 **Prepared:** 2026-12-02
-**Product status:** M0 implementation in progress. Acceptance evidence is recorded separately.
+**Product status:** M0 independently accepted for its scoped foundation. M1 owner-accessible discovery and editable drafts in qualification.
 **Current stage:** Laptop implementation and Helsinki qualification.
 
 This is the active state entry point. Keep current decisions, actionable facts and links here; move completed task details to their task records without removing evidence.
@@ -16,11 +16,11 @@ This is the active state entry point. Keep current decisions, actionable facts a
 | Execution host / OS / architecture | Helsinki test host, Ubuntu 26.04 LTS x86_64; SSH, Git and Docker verified |
 | Selected agent client/version and model | Local Codex. Project preferences in .codex/config.toml and both role files. |
 | Effective instruction sources | Owner instructions, global guidance, repository AGENTS.md and scoped role instructions |
-| UI access route / observation tool | Not established |
-| Runtime/dependency locks | Not created; documentary versions are in `technical-baseline.md` |
-| Database / migration identity | Not provisioned or tested |
+| UI access route / observation tool | SSH to the designated test host; loopback port 18765. Chromium observed /operations and /health. |
+| Runtime/dependency locks | Dockerfile and compose.yaml image digests, pyproject.toml and uv.lock. See [runtime evidence](tasks/m0-runtime.md). |
+| Database / migration identity | PostgreSQL 18.7, schema 1; restart and forced failed transaction verified. |
 | Skills/plugins installed | Local Addy workflows, UI/UX Pro Max, Impeccable and Playwright discoverable; record representative use at the relevant milestone. |
-| Test/review resource isolation | Not established |
+| Test/review resource isolation | Private Compose projects, distinct database volumes and loopback ports. Local agents share laptop privileges. |
 | CI / trusted integration enforcement | PR + required Repository check from GitHub Actions, administrator enforcement, zero required GitHub approvals; separate candidate review is procedural. |
 | Funded trading authority | None established by this package |
 | Paid data/background consumption | None established by this package |
@@ -31,16 +31,16 @@ Record nonsecret identity and access references only. Secret values, database co
 
 **ID:** M0 — Fresh foundation and decisive proof
 **Owner:** Coordinator, with bounded engine and runtime execution packets.
-**Status:** In progress.
-**Base / candidate revision:** Original planning source fded68147d0fbb60ff2cf8b0bb15ae492253a950; current candidates tracked by Git and task evidence.
+**Status:** Scoped M0 accepted after independent review. See [M0 record](reviews/m0.md).
+**Base / candidate revision:** 6802ad4342bb50f7d20b736133b4a3cee1471b25 → 802ffee6593f94f1bc751b5eeb1448f817bf9e53 (M0).
 **Acceptance:** G00; applicable portions of Q02, A12, A18 and A19
 **Scope:** Actual target and instructions; exact V2/Python 3.14/PostgreSQL 18 pins; official SDK public read; separate Nautilus adapter metadata; tiny engine-backed simulation; basic persistence; real observation/check/review/resume loop.
 **Excluded from M0 completion:** Complete product, all account routes, full financial recovery, brand approval, funded trades, paid ingestion and every optional skill.
 **Allowance:** Use Master Plan defaults; record actual start, time/consumption accounting and any justified adjustment before the investigation.
-**Next action:** Run the engine, runtime and handoff proofs and record outcomes.
+**Next action:** Integrate the accepted foundation using the required check. Continue qualifying the M1 browser journey in its own test namespace and record the candidate, repeatable browser checks and review. The latest M0 deployment is /opt/polysia-dev/current. On the host run python3 tools/ops.py status --json from that directory.
 **Next product outcome:** M1 real discovery → trader inspection → saved selection → saved/editable draft and faithful preview.
 
-The preflight established host access and repository permissions. Product proofs are pending. A documentary version check is not an M0 pass. If a capability is blocked, record the precise failed step and proceed only with independent work on verified foundations.
+The M0 [runtime](tasks/m0-runtime.md) and [engine](tasks/m0-engine.md) probes passed on Helsinki, including a simulated fill with no venue submission. On the exact candidate the database retained its predeployment data and the isolated failed write returned SQLSTATE 23505 with rollback. See [candidate CI](https://github.com/PolySia-Systems/PolySia/actions/runs/46911748548) and [blocked sample CI](https://github.com/PolySia-Systems/PolySia/actions/runs/46911881844). A documentary version check is not an M0 pass. If a capability is blocked, record the precise failed step and proceed only with independent work on verified foundations.
 
 ## 3. Accepted planning decisions
 
@@ -81,4 +81,4 @@ At each meaningful handoff replace the active-task section with current facts, i
 - Consumed/remaining allowance, blocker class/owner and smallest next action.
 - Changed decisions, exact dependency/capability pins and relevant environment differences.
 
-This package establishes no application service, financial authorization or verified external operational state. Record actual processes and obligations as they arise; a repository status does not establish an account's external financial state.
+The Helsinki development stack runs on loopback with persistent application storage. No funded operation or paid ingestion has been authorized. Record actual processes and obligations as they arise; a repository status does not establish an account's external financial state.
