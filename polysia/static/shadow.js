@@ -90,7 +90,26 @@ async function showRun(id) {
     download.href="/api/run-export?" + new URLSearchParams({run:id});
     download.download="polysia-shadow-"+id+".json";
     buttons.append(action("Refresh",()=>showRun(id)),download);
-    evidencePane.replaceChildren(heading,element("p",config.leader,"wallet"),rows,holdings,policy,element("p","Amounts in simulated USD. "+ result.valuation,"hint"),buttons);
+    const range = document.createElement("details");
+    range.append(element("summary","Export a UTC date range"));
+    const form=document.createElement("form");
+    const dates=[];
+    for (const label of ["First UTC date","Last UTC date"]) {
+      const field=element("label",label), input=document.createElement("input");
+      input.type="date"; input.required=true; input.min="1970-01-01"; input.max="2099-12-31";
+      input.value=new Date(result.last_observation?.occurred_ms || config.start_ms).toISOString().slice(0,10);
+      field.append(input); form.append(field); dates.push(input);
+    }
+    const savePeriod=element("button","Download period evidence");
+    form.append(savePeriod); range.append(form);
+    form.onsubmit=event=>{
+      event.preventDefault();
+      if (dates[0].value>dates[1].value) {announce("Choose an end date on or after the first date."); return;}
+      const link=document.createElement("a");
+      link.href="/api/run-export?"+new URLSearchParams({run:id,from:dates[0].value,through:dates[1].value});
+      link.download="polysia-shadow-"+dates[0].value+"-"+dates[1].value+".json"; link.click();
+    };
+    evidencePane.replaceChildren(heading,element("p",config.leader,"wallet"),rows,holdings,policy,element("p","Amounts in simulated USD. "+ result.valuation,"hint"),buttons,range);
   } catch(error) {if(requestId===reading)evidencePane.replaceChildren(element("p",error.message),action("Retry",()=>showRun(id)));}
 }
 async function activateSaved(item,button) {

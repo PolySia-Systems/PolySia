@@ -10,10 +10,11 @@ import psycopg
 
 from polysia.foundation import connect, validate_mode
 from polysia.shadow_cycle import control, observe, recover, timestamp
+from polysia.shadow_period import period_evidence
 from polysia.shadow_store import activate_draft, create, read, subscribe
 
 
-def report(run_id, *, export=False):
+def report(run_id, *, export=False, dates=None):
     with connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         cfg, state = read(db, run_id)
@@ -31,12 +32,23 @@ def report(run_id, *, export=False):
             ).fetchone()
             out[key] = dict(kind=row[0], occurred_ms=row[1], evidence=row[2]) if row else None
         if export:
-            for name, query in (
-                ("journal", "SELECT seq,kind,occurred_ms,evidence FROM shadow_journal WHERE run_id=%s ORDER BY seq"),
-                ("observations", "SELECT event FROM shadow_observations WHERE run_id=%s ORDER BY source_id"),
-                ("intents", "SELECT intent,result FROM shadow_intents WHERE run_id=%s ORDER BY seq"),
+            window = None
+            if dates is not None:
+                window = period_evidence(db, run_id, *dates)
+                # Financial and position state has an explicit as-of boundary.
+                out = {"run":str(run_id), "config":cfg, "period":window,
+                       "snapshot_at_export":out}
+            for name, time_field, query in (
+                ("journal", "occurred_ms", "SELECT seq,kind,occurred_ms,evidence FROM shadow_journal WHERE run_id=%s"),
+                ("observations", "(event->>'received_ms')::bigint", "SELECT event FROM shadow_observations WHERE run_id=%s"),
+                ("intents", "(intent->>'received_ms')::bigint", "SELECT intent,result FROM shadow_intents WHERE run_id=%s"),
             ):
-                rows = db.execute(query, (run_id,))
+                args = (run_id,)
+                if window:
+                    query += f" AND {time_field} >= %s AND {time_field} < %s"
+                    args = (run_id, window["start_ms"], window["end_exclusive_ms"])
+                query += " ORDER BY source_id" if name == "observations" else " ORDER BY seq"
+                rows = db.execute(query, args)
                 fields = [c.name for c in rows.description]
                 out[name] = [dict(zip(fields, row)) for row in rows]
         return out
@@ -98,6 +110,9 @@ def main(argv=None):
     ):
         p = commands.add_parser(name, help=summary, description=summary)
         p.add_argument("run", type=UUID)
+        if name == "export":
+            p.add_argument("--from-date", help="First UTC calendar date (inclusive).")
+            p.add_argument("--through-date", help="Last UTC calendar date (inclusive).")
         if name in ("pause", "resume", "gap"):
             p.add_argument("--replay-ms", type=int, help="Positive replay timestamp (replay runs only).")
     args = parser.parse_args(argv)
@@ -132,7 +147,10 @@ def main(argv=None):
                 raise ValueError("Replay input exceeds 256 KiB")
             result = replay(args.run, json.loads(payload))
         case "status" | "export":
-            result = report(args.run, export=args.action == "export")
+            dates = None
+            if args.action == "export" and (args.from_date is not None or args.through_date is not None):
+                dates = (args.from_date, args.through_date)
+            result = report(args.run, export=args.action == "export", dates=dates)
         case "recover":
             result = dict(reconciliation=recover(args.run))
         case _:
