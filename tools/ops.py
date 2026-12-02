@@ -91,7 +91,13 @@ def main():
         command = sub.add_parser(name, help=summary, description=summary)
         if name in ("status", "check"):
             command.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
-    args = parser.parse_args()
+    shadow = sub.add_parser("shadow", add_help=False,
+                            help="Manage persisted Shadow runs. Use shadow --help for commands.")
+    shadow.add_argument("arguments", nargs=argparse.REMAINDER)
+    # Forward subcommand help as well as options to the installed application image.
+    args = parser.parse_args(["shadow"] if sys.argv[1:2] == ["shadow"] else None)
+    if args.action == "shadow":
+        args.arguments = sys.argv[2:] or ["--help"]
     project = os.getenv("POLYSIA_PROJECT", "polysia-dev")
     port = os.getenv("POLYSIA_PORT", "18765")
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,40}", project):
@@ -126,6 +132,11 @@ def main():
             result = check(project)
             print(json.dumps(result, sort_keys=True) if args.json else
                   f"Passed · committed row recovered after restart · failed write {result['failed_write_sqlstate']} rolled back")
+        case "shadow":
+            subprocess.run(["docker", "compose", "--ansi", "never", "--project-name", project,
+                            "run", "--rm", "--no-deps", "-T", "app", "python", "-m", "polysia.shadow",
+                            *args.arguments], cwd=ROOT, check=True,
+                           timeout=None if args.arguments[:2] == ["worker", "--serve"] else 900)
         case "simulate" | "public":
             print(application(project, "engine_probe", args.action, capture=True), end="")
     return 0

@@ -31,7 +31,9 @@ Record nonsecret identity and access references only. Secret values, database co
 
 **M1 product candidate** `205491f41b4a5a48f98c9b6b7c126c0845ce18ef` passed independent review in isolated Helsinki QA. See the [M1 evidence and finding](reviews/m1.md). M0 acceptance is recorded in [the foundation review](reviews/m0.md).
 
-**Active outcome** M2 — activate a saved draft in Shadow, inspect an engine-backed cycle, control entries, recover and export. The coordinator owns integration. The executor owns the bounded engine and worker packet. Require independent review before acceptance. Remaining A01/A02 discovery and builder breadth, human feedback, and broader financial/recovery requirements remain open. No signing or funding capability is required for this work.
+**M2 product candidate** `d77ef80e73b19d19e17e44314dd8fd26fcfc90e7` passed independent review for the bounded nontrading copy cycle. See [the review](reviews/m2.md) and [operating commands](tasks/m2-shadow.md).
+
+**Active outcomes** M3 public account viewing and route feasibility, plus M5 workspace recovery and discovery breadth. Authenticated ownership, delegated access, full period exports, sustained forward observation and funded use remain open. No signing material belongs in project records. No background public monitoring is needed unless an operator explicitly selects a run.
 
 **Resume** Inspect the current protected branch and running release. In Helsinki, use `cd /opt/polysia-dev/current && python3 tools/ops.py status --json`. Use the separate QA project for writable browser checks. The development stack is loopback-only.
 

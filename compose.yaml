@@ -18,11 +18,12 @@ services:
       timeout: 2s
       retries: 30
   app:
+    image: ${COMPOSE_PROJECT_NAME}-app
     build: .
     depends_on:
       db:
         condition: service_healthy
-    environment:
+    environment: &runtime_environment
       PGHOST: /var/run/postgresql
       PGDATABASE: polysia
       PGUSER: nobody
@@ -38,6 +39,22 @@ services:
       interval: 5s
       timeout: 5s
       retries: 6
+  shadow-worker:
+    image: ${COMPOSE_PROJECT_NAME}-app
+    pull_policy: never
+    command: ["python", "-m", "polysia.shadow", "worker", "--serve"]
+    restart: on-failure:3
+    depends_on:
+      app:
+        condition: service_healthy
+    environment: *runtime_environment
+    volumes:
+      - socket:/var/run/postgresql:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "2m"
+        max-file: "2"
 volumes:
   socket:
   database:
