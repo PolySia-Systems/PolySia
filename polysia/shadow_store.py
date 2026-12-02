@@ -3,6 +3,7 @@
 import re
 from decimal import Decimal
 from time import time_ns
+from typing import NamedTuple
 from uuid import UUID, uuid4
 
 from psycopg.types.json import Jsonb
@@ -80,17 +81,74 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None):
                   risk="entire allocated stake at risk", model_version=1, engine_version="2.0.0rc10", sdk_version="0.21.0")
     state = dict(cash=str(budget), reserved="0", fees="0", lots={}, receivables=[],
                  cursor_ms=start_ms, floor_ms=start_ms, paused=False, gap=False,
-                 pending=None, last_poll_ms=None)
+                 pending=None, last_poll_ms=None, supervised=False, generation=0, last_attempt_ms=None)
     db.execute("INSERT INTO shadow_runs VALUES (%s,%s,%s)", (run_id, Jsonb(config), Jsonb(state)))
     append(db, run_id, "activated", start_ms, config)
     return run_id
 
 
-def activate_draft(draft_id, revision):
+class ObsoletePoll(RuntimeError):
+    """The subscription was removed or replaced while data was in flight."""
+
+
+class PollOwner(NamedTuple):
+    subscription: int | None
+    token: str
+
+
+def check_generation(state, generation):
+    if isinstance(generation, PollOwner):
+        if state.get("poll_token") != generation.token:
+            raise ObsoletePoll("A newer poll owns this run")
+        generation = generation.subscription
+    if generation is not None and (not state.get("supervised") or state.get("generation") != generation):
+        raise ObsoletePoll("This polling generation was stopped")
+
+
+def set_subscription(db, run_id, enabled):
+    db.execute("SELECT pg_advisory_xact_lock(81074021)")
+    cfg, state = read(db, run_id, locked=True)
+    if cfg["source"] != "public":
+        raise ValueError("Supervision requires a public Shadow run")
+    if bool(state.get("supervised")) == enabled:
+        return state
+    if enabled and db.execute("SELECT count(*) FROM shadow_runs WHERE state->>'supervised'='true'").fetchone()[0] >= 2:
+        raise ValueError("Two supervised public runs are already active; stop another subscription first")
+    when = now_ms()
+    if not enabled:
+        from polysia.shadow_cycle import cancel_unsent
+        cancel_unsent(db, run_id, state, "subscription removed", when)
+        state["paused"] = True
+    state.update(supervised=enabled, generation=state.get("generation", 0) + 1, last_attempt_ms=None, poll_token=None,
+                 floor_ms=max(state["floor_ms"], when))
+    save(db, run_id, state)
+    append(db, run_id, "subscription_started" if enabled else "subscription_stopped", when,
+           dict(generation=state["generation"], paused=state["paused"]))
+    return state
+
+
+def subscribe(run_id, enabled):
+    validate_mode()
     with connect() as db:
+        return set_subscription(db, run_id, enabled)
+
+
+def activate_draft(draft_id, revision, *, supervised=False):
+    validate_mode()
+    draft_id = str(UUID(str(draft_id)))
+    with connect() as db:
+        db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,7302))", (draft_id,))
         row = db.execute("SELECT revision,address,budget_usd,entry_usd,policy_version,name "
-                         "FROM discovery_drafts WHERE id=%s FOR SHARE", (UUID(draft_id),)).fetchone()
+                         "FROM discovery_drafts WHERE id=%s FOR SHARE", (draft_id,)).fetchone()
         if not row or row[0] != revision:
             raise ValueError("Draft missing or revised; reload its preview before activation")
-        return create(db, leader=row[1], budget=row[2], entry=row[3], policy=row[4], source="public",
-                      start_ms=now_ms(), draft={"id": draft_id, "revision":revision, "name":row[5]})
+        existing = db.execute("SELECT id FROM shadow_runs WHERE config->>'source'='public' "
+                              "AND config->'draft'->>'id'=%s AND config->'draft'->>'revision'=%s "
+                              "ORDER BY (config->>'start_ms')::bigint,id LIMIT 1", (draft_id, str(revision))).fetchone()
+        if existing:
+            return existing[0]
+        run_id = create(db, leader=row[1], budget=row[2], entry=row[3], policy=row[4], source="public",
+                        start_ms=now_ms(), draft={"id": draft_id, "revision":revision, "name":row[5]})
+        if supervised:
+            set_subscription(db, run_id, True)
+        return run_id

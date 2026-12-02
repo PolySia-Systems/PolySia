@@ -133,7 +133,10 @@ def main():
             print(json.dumps(result, sort_keys=True) if args.json else
                   f"Passed · committed row recovered after restart · failed write {result['failed_write_sqlstate']} rolled back")
         case "shadow":
-            print(application(project, "shadow", *args.arguments, capture=True), end="")
+            subprocess.run(["docker", "compose", "--ansi", "never", "--project-name", project,
+                            "run", "--rm", "--no-deps", "-T", "app", "python", "-m", "polysia.shadow",
+                            *args.arguments], cwd=ROOT, check=True,
+                           timeout=None if args.arguments[:2] == ["worker", "--serve"] else 900)
         case "simulate" | "public":
             print(application(project, "engine_probe", args.action, capture=True), end="")
     return 0

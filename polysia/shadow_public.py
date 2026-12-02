@@ -4,13 +4,14 @@ import asyncio
 from decimal import Decimal, ROUND_DOWN
 from hashlib import sha256
 import json
+from uuid import uuid4
 
 from polymarket import AsyncPublicClient
 from polymarket.models.data.activity import TradeActivity
 
 from polysia.foundation import connect
 from polysia.shadow_cycle import MAX_DELAY_MS, control, observe, recover, settle_due
-from polysia.shadow_store import append, now_ms, read, save
+from polysia.shadow_store import PollOwner, append, check_generation, now_ms, read, save
 
 
 async def fetch(cfg, floor_ms, lots):
@@ -89,33 +90,47 @@ async def fetch(cfg, floor_ms, lots):
         return rows, bool(page.next_cursor), done, resolution_states
 
 
-def poll(run_id):
+def poll(run_id, *, generation=None):
     # Session-level advisory lock serializes bounded polls without holding a run-row lock over network I/O.
     with connect() as guard:
         if not guard.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 7301))",
                              (str(run_id),)).fetchone()[0]:
-            raise ValueError("Another poll is already running")
-        cfg, state = read(guard, run_id)
-        if cfg["source"] != "public":
-            raise ValueError("Poll requires an activated public draft")
+            return dict(deferred="another poll is already running")
+        with connect() as db:
+            cfg, state = read(db, run_id, locked=True)
+            check_generation(state, generation)
+            if generation is not None:
+                if now_ms() - (state.get("last_attempt_ms") or 0) < 10_000:
+                    return dict(deferred="poll cadence")
+                state["last_attempt_ms"] = now_ms()
+            if cfg["source"] != "public":
+                raise ValueError("Poll requires an activated public draft")
+            generation = PollOwner(generation, str(uuid4()))
+            state["poll_token"] = generation.token
+            save(db, run_id, state)
+        if state["pending"]:
+            recover(run_id, generation=generation)
+            cfg, state = read(guard, run_id)
+            check_generation(state, generation)
         floor = max(state["floor_ms"], (state["last_poll_ms"] or cfg["start_ms"]) - MAX_DELAY_MS)
-        if now_ms() - (state["last_poll_ms"] or state["floor_ms"]) > MAX_DELAY_MS and not state["gap"]:
-            control(run_id, "gap", reason="more than 30 seconds between observations")
+        if now_ms() - max(state["last_poll_ms"] or 0, state["floor_ms"]) > MAX_DELAY_MS and not state["gap"]:
+            control(run_id, "gap", generation=generation, reason="more than 30 seconds between observations")
         try:
             rows, clipped, done, resolutions = asyncio.run(fetch(cfg, floor, state["lots"]))
         except Exception as exc:
-            control(run_id, "gap", reason="public read failed: " + type(exc).__name__)
+            control(run_id, "gap", generation=generation, reason="public read failed: " + type(exc).__name__)
             raise RuntimeError("Public read failed. Inspect the run and resume from a fresh cutoff.") from exc
         if clipped:
-            control(run_id, "gap", reason="activity exceeded the single 20-row page")
+            control(run_id, "gap", generation=generation, reason="activity exceeded the single 20-row page")
         outcomes = []
         for event in rows:
-            decision = observe(run_id, event, source="public")
+            decision = observe(run_id, event, source="public", generation=generation)
             if decision == "recorded":
-                recover(run_id)
+                recover(run_id, generation=generation)
             outcomes.append(decision)
         with connect() as db:
             _, current = read(db, run_id, locked=True)
+            check_generation(current, generation)
             settle_due(db, run_id, current, done)
             current["last_poll_ms"] = done
             current["latest_resolution_evidence"] = resolutions

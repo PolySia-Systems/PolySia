@@ -7,7 +7,7 @@ import re
 from psycopg.types.json import Jsonb
 
 from polysia.foundation import connect, validate_mode
-from polysia.shadow_store import append, now_ms, read, save
+from polysia.shadow_store import append, check_generation, now_ms, read, save
 
 D = Decimal
 CENT = D("0.01")
@@ -55,10 +55,11 @@ def cancel_unsent(db, run_id, state, reason, when):
     append(db, run_id, "unsent_entry_suppressed", when, dict(intent_id=pending, reason=reason))
 
 
-def control(run_id, action, replay_ms=None, reason=None):
+def control(run_id, action, replay_ms=None, reason=None, *, generation=None):
     validate_mode()
     with connect() as db:
         cfg, state = read(db, run_id, locked=True)
+        check_generation(state, generation)
         if cfg["source"] == "public" and replay_ms is not None:
             raise ValueError("Public runs use the receiver clock")
         when = max(state["cursor_ms"], timestamp(replay_ms) if replay_ms is not None else
@@ -88,7 +89,7 @@ def settle_due(db, run_id, state, when):
     state["receivables"] = remaining
 
 
-def observe(run_id, event, *, source="replay", superseded=False):
+def observe(run_id, event, *, source="replay", superseded=False, generation=None):
     """Persist each source identity once. Commit approval before the separate match step."""
     validate_mode()
     when = timestamp(event["received_ms"])
@@ -100,6 +101,7 @@ def observe(run_id, event, *, source="replay", superseded=False):
         raise ValueError("Invalid source identity, outcome or action")
     with connect() as db:
         cfg, state = read(db, run_id, locked=True)
+        check_generation(state, generation)
         if cfg["source"] != source or cfg["leader"] != event["leader"]:
             raise ValueError("Input source or leader differs from run snapshot")
         existing = db.execute("SELECT event FROM shadow_observations WHERE run_id=%s AND source_id=%s",
@@ -241,13 +243,14 @@ def decide(db, run_id, cfg, state, event, superseded):
     return None
 
 
-def recover(run_id):
+def recover(run_id, *, generation=None):
     """A local backtest has no outside effect. Reconstruct exclusively from committed inputs."""
     validate_mode()
     from polysia.shadow_match import match_history
 
     with connect() as db:
         cfg, state = read(db, run_id, locked=True)
+        check_generation(state, generation)
         if not state["pending"]:
             return "idle"
         pending = UUID(state["pending"])
