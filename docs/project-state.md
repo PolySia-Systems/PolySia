@@ -47,9 +47,11 @@ Record nonsecret identity and access references only. Secret values, database co
 
 **Workspace design** Operations and navigation passed [browser and independent design review](reviews/m5-workspace-design.md).
 
-**Active outcomes** Owner-facing coordinated Shadow replay and historical financial reporting. Authenticated ownership, delegated access, complete historical position/correction accounting, sustained forward observation and funded use remain open. No signing material belongs in project records. No background public monitoring is needed unless an operator explicitly selects a run.
+**Owner replay and public observation** The installed [shared-account UI](reviews/m5-joint-owner-ui.md) and a bounded [public observation through zero-payout settlement](reviews/m5-forward-observation.md) passed independent review. The collection task finished with supervision off.
 
-**Resume** Protected release `75eaa6a3ac5c0eaa49e4eca0f725e5f808493c27` was installed with application and database ready, and its running Compose release directory matched the operator symlink. A private address-only watch was imported through the owner tunnel. The independent encrypted laptop backup was decrypted in memory and its digest matched the host receipt. No account information is embedded here. Inspect the current protected branch and running release. In Helsinki, use `cd /opt/polysia-dev/current && python3 tools/ops.py status --json`. Use the separate QA project for writable browser checks. The development stack is loopback-only.
+**Active outcomes** Historical financial reporting and reuse of stored observations in the shared replay. Authenticated ownership, delegated access, complete historical position/correction accounting, sustained forward observation and funded use remain open. No signing material belongs in project records. No background public monitoring is needed unless an operator explicitly selects a run.
+
+**Resume** Protected release `3adc04fcbc7a4e6fc7ae0bb649a3c7c648ba6886` was installed with application and database ready, and its running Compose release directory matched the operator symlink. A private address-only watch was imported through the owner tunnel. The independent encrypted laptop backup was decrypted in memory and its digest matched the host receipt. No account information is embedded here. Inspect the current protected branch and running release. In Helsinki, use `cd /opt/polysia-dev/current && python3 tools/ops.py status --json`. Use the separate QA project for writable browser checks. The development stack is loopback-only.
 
 ## 3. Accepted planning decisions
 
