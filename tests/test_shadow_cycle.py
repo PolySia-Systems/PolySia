@@ -153,6 +153,18 @@ class ShadowCycle(unittest.TestCase):
                 self.assertEqual(Decimal(lot["source_sold"]), 100)
                 self.assertEqual(Decimal(lot["size"]), 0)
 
+    def test_resolution_before_entry_fences_later_fills_and_payout(self):
+        run = self.run_id(policy=1)
+        terminal = event("terminal", "RESOLVE", offset=2000, payout="1")
+        self.assertIn("no unresolved", observe(run, terminal))
+        self.assertIn("terminal", observe(run, event("late-buy", offset=3000)))
+        self.assertEqual(observe(run, terminal), "duplicate")
+        snap = report(run, export=True)
+        self.assertEqual(snap["state"]["lots"], {})
+        self.assertEqual(snap["intents"], [])
+        self.assertEqual(Decimal(snap["spendable_usd"]), 20)
+        self.assertEqual(Decimal(snap["pending_settlement_usd"]), 0)
+
     def test_gap_between_terminal_evidence_and_application(self):
         run = self.run_id(policy=1)
         replay(run, [event("buy")])

@@ -156,7 +156,20 @@ def decide(db, run_id, cfg, state, event, superseded):
         return None
     if side == "UNSUPPORTED":
         return event.get("reason", "unsupported action")
+    if side in ("BUY", "RESOLVE"):
+        # Immutable source evidence also fences terminal outcomes on older snapshots.
+        terminal = db.execute(
+            "SELECT event FROM shadow_observations WHERE run_id=%s AND event->>'asset'=%s "
+            "AND event->>'side'='RESOLVE' AND (event->>'source_ms')::bigint <= (event->>'received_ms')::bigint "
+            "ORDER BY (event->>'received_ms')::bigint, source_id LIMIT 1", (run_id, asset)
+        ).fetchone()
+        if side == "BUY" and terminal:
+            return "outcome has terminal resolution evidence"
     if side == "RESOLVE":
+        payout = number(event["payout"], maximum=D(1), places=6, zero=True)
+        if terminal and D(terminal[0]["payout"]) != payout:
+            state["gap"] = True
+            return "conflicting terminal payout; inspect evidence"
         if state["pending"]:
             pending = db.execute("SELECT intent FROM shadow_intents WHERE id=%s", (state["pending"],)).fetchone()[0]
             if pending["asset"] == asset:
@@ -166,7 +179,13 @@ def decide(db, run_id, cfg, state, event, superseded):
                 lot = state["lots"].get(asset)
         if not lot or lot.get("resolved"):
             return "no unresolved copied lot"
-        payout = number(event["payout"], maximum=D(1), places=6, zero=True)
+        entered = db.execute(
+            "SELECT min((intent->>'received_ms')::bigint) FROM shadow_intents WHERE run_id=%s AND asset=%s "
+            "AND intent->>'side'='BUY' AND jsonb_array_length(result->'fills') > 0", (run_id, asset)
+        ).fetchone()[0]
+        if entered is None or entered > event["source_ms"]:
+            state["gap"] = True
+            return "position opened after terminal evidence; review simulated ledger"
         value = D(lot["size"]) * payout
         state["receivables"].append(dict(asset=asset, amount=str(value), due_ms=when + 60_000))
         lot.update(size="0", resolved=True)
