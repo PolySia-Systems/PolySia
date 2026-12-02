@@ -178,9 +178,8 @@ WantedBy=multi-user.target
         command("systemctl", "is-active", self.project+"-update.path")
         if self.manifest.exists():
             last = json.loads(self.manifest.read_text())
-            check(last["phase"] in ("failed","verified") or
-                  (last["phase"] == "staged" and not (self.inbox/last["id"]).exists()),
-                  "A release request is still in progress.")
+            check(last["phase"] == "verified",
+                  "Finish or recover the existing staged release before offering another.")
         health = status(self.project,self.port)
         check(health.get("ready") and health.get("mode") == "shadow" and health.get("live_enabled") is False,
               "The current Shadow installation must be healthy.")
