@@ -137,6 +137,35 @@ class ShadowCycle(unittest.TestCase):
         self.assertEqual([o["result"]["status"] for o in export["intents"]], ["CANCELED", "CANCELED", "FILLED"])
         self.assertEqual(recover(run), "idle")
 
+    def test_attributed_sales_survive_adverse_price_and_pending_match(self):
+        for blocked in ("adverse", "pending"):
+            with self.subTest(blocked=blocked):
+                run = self.run_id()
+                replay(run, [event("buy")])
+                first = event("first", "SELL", offset=2000, shares="30")
+                if blocked == "adverse":
+                    first["price"] = "0.45"
+                observe(run, first)
+                last = event("last", "SELL", offset=3000, shares="70")
+                last["book"]["bid_size"] = "20"
+                replay(run, [last, last])
+                lot = report(run)["state"]["lots"]["YES01"]
+                self.assertEqual(Decimal(lot["source_sold"]), 100)
+                self.assertEqual(Decimal(lot["size"]), 0)
+
+    def test_gap_between_terminal_evidence_and_application(self):
+        run = self.run_id(policy=1)
+        replay(run, [event("buy")])
+        control(run, "gap", START + 3000)
+        terminal = event("terminal", "RESOLVE", offset=2000, payout="1")
+        self.assertEqual(observe(run, terminal), "recorded")
+        self.assertEqual(observe(run, terminal), "duplicate")
+        replay(run, [event("timer", "TICK", offset=63001)])
+        snapshot = report(run, export=True)
+        self.assertTrue(snapshot["state"]["gap"])
+        self.assertTrue(snapshot["state"]["lots"]["YES01"]["resolved"])
+        self.assertEqual(sum(r["kind"] == "modeled_capital_return" for r in snapshot["journal"]), 1)
+
     def test_resolution_hold_zero_and_deferred_cash(self):
         run = self.run_id(policy=1)
         replay(run, [event("buy1"), event("buy2", asset="NO02", offset=1500)])
