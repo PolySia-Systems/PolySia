@@ -84,7 +84,7 @@ def backup(project, path):
     path = private_path(path)
     if os.path.lexists(path):
         raise ValueError("The destination exists. Choose a new backup filename.")
-    progress("Checking the installed Shadow storage and taking a consistent PostgreSQL snapshotâ€¦")
+    progress("Checking the installed Shadow storage and taking a consistent PostgreSQL snapshot…")
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".backup-", mode="w+b") as staging:
         compose(project, "run", "--rm", "--no-deps", "-T", "app", "python", "-m", "polysia.backup",
                 stdout=staging, preexec_fn=limit_dump_size)
