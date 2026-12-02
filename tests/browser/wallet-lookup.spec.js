@@ -1,0 +1,40 @@
+import {test, expect} from "@playwright/test";
+
+test("wallet lookup retains only matching time-stamped evidence during an outage", async ({page}) => {
+  const signer = "0x" + "4".repeat(40);
+  const wallet = "0x" + "5".repeat(40);
+  const response = {trading_wallet:wallet,wallet_type:"DEPOSIT_WALLET",observed_at:"2026-03-01T10:00:00Z"};
+  let status = 200;
+  await page.route("**/api/watched", route => route.fulfill({json:{wallets:[]}}));
+  await page.route("**/api/resolve-wallet?*", route => route.fulfill({status,
+    json:status === 200 ? response : {error:status === 503 ? "Provider interrupted." : "Evidence unavailable."}}));
+  await page.goto("/accounts");
+  await page.getByText("Find a trading wallet").click();
+  const input = page.getByLabel("Public signer or profile address");
+  await input.fill(signer);
+  const lookup = page.getByRole("button",{name:"Look up wallet"});
+  const result = page.locator("#lookup-result");
+  await lookup.click();
+  await expect(result).toContainText(wallet);
+  status = 503;
+  await lookup.click();
+  await expect(result).toContainText("Last available result · 2026-03-01T10:00:00.000Z");
+  await expect(result).toContainText(wallet);
+  await expect(result.getByRole("button",{name:"Use this trading wallet"})).toHaveCount(0);
+  status = 200;
+  await result.getByRole("button",{name:"Retry lookup"}).click();
+  await expect(result).toContainText("Observed ");
+  status = 502;
+  await lookup.click();
+  await expect(result).toContainText("Evidence unavailable.");
+  await expect(result).not.toContainText(wallet);
+  status = 503;
+  await lookup.click();
+  await expect(result).toContainText("Provider interrupted.");
+  await expect(result).not.toContainText(wallet);
+  status = 200;
+  await lookup.click();
+  await expect(result).toContainText(wallet);
+  await input.fill("0x"+"7".repeat(40));
+  await expect(result).toBeEmpty();
+});

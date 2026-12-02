@@ -79,7 +79,37 @@ def report(fields):
     return output
 
 
+def resolve_wallet(fields):
+    """Resolve public provider identity without opening an account session."""
+    if set(fields) != {"address"}:
+        raise discovery_data.DiscoveryError(400, "Provide one public signer or profile address.")
+    address = address_value(fields["address"])
+
+    async def lookup(client):
+        row = await client.get_public_profile(address)
+        if not row or not row.wallet:
+            raise discovery_data.DiscoveryError(404, "Polymarket has no public trading wallet for this address.")
+        wallet = address_value(str(row.wallet))
+        kind = None
+        if wallet != address:
+            canonical = await client.get_public_profile(wallet)
+            if not canonical or not canonical.wallet or canonical.wallet.lower() != wallet:
+                raise UnexpectedResponseError("The provider profile and trading-wallet lookups disagree.")
+            # This pure SDK classifier compares the actual deployed-format addresses.
+            # The generic classifier can infer session-key authority on a mismatch.
+            from polymarket._internal.environment import PRODUCTION_CONFIG
+            from polymarket._internal.wallet import try_classify_wallet_type
+            kind = try_classify_wallet_type(signer=address, wallet=wallet,
+                                            config=PRODUCTION_CONFIG.wallet_derivation)
+        return {"trading_wallet":wallet, "wallet_type":kind, "access":"view_only"}
+
+    return discovery_data.public_read(("watch-resolve",address), lookup,
+                                      source="Polymarket Gamma public profile", provider="gamma")
+
+
 def dispatch(name, fields):
+    if name == "resolve-wallet":
+        return resolve_wallet(fields)
     if name == "watched":
         if fields:
             raise discovery_data.DiscoveryError(400, "Wallet listing takes no filters.")

@@ -15,7 +15,7 @@ ROUTES = {"leaderboard": "GET", "trader": "GET", "workspace": "GET", "selection"
           "draft": "POST", "preview": "POST", "settings": "POST"}
 
 
-WATCH_ROUTES = {"watched":"GET", "watch-view":"GET", "watch":"POST", "unwatch":"POST"}
+WATCH_ROUTES = {"resolve-wallet":"GET", "watched":"GET", "watch-view":"GET", "watch":"POST", "unwatch":"POST"}
 ROUTES.update(WATCH_ROUTES)
 ROUTES.update(shadow_workspace.ROUTES)
 ROUTES.update(explore.ROUTES)
