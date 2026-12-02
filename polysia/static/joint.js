@@ -2,6 +2,7 @@ const $ = id => document.getElementById(id);
 const element = (tag, text) => Object.assign(document.createElement(tag), {textContent:text});
 const notice = text => { $("feedback").textContent = text; };
 let current;
+const sourceRun = new URLSearchParams(location.search).get("source");
 let drafts = [];
 let busy = false;
 let launchKey;
@@ -155,6 +156,10 @@ function render(data) {
       (item.source_id ? " | " + item.source_id : "") + extra);
   }));
   $("assumptions").textContent = data.config.priority + " Fee model: " + data.config.fee_model + ". " + data.config.valuation;
+  const input = data.request.recorded;
+  $("source-origin").textContent = input
+    ? sourceLabel(input.source) + " · Run " + input.run + " · " + windowLabel(input)
+    : "Caller-supplied replay observations.";
   $("fingerprint").textContent = (data.config.model_version || "Legacy model") + " | SHA-256 " +
     (data.config.snapshot_sha256 || "unavailable");
   $("export").href = "/api/joint-report?" + new URLSearchParams({replay:data.joint_replay});
@@ -182,11 +187,16 @@ $("create").onsubmit = event => {
   action(async () => {
     const selected = [$("first").value, $("second").value].map(id => drafts.find(d => d.id === id));
     if (selected.some(d => !d) || selected[0].id === selected[1].id) throw new Error("Choose two distinct saved drafts.");
-    const file = $("tape").files[0];
-    if (!file || file.size > 262144) throw new Error("Choose a JSON file of up to 256 KiB.");
-    const tape = await file.text();
-    const payload = {drafts:selected.map(d => [d.id, d.revision]), cash:$("cash").value.trim(),
-      start_ms:Date.parse($("start").value + "Z"), tape};
+    const payload = {drafts:selected.map(d => [d.id, d.revision]), cash:$("cash").value.trim()};
+    if (sourceRun) {
+      payload.source = sourceRun;
+      payload.window = $("window").value;
+    } else {
+      const file = $("tape").files[0];
+      if (!file || file.size > 262144) throw new Error("Choose a JSON file of up to 256 KiB.");
+      payload.tape = await file.text();
+      payload.start_ms = Date.parse($("start").value + "Z");
+    }
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(payload))));
     const inputKey = Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
     const previous = launchKey || JSON.parse(sessionStorage.getItem("polysia-joint-submission") || "null");
@@ -230,15 +240,39 @@ $("stop").onclick = () => { stopPlayback = true; $("stop").disabled = true; };
 $("step").onclick = () => action(() => advance(false));
 $("run").onclick = () => action(() => advance(true));
 
+function sourceLabel(source) {
+  return source === "public" ? "Recorded public observations" : "Recorded replay inputs";
+}
+
+function windowLabel(window) {
+  const utc = ms => new Date(ms).toISOString().replace("T", " ").replace("Z", "");
+  return window.count + " observations · " + utc(window.first_ms) + " — " + utc(window.last_ms) + " UTC";
+}
+
 async function load() {
   const [workspace, list] = await Promise.all([request("workspace", {}, "GET"), request("joint-list", {}, "GET")]);
   drafts = workspace.drafts;
+  if (sourceRun) {
+    $("file-input").hidden = true;
+    $("start").disabled = $("tape").disabled = true;
+    $("stored-input").hidden = false;
+    $("window").required = true;
+    $("launch").disabled = true;
+    const source = await request("joint-source", {run:sourceRun}, "GET");
+    for (const window of source.windows) $("window").add(new Option(windowLabel(window), window.digest));
+    $("source-info").textContent = sourceLabel(source.source) + " · " + source.gaps + " recorded gaps or conflicts · " +
+      source.excluded + " observations excluded. Missing data between windows is unknown.";
+    drafts = drafts.filter(d => d.address === source.leader);
+    $("draft-help").textContent = "Choose two saved strategies following this run’s wallet.";
+    $("launch").disabled = !source.windows.length;
+    if (!source.windows.length) notice("No eligible observation window. Return to Shadow runs to select another run.");
+  }
   for (const id of ["first", "second"]) {
     $(id).replaceChildren(new Option("Select a saved strategy", ""));
     for (const d of drafts) $(id).add(new Option(d.name + " (revision " + d.revision + ") | " + d.id, d.id));
   }
   if (drafts.length < 2) {
-    $("draft-help").textContent = "Save two strategy drafts in Saved workspace before creating a replay.";
+    $("draft-help").textContent = sourceRun ? "Save two strategies following this run’s wallet in Saved workspace." : "Save two strategy drafts in Saved workspace before creating a replay.";
     $("launch").disabled = true;
   }
   for (const r of list.replays) $("saved").add(new Option(Object.values(r.members).map(m => m.name).join(" + ") + " | " + r.id, r.id));

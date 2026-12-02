@@ -89,7 +89,9 @@ async function showRun(id) {
     const download=element("a","Download evidence");
     download.href="/api/run-export?" + new URLSearchParams({run:id});
     download.download="polysia-shadow-"+id+".json";
-    buttons.append(action("Refresh",()=>showRun(id)),download);
+    const reuse = element("a","Use these observations in a shared replay");
+    reuse.href = "/joint-shadow?" + new URLSearchParams({source:id});
+    buttons.append(action("Refresh",()=>showRun(id)),download,reuse);
     const range = document.createElement("details");
     range.append(element("summary","Export a UTC date range"));
     const form=document.createElement("form");

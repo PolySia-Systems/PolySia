@@ -17,3 +17,13 @@ for name in ("Amber", "Violet"):
     if not exists:
         save_draft(dict(id=key, revision=0, address=leader, name=name + " test strategy",
                         budget_usd="10", entry_usd="2.02"))
+
+# Preserve an ordinary saved replay for the browser's native handoff journey.
+from polysia import shadow_cycle, shadow_store
+from tests.test_joint_shadow import START, observation
+with connect() as db:
+    row = db.execute("SELECT id FROM shadow_runs WHERE config->'draft'->>'name'=%s",
+                     ("Stored observation fixture",)).fetchone()
+    source = row[0] if row else shadow_store.create(db, leader=leader, budget="20", entry="2",
+        source="replay", policy=1, start_ms=START, draft={"name":"Stored observation fixture"})
+shadow_cycle.observe(source, observation("stored-first", book=None), source="replay")

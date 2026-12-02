@@ -27,12 +27,32 @@ def migrate(db):
     )""")
 
 
-def create(run, drafts, cash, start_ms, events):
+def create(run, drafts, cash, start_ms, events, *, recorded=None):
     validate_mode()
-    request = canonical_request(drafts, cash, start_ms, events)
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,7311))", (str(run),))
         existing = db.execute("SELECT request FROM shadow_joint_replays WHERE id=%s", (run,)).fetchone()
+        if recorded:
+            from polysia.joint_source import windows
+            source, digest = recorded
+            if existing:
+                # A retry of an acknowledged database commit keeps its original input snapshot.
+                earlier = existing[0]
+                origin = earlier.get("recorded") or {}
+                if (origin.get("run"), origin.get("digest")) != (str(source), digest):
+                    raise ValueError("This replay ID belongs to another observation window")
+                events = earlier["events"]
+            else:
+                db.execute("SELECT id FROM shadow_runs WHERE id=%s FOR SHARE", (source,))
+                _, blocks = windows(db, source)
+                match = next((block for block in blocks if block[0]["digest"] == digest), None)
+                if match is None:
+                    raise ValueError("The recorded window changed. Reload the available windows.")
+                origin, events = match
+            start_ms = origin["entry_floor_ms"]
+        request = canonical_request(drafts, cash, start_ms, events)
+        if recorded:
+            request["recorded"] = origin
         if existing:
             if existing[0] != request:
                 raise ValueError("Joint replay ID already belongs to a different request")
@@ -45,6 +65,8 @@ def create(run, drafts, cash, start_ms, events):
                 raise ValueError("Missing or revised saved v1 draft. Reload its current revision.")
             members[key] = dict(revision=revision, leader=row[1], name=row[2], budget_usd=str(row[3]),
                                 entry_usd=str(row[4]), policy_version=row[5])
+        if recorded and any(member["leader"] != origin["leader"] for member in members.values()):
+            raise ValueError("Choose two drafts following the recorded wallet.")
         config = dict(mode="joint_shadow_replay", model_version=MODEL_VERSION, members=members, priority=PRIORITY,
                       schedule=schedule(request, members), engine="NautilusTrader 2.0.0rc10",
                       fee_model="1% of gross, rounded up to 0.000001 simulated USD",
