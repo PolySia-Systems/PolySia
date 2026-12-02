@@ -279,6 +279,7 @@ WantedBy=multi-user.target
             return
         marker = self.inbox / job["id"]
         if job["phase"] == "staged" and not marker.exists():
+            check(action == "process", "No accepted release is ready for recovery.")
             return
         if action == "rollback":
             check(job["phase"] in ("failed","rollback_failed","rolling_back"),
