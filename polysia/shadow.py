@@ -34,10 +34,12 @@ def report(run_id, *, export=False, dates=None):
         if export:
             window = None
             if dates is not None:
-                window = period_evidence(db, run_id, *dates)
-                # Financial and position state has an explicit as-of boundary.
+                window = period_evidence(db, run_id, *dates, activated_ms=cfg["start_ms"])
+                # Raw intent rows are selected by receipt and carry the result visible in this snapshot.
                 out = {"run":str(run_id), "config":cfg, "period":window,
-                       "snapshot_at_export":out}
+                       "snapshot_at_export":out,
+                       "raw_intent_result_basis":"Result at export for intents received in the selected window. "
+                                                 "Use period balances for the economic date boundaries."}
             for name, time_field, query in (
                 ("journal", "occurred_ms", "SELECT seq,kind,occurred_ms,evidence FROM shadow_journal WHERE run_id=%s"),
                 ("observations", "(event->>'received_ms')::bigint", "SELECT event FROM shadow_observations WHERE run_id=%s"),

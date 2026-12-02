@@ -45,9 +45,10 @@ jobs:
       - name: Exercise joint Shadow replay cash, finite depth and restart
         run: |
           docker compose --project-name polysia-ci run --rm --no-deps -T -e POLYSIA_SHADOW_TEST_DB=1 -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" app python -m unittest discover -s tests -p test_joint_shadow.py -v
-      - name: Seed the isolated joint replay owner journey
+      - name: Seed isolated replay and period-report owner journeys
         run: |
           docker compose --project-name polysia-ci run --rm --no-deps -T -e POLYSIA_SHADOW_TEST_DB=1 -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" app python -m tests.seed_joint_ui
+          docker compose --project-name polysia-ci run --rm --no-deps -T -e POLYSIA_SHADOW_TEST_DB=1 -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" app python -m tests.seed_period_report
 
       - name: Verify the owner backup snapshot and schema interlocks
         run: |
@@ -59,7 +60,7 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit
           npx --no-install playwright install --with-deps chromium --only-shell
-          npm test -- editor-integrity.spec.js wallet-lookup.spec.js explore-offline.spec.js owner-backup.spec.js workspace-design.spec.js joint-owner.spec.js joint-source.spec.js
+          npm test -- editor-integrity.spec.js wallet-lookup.spec.js explore-offline.spec.js owner-backup.spec.js workspace-design.spec.js joint-owner.spec.js shadow-period.spec.js joint-source.spec.js
 
       - name: Release CI resources
         if: always()

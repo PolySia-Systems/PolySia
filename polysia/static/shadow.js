@@ -23,9 +23,134 @@ async function showRuns() {
     if (requestId === generation) runsList.replaceChildren(element("p",error.message),action("Retry",showRuns));
   }
 }
+let periodBlobUrl = null;
+function releasePeriodDownload() {
+  if (periodBlobUrl) URL.revokeObjectURL(periodBlobUrl);
+  periodBlobUrl = null;
+}
+
+function evidenceRows(values) {
+  const list = element("dl");
+  for (const [label, value] of values) {
+    const row = element("div");
+    row.append(element("dt", label), element("dd", value));
+    list.append(row);
+  }
+  return list;
+}
+
+function periodResults(period) {
+  const block = element("section");
+  block.append(element("h4", period.first_utc + " through " + period.last_utc + " UTC"));
+  block.append(element("p", "Exported " + period.exported_at_utc + " · Journal through #" + period.journal_through_seq, "hint"));
+  block.append(element("p", period.basis, "hint"));
+  if (period.evidence_issue) {
+    const issue = period.evidence_issue;
+    block.append(element("p", "Incomplete history" + (issue.seq == null ? "" : " at entry #" + issue.seq) + " (" + issue.kind + "). " + issue.message));
+  }
+  if (period.cash_receipts.missing) {
+    block.append(element("p", "Cash receipts unavailable for " + period.cash_receipts.missing +
+      " recorded matches. Balances use their journaled fills and fees.", "hint"));
+  }
+  const flows = period.activity;
+  if (flows) {
+    block.append(element("h5", "Activity during the period"), evidenceRows([
+      ["Capital allocated", "$" + flows.allocated_usd], ["Buy notional", "$" + flows.buy_gross_usd],
+      ["Sale proceeds before fees", "$" + flows.sale_gross_usd], ["Fees paid", "$" + flows.fees_usd],
+      ["Settlement cash returned", "$" + flows.returned_usd], ["Net cash change", "$" + flows.cash_usd]
+    ]));
+  }
+  for (const [title, state] of [["Opening balances", period.opening], ["Closing balances", period.closing]]) {
+    block.append(element("h5", title));
+    if (!state) {
+      block.append(element("p", "Unavailable from the recorded evidence."));
+      continue;
+    }
+    block.append(evidenceRows([
+      ["Cash", "$" + state.cash_usd], ["Reserved cash", "$" + state.reserved_usd],
+      ["Spendable cash", "$" + state.spendable_usd], ["Pending intents", state.pending_intents],
+      ["Awaiting settlement", "$" + state.receivable_usd]
+    ]));
+    if (!Object.keys(state.assets).length) block.append(element("p", "No recorded outcome holdings."));
+    for (const [asset, holding] of Object.entries(state.assets)) {
+      const row = element("div");
+      const phase = {unresolved:"Unresolved", awaiting_return:"Awaiting return", returned:"Settled"}[holding.settlement];
+      row.append(element("strong", asset), evidenceRows([
+        ["Open shares", holding.open_units], ["Historical purchase cost", "$" + holding.purchase_cost_usd],
+        ["Cumulative fees", "$" + holding.fees_usd], ["Settlement", phase], ["Receivable", "$" + holding.receivable_usd],
+        ["Cash returned", "$" + holding.returned_usd]
+      ]));
+      block.append(row);
+    }
+  }
+  block.append(element("p", period.corrections, "hint"));
+  return block;
+}
+
+function periodPanel(id, defaultMs, runRequest) {
+  const panel = document.createElement("details");
+  panel.append(element("summary", "Inspect or download a UTC date range"));
+  const form = document.createElement("form");
+  const dates = ["First UTC date", "Last UTC date"].map(name => {
+    const field = element("label", name);
+    const input = document.createElement("input");
+    Object.assign(input, {type:"date", required:true, min:"1970-01-01", max:"2099-12-31",
+                          value:new Date(defaultMs).toISOString().slice(0, 10)});
+    field.append(input);
+    form.append(field);
+    return input;
+  });
+  const button = element("button", "Show period evidence");
+  const status = element("p", "", "hint");
+  status.setAttribute("role", "status");
+  const outputs = element("div");
+  let attempt = 0;
+  form.append(button);
+  form.oninput = () => {
+    ++attempt;
+    button.disabled = false;
+    status.textContent = outputs.childElementCount ? "Showing the last report. Submit the dates to update it." : "";
+  };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const [first, last] = dates.map(input => input.value);
+    if (first > last) {
+      status.textContent = "Choose an end date on or after the first date.";
+      dates[1].focus();
+      return;
+    }
+    const version = ++attempt;
+    status.textContent = "Reading period evidence…";
+    button.disabled = true;
+    try {
+      const result = await request("run-export?" + new URLSearchParams({run:id, from:first, through:last}));
+      if (runRequest !== reading || version !== attempt) return;
+      const content = periodResults(result.period);
+      const download = element("a", "Download this period report");
+      const url = URL.createObjectURL(new Blob([JSON.stringify(result)], {type:"application/json"}));
+      releasePeriodDownload();
+      periodBlobUrl = url;
+      download.href = url;
+      download.download = "polysia-shadow-" + id + "-" + first + "-" + last + ".json";
+      outputs.replaceChildren(download, content);
+      status.textContent = "Report ready. All amounts are simulated USD.";
+    } catch (error) {
+      if (runRequest === reading && version === attempt) {
+        status.textContent = error.message + (outputs.childElementCount ? " The previous report is still available." : " Try again.");
+      }
+    } finally {
+      if (version === attempt) button.disabled = false;
+    }
+  };
+  panel.append(form, status, outputs);
+  return panel;
+}
+
+
 let reading = 0;
 async function showRun(id) {
   const requestId = ++reading;
+  releasePeriodDownload();
   evidencePane.replaceChildren(element("p","Reading run evidence…"));
   try {
     const result = await request("run?" + new URLSearchParams({run:id}));
@@ -92,25 +217,7 @@ async function showRun(id) {
     const reuse = element("a","Use these observations in a shared replay");
     reuse.href = "/joint-shadow?" + new URLSearchParams({source:id});
     buttons.append(action("Refresh",()=>showRun(id)),download,reuse);
-    const range = document.createElement("details");
-    range.append(element("summary","Export a UTC date range"));
-    const form=document.createElement("form");
-    const dates=[];
-    for (const label of ["First UTC date","Last UTC date"]) {
-      const field=element("label",label), input=document.createElement("input");
-      input.type="date"; input.required=true; input.min="1970-01-01"; input.max="2099-12-31";
-      input.value=new Date(result.last_observation?.occurred_ms || config.start_ms).toISOString().slice(0,10);
-      field.append(input); form.append(field); dates.push(input);
-    }
-    const savePeriod=element("button","Download period evidence");
-    form.append(savePeriod); range.append(form);
-    form.onsubmit=event=>{
-      event.preventDefault();
-      if (dates[0].value>dates[1].value) {announce("Choose an end date on or after the first date."); return;}
-      const link=document.createElement("a");
-      link.href="/api/run-export?"+new URLSearchParams({run:id,from:dates[0].value,through:dates[1].value});
-      link.download="polysia-shadow-"+dates[0].value+"-"+dates[1].value+".json"; link.click();
-    };
+    const range = periodPanel(id, result.last_observation?.occurred_ms || config.start_ms, requestId);
     evidencePane.replaceChildren(heading,element("p",config.leader,"wallet"),rows,holdings,policy,element("p","Amounts in simulated USD. "+ result.valuation,"hint"),buttons,range);
   } catch(error) {if(requestId===reading)evidencePane.replaceChildren(element("p",error.message),action("Retry",()=>showRun(id)));}
 }

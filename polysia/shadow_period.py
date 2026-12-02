@@ -1,52 +1,215 @@
-"""UTC-calendar ledger windows for a single simulated run."""
+"""UTC-calendar evidence reconstructed from a single simulated run's immutable journal."""
 
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 import re
 
 
 def bounds(first, last):
-    if not all(isinstance(s, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", s) for s in (first,last)):
+    if not all(isinstance(s, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", s) for s in (first, last)):
         raise ValueError("Choose both UTC dates in YYYY-MM-DD format.")
     try:
         start, end = date.fromisoformat(first), date.fromisoformat(last)
         if end < start or not (1970 <= start.year <= end.year <= 2099):
             raise ValueError
+
         def millis(day):
-            return int(datetime.combine(day,time.min,UTC).timestamp()) * 1000
+            return int(datetime.combine(day, time.min, UTC).timestamp()) * 1000
+
         return millis(start), millis(end + timedelta(days=1))
     except ValueError as exc:
         raise ValueError("Choose valid UTC dates in chronological order between 1970 and 2099.") from exc
 
 
-def cash_effect(kind, evidence, sides):
-    if kind == "activated":
-        return Decimal(evidence["budget"])
-    if kind == "modeled_capital_return":
-        return Decimal(evidence["amount"])
-    if kind == "matched":
-        gross = Decimal(evidence["gross_usd"])
-        value = gross if sides[evidence["intent_id"]] == "SELL" else -gross
-        return value - Decimal(evidence["fee_usd"])
-    return Decimal(0)
+# Explicit non-postings. An unfamiliar journal kind might change the account and
+# must remain visible as an unsupported reconciliation, including a future correction.
+NON_POSTINGS = (
+    "observed", "skipped", "public_poll", "pause", "resume", "gap", "conflicting_identity",
+    "subscription_started", "subscription_stopped", "restored_paused", "observation_capacity", "copy_result_truncated",
+)
 
 
-def period_evidence(db, run_id, first, last):
-    start, stop = bounds(first, last)
-    sides = {str(key):intent["side"] for key,intent in db.execute(
-        "SELECT id,intent FROM shadow_intents WHERE run_id=%s", (run_id,))}
-    opening = closing = fees = Decimal(0)
-    for kind, when, details in db.execute(
-        "SELECT kind,occurred_ms,evidence FROM shadow_journal WHERE run_id=%s AND occurred_ms < %s "
-        "AND kind IN ('activated','matched','modeled_capital_return') ORDER BY seq", (run_id,stop)
-    ):
-        delta = cash_effect(kind, details, sides)
-        closing += delta
-        if when < start:
-            opening += delta
+def number(value):
+    amount = Decimal(value)
+    if not amount.is_finite() or amount < 0:
+        raise ValueError("Invalid recorded amount")
+    return amount
+
+
+@dataclass
+class Holding:
+    units: Decimal = Decimal(0)
+    purchase_cost: Decimal = Decimal(0)
+    fees: Decimal = Decimal(0)
+    receivable: Decimal = Decimal(0)
+    returned: Decimal = Decimal(0)
+    settlement: str = "unresolved"
+
+    def snapshot(self):
+        return dict(open_units=str(self.units), purchase_cost_usd=str(self.purchase_cost),
+                    fees_usd=str(self.fees), receivable_usd=str(self.receivable),
+                    returned_usd=str(self.returned), settlement=self.settlement)
+
+
+@dataclass
+class Ledger:
+    allocated: Decimal = Decimal(0)
+    buys: Decimal = Decimal(0)
+    sales: Decimal = Decimal(0)
+    fees: Decimal = Decimal(0)
+    returned: Decimal = Decimal(0)
+    holdings: dict = field(default_factory=dict)
+    pending: dict = field(default_factory=dict)
+
+    def post(self, kind, entry):
+        if kind == "activated":
+            self.allocated += number(entry["budget"])
+        elif kind == "approved":
+            identity = entry["id"]
+            if self.pending or entry["side"] not in ("BUY", "SELL") or not entry["asset"]:
+                raise ValueError("Invalid approval")
+            self.pending[identity] = (entry["asset"], entry["side"], number(entry["reserve"]))
+        elif kind == "unsent_entry_suppressed":
+            del self.pending[entry["intent_id"]]
         elif kind == "matched":
-            fees += Decimal(details["fee_usd"])
+            asset, side, reserve = self.pending.pop(entry["intent_id"])
+            fills = entry["result"]["fills"]
+            if not isinstance(fills, list):
+                raise ValueError("Missing fills")
+            units = sum((number(fill["size"]) for fill in fills), Decimal(0))
+            gross = sum((number(fill["size"]) * number(fill["price"]) for fill in fills), Decimal(0))
+            fee = number(entry["fee_usd"])
+            if gross != number(entry["gross_usd"]):
+                raise ValueError("Gross and fills differ")
+            holding = self.holdings.setdefault(asset, Holding())
+            if side == "BUY":
+                if gross + fee > reserve:
+                    raise ValueError("Purchase exceeds reservation")
+                self.buys += gross
+                holding.purchase_cost += gross + fee
+                holding.units += units
+            else:
+                if units > holding.units:
+                    raise ValueError("Sale exceeds units")
+                self.sales += gross
+                holding.units -= units
+            self.fees += fee
+            holding.fees += fee
+        elif kind == "modeled_resolution":
+            holding = self.holdings[entry["asset"]]
+            amount = number(entry["value"])
+            if holding.settlement != "unresolved" or amount != holding.units * number(entry["payout"]):
+                raise ValueError("Resolution does not reconcile")
+            holding.units = Decimal(0)
+            holding.receivable = amount
+            holding.settlement = "awaiting_return"
+        elif kind == "modeled_capital_return":
+            holding = self.holdings[entry["asset"]]
+            amount = number(entry["amount"])
+            if holding.settlement != "awaiting_return" or amount != holding.receivable:
+                raise ValueError("Return does not reconcile")
+            holding.receivable = Decimal(0)
+            holding.returned += amount
+            holding.settlement = "returned"
+            self.returned += amount
+        else:
+            raise ValueError("Unsupported journal event")
+
+    @property
+    def cash(self):
+        return self.allocated - self.buys + self.sales - self.fees + self.returned
+
+    def snapshot(self):
+        cash = self.cash
+        reserved = sum((amount for _, _, amount in self.pending.values()), Decimal(0))
+        receivable = sum((h.receivable for h in self.holdings.values()), Decimal(0))
+        return dict(cash_usd=str(cash), reserved_usd=str(reserved), spendable_usd=str(cash - reserved),
+                    receivable_usd=str(receivable), pending_intents=len(self.pending),
+                    allocated_usd=str(self.allocated), buy_gross_usd=str(self.buys),
+                    sale_gross_usd=str(self.sales), fees_usd=str(self.fees), returned_usd=str(self.returned),
+                    assets={asset: h.snapshot() for asset, h in sorted(self.holdings.items())})
+
+
+def check_cash_receipts(rows, stop):
+    """Match post-transaction attestations against booking order, even for backdated fills."""
+    booked = Ledger()
+    issues = {}
+    checked = missing = 0
+    for seq, kind, when, details in rows:
+        if booked is not None:
+            try:
+                booked.post(kind, details)
+            except (KeyError, ArithmeticError, TypeError, ValueError):
+                # Later receipts cannot be compared to an incomplete booking history.
+                booked = None
+        if kind != "matched" or when >= stop:
+            continue
+        if "settled_cash_usd" not in details:
+            missing += 1
+            continue
+        if booked is None:
+            issues[seq] = "An incomplete posting sequence prevents checking the recorded cash receipt."
+            continue
+        try:
+            recorded = number(details["settled_cash_usd"])
+        except (ArithmeticError, TypeError, ValueError):
+            issues[seq] = "The posted cash receipt is unreadable."
+            continue
+        checked += 1
+        if recorded != booked.cash:
+            issues[seq] = "The posted cash receipt disagrees with cash reconstructed in journal posting order."
+    return issues, dict(compared=checked, missing=missing)
+
+
+def period_evidence(db, run_id, first, last, *, activated_ms):
+    start, stop = bounds(first, last)
+    cutoff, exported, recorded_activation = db.execute(
+        "SELECT max(seq),transaction_timestamp(),min(occurred_ms) FILTER (WHERE kind='activated') "
+        "FROM shadow_journal WHERE run_id=%s", (run_id,)
+    ).fetchone()
+    ledger = Ledger()
+    opening = issue = None
+    # A match dated inside the window may be booked after a later-dated return.
+    # Include every earlier posting up to the last sequence relevant to the window.
+    rows = db.execute(
+        "SELECT seq,kind,occurred_ms,evidence FROM shadow_journal WHERE run_id=%s AND NOT (kind=ANY(%s)) "
+        "AND seq <= (SELECT max(seq) FROM shadow_journal WHERE run_id=%s AND occurred_ms < %s "
+        "AND NOT (kind=ANY(%s))) ORDER BY seq",
+        (run_id, list(NON_POSTINGS), run_id, stop, list(NON_POSTINGS))
+    ).fetchall()
+    receipt_errors, checks = check_cash_receipts(rows, stop)
+    if activated_ms < stop and recorded_activation != activated_ms:
+        issue = dict(seq=None, kind="activated", message="The recorded activation is missing or inconsistent.")
+        if start <= activated_ms and recorded_activation is None:
+            opening = ledger.snapshot()
+    for seq, kind, when, details in sorted(rows, key=lambda row: (row[2], row[0])):
+        if issue or when >= stop:
+            break
+        if when >= start and opening is None:
+            opening = ledger.snapshot()
+        try:
+            ledger.post(kind, details)
+        except (KeyError, ArithmeticError, TypeError, ValueError):
+            issue = dict(seq=seq, kind=kind, message="Missing, inconsistent or unsupported journal evidence.")
+            break
+        if seq in receipt_errors:
+            issue = dict(seq=seq, kind=kind, message=receipt_errors[seq])
+            break
+    closing = None if issue else ledger.snapshot()
+    if opening is None:
+        opening = closing
+    flows = None if issue else {
+        key: str(Decimal(closing[key]) - Decimal(opening[key]))
+        for key in ("allocated_usd", "buy_gross_usd", "sale_gross_usd", "fees_usd", "returned_usd", "cash_usd")
+    }
     return dict(first_utc=first, last_utc=last, start_ms=start, end_exclusive_ms=stop,
-                opening_cash_usd=str(opening), closing_cash_usd=str(closing),
-                cash_change_usd=str(closing-opening), modeled_fees_usd=str(fees),
-                basis="Economic event time in UTC. Cash includes allocated capital and excludes unmarked positions.")
+                opening=opening, closing=closing, activity=flows, evidence_issue=issue, cash_receipts=checks,
+                opening_cash_usd=opening["cash_usd"] if opening else None,
+                closing_cash_usd=closing["cash_usd"] if closing else None,
+                cash_change_usd=flows["cash_usd"] if flows else None,
+                modeled_fees_usd=flows["fees_usd"] if flows else None,
+                journal_through_seq=cutoff, exported_at_utc=exported.astimezone(UTC).isoformat(),
+                basis="Economic event time in UTC, reconstructed from entries present at export. "
+                      "Later recovery can restate an earlier date. Shares are unmarked. Purchase cost includes buy fees.",
+                corrections="This Shadow model does not post financial corrections. Unsupported postings make the affected balance unavailable.")
