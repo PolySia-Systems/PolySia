@@ -42,7 +42,7 @@ class JointReplay(unittest.TestCase):
     def test_saved_observations_keep_capture_identity_and_survive_a_lost_ack(self):
         from polysia import joint_source, shadow_cycle, shadow_store
         with foundation.connect() as db:
-            source = shadow_store.create(db, leader=A, budget="20", entry="2", source="replay",
+            source = shadow_store.create(db, leader=A, budget=D("20"), entry=D("2"), source="replay",
                                          policy=1, start_ms=START)
         entry = observation("no-book", book=None)
         shadow_cycle.observe(source, entry, source="replay")
