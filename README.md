@@ -35,6 +35,8 @@ Back up and restore the installed workspace using the [operator recovery guide](
 
 Open a saved draft and select **Start Shadow**. To sample future public activity, select **Monitor public activity** for that run. **Pause new entries** preserves simulated obligations. Inspect an outcome and its ledger through **Shadow runs** and **Download evidence**. For controlled replay and recovery, use the [Shadow operator commands](docs/tasks/m2-shadow.md). [Independent M2 review](docs/reviews/m2.md)
 
+To replay two saved strategy revisions on one hypothetical account, use the [shared-cash and finite-depth replay commands](docs/tasks/m5-joint-shadow.md).
+
 ## Where each fact belongs
 
 | File | Purpose |

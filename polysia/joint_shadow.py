@@ -197,9 +197,11 @@ def advance(run):
         index, member_id = config["schedule"][state["cursor"]]
         event = request["events"][index]
         when = event["received_ms"]
-        state["clock_ms"] = max(state["clock_ms"], when)
-        _settle(state, when)
-        if when < request["start_ms"] or event["source_ms"] > when:
+        in_window = when >= request["start_ms"] and event["source_ms"] <= when
+        if in_window:
+            state["clock_ms"] = max(state["clock_ms"], when)
+            _settle(state, when)
+        if not in_window:
             decision = "outside replay window"
         elif event["side"] == "BUY":
             book = event.get("book")
@@ -224,20 +226,23 @@ def control(run, action, member_id=None):
     with connect() as db:
         _, _, state = _read(db, run, lock=True)
         if action == "release":
-            state["restore_hold"] = False
+            if state["restore_hold"]:
+                state["last_released_cursor"] = state["cursor"]
+                state["restore_hold"] = False
         else:
             key = str(member_id)
             if key not in state["members"] or action not in ("pause", "resume"):
                 raise ValueError("Choose a member draft UUID and pause or resume")
             member = state["members"][key]
             if action == "pause":
+                member["paused_at_cursor"] = state["cursor"]
                 member["paused"] = True
                 pending = state["pending"]
                 if pending and pending["member"] == key:
                     state["journal"].append(dict(pending, kind="unsent_entry_suppressed"))
                     state.update(pending=None, cursor=state["cursor"] + 1)
             elif member["paused"]:
-                member.update(paused=False, floor_ms=state["clock_ms"])
+                member.update(paused=False, floor_ms=state["clock_ms"], resumed_at_cursor=state["cursor"])
         _save(db, run, state)
     return dict(action=action, replay=str(run), member=str(member_id) if member_id else None)
 
