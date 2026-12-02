@@ -14,9 +14,16 @@
 <label>First strategy<select required id="first"></select></label>
 <label>Second strategy<select required id="second"></select></label>
 <label>Shared starting cash (USD)<input required id="cash" type="text" inputmode="decimal" placeholder="20.00" pattern="[0-9]+([.][0-9]{1,2})?"></label>
-<label>Start time (UTC)<input required id="start" type="datetime-local" step="0.001"></label>
+<div id="file-input"><label>Start time (UTC)<input required id="start" type="datetime-local" step="0.001"></label>
 <label>Observation file (JSON)<input required id="tape" type="file" accept=".json,application/json"></label>
 <p class="hint">Upload 1 to 64 recorded observations, up to 256 KiB. At equal receipt times, eligible buys use ascending draft UUID. Each saved draft keeps its entry and budget limits.</p>
+</div>
+<div id="stored-input" hidden>
+<label>Recorded observation window<select id="window"></select></label>
+<p id="window-time" class="hint" aria-live="polite"></p><p id="source-info" class="hint"></p>
+<p class="hint">Each window starts with fresh simulated cash and no positions. Only recorded events advance the settlement clock.</p>
+<a href="/joint-shadow">Use a JSON file instead</a>
+</div>
 <button id="launch">Create simulated replay</button>
 <p class="hint">Each confirmed creation starts a separate simulated account, including repeated experiments with the same inputs.</p>
 </form></details>
@@ -31,7 +38,7 @@
 <p id="step-help" class="hint">Each step records one decision or matches one approved simulated order. Closing the page stops requesting further steps.</p>
 <h3>Strategy allocations</h3><div id="members"></div>
 <h3>Decision history</h3><ol reversed id="history"></ol>
-<details><summary>Model and input identity</summary><p id="assumptions"></p><p id="fingerprint" class="wallet"></p></details>
+<details><summary>Model and input identity</summary><p id="assumptions"></p><p id="source-origin"></p><p id="fingerprint" class="wallet"></p></details>
 <a id="export" download>Download full replay evidence</a>
 </div></section>
 </div></main></body></html>

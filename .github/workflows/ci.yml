@@ -60,7 +60,7 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit
           npx --no-install playwright install --with-deps chromium --only-shell
-          npm test -- editor-integrity.spec.js wallet-lookup.spec.js explore-offline.spec.js owner-backup.spec.js workspace-design.spec.js joint-owner.spec.js shadow-period.spec.js
+          npm test -- editor-integrity.spec.js wallet-lookup.spec.js explore-offline.spec.js owner-backup.spec.js workspace-design.spec.js joint-owner.spec.js shadow-period.spec.js joint-source.spec.js
 
       - name: Release CI resources
         if: always()

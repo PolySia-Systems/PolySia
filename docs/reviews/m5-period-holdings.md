@@ -1,0 +1,7 @@
+# Historical Shadow holdings and settlement
+
+**Scoped verdict** ACCEPT for A16 and the Q01/A10 report UI. The independent reviewer exercised four previously saved run histories in an isolated Helsinki database and the corrected product `2a46de9a1a1acb1f7b3faa59601db045bea14d17`. The protected application in PR 15 has the same product code. The exact submitted tip `556a22a4aeba2c9b1241292949ad5585f4e6eac0` passed 18 native/database cases in 6.708 s and the installed Edge download/recovery journey in 5.9 s.
+
+Reports reconstruct holdings and commitments at UTC boundaries from available financial events. A USD 4.04 reservation spanning midnight and its later cancellation appeared in the correct intervals. In a separate history, 10 shares bought and four sold left six shares, followed by a USD 6 return. Zero payout and late recovery also reconciled. The same payload supplies the displayed report and download. A failed subsequent read retained the previous export at phone and desktop widths.
+
+The reviewer changed two captured cash receipts to USD 99 inside a transaction that was subsequently rolled back. The initial result still reported a definite balance. The correction identifies an inconsistent matched receipt and marks the affected balance unknown. Valid backdated matches are checked against posting order, including a case with intervening next-day payout. The export records the journal ceiling and retrieval time. It cannot reconstruct what a user knew at an earlier wall-clock time. No mark, profit, real-money or unimplemented correction is inferred.

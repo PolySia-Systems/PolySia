@@ -214,7 +214,9 @@ async function showRun(id) {
     const download=element("a","Download evidence");
     download.href="/api/run-export?" + new URLSearchParams({run:id});
     download.download="polysia-shadow-"+id+".json";
-    buttons.append(action("Refresh",()=>showRun(id)),download);
+    const reuse = element("a","Use these observations in a shared replay");
+    reuse.href = "/joint-shadow?" + new URLSearchParams({source:id});
+    buttons.append(action("Refresh",()=>showRun(id)),download,reuse);
     const range = periodPanel(id, result.last_observation?.occurred_ms || config.start_ms, requestId);
     evidencePane.replaceChildren(heading,element("p",config.leader,"wallet"),rows,holdings,policy,element("p","Amounts in simulated USD. "+ result.valuation,"hint"),buttons,range);
   } catch(error) {if(requestId===reading)evidencePane.replaceChildren(element("p",error.message),action("Retry",()=>showRun(id)));}
