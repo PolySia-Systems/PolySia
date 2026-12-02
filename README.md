@@ -35,7 +35,7 @@ Back up and restore the installed workspace using the [operator recovery guide](
 
 Open a saved draft and select **Start Shadow**. To sample future public activity, select **Monitor public activity** for that run. **Pause new entries** preserves simulated obligations. Inspect an outcome and its ledger through **Shadow runs** and **Download evidence**. For controlled replay and recovery, use the [Shadow operator commands](docs/tasks/m2-shadow.md). [Independent M2 review](docs/reviews/m2.md)
 
-To replay two saved strategy revisions on one hypothetical account, use the [shared-cash and finite-depth replay commands](docs/tasks/m5-joint-shadow.md).
+Open **Shadow runs**, select **Shared-account replays**, choose two saved strategy revisions, enter one shared starting balance in simulated USD and select the UTC replay start. Upload a local JSON observation file of up to 64 events (256 KiB). Use **Step once** to inspect each reservation and match, or **Run remaining tape** to advance until complete. Each saved replay has a bookmarkable URL. Reopening its page preserves controls and obligations. For the tape format and operator commands, use the [shared-cash and finite-depth replay commands](docs/tasks/m5-joint-shadow.md).
 
 ## Download and recover a workspace backup
 

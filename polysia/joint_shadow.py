@@ -74,6 +74,15 @@ def _read(db, run, lock=False):
     return row
 
 
+def state_version(state):
+    return sha256(json.dumps(state, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def check_view(state, expected):
+    if expected is not None and expected != state_version(state):
+        raise ValueError("This replay changed. Refresh its evidence before continuing.")
+
+
 def _save(db, run, state):
     db.execute("UPDATE shadow_joint_replays SET state=%s WHERE id=%s", (Jsonb(state), run))
 
@@ -201,11 +210,12 @@ def _post(state):
     state.update(pending=None, cursor=state["cursor"] + 1)
 
 
-def advance(run):
+def advance(run, *, expected=None):
     """Advance one decision or reconcile the already committed pending simulated IOC."""
     validate_mode()
     with connect() as db:
         request, config, state = _read(db, run, lock=True)
+        check_view(state, expected)
         if state["restore_hold"]:
             raise ValueError("Restored joint replay is held. Inspect the snapshot and release it explicitly.")
         if state["pending"]:
@@ -238,10 +248,11 @@ def advance(run):
         return decision
 
 
-def control(run, action, member_id=None):
+def control(run, action, member_id=None, *, expected=None):
     validate_mode()
     with connect() as db:
         _, _, state = _read(db, run, lock=True)
+        check_view(state, expected)
         if action == "release":
             if state["restore_hold"]:
                 state["last_released_cursor"] = state["cursor"]

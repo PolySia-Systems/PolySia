@@ -8,7 +8,7 @@ import psycopg
 
 from polysia import discovery_data as data, discovery_schema as store
 from polysia.discovery_data import DiscoveryError
-from polysia import explore, release_request, shadow_workspace, watch_accounts
+from polysia import explore, joint_workspace, release_request, shadow_workspace, watch_accounts
 
 
 ROUTES = {"leaderboard": "GET", "trader": "GET", "workspace": "GET", "selection": "POST",
@@ -18,6 +18,7 @@ ROUTES = {"leaderboard": "GET", "trader": "GET", "workspace": "GET", "selection"
 WATCH_ROUTES = {"resolve-wallet":"GET", "watched":"GET", "watch-view":"GET", "watch":"POST", "unwatch":"POST"}
 ROUTES.update({"release-status":"GET", "release-request":"POST"})
 ROUTES.update(WATCH_ROUTES)
+ROUTES.update(joint_workspace.ROUTES)
 ROUTES.update(shadow_workspace.ROUTES)
 ROUTES.update(explore.ROUTES)
 
@@ -36,14 +37,14 @@ def _fields(values, allowed, required=()):
         raise DiscoveryError(400, "This request contains missing or unsupported fields.")
 
 
-def _body(handler):
+def _body(handler, maximum=4096):
     if handler.headers.get_content_type() != "application/json":
         raise DiscoveryError(415, "Send a JSON request.")
     lengths = handler.headers.get_all("Content-Length", [])
     if handler.headers.get("Transfer-Encoding") or len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,6}", lengths[0]):
         raise DiscoveryError(400, "A valid JSON body length is required.")
     size = int(lengths[0])
-    if not 1 <= size <= 4096:
+    if not 1 <= size <= maximum:
         raise DiscoveryError(413, "The request exceeds the supported size.")
     previous_timeout = handler.connection.gettimeout()
     try:
@@ -81,7 +82,9 @@ def _dispatch(handler, method, name):
         if len(origins) != 1 or origins[0].lower() != "http://" + hosts[0].lower():
             raise DiscoveryError(403, "Save changes from the same PolySia workspace tab.")
         _fields(query, ())
-        body = _body(handler)
+        body = _body(handler, 790528 if name == "joint-start" else 4096)
+        if name in joint_workspace.ROUTES:
+            return joint_workspace.dispatch(name, body)
         if name == "release-request":
             return release_request.request(body)
         if name in WATCH_ROUTES:
@@ -96,6 +99,8 @@ def _dispatch(handler, method, name):
             return store.save_selection(data.trader(store.address_value(body["address"]), store.period_value(body["period"])))
         _fields(body, ("period", "revision"), ("period", "revision"))
         return store.save_settings(store.period_value(body["period"]), store.revision_value(body["revision"]))
+    if name in joint_workspace.ROUTES:
+        return joint_workspace.dispatch(name, query)
     if name in WATCH_ROUTES:
         return watch_accounts.dispatch(name, query)
     if name in shadow_workspace.ROUTES:
