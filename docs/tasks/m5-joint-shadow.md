@@ -38,3 +38,17 @@ python3 tests/joint_recovery.py
 
 The operator drill uses the normal CLI, restarts its dedicated database with a pending order, takes a private backup, restores into a generated isolated database, checks the hold, releases the clone and compares all economic results against the source. It removes its generated clone. The source retains its funded-only-in-simulation fixture for review.
 
+
+### Executor results
+
+Candidate `718da68a188b8be6ff04d7b1ad4afdfb97a7c93b` ran from its `git archive` tree at `/opt/polysia-joint-qa/718da68a188b8be6ff04d7b1ad4afdfb97a7c93b`. Environment was Ubuntu x86_64, CPython 3.14.10, PostgreSQL 18.7, NautilusTrader 2.0.0rc10, psycopg 3.3.9, polymarket-client 0.21.0 and application image `sha256:dd5fbe7b1e4ea3d42e48c5defeea52803ccad3d33165b4502c55beb9cdda17b9`. Laptop used Windows, Codex CLI 0.147.0 and Python 3.14.10. The normal qualification commands above ran in the candidate directory.
+
+| Scope | Observation | Raw file and SHA-256 |
+| --- | --- | --- |
+| A05, A14, A16 | Seven joint integration cases passed in 3.638s. A five-share ask gave four then one shares despite duplicate input, a failed post-match SQL transaction and concurrent recovery. Later quote receipts produced zero outdated-price fills; only post-fill source snapshots admitted replenishment. Two control cycles remained attributable. | `joint-test.log` · `e281e94de248d48a2762821a9844d331131f78d3ef54d0dff87668deab8afc99` |
+| Independent-run regression | All 13 existing Shadow cases passed in 9.040s. | `independent-test.log` · `b76bf8b86f5dfca1cb8b6daa92363637914fdc25e7cc434aa4da3a875b990654` |
+| A05/A16 recovery | Real operator commands and DB restart preserved the pending reservation. A new restore required release, then both accounts posted identical fills, USD 0.025000 fees and USD 1.515000 spendable. Replay UUID `335ec61f-2a19-42cd-a092-a75bfb784427`; archive SHA-256 `424c54f806953dca072388be56d15abf69d3b7dc4c305297f4d9a12c46b4595c`. | `recovery.log` · `470e012046dc4b1ffb7cc7099275cfc32990b7d6cc0f9175e3ba09dbb7bc01c1` |
+
+The previous candidate accepted a superseded quote attached to a later decision, which overstated joint liquidity. Independent review identified that failure. The corrected candidate replays on the shared market receipt clock and has regression coverage for the failing quote sequences. Distinct market snapshots cannot establish added depth if their source timestamp predates or equals the last simulated fill.
+
+Legacy recovery used `python3 tools/maintenance.py restore /opt/polysia-joint-qa/private/pre-joint-01.sql --sha256 d745ef3260e359fb954b99fac5ee3e0b7a2c7ba49e41cc7fd4f7bb5639845865` on code candidate `837853343472b9f96131551e6732c72dc05a7155`, whose maintenance code is identical to the final executable candidate. That database-only restore succeeded and its generated project was removed. Source QA databases are stopped, with their volumes and local logs retained. No supervised joint worker exists. Final independent verdict and integration belong to the coordinator.
