@@ -29,6 +29,10 @@ The check uses an isolated Compose namespace. It confirms persistence across res
 
 Forward port 18765 from the laptop with `ssh -NT -L 127.0.0.1:18765:127.0.0.1:18765 YOUR_HELSINKI_ALIAS`. Open [the local workspace](http://127.0.0.1:18765/) or [operations](http://127.0.0.1:18765/operations). Run `python3 tools/ops.py stop` on the host to stop services and retain data. For diagnosis, use `docker compose ps`, `docker compose logs --tail 60 app` and `python3 tools/ops.py --help` in the same checkout.
 
+Open **Wallets** to inspect public Predictions positions and valuation. Add a public trading wallet with a private label, or import the public-only laptop record with `python tools/import_watch.py` over the owner SSH tunnel. The view and its source/authority limits are documented in [the account record](docs/tasks/m3-account.md).
+
+Back up and restore the installed workspace using the [operator recovery guide](docs/recovery.md).
+
 ## Where each fact belongs
 
 | File | Purpose |

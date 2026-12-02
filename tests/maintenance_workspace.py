@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from polysia.discovery_schema import save_draft, save_selection, save_settings, workspace
 from polysia.foundation import connect, validate_mode
+from polysia.watch_accounts import list_wallets, save_wallet
 from polysia.shadow import replay, report
 from polysia.shadow_cycle import observe
 from polysia.shadow_store import ObsoletePoll, activate_draft, check_generation, create
@@ -23,6 +24,7 @@ def seed():
             raise ValueError("Choose a fresh QA project")
     events = json.loads((Path(__file__).parent / "fixtures/shadow-cycle.json").read_text())
     leader = events[0]["leader"]
+    save_wallet({"address":leader, "label":"Recovery watch"})
     save_settings("month", 0)
     save_selection({"address": leader, "name": "Recovery fixture"})
     draft = save_draft(dict(id=str(uuid4()), revision=0, address=leader, name="Recovery drill",
@@ -43,19 +45,20 @@ def seed():
 def snapshot():
     with connect() as db:
         ids = [row[0] for row in db.execute("SELECT id FROM shadow_runs ORDER BY id")]
-    return dict(workspace=workspace(), runs=[report(run, export=True) for run in ids])
+    return dict(workspace=workspace(), watched=list_wallets(), runs=[report(run, export=True) for run in ids])
 
 
 def compare(original, restored):
     assert original["workspace"] == restored["workspace"]
+    assert len(original["watched"]) == 1 and original["watched"] == restored["watched"]
     assert len(original["runs"]) == len(restored["runs"]) == 2
     assert any(r["state"]["supervised"] for r in original["runs"])
     keys = {"supervised", "paused", "gap", "generation", "poll_token", "last_attempt_ms"}
     for old, new in zip(original["runs"], restored["runs"]):
-        assert {k: v for k, v in old.items() if k not in ("journal", "state")} == {
-            k: v for k, v in new.items() if k not in ("journal", "state")}
+        assert {k: v for k, v in old.items() if k not in ("journal", "state", "latest_decision")} == {
+            k: v for k, v in new.items() if k not in ("journal", "state", "latest_decision")}
         assert old["journal"] == new["journal"][:-1]
-        assert new["journal"][-1]["kind"] == "restored_paused"
+        assert new["journal"][-1]["kind"] == new["latest_decision"]["kind"] == "restored_paused"
         a, b = old["state"], new["state"]
         assert {k: v for k, v in a.items() if k not in keys} == {k: v for k, v in b.items() if k not in keys}
         assert b["generation"] == a["generation"] + 1 and b["supervised"] is False

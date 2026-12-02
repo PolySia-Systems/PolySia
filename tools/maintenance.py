@@ -33,7 +33,8 @@ BEGIN
        OR (SELECT array_agg(n.nspname || '.' || c.relname ORDER BY n.nspname, c.relname)
            FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
            WHERE c.relkind IN ('r','p','f','m') AND n.nspname !~ '^pg_'
-             AND n.nspname <> 'information_schema') IS DISTINCT FROM ARRAY[%s]::text[]
+             AND n.nspname <> 'information_schema' AND (n.nspname,c.relname) <> ('public','watched_wallets'))
+           IS DISTINCT FROM ARRAY[%s]::text[]
        OR EXISTS (SELECT FROM public.shadow_runs WHERE config->>'mode' IS DISTINCT FROM 'shadow'
           OR (config->>'source' IN ('public','replay')) IS DISTINCT FROM true
           OR jsonb_typeof(state) IS DISTINCT FROM 'object')
@@ -102,11 +103,14 @@ def backup(project, path):
         raise ValueError("The destination exists. Choose a new backup filename.")
     progress("Checking the installed Shadow storage and taking a consistent PostgreSQL snapshot…")
     db(project, *PSQL, "-c", CHECK, stdout=subprocess.DEVNULL)
+    optional_wallets = db(project, *PSQL, "-c", "SELECT to_regclass('public.watched_wallets') IS NOT NULL",
+                          stdout=subprocess.PIPE).stdout.strip() == b"t"
+    tables = (*TABLES, "watched_wallets") if optional_wallets else TABLES
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".backup-", mode="w+b") as staging:
         staging.write(HEADER)
         staging.flush()
         db(project, "pg_dump", "--dbname=polysia", "--no-owner", "--no-privileges", "--strict-names",
-           "--lock-wait-timeout=5s", *["--table=public." + name for name in TABLES],
+           "--lock-wait-timeout=5s", *["--table=public." + name for name in tables],
            stdout=staging, preexec_fn=limit_dump_size)
         size = os.fstat(staging.fileno()).st_size
         if not len(HEADER) < size < MAX_BYTES:
