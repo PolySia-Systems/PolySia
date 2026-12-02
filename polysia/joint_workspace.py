@@ -1,8 +1,9 @@
 """Private owner HTTP adapter for the existing finite two-strategy Shadow replay."""
 
 import json
-import subprocess
-import sys
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+from multiprocessing import get_context
 from threading import BoundedSemaphore
 from uuid import UUID
 
@@ -14,30 +15,33 @@ ROUTES = {"joint-list":"GET", "joint-report":"GET", "joint-start":"POST", "joint
           "joint-pause":"POST", "joint-resume":"POST", "joint-release":"POST"}
 
 
-MATCH_SLOTS = BoundedSemaphore(2)
+MATCH_SLOT = BoundedSemaphore(1)
+match_pool = None
 
 
 def step(run, version):
     # The pinned native matcher can crash a threaded web interpreter when a later
-    # request constructs its next engine on a different thread. Only pending IOCs
-    # need the isolated process. Approval and posting retain the same SQL fence.
+    # request constructs its next engine on a different thread. Reuse one spawned
+    # process with one main thread. The durable SQL fence still owns each posting.
+    global match_pool
     current = joint_shadow.report(run)
     joint_shadow.check_view(current["state"], version)
     if not current["state"]["pending"]:
         joint_shadow.advance(run, expected=version)
         return
-    if not MATCH_SLOTS.acquire(blocking=False):
-        raise ValueError("Both simulation workers are busy. Refresh and retry this step.")
+    if not MATCH_SLOT.acquire(blocking=False):
+        raise ValueError("The simulation worker is busy. Refresh and retry this step.")
     try:
-        result = subprocess.run([sys.executable, "-m", "polysia.joint_workspace", str(run), version],
-                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                timeout=45, check=False)
-        if result.returncode:
-            raise ValueError("Simulation did not confirm this step. Refresh the saved reservation and retry.")
-    except (OSError, subprocess.TimeoutExpired) as error:
+        if match_pool is None:
+            match_pool = ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn"))
+        match_pool.submit(joint_shadow.advance, run, expected=version).result(timeout=45)
+    except (BrokenProcessPool, TimeoutError, OSError) as error:
+        if match_pool is not None:
+            match_pool.kill_workers()
+            match_pool = None
         raise ValueError("Simulation interrupted. Refresh the saved reservation before retrying.") from error
     finally:
-        MATCH_SLOTS.release()
+        MATCH_SLOT.release()
 
 
 def listing(fields):
@@ -88,7 +92,3 @@ def dispatch(name, fields):
         return result
     except (ValueError, KeyError, TypeError, RecursionError, ArithmeticError, RuntimeError) as error:
         raise DiscoveryError(409, f"Joint replay could not proceed. {error}") from error
-
-
-if __name__ == "__main__":
-    joint_shadow.advance(UUID(sys.argv[1]), expected=sys.argv[2])
