@@ -1,0 +1,124 @@
+"""One explicit, bounded public Data API activity read and at most four book lookups."""
+
+import asyncio
+from decimal import Decimal, ROUND_DOWN
+from hashlib import sha256
+import json
+
+from polymarket import AsyncPublicClient
+from polymarket.models.data.activity import TradeActivity
+
+from polysia.foundation import connect
+from polysia.shadow_cycle import MAX_DELAY_MS, control, observe, recover, settle_due
+from polysia.shadow_store import append, now_ms, read, save
+
+
+async def fetch(cfg, floor_ms, lots):
+    async with asyncio.timeout(16), AsyncPublicClient() as client:
+        page = await client.list_activity(user=cfg["leader"], sort_direction="DESC", page_size=20,
+                                          start=floor_ms // 1000).first_page()
+        arrival = now_ms()
+        rows = []
+        books = {}
+        for row in reversed(page.items):
+            if row.wallet.lower() != cfg["leader"]:
+                raise ValueError("Activity includes another participant")
+            source_ms = int(row.timestamp.timestamp()) * 1000
+            raw_id = [str(row.transaction_hash), str(row.type), getattr(row, "asset_id", None),
+                      getattr(row, "side", None), str(getattr(row, "shares", "")), str(getattr(row, "price", ""))]
+            ident = sha256(json.dumps(raw_id).encode()).hexdigest()
+            event = dict(id=ident, leader=cfg["leader"], source_ms=source_ms, received_ms=arrival,
+                         activity_arrival_ms=arrival, transaction=str(row.transaction_hash), asset="UNKNOWN",
+                         side="UNSUPPORTED", reason="unsupported participant activity " + str(row.type))
+            if isinstance(row, TradeActivity):
+                event.update(asset=str(row.asset_id), side=str(row.side), shares=str(row.shares), price=str(row.price),
+                             slug=row.slug, condition=str(row.condition_id), outcome_index=row.outcome_index)
+                if (event["side"] == "BUY" and not page.next_cursor and
+                        floor_ms < source_ms <= arrival and arrival - source_ms <= MAX_DELAY_MS):
+                    key = (row.asset_id, row.condition_id, row.slug, row.outcome)
+                    if key not in books and len(books) < 4:
+                        market = await client.get_market(slug=row.slug)
+                        if (str(market.version) == "v2" and market.condition_id == row.condition_id
+                                and market.state.accepting_orders is True and market.state.closed is False
+                                and row.outcome_index in (0, 1)
+                                and (market.outcomes.yes, market.outcomes.no)[row.outcome_index].position_id == row.asset_id
+                                and (market.outcomes.yes, market.outcomes.no)[row.outcome_index].label == row.outcome):
+                            book = await client.get_order_book(asset_id=row.asset_id)
+                            received = now_ms()
+                            if (book.asset_id == row.asset_id and book.condition_id == row.condition_id
+                                    and book.timestamp and book.asks and book.bids):
+                                bid, ask = book.bids[-1], book.asks[-1]
+                                books[key] = dict(bid=str(bid.price), ask=str(ask.price), bid_size=format(
+                                    bid.size.quantize(Decimal(".01"), rounding=ROUND_DOWN), "f"),
+                                    ask_size=format(ask.size.quantize(Decimal(".01"),
+                                                                    rounding=ROUND_DOWN), "f"),
+                                    minimum=str(book.min_order_size), tick=str(book.tick_size),
+                                    received_ms=received, source_ms=int(book.timestamp.timestamp() * 1000),
+                                    hash=book.hash)
+                        books.setdefault(key, None)
+                    event["book"] = books.get(key)
+            rows.append(event)
+        open_lots = {asset: lot for asset, lot in lots.items()
+                     if lot.get("condition") and not lot["resolved"] and Decimal(lot["size"]) > 0}
+        resolution_states = {}
+        if open_lots:
+            resolutions = await client.get_resolutions(condition_ids=sorted({lot["condition"] for lot in open_lots.values()}))
+            resolution_states = {lot["condition"]: {"status": "unavailable"} for lot in open_lots.values()}
+            for resolved in resolutions:
+                if resolved.condition_id not in resolution_states:
+                    continue
+                resolution_states[resolved.condition_id] = dict(status=str(resolved.status), disputed=resolved.was_disputed,
+                                                                updated=resolved.last_updated_at.isoformat(),
+                                                                payouts_available=resolved.payouts is not None)
+                if str(resolved.status) != "resolved" or resolved.payouts is None or sum(resolved.payouts) != 1:
+                    continue
+                for asset, lot in open_lots.items():
+                    if resolved.condition_id != lot["condition"] or lot["outcome_index"] not in (0, 1):
+                        continue
+                    # Observation is verified now; original resolution time stays distinct.
+                    arrived = now_ms()
+                    rows.append(dict(id="resolution:" + asset, asset=asset, leader=cfg["leader"], side="RESOLVE",
+                                     source_ms=int(resolved.last_updated_at.timestamp() * 1000), received_ms=arrived, payout=str(resolved.payouts[lot["outcome_index"]]),
+                                     lifecycle=str(resolved.status), condition=resolved.condition_id,
+                                     provider_updated=resolved.last_updated_at.isoformat(),
+                                     resolved_at=resolved.resolved_at.isoformat() if resolved.resolved_at else None))
+        # One decision batch after all lookups, preserving actual activity and book arrival separately.
+        done = now_ms()
+        for event in rows:
+            event["received_ms"] = done
+        return rows, bool(page.next_cursor), done, resolution_states
+
+
+def poll(run_id):
+    # Session-level advisory lock serializes bounded polls without holding a run-row lock over network I/O.
+    with connect() as guard:
+        if not guard.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 7301))",
+                             (str(run_id),)).fetchone()[0]:
+            raise ValueError("Another poll is already running")
+        cfg, state = read(guard, run_id)
+        if cfg["source"] != "public":
+            raise ValueError("Poll requires an activated public draft")
+        floor = max(state["floor_ms"], (state["last_poll_ms"] or cfg["start_ms"]) - MAX_DELAY_MS)
+        if now_ms() - (state["last_poll_ms"] or state["floor_ms"]) > MAX_DELAY_MS and not state["gap"]:
+            control(run_id, "gap", reason="more than 30 seconds between observations")
+        try:
+            rows, clipped, done, resolutions = asyncio.run(fetch(cfg, floor, state["lots"]))
+        except Exception as exc:
+            control(run_id, "gap", reason="public read failed: " + type(exc).__name__)
+            raise RuntimeError("Public read failed. Inspect the run and resume from a fresh cutoff.") from exc
+        if clipped:
+            control(run_id, "gap", reason="activity exceeded the single 20-row page")
+        outcomes = []
+        for event in rows:
+            decision = observe(run_id, event, source="public")
+            if decision == "recorded":
+                recover(run_id)
+            outcomes.append(decision)
+        with connect() as db:
+            _, current = read(db, run_id, locked=True)
+            settle_due(db, run_id, current, done)
+            current["last_poll_ms"] = done
+            current["latest_resolution_evidence"] = resolutions
+            save(db, run_id, current)
+            append(db, run_id, "public_poll", done, dict(count=len(rows), clipped=clipped, floor_ms=floor, resolutions=resolutions))
+        return dict(observed=len(rows), clipped=clipped, observed_ms=done, decisions=outcomes)

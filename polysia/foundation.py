@@ -40,6 +40,9 @@ def migrate():
 
             discovery_schema.migrate(db)
 
+        from polysia import shadow_store
+        shadow_store.migrate(db)
+
 
 def status():
     validate_mode()

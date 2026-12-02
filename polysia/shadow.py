@@ -1,0 +1,129 @@
+"""Manage independent nonfinancial Shadow runs and export their PostgreSQL journal."""
+
+import argparse
+from decimal import Decimal
+import json
+import sys
+from uuid import UUID
+
+import psycopg
+
+from polysia.foundation import connect, validate_mode
+from polysia.shadow_cycle import control, observe, recover, timestamp
+from polysia.shadow_store import activate_draft, create, read
+
+
+def report(run_id, *, export=False):
+    with connect() as db:
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        cfg, state = read(db, run_id)
+        cash = Decimal(state["cash"])
+        reserve = Decimal(state["reserved"])
+        out = dict(run=str(run_id), config=cfg, state=state, spendable_usd=str(cash - reserve),
+                   pending_settlement_usd=str(sum((Decimal(r["amount"]) for r in state["receivables"]), Decimal(0))),
+                   valuation="Open shares are unmarked; cash changes alone are not portfolio returns.")
+        if export:
+            for name, query in (
+                ("journal", "SELECT seq,kind,occurred_ms,evidence FROM shadow_journal WHERE run_id=%s ORDER BY seq"),
+                ("observations", "SELECT event FROM shadow_observations WHERE run_id=%s ORDER BY source_id"),
+                ("intents", "SELECT intent,result FROM shadow_intents WHERE run_id=%s ORDER BY seq"),
+            ):
+                rows = db.execute(query, (run_id,))
+                fields = [c.name for c in rows.description]
+                out[name] = [dict(zip(fields, row)) for row in rows]
+        return out
+
+
+def replay(run_id, events):
+    if not isinstance(events, list) or not 1 <= len(events) <= 64:
+        raise ValueError("Supply a finite array of 1â€“64 observations")
+    # Later reliable sales already in the same delivered batch can supersede an unsent entry.
+    with connect() as db:
+        cfg, _ = read(db, run_id)
+    if cfg["source"] != "replay":
+        raise ValueError("JSON replay is only available to replay runs")
+    decisions = []
+    for index, event in enumerate(events):
+        superseded = cfg["policy"] == 2 and any(
+            later.get("side") == "SELL" and later.get("asset") == event.get("asset")
+            and later.get("leader") == cfg["leader"] and later.get("source_lot") == event.get("source_lot")
+            and later.get("source_lot") and later.get("received_ms") == event.get("received_ms")
+            and event["source_ms"] <= later["source_ms"] <= later["received_ms"]
+            for later in events[index + 1:])
+        decision = observe(run_id, event, superseded=superseded)
+        if decision == "recorded":
+            recover(run_id)
+        decisions.append(decision)
+    return dict(decisions=decisions, run=str(run_id))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    commands.add_parser("list", help="List the 50 newest Shadow runs and current entry controls.")
+    activate = commands.add_parser("activate", help="Snapshot a saved v1 draft for one public Shadow run.")
+    activate.add_argument("draft", type=UUID)
+    activate.add_argument("revision", type=int)
+    start = commands.add_parser("start-replay", help="Create a separately labeled finite hypothetical run.")
+    start.add_argument("--leader", required=True)
+    start.add_argument("--budget", type=Decimal, required=True)
+    start.add_argument("--entry", type=Decimal, required=True)
+    start.add_argument("--policy", type=int, choices=(1, 2), required=True,
+                       help="1 holds through resolution, 2 follows sales from the explicitly attributed copied lot.")
+    start.add_argument("--start-ms", type=int, required=True)
+    for name, summary in (
+        ("replay", "Read a JSON array from stdin and process a bounded replay batch."),
+        ("poll", "Read one public activity page with bounded book lookups."),
+        ("status", "Inspect spendable cash, exposure, pending obligations and assumptions."),
+        ("export", "Export a consistent full-run snapshot with observations, intents and journal as JSON."),
+        ("recover", "Reconcile a committed pending simulation from its saved inputs."),
+        ("pause", "Pause new entries and suppress unsent entries. Exits and settlement remain eligible."),
+        ("resume", "Start a new entry window and preserve previous commitments and exposure."),
+        ("gap", "Declare an observation gap and pause new entries until review and resume."),
+    ):
+        p = commands.add_parser(name, help=summary, description=summary)
+        p.add_argument("run", type=UUID)
+        if name in ("pause", "resume", "gap"):
+            p.add_argument("--replay-ms", type=int, help="Positive replay timestamp (replay runs only).")
+    args = parser.parse_args(argv)
+    validate_mode()
+    match args.action:
+        case "list":
+            with connect() as db:
+                db.execute("SET TRANSACTION READ ONLY")
+                rows = db.execute("SELECT id::text,config,state FROM shadow_runs "
+                                  "ORDER BY (config->>'start_ms')::bigint DESC,id LIMIT 50")
+                result = [dict(run=run, source=cfg["source"], leader=cfg["leader"], policy=cfg["policy"],
+                               started_ms=cfg["start_ms"], paused=state["paused"], gap=state["gap"],
+                               pending=state["pending"]) for run, cfg, state in rows]
+        case "activate":
+            result = dict(run=str(activate_draft(str(args.draft), args.revision)), source="public", policy=1)
+        case "start-replay":
+            with connect() as db:
+                run = create(db, leader=args.leader, budget=args.budget, entry=args.entry, policy=args.policy,
+                             source="replay", start_ms=timestamp(args.start_ms))
+            result = dict(run=str(run), source="replay", policy=args.policy)
+        case "poll":
+            from polysia.shadow_public import poll
+            result = poll(args.run)
+        case "replay":
+            payload = sys.stdin.buffer.read(262145)
+            if len(payload) > 262144:
+                raise ValueError("Replay input exceeds 256 KiB")
+            result = replay(args.run, json.loads(payload))
+        case "status" | "export":
+            result = report(args.run, export=args.action == "export")
+        case "recover":
+            result = dict(reconciliation=recover(args.run))
+        case _:
+            result = control(args.run, args.action, args.replay_ms)
+    print(json.dumps(result, sort_keys=True))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except psycopg.Error as error:
+        sys.exit(f"Storage failed ({error.sqlstate or 'connection'}). Inspect status, then recover the run.")
+    except (ValueError, KeyError, TypeError, ArithmeticError, RuntimeError) as error:
+        sys.exit(f"Shadow operation failed: {error}")
