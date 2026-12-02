@@ -153,6 +153,23 @@ class JointReplay(unittest.TestCase):
         self.assertEqual(D(st["cash_usd"]), D("1.515"))
         self.assertEqual(sum(D(m["lots"]["YES01"]["receivable_usd"]) for m in st["members"].values()), 5)
 
+    def test_snapshot_identity_preserves_revision_and_fences_unknown_or_changed_inputs(self):
+        revs = self.drafts()
+        ev = observation()
+        run = joint.create(uuid4(), revs, "4.04", START, [ev])
+        base = joint.report(run)
+        other = joint.create(uuid4(), revs[::-1], "4.04", START, [ev, ev])
+        self.assertEqual(base["config"]["snapshot_sha256"], joint.report(other)["config"]["snapshot_sha256"])
+        with foundation.connect() as db:
+            db.execute("UPDATE shadow_joint_replays SET config=config - 'model_version' WHERE id=%s", (run,))
+            db.execute("UPDATE shadow_joint_replays SET request=jsonb_set(request,'{starting_cash_usd}',"
+                       "to_jsonb('40.00'::text)) WHERE id=%s", (other,))
+        self.assertFalse(joint.report(run)["finished"])
+        with self.assertRaisesRegex(ValueError, "Unsupported joint replay model"):
+            joint.advance(run)
+        with self.assertRaisesRegex(ValueError, "snapshot digest"):
+            joint.control(other, "release")
+
     def test_conflicts_revision_trace_and_market_constraints(self):
         revs = self.drafts()
         e = observation()

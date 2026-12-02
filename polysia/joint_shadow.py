@@ -1,6 +1,8 @@
 """Transactional shared simulated cash and finite ask liquidity for two v1 draft revisions."""
 
 from decimal import Decimal as D, ROUND_DOWN
+from hashlib import sha256
+import json
 from uuid import uuid5
 
 from psycopg.types.json import Jsonb
@@ -8,6 +10,15 @@ from psycopg.types.json import Jsonb
 from polysia.foundation import connect, validate_mode
 from polysia.joint_tape import PRIORITY, canonical_request, current_book, schedule
 from polysia.shadow_cycle import CENT, MAX_DELAY_MS, fee
+
+
+MODEL_VERSION = "joint-v1-receipt-book-1"
+
+
+def snapshot_digest(request, config):
+    material = [request, {k:v for k, v in config.items() if k != "snapshot_sha256"}]
+    wire = json.dumps(material, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    return sha256(wire).hexdigest()
 
 
 def migrate(db):
@@ -34,11 +45,12 @@ def create(run, drafts, cash, start_ms, events):
                 raise ValueError("Missing or revised saved v1 draft. Reload its current revision.")
             members[key] = dict(revision=revision, leader=row[1], name=row[2], budget_usd=str(row[3]),
                                 entry_usd=str(row[4]), policy_version=row[5])
-        config = dict(mode="joint_shadow_replay", members=members, priority=PRIORITY,
+        config = dict(mode="joint_shadow_replay", model_version=MODEL_VERSION, members=members, priority=PRIORITY,
                       schedule=schedule(request, members), engine="NautilusTrader 2.0.0rc10",
                       fee_model="1% of gross, rounded up to 0.000001 simulated USD",
                       settlement_model="Payout becomes spendable at the first event at least 60 seconds after receipt.",
                       valuation="Open shares are unmarked. Outcomes apply only to this replay.")
+        config["snapshot_sha256"] = snapshot_digest(request, config)
         state = dict(cursor=0, clock_ms=start_ms, cash_usd=request["starting_cash_usd"], fees_usd="0",
                      pending=None, remaining_asks={}, last_fills={}, terminal={}, journal=[], controls=[], restore_hold=False,
                      members={k:dict(available_usd=m["budget_usd"], fees_usd="0", lots={}, paused=False,
@@ -53,6 +65,12 @@ def _read(db, run, lock=False):
                      + (" FOR UPDATE" if lock else ""), (run,)).fetchone()
     if not row:
         raise ValueError("Joint replay not found")
+    if lock:
+        request, config, _ = row
+        if config.get("model_version") != MODEL_VERSION:
+            raise ValueError("Unsupported joint replay model. Inspect the export and start a new replay UUID.")
+        if config.get("snapshot_sha256") != snapshot_digest(request, config):
+            raise ValueError("Frozen joint replay inputs differ from their snapshot digest. Inspect the export.")
     return row
 
 
