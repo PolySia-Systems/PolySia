@@ -1,0 +1,38 @@
+[
+  {
+    "name": "Pico CSS",
+    "version": "2.1.1",
+    "source": "https://www.npmjs.com/package/@picocss/pico",
+    "path": "polysia/static/pico.min.css",
+    "content_sha256": "fbc9a63fc9fc9f72d12fd7fc9806e11fa9f77ae4f9cad146b27003a1119ba3db",
+    "license": "MIT",
+    "notice": "polysia/static/pico-license.txt",
+    "installer": "Vendored npm release artifact",
+    "hooks": [],
+    "auto_update": false,
+    "evidence": "docs/reviews/m1.md"
+  },
+  {
+    "name": "DM Sans",
+    "version": "5.3.0",
+    "source": "https://www.npmjs.com/package/@fontsource-variable/dm-sans",
+    "path": "polysia/static/dm-sans.woff2",
+    "content_sha256": "9fea608a947e67020c33cad9a6fe3d60c54119dfb8cff87768a8117a15ed7543",
+    "license": "OFL-1.1",
+    "notice": "polysia/static/dm-sans-license.txt",
+    "installer": "Vendored npm release artifact",
+    "hooks": [],
+    "auto_update": false,
+    "evidence": "docs/reviews/m1.md"
+  },
+  {
+    "name": "Playwright Test",
+    "version": "1.65.2",
+    "source": "https://github.com/microsoft/playwright",
+    "installer": "npm ci --ignore-scripts",
+    "lockfile": "tests/browser/package-lock.json",
+    "license": "Apache-2.0",
+    "evidence": "docs/reviews/m1.md",
+    "runtime": "Chrome channel on laptop; Chromium headless shell in CI"
+  }
+]

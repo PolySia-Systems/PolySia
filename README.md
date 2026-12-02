@@ -2,7 +2,7 @@
 
 PolySia is a planned self-hosted Polymarket discovery and copy-trading product. This repository starter defines a new implementation, with **NautilusTrader V2, standard CPython 3.14 and PostgreSQL 18** as its initial technical baseline.
 
-**Current status:** M0 is underway. The acceptance ledger records the evidence for each delivered scope.
+M0 and the minimum M1 Predictions discovery and strategy-draft journey passed independent Helsinki review. See the [acceptance ledger](docs/acceptance.md) for supported scope.
 
 For a simple Persian owner guide, read [START_HERE_FA.md](START_HERE_FA.md).
 
@@ -68,6 +68,4 @@ Version snapshots are documentary observations dated 2026-12-02. Resolve current
 
 ## Evidence status
 
-Dated source observations and their limits are recorded in the technical-baseline and capability documents. Application installation, target-host compatibility, plugin loading, database behavior, engine integration, usability and financial outcomes remain unverified until the corresponding work produces evidence.
-
-Update this entry point with verified commands and capability information as implementation progresses. Keep each claim tied to its supported scope, and retain explicit unverified or unsupported outcomes.
+Open Discovery, select a period and trader, then choose **Save trader & build draft**. Edit the budget and per-entry amount, inspect the preview, and save. **Saved workspace** reopens the saved revision. The minimum journey and its limitations are recorded in the [M1 review](docs/reviews/m1.md).
