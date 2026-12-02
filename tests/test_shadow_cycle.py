@@ -1,6 +1,10 @@
 """PostgreSQL and the real pinned Nautilus matching engine. Use an isolated test namespace."""
 
+import asyncio
 import os
+from importlib.util import find_spec
+from threading import Event
+from time import monotonic, sleep
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -12,7 +16,8 @@ import psycopg
 from polysia import foundation
 from polysia.shadow import replay, report
 from polysia.shadow_cycle import control, observe, recover
-from polysia.shadow_store import create
+from polysia.shadow_store import activate_draft, create, now_ms, subscribe
+from polysia.shadow_worker import cycle
 
 
 START = 1_800_000_000_000
@@ -39,6 +44,75 @@ class ShadowCycle(unittest.TestCase):
         with foundation.connect() as db:
             return create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
                           policy=policy, source="replay", start_ms=START)
+
+    @unittest.skipUnless(find_spec("polysia.discovery_schema"), "requires integrated M1 saved-draft schema")
+    def test_concurrent_activation_keeps_one_run_and_respects_removed_subscription(self):
+        from polysia.discovery_schema import save_draft, save_selection
+        save_selection(dict(address=LEADER, name="Shadow qualification"))
+        draft = dict(id=str(uuid4()), revision=0, address=LEADER, name="Activation race",
+                     budget_usd="20.00", entry_usd="10.00")
+        save_draft(draft)
+        with ThreadPoolExecutor(4) as pool:
+            runs = list(pool.map(lambda _: activate_draft(draft["id"], 1), range(4)))
+        self.assertEqual(len(set(runs)), 1)
+        self.assertFalse(report(runs[0])["state"]["supervised"])
+        subscribe(runs[0], True)
+        subscribe(runs[0], False)
+        self.assertEqual(activate_draft(draft["id"], 1, supervised=True), runs[0])
+        self.assertFalse(report(runs[0])["state"]["supervised"])
+        save_draft(dict(draft, revision=1, entry_usd="5.00"))
+        with self.assertRaisesRegex(ValueError, "revised"):
+            activate_draft(draft["id"], 1)
+        newer = activate_draft(draft["id"], 2)
+        self.assertNotEqual(newer, runs[0])
+        self.assertEqual(Decimal(report(runs[0])["config"]["entry"]), 10)
+
+    def test_bounded_worker_independent_progress_and_removal_fence(self):
+        self.assertEqual(cycle()["subscriptions"], 0)
+        runs = []
+        for digit in "234":
+            with foundation.connect() as db:
+                runs.append(create(db, leader="0x" + digit * 40, budget=Decimal("20"), entry=Decimal("10"),
+                                   policy=1, source="public", start_ms=now_ms()))
+        slow, fast = sorted(runs[:2])
+        slow_leader = report(slow)["config"]["leader"]
+        slow_started, release = Event(), Event()
+        async def bounded_fetch(cfg, floor, lots):
+            if cfg["leader"] == slow_leader:
+                slow_started.set()
+                await asyncio.to_thread(release.wait, 6)
+            return [], False, now_ms(), {}
+        try:
+            subscribe(slow, True)
+            subscribe(fast, True)
+            with self.assertRaisesRegex(ValueError, "Two supervised"):
+                subscribe(runs[2], True)
+            with patch("polysia.shadow_public.fetch", side_effect=bounded_fetch), ThreadPoolExecutor(1) as pool:
+                invocation = pool.submit(cycle)
+                self.assertTrue(slow_started.wait(3))
+                deadline = monotonic() + 2
+                while report(fast)["state"]["last_poll_ms"] is None and monotonic() < deadline:
+                    sleep(.02)
+                self.assertIsNotNone(report(fast)["state"]["last_poll_ms"])
+                self.assertFalse(invocation.done())
+                competing = cycle()
+                self.assertTrue(all("deferred" in row for row in competing["polls"]))
+                stopped = subscribe(slow, False)
+                self.assertTrue(stopped["paused"])
+                rejoined = subscribe(slow, True)
+                self.assertTrue(rejoined["paused"])
+                release.set()
+                completed = invocation.result(timeout=3)
+                self.assertIn("subscription or worker ownership changed", [row.get("deferred") for row in completed["polls"]])
+                self.assertIsNone(report(slow)["state"]["last_poll_ms"])
+                cutoff = control(slow, "resume")["floor_ms"]
+                cycle()
+                self.assertGreaterEqual(report(slow)["state"]["last_poll_ms"], cutoff)
+        finally:
+            release.set()
+            for run in runs[:2]:
+                subscribe(run, False)
+        self.assertEqual(cycle()["subscriptions"], 0)
 
     def test_partial_match_reduction_exit_and_fee_reconciliation(self):
         run = self.run_id()

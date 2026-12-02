@@ -10,7 +10,7 @@ import psycopg
 
 from polysia.foundation import connect, validate_mode
 from polysia.shadow_cycle import control, observe, recover, timestamp
-from polysia.shadow_store import activate_draft, create, read
+from polysia.shadow_store import activate_draft, create, read, subscribe
 
 
 def report(run_id, *, export=False):
@@ -64,6 +64,11 @@ def main(argv=None):
     activate = commands.add_parser("activate", help="Snapshot a saved v1 draft for one public Shadow run.")
     activate.add_argument("draft", type=UUID)
     activate.add_argument("revision", type=int)
+    activate.add_argument("--supervised", action="store_true", help="Subscribe this newly created run to the worker.")
+    worker = commands.add_parser("worker", help="Poll up to two explicitly subscribed public runs; default one cycle.")
+    limits = worker.add_mutually_exclusive_group()
+    limits.add_argument("--cycles", type=int, default=1, help="Poll 1 to 24 bounded cycles at a ten-second cadence.")
+    limits.add_argument("--serve", action="store_true", help="Continue bounded cycles until the supervisor stops this process.")
     start = commands.add_parser("start-replay", help="Create a separately labeled finite hypothetical run.")
     start.add_argument("--leader", required=True)
     start.add_argument("--budget", type=Decimal, required=True)
@@ -73,6 +78,8 @@ def main(argv=None):
     start.add_argument("--start-ms", type=int, required=True)
     for name, summary in (
         ("replay", "Read a JSON array from stdin and process a bounded replay batch."),
+        ("supervise", "Subscribe a public run, retaining its current pause and gap."),
+        ("unsupervise", "Remove the subscription, pause new entries and preserve open exposure."),
         ("poll", "Read one public activity page with bounded book lookups."),
         ("status", "Inspect spendable cash, exposure, pending obligations and assumptions."),
         ("export", "Export a consistent full-run snapshot with observations, intents and journal as JSON."),
@@ -95,9 +102,14 @@ def main(argv=None):
                                   "ORDER BY (config->>'start_ms')::bigint DESC,id LIMIT 50")
                 result = [dict(run=run, source=cfg["source"], leader=cfg["leader"], policy=cfg["policy"],
                                started_ms=cfg["start_ms"], paused=state["paused"], gap=state["gap"],
-                               pending=state["pending"]) for run, cfg, state in rows]
+                               pending=state["pending"], supervised=bool(state.get("supervised"))) for run, cfg, state in rows]
+        case "worker":
+            from polysia.shadow_worker import run
+            return run(args.cycles, serve=args.serve)
+        case "supervise" | "unsupervise":
+            result = subscribe(args.run, args.action == "supervise")
         case "activate":
-            result = dict(run=str(activate_draft(str(args.draft), args.revision)), source="public", policy=1)
+            result = dict(run=str(activate_draft(str(args.draft), args.revision, supervised=args.supervised)), source="public", policy=1)
         case "start-replay":
             with connect() as db:
                 run = create(db, leader=args.leader, budget=args.budget, entry=args.entry, policy=args.policy,
