@@ -33,6 +33,8 @@ Open **Wallets** to inspect public Predictions positions and valuation. Add a pu
 
 Back up and restore the installed workspace using the [operator recovery guide](docs/recovery.md).
 
+Open a saved draft and select **Start Shadow**. To sample future public activity, select **Monitor public activity** for that run. **Pause new entries** preserves simulated obligations. Inspect an outcome and its ledger through **Shadow runs** and **Download evidence**. For controlled replay and recovery, use the [Shadow operator commands](docs/tasks/m2-shadow.md). [Independent M2 review](docs/reviews/m2.md)
+
 ## Where each fact belongs
 
 | File | Purpose |
