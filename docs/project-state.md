@@ -45,7 +45,9 @@ Record nonsecret identity and access references only. Secret values, database co
 
 **Application updates** Owner-requested, operator-qualified application replacement and recovery passed [independent review](reviews/m5-release.md).
 
-**Active outcomes** Owner-facing coordinated Shadow replay and consistency of the installed workspace UI. Authenticated ownership, delegated access, complete historical position/correction accounting, sustained forward observation and funded use remain open. No signing material belongs in project records. No background public monitoring is needed unless an operator explicitly selects a run.
+**Workspace design** Operations and navigation passed [browser and independent design review](reviews/m5-workspace-design.md).
+
+**Active outcomes** Owner-facing coordinated Shadow replay and historical financial reporting. Authenticated ownership, delegated access, complete historical position/correction accounting, sustained forward observation and funded use remain open. No signing material belongs in project records. No background public monitoring is needed unless an operator explicitly selects a run.
 
 **Resume** Protected release `75eaa6a3ac5c0eaa49e4eca0f725e5f808493c27` was installed with application and database ready, and its running Compose release directory matched the operator symlink. A private address-only watch was imported through the owner tunnel. The independent encrypted laptop backup was decrypted in memory and its digest matched the host receipt. No account information is embedded here. Inspect the current protected branch and running release. In Helsinki, use `cd /opt/polysia-dev/current && python3 tools/ops.py status --json`. Use the separate QA project for writable browser checks. The development stack is loopback-only.
 
