@@ -55,3 +55,36 @@ test("failed refresh retains wallet-specific timestamps and partial results", as
   await page.getByRole("button",{name:"Retry",exact:true}).click();
   await expect(page.locator("#wallet-detail")).toContainText("3.25 USDC · Observed");
 });
+
+test("late wallet save respects selection and removal survives a list outage", async ({page}) => {
+  const wallets=["One","Two","Three"].map((label,i)=>({
+    id:"00000000-0000-4000-9000-00000000000"+(i+1),address:"0x"+String(i+1).repeat(40),label
+  }));
+  let offline=false, delayedRoute;
+  const waiting=new Promise(resolve=>{delayedRoute=resolve;});
+  let release;
+  const saved=new Promise(resolve=>{release=resolve;});
+  await page.route("**/api/watched",r=>offline ? r.fulfill({status:503,json:{error:"List offline."}}) : r.fulfill({json:{wallets}}));
+  await page.route("**/api/watch-view?*",r=>{
+    const wallet=wallets.find(w=>w.id===new URL(r.request().url()).searchParams.get("id"));
+    return r.fulfill({json:{...wallet,portfolio:{unavailable:true},positions:{unavailable:true}}});
+  });
+  await page.route("**/api/watch",async r=>{delayedRoute();await saved;await r.fulfill({json:wallets[0]});});
+  await page.route("**/api/unwatch",r=>{offline=true;return r.fulfill({json:{removed:true}});});
+  await page.goto("/accounts");
+  await expect(page.locator("#wallet-detail h3")).toHaveText("One");
+  await page.getByText("Add or rename a wallet").click();
+  await page.getByLabel("Trading wallet address").fill(wallets[0].address);
+  await page.getByLabel("Private label").fill("One");
+  await page.getByRole("button",{name:"Save wallet",exact:true}).click();
+  await waiting;
+  await page.getByRole("button",{name:"Two",exact:true}).click();
+  await expect(page.locator("#wallet-detail h3")).toHaveText("Two");
+  release(); await expect(page.locator("#feedback")).toContainText("Wallet saved");
+  await expect(page.locator("#wallet-detail h3")).toHaveText("Two");
+  await page.getByRole("button",{name:"Remove from watched wallets"}).click();
+  await expect(page.locator("#wallet-list")).toContainText("Last successful list read");
+  await expect(page.getByRole("button",{name:"Two",exact:true})).toHaveCount(0);
+  await page.getByRole("button",{name:"Three",exact:true}).click();
+  await expect(page.locator("#wallet-detail h3")).toHaveText("Three");
+});
