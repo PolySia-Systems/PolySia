@@ -16,7 +16,11 @@ async function api(path, body) {
   const response = await fetch("/api/"+path, {signal:AbortSignal.timeout(32000),
     ...(body ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)} : {})});
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "Request failed.");
+  if (!response.ok) {
+    const error = new Error(data.error || "Request failed.");
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 function source(group) {
@@ -123,23 +127,46 @@ form.onsubmit=async event=>{
 };
 const resolveForm=document.querySelector("#resolve-form");
 const lookupResult=document.querySelector("#lookup-result");
-let lookupVersion=0;
-resolveForm.oninput=()=>{++lookupVersion;lookupResult.replaceChildren();};
-resolveForm.onsubmit=async event=>{
-  event.preventDefault();
-  const version=++lookupVersion;
-  lookupResult.replaceChildren(text("p","Reading the Polymarket profile…"));
-  try {
-    const result=await api("resolve-wallet?"+new URLSearchParams(new FormData(resolveForm)));
-    if(version!==lookupVersion) return;
-    const address=text("p",result.trading_wallet); address.className="wallet";
-    const copy=button("Use this trading wallet",()=>{
-      document.querySelector("#add-wallet").open=true;
-      form.elements.address.value=result.trading_wallet; form.elements.label.focus();
-    });
-    lookupResult.replaceChildren(text("strong","Public trading wallet"),address,
+let lookupVersion = 0, lastLookup = null;
+resolveForm.oninput = () => {
+  ++lookupVersion;
+  lastLookup = null;
+  lookupResult.replaceChildren();
+};
+function renderLookup(result, message = "") {
+  lookupResult.replaceChildren();
+  if (result) {
+    const address = text("p",result.trading_wallet);
+    address.className = "wallet";
+    lookupResult.append(text("strong","Public trading wallet"), address,
       text("p",result.wallet_type ? "SDK address match · "+result.wallet_type : "Signer relationship unverified"),
-      text("p",source(result)+" · View only"),copy);
-  } catch(error) {if(version===lookupVersion) lookupResult.replaceChildren(text("p",error.message));}
+      text("p",source(result)+" · View only"));
+    if (!result.stale) lookupResult.append(button("Use this trading wallet",() => {
+      document.querySelector("#add-wallet").open = true;
+      form.elements.address.value = result.trading_wallet;
+      form.elements.label.focus();
+    }));
+  }
+  if (message) lookupResult.append(text("p",message));
+}
+resolveForm.onsubmit = async event => {
+  event.preventDefault();
+  const version = ++lookupVersion;
+  const input = resolveForm.elements.address.value.toLowerCase();
+  const previous = lastLookup?.input === input ? lastLookup.result : null;
+  renderLookup(previous, "Reading the Polymarket profile…");
+  try {
+    const result = await api("resolve-wallet?"+new URLSearchParams({address:input}));
+    if (version !== lookupVersion) return;
+    lastLookup = {input,result};
+    renderLookup(result);
+  } catch (error) {
+    if (version !== lookupVersion) return;
+    const temporary = !error.status || [408, 429, 500, 503, 504].includes(error.status);
+    const result = previous && temporary ? {...previous,stale:true} : null;
+    lastLookup = result ? {input,result} : null;
+    renderLookup(result,error.message);
+    if (temporary) lookupResult.append(button("Retry lookup",() => resolveForm.requestSubmit()));
+  }
 };
 refresh(true);

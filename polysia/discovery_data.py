@@ -59,7 +59,14 @@ def public_read(key, operation, *, source=SOURCE, provider="data"):
         if error.status == 400 and key[0] == "board" and key[-1]:
             raise DiscoveryError(409, "This leaderboard cursor has expired or changed. Reload the first page.")
         return unavailable()
+    except DiscoveryError as error:
+        if error.status in (400, 404, 409, 502):
+            with _lock:
+                _cache.pop(key, None)
+        raise
     except (UnexpectedResponseError, ValidationError) as error:
+        with _lock:
+            _cache.pop(key, None)
         raise DiscoveryError(502, "The provider response is incompatible with the expected public data contract.") from error
     except (TimeoutError, PolymarketError):
         return unavailable()
