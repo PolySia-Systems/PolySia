@@ -35,7 +35,10 @@ async function request(path, params, post = false) {
   if (post) Object.assign(options, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(params)});
   const res = await fetch("/api/" + path + (post ? "" : "?" + new URLSearchParams(params)), options);
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || "Public data is unavailable.");
+  if (!res.ok) {
+    const error = new Error(data.error || "Public data is unavailable.");
+    error.status = res.status; throw error;
+  }
   return data;
 }
 function compare(row) {
@@ -69,9 +72,12 @@ function explain() {
   return metric + (family === "combos" ? " Combos combine multiple outcomes. Polymarket publishes a PnL board only. Viewing only." :
     " Overall includes Combos. Shadow follows eligible binary Predictions buys. Ranked returns include activity outside that policy.");
 }
+let boardScope = "";
 async function board(append = false) {
   const version = ++generation;
-  if (!append) {
+  const key = JSON.stringify(scope());
+  if (key !== boardScope) {
+    boardScope = key;
     ++searchRevision; ++budgetRevision; ++evidenceRevision;
     firstWallet = inspectedWallet = nextCursor = null;
     loaded = new Set(); selected.clear(); renderCompare();
@@ -87,6 +93,10 @@ async function board(append = false) {
   try {
     const page = await request("explore-board", params);
     if (version !== generation) return;
+    if (!append) {
+      id("rankings").replaceChildren();
+      loaded = new Set(); firstWallet = null;
+    }
     for (const raw of page.rows) {
       if (loaded.has(raw.address)) continue;
       loaded.add(raw.address);
@@ -100,12 +110,16 @@ async function board(append = false) {
       id("rankings").append(tr);
     }
     id("board-status").textContent = page.rows.length ? "" : "No ranked wallets returned for this window.";
-    id("source").textContent = loaded.size + " wallets loaded · Last page · " + stamp(page) +
+    id("source").textContent = loaded.size + " wallets loaded · Last page read · " + stamp(page) +
       (page.total != null ? " · " + number(page.total) + " ranked accounts" : "");
     nextCursor = page.next_cursor; id("next").hidden = !nextCursor; renderCompare();
   } catch (error) {
     if (version !== generation) return;
-    id("board-status").textContent = error.message; id("reload").hidden = false;
+    const continuePage = Boolean(append && nextCursor && ![400,409].includes(error.status));
+    id("board-status").textContent = error.message + (loaded.size ? " Showing previous results." : "");
+    id("reload").textContent = continuePage ? "Retry next page" : "Reload board";
+    id("reload").onclick = () => board(continuePage);
+    id("reload").hidden = false;
   }
 }
 function inspect(row) {

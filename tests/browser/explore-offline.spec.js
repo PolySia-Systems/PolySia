@@ -10,7 +10,7 @@ test("isolated UI keeps scope, wallet and exact budget through an outage", async
   const wallets = ["0x" + "1".repeat(40), "0x" + "2".repeat(40)];
   const rows = wallets.map((address,i) => ({address, name:address, pnl:"0", volume:"0", rank:i+1}));
   const observed_at = "2026-01-01T00:00:00Z";
-  const board = {rows, source:"Test source", observed_at, next_cursor:null, stale:false};
+  const board = {rows, source:"Test source", observed_at, next_cursor:"second", stale:false};
   let offline = true, saved, selected;
   await page.route(base + "/**", async route => {
     const url = new URL(route.request().url()), resource = url.pathname;
@@ -21,7 +21,7 @@ test("isolated UI keeps scope, wallet and exact budget through an outage", async
     }
     const name = resource.split("/").at(-1);
     if (name === "explore-board" && offline) return route.fulfill({status:503,json:{error:"Test source is temporarily unavailable."}});
-    if (name === "explore-board") return route.fulfill({json:board});
+    if (name === "explore-board") return route.fulfill({json:url.searchParams.has("cursor") ? {...board, next_cursor:null} : board});
     if (name === "explore-search") return route.fulfill({json:{profiles:[rows[1]],source:"Test profiles", observed_at}});
     if (name === "explore-wallet") return route.fulfill({json:{...board,rows:[{...rows[1],rank:null}]}});
     if (name === "explore-sample") return route.fulfill({json:{outcome:"Insufficient evidence", reason:"Test sample has no eligible buy.",
@@ -36,6 +36,16 @@ test("isolated UI keeps scope, wallet and exact budget through an outage", async
   await page.getByRole("button",{name:"Reload board"}).click();
   await page.locator("#rankings input").first().check();
   await expect(page.locator("#compare")).toContainText("0 USDC");
+  const source = await page.locator("#source").innerText();
+  offline=true;
+  await page.getByRole("button",{name:"Next page"}).click();
+  await page.getByRole("button",{name:"Retry next page"}).click();
+  await expect(page.locator("#rankings tr")).toHaveCount(2);
+  await expect(page.locator("#compare article")).toHaveCount(1);
+  await expect(page.locator("#source")).toHaveText(source);
+  offline=false;
+  await page.getByRole("button",{name:"Retry next page"}).click();
+  await expect(page.locator("#next")).toBeHidden();
   await page.getByRole("combobox",{name:"Instrument"}).selectOption("perps");
   await expect(page.locator("#compare article")).toHaveCount(0);
   await page.getByRole("combobox",{name:"Instrument"}).selectOption("predictions");
