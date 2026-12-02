@@ -54,7 +54,7 @@ class SyntheticIntent:
                 raise ValueError("Synthetic economics must be positive finite decimals")
         if (
             self.limit_price >= 1
-            or self.quantity * self.limit_price > self.reserved_usd
+            or self.limit_price > self.reserved_usd
         ):
             raise ValueError("Synthetic buy exceeds its price or reservation boundary")
         if any(
