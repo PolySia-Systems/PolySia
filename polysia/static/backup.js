@@ -8,7 +8,7 @@ prepare.addEventListener("click", async () => {
   prepare.disabled = true;
   receipt.hidden = true;
   if (fileUrl) URL.revokeObjectURL(fileUrl);
-  statusLine.textContent = "Preparing a consistent database snapshot…";
+  statusLine.textContent = "Preparing a consistent database snapshotâ€¦";
   try {
     const response = await fetch("/operations/backup", {method:"POST", body:"", cache:"no-store"});
     if (!response.ok) {
@@ -26,11 +26,10 @@ prepare.addEventListener("click", async () => {
     file.download = "polysia-" + checksum + ".sql";
     document.querySelector("#backup-sha").textContent = checksum;
     receipt.hidden = false;
-    statusLine.textContent = "Ready to save · " + size.toLocaleString() + " bytes";
+    statusLine.textContent = "Ready to save Â· " + size.toLocaleString() + " bytes";
   } catch (error) {
     statusLine.textContent = error.message + " You can retry here.";
   } finally {
     prepare.disabled = false;
   }
 });
-

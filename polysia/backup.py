@@ -55,4 +55,3 @@ if __name__ == "__main__":
             shutil.copyfileobj(stream, sys.stdout.buffer, length=65536)
     except (OSError, ValueError, RuntimeError, psycopg.Error, subprocess.SubprocessError) as error:
         sys.exit(f"Backup unavailable ({type(error).__name__}). Check database readiness, supported schema and space.")
-

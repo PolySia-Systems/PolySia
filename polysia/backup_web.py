@@ -57,4 +57,3 @@ def download(handler, method):
             reply_error(handler, 503, "Backup unavailable. Check storage, workspace compatibility and free space, then retry.")
     finally:
         DOWNLOAD.release()
-

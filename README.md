@@ -35,6 +35,12 @@ Back up and restore the installed workspace using the [operator recovery guide](
 
 Open a saved draft and select **Start Shadow**. To sample future public activity, select **Monitor public activity** for that run. **Pause new entries** preserves simulated obligations. Inspect an outcome and its ledger through **Shadow runs** and **Download evidence**. For controlled replay and recovery, use the [Shadow operator commands](docs/tasks/m2-shadow.md). [Independent M2 review](docs/reviews/m2.md)
 
+## Download and recover a workspace backup
+
+Open **Operations → Workspace backup → Prepare backup** through the local SSH tunnel. When the receipt appears, select **Download SQL backup** and keep the SHA-256 separately. Save both on an owner-controlled device outside the source host. The unencrypted SQL file contains private workspace settings, selections, watchlists, drafts and simulated financial history. Protect it like the workspace itself.
+
+The same archive builder is available while the website is stopped. On the installed Helsinki checkout, use `python3 tools/maintenance.py backup /private/owner-backups/workspace.sql` with the source database running and the release image built. For recovery, copy the owner-held archive to a mode-700 directory outside the checkout, set the file to mode 600 and run `python3 tools/maintenance.py restore /private/owner-backups/workspace.sql --sha256 "$RECEIPT"`. The operator command creates a new database-only project and returns its name. Inspect retained obligations before starting the restored workspace. If interrupted during preparation or download, use **Prepare backup** again. The owner browser holds one bounded archive in memory until the tab closes or a new preparation replaces it. [Backup contents and recovery drill](docs/tasks/m5-maintenance.md)
+
 ## Where each fact belongs
 
 | File | Purpose |
