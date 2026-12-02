@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -20,10 +21,22 @@ LEADER = "0x" + "1" * 40
 
 def command(*args, stdin=None, project=PROJECT, timeout=100, check=True):
     if args[:2] == ("docker", "compose"):
-        args = (*args[:2], "--project-name", project, *args[2:])
+        args = (*args[:2], "--env-file", "/dev/null", "--file", str(ROOT / "compose.yaml"),
+                "--project-name", project, *args[2:])
     return subprocess.run(list(args), input=stdin, env=dict(os.environ, POLYSIA_PROJECT=project,
                                                             COMPOSE_PROJECT_NAME=project), cwd=ROOT,
                           text=True, capture_output=True, timeout=timeout, check=check)
+
+
+def database_id(project):
+    identity = command("docker", "compose", "ps", "-q", "db", project=project).stdout.strip()
+    if not identity:
+        raise RuntimeError("Dedicated database is unavailable")
+    info = json.loads(command("docker", "inspect", identity).stdout)[0]
+    labels = info["Config"]["Labels"]
+    if labels.get("com.docker.compose.project") != project or labels.get("com.docker.compose.service") != "db":
+        raise RuntimeError("Database ownership differs from the intended Compose project")
+    return info["Id"]
 
 
 def cli(action, *args, **kwargs):
@@ -48,6 +61,7 @@ for key in keys:
     cli("start", *args, stdin=json.dumps(tape))
     cli("step")
     pending = json.loads(cli("export").stdout)
+    source_db = database_id(PROJECT)
     command("docker", "compose", "restart", "db")
     command("docker", "compose", "up", "-d", "--wait", "db")
     assert pending == json.loads(cli("export").stdout)
@@ -57,7 +71,11 @@ for key in keys:
         receipt = json.loads(command(sys.executable, "tools/maintenance.py", "backup", archive).stdout)
         restored = json.loads(command(sys.executable, "tools/maintenance.py", "restore", archive,
                                       "--sha256", receipt["sha256"]).stdout)["project"]
-        assert restored.startswith("polysia-r-")
+        if not re.fullmatch(r"polysia-r-[a-f0-9]{30}", restored) or restored == PROJECT:
+            raise RuntimeError("Invalid generated restore project")
+        clone_db = database_id(restored)
+        if clone_db == source_db:
+            raise RuntimeError("Restore clone unexpectedly shares the source database")
         try:
             # The restored project has no application image. Run the exact source image under its namespace.
             command("docker", "image", "tag", PROJECT + "-app", restored + "-app")
@@ -77,6 +95,8 @@ for key in keys:
                                   spent_fees=source["state"]["fees_usd"], spendable=source["shared_spendable_usd"],
                                   archive_sha256=receipt["sha256"]), sort_keys=True))
         finally:
+            if database_id(PROJECT) != source_db or database_id(restored) != clone_db:
+                raise RuntimeError("Database ownership changed; inspect the dedicated QA projects manually")
             command("docker", "compose", "down", "--volumes", project=restored)
             command("docker", "image", "rm", restored + "-app", check=False)
         for resource in ("container", "volume"):
