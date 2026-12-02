@@ -35,6 +35,9 @@ jobs:
           image=$(docker compose --project-name polysia-ci images -q app)
           test -n "$image"
           docker run --rm --network none -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" "$image" python -m unittest -v tests/test_engine_probe.py
+      - name: Check discovery contracts and concurrent draft edits
+        run: |
+          docker compose --project-name polysia-ci run --rm --no-deps -T -e POLYSIA_TEST_DATABASE=1 -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" app python -m unittest -v tests/test_discovery.py
       - name: Release CI resources
         if: always()
         run: docker compose --project-name polysia-ci down --volumes

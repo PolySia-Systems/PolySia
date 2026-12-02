@@ -6,7 +6,7 @@ const periods = {day:"Day", week:"Week", month:"Month", all:"Lifetime"};
 let workspace = {period:"week", revision:0, selections:[], drafts:[]};
 let workspaceReady = false;
 let period = "week", nextCursor = null, boardRequest = 0, traderRequest = 0;
-let leader = null, draft = null, previewRevision = 0;
+let draft = null, previewRevision = 0, editorGeneration = 0;
 
 function element(tag, value, className) {
   const node = document.createElement(tag);
@@ -36,7 +36,11 @@ async function request(path, data) {
   });
   const response = await fetch("/api/" + path, options);
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "The request failed. Please retry.");
+  if (!response.ok) {
+    const error = new Error(result.error || "The request failed. Please retry.");
+    error.status = response.status;
+    throw error;
+  }
   return result;
 }
 async function loadBoard(append=false) {
@@ -74,7 +78,9 @@ async function loadBoard(append=false) {
     if (id !== boardRequest) return;
     byId("board-notice").textContent = error.message;
     byId("retry-board").hidden = false;
-    byId("retry-board").onclick = () => loadBoard(append);
+    const expired = append && (error.status === 400 || error.status === 409);
+    byId("retry-board").textContent = expired ? "Reload first page" : "Retry leaderboard";
+    byId("retry-board").onclick = () => loadBoard(append && !expired);
   }
 }
 function showWorkspace() {
@@ -120,14 +126,12 @@ async function refresh() {
 }
 async function inspect(address) {
   const id = ++traderRequest;
-  leader = null;
   byId("inspection").replaceChildren(element("p","Loading trader evidence…"));
   for (const row of byId("board-rows").children) row.classList.toggle("selected",row.dataset.address === address);
   byId("inspect-title").focus();
   try {
     const data = await request("trader?" + new URLSearchParams({address,period}));
     if (id !== traderRequest) return;
-    leader = data;
     const list = element("dl");
     for (const [label,value] of [
       [periods[period] + " PnL · USDC",data.pnl],[periods[period] + " volume · shares",data.volume],
@@ -139,7 +143,8 @@ async function inspect(address) {
       save.disabled = true;
       try {
         await request("selection",{address,period});
-        await refresh(); openDraft(data);
+        await refresh();
+        if (id === traderRequest && !byId("discovery").hidden) openDraft(data);
       } catch (error) {announce(error.message);} finally {save.disabled = false;}
     },"primary");
     byId("inspection").replaceChildren(element("h3",data.name || "Trader wallet"), element("p",address,"wallet"),list,
@@ -149,6 +154,7 @@ async function inspect(address) {
   }
 }
 function openDraft(trader,item) {
+  ++editorGeneration; byId("save-draft").disabled = false; announce("");
   draft = item || {id:crypto.randomUUID(),revision:0,address:trader.address,name:(trader.name || "Trader") + " draft",budget_usd:"100.00",entry_usd:"5.00"};
   byId("draft-name").value = draft.name;
   byId("budget").value = draft.budget_usd;
@@ -177,28 +183,46 @@ function updatePreview() {
 byId("draft-form").addEventListener("input", updatePreview);
 byId("draft-form").addEventListener("submit",async event=>{
   event.preventDefault();
+  const generation = editorGeneration, previewAtSubmit = previewRevision;
   const button = byId("save-draft"); button.disabled = true;
   try {
     const saved = await request("draft",draftData());
-    draft = saved; byId("preview").textContent = saved.preview;
-    await refresh(); announce("Draft saved. You can reopen it from Saved workspace.");
-  } catch (error) {announce(error.message);} finally {button.disabled = false;}
+    if (generation === editorGeneration) {
+      draft = saved;
+      if (previewRevision === previewAtSubmit) byId("preview").textContent = saved.preview;
+    }
+    await refresh();
+    if (generation === editorGeneration) announce(previewRevision === previewAtSubmit
+      ? "Draft saved. You can reopen it from Saved workspace."
+      : "Previous edits saved. Your latest changes are still unsaved.");
+  } catch (error) {
+    if (generation === editorGeneration) announce(error.message);
+  } finally {
+    if (generation === editorGeneration) button.disabled = false;
+  }
 });
 byId("close").onclick = () => {
-  byId("editor").hidden = true; clearTimeout(previewTimer); ++previewRevision;
+  hideEditor();
   (location.hash === "#saved" ? byId("saved-title") : byId("inspect-title")).focus();
 };
 byId("more").onclick = () => loadBoard(true);
 byId("period").onchange = async () => {
-  period = byId("period").value; ++traderRequest; leader = null;
+  byId("period").disabled = true;
+  period = byId("period").value; ++traderRequest;
   byId("inspection").replaceChildren(element("p","Select a trader to inspect this period."));
   loadBoard();
   try {
     const state = await request("settings",{period,revision:workspace.revision});
     workspace.revision = state.revision; workspace.period = state.period;
   } catch (error) {announce(error.message); await refresh();}
+  finally { byId("period").disabled = false; }
 };
-window.addEventListener("hashchange",()=>{byId("editor").hidden=true;showWorkspace();});
+function hideEditor() {
+  byId("editor").hidden = true;
+  clearTimeout(previewTimer);
+  ++editorGeneration; ++previewRevision;
+}
+window.addEventListener("hashchange",()=>{hideEditor();showWorkspace();});
 async function start() {
   showWorkspace();
   await refresh();
