@@ -10,6 +10,9 @@ const file = content => ({name:"recorded.json", mimeType:"application/json", buf
 test("launch, retry, reopen and control two saved revisions on one Shadow account", async ({page,request},testInfo) => {
   await page.goto("/#runs");
   await page.getByRole("link",{name:"Shared-account replays"}).click();
+  await expect(page.getByRole("link",{name:"PolySia home"})).toHaveAttribute("href","/");
+  await expect(page.getByRole("link",{name:"Explore"})).toHaveAttribute("href","/explore");
+  await expect(page.getByRole("link",{name:"Shadow runs"})).toHaveAttribute("aria-current","location");
   const first = page.getByLabel("First strategy");
   const second = page.getByLabel("Second strategy");
   const amber = first.locator("option").filter({hasText:"Amber test strategy"});
