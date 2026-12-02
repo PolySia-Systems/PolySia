@@ -13,21 +13,21 @@ The Master Plan owns the full criteria. This file maps them to milestones and ob
 | Q01 | Brand and rendered quality | M1 reference journey; every later offered screen/mode | partial | [M1 scope and limits](reviews/m1.md) |
 | Q02 | Operator CLI | First delivered operator command; maintenance coverage by M5 | partial | [M0 candidate and independent review](reviews/m0.md) |
 | A01 | Real discovery | M1 supported Predictions journey; remaining discovery/beginner scope tracked through M5 | partial | [M1 scope and limits](reviews/m1.md) |
-| A02 | Builder and run lifecycle | M1 draft/preview; M2/M3 supported run/account lifecycle | partial | [M1 scope and limits](reviews/m1.md) |
-| A03 | Policy edge cases | M2; relevant real execution at M4 | unverified | None |
-| A04 | Source action and sizing | M2; selected protocol/account at M4 | unverified | None |
-| A05 | Concurrent strategies | When offered; intended coordinated scope by M5 | unverified | None |
+| A02 | Builder and run lifecycle | M1 draft/preview; M2/M3 supported run/account lifecycle | partial | [M1](reviews/m1.md), [M2](reviews/m2.md) |
+| A03 | Policy edge cases | M2; relevant real execution at M4 | partial | [M2 bounded cycle](reviews/m2.md) |
+| A04 | Source action and sizing | M2; selected protocol/account at M4 | partial | [M2 bounded cycle](reviews/m2.md) |
+| A05 | Concurrent strategies | When offered; intended coordinated scope by M5 | partial | [M2 bounded cycle](reviews/m2.md) |
 | A06 | Coverage and search | M1 declared scope; broader discovery by M5 | partial | [M1 scope and limits](reviews/m1.md) |
-| A07 | Ranking versus copying | M1 explanations; M2/M4 simulation/execution subset | partial | [M1 scope and limits](reviews/m1.md) |
+| A07 | Ranking versus copying | M1 explanations; M2/M4 simulation/execution subset | partial | [M1](reviews/m1.md), [M2](reviews/m2.md) |
 | A08 | Optional provider lifecycle | Only when an optional provider is offered | unverified | None |
 | A09 | Returning user and accounts | M1 saved state; M3/M5 account and review lifecycle | partial | [M1 scope and limits](reviews/m1.md) |
-| A10 | Failure and interface continuity | M1 and every affected UI increment | partial | [M1 scope and limits](reviews/m1.md) |
-| A11 | Everyday configuration | First offered setting; financial revisions by M2/M4 | partial | [M1 scope and limits](reviews/m1.md) |
+| A10 | Failure and interface continuity | M1 and every affected UI increment | partial | [M1](reviews/m1.md), [M2](reviews/m2.md) |
+| A11 | Everyday configuration | First offered setting; financial revisions by M2/M4 | partial | [M1](reviews/m1.md), [M2](reviews/m2.md) |
 | A12 | Operator journey | M0 documented foundation; M1 installed access; broader maintenance by M5 | partial | [M0 candidate and independent review](reviews/m0.md) |
-| A13 | Component removal and return | M2 worker lifecycle; M4 financial handover | unverified | None |
-| A14 | Load and pause | M2 declared Shadow load; M4 live load/control | unverified | None |
-| A15 | Data recovery and comparison | First persistent observation; claimed comparisons when offered | partial | [M1 scope and limits](reviews/m1.md) |
-| A16 | Financial evidence and export | M2 simulated evidence; M4 actual evidence; maintenance export by M5 | unverified | None |
+| A13 | Component removal and return | M2 worker lifecycle; M4 financial handover | partial | [M2 bounded cycle](reviews/m2.md) |
+| A14 | Load and pause | M2 declared Shadow load; M4 live load/control | partial | [M2 bounded cycle](reviews/m2.md) |
+| A15 | Data recovery and comparison | First persistent observation; claimed comparisons when offered | partial | [M1](reviews/m1.md), [M2](reviews/m2.md) |
+| A16 | Financial evidence and export | M2 simulated evidence; M4 actual evidence; maintenance export by M5 | partial | [M2 bounded cycle](reviews/m2.md) |
 | A17 | Update and host loss | First supported release/update/recovery; full owner maintenance by M5 | unverified | None |
 | A18 | Execution continuity | M0 and every meaningful handoff | partial | [M0 candidate and independent review](reviews/m0.md) |
 | A19 | Trusted acceptance and input boundaries | M0 harness; financial effect boundary before M4 | partial | [M0 candidate and independent review](reviews/m0.md) |
