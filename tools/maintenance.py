@@ -15,34 +15,10 @@ from uuid import uuid4
 from ops import ROOT, progress
 
 
-TABLES = (
-    "discovery_drafts", "discovery_selections", "discovery_settings", "foundation_probes",
-    "schema_migrations", "shadow_intents", "shadow_journal", "shadow_observations", "shadow_runs",
-)
-MAX_BYTES = 256 * 1024 * 1024
-HEADER = b"-- PolySia Shadow workspace backup v1\n"
+sys.path.insert(0, str(ROOT))
+from polysia.backup_contract import CHECK, HEADER, MAX_BYTES
+
 PSQL = ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-d", "polysia"]
-# Schema 1 spans multiple milestones. Test the actual storage footprint and fail closed
-# when the source introduces another store that would need a recovery contract.
-CHECK = """
-DO $guard$
-BEGIN
-    IF current_setting('server_version_num')::integer / 10000 <> 18
-       OR (SELECT array_agg(version ORDER BY version) FROM public.schema_migrations)
-           IS DISTINCT FROM ARRAY[1]
-       OR (SELECT array_agg(n.nspname || '.' || c.relname ORDER BY n.nspname, c.relname)
-           FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-           WHERE c.relkind IN ('r','p','f','m') AND n.nspname !~ '^pg_'
-             AND n.nspname <> 'information_schema' AND (n.nspname,c.relname) <> ('public','watched_wallets'))
-           IS DISTINCT FROM ARRAY[%s]::text[]
-       OR EXISTS (SELECT FROM public.shadow_runs WHERE config->>'mode' IS DISTINCT FROM 'shadow'
-          OR (config->>'source' IN ('public','replay')) IS DISTINCT FROM true
-          OR jsonb_typeof(state) IS DISTINCT FROM 'object')
-    THEN RAISE EXCEPTION 'Unsupported workspace storage or execution mode';
-    END IF;
-END
-$guard$;
-""" % ", ".join("'public." + name + "'" for name in TABLES)
 
 # Commit the restore interlock and its audit evidence with the recovered records.
 # Deliberately retain pending intent, reservation, cash, exposure and source timestamps.
@@ -57,6 +33,13 @@ INSERT INTO public.shadow_journal(run_id, kind, occurred_ms, evidence)
 SELECT id, 'restored_paused', (extract(epoch FROM statement_timestamp()) * 1000)::bigint,
        jsonb_build_object('generation', state->'generation', 'pending', state->'pending')
 FROM fenced;
+DO $joint$
+BEGIN
+    IF to_regclass('public.shadow_joint_replays') IS NOT NULL THEN
+        UPDATE public.shadow_joint_replays SET state = state || '{"restore_hold":true}'::jsonb;
+    END IF;
+END
+$joint$;
 """
 
 
@@ -101,17 +84,10 @@ def backup(project, path):
     path = private_path(path)
     if os.path.lexists(path):
         raise ValueError("The destination exists. Choose a new backup filename.")
-    progress("Checking the installed Shadow storage and taking a consistent PostgreSQL snapshot…")
-    db(project, *PSQL, "-c", CHECK, stdout=subprocess.DEVNULL)
-    optional_wallets = db(project, *PSQL, "-c", "SELECT to_regclass('public.watched_wallets') IS NOT NULL",
-                          stdout=subprocess.PIPE).stdout.strip() == b"t"
-    tables = (*TABLES, "watched_wallets") if optional_wallets else TABLES
+    progress("Checking the installed Shadow storage and taking a consistent PostgreSQL snapshotâ€¦")
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".backup-", mode="w+b") as staging:
-        staging.write(HEADER)
-        staging.flush()
-        db(project, "pg_dump", "--dbname=polysia", "--no-owner", "--no-privileges", "--strict-names",
-           "--lock-wait-timeout=5s", *["--table=public." + name for name in tables],
-           stdout=staging, preexec_fn=limit_dump_size)
+        compose(project, "run", "--rm", "--no-deps", "-T", "app", "python", "-m", "polysia.backup",
+                stdout=staging, preexec_fn=limit_dump_size)
         size = os.fstat(staging.fileno()).st_size
         if not len(HEADER) < size < MAX_BYTES:
             raise ValueError("Archive size outside the supported 256 MiB limit.")

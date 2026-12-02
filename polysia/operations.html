@@ -11,6 +11,8 @@ main{max-width:48rem;margin:clamp(2rem,7vw,5rem) auto;padding:0 1.3rem}
 h1{font-size:clamp(2rem,6vw,3rem);letter-spacing:-.05em;line-height:1.1;margin:.3em 0 .65em}
 .summary{border-left:4px solid #51856a;padding:0 1rem;margin:2.2rem 0}.summary strong{font-size:1.3rem}.summary p{margin:.25rem 0}
 dl{border-top:1px solid #b8c5bb}dl div{display:flex;justify-content:space-between;gap:1em;padding:.9em 0;border-bottom:1px solid #cdd6ce}dd{font-weight:600;margin:0;text-align:right}
+button{background:#163d32;color:white;font:inherit;font-weight:650;padding:.65rem 1rem;border:0;border-radius:.35rem;cursor:pointer}button:disabled{opacity:.65}button:focus-visible{outline:3px solid #ba7336;outline-offset:3px}
+#backup-receipt{overflow-wrap:anywhere}#backup-receipt a{color:#1b553e}
 </style>
 </head>
 <body>
@@ -25,6 +27,14 @@ dl{border-top:1px solid #b8c5bb}dl div{display:flex;justify-content:space-betwee
 <div><dt>Schema revision</dt><dd>{{SCHEMA}}</dd></div>
 <div><dt>Python</dt><dd>{{PYTHON}}</dd></div>
 </dl>
+<section aria-labelledby="backup-title">
+<h2 id="backup-title">Workspace backup</h2>
+<p>Save a private copy of your settings, saved work and simulated financial history on a device you control. Keep the SHA-256 receipt separately for recovery.</p>
+<button type="button" id="backup-download">Prepare backup</button>
+<p aria-live="polite" id="backup-status"></p>
+<div id="backup-receipt" hidden><a id="backup-file">Download SQL backup</a><p>SHA-256 <code id="backup-sha"></code></p></div>
+</section>
 </main>
+<script src="/assets/backup.js" defer></script>
 </body>
 </html>
