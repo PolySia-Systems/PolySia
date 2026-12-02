@@ -37,6 +37,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self, method):
         path = urlsplit(self.path).path
+        if path == "/operations/backup":
+            from polysia.backup_web import download
+            return download(self, method)
         if method == "GET" and path in ("/health", "/operations"):
             return self.operations(path)
         if discovery_web is not None and discovery_web.handle(self, method, path):

@@ -7,6 +7,7 @@ from polysia import discovery_api
 
 STATIC = Path(__file__).with_name("static")
 ASSETS = {
+    "/assets/backup.js": ("backup.js", "text/javascript; charset=utf-8"),
     "/accounts": ("accounts.html", "text/html; charset=utf-8"),
     "/assets/accounts.js": ("accounts.js", "text/javascript; charset=utf-8"),
     "/": ("research.html", "text/html; charset=utf-8"),
