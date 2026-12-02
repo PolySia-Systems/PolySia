@@ -22,6 +22,14 @@ def report(run_id, *, export=False):
         out = dict(run=str(run_id), config=cfg, state=state, spendable_usd=str(cash - reserve),
                    pending_settlement_usd=str(sum((Decimal(r["amount"]) for r in state["receivables"]), Decimal(0))),
                    valuation="Open shares are unmarked; cash changes alone are not portfolio returns.")
+        for key, predicate in (("last_observation", "kind='observed'"),
+                               ("latest_decision", "kind NOT IN ('observed', 'public_poll')"),
+                               ("last_gap", "kind='gap'")):
+            row = db.execute(
+                "SELECT kind,occurred_ms,evidence FROM shadow_journal WHERE run_id=%s AND " +
+                predicate + " ORDER BY seq DESC LIMIT 1", (run_id,)
+            ).fetchone()
+            out[key] = dict(kind=row[0], occurred_ms=row[1], evidence=row[2]) if row else None
         if export:
             for name, query in (
                 ("journal", "SELECT seq,kind,occurred_ms,evidence FROM shadow_journal WHERE run_id=%s ORDER BY seq"),

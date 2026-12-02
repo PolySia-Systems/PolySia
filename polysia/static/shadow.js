@@ -36,13 +36,34 @@ async function showRun(id) {
     for (const [label,value] of [
       ["Input",config.source],["Entry control",state.gap ? "Observation gap" : state.paused ? "Paused" : "Enabled"],
       ["Public monitoring",config.source === "public" ? (state.supervised ? "Subscribed" : "Off") : "Replay clock"],
-      ["Last observation",state.last_poll_ms ? observed(state.last_poll_ms) : "Awaiting observation"],
+      ["Draft revision", config.draft?.revision ?? "Replay fixture"],
+      ["Exit policy",config.policy === 1 ? "Hold through resolution" : "Reduce with attributed source sales"],
+      ["Last public poll",config.source === "public" ? (state.last_poll_ms ? observed(state.last_poll_ms) : "Awaiting first poll") : "Replay input"],
+      ["Last source observation",result.last_observation ? observed(result.last_observation.occurred_ms) + " · " + result.last_observation.evidence.action : "None observed"],
       ["Budget",config.budget],["Spendable cash",result.spendable_usd],["Reserved",state.reserved],
       ["Pending settlement",result.pending_settlement_usd],["Simulated fees",state.fees],
       ["Open outcomes",Object.values(state.lots).filter(lot=>Number(lot.size)>0).length]
     ]) {
       const pair=element("div"); pair.append(element("dt",label),element("dd",String(value)));rows.append(pair);
     }
+    const holdings = element("div");
+    holdings.append(element("h4","Outcome holdings"));
+    if (!Object.keys(state.lots).length) holdings.append(element("p","No simulated fills."));
+    const positions = element("dl");
+    for (const [asset,lot] of Object.entries(state.lots)) {
+      const row = element("div");
+      const phase = lot.resolved ? "Resolved" : Number(lot.size) > 0 ? "Open" : "Closed";
+      const owed = state.receivables.filter(item => item.asset === asset).map(item => "$" + item.amount + " due " + observed(item.due_ms));
+      row.append(element("dt",asset),element("dd",lot.size + " shares · " + phase + (owed.length ? " · " + owed.join(", ") : "")));
+      positions.append(row);
+    }
+    holdings.append(positions);
+    if (result.latest_decision) {
+      const {kind,evidence,occurred_ms} = result.latest_decision;
+      holdings.append(element("h4","Latest decision"),element("p",kind.replaceAll("_"," ") +
+        (evidence.reason ? " · " + evidence.reason : "") + " · " + observed(occurred_ms)));
+    }
+    if (state.gap && result.last_gap) holdings.append(element("p","Observation gap · " + (result.last_gap.evidence.reason || "Review required")));
     const buttons=element("div",undefined,"run-actions");
     const policy = element("p", "Fixed entry $" + config.entry + " · " + config.fee_model + ". " + config.settlement_model + ".", "hint");
     if(config.source==="public") {
@@ -67,7 +88,7 @@ async function showRun(id) {
     download.href="/api/run-export?" + new URLSearchParams({run:id});
     download.download="polysia-shadow-"+id+".json";
     buttons.append(action("Refresh",()=>showRun(id)),download);
-    evidencePane.replaceChildren(heading,element("p",config.leader,"wallet"),rows,policy,element("p","Amounts in simulated USD. "+ result.valuation,"hint"),buttons);
+    evidencePane.replaceChildren(heading,element("p",config.leader,"wallet"),rows,holdings,policy,element("p","Amounts in simulated USD. "+ result.valuation,"hint"),buttons);
   } catch(error) {if(requestId===reading)evidencePane.replaceChildren(element("p",error.message),action("Retry",()=>showRun(id)));}
 }
 async function activateSaved(item,button) {
