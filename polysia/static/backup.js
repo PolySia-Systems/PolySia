@@ -19,6 +19,9 @@ prepare.addEventListener("click", async () => {
       throw new Error("The backup receipt is incomplete. Prepare a new backup.");
     const blob = await response.blob();
     if (blob.size !== size) throw new Error("Download interrupted. Prepare a new backup.");
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()));
+    const verified = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+    if (verified !== checksum) throw new Error("The received file differs from its SHA-256 receipt.");
     const nextUrl = URL.createObjectURL(blob);
     if (fileUrl) URL.revokeObjectURL(fileUrl);
     fileUrl = nextUrl;

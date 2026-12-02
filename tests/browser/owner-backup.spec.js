@@ -36,6 +36,13 @@ test("prepare, retry and independently verify the downloaded owner backup", asyn
   expect(await link.getAttribute("href")).toBe(previousUrl);
   await expect(page.locator("#backup-time")).toHaveText(previousTime);
   await expect(page.locator("#backup-sha")).toHaveText(checksum);
+  await page.route("**/operations/backup", route => route.fulfill({status:200, headers:{
+    "Content-Type":"application/octet-stream", "Content-Length":"3", "X-Backup-SHA256":"0".repeat(64)
+  }, body:"bad"}), {times:1});
+  await button.click();
+  await expect(page.getByText(/differs from its SHA-256/)).toBeVisible();
+  expect(await link.getAttribute("href")).toBe(previousUrl);
+  await expect(page.locator("#backup-sha")).toHaveText(checksum);
   await page.setViewportSize({width:390,height:844});
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({path:testInfo.outputPath("owner-backup-ready.png"),fullPage:true});
