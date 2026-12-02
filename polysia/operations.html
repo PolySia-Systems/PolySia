@@ -1,51 +1,63 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
 <link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
-<title>Environment status · PolySia</title>
-<style>
-*{box-sizing:border-box}body{margin:0;background:#f6f7f3;color:#19392e;font:16px/1.5 system-ui,sans-serif}
-header{background:#163d32;color:#fff;padding:1.2rem max(6vw,1.3rem);font-size:1.25rem;font-weight:650}
-main{max-width:48rem;margin:clamp(2rem,7vw,5rem) auto;padding:0 1.3rem}
-h1{font-size:clamp(2rem,6vw,3rem);letter-spacing:-.05em;line-height:1.1;margin:.3em 0 .65em}
-.summary{border-left:4px solid #51856a;padding:0 1rem;margin:2.2rem 0}.summary strong{font-size:1.3rem}.summary p{margin:.25rem 0}
-dl{border-top:1px solid #b8c5bb}dl div{display:flex;justify-content:space-between;gap:1em;padding:.9em 0;border-bottom:1px solid #cdd6ce}dd{font-weight:600;margin:0;text-align:right}
-button{background:#163d32;color:white;font:inherit;font-weight:650;padding:.65rem 1rem;border:0;border-radius:.35rem;cursor:pointer}button:disabled{opacity:.65}button:focus-visible{outline:3px solid #ba7336;outline-offset:3px}
-#backup-receipt{overflow-wrap:anywhere}#backup-receipt a{color:#1b553e}
-</style>
+<link rel="stylesheet" href="/assets/pico.min.css">
+<link rel="stylesheet" href="/assets/workspace.css">
+<link rel="stylesheet" href="/assets/operations.css">
 <script defer src="/assets/release.js"></script>
+<script defer src="/assets/backup.js"></script>
+<title>Operations · PolySia</title>
 </head>
 <body>
-<header><a href="/" style="color:inherit">PolySia</a></header>
-<main>
-<h1>Environment status</h1>
-<section class="summary" aria-label="Service health"><strong>{{STATUS}}</strong><p>{{DETAIL}}</p></section>
-<dl>
-<div><dt>Source revision</dt><dd style="overflow-wrap:anywhere;min-width:0"><code>{{REVISION}}</code></dd></div>
-<div><dt>NautilusTrader</dt><dd>{{ENGINE}}</dd></div>
-<div><dt>Polymarket SDK</dt><dd>{{SDK}}</dd></div>
-<div><dt>Execution mode</dt><dd>Shadow</dd></div>
-<div><dt>Funded trading</dt><dd>Disabled</dd></div>
-<div><dt>PostgreSQL</dt><dd>{{DATABASE}}</dd></div>
-<div><dt>Schema revision</dt><dd>{{SCHEMA}}</dd></div>
-<div><dt>Python</dt><dd>{{PYTHON}}</dd></div>
-</dl>
-<section aria-labelledby="software-heading">
-<h2 id="software-heading">Software update</h2>
-<p id="update-status" style="overflow-wrap:anywhere" role="status">Reading update status…</p>
-<button type="button" id="update-apply" hidden>Install staged release</button>
-<button type="button" id="update-refresh">Refresh update status</button>
-</section>
-<section aria-labelledby="backup-title">
-<h2 id="backup-title">Workspace backup</h2>
-<p>Save a private copy of your settings, saved work and simulated financial history on a device you control. Keep the SHA-256 receipt separately for recovery.</p>
-<button type="button" id="backup-download">Prepare backup</button>
-<p aria-live="polite" id="backup-status"></p>
-<div id="backup-receipt" hidden><a id="backup-file">Download SQL backup</a><p>Prepared <span id="backup-time"></span></p><p>SHA-256 <code id="backup-sha"></code></p></div>
-</section>
+<a class="skip" href="#content">Skip to operations</a>
+<header class="mast"><div class="frame bar"><a class="brand" href="/" aria-label="PolySia home"><img src="/assets/mark.svg" alt="" width="34" height="34">PolySia</a><nav aria-label="Workspace"><a href="/">Discovery</a><a href="/explore">Explore</a><a href="/#saved">Saved workspace</a><a href="/#runs">Shadow runs</a><a href="/accounts">Wallets</a></nav><a class="ops" aria-current="page" href="/operations">Operations</a></div></header>
+<main id="content" class="frame ops-workspace" tabindex="-1">
+  <div class="intro"><h1>Operations</h1></div>
+  <div class="ops-layout">
+    <div class="ops-actions">
+      <section class="service-summary" aria-label="Environment status">
+        <h2>Environment status</h2>
+        <p class="service-state" data-ready="{{READY}}"><span aria-hidden="true"></span>{{STATUS}}</p>
+        <p>{{DETAIL}} Funded trading is disabled.</p>
+      </section>
+      <section aria-labelledby="backup-title" class="ops-section">
+        <h2 id="backup-title">Workspace backup</h2>
+        <p>Save your settings, strategies and simulated trading history to a device you control.</p>
+        <button type="button" id="backup-download">Prepare backup</button>
+        <p role="status" id="backup-status"></p>
+        <div id="backup-receipt" hidden>
+          <a id="backup-file">Download SQL backup</a>
+          <p>Prepared <time id="backup-time"></time></p>
+          <p>Keep this SHA-256 receipt separately for recovery.</p>
+          <code id="backup-sha"></code>
+        </div>
+      </section>
+      <section aria-labelledby="software-heading" class="ops-section">
+        <h2 id="software-heading">Software update</h2>
+        <p id="update-status" role="status">Reading update status…</p>
+        <div class="ops-buttons">
+          <button type="button" id="update-apply" hidden>Install staged release</button>
+          <button type="button" id="update-refresh" class="secondary outline">Refresh update status</button>
+        </div>
+      </section>
+    </div>
+    <section aria-labelledby="runtime-title" class="panel stack runtime">
+      <h2 id="runtime-title">Installed runtime</h2>
+      <dl>
+        <div><dt>Execution mode</dt><dd>Shadow</dd></div>
+        <div><dt>NautilusTrader</dt><dd>{{ENGINE}}</dd></div>
+        <div><dt>Polymarket SDK</dt><dd>{{SDK}}</dd></div>
+        <div><dt>Python</dt><dd>{{PYTHON}}</dd></div>
+        <div><dt>PostgreSQL</dt><dd>{{DATABASE}}</dd></div>
+        <div><dt>Schema revision</dt><dd>{{SCHEMA}}</dd></div>
+        <div class="build-id"><dt>Source revision</dt><dd><code>{{REVISION}}</code></dd></div>
+      </dl>
+    </section>
+  </div>
 </main>
-<script src="/assets/backup.js" defer></script>
 </body>
 </html>
