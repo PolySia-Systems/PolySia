@@ -35,7 +35,9 @@ Record nonsecret identity and access references only. Secret values, database co
 
 **Accepted subsets** M3 public account viewing and M5 logical backup/restore passed independent review at `67fe0add32f27cd8a830fefe54d44fed500beacd`. See [watch and recovery evidence](reviews/watch-recovery.md).
 
-**Active outcomes** M5 discovery breadth, period reporting and ongoing account-route qualification. Authenticated ownership, delegated access, full period exports, sustained forward observation and funded use remain open. No signing material belongs in project records. No background public monitoring is needed unless an operator explicitly selects a run.
+**M5 accepted subsets** The real three-family discovery journey, comparison, budget handoff, outage recovery and UTC cash export passed independent review at `84526198897953c2a4ab2c85732ee1ef99a16f89`. See [the scope and evidence](reviews/m5-discovery.md).
+
+**Active outcomes** Public account route qualification and coordinated two-strategy Shadow replay. Authenticated ownership, delegated access, complete historical position/correction accounting, sustained forward observation and funded use remain open. No signing material belongs in project records. No background public monitoring is needed unless an operator explicitly selects a run.
 
 **Resume** Inspect the current protected branch and running release. In Helsinki, use `cd /opt/polysia-dev/current && python3 tools/ops.py status --json`. Use the separate QA project for writable browser checks. The development stack is loopback-only.
 

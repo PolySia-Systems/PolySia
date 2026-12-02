@@ -17,7 +17,7 @@ MAX_STALE_SECONDS = 3600
 _cache = OrderedDict()
 _lock = Lock()
 _capacity = BoundedSemaphore(4)
-_retry_after = 0.0
+_retry_after = {}
 SOURCE = "Polymarket Predictions Data API v2"
 
 
@@ -27,13 +27,12 @@ class DiscoveryError(Exception):
         self.status = status
 
 
-def public_read(key, operation):
-    global _retry_after
+def public_read(key, operation, *, source=SOURCE, provider="data"):
     with _lock:
         cached = _cache.get(key)
         if cached:
             _cache.move_to_end(key)
-        cooling_down = monotonic() < _retry_after
+        cooling_down = monotonic() < _retry_after.get(provider, 0)
     if cached and monotonic() - cached[0] < FRESH_SECONDS:
         return cached[1]
 
@@ -52,7 +51,7 @@ def public_read(key, operation):
         payload = asyncio.run(fetch())
     except RateLimitError as error:
         with _lock:
-            _retry_after = max(_retry_after, monotonic() + (error.retry_after or 30))
+            _retry_after[provider] = max(_retry_after.get(provider, 0), monotonic() + (error.retry_after or 30))
         return unavailable()
     except UserInputError:
         raise DiscoveryError(400, "The continuation cursor is invalid for this query. Reload the first page.")
@@ -60,11 +59,13 @@ def public_read(key, operation):
         if error.status == 400 and key[0] == "board" and key[-1]:
             raise DiscoveryError(409, "This leaderboard cursor has expired or changed. Reload the first page.")
         return unavailable()
-    except (TimeoutError, PolymarketError, ValidationError):
+    except (UnexpectedResponseError, ValidationError) as error:
+        raise DiscoveryError(502, "The provider response is incompatible with the expected public data contract.") from error
+    except (TimeoutError, PolymarketError):
         return unavailable()
     finally:
         _capacity.release()
-    result = dict(payload, source=SOURCE, observed_at=datetime.now(UTC).isoformat(), stale=False)
+    result = dict(payload, source=source, observed_at=datetime.now(UTC).isoformat(), stale=False)
     with _lock:
         _cache[key] = (monotonic(), result)
         _cache.move_to_end(key)
@@ -73,11 +74,11 @@ def public_read(key, operation):
     return result
 
 
-def leaderboard(period, cursor=None):
+def leaderboard(period, cursor=None, *, category="overall"):
     # https://docs.polymarket.com/api-reference/boards/get-the-trader-leaderboard
     async def fetch(client):
         query = client.list_trader_leaderboard(
-            category="overall", window=period, sort_by="PNL", page_size=PAGE_SIZE
+            category=category, window=period, sort_by="PNL", page_size=PAGE_SIZE
         )
         if cursor:
             query = query.from_cursor(cursor)
@@ -89,7 +90,7 @@ def leaderboard(period, cursor=None):
                      for row in page.items],
         }
 
-    return public_read(("board", period, cursor), fetch)
+    return public_read(("board", category, period, cursor), fetch)
 
 
 def trader(address, period):
@@ -111,12 +112,16 @@ def trader(address, period):
     failures = 0
     try:
         board = public_read(("standing", address, period), standing)
-    except DiscoveryError:
+    except DiscoveryError as error:
+        if error.status != 503:
+            raise
         board = {}
         failures += 1
     try:
         stats = public_read(("profile", address), profile)
-    except DiscoveryError:
+    except DiscoveryError as error:
+        if error.status != 503:
+            raise
         stats = {}
         failures += 1
 
