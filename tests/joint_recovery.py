@@ -19,7 +19,10 @@ LEADER = "0x" + "1" * 40
 
 
 def command(*args, stdin=None, project=PROJECT, timeout=100, check=True):
-    return subprocess.run(list(args), input=stdin, env=dict(os.environ, POLYSIA_PROJECT=project), cwd=ROOT,
+    if args[:2] == ("docker", "compose"):
+        args = (*args[:2], "--project-name", project, *args[2:])
+    return subprocess.run(list(args), input=stdin, env=dict(os.environ, POLYSIA_PROJECT=project,
+                                                            COMPOSE_PROJECT_NAME=project), cwd=ROOT,
                           text=True, capture_output=True, timeout=timeout, check=check)
 
 
@@ -76,6 +79,13 @@ for key in keys:
         finally:
             command("docker", "compose", "down", "--volumes", project=restored)
             command("docker", "image", "rm", restored + "-app", check=False)
+        for resource in ("container", "volume"):
+            leftovers = command("docker", resource, "ls", "-q", "--filter",
+                                "label=com.docker.compose.project=" + restored).stdout.strip()
+            if leftovers:
+                raise RuntimeError("Generated recovery clone retained " + resource)
+        if json.loads(cli("export").stdout) != source:
+            raise RuntimeError("Original joint replay changed during clone cleanup")
 
 
 if __name__ == "__main__":
