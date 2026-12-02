@@ -116,8 +116,12 @@ class Ledger:
         else:
             raise ValueError("Unsupported journal event")
 
+    @property
+    def cash(self):
+        return self.allocated - self.buys + self.sales - self.fees + self.returned
+
     def snapshot(self):
-        cash = self.allocated - self.buys + self.sales - self.fees + self.returned
+        cash = self.cash
         reserved = sum((amount for _, _, amount in self.pending.values()), Decimal(0))
         receivable = sum((h.receivable for h in self.holdings.values()), Decimal(0))
         return dict(cash_usd=str(cash), reserved_usd=str(reserved), spendable_usd=str(cash - reserved),
@@ -125,6 +129,37 @@ class Ledger:
                     allocated_usd=str(self.allocated), buy_gross_usd=str(self.buys),
                     sale_gross_usd=str(self.sales), fees_usd=str(self.fees), returned_usd=str(self.returned),
                     assets={asset: h.snapshot() for asset, h in sorted(self.holdings.items())})
+
+
+def check_cash_receipts(rows, stop):
+    """Match post-transaction attestations against booking order, even for backdated fills."""
+    booked = Ledger()
+    issues = {}
+    checked = missing = 0
+    for seq, kind, when, details in rows:
+        if booked is not None:
+            try:
+                booked.post(kind, details)
+            except (KeyError, ArithmeticError, TypeError, ValueError):
+                # Later receipts cannot be compared to an incomplete booking history.
+                booked = None
+        if kind != "matched" or when >= stop:
+            continue
+        if "settled_cash_usd" not in details:
+            missing += 1
+            continue
+        if booked is None:
+            issues[seq] = "An incomplete posting sequence prevents checking the recorded cash receipt."
+            continue
+        try:
+            recorded = number(details["settled_cash_usd"])
+        except (ArithmeticError, TypeError, ValueError):
+            issues[seq] = "The posted cash receipt is unreadable."
+            continue
+        checked += 1
+        if recorded != booked.cash:
+            issues[seq] = "The posted cash receipt disagrees with cash reconstructed in journal posting order."
+    return issues, dict(compared=checked, missing=missing)
 
 
 def period_evidence(db, run_id, first, last, *, activated_ms):
@@ -135,16 +170,21 @@ def period_evidence(db, run_id, first, last, *, activated_ms):
     ).fetchone()
     ledger = Ledger()
     opening = issue = None
+    # A match dated inside the window may be booked after a later-dated return.
+    # Include every earlier posting up to the last sequence relevant to the window.
     rows = db.execute(
-        "SELECT seq,kind,occurred_ms,evidence FROM shadow_journal WHERE run_id=%s AND occurred_ms < %s "
-        "AND NOT (kind=ANY(%s)) ORDER BY occurred_ms,seq", (run_id, stop, list(NON_POSTINGS))
-    )
+        "SELECT seq,kind,occurred_ms,evidence FROM shadow_journal WHERE run_id=%s AND NOT (kind=ANY(%s)) "
+        "AND seq <= (SELECT max(seq) FROM shadow_journal WHERE run_id=%s AND occurred_ms < %s "
+        "AND NOT (kind=ANY(%s))) ORDER BY seq",
+        (run_id, list(NON_POSTINGS), run_id, stop, list(NON_POSTINGS))
+    ).fetchall()
+    receipt_errors, checks = check_cash_receipts(rows, stop)
     if activated_ms < stop and recorded_activation != activated_ms:
         issue = dict(seq=None, kind="activated", message="The recorded activation is missing or inconsistent.")
         if start <= activated_ms and recorded_activation is None:
             opening = ledger.snapshot()
-    for seq, kind, when, details in rows:
-        if issue:
+    for seq, kind, when, details in sorted(rows, key=lambda row: (row[2], row[0])):
+        if issue or when >= stop:
             break
         if when >= start and opening is None:
             opening = ledger.snapshot()
@@ -152,6 +192,9 @@ def period_evidence(db, run_id, first, last, *, activated_ms):
             ledger.post(kind, details)
         except (KeyError, ArithmeticError, TypeError, ValueError):
             issue = dict(seq=seq, kind=kind, message="Missing, inconsistent or unsupported journal evidence.")
+            break
+        if seq in receipt_errors:
+            issue = dict(seq=seq, kind=kind, message=receipt_errors[seq])
             break
     closing = None if issue else ledger.snapshot()
     if opening is None:
@@ -161,7 +204,7 @@ def period_evidence(db, run_id, first, last, *, activated_ms):
         for key in ("allocated_usd", "buy_gross_usd", "sale_gross_usd", "fees_usd", "returned_usd", "cash_usd")
     }
     return dict(first_utc=first, last_utc=last, start_ms=start, end_exclusive_ms=stop,
-                opening=opening, closing=closing, activity=flows, evidence_issue=issue,
+                opening=opening, closing=closing, activity=flows, evidence_issue=issue, cash_receipts=checks,
                 opening_cash_usd=opening["cash_usd"] if opening else None,
                 closing_cash_usd=closing["cash_usd"] if closing else None,
                 cash_change_usd=flows["cash_usd"] if flows else None,

@@ -354,6 +354,34 @@ class ShadowCycle(unittest.TestCase):
         self.assertEqual(unknown["evidence_issue"]["kind"], "activated")
         self.assertIsNone(unknown["closing_cash_usd"])
 
+    def test_period_validates_booked_cash_even_when_match_recovery_is_backdated(self):
+        run = self.run_id()
+        replay(run, [event("buy-a"), event("resolve-a", "RESOLVE", offset=2000, payout="1")])
+        observe(run, event("approve-b", asset="NO02", offset=3000))
+        observe(run, event("near-clock", "TICK", offset=86_401_000))
+        recover(run)
+        first = ("2027-01-15",) * 2
+        second = ("2027-01-16",) * 2
+        details = report(run, export=True, dates=first)
+        period = details["period"]
+        # The day-two payout was booked before the day-one match completed.
+        self.assertEqual(Decimal(details["journal"][-1]["evidence"]["settled_cash_usd"]), Decimal("21.92"))
+        self.assertEqual(Decimal(period["closing_cash_usd"]), Decimal("11.92"))
+        self.assertEqual(period["cash_receipts"], {"compared":2, "missing":0})
+        self.assertEqual(period["closing"], report(run, export=True, dates=second)["period"]["opening"])
+        with foundation.connect() as db:
+            db.execute("UPDATE shadow_journal SET evidence=jsonb_set(evidence,'{settled_cash_usd}','99') "
+                       "WHERE run_id=%s AND kind='matched'", (run,))
+        broken = report(run, export=True, dates=first)["period"]
+        self.assertIn("receipt disagrees", broken["evidence_issue"]["message"])
+        self.assertIsNone(broken["closing_cash_usd"])
+        with foundation.connect() as db:
+            db.execute("UPDATE shadow_journal SET evidence=evidence-'settled_cash_usd' "
+                       "WHERE run_id=%s AND kind='matched'", (run,))
+        historical = report(run, export=True, dates=first)["period"]
+        self.assertEqual(historical["cash_receipts"], {"compared":0, "missing":2})
+        self.assertEqual(historical["closing"], period["closing"])
+
     def test_persistence_fault_rollback_and_concurrent_redelivery(self):
         run = self.run_id()
         buy = event("buy")

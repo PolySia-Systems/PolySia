@@ -48,6 +48,10 @@ function periodResults(period) {
     const issue = period.evidence_issue;
     block.append(element("p", "Incomplete history" + (issue.seq == null ? "" : " at entry #" + issue.seq) + " (" + issue.kind + "). " + issue.message));
   }
+  if (period.cash_receipts.missing) {
+    block.append(element("p", "Cash receipts unavailable for " + period.cash_receipts.missing +
+      " recorded matches. Balances use their journaled fills and fees.", "hint"));
+  }
   const flows = period.activity;
   if (flows) {
     block.append(element("h5", "Activity during the period"), evidenceRows([
