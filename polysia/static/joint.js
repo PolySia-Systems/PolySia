@@ -104,9 +104,14 @@ function render(data) {
     const fills = item.result?.fills.map(f => f.size + " shares at " + dollars(f.price)).join(", ");
     const extra = item.kind === "matched" ? " | " + (fills || "0 fills") + " | Fee " + dollars(item.fee_usd) +
       " | Cash " + dollars(item.cash_after_usd) + " | Ask shares left " + item.ask_after : "";
-    return element("li", item.kind + (strategy ? " | " + strategy : "") +
+    const kind = item.kind === "unsent_entry_suppressed" ? "Unsubmitted entry suppressed" :
+      item.kind.replaceAll("_", " ");
+    return element("li", kind + (strategy ? " | " + strategy : "") +
       (item.source_id ? " | " + item.source_id : "") + extra);
   }));
+  $("assumptions").textContent = data.config.priority + " Fee model: " + data.config.fee_model + ". " + data.config.valuation;
+  $("fingerprint").textContent = (data.config.model_version || "Legacy model") + " | SHA-256 " +
+    (data.config.snapshot_sha256 || "unavailable");
   $("export").href = "/api/joint-report?" + new URLSearchParams({replay:data.joint_replay});
   $("export").download = "polysia-shared-" + data.joint_replay + ".json";
   if (!$("saved").querySelector('option[value="' + data.joint_replay + '"]')) {

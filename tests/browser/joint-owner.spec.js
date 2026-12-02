@@ -49,7 +49,7 @@ test("launch, retry, reopen and control two saved revisions on one Shadow accoun
     data:{replay,version:before.version}});
   expect(stale.status()).toBe(409);
   await page.getByRole("button",{name:"Pause entries for " + earliest + " test strategy"}).click();
-  await expect(page.locator("#history")).toContainText("unsent_entry_suppressed");
+  await expect(page.locator("#history")).toContainText("Unsubmitted entry suppressed");
   await page.reload();
   await expect(page.locator("#identity")).toHaveText(replay);
   await expect(page.locator("#members")).toContainText("Entries paused");
@@ -65,4 +65,21 @@ test("launch, retry, reopen and control two saved revisions on one Shadow accoun
   await page.screenshot({path:testInfo.outputPath("joint-finished-mobile.png"),fullPage:true});
   await page.setViewportSize({width:1366,height:880});
   await page.screenshot({path:testInfo.outputPath("joint-finished-desktop.png"),fullPage:true});
+
+  await page.locator("#setup summary").click();
+  await first.selectOption(a);
+  await second.selectOption(b);
+  await page.getByLabel("Shared starting cash").fill("4.05");
+  await page.getByLabel("Start time").fill("2027-01-15T08:00:00");
+  await page.getByLabel("Observation file").setInputFiles(file(JSON.stringify([buy])));
+  await launch.click();
+  await expect(page.locator("#identity")).not.toHaveText(replay);
+  await page.getByRole("button",{name:"Run remaining tape"}).click();
+  await expect(page.locator("#phase")).toContainText("Replay finished");
+  await expect(page.locator("#history")).toContainText("1.00 shares at $0.5");
+  await expect(page.locator("#history")).toContainText("4.00 shares at $0.5");
+  const shared = await (await request.get("/api/joint-report?replay=" + await page.locator("#identity").textContent())).json();
+  expect(Number(shared.shared_spendable_usd)).toBe(1.525);
+  expect(Number(shared.state.fees_usd)).toBe(.025);
+  await page.screenshot({path:testInfo.outputPath("joint-shared-depth.png"),fullPage:true});
 });

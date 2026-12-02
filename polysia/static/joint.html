@@ -29,7 +29,8 @@
 <div class="run-actions" id="actions"><button id="step">Step once</button><button class="outline" id="run">Run remaining tape</button><button class="outline" id="stop" hidden>Stop after this step</button><button class="outline" id="refresh">Refresh evidence</button><button class="outline" id="release" hidden>Release restored replay</button></div>
 <p class="hint">Each step records one decision or matches one approved simulated order. Closing the page stops requesting further steps.</p>
 <h3>Strategy allocations</h3><div id="members"></div>
-<h3>Decision history</h3><ol id="history"></ol>
+<h3>Decision history</h3><ol reversed id="history"></ol>
+<details><summary>Model and input identity</summary><p id="assumptions"></p><p id="fingerprint" class="wallet"></p></details>
 <a id="export" download>Download full replay evidence</a>
 </div></section>
 </div></main></body></html>
