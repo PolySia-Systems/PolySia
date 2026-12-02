@@ -1,0 +1,30 @@
+import {test, expect} from "@playwright/test";
+
+test("public wallet remains view only across rename, reload and removal", async ({page}) => {
+  const title="Wallet QA "+Date.now();
+  // Read an unrelated current public board participant in this disposable namespace.
+  const board=await page.request.get("/api/leaderboard?period=week");
+  expect(board.ok()).toBe(true);
+  const address=(await board.json()).rows[0].address;
+  await page.goto("/accounts");
+  await page.getByText("Add or rename a wallet").click();
+  await page.getByLabel("Trading wallet address").fill(address);
+  await page.getByLabel("Private label").fill(title);
+  await page.getByRole("button",{name:"Save wallet",exact:true}).click();
+  await expect(page.locator("#wallet-detail")).toContainText("Trading disabled",{timeout:35000});
+  await expect(page.locator("#wallet-detail")).toContainText(address);
+  await expect(page.locator("#wallet-detail")).toContainText("Public portfolio value");
+  const original=await (await page.request.get("/api/watched")).json();
+  const wallet=original.wallets.find(w=>w.address===address);
+  const changed=await page.request.post("/api/watch",{headers:{origin:new URL(page.url()).origin},
+    data:{address,label:title+" renamed"}});
+  expect(changed.ok()).toBe(true);
+  expect((await changed.json()).id).toBe(wallet.id);
+  await page.reload();
+  await page.getByRole("button",{name:title+" renamed",exact:true}).click();
+  await expect(page.locator("#wallet-detail")).toContainText("Ownership unverified");
+  await page.getByRole("button",{name:"Remove from watched wallets"}).click();
+  await expect(page.locator("#feedback")).toContainText("removed");
+  const after=await (await page.request.get("/api/watched")).json();
+  expect(after.wallets.some(w=>w.id===wallet.id)).toBe(false);
+});

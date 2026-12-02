@@ -8,10 +8,15 @@ import psycopg
 
 from polysia import discovery_data as data, discovery_schema as store
 from polysia.discovery_data import DiscoveryError
+from polysia import watch_accounts
 
 
 ROUTES = {"leaderboard": "GET", "trader": "GET", "workspace": "GET", "selection": "POST",
           "draft": "POST", "preview": "POST", "settings": "POST"}
+
+
+WATCH_ROUTES = {"watched":"GET", "watch-view":"GET", "watch":"POST", "unwatch":"POST"}
+ROUTES.update(WATCH_ROUTES)
 
 
 def _pairs(pairs):
@@ -74,6 +79,8 @@ def _dispatch(handler, method, name):
             raise DiscoveryError(403, "Save changes from the same PolySia workspace tab.")
         _fields(query, ())
         body = _body(handler)
+        if name in WATCH_ROUTES:
+            return watch_accounts.dispatch(name, body)
         if name in ("draft", "preview"):
             draft = store.draft_definition(body)
             return store.save_draft(draft) if name == "draft" else {"preview": store.with_preview(draft)["preview"]}
@@ -82,6 +89,8 @@ def _dispatch(handler, method, name):
             return store.save_selection(data.trader(store.address_value(body["address"]), store.period_value(body["period"])))
         _fields(body, ("period", "revision"), ("period", "revision"))
         return store.save_settings(store.period_value(body["period"]), store.revision_value(body["revision"]))
+    if name in WATCH_ROUTES:
+        return watch_accounts.dispatch(name, query)
     if name == "workspace":
         _fields(query, ())
         return store.workspace()

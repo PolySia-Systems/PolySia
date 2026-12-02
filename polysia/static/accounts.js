@@ -1,0 +1,86 @@
+"use strict";
+
+const list = document.querySelector("#wallet-list");
+const detail = document.querySelector("#wallet-detail");
+const feedback = document.querySelector("#feedback");
+const form = document.querySelector("#wallet-form");
+let selected = null, readVersion = 0, listVersion = 0;
+function text(tag, value) {
+  const node=document.createElement(tag); node.textContent=value; return node;
+}
+function button(label, fn) {
+  const node=text("button",label); node.type="button"; node.className="secondary outline";
+  node.onclick=fn; return node;
+}
+async function api(path, body) {
+  const response = await fetch("/api/"+path, {signal:AbortSignal.timeout(32000),
+    ...(body ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)} : {})});
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Request failed.");
+  return data;
+}
+function source(group) {
+  return (group.stale ? "Last available result · " : "Observed ") + new Date(group.observed_at).toISOString();
+}
+async function inspect(id) {
+  selected=id;
+  const version=++readVersion;
+  detail.replaceChildren(text("p","Reading the public portfolio…"));
+  try {
+    const v=await api("watch-view?"+new URLSearchParams({id}));
+    if (version!==readVersion) return;
+    const wallet=text("p",v.address); wallet.className="wallet";
+    const p=v.portfolio, pos=v.positions;
+    detail.replaceChildren(text("h3",v.label),wallet,text("p","View only · Ownership unverified · Trading disabled"),
+      text("h4","Public portfolio value"),text("p",p.unavailable ? "Unavailable" : p.usdc+" USDC · "+source(p)),
+      text("p","Spendable cash and private orders require authenticated access."),text("h4","Open Predictions positions"));
+    if(pos.unavailable) detail.append(text("p","Position data unavailable."));
+    else {
+      detail.append(text("small",source(pos)));
+      const rows=document.createElement("dl");
+      for(const row of pos.items) {
+        const pair=document.createElement("div");
+        pair.append(text("dt",row.title+" · "+(row.outcome || "Unknown outcome")),text("dd",row.shares+" shares · "+row.value_usdc+" USDC"));
+        rows.append(pair);
+      }
+      detail.append(rows);
+      if(!pos.items.length) detail.append(text("p","No open positions reported."));
+      if(pos.more) detail.append(text("p","Showing the first 15 open positions."));
+    }
+    const remove=button("Remove from watched wallets",async()=>{
+      remove.disabled=true;
+      try {
+        await api("unwatch",{id});
+        if(selected===id){selected=null; ++readVersion; detail.replaceChildren(text("p","Select a saved wallet."));}
+        await refresh(); feedback.textContent="Wallet removed from your local watch list.";
+      } catch(error){feedback.textContent=error.message;} finally {remove.disabled=false;}
+    });
+    detail.append(button("Refresh public data",()=>inspect(id)),remove);
+  } catch(error) {
+    if(version===readVersion) detail.replaceChildren(text("p",error.message),button("Retry",()=>inspect(id)));
+  }
+}
+async function refresh(auto=false) {
+  const n=++listVersion;
+  try {
+    const {wallets}=await api("watched");
+    if(n!==listVersion) return;
+    list.replaceChildren();
+    for(const wallet of wallets) {
+      const row=document.createElement("div"); row.className="list-item";
+      row.append(button(wallet.label,()=>inspect(wallet.id))); list.append(row);
+    }
+    if(!wallets.length) list.append(text("p","Add a public trading wallet to watch its positions."));
+    if(auto && wallets.length && !selected) await inspect(wallets[0].id);
+  } catch(error){if(n===listVersion) list.replaceChildren(text("p",error.message),button("Retry wallet list",()=>refresh(true)));}
+}
+form.onsubmit=async event=>{
+  event.preventDefault();
+  const submit=form.querySelector("button");submit.disabled=true;
+  try {
+    const saved=await api("watch",Object.fromEntries(new FormData(form)));
+    await refresh(); form.reset(); document.querySelector("#add-wallet").open=false;
+    feedback.textContent="Wallet saved."; await inspect(saved.id);
+  } catch(error){feedback.textContent=error.message;} finally {submit.disabled=false;}
+};
+refresh(true);
