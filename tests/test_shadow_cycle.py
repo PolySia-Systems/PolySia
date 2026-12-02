@@ -165,6 +165,27 @@ class ShadowCycle(unittest.TestCase):
         self.assertEqual(Decimal(snap["spendable_usd"]), 20)
         self.assertEqual(Decimal(snap["pending_settlement_usd"]), 0)
 
+    def test_before_entry_sale_and_capacity_tail(self):
+        run = self.run_id()
+        replay(run, [event("buy")])
+        early = event("older", "SELL", offset=2000, source_ms=START + 800, shares="20")
+        self.assertIn("precedes", observe(run, early))
+        next_sale = event("eligible", "SELL", offset=3000, shares="10")
+        replay(run, [next_sale])
+        self.assertEqual(Decimal(report(run)["state"]["lots"]["YES01"]["size"]), 9)
+        # Exercise the actual 512 event limit without opening 509 connections.
+        with foundation.connect() as db:
+            db.execute("INSERT INTO shadow_observations SELECT %s,'unsupported-'||n,"
+                       """'{"side":"UNSUPPORTED"}'::jsonb FROM generate_series(1,509) n""", (run,))
+        exit_sale = event("exit", "SELL", offset=4000, shares="90")
+        exit_sale["book"]["bid_size"] = "20"
+        replay(run, [exit_sale])
+        state = report(run)["state"]
+        self.assertEqual(Decimal(state["lots"]["YES01"]["size"]), 0)
+        self.assertTrue(state["capacity_reached"] and state["paused"])
+        with self.assertRaisesRegex(ValueError, "finished admitting"):
+            control(run, "resume")
+
     def test_gap_between_terminal_evidence_and_application(self):
         run = self.run_id(policy=1)
         replay(run, [event("buy")])
