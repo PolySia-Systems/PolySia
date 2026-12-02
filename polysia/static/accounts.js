@@ -121,4 +121,25 @@ form.onsubmit=async event=>{
     feedback.textContent="Wallet saved."; if(selectedVersion===atSubmit) await inspect(saved.id);
   } catch(error){feedback.textContent=error.message;} finally {submit.disabled=false;}
 };
+const resolveForm=document.querySelector("#resolve-form");
+const lookupResult=document.querySelector("#lookup-result");
+let lookupVersion=0;
+resolveForm.oninput=()=>{++lookupVersion;lookupResult.replaceChildren();};
+resolveForm.onsubmit=async event=>{
+  event.preventDefault();
+  const version=++lookupVersion;
+  lookupResult.replaceChildren(text("p","Reading the Polymarket profile…"));
+  try {
+    const result=await api("resolve-wallet?"+new URLSearchParams(new FormData(resolveForm)));
+    if(version!==lookupVersion) return;
+    const address=text("p",result.trading_wallet); address.className="wallet";
+    const copy=button("Use this trading wallet",()=>{
+      document.querySelector("#add-wallet").open=true;
+      form.elements.address.value=result.trading_wallet; form.elements.label.focus();
+    });
+    lookupResult.replaceChildren(text("strong","Public trading wallet"),address,
+      text("p",result.wallet_type ? "SDK address match · "+result.wallet_type : "Signer relationship unverified"),
+      text("p",source(result)+" · View only"),copy);
+  } catch(error) {if(version===lookupVersion) lookupResult.replaceChildren(text("p",error.message));}
+};
 refresh(true);
