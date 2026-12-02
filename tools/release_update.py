@@ -165,6 +165,16 @@ UMask=0077
 [Install]
 WantedBy=multi-user.target
 """,
+            "timer": f"""[Unit]
+Description=Recheck persisted owner update requests for {self.project}
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=30s
+AccuracySec=2s
+Unit={unit}.service
+[Install]
+WantedBy=timers.target
+""",
             "path": f"""[Unit]
 Description=Watch for an owner update request for {self.project}
 After=docker.service
@@ -181,8 +191,8 @@ WantedBy=multi-user.target
                   "The installation has a different update unit. Inspect it before changing the service.")
             dest.write_text(body, encoding="utf-8")
         command("systemctl", "daemon-reload")
-        command("systemctl", "enable", unit+".service", unit+".path")
-        command("systemctl", "start", unit+".path")
+        command("systemctl", "enable", unit+".service", unit+".path", unit+".timer")
+        command("systemctl", "start", unit+".path", unit+".timer")
 
     def offer_lock(self):
         lock = self.state/"offer.lock"
@@ -191,7 +201,8 @@ WantedBy=multi-user.target
 
     def stage(self, revision, image):
         self.offer_lock()
-        command("systemctl", "is-active", self.project+"-update.path")
+        for suffix in ("path","timer"):
+            command("systemctl", "is-active", self.project+"-update."+suffix)
         if self.manifest.exists():
             last = json.loads(self.manifest.read_text())
             check(last["phase"] in ("verified", "rolled_back", "withdrawn"),
@@ -326,7 +337,7 @@ def main():
             install.withdraw()
         elif args.action != "status":
             install.process(args.action)
-        if install.manifest.exists():
+        if args.action != "process" and install.manifest.exists():
             print(json.dumps(json.loads(install.manifest.read_text()),sort_keys=True))
 
 
