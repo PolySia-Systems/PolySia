@@ -223,6 +223,27 @@ class ShadowCycle(unittest.TestCase):
         self.assertEqual(report(full)["state"]["cash"], report(fragments)["state"]["cash"])
         self.assertEqual(len(report(fragments, export=True)["intents"]), 2)
 
+    def test_export_utc_window_reconciles_cash_across_midnight(self):
+        from datetime import UTC, datetime, timedelta
+        run = self.run_id()
+        replay(run, [event("buy")])
+        day = datetime.fromtimestamp(START / 1000, UTC).date()
+        tomorrow = day + timedelta(days=1)
+        res = event("terminal", "RESOLVE", offset=86_401_000, payout="1")
+        clock = event("settle", "TICK", offset=86_470_000)
+        replay(run, [res, clock])
+        purchase = report(run, export=True, dates=(day.isoformat(),day.isoformat()))
+        settlement = report(run, export=True, dates=(tomorrow.isoformat(),tomorrow.isoformat()))
+        self.assertEqual(len(purchase["intents"]), 1)
+        self.assertFalse(settlement["intents"])
+        self.assertEqual(Decimal(purchase["period"]["closing_cash_usd"]), Decimal("15.96"))
+        self.assertEqual(purchase["period"]["closing_cash_usd"], settlement["period"]["opening_cash_usd"])
+        self.assertEqual(Decimal(settlement["period"]["cash_change_usd"]), 10)
+        self.assertEqual(Decimal(settlement["period"]["closing_cash_usd"]), Decimal(report(run)["state"]["cash"]))
+        self.assertEqual(Decimal(purchase["period"]["modeled_fees_usd"]), Decimal(".04"))
+        with self.assertRaises(ValueError):
+            report(run, export=True, dates=(tomorrow.isoformat(),day.isoformat()))
+
     def test_persistence_fault_rollback_and_concurrent_redelivery(self):
         run = self.run_id()
         buy = event("buy")

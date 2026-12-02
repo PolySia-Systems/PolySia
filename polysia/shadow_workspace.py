@@ -43,11 +43,19 @@ def dispatch(name, fields):
         except ValueError as exc:
             raise DiscoveryError(409,str(exc))
         return {"run":str(run)}
-    if set(fields) != {"run"}:
+    dates = None
+    if name == "run-export" and set(fields) == {"run","from","through"}:
+        dates = (fields["from"], fields["through"])
+        from polysia.shadow_period import bounds
+        try:
+            bounds(*dates)
+        except ValueError as exc:
+            raise DiscoveryError(400, str(exc)) from exc
+    elif set(fields) != {"run"}:
         raise DiscoveryError(400,"One Shadow run identifier is required.")
     run = identifier(fields["run"])
     try:
-        result = report(run, export=name == "run-export")
+        result = report(run, export=name == "run-export", dates=dates)
     except ValueError as exc:
         raise DiscoveryError(404, str(exc)) from exc
     try:
