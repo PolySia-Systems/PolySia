@@ -70,16 +70,27 @@ function memberCard(data, id) {
       {replay:data.joint_replay, version:data.version, member:id}));
     notice(member.name + (state.paused ? " resumed." : " paused. Its unsubmitted entry was suppressed if present."));
   });
-  card.append(element("h4", member.name + " (revision " + member.revision + ")"),
-    element("p", "Draft " + id + " | Leader " + member.leader),
-    element("p", (state.paused ? "Entries paused" : "Entries enabled") + " | Entry " + dollars(member.entry_usd) +
-      " | Budget " + dollars(member.budget_usd) + " | Available allocation " + dollars(state.available_usd) +
-      " | Fees " + dollars(state.fees_usd)));
+  const heading = document.createElement("header");
+  heading.append(element("h4", member.name + " (revision " + member.revision + ")"),
+    element("span", state.paused ? "Entries paused" : "Entries enabled"));
+  const ids = document.createElement("details");
+  ids.append(element("summary", "Draft and leader identifiers"), element("p", "Draft " + id),
+    element("p", "Leader " + member.leader));
+  const amounts = document.createElement("dl");
+  amounts.className = "member-amounts";
+  for (const [label, value] of [["Fixed entry", member.entry_usd], ["Budget", member.budget_usd],
+                                ["Available allocation", state.available_usd], ["Fees", state.fees_usd]]) {
+    const row = document.createElement("div");
+    row.append(element("dt", label), element("dd", dollars(value)));
+    amounts.append(row);
+  }
+  card.append(heading, amounts);
   for (const [asset, lot] of Object.entries(state.lots)) {
     card.append(element("p", asset + ": " + lot.shares + " open shares; cost basis " + dollars(lot.cost_basis_usd) +
       (lot.receivable_usd !== undefined ? "; awaiting settlement " + dollars(lot.receivable_usd) : "")));
   }
-  card.append(button);
+  card.append(ids);
+  if (!data.finished) card.append(button);
   return card;
 }
 
@@ -94,6 +105,8 @@ function render(data) {
     " | " + at(data.state.clock_ms) + (pending ? " | Pending BUY for " + data.config.members[pending.member].name +
     ", " + pending.order.size + " shares at " + dollars(pending.order.limit) : "");
   showBalances(data);
+  $("step").hidden = $("run").hidden = data.finished;
+  $("step-help").hidden = data.finished;
   $("step").disabled = $("run").disabled = busy || data.finished || data.state.restore_hold;
   $("refresh").disabled = busy;
   $("release").hidden = !data.state.restore_hold;
