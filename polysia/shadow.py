@@ -80,6 +80,8 @@ def replay(run_id, events):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
+    from polysia import joint_cli
+    joint_cli.arguments(commands)
     commands.add_parser("list", help="List the 50 newest Shadow runs and current entry controls.")
     activate = commands.add_parser("activate", help="Snapshot a saved v1 draft for one public Shadow run.")
     activate.add_argument("draft", type=UUID)
@@ -118,6 +120,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     validate_mode()
     match args.action:
+        case "joint":
+            result = joint_cli.execute(args)
         case "list":
             with connect() as db:
                 db.execute("SET TRANSACTION READ ONLY")

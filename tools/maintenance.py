@@ -33,12 +33,20 @@ BEGIN
        OR (SELECT array_agg(n.nspname || '.' || c.relname ORDER BY n.nspname, c.relname)
            FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
            WHERE c.relkind IN ('r','p','f','m') AND n.nspname !~ '^pg_'
-             AND n.nspname <> 'information_schema' AND (n.nspname,c.relname) <> ('public','watched_wallets'))
+             AND n.nspname <> 'information_schema' AND (n.nspname,c.relname) NOT IN
+                 (('public','watched_wallets'), ('public','shadow_joint_replays')))
            IS DISTINCT FROM ARRAY[%s]::text[]
        OR EXISTS (SELECT FROM public.shadow_runs WHERE config->>'mode' IS DISTINCT FROM 'shadow'
           OR (config->>'source' IN ('public','replay')) IS DISTINCT FROM true
           OR jsonb_typeof(state) IS DISTINCT FROM 'object')
     THEN RAISE EXCEPTION 'Unsupported workspace storage or execution mode';
+    END IF;
+    IF to_regclass('public.shadow_joint_replays') IS NOT NULL THEN
+        IF EXISTS (SELECT FROM public.shadow_joint_replays
+                   WHERE config->>'mode' IS DISTINCT FROM 'joint_shadow_replay'
+                      OR jsonb_typeof(state) IS DISTINCT FROM 'object') THEN
+            RAISE EXCEPTION 'Unsupported joint replay storage or mode';
+        END IF;
     END IF;
 END
 $guard$;
@@ -57,6 +65,13 @@ INSERT INTO public.shadow_journal(run_id, kind, occurred_ms, evidence)
 SELECT id, 'restored_paused', (extract(epoch FROM statement_timestamp()) * 1000)::bigint,
        jsonb_build_object('generation', state->'generation', 'pending', state->'pending')
 FROM fenced;
+DO $joint$
+BEGIN
+    IF to_regclass('public.shadow_joint_replays') IS NOT NULL THEN
+        UPDATE public.shadow_joint_replays SET state = state || '{"restore_hold":true}'::jsonb;
+    END IF;
+END
+$joint$;
 """
 
 
@@ -103,9 +118,11 @@ def backup(project, path):
         raise ValueError("The destination exists. Choose a new backup filename.")
     progress("Checking the installed Shadow storage and taking a consistent PostgreSQL snapshot…")
     db(project, *PSQL, "-c", CHECK, stdout=subprocess.DEVNULL)
-    optional_wallets = db(project, *PSQL, "-c", "SELECT to_regclass('public.watched_wallets') IS NOT NULL",
-                          stdout=subprocess.PIPE).stdout.strip() == b"t"
-    tables = (*TABLES, "watched_wallets") if optional_wallets else TABLES
+    optional = db(project, *PSQL, "-c",
+                  "SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace "
+                  "AND relname IN ('watched_wallets','shadow_joint_replays') ORDER BY relname",
+                  stdout=subprocess.PIPE).stdout.decode("ascii").splitlines()
+    tables = (*TABLES, *optional)
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".backup-", mode="w+b") as staging:
         staging.write(HEADER)
         staging.flush()
