@@ -4,6 +4,7 @@ import argparse
 from decimal import Decimal
 import json
 import os
+import sys
 from pathlib import Path
 from uuid import uuid4
 
@@ -11,7 +12,7 @@ from polysia.discovery_schema import save_draft, save_selection, save_settings, 
 from polysia.foundation import connect, validate_mode
 from polysia.shadow import replay, report
 from polysia.shadow_cycle import observe
-from polysia.shadow_store import activate_draft, create
+from polysia.shadow_store import ObsoletePoll, activate_draft, check_generation, create
 
 
 def seed():
@@ -59,6 +60,13 @@ def compare(original, restored):
         assert {k: v for k, v in a.items() if k not in keys} == {k: v for k, v in b.items() if k not in keys}
         assert b["generation"] == a["generation"] + 1 and b["supervised"] is False
         assert b["paused"] is True and b["gap"] is True and b["poll_token"] is b["last_attempt_ms"] is None
+        if a["supervised"]:
+            try:
+                check_generation(b, a["generation"])
+            except ObsoletePoll:
+                pass
+            else:
+                raise AssertionError("The previous worker retained its subscription")
     run = next(r for r in restored["runs"] if r["config"]["source"] == "replay")
     assert run["state"]["pending"] and Decimal(run["state"]["reserved"]) > 0
     assert Decimal(run["pending_settlement_usd"]) > 0
@@ -73,9 +81,8 @@ if __name__ == "__main__":
     validate_mode()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("seed", "snapshot", "compare"))
-    parser.add_argument("files", nargs="*", type=Path)
     args = parser.parse_args()
     if args.action == "seed":
         seed()
-    data = compare(*(json.loads(path.read_text()) for path in args.files)) if args.action == "compare" else snapshot()
+    data = compare(json.load(sys.stdin), snapshot()) if args.action == "compare" else snapshot()
     print(json.dumps(data, sort_keys=True))
