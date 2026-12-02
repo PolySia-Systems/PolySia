@@ -63,8 +63,22 @@ test("launch, retry, reopen and control two saved revisions on one Shadow accoun
   expect(Number(evidence.shared_spendable_usd)).toBe(2.02);
   expect(Number(evidence.reserved_usd)).toBe(0);
   expect(Number(evidence.state.fees_usd)).toBe(.02);
-  await page.setViewportSize({width:390,height:844});
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  for (const width of [320,390]) {
+    await page.setViewportSize({width,height:844});
+    const layout = await page.locator(".mast").evaluate(mast => {
+      const header = mast.getBoundingClientRect();
+      return {
+        fitsPage:document.documentElement.scrollWidth <= innerWidth,
+        clipped:[...mast.querySelectorAll("a")].filter(link=>{
+          const rect = link.getBoundingClientRect();
+          return rect.top < header.top || rect.bottom > header.bottom + 1 ||
+            rect.left < header.left || rect.right > header.right + 1;
+        }).map(link=>link.textContent),
+        headingBelow:document.querySelector("h1").getBoundingClientRect().top >= header.bottom
+      };
+    });
+    expect(layout).toEqual({fitsPage:true, clipped:[], headingBelow:true});
+  }
   await page.screenshot({path:testInfo.outputPath("joint-finished-mobile.png"),fullPage:true});
   await page.setViewportSize({width:1366,height:880});
   await page.screenshot({path:testInfo.outputPath("joint-finished-desktop.png"),fullPage:true});
