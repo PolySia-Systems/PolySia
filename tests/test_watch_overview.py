@@ -1,0 +1,116 @@
+"""Watch-only value uses canonical bookmarks and a bounded, timestamped public read."""
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+import os
+from threading import Event
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from polymarket.errors import UnexpectedResponseError
+from polysia import discovery_data as data, watch_accounts as watch
+
+
+def member(i):
+    return {"id":str(i), "address":"0x"+f"{i:040x}", "label":str(i)}
+
+
+def quote(amount, age=0, stale=False):
+    stamp = datetime.now(UTC) - timedelta(seconds=age)
+    return {"usdc":amount, "observed_at":stamp.isoformat(), "stale":stale}
+
+
+class Overview(unittest.TestCase):
+    def read(self, wallets, results, current=None):
+        def read(address):
+            return results[address]
+        with patch.object(watch, "list_wallets", side_effect=[wallets, wallets if current is None else current]), \
+                patch.object(watch, "read_position_value", side_effect=read) as reads:
+            result = watch.dispatch("watched", {"overview":"1"})
+        return result, reads
+
+    def test_exact_value_coverage_staleness_zero_and_deferred(self):
+        members = [member(i) for i in range(1, 6)]
+        results = {m["address"]:v for m, v in zip(members, [quote("0"), quote("2.0000000000000000001"),
+                   quote("900", age=61), {"unavailable":True, "temporary":False}])}
+        v, reads = self.read(members[::-1], results)
+        self.assertEqual(reads.call_count, 4)
+        self.assertEqual(v["subtotal_usdc"], "2.0000000000000000001")
+        self.assertEqual(v["fresh_count"], 2)
+        self.assertEqual(v["wallet_count"], 5)
+        self.assertFalse(v["complete"])
+        self.assertEqual([row["status"] for row in v["wallets"]], ["deferred", "incompatible", "stale", "fresh", "fresh"])
+        all_fresh, _ = self.read(members[:2], results)
+        self.assertTrue(all_fresh["complete"])
+        self.assertEqual(all_fresh["currency"], "USDC")
+        zero, _ = self.read(members[:1], results)
+        self.assertTrue(zero["complete"])
+        self.assertEqual(zero["subtotal_usdc"], "0")
+        empty, _ = self.read([], {})
+        self.assertFalse(empty["complete"])
+        self.assertIsNone(empty["subtotal_usdc"])
+        for bad in [quote("2", stale=True), {"unavailable":True, "temporary":True}]:
+            missing, _ = self.read(members[:1], {members[0]["address"]:bad})
+            self.assertFalse(missing["complete"])
+            self.assertIsNone(missing["subtotal_usdc"])
+
+    def test_mutation_during_read_relabels_and_discards_removed_or_readded_values(self):
+        a,b,c = [member(i) for i in range(1,4)]
+        current = [dict(a, label="Renamed"), dict(b, id="replacement"), c]
+        v, _ = self.read([a,b], {a["address"]:quote("2"), b["address"]:quote("99")}, current)
+        self.assertEqual([w["status"] for w in v["wallets"]], ["fresh", "deferred", "deferred"])
+        self.assertEqual(v["wallets"][0]["label"], "Renamed")
+        self.assertEqual(v["subtotal_usdc"], "2")
+        self.assertEqual(v["wallet_count"], 3)
+        self.assertEqual([w["id"] for w in v["wallets"]], [a["id"], "replacement", c["id"]])
+
+    def test_concurrent_overview_defers_during_existing_provider_batch(self):
+        from concurrent.futures import ThreadPoolExecutor
+        a = member(1)
+        entered, release = Event(), Event()
+        def waiting(address):
+            entered.set()
+            assert release.wait(5)
+            return quote("0")
+        with patch.object(watch, "list_wallets", return_value=[a]), patch.object(watch, "read_position_value", side_effect=waiting):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                earlier = pool.submit(watch.overview)
+                try:
+                    self.assertTrue(entered.wait(4))
+                    with self.assertRaises(data.DiscoveryError) as busy:
+                        watch.overview()
+                    self.assertEqual(busy.exception.status, 503)
+                finally:
+                    release.set()
+                self.assertTrue(earlier.result()["complete"])
+
+    def test_shared_provider_field_contract_and_cache_identity(self):
+        address = member(1)["address"]
+        for wallet, val, valid in ((address, "0.001",True), (member(2)["address"],"0",False),
+                                  (address,"NaN",False), (address,"-2",False)):
+            async def provider(*, user):
+                self.assertEqual(user, address)
+                return SimpleNamespace(wallet=wallet, value=Decimal(val))
+            def capture(key, operation):
+                self.assertEqual(key, ("watch", "portfolio", address))
+                return asyncio.run(operation(SimpleNamespace(get_portfolio_value=provider)))
+            with self.subTest(wallet=wallet, value=val), patch.object(data, "public_read", side_effect=capture):
+                if valid:
+                    self.assertEqual(watch.read_position_value(address), {"usdc":"0.001"})
+                else:
+                    with self.assertRaises(UnexpectedResponseError):
+                        watch.read_position_value(address)
+
+    @unittest.skipUnless(os.getenv("POLYSIA_TEST_DATABASE") == "1", "requires isolated PostgreSQL")
+    def test_canonical_readd_and_rename_count_once(self):
+        from uuid import uuid4
+        address = "0x" + uuid4().hex + "abcdef00"
+        a = watch.save_wallet({"address":address, "label":"Temporary overview"})
+        try:
+            b = watch.save_wallet({"address":"0x"+address[2:].upper(), "label":"Renamed overview"})
+            self.assertEqual(a["id"], b["id"])
+            self.assertEqual([w["label"] for w in watch.list_wallets() if w["address"] == address], ["Renamed overview"])
+        finally:
+            watch.dispatch("unwatch", {"id":a["id"]})
