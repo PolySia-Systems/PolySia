@@ -6,10 +6,16 @@ test("public cross-instrument research and same-budget Predictions draft", async
   await page.goto("/");
   await page.getByRole("link", {name:/Explore markets/}).click();
   const family = page.getByLabel("Instrument");
-  const period = page.getByLabel("Period", {exact:true});
+  const period = page.getByRole("combobox", {name:"Period", exact:true});
   await period.selectOption("month");
   const rows = page.locator("#rankings tr");
   await expect(rows.first()).toBeVisible({timeout:30000});
+  const firstProfile = await rows.first().getByRole("button").innerText();
+  if (!firstProfile.startsWith("0x") && firstProfile.length >= 2) {
+    await page.getByLabel("Profile name or wallet address").fill(firstProfile);
+    await page.getByRole("button",{name:"Search",exact:true}).click();
+    await expect(page.locator("#search-results")).toContainText("addressable profiles on this page",{timeout:30000});
+  }
   await rows.nth(0).getByRole("checkbox").check();
   await rows.nth(1).getByRole("checkbox").check();
   await expect(page.locator("#compare article")).toHaveCount(2);

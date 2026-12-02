@@ -176,6 +176,7 @@ def dispatch(name, query):
         if policy == "exit":
             return dict(outcome="No policy match", budget=budget, reason="Public Shadow drafts support holding through resolution. An early-exit requirement excludes that policy.", policy=policy)
         sample = market_sample(address)
+        entry = min(Decimal(budget), Decimal("5.00"))
         book = sample["book"]
         reason = sample.get("reason", "")
         outcome = "Insufficient evidence"
@@ -185,15 +186,15 @@ def dispatch(name, query):
             age = (datetime.now(UTC) - datetime.fromisoformat(book["at"])).total_seconds()
             if not 0 <= age <= 30:
                 reason = "The book is outside the 30-second Shadow freshness limit."
-            elif Decimal(book["minimum_cost"]) > Decimal(budget):
-                reason = "The minimum order including the assumed Shadow fee exceeds this budget at the observed ask."
+            elif Decimal(book["minimum_cost"]) > entry:
+                reason = "The minimum order including the assumed Shadow fee exceeds the research draft’s per-entry cap at the observed ask."
                 outcome = "No match for this sampled buy"
             elif Decimal(book["depth"]) < Decimal(book["minimum"]):
                 reason = "The observed ask depth is below the market minimum."
                 outcome = "No match for this sampled buy"
             else:
                 reason = "This quoted minimum fits the budget. A single observed book cannot establish future depth, copy delay or performance."
-        return dict(sample, outcome=outcome, reason=reason, budget=budget, policy=policy)
+        return dict(sample, outcome=outcome, reason=reason, budget=budget, entry_usd=f"{entry:.2f}", policy=policy)
     family = query.get("family")
     period = store.period_value(query.get("period", "week"))
     if family not in FAMILIES:
