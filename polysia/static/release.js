@@ -4,6 +4,7 @@ const apply = document.querySelector("#update-apply");
 const feedback = document.querySelector("#update-status");
 const refresh = document.querySelector("#update-refresh");
 let selected = null, serial = 0, timer;
+let lastConfirmed = null;
 const phases = {
   unconfigured: "No operator-staged release is configured.",
   withdrawn: "The operator withdrew this release offer.",
@@ -29,13 +30,18 @@ async function readRelease(submit = false) {
     if (request !== serial) return;
     if (!response.ok) throw new Error(data.error || "Could not read release information.");
     selected = data.id || null;
-    feedback.textContent = [phases[data.phase] || "Unknown update state.", data.target, data.detail].filter(Boolean).join(" · ");
+    const summary = [phases[data.phase] || "Unknown update state.", data.target, data.detail].filter(Boolean).join(" · ");
+    lastConfirmed = {summary, at: new Date().toISOString()};
+    feedback.textContent = summary;
     apply.hidden = data.phase !== "staged";
     apply.disabled = false;
     if (["requested","applying","rolling_back"].includes(data.phase)) timer = setTimeout(readRelease, 3000);
   } catch (error) {
     if (request !== serial) return;
-    feedback.textContent = "Waiting for the workspace. " + error.message;
+    selected = null;
+    const failure = submit ? "Installation request unconfirmed." : "Waiting for the workspace.";
+    const previous = lastConfirmed ? " Last confirmed " + lastConfirmed.at + " (stale): " + lastConfirmed.summary : "";
+    feedback.textContent = failure + " " + error.message + previous;
     apply.hidden = true;
     timer = setTimeout(readRelease, 5000);
   }
