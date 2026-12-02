@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><link rel="icon" href="/assets/mark.svg"><link rel="stylesheet" href="/assets/pico.min.css"><link rel="stylesheet" href="/assets/workspace.css"><link rel="stylesheet" href="/assets/joint.css"><script defer src="/assets/joint.js"></script><title>Shared-account replays | PolySia</title></head>
+<body><a class="skip" href="#content">Skip to shared-account replays</a>
+<header class="mast"><div class="frame bar"><a class="brand" href="/"><img src="/assets/mark.svg" alt="" width="34" height="34">PolySia</a><nav aria-label="Workspace"><a href="/">Discovery</a><a href="/#saved">Saved workspace</a><a href="/#runs">Shadow runs</a><a href="/accounts">Wallets</a></nav><a class="ops" href="/operations">Operations</a></div></header>
+<main id="content" class="frame">
+<div class="intro"><div><h1>Shared-account replays</h1><p>Replay two saved strategies against one simulated USD balance and the same finite market depth.</p></div></div>
+<p id="feedback" role="status"></p>
+<div class="joint-layout">
+<aside class="panel stack">
+<h2>Open a replay</h2><form id="open"><label for="saved">Saved replays</label><select id="saved" required><option value="">Select a replay</option></select><button class="outline">Open replay</button></form>
+<details id="setup" open><summary>Create a replay</summary>
+<form id="create">
+<p id="draft-help" class="hint">Choose two saved hold-through-resolution drafts.</p>
+<label>First strategy<select required id="first"></select></label>
+<label>Second strategy<select required id="second"></select></label>
+<label>Shared starting cash (USD)<input required id="cash" type="text" inputmode="decimal" placeholder="20.00" pattern="[0-9]+([.][0-9]{1,2})?"></label>
+<label>Start time (UTC)<input required id="start" type="datetime-local" step="0.001"></label>
+<label>Observation file (JSON)<input required id="tape" type="file" accept=".json,application/json"></label>
+<p class="hint">Upload 1 to 64 recorded observations, up to 256 KiB. At equal receipt times, eligible buys use ascending draft UUID. Each saved draft keeps its entry and budget limits.</p>
+<button id="launch">Create simulated replay</button>
+</form></details>
+<a href="/#saved">Manage saved drafts</a>
+</aside>
+<section class="panel stack" aria-labelledby="account-heading"><h2 id="account-heading" tabindex="-1">Account evidence</h2>
+<p id="empty">Open a saved replay or create one to inspect the shared account.</p>
+<div id="detail" hidden>
+<p id="identity" class="wallet"></p><p id="phase"></p>
+<dl class="balances" id="balances"></dl>
+<div class="run-actions" id="actions"><button id="step">Step once</button><button class="outline" id="run">Run remaining tape</button><button class="outline" id="stop" hidden>Stop after this step</button><button class="outline" id="refresh">Refresh evidence</button><button class="outline" id="release" hidden>Release restored replay</button></div>
+<p class="hint">Each step records one decision or matches one approved simulated order. Closing the page stops requesting further steps.</p>
+<h3>Strategy allocations</h3><div id="members"></div>
+<h3>Decision history</h3><ol id="history"></ol>
+<a id="export" download>Download full replay evidence</a>
+</div></section>
+</div></main></body></html>

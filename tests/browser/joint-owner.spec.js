@@ -1,0 +1,68 @@
+import {test, expect} from "@playwright/test";
+
+const anchor = 1800000000000;
+const leader = "0x" + "1".repeat(40);
+const buy = {id:"buy", leader, asset:"YES01", side:"BUY", source_ms:anchor + 500, received_ms:anchor + 1000,
+  shares:"10", price:"0.50", book:{source_ms:anchor + 700, received_ms:anchor + 900, bid:"0.49", ask:"0.50",
+    bid_size:"10", ask_size:"5", minimum:"1", tick:"0.01"}};
+const file = content => ({name:"recorded.json", mimeType:"application/json", buffer:Buffer.from(content)});
+
+test("launch, retry, reopen and control two saved revisions on one Shadow account", async ({page,request},testInfo) => {
+  await page.goto("/#runs");
+  await page.getByRole("link",{name:"Shared-account replays"}).click();
+  const first = page.getByLabel("First strategy");
+  const second = page.getByLabel("Second strategy");
+  const amber = first.locator("option").filter({hasText:"Amber test strategy"});
+  const violet = first.locator("option").filter({hasText:"Violet test strategy"});
+  const a = await amber.getAttribute("value"), b = await violet.getAttribute("value");
+  const earliest = a < b ? "Amber" : "Violet";
+  await first.selectOption(a);
+  await second.selectOption(a);
+  await page.getByLabel("Shared starting cash").fill("4.04");
+  await page.getByLabel("Start time").fill("2027-01-15T08:00:00");
+  await page.getByLabel("Observation file").setInputFiles(file("bad"));
+  const launch = page.getByRole("button",{name:"Create simulated replay"});
+  await launch.click();
+  await expect(page.getByRole("status")).toContainText("distinct");
+  await second.selectOption(b);
+  await launch.click();
+  await expect(page.getByRole("status")).toContainText("could not proceed");
+  await page.getByLabel("Observation file").setInputFiles(file(JSON.stringify([buy])));
+  let startPayload;
+  await page.route("**/api/joint-start",async route => {
+    startPayload = route.request().postDataJSON();
+    const committed = await route.fetch();
+    expect(committed.ok()).toBeTruthy();
+    await route.abort();
+  },{times:1});
+  await launch.click();
+  await expect(page.getByRole("status")).toContainText("retrying");
+  await launch.click();
+  const replay = startPayload.replay;
+  await expect(page).toHaveURL(new RegExp(replay));
+  const matches = (await (await request.get("/api/joint-list")).json()).replays.filter(r => r.id === replay);
+  expect(matches).toHaveLength(1);
+  const before = await (await request.get("/api/joint-report?replay=" + replay)).json();
+  await page.getByRole("button",{name:"Step once"}).click();
+  await expect(page.locator("#phase")).toContainText("Pending BUY");
+  const stale = await request.post("/api/joint-step",{headers:{Origin:new URL(page.url()).origin},
+    data:{replay,version:before.version}});
+  expect(stale.status()).toBe(409);
+  await page.getByRole("button",{name:"Pause entries for " + earliest + " test strategy"}).click();
+  await expect(page.locator("#history")).toContainText("unsent_entry_suppressed");
+  await page.reload();
+  await expect(page.locator("#identity")).toHaveText(replay);
+  await expect(page.locator("#members")).toContainText("Entries paused");
+  await page.getByRole("button",{name:"Run remaining tape"}).click();
+  await expect(page.locator("#phase")).toContainText("Replay finished");
+  await expect(page.locator("#history")).toContainText("4.00 shares at $0.5");
+  const evidence = await (await request.get("/api/joint-report?replay=" + replay)).json();
+  expect(Number(evidence.shared_spendable_usd)).toBe(2.02);
+  expect(Number(evidence.reserved_usd)).toBe(0);
+  expect(Number(evidence.state.fees_usd)).toBe(.02);
+  await page.setViewportSize({width:390,height:844});
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  await page.screenshot({path:testInfo.outputPath("joint-finished-mobile.png"),fullPage:true});
+  await page.setViewportSize({width:1366,height:880});
+  await page.screenshot({path:testInfo.outputPath("joint-finished-desktop.png"),fullPage:true});
+});
