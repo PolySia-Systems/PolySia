@@ -16,7 +16,7 @@ The Master Plan owns the full criteria. This file maps them to milestones and ob
 | A02 | Builder and run lifecycle | M1 draft/preview; M2/M3 supported run/account lifecycle | partial | [M1](reviews/m1.md), [M2](reviews/m2.md) |
 | A03 | Policy edge cases | M2; relevant real execution at M4 | partial | [M2 bounded cycle](reviews/m2.md) |
 | A04 | Source action and sizing | M2; selected protocol/account at M4 | partial | [M2 bounded cycle](reviews/m2.md) |
-| A05 | Concurrent strategies | When offered; intended coordinated scope by M5 | partial | [M2 bounded cycle](reviews/m2.md) |
+| A05 | Concurrent strategies | When offered; intended coordinated scope by M5 | partial | [M2 bounded cycle](reviews/m2.md), [shared replay](reviews/m5-joint-shadow.md) |
 | A06 | Coverage and search | M1 declared scope; broader discovery by M5 | partial | [M1 scope and limits](reviews/m1.md), [M5 research and UTC report](reviews/m5-discovery.md) |
 | A07 | Ranking versus copying | M1 explanations; M2/M4 simulation/execution subset | partial | [M1](reviews/m1.md), [M2](reviews/m2.md), [M5 research and UTC report](reviews/m5-discovery.md) |
 | A08 | Optional provider lifecycle | Only when an optional provider is offered | unverified | None |
@@ -25,10 +25,10 @@ The Master Plan owns the full criteria. This file maps them to milestones and ob
 | A11 | Everyday configuration | First offered setting; financial revisions by M2/M4 | partial | [M1](reviews/m1.md), [M2](reviews/m2.md) |
 | A12 | Operator journey | M0 documented foundation; M1 installed access; broader maintenance by M5 | partial | [M0 candidate and independent review](reviews/m0.md), [watch and recovery](reviews/watch-recovery.md) |
 | A13 | Component removal and return | M2 worker lifecycle; M4 financial handover | partial | [M2 bounded cycle](reviews/m2.md) |
-| A14 | Load and pause | M2 declared Shadow load; M4 live load/control | partial | [M2 bounded cycle](reviews/m2.md) |
+| A14 | Load and pause | M2 declared Shadow load; M4 live load/control | partial | [M2 bounded cycle](reviews/m2.md), [shared replay](reviews/m5-joint-shadow.md) |
 | A15 | Data recovery and comparison | First persistent observation; claimed comparisons when offered | partial | [M1](reviews/m1.md), [M2](reviews/m2.md), [M5 research and UTC report](reviews/m5-discovery.md) |
-| A16 | Financial evidence and export | M2 simulated evidence; M4 actual evidence; maintenance export by M5 | partial | [M2 bounded cycle](reviews/m2.md), [M5 research and UTC report](reviews/m5-discovery.md) |
-| A17 | Update and host loss | First supported release/update/recovery; full owner maintenance by M5 | partial | [Watch and recovery](reviews/watch-recovery.md) |
+| A16 | Financial evidence and export | M2 simulated evidence; M4 actual evidence; maintenance export by M5 | partial | [M2 bounded cycle](reviews/m2.md), [M5 research and UTC report](reviews/m5-discovery.md), [shared replay](reviews/m5-joint-shadow.md) |
+| A17 | Update and host loss | First supported release/update/recovery; full owner maintenance by M5 | partial | [Watch and recovery](reviews/watch-recovery.md), [shared replay](reviews/m5-joint-shadow.md) |
 | A18 | Execution continuity | M0 and every meaningful handoff | partial | [M0 candidate and independent review](reviews/m0.md) |
 | A19 | Trusted acceptance and input boundaries | M0 harness; financial effect boundary before M4 | partial | [M0 candidate and independent review](reviews/m0.md) |
 
