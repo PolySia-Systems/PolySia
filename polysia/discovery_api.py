@@ -8,7 +8,7 @@ import psycopg
 
 from polysia import discovery_data as data, discovery_schema as store
 from polysia.discovery_data import DiscoveryError
-from polysia import explore, shadow_workspace, watch_accounts
+from polysia import explore, release_request, shadow_workspace, watch_accounts
 
 
 ROUTES = {"leaderboard": "GET", "trader": "GET", "workspace": "GET", "selection": "POST",
@@ -16,6 +16,7 @@ ROUTES = {"leaderboard": "GET", "trader": "GET", "workspace": "GET", "selection"
 
 
 WATCH_ROUTES = {"resolve-wallet":"GET", "watched":"GET", "watch-view":"GET", "watch":"POST", "unwatch":"POST"}
+ROUTES.update({"release-status":"GET", "release-request":"POST"})
 ROUTES.update(WATCH_ROUTES)
 ROUTES.update(shadow_workspace.ROUTES)
 ROUTES.update(explore.ROUTES)
@@ -81,6 +82,8 @@ def _dispatch(handler, method, name):
             raise DiscoveryError(403, "Save changes from the same PolySia workspace tab.")
         _fields(query, ())
         body = _body(handler)
+        if name == "release-request":
+            return release_request.request(body)
         if name in WATCH_ROUTES:
             return watch_accounts.dispatch(name, body)
         if name in shadow_workspace.ROUTES:
@@ -97,6 +100,9 @@ def _dispatch(handler, method, name):
         return watch_accounts.dispatch(name, query)
     if name in shadow_workspace.ROUTES:
         return shadow_workspace.dispatch(name, query)
+    if name == "release-status":
+        _fields(query, ())
+        return release_request.notice()
     if name in explore.ROUTES:
         return explore.dispatch(name, query)
     if name == "workspace":

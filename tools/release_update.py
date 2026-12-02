@@ -1,0 +1,286 @@
+"""Apply operator-qualified application images to one installed, nontrading Linux workspace."""
+import argparse
+from contextlib import contextmanager
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from uuid import uuid4
+
+from ops import status
+
+
+SHA = r"[a-f0-9]{40}"
+IMAGE = r"sha256:[a-f0-9]{64}"
+COMPATIBLE = ("compose.yaml", "deploy/001-owner.sql", "polysia/foundation.py",
+              "polysia/discovery_schema.py", "polysia/shadow_store.py", "polysia/joint_shadow.py",
+              "polysia/watch_accounts.py")
+SERVICES = ("app", "shadow-worker")
+# Only read control flags. An operator must resolve in-flight work before changing code.
+QUIET = """SELECT NOT EXISTS(SELECT FROM shadow_runs WHERE state->>'supervised' = 'true'
+OR state->>'pending' IS NOT NULL OR state->>'poll_token' IS NOT NULL)
+AND NOT EXISTS(SELECT FROM shadow_joint_replays WHERE state->>'pending' IS NOT NULL)"""
+
+
+class UpdateError(Exception):
+    pass
+
+
+def check(ok, message):
+    if not ok:
+        raise UpdateError(message)
+
+
+def command(*args, env=None, timeout=100):
+    proc = subprocess.run(args, text=True, capture_output=True, timeout=timeout, env=env)
+    check(proc.returncode == 0, "Host command failed: " + " ".join(args[:2]) + ". Inspect the local service.")
+    return proc.stdout.strip()
+
+
+def inspect(kind, name):
+    return json.loads(command("docker", kind, "inspect", name))[0]
+
+
+def write_json(path, data, mode):
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as tmp:
+        name = Path(tmp.name)
+        os.fchmod(tmp.fileno(), mode)
+        json.dump(data, tmp)
+        tmp.flush()
+        os.fsync(tmp.fileno())
+    try:
+        os.replace(name, path)
+        fd = os.open(path.parent, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    finally:
+        name.unlink(missing_ok=True)
+
+
+class Installation:
+    def __init__(self, project, port):
+        check(re.fullmatch(r"polysia-[a-z0-9-]{1,30}", project) and 1 <= port <= 65535,
+              "Invalid installation name or loopback port.")
+        self.project, self.port = project, port
+        self.root = Path("/opt") / project
+        check(self.root.is_dir() and self.root.resolve() == self.root, "Missing installation root.")
+        self.control = self.root / "maintenance"
+        self.control.mkdir(mode=0o700, exist_ok=True)
+        for directory in (self.root, self.control):
+            st = directory.lstat()
+            check(stat.S_ISDIR(st.st_mode) and st.st_uid == 0 and not st.st_mode & 0o022,
+                  "The installation and maintenance directories must be root-controlled.")
+        self.manifest = self.control / "approved.json"
+        self.state = self.volume("update-state")
+        self.inbox = self.volume("update-inbox")
+
+    def volume(self, name):
+        data = inspect("volume", self.project+"_"+name)
+        labels = data.get("Labels") or {}
+        check(data["Driver"] == "local" and not data.get("Options")
+              and labels.get("com.docker.compose.project") == self.project
+              and labels.get("com.docker.compose.volume") == name, "Unexpected maintenance volume.")
+        return Path(data["Mountpoint"])
+
+    @contextmanager
+    def lock(self):
+        with (self.control / "lock").open("a") as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX)
+            yield
+
+    def release(self, revision):
+        check(re.fullmatch(SHA, revision), "Expected a full source revision.")
+        path = self.root / "releases" / revision
+        check(path.is_dir() and path.resolve() == path, "The installed release directory is unavailable.")
+        check((path/"polysia/release.txt").read_text().strip() == revision, "Source revision mismatch.")
+        return path
+
+    def compose(self, release, *args):
+        env = dict(PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                   POLYSIA_PROJECT=self.project, POLYSIA_PORT=str(self.port),
+                   POLYSIA_EXECUTION_MODE="shadow", POLYSIA_LIVE_ENABLED="false")
+        return command("docker", "compose", "--env-file", "/dev/null", "--project-name", self.project,
+                       "--file", str(release/"compose.yaml"), *args, env=env, timeout=150)
+
+    def image_revision(self, image):
+        check(re.fullmatch(IMAGE, image), "Expected an exact local image ID.")
+        check(inspect("image", image)["Id"] == image, "Qualified image unavailable.")
+        return command("docker","run","--rm","--network","none","--read-only","--cap-drop","ALL",
+                       "--entrypoint","cat",image,"/app/polysia/release.txt")
+
+    def services(self, *, resuming=False):
+        images = []
+        for name in SERVICES:
+            container = self.project+"-"+name+"-1"
+            if resuming and not command("docker","container","ls","-aq","--filter","name=^/"+container+"$"):
+                # Compose can be interrupted between removal and creation.
+                continue
+            info = inspect("container", container)
+            labels = info["Config"]["Labels"]
+            check(labels.get("com.docker.compose.project") == self.project
+                  and labels.get("com.docker.compose.service") == name, "Unexpected service identity.")
+            images.append(info["Image"])
+        return images
+
+    def publish(self, job):
+        write_json(self.manifest, job, 0o600)
+        write_json(self.state/"notice.json", {key:job[key] for key in ("id","target","phase","detail")}, 0o644)
+
+    def enable(self):
+        agent = self.control/"agent"
+        agent.mkdir(mode=0o700, exist_ok=True)
+        for name in ("ops.py", "release_update.py"):
+            shutil.copyfile(Path(__file__).with_name(name), agent/name)
+        unit = self.project+"-update"
+        definitions = {
+            "service": f"""[Unit]
+Description=Apply a staged PolySia release for {self.project}
+After=docker.service
+Requires=docker.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 {agent}/release_update.py --project {self.project} --port {self.port} process
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=480
+UMask=0077
+[Install]
+WantedBy=multi-user.target
+""",
+            "path": f"""[Unit]
+Description=Watch for an owner update request for {self.project}
+After=docker.service
+[Path]
+PathChanged={self.inbox}
+Unit={unit}.service
+[Install]
+WantedBy=multi-user.target
+"""
+        }
+        for kind, body in definitions.items():
+            dest = Path("/etc/systemd/system")/(unit+"."+kind)
+            check(not dest.is_symlink() and (not dest.exists() or dest.read_text() == body),
+                  "The installation has a different update unit. Inspect it before changing the service.")
+            dest.write_text(body, encoding="utf-8")
+        command("systemctl", "daemon-reload")
+        command("systemctl", "enable", unit+".service", unit+".path")
+        command("systemctl", "start", unit+".path")
+
+    def stage(self, revision, image):
+        command("systemctl", "is-active", self.project+"-update.path")
+        if self.manifest.exists():
+            last = json.loads(self.manifest.read_text())
+            check(last["phase"] in ("failed","verified") or
+                  (last["phase"] == "staged" and not (self.inbox/last["id"]).exists()),
+                  "A release request is still in progress.")
+        health = status(self.project,self.port)
+        check(health.get("ready") and health.get("mode") == "shadow" and health.get("live_enabled") is False,
+              "The current Shadow installation must be healthy.")
+        previous = health.get("release",{}).get("source_revision") or ""
+        old, target = self.release(previous), self.release(revision)
+        check(previous != revision and (self.root/"current").resolve() == old, "Current release mismatch.")
+        check(all((old/f).read_bytes() == (target/f).read_bytes() for f in COMPATIBLE),
+              "This upgrade changes deployment or storage definitions. Use the operator migration path.")
+        before = self.services()
+        check(before[0] == before[1] and self.image_revision(before[0]) == previous
+              and self.image_revision(image) == revision, "Installed or qualified image identity differs.")
+        # Keep both exact images reachable during a partially completed rollout.
+        command("docker","image","tag",before[0],self.project+"-qualified:"+previous)
+        command("docker","image","tag",image,self.project+"-qualified:"+revision)
+        os.chown(self.inbox, 65534, 65534)
+        os.chmod(self.inbox, 0o700)
+        self.publish(dict(id=uuid4().hex, phase="staged", detail="", base=previous, target=revision,
+                          before=before[0], image=image))
+
+    def apply(self, job):
+        old, target = self.release(job["base"]), self.release(job["target"])
+        check((self.root/"current").resolve() in (old,target), "Another installation replaced this release.")
+        check(all(x in (job["before"],job["image"]) for x in self.services(resuming=job["phase"] in ("failed","applying"))),
+              "The running application differs from the staged images.")
+        check(self.image_revision(job["image"]) == job["target"], "The staged image failed verification.")
+        self.publish(dict(job,phase="applying",detail=""))
+        if self.compose(old,"exec","-T","--user","nobody","db","psql","-XqAt","-v","ON_ERROR_STOP=1",
+                        "-d","polysia","-c",QUIET) != "t":
+            raise UpdateError("Pause active supervision and resolve pending Shadow work before retrying.")
+        # The workspace is offline during the second check, which fences UI/worker writes.
+        self.compose(old,"stop",*reversed(SERVICES))
+        if self.compose(old,"exec","-T","--user","nobody","db","psql","-XqAt","-v","ON_ERROR_STOP=1",
+                        "-d","polysia","-c",QUIET) != "t":
+            self.compose(old,"start",*SERVICES)
+            raise UpdateError("Activity changed during update. Previous services were restarted.")
+        command("docker","image","tag",job["image"],self.project+"-app")
+        self.compose(target,"up","--no-deps","--no-build","--pull","never","-d","--wait",
+                     "--wait-timeout","90",*SERVICES)
+        health = status(self.project,self.port)
+        check(self.services() == [job["image"]]*2 and health.get("ready") and health.get("live_enabled") is False
+              and health.get("release",{}).get("source_revision") == job["target"],
+              "The updated services have not verified the target image and revision.")
+        link = self.root/(".current-"+job["id"])
+        link.unlink(missing_ok=True)
+        link.symlink_to(target)
+        os.replace(link,self.root/"current")
+        self.publish(dict(job,phase="verified",detail=""))
+
+    def process(self, retry=False):
+        if not self.manifest.exists():
+            return
+        job = json.loads(self.manifest.read_text())
+        # Recover an interrupted publication from the trusted host record.
+        notice = self.state/"notice.json"
+        if not notice.is_file() or json.loads(notice.read_text()).get("phase") != job["phase"] or json.loads(notice.read_text()).get("id") != job["id"]:
+            self.publish(job)
+        if job["phase"] == "verified":
+            return
+        marker = self.inbox / job["id"]
+        if job["phase"] == "staged" and not marker.exists():
+            return
+        if job["phase"] == "failed" and not retry:
+            return
+        check(stat.S_ISDIR(marker.lstat().st_mode), "Invalid release request marker.")
+        try:
+            self.apply(job)
+        except (UpdateError, OSError, subprocess.SubprocessError) as error:
+            detail = str(error) if isinstance(error, UpdateError) else "Host operation interrupted. Inspect and retry."
+            self.publish(dict(job,phase="failed",detail=detail))
+            raise
+        marker.rmdir()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--project",required=True)
+    parser.add_argument("--port",type=int,required=True)
+    actions = parser.add_subparsers(dest="action",required=True)
+    stage = actions.add_parser("stage",help="Offer one operator-qualified immutable local image.")
+    stage.add_argument("revision")
+    stage.add_argument("image")
+    for action in ("enable","process","retry","status"):
+        actions.add_parser(action)
+    args = parser.parse_args()
+    check(os.geteuid() == 0, "Run this host operator command with installation privileges.")
+    install = Installation(args.project,args.port)
+    if args.action == "enable":
+        install.enable()
+        return
+    with install.lock():
+        if args.action == "stage":
+            install.stage(args.revision,args.image)
+        elif args.action != "status":
+            install.process(retry=args.action == "retry")
+        if install.manifest.exists():
+            print(json.dumps(json.loads(install.manifest.read_text()),sort_keys=True))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (UpdateError, OSError, ValueError, subprocess.SubprocessError) as exc:
+        sys.exit(str(exc) if isinstance(exc,UpdateError) else "Release operation interrupted. Inspect local status.")
