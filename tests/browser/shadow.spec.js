@@ -1,6 +1,6 @@
 import {test, expect} from "@playwright/test";
 
-test("saved revision opens one Shadow run with matching controls and export", async ({page}) => {
+test("saved revision opens one Shadow run with matching controls and export", {tag:"@public-provider"}, async ({page}) => {
   const name = "Shadow QA " + Date.now();
   await page.goto("/");
   await page.locator("#board-rows .trader").first().click({timeout:30000});
