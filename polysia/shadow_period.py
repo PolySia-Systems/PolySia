@@ -37,6 +37,11 @@ def number(value):
     return amount
 
 
+def period_amount(amount):
+    """Emit the recorded precision, including trailing zeros, in fixed-point notation."""
+    return format(amount, "f")
+
+
 @dataclass
 class Holding:
     units: Decimal = Decimal(0)
@@ -47,9 +52,9 @@ class Holding:
     settlement: str = "unresolved"
 
     def snapshot(self):
-        return dict(open_units=str(self.units), purchase_cost_usd=str(self.purchase_cost),
-                    fees_usd=str(self.fees), receivable_usd=str(self.receivable),
-                    returned_usd=str(self.returned), settlement=self.settlement)
+        return dict(open_units=period_amount(self.units), purchase_cost_usd=period_amount(self.purchase_cost),
+                    fees_usd=period_amount(self.fees), receivable_usd=period_amount(self.receivable),
+                    returned_usd=period_amount(self.returned), settlement=self.settlement)
 
 
 @dataclass
@@ -129,10 +134,10 @@ class Ledger:
         cash = self.cash
         reserved = sum((amount for _, _, amount in self.pending.values()), Decimal(0))
         receivable = sum((h.receivable for h in self.holdings.values()), Decimal(0))
-        return dict(cash_usd=str(cash), reserved_usd=str(reserved), spendable_usd="0" if self.disputes else str(cash - reserved),
-                    receivable_usd=str(receivable), pending_intents=len(self.pending),
-                    allocated_usd=str(self.allocated), buy_gross_usd=str(self.buys),
-                    sale_gross_usd=str(self.sales), fees_usd=str(self.fees), returned_usd=str(self.returned),
+        return dict(cash_usd=period_amount(cash), reserved_usd=period_amount(reserved), spendable_usd="0" if self.disputes else period_amount(cash - reserved),
+                    receivable_usd=period_amount(receivable), pending_intents=len(self.pending),
+                    allocated_usd=period_amount(self.allocated), buy_gross_usd=period_amount(self.buys),
+                    sale_gross_usd=period_amount(self.sales), fees_usd=period_amount(self.fees), returned_usd=period_amount(self.returned),
                     assets={asset: h.snapshot() for asset, h in sorted(self.holdings.items())})
 
 
@@ -205,7 +210,7 @@ def period_evidence(db, run_id, first, last, *, activated_ms):
     if opening is None:
         opening = closing
     flows = None if issue else {
-        key: str(Decimal(closing[key]) - Decimal(opening[key]))
+        key: period_amount(Decimal(closing[key]) - Decimal(opening[key]))
         for key in ("allocated_usd", "buy_gross_usd", "sale_gross_usd", "fees_usd", "returned_usd", "cash_usd")
     }
     return dict(first_utc=first, last_utc=last, start_ms=start, end_exclusive_ms=stop,

@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from polysia import joint_shadow
 from polysia.foundation import connect, validate_mode
-from polysia.shadow_period import Ledger, bounds, number
+from polysia.shadow_period import Ledger, bounds, number, period_amount
 
 
 FLOWS = ("buy_gross_usd", "sale_gross_usd", "fees_usd", "returned_usd")
@@ -131,15 +131,15 @@ class SharedJournal:
             allocations[key] = dict(available_usd=saved["cash_usd"], **{k:saved[k] for k in (
                 "reserved_usd", "receivable_usd", "pending_intents", "assets", *FLOWS)})
             allocations[key]["commitments"] = {identity:dict(asset=asset, side=side,
-                requested_units=self.orders[identity]["size"], reserved_usd=str(reserve))
+                requested_units=period_amount(number(self.orders[identity]["size"])), reserved_usd=period_amount(reserve))
                 for identity,(asset,side,reserve) in member.pending.items()}
             for field in totals:
                 totals[field] += Decimal(saved[field])
             pending += saved["pending_intents"]
         cash = self.cash()
         held = any(m.disputes for m in self.members.values())
-        return dict(cash_usd=str(cash), spendable_usd="0" if held else str(cash-totals["reserved_usd"]),
-                    pending_intents=pending, members=allocations, **{k:str(v) for k,v in totals.items()})
+        return dict(cash_usd=period_amount(cash), spendable_usd="0" if held else period_amount(cash-totals["reserved_usd"]),
+                    pending_intents=pending, members=allocations, **{k:period_amount(v) for k,v in totals.items()})
 
     def check_current(self, state):
         if self.terminal != {asset:number(row["payout"]) for asset,row in state["terminal"].items()}:
@@ -181,7 +181,7 @@ def common(left, right):
 
 def activity(opening, closing):
     def delta(a, b):
-        return {k:str(Decimal(b[k])-Decimal(a[k])) if a[k] is not None and b[k] is not None else None for k in FLOWS}
+        return {k:period_amount(Decimal(b[k])-Decimal(a[k])) if a[k] is not None and b[k] is not None else None for k in FLOWS}
     return dict(delta(opening, closing), members={k:delta(a, closing["members"][k]) for k,a in opening["members"].items()})
 
 
@@ -231,6 +231,12 @@ def period_report(run, request, cfg, state, first, last, captured_ms):
     try:
         if cfg.get("snapshot_sha256") != joint_shadow.snapshot_digest(request,cfg):
             raise ValueError("Frozen strategy inputs disagree with their recorded digest")
+        revisions = request["revisions"]
+        members = cfg["members"]
+        if (len(revisions) != 2 or revisions.keys() != members.keys() or members.keys() != state["members"].keys()
+                or any(type(rev) is not int or rev < 1 or members[key]["revision"] != rev
+                       for key, rev in revisions.items())):
+            raise ValueError("Strategy allocations disagree with the frozen revisions")
         ledger = SharedJournal(request, cfg, state)
         activation = request["start_ms"]
         rows = [dict(kind="activation", booked_ms=activation, received_ms=activation), *state["journal"]]

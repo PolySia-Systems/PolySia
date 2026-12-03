@@ -20,6 +20,36 @@ function validDay(day:string) {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0,10)===day;
 }
 
+// A legacy booking can leave individual boundary facts unknown. A reconciled
+// projection must carry a value for every reported financial fact.
+function hasUnknownFact(value:unknown):boolean {
+  return value===null || (typeof value==="object" && Object.values(value).some(hasUnknownFact));
+}
+
+function verifyPeriod(report:JointPeriodReport,previous:JointPeriodReport|null) {
+  const {period,revisions}=report;
+  const members=Object.keys(revisions);
+  const sameMembers=(map:object)=>Object.keys(map).length===members.length && members.every(id=>Object.hasOwn(map,id));
+  const projections=[period.opening,period.closing,period.activity];
+  if (!sameMembers(report.member_names) || projections.some(row=>row && !sameMembers(row.members)) ||
+      period.decisions.some(row=>row.member!==null && !Object.hasOwn(revisions,row.member)))
+    throw new Error("The period allocations do not match the saved strategy revisions.");
+  if (previous && (previous.policy.snapshot_sha256!==report.policy.snapshot_sha256 ||
+      members.some(id=>revisions[id]!==previous.revisions[id])))
+    throw new Error("The frozen strategy revisions or account policy changed between period reports.");
+  const start=Date.parse(period.from+"T00:00:00Z");
+  const stop=Date.parse(period.through+"T00:00:00Z")+86400000;
+  const invalidDecision=period.decisions.some((row,index)=>
+    row.earliest_ms>row.latest_ms || row.latest_ms>period.as_of_ms ||
+    row.latest_ms<start || row.earliest_ms>=stop ||
+    row.occurred_ms!==(row.earliest_ms===row.latest_ms ? row.earliest_ms : null) ||
+    (index>0 && row.sequence<=period.decisions[index-1].sequence));
+  if (invalidDecision || period.end_exclusive_ms!==stop ||
+      (period.status==="reconciled" && (period.as_of_ms<start || !report.policy.snapshot_sha256 || projections.some(hasUnknownFact))) ||
+      (period.status==="incomplete" && !period.limitations.length))
+    throw new Error("The period status and its available financial evidence disagree.");
+}
+
 function Statement({opening,closing}:{opening:Balance|null;closing:Balance|null}) {
   const rows=[["Cash","cash_usd"],["Spendable","spendable_usd"],["Reserved","reserved_usd"],
     ["Awaiting settlement","receivable_usd"],["Cumulative fees","fees_usd"]] as const;
@@ -103,14 +133,9 @@ export function JointPeriod() {
     const params=new URLSearchParams({replay:id,...dates});
     const result=await api("joint-period?"+params);
     if (!isJointPeriodReport(result) || result.joint_replay!==id || result.period.from!==dates.from ||
-        result.period.through!==dates.through || result.mode!==(forward ? "joint_shadow_forward" : "joint_shadow_replay") ||
-        Object.keys(result.member_names).length!==2 || Object.keys(result.member_names).some(key=>!isAccountId(key)))
+        result.period.through!==dates.through || result.mode!==(forward ? "joint_shadow_forward" : "joint_shadow_replay"))
       throw new Error("Could not verify the account and dates in the period report.");
-    const known=result.member_names;
-    for (const snapshot of [result.period.opening,result.period.closing,result.period.activity]) {
-      if (snapshot && Object.keys(snapshot.members).some(key=>!Object.hasOwn(known,key)))
-        throw new Error("The period report includes another strategy allocation.");
-    }
+    verifyPeriod(result,shown);
     return result;
   },onSuccess:setShown,retry:false});
   return <><Navigation area="shadow"/><main id="content" className="frame forward-workspace">

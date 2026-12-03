@@ -402,6 +402,22 @@ class ShadowCycle(unittest.TestCase):
             self.assertEqual(Decimal(holding["open_units"]), 0)
         self.assertEqual(Decimal(settled["closing_cash_usd"]), Decimal(report(run)["state"]["cash"]))
 
+    def test_period_fractional_return_preserves_exact_fixed_point_text(self):
+        run = self.run_id()
+        buy = event("buy")
+        buy["book"].update(ask_size="0.01", minimum="0.01")
+        replay(run, [buy, event("resolution","RESOLVE",offset=2000,payout="0.000001")])
+        day = ("2027-01-15","2027-01-15")
+        pending = report(run, export=True, dates=day)["period"]
+        self.assertEqual(pending["closing"]["receivable_usd"],"0.00000001")
+        replay(run, [event("clock","TICK",offset=86400000+1000)])
+        next_day = ("2027-01-16","2027-01-16")
+        period = report(run, export=True, dates=next_day)["period"]
+        self.assertEqual(period["opening"],pending["closing"])
+        self.assertEqual(period["cash_change_usd"],"0.00000001")
+        self.assertEqual(period["activity"]["returned_usd"],"0.00000001")
+        self.assertEqual(period["closing"]["assets"]["YES01"]["returned_usd"],"0.00000001")
+
     def test_period_legacy_fields_unknown_financial_entries_and_unusable_fills(self):
         from psycopg.types.json import Jsonb
         from polysia.shadow_store import append
