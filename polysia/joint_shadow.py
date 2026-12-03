@@ -7,7 +7,7 @@ from uuid import uuid5
 
 from psycopg.types.json import Jsonb
 
-from polysia.foundation import connect, validate_mode
+from polysia.foundation import connect, required_package_version, validate_mode
 from polysia.joint_tape import PRIORITY, canonical_request, current_book, schedule
 from polysia.shadow_cycle import CENT, MAX_DELAY_MS, fee
 
@@ -68,7 +68,8 @@ def create(run, drafts, cash, start_ms, events, *, recorded=None):
         if recorded and any(member["leader"] != origin["leader"] for member in members.values()):
             raise ValueError("Choose two drafts following the recorded wallet.")
         config = dict(mode="joint_shadow_replay", model_version=MODEL_VERSION, members=members, priority=PRIORITY,
-                      schedule=schedule(request, members), engine="NautilusTrader 2.0.0rc10",
+                      schedule=schedule(request, members),
+                      engine=f"NautilusTrader {required_package_version('nautilus-trader')}",
                       fee_model="1% of gross, rounded up to 0.000001 simulated USD",
                       settlement_model="Payout becomes spendable at the first event at least 60 seconds after receipt.",
                       valuation="Open shares are unmarked. Outcomes apply only to this replay.")

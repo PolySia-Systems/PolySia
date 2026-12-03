@@ -31,9 +31,27 @@ UI_ASSETS = {
     "/ui/" + asset.name: asset for asset in UI.glob("workspace-*")
     if asset.is_file() and re.fullmatch(r"workspace-[A-Za-z0-9_-]+\.(js|css)", asset.name)
 }
-WORKSPACE_ENTRIES = {
-    asset.suffix[1:]: path for path, asset in UI_ASSETS.items()
-}
+WORKSPACE_ENTRIES = {}
+for suffix in (".css", ".js"):
+    entries = [path for path, asset in UI_ASSETS.items() if asset.suffix == suffix]
+    if len(entries) == 1:
+        WORKSPACE_ENTRIES[suffix[1:]] = entries[0]
+
+
+def asset_present(asset):
+    try:
+        return asset.is_file() and asset.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def missing_entry_assets():
+    return [f"ui/workspace-*.{kind}" for kind in ("css", "js")
+            if kind not in WORKSPACE_ENTRIES or not asset_present(UI_ASSETS[WORKSPACE_ENTRIES[kind]])]
+
+
+def missing_discovery_assets():
+    return [f"static/{name}" for name, _ in ASSETS.values() if not asset_present(STATIC / name)]
 
 
 def handle(handler, method, path):

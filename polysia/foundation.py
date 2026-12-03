@@ -4,7 +4,6 @@ import argparse
 from weakref import finalize
 from functools import cache
 from importlib.metadata import PackageNotFoundError, version
-from importlib.util import find_spec
 import json
 import os
 from pathlib import Path
@@ -17,6 +16,25 @@ import psycopg
 
 
 SCHEMA_VERSION = 1
+
+# Match the columns used by installed workspace queries. Readiness inspects
+# PostgreSQL's catalog only, without scanning any workspace or financial rows.
+REQUIRED_COLUMNS = {
+    "schema_migrations": dict(version="integer"),
+    "foundation_probes": dict(id="uuid", created_at="timestamp with time zone"),
+    "discovery_selections": dict(address="text", name="text", evidence="jsonb",
+                                 saved_at="timestamp with time zone"),
+    "discovery_drafts": dict(id="uuid", revision="integer", address="text", name="text",
+                             budget_usd="numeric(10,2)", entry_usd="numeric(10,2)",
+                             policy_version="integer", updated_at="timestamp with time zone"),
+    "discovery_settings": dict(singleton="boolean", period="text", revision="integer"),
+    "watched_wallets": dict(id="uuid", address="text", label="text"),
+    "shadow_runs": dict(id="uuid", config="jsonb", state="jsonb"),
+    "shadow_journal": dict(seq="bigint", run_id="uuid", kind="text", occurred_ms="bigint", evidence="jsonb"),
+    "shadow_observations": dict(run_id="uuid", source_id="text", event="jsonb"),
+    "shadow_intents": dict(id="uuid", run_id="uuid", seq="bigint", asset="text", intent="jsonb", result="jsonb"),
+    "shadow_joint_replays": dict(id="uuid", request="jsonb", config="jsonb", state="jsonb"),
+}
 
 
 def validate_mode():
@@ -65,6 +83,8 @@ def connect():
 
 
 def migrate():
+    from polysia import discovery_schema, joint_shadow, shadow_store
+
     validate_mode()
     with database() as db:
         db.execute("SELECT pg_advisory_xact_lock(81074001)")
@@ -75,14 +95,8 @@ def migrate():
             db.execute("INSERT INTO schema_migrations VALUES (%s)", (SCHEMA_VERSION,))
         elif versions != [SCHEMA_VERSION]:
             raise RuntimeError("Unknown schema revision. Use the matching application build.")
-        if find_spec("polysia.discovery_schema") is not None:
-            from polysia import discovery_schema
-
-            discovery_schema.migrate(db)
-
-        from polysia import shadow_store
+        discovery_schema.migrate(db)
         shadow_store.migrate(db)
-        from polysia import joint_shadow
         joint_shadow.migrate(db)
 
 
@@ -102,20 +116,53 @@ def installed_release():
             "packages": packages}
 
 
+def required_package_version(package):
+    installed_version = installed_release()["packages"][package]
+    if not installed_version:
+        raise RuntimeError(f"Missing installed package identity for {package}. Rebuild the locked application image.")
+    return installed_version
+
+
 def status():
     validate_mode()
     state = {"application": "polysia", "environment": os.getenv("POLYSIA_ENVIRONMENT_NAME"),
              "mode": "shadow", "live_enabled": False, "python": platform.python_version(),
              "release": installed_release()}
+    missing = [name for name, installed in state["release"]["packages"].items() if not installed]
+    if missing:
+        return dict(state, ready=False, error="runtime_package_missing", components=missing)
     try:
         with database() as db:
-            db.execute("SET TRANSACTION READ ONLY")
-            revision = db.execute("SELECT max(version) FROM schema_migrations").fetchone()[0]
-            state.update(database=db.info.parameter_status("server_version"), schema=revision)
-            if revision != SCHEMA_VERSION:
+            db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            state["database"] = db.info.parameter_status("server_version")
+            columns = {}
+            rows = db.execute("""
+                SELECT c.relname, a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod)
+                FROM pg_catalog.pg_class c
+                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                JOIN pg_catalog.pg_attribute a ON c.oid = a.attrelid
+                WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname = ANY(%s)
+                    AND a.attnum > 0 AND NOT a.attisdropped
+            """, (list(REQUIRED_COLUMNS),))
+            for table, column, kind in rows:
+                columns.setdefault(table, {})[column] = kind
+            missing = sorted(REQUIRED_COLUMNS.keys() - columns.keys())
+            if missing:
+                return dict(state, ready=False, error="schema_missing", components=missing)
+            incompatible = sorted(table for table, required in REQUIRED_COLUMNS.items()
+                                  if not required.items() <= columns[table].items())
+            if incompatible:
+                return dict(state, ready=False, error="schema_incompatible", components=incompatible)
+            versions, has_settings = db.execute("""
+                SELECT array_agg(version ORDER BY version),
+                       EXISTS (SELECT FROM public.discovery_settings WHERE singleton)
+                FROM public.schema_migrations
+            """).fetchone()
+            state["schema"] = versions[-1] if versions else None
+            if versions != [SCHEMA_VERSION]:
                 return dict(state, ready=False, error="schema_mismatch")
-    except psycopg.errors.UndefinedTable:
-        return dict(state, ready=False, error="schema_missing")
+            if not has_settings:
+                return dict(state, ready=False, error="schema_uninitialized", components=["discovery_settings"])
     except psycopg.Error:
         return dict(state, ready=False, error="database_unavailable")
     return dict(state, ready=True)

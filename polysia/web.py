@@ -2,16 +2,21 @@
 
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from importlib.util import find_spec
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from polysia import discovery_web
 from polysia.foundation import migrate, status
 
-if find_spec("polysia.discovery_web") is not None:
-    from polysia import discovery_web
-else:
-    discovery_web = None
+
+OPERATIONS_SHELL = Path(__file__).with_name("operations_app.html")
+WORKSPACE_SHELL = Path(__file__).with_name("workspace_app.html")
+
+
+def entry_tags():
+    entries = discovery_web.WORKSPACE_ENTRIES
+    return (f'<link rel="stylesheet" href="{entries["css"]}">'
+            f'<script type="module" src="{entries["js"]}"></script>')
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -38,45 +43,46 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if method == "GET" and path in ("/selection-review", "/accounts"):
             title, mount = ("Wallets", "wallets") if path == "/accounts" else ("Saved rank review", "selection-review")
-            entries = discovery_web.WORKSPACE_ENTRIES if discovery_web else {}
-            shell = Path(__file__).with_name("workspace_app.html").read_text(encoding="utf-8")
-            shell = shell.replace("{{TITLE}}", title).replace("{{MOUNT}}", mount)
-            available = "js" in entries and "css" in entries
-            assets = (f'<link rel="stylesheet" href="{entries["css"]}"><script type="module" src="{entries["js"]}"></script>'
-                      if available else "")
-            return self.reply(200 if available else 503, "text/html; charset=utf-8", shell.replace("{{ASSETS}}", assets).encode())
+            if discovery_web.missing_entry_assets() or not discovery_web.asset_present(WORKSPACE_SHELL):
+                return self.frontend_unavailable()
+            shell = WORKSPACE_SHELL.read_text(encoding="utf-8")
+            page = shell.replace("{{TITLE}}", title).replace("{{MOUNT}}", mount).replace("{{ASSETS}}", entry_tags())
+            return self.reply(200, "text/html; charset=utf-8", page.encode())
         if path == "/operations/backup":
             from polysia.backup_web import download
             return download(self, method)
         if method == "GET" and path in ("/health", "/operations"):
             return self.operations(path)
-        if discovery_web is not None and discovery_web.handle(self, method, path):
+        if discovery_web.handle(self, method, path):
             return
-        if method == "GET" and path == "/":
-            return self.operations(path)
         self.reply(404, "text/plain; charset=utf-8", b"Page not found.")
+
+    def frontend_unavailable(self):
+        return self.reply(503, "text/plain; charset=utf-8",
+                          b"Workspace assets are unavailable. Check /health and rebuild the locked application image.")
 
     def operations(self, path):
         state = status()
+        missing_entries = discovery_web.missing_entry_assets()
+        missing_shells = [shell.name for shell in (OPERATIONS_SHELL, WORKSPACE_SHELL)
+                          if not discovery_web.asset_present(shell)]
+        missing = missing_entries + missing_shells + discovery_web.missing_discovery_assets()
+        if missing and state["ready"]:
+            state.update(ready=False, error="frontend_incomplete", components=missing)
         code = 200 if state["ready"] else 503
         if path == "/health":
             return self.reply(code, "application/json", json.dumps(state).encode())
-        entries = discovery_web.WORKSPACE_ENTRIES if discovery_web else {}
-        shell = Path(__file__).with_name("operations_app.html").read_text(encoding="utf-8")
-        assets = ""
-        if "js" in entries and "css" in entries:
-            assets = (f'<link rel="stylesheet" href="{entries["css"]}">'
-                      f'<script type="module" src="{entries["js"]}"></script>')
-        else:
-            code = 503
+        if missing_entries or OPERATIONS_SHELL.name in missing_shells:
+            return self.frontend_unavailable()
+        shell = OPERATIONS_SHELL.read_text(encoding="utf-8")
         # JSON inside a script element must never form an HTML closing tag.
         initial = json.dumps(state).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-        page = shell.replace("{{ASSETS}}", assets).replace("{{INITIAL_HEALTH}}", initial)
+        page = shell.replace("{{ASSETS}}", entry_tags()).replace("{{INITIAL_HEALTH}}", initial)
         self.reply(code, "text/html; charset=utf-8", page.encode())
 
 
 if __name__ == "__main__":
     migrate()
     with ThreadingHTTPServer(("0.0.0.0", 8000), Handler) as server:
-        print("PolySia development HTTP service ready on port 8000.", flush=True)
+        print("PolySia development HTTP service listening on port 8000. Check /health for readiness.", flush=True)
         server.serve_forever()

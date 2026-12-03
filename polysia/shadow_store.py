@@ -7,7 +7,7 @@ from typing import NamedTuple
 from uuid import UUID, uuid4
 
 from psycopg.types.json import Jsonb
-from polysia.foundation import connect, validate_mode
+from polysia.foundation import connect, required_package_version, validate_mode
 
 
 def now_ms():
@@ -78,7 +78,9 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None):
                   capacity=dict(leaders=1, max_observations=512, max_intents=64, pending_orders=1),
                   adverse_deviation="zero versus leader fill price", slippage="IOC limit at executable top of book",
                   latency_limit_ms=30000, allocation="independent simulated USD, unleveraged",
-                  risk="entire allocated stake at risk", model_version=1, engine_version="2.0.0rc10", sdk_version="0.21.0")
+                  risk="entire allocated stake at risk", model_version=1,
+                  engine_version=required_package_version("nautilus-trader"),
+                  sdk_version=required_package_version("polymarket-client"))
     state = dict(cash=str(budget), reserved="0", fees="0", lots={}, receivables=[],
                  cursor_ms=start_ms, floor_ms=start_ms, paused=False, gap=False,
                  pending=None, last_poll_ms=None, supervised=False, generation=0, last_attempt_ms=None)

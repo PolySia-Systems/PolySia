@@ -139,7 +139,7 @@ export function Operations({state}: {state: ReturnType<typeof startupHealth>}) {
         <div className="health-reading" data-ready={state.ready}>
           <div className="summary-icon">{state.ready ? <CircleCheck aria-hidden="true"/> : <CircleAlert aria-hidden="true"/>}</div>
           <div><h2>{state.ready ? "Workspace ready" : "Needs attention"}</h2>
-            <p>{state.ready ? "Database and schema checks passed at page load." : "Check the database service, then run setup again."}</p>
+            <p>{state.ready ? "Workspace checks passed at page load." : "Open service diagnostics for the failed check."}</p>
             {!state.ready && <a href="/health">View service diagnostics</a>}
           </div>
         </div>
