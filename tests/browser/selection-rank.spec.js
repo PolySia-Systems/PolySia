@@ -65,3 +65,37 @@ test("incompatible evidence and invalid saved selection links cannot show anothe
   await expect(page.getByRole("status")).toContainText("Choose a trader");
   expect(reads).toBe(1);
 });
+
+test("inconsistent status, movement and clocks retain the last verified receipt", async({page})=>{
+  let payload=evidence;
+  let received=0;
+  await page.route("**/api/selection-review?**",route=>{received++;return route.fulfill({json:payload});});
+  await page.goto(url);
+  const title=page.getByRole("heading",{name:"Rank changed",exact:true});
+  await expect(title).toBeVisible();
+  const refresh=page.getByRole("button",{name:"Refresh comparison"});
+  const problems=[
+    {...evidence,status:"unchanged",reason:"rank_unchanged",next_action:"none"},
+    {...evidence,rank_change:{places:3,direction:"away_from_first"}},
+    {...evidence,rank_change:{places:5,direction:"toward_first"}},
+    {...evidence,saved_at:"2016-12-31T23:59:60Z"},
+    {...evidence,baseline:{...evidence.baseline,observed_at:"2016-12-31T23:59:60Z"}},
+    {...evidence,current:{...evidence.current,observed_at:"2016-12-31T23:59:60Z"}},
+    {...evidence,current:{...evidence.current,observed_at:saved}},
+  ];
+  for (const invalid of problems) {
+    payload=invalid;
+    const complete=page.waitForResponse(resp=>new URL(resp.url()).pathname==="/api/selection-review");
+    await refresh.click();
+    await complete;
+    await expect(page.getByRole("status")).toContainText("last successful comparison");
+    await expect(title).toBeVisible();
+    await expect(page.getByText("3 places closer to first")).toBeVisible();
+  }
+  expect(received).toBe(1+problems.length);
+  payload={...evidence,saved_at:"2026-01-02T10:01:00.001001Z",current:{rank:8,observed_at:"2026-01-02T10:01:00.001002Z"},
+    rank_change:null,status:"unchanged",reason:"rank_unchanged",next_action:"none",explanation:"The later observation has the same numerical PnL rank."};
+  await refresh.click();
+  await expect(page.getByRole("heading",{name:"Rank unchanged"})).toBeVisible();
+  await expect(page.getByRole("status")).toBeEmpty();
+});

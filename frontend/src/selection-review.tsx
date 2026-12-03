@@ -2,7 +2,7 @@ import {useQuery} from "@tanstack/react-query";
 import {ArrowLeft, RefreshCw} from "lucide-react";
 import {Button} from "./components/ui/button";
 import {Navigation} from "./navigation";
-import {isSelectionReview} from "./generated/validate.cjs";
+import {acceptsEvidence} from "./selection-evidence";
 import type {SelectionReview as Review} from "./generated/types";
 
 const titles: Record<Review["status"], string> = {
@@ -24,7 +24,7 @@ async function readReview(address: string, signal: AbortSignal) {
   if (response.status === 404) throw new Error("This trader is not in the saved workspace.");
   if (!response.ok) throw new Error("The workspace could not read this selection.");
   const value: unknown = await response.json();
-  if (!isSelectionReview(value) || value.address !== address) throw new Error("The response did not match this saved selection.");
+  if (!acceptsEvidence(value, address)) throw new Error("The response did not match this saved selection.");
   return value;
 }
 
