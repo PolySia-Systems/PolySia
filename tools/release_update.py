@@ -25,7 +25,8 @@ SERVICES = ("app", "shadow-worker")
 # Only read control flags. An operator must resolve in-flight work before changing code.
 QUIET = """SELECT NOT EXISTS(SELECT FROM shadow_runs WHERE state->>'supervised' = 'true'
 OR state->>'pending' IS NOT NULL OR state->>'poll_token' IS NOT NULL)
-AND NOT EXISTS(SELECT FROM shadow_joint_replays WHERE state->>'pending' IS NOT NULL)"""
+AND NOT EXISTS(SELECT FROM shadow_joint_replays WHERE state->>'pending' IS NOT NULL
+OR state->>'supervised' = 'true' OR state->>'poll_token' IS NOT NULL)"""
 
 
 class UpdateError(Exception):

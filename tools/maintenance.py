@@ -36,7 +36,13 @@ FROM fenced;
 DO $joint$
 BEGIN
     IF to_regclass('public.shadow_joint_replays') IS NOT NULL THEN
-        UPDATE public.shadow_joint_replays SET state = state || '{"restore_hold":true}'::jsonb;
+        UPDATE public.shadow_joint_replays SET state = state || '{"restore_hold":true}'::jsonb ||
+          CASE WHEN config->>'mode' = 'joint_shadow_forward' THEN jsonb_build_object(
+            'supervised', false, 'poll_token', NULL::text, 'last_attempt_ms', NULL::bigint,
+            'generation', (state->>'generation')::bigint + 1,
+            'members', (SELECT jsonb_object_agg(key, value || '{"paused":true,"gap":true}'::jsonb)
+                        FROM jsonb_each(state->'members')))
+          ELSE '{}'::jsonb END;
     END IF;
 END
 $joint$;

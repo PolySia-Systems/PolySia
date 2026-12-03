@@ -35,9 +35,14 @@ BEGIN
     END IF;
     IF to_regclass('public.shadow_joint_replays') IS NOT NULL THEN
         IF EXISTS (SELECT FROM public.shadow_joint_replays
-                   WHERE config->>'mode' IS DISTINCT FROM 'joint_shadow_replay'
+                   WHERE (config->>'mode' IN ('joint_shadow_replay','joint_shadow_forward')) IS DISTINCT FROM true
+                      OR (config->>'mode' = 'joint_shadow_forward' AND (
+                           revisions IS DISTINCT FROM ARRAY[1,2]
+                           OR config->>'source' IS DISTINCT FROM 'public'
+                           OR config->>'model_version' IS DISTINCT FROM 'joint-forward-book-1'
+                           OR jsonb_typeof(state->'members') IS DISTINCT FROM 'object'))
                       OR jsonb_typeof(state) IS DISTINCT FROM 'object') THEN
-            RAISE EXCEPTION 'Unsupported joint replay storage or mode';
+            RAISE EXCEPTION 'Unsupported shared Shadow storage or mode';
         END IF;
     END IF;
 END
