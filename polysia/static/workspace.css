@@ -75,3 +75,32 @@
 }
 #run-evidence .observation-coverage h4 { margin-bottom: .35rem; }
 #run-evidence .observation-coverage .hint { margin-block: .35rem .75rem; }
+.strategy-editor {margin-block:1.5rem;overflow-wrap:anywhere}
+.builder-heading,.builder-footer {display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:1.1rem 1.4rem}
+.builder-heading {background:var(--ps-plum);color:var(--ps-paper)}
+.builder-heading h2 {color:inherit}
+.builder-heading p {margin:.2rem 0 0;color:var(--ps-on-plum-muted);font-size:.9rem}
+.builder-heading button {color:var(--ps-paper);border-color:var(--ps-on-plum-muted)}
+.builder-heading :focus-visible {outline-color:var(--ps-paper)}
+.builder-body {display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr)}
+.strategy-editor form,.builder-review {padding:1.25rem 1.4rem;margin:0}
+.builder-trader {display:grid;gap:.15rem;margin-bottom:1.1rem}
+.builder-trader>span:first-child,.builder-trader .wallet {color:var(--ps-subtle);font-size:.85rem}
+.builder-trader strong {font-size:1.05rem}
+.builder-review {border-inline-start:1px solid var(--ps-rule);background:var(--ps-canvas)}
+.builder-review h3 {margin:0 0 .75rem}
+.builder-review details {margin:1rem 0 0;border-top:1px solid var(--ps-rule)}
+.builder-review summary {display:flex;align-items:center;justify-content:space-between;min-height:var(--ps-control-height);font-weight:600}
+.builder-review details p {color:var(--ps-subtle);margin:0 0 .5rem}
+.builder-review .hint {margin:.35rem 0}
+.builder-error {background:var(--ps-caution-surface);color:var(--ps-caution);padding:.65rem .8rem;border-radius:.4rem}
+.builder-write-error {margin:0 1.4rem 1rem}
+.builder-footer {border-top:1px solid var(--ps-rule)}
+.strategy-editor button,.strategy-editor input,.strategy-editor select {min-height:var(--ps-control-height)}
+.strategy-editor select {margin-bottom:0}
+@media (max-width:760px) {
+  .builder-body {grid-template-columns:1fr}
+  .builder-review {border:0;border-top:1px solid var(--ps-rule)}
+  .builder-heading,.builder-footer,.strategy-editor form,.builder-review {padding:1rem}
+  .builder-heading,.builder-footer {align-items:flex-start;flex-wrap:wrap}
+}

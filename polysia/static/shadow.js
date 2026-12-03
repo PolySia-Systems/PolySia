@@ -260,13 +260,6 @@ async function showRun(id, origin) {
     if(moveFocus) retry.focus();
   }
 }
-async function activateSaved(item,button) {
-  button.disabled=true;
-  try {
-    const result=await request("activate",{draft:item.id,revision:item.revision});
-    location.hash="#runs"; await showRun(result.run);
-  } catch(error) {announce(error.message);} finally {button.disabled=false;}
-}
 window.addEventListener("shadow-inspect",event=>{
   const {id,origin} = event.detail;
   void showRun(id,origin);

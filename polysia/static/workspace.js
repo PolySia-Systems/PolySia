@@ -7,7 +7,6 @@ let workspace = {period:"week", revision:0, selections:[], drafts:[]};
 let workspaceReady = false, workspaceObserved = null, workspaceRequest = 0;
 let oldestPageTime = null, anyStalePage = false;
 let period = "week", nextCursor = null, boardRequest = 0, traderRequest = 0;
-let draft = null, previewRevision = 0, editorGeneration = 0;
 
 function element(tag, value, className) {
   const node = document.createElement(tag);
@@ -118,7 +117,7 @@ function renderSaved() {
     review.href = "/selection-review?address=" + encodeURIComponent(trader.address);
     review.setAttribute("aria-label", "Review rank for " + (trader.name || trader.address));
     const actions = element("div", undefined, "run-actions");
-    actions.append(review, action("New draft",()=>openDraft(trader)));
+    actions.append(review, action("New draft",event=>openDraft(trader,event.currentTarget)));
     row.append(element("span",trader.name || trader.address), actions);
     list.append(row);
   }
@@ -126,10 +125,10 @@ function renderSaved() {
     const row = element("div",undefined,"list-item"), name = element("strong",item.name);
     name.append(element("span","Budget $" + format(item.budget_usd),"subline"));
     const buttons = element("div", undefined, "run-actions");
-    const startRun = action("Start Shadow", () => activateSaved(item, startRun));
-    buttons.append(action("Edit", () => openDraft({address:item.address},item)),
-      action("Duplicate", () => openDraft({address:item.address}, {...item,
-        id:crypto.randomUUID(), revision:0, name:(item.name.slice(0,74) + " copy")})), startRun);
+    const trader = workspace.selections.find(selection=>selection.address === item.address) || {address:item.address};
+    buttons.append(action("Edit",event=>openDraft(trader,event.currentTarget,item)),
+      action("Duplicate",event=>openDraft(trader,event.currentTarget,item,"duplicate")),
+      action("Start Shadow",event=>openDraft(trader,event.currentTarget,item,"activate")));
     row.append(name,buttons);
     drafts.append(row);
   }
@@ -169,7 +168,7 @@ async function inspect(address) {
       try {
         await request("selection",{address,period});
         await refresh();
-        if (id === traderRequest && !byId("discovery").hidden) openDraft(data);
+        if (id === traderRequest && !byId("discovery").hidden) openDraft(data,save);
       } catch (error) {announce(error.message);} finally {save.disabled = false;}
     },"primary");
     byId("inspection").replaceChildren(element("h3",data.name || "Trader wallet"), element("p",address,"wallet"),list,
@@ -178,60 +177,11 @@ async function inspect(address) {
     if (id === traderRequest) byId("inspection").replaceChildren(element("p",error.message),action("Retry inspection",()=>inspect(address)));
   }
 }
-function openDraft(trader,item) {
-  ++editorGeneration; byId("save-draft").disabled = false; announce("");
-  draft = item || {id:crypto.randomUUID(),revision:0,address:trader.address,name:(trader.name || "Trader") + " draft",budget_usd:"100.00",entry_usd:"5.00"};
-  byId("draft-name").value = draft.name;
-  byId("budget").value = draft.budget_usd;
-  byId("entry").value = draft.entry_usd;
-  byId("leader").textContent = "Selected wallet · " + draft.address;
-  byId("leader").classList.add("wallet");
-  byId("editor").hidden = false; byId("edit-title").focus(); updatePreview();
+function openDraft(trader,origin,item,mode="edit") {
+  const opening = new CustomEvent("strategy-open",{cancelable:true,
+    detail:{trader,origin,item,mode,refresh,announce}});
+  if (window.dispatchEvent(opening)) announce("The strategy builder is unavailable. Reload the page to retry.");
 }
-function draftData() {
-  return {id:draft.id,revision:draft.revision,address:draft.address,name:byId("draft-name").value.trim(),budget_usd:byId("budget").value,entry_usd:byId("entry").value};
-}
-let previewTimer;
-function updatePreview() {
-  const seq = ++previewRevision;
-  clearTimeout(previewTimer);
-  byId("preview").textContent = "Updating preview…";
-  previewTimer = setTimeout(async()=>{
-    try {
-      const result = await request("preview",draftData());
-      if (seq === previewRevision) byId("preview").textContent = result.preview;
-    } catch (error) {
-      if (seq === previewRevision) byId("preview").textContent = error.message;
-    }
-  },180);
-}
-byId("draft-form").addEventListener("input", updatePreview);
-byId("draft-form").addEventListener("submit",async event=>{
-  event.preventDefault();
-  const generation = editorGeneration, previewAtSubmit = previewRevision;
-  const button = byId("save-draft"); button.disabled = true;
-  try {
-    const saved = await request("draft",draftData());
-    if (generation === editorGeneration) {
-      draft = saved;
-      if (previewRevision === previewAtSubmit) byId("preview").textContent = saved.preview;
-    }
-    const refreshed = await refresh();
-    if (generation === editorGeneration) announce(!refreshed
-      ? "Draft saved. Workspace refresh failed. Retry from Saved workspace."
-      : previewRevision === previewAtSubmit
-      ? "Draft saved. You can reopen it from Saved workspace."
-      : "Previous edits saved. Your latest changes are still unsaved.");
-  } catch (error) {
-    if (generation === editorGeneration) announce(error.message);
-  } finally {
-    if (generation === editorGeneration) button.disabled = false;
-  }
-});
-byId("close").onclick = () => {
-  hideEditor();
-  (location.hash === "#saved" ? byId("saved-title") : byId("inspect-title")).focus();
-};
 byId("more").onclick = () => loadBoard(true);
 byId("period").onchange = async () => {
   byId("period").disabled = true;
@@ -244,17 +194,11 @@ byId("period").onchange = async () => {
   } catch (error) {announce(error.message); await refresh();}
   finally { byId("period").disabled = false; }
 };
-function hideEditor() {
-  byId("editor").hidden = true;
-  clearTimeout(previewTimer);
-  ++editorGeneration; ++previewRevision;
-}
 let initialWorkspaceRead = false;
 function loadVisibleBoard() {
   if (initialWorkspaceRead && !byId("discovery").hidden && boardRequest === 0) return loadBoard();
 }
 window.addEventListener("hashchange", () => {
-  hideEditor();
   showWorkspace();
   loadVisibleBoard();
 });
