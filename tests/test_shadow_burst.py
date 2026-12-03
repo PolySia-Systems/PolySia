@@ -24,15 +24,15 @@ def new_run():
                       source="public", start_ms=now_ms()-5000)
 
 
-def feed(count, *, excess=False):
+def feed(count, *, excess=False, continuation=False, misses=False):
     """Validate sanitized wire rows with the pinned SDK before serving newest first."""
     stamp = now_ms() // 1000
     def condition(token):
         return f"0x{int(token):064x}"
     rows = []
     for index in range(count):
-        buy = 20 <= index < 25
-        token = str(100 + index) if buy else "999"
+        buy = 20 <= index < 25 or misses
+        token = str(100 + (index % 5 if misses else index)) if buy else "999"
         rows.append(TradeActivity.model_validate(dict(
             proxy_wallet=LEADER, timestamp=stamp, transaction_hash=f"0x{index + 1:064x}",
             type="TRADE", condition_id=condition(token), token_id=token, side="BUY" if buy else "SELL",
@@ -41,17 +41,18 @@ def feed(count, *, excess=False):
     def listing(**query):
         size = query["page_size"]
         newest = list(reversed(rows))
-        page = Record(items=newest if excess else newest[:size], next_cursor="more" if count > size else None)
+        page = Record(items=newest if excess else newest[:size], next_cursor="more" if continuation or count > size else None)
         return Record(first_page=AsyncMock(return_value=page))
     client.list_activity.side_effect = listing
     async def market(*, slug):
         yes = Record(position_id=slug[2:],label="Yes")
-        return Record(version="v2",condition_id=condition(slug[2:]),state=Record(accepting_orders=True,closed=False),
+        accepting = not misses or int(slug[2:]) % 2 == 0
+        return Record(version="v2",condition_id=condition(slug[2:]),state=Record(accepting_orders=accepting,closed=False),
                       outcomes=Record(yes=yes,no=Record(position_id=str(int(slug[2:])+1000),label="No")))
     async def book(*, asset_id):
         level = Record(price=Decimal(".40"),size=Decimal("10"))
         return Record(asset_id=asset_id,condition_id=condition(asset_id),timestamp=datetime.now(timezone.utc),
-                      asks=[level],bids=[Record(price=Decimal(".39"),size=Decimal("10"))],
+                      asks=[] if misses else [level],bids=[Record(price=Decimal(".39"),size=Decimal("10"))],
                       min_order_size=1,tick_size=Decimal(".01"),hash="synthetic-book")
     client.get_market = AsyncMock(side_effect=market)
     client.get_order_book = AsyncMock(side_effect=book)
@@ -67,31 +68,44 @@ class ColdBurst(unittest.TestCase):
         foundation.migrate()
 
     def test_complete_native_matches_and_clipped_page(self):
-        for count in (21,64,65):
-            with self.subTest(count=count):
+        for count, clipped in ((21,False),(64,False),(64,True),(21,True),(65,True)):
+            with self.subTest(count=count,clipped=clipped):
                 run = new_run()
-                client = feed(count)
+                client = feed(count,continuation=clipped)
                 started = monotonic()
                 with patch.object(shadow_public,"AsyncPublicClient",return_value=client):
                     receipt = shadow_public.poll(run)
                 duration = monotonic()-started
                 snap = report(run,export=True)
                 fills = [f for intent in snap["intents"] for f in intent["result"]["fills"]]
-                matched = 0 if count==65 else min(count-20,4)
+                matched = 0 if clipped else min(count-20,4)
                 self.assertEqual(len(fills),matched)
                 self.assertEqual(len(snap["observations"]),min(count,64))
-                self.assertEqual(receipt["clipped"],count==65)
-                self.assertEqual(snap["state"]["gap"],count==65)
+                self.assertEqual(receipt["clipped"],clipped)
+                self.assertEqual(snap["state"]["gap"],clipped)
                 self.assertEqual(client.list_activity.call_count,1)
                 self.assertEqual(client.list_activity.call_args.kwargs["page_size"],64)
                 self.assertEqual(client.get_order_book.await_count,matched)
                 self.assertEqual(client.get_market.await_count,matched)
-                if count==64:
+                if count==64 and not clipped:
                     self.assertIn("missing or stale follower book timing",receipt["decisions"])
-                if count==65:
+                if clipped:
                     self.assertIn("activity continuation remains after one page (limit 64)",
                                   [row["evidence"].get("reason") for row in snap["journal"]])
                 print(f"cold rows={count} clipped={receipt['clipped']} fills={len(fills)} elapsed_s={duration:.3f}")
+
+    def test_failed_markets_and_books_consume_attempt_budget(self):
+        run = new_run()
+        client = feed(64,misses=True)
+        with patch.object(shadow_public,"AsyncPublicClient",return_value=client):
+            receipt = shadow_public.poll(run)
+        self.assertFalse(receipt["clipped"])
+        self.assertEqual(len(receipt["decisions"]),64)
+        self.assertEqual(set(receipt["decisions"]),{"missing or stale follower book timing"})
+        self.assertEqual([call.kwargs["slug"] for call in client.get_market.await_args_list],
+                         ["m-100","m-101","m-102","m-103"])
+        self.assertEqual([call.kwargs["asset_id"] for call in client.get_order_book.await_args_list],["100","102"])
+        self.assertEqual(report(run,export=True)["intents"],[])
 
     def test_oversized_and_timed_out_reads_pause_without_entries(self):
         for slow in (False,True):
