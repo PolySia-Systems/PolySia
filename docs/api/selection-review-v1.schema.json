@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Saved selection review v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version","address","saved_at","context","baseline","current","rank_change","status","reason","next_action","explanation"],
+  "properties": {
+    "version": {"const":1},
+    "address": {"type":"string","pattern":"^0x[0-9a-f]{40}$"},
+    "saved_at": {"type":"string","format":"date-time"},
+    "context": {"oneOf":[{"type":"null"},{"$ref":"#/$defs/context"}]},
+    "baseline": {"$ref":"#/$defs/observation"},
+    "current": {"oneOf":[{"type":"null"},{"$ref":"#/$defs/observation"}]},
+    "rank_change": {"oneOf":[{"type":"null"},{"type":"object","additionalProperties":false,
+      "required":["places","direction"],"properties":{"places":{"type":"integer","minimum":1},
+      "direction":{"enum":["toward_first","away_from_first"]}}}]},
+    "status": {"enum":["changed","unchanged","waiting","missing_evidence"]},
+    "reason": {"enum":["baseline_scope","baseline_clock","baseline_rank","current_contract","current_unavailable","current_stale",
+                       "no_standing","unranked","awaiting_observation","rank_unchanged","rank_changed"]},
+    "next_action": {"enum":["review_saved_selection","wait_for_new_observation","none","inspect_evidence","retry_later"]},
+    "explanation": {"type":"string"}
+  },
+  "$defs": {
+    "context": {"type":"object","additionalProperties":false,
+      "required":["family","category","metric","source","period","unit","provenance"],
+      "properties":{"family":{"const":"predictions"},"category":{"const":"overall"},"metric":{"const":"pnl_rank"},
+        "source":{"const":"Polymarket Predictions Data API v2"},"period":{"enum":["day","week","month","all"]},
+        "unit":{"const":"ordinal"},"provenance":{"enum":["legacy_trader_contract","recorded_scope"]}}},
+    "observation": {"type":"object","additionalProperties":false,"required":["rank","observed_at"],
+      "properties":{"rank":{"type":["integer","null"],"minimum":1},"observed_at":{"type":["string","null"],"format":"date-time"}}}
+  }
+}
