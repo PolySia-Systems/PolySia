@@ -1,4 +1,4 @@
-"""Create two saved v1 fixtures in the explicitly isolated browser QA database."""
+"""Create saved replay and forward strategy fixtures in the explicitly isolated browser QA database."""
 
 import os
 from decimal import Decimal
@@ -18,6 +18,14 @@ for name in ("Amber", "Violet"):
     if not exists:
         save_draft(dict(id=key, revision=0, address=leader, name=name + " test strategy",
                         budget_usd="10", entry_usd="2.02"))
+
+for name in ("Amber", "Violet"):
+    key = str(uuid5(NAMESPACE_URL, "polysia:joint-forward-ui:" + name))
+    with connect() as db:
+        exists = db.execute("SELECT 1 FROM discovery_drafts WHERE id=%s", (key,)).fetchone()
+    if not exists:
+        save_draft(dict(id=key, revision=0, address=leader, name=name + " later-sale strategy",
+                        budget_usd="10", entry_usd="2.02", policy_version=3))
 
 # Preserve an ordinary saved replay for the browser's native handoff journey.
 from polysia import shadow_cycle, shadow_store
