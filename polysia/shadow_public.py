@@ -108,32 +108,42 @@ def poll(run_id, *, generation=None):
             generation = PollOwner(generation, str(uuid4()))
             state["poll_token"] = generation.token
             save(db, run_id, state)
-        if state["pending"]:
-            recover(run_id, generation=generation)
-            cfg, state = read(guard, run_id)
-            check_generation(state, generation)
-        floor = max(state["floor_ms"], (state["last_poll_ms"] or cfg["start_ms"]) - MAX_DELAY_MS)
-        if now_ms() - max(state["last_poll_ms"] or 0, state["floor_ms"]) > MAX_DELAY_MS and not state["gap"]:
-            control(run_id, "gap", generation=generation, reason="more than 30 seconds between observations")
         try:
-            rows, clipped, done, resolutions = asyncio.run(fetch(cfg, floor, state["lots"]))
-        except Exception as exc:
-            control(run_id, "gap", generation=generation, reason="public read failed: " + type(exc).__name__)
-            raise RuntimeError("Public read failed. Inspect the run and resume from a fresh cutoff.") from exc
-        if clipped:
-            control(run_id, "gap", generation=generation, reason="activity exceeded the single 20-row page")
-        outcomes = []
-        for event in rows:
-            decision = observe(run_id, event, source="public", generation=generation)
-            if decision == "recorded":
-                recover(run_id, generation=generation)
-            outcomes.append(decision)
-        with connect() as db:
-            _, current = read(db, run_id, locked=True)
-            check_generation(current, generation)
-            settle_due(db, run_id, current, done)
-            current["last_poll_ms"] = done
-            current["latest_resolution_evidence"] = resolutions
-            save(db, run_id, current)
-            append(db, run_id, "public_poll", done, dict(count=len(rows), clipped=clipped, floor_ms=floor, resolutions=resolutions))
-        return dict(observed=len(rows), clipped=clipped, observed_ms=done, decisions=outcomes)
+            return poll_owned(guard, run_id, generation, cfg, state)
+        finally:
+            # Release only this attempt. Subscription replacement may already own the row.
+            with connect() as db:
+                db.execute("UPDATE shadow_runs SET state=jsonb_set(state, '{poll_token}', 'null'::jsonb) "
+                           "WHERE id=%s AND state->>'poll_token'=%s", (run_id, generation.token))
+
+
+def poll_owned(guard, run_id, generation, cfg, state):
+    if state["pending"]:
+        recover(run_id, generation=generation)
+        cfg, state = read(guard, run_id)
+        check_generation(state, generation)
+    floor = max(state["floor_ms"], (state["last_poll_ms"] or cfg["start_ms"]) - MAX_DELAY_MS)
+    if now_ms() - max(state["last_poll_ms"] or 0, state["floor_ms"]) > MAX_DELAY_MS and not state["gap"]:
+        control(run_id, "gap", generation=generation, reason="more than 30 seconds between observations")
+    try:
+        rows, clipped, done, resolutions = asyncio.run(fetch(cfg, floor, state["lots"]))
+    except Exception as exc:
+        control(run_id, "gap", generation=generation, reason="public read failed: " + type(exc).__name__)
+        raise RuntimeError("Public read failed. Inspect the run and resume from a fresh cutoff.") from exc
+    if clipped:
+        control(run_id, "gap", generation=generation, reason="activity exceeded the single 20-row page")
+    outcomes = []
+    for event in rows:
+        decision = observe(run_id, event, source="public", generation=generation)
+        if decision == "recorded":
+            recover(run_id, generation=generation)
+        outcomes.append(decision)
+    with connect() as db:
+        _, current = read(db, run_id, locked=True)
+        check_generation(current, generation)
+        settle_due(db, run_id, current, done)
+        current["last_poll_ms"] = done
+        current["latest_resolution_evidence"] = resolutions
+        save(db, run_id, current)
+        append(db, run_id, "public_poll", done, dict(count=len(rows), clipped=clipped, floor_ms=floor, resolutions=resolutions))
+    return dict(observed=len(rows), clipped=clipped, observed_ms=done, decisions=outcomes)

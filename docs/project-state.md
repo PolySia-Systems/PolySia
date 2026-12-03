@@ -33,6 +33,8 @@ Record nonsecret identity and access references only. Secret values, database co
 
 **M2 product candidate** `d77ef80e73b19d19e17e44314dd8fd26fcfc90e7` passed independent review for the bounded nontrading copy cycle. See [the review](reviews/m2.md) and [operating commands](tasks/m2-shadow.md).
 
+**Supervised runner** Independent [process isolation and recovery evidence](reviews/m2-supervised-match.md) covers native matcher termination, timeout and independent sibling progress. Cold start can require a retry.
+
 **Accepted subsets** M3 public account viewing and M5 logical backup/restore passed independent review at `67fe0add32f27cd8a830fefe54d44fed500beacd`. See [watch and recovery evidence](reviews/watch-recovery.md).
 
 **M5 accepted subsets** The real three-family discovery journey, comparison, budget handoff, outage recovery and UTC cash export passed independent review at `84526198897953c2a4ab2c85732ee1ef99a16f89`. See [the scope and evidence](reviews/m5-discovery.md).
