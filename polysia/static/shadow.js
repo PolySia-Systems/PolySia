@@ -160,6 +160,7 @@ async function showRun(id, origin) {
   const requestId = ++reading;
   const sameRun = displayedRun?.id === id;
   const trigger = origin || document.activeElement;
+  const fromReport = Boolean(origin) || evidencePane.contains(trigger) || trigger===document.body;
   const shouldFocus = () => document.activeElement === trigger || document.activeElement === document.body;
   const status = element("p","Reading run evidence…","hint");
   status.setAttribute("role","status");
@@ -243,7 +244,7 @@ async function showRun(id, origin) {
     const back = returnToRuns(id);
     buttons.append(action("Refresh",()=>showRun(id)),download,reuse);
     const range = periodPanel(id, result.last_observation?.occurred_ms || config.start_ms, requestId);
-    const focusReport = shouldFocus() && (origin || evidencePane.contains(trigger) || trigger===document.body);
+    const focusReport = shouldFocus() && fromReport;
     releasePeriodDownload();
     displayedRun = {id, readAt:new Date().toISOString()};
     evidencePane.replaceChildren(heading,back,element("p",config.leader,"wallet"),rows,observationCoverage(result.observation_coverage),holdings,policy,element("p","Amounts in simulated USD. "+ result.valuation,"hint"),buttons,range);
