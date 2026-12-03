@@ -102,7 +102,7 @@ def backup(project, path):
     return dict(backup=str(path), sha256=checksum, bytes=size, source=project)
 
 
-def restore(path, expected):
+def restore(path, expected, *, before_create=None):
     path = private_path(path)
     if not re.fullmatch(r"[a-fA-F0-9]{64}", expected):
         raise ValueError("Supply the SHA-256 from the original backup receipt.")
@@ -116,6 +116,8 @@ def restore(path, expected):
             raise ValueError("Backup integrity check failed. Retrieve the verified owner copy and original receipt.")
         stream.seek(0)
         project = "polysia-r-" + uuid4().hex[:30]
+        if before_create is not None:
+            before_create(project)
         progress(f"Creating isolated database {project}. Application and worker stay stopped.")
         try:
             compose(project, "up", "-d", "--wait", "--wait-timeout", "90", "--no-deps", "db",
