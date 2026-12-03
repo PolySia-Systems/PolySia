@@ -53,5 +53,10 @@ def handle(handler, method, path):
     if method != "GET" or path not in ASSETS:
         return False
     name, mime = ASSETS[path]
-    handler.reply(200, mime, (STATIC / name).read_bytes())
+    content = (STATIC / name).read_bytes()
+    if path == "/":
+        entry = WORKSPACE_ENTRIES.get("js")
+        module = f'<script type="module" src="{entry}"></script>' if entry else ""
+        content = content.replace(b"{{RUN_DIRECTORY_MODULE}}", module.encode())
+    handler.reply(200, mime, content)
     return True

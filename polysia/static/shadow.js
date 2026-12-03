@@ -1,28 +1,6 @@
 "use strict";
 
-const runsList = document.getElementById("runs-list");
 const evidencePane = document.getElementById("run-evidence");
-let generation = 0;
-
-async function showRuns() {
-  const requestId = ++generation;
-  runsList.textContent = "Reading saved runs…";
-  try {
-    const {runs} = await request("runs");
-    if (requestId !== generation) return;
-    runsList.replaceChildren();
-    if (!runs.length) runsList.textContent = "Start a Shadow run from a saved strategy draft.";
-    for (const run of runs) {
-      const row = element("div",undefined,"list-item");
-      const title = element("strong",run.name);
-      title.append(element("span",run.source + " · " + (run.gap ? "Observation gap" : run.paused ? "Entries paused" : "Entries enabled"),"subline"));
-      row.append(title,action("Inspect",()=>showRun(run.id)));
-      runsList.append(row);
-    }
-  } catch (error) {
-    if (requestId === generation) runsList.replaceChildren(element("p",error.message),action("Retry",showRuns));
-  }
-}
 let periodBlobUrl = null;
 function releasePeriodDownload() {
   if (periodBlobUrl) URL.revokeObjectURL(periodBlobUrl);
@@ -171,7 +149,7 @@ function periodPanel(id, defaultMs, runRequest) {
 
 
 let reading = 0;
-async function showRun(id) {
+async function showRun(id, origin) {
   const requestId = ++reading;
   releasePeriodDownload();
   evidencePane.replaceChildren(element("p","Reading run evidence…"));
@@ -180,6 +158,7 @@ async function showRun(id) {
     if (requestId !== reading) return;
     const {config,state} = result;
     const heading = element("h3",config.draft?.name || "Replay");
+    window.dispatchEvent(new CustomEvent("shadow-run-inspected",{detail:{id,paused:state.paused,gap:state.gap}}));
     const rows = element("dl");
     for (const [label,value] of [
       ["Input",config.source],["Entry control",state.gap ? "Observation gap" : state.paused ? "Paused" : "Enabled"],
@@ -221,14 +200,14 @@ async function showRun(id) {
         control.disabled=true;
         try {
           await request(command,{run:id});
-          if(requestId === reading) {await showRun(id);await showRuns();}
+          if(requestId === reading) await showRun(id);
         } catch(error) {announce(error.message);} finally {control.disabled=false;}
       });
       const toggle = action(state.supervised ? "Stop monitoring" : "Monitor public activity", async () => {
         toggle.disabled = true;
         try {
           await request(state.supervised ? "unsupervise" : "supervise", {run:id});
-          if(requestId === reading) {await showRun(id);await showRuns();}
+          if(requestId === reading) await showRun(id);
         } catch(error) {announce(error.message);} finally {toggle.disabled=false;}
       });
       if (state.capacity_reached || state.intent_limit) control.disabled = true;
@@ -239,17 +218,23 @@ async function showRun(id) {
     download.download="polysia-shadow-"+id+".json";
     const reuse = element("a","Use these observations in a shared replay");
     reuse.href = "/joint-shadow?" + new URLSearchParams({source:id});
+    const back = action("Back to saved runs",()=>{
+      (document.getElementById("inspect-"+id) || document.getElementById("runs-title"))?.focus();
+    });
     buttons.append(action("Refresh",()=>showRun(id)),download,reuse);
     const range = periodPanel(id, result.last_observation?.occurred_ms || config.start_ms, requestId);
-    evidencePane.replaceChildren(heading,element("p",config.leader,"wallet"),rows,observationCoverage(result.observation_coverage),holdings,policy,element("p","Amounts in simulated USD. "+ result.valuation,"hint"),buttons,range);
+    evidencePane.replaceChildren(heading,back,element("p",config.leader,"wallet"),rows,observationCoverage(result.observation_coverage),holdings,policy,element("p","Amounts in simulated USD. "+ result.valuation,"hint"),buttons,range);
+    if (origin && document.activeElement === origin) {heading.tabIndex = -1;heading.focus();}
   } catch(error) {if(requestId===reading)evidencePane.replaceChildren(element("p",error.message),action("Retry",()=>showRun(id)));}
 }
 async function activateSaved(item,button) {
   button.disabled=true;
   try {
     const result=await request("activate",{draft:item.id,revision:item.revision});
-    location.hash="#runs"; await showRuns(); await showRun(result.run);
+    location.hash="#runs"; await showRun(result.run);
   } catch(error) {announce(error.message);} finally {button.disabled=false;}
 }
-window.addEventListener("hashchange",()=>{if(location.hash==="#runs")showRuns();});
-if(location.hash==="#runs")showRuns();
+window.addEventListener("shadow-inspect",event=>{
+  const {id,origin} = event.detail;
+  void showRun(id,origin);
+});
