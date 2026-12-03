@@ -190,8 +190,8 @@ function renderReport(id, v, status = "", retry = false, refreshing = false) {
     detail.append(button(retry ? "Retry" : "Refresh public data",()=>inspect(id)),remove);
 }
 
-async function inspect(id) {
-  ++selectedVersion;
+async function inspect(id, {automatic=false}={}) {
+  if (!automatic) ++selectedVersion;
   selected=id;
   const version=++readVersion;
   const previous=reports.get(id);
@@ -270,7 +270,7 @@ async function refresh(auto=false) {
     if(n!==listVersion) return;
     setWallets(wallets); listFailure=""; walletListObserved=new Date().toISOString();
     renderWalletList();
-    if(auto && wallets.length && !selected) await inspect(wallets[0].id);
+    if(auto && wallets.length && !selected) await inspect(wallets[0].id,{automatic:true});
   } catch(error){if(n===listVersion) {listFailure=error.message; renderWalletList();}}
 }
 form.onsubmit=async event=>{

@@ -1,6 +1,45 @@
 import {test, expect} from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
+for (const deliberate of [false,true]) {
+  test("saving during initial wallet load respects "+(deliberate?"a later wallet choice":"the submitted wallet"),async({page})=>{
+    const wallet=(n,label)=>({id:`00000000-0000-4000-8000-00000000000${n}`,address:"0x"+String(n).repeat(40),label});
+    const first=wallet(1,"First watch"),chosen=wallet(2,"Next watch"),saved=wallet(3,"New watch");
+    const gate=()=>{let open;const wait=new Promise(resolve=>{open=resolve});return {wait,open}};
+    const firstList=gate(),saving=gate(),finishSave=gate();
+    let reads=0;
+    await page.route("**/api/watched",async route=>{
+      const initial=++reads===1;
+      if(initial) await firstList.wait;
+      await route.fulfill({json:{wallets:initial?[first,chosen]:[first,chosen,saved]}});
+    });
+    await page.route("**/api/watch",async route=>{
+      expect(route.request().postDataJSON()).toEqual({address:saved.address,label:saved.label});
+      saving.open();await finishSave.wait;await route.fulfill({json:saved});
+    });
+    await page.route("**/api/watch-view?*",route=>{
+      const id=new URL(route.request().url()).searchParams.get("id");
+      const target=[first,chosen,saved].find(w=>w.id===id);
+      return route.fulfill({json:{...target,positions:{unavailable:true},portfolio:{unavailable:true}}});
+    });
+    await page.goto("/accounts");
+    await page.getByText("Add or rename a wallet").click();
+    await page.getByLabel("Trading wallet address").fill(saved.address);
+    await page.getByLabel("Private label").fill(saved.label);
+    await page.getByRole("button",{name:"Save wallet"}).click();
+    await saving.wait;firstList.open();
+    const detail=page.locator("#wallet-detail");
+    await expect(detail).toContainText(first.address);
+    if(deliberate){
+      await page.getByRole("button",{name:chosen.label}).click();
+      await expect(detail).toContainText(chosen.address);
+    }
+    finishSave.open();
+    await expect(page.locator("#feedback")).toHaveText("Wallet saved.");
+    await expect(detail).toContainText(deliberate?chosen.address:saved.address);
+  });
+}
+
 test("wallet lookup retains only matching time-stamped evidence during an outage", async ({page}) => {
   const signer = "0x" + "4".repeat(40);
   const wallet = "0x" + "5".repeat(40);
