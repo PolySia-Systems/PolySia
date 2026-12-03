@@ -48,14 +48,14 @@ function observationCoverage(coverage) {
     panel.append(element("p",polls.provider + " public activity, with resolution checks for open holdings.", "hint"));
     rows.unshift(["Completed public polls",polls.completed]);
     if (polls.completed) {
-      rows.push(["First completed poll",observed(polls.first_receipt_ms)],["Last completed poll",observed(polls.last_receipt_ms)]);
+      rows.push(["First public batch received",observed(polls.first_receipt_ms)],["Last public batch received",observed(polls.last_receipt_ms)]);
       const tally = (value, receipts) => value === null ? "Not recorded"
         : value + " · " + receipts + " of " + polls.completed + " polls reported";
       rows.push(["Incomplete activity pages",tally(polls.incomplete_pages,polls.page_receipts)],
         ["Duplicate deliveries",tally(polls.duplicate_deliveries,polls.duplicate_receipts)]);
     }
     panel.append(evidenceRows(rows),element("p",
-      "Deferred attempts are not journaled. Missed events and continuous coverage are unknown.", "hint"));
+      "UTC periods group completed polls by the time their public data arrived. Deferred attempts are not journaled. Missed events and continuous coverage are unknown.", "hint"));
   } else {
     panel.append(element("p","Replay input uses its recorded clock. Public polling does not apply.", "hint"),evidenceRows(rows));
   }

@@ -79,6 +79,9 @@ test("public poll evidence keeps historical unknowns and reconciles the selected
   const data=await (await response).json();
   const whole=data.snapshot_at_export.observation_coverage;
   const period=data.period.observation_coverage;
+  expect(whole.public_polls.time_basis).toBe("public_batch_received_utc");
+  expect(period.public_polls.time_basis).toBe(whole.public_polls.time_basis);
+  await expect(panel.getByText("First public batch received", {exact:true}).first()).toBeVisible();
   expect(whole.public_polls.completed).toBe(3);
   expect(period.public_polls.completed).toBe(2);
   expect(period.public_polls.duplicate_receipts).toBe(1);

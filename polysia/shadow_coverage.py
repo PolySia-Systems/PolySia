@@ -5,6 +5,7 @@ from typing import TypedDict
 
 class PublicPolls(TypedDict):
     provider: str
+    time_basis: str
     completed: int
     first_receipt_ms: int | None
     last_receipt_ms: int | None
@@ -54,7 +55,8 @@ def observation_coverage(db, run_id, source, window=None) -> ObservationCoverage
     observations, gaps, completed, first, last, pages, clipped, tallied, duplicates = rows
     polls = None
     if source == "public":
-        polls = PublicPolls(provider="Polymarket", completed=completed, first_receipt_ms=first, last_receipt_ms=last,
+        polls = PublicPolls(provider="Polymarket", time_basis="public_batch_received_utc", completed=completed,
+                            first_receipt_ms=first, last_receipt_ms=last,
                             page_receipts=pages, incomplete_pages=clipped if pages else None,
                             duplicate_receipts=tallied, duplicate_deliveries=int(duplicates) if tallied else None,
                             deferred_attempts=None)
