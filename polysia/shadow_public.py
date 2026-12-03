@@ -1,9 +1,11 @@
 """One explicit, bounded public Data API activity read and at most four book lookups."""
 
 import asyncio
+from concurrent.futures import Future
 from decimal import Decimal, DecimalException, ROUND_DOWN
 from hashlib import sha256
 import json
+from threading import Lock
 from uuid import uuid4
 
 from polymarket import AsyncPublicClient, PolymarketError
@@ -18,13 +20,52 @@ from polysia.shadow_store import PollOwner, append, check_generation, now_ms, re
 
 
 ACTIVITY_PAGE_SIZE = 64
+_in_flight = {}
+_read_lock = Lock()
+
+
+async def public_read(client, method, **query):
+    """Share one in-flight SDK response and its arrival time across polling loops."""
+    key = (type(client), id(client.environment), method, tuple(sorted(query.items())))
+    while True:
+        with _read_lock:
+            shared = _in_flight.get(key)
+            if shared is None:
+                shared = Future()
+                # Cancelling one asyncio waiter cannot cancel this running producer.
+                shared.set_running_or_notify_cancel()
+                _in_flight[key] = shared
+                break
+        receipt = await asyncio.wrap_future(shared)
+        if receipt is not None:
+            return receipt
+        # The producer's poll was cancelled. A remaining caller still has its
+        # own SDK client and deadline, and can take over the abandoned read.
+
+    receipt = error = None
+    try:
+        request = getattr(client, method)(**query)
+        if method == "list_activity":
+            request = request.first_page()
+        receipt = await request, now_ms()
+        return receipt
+    except Exception as exc:
+        error = exc
+        raise
+    finally:
+        with _read_lock:
+            del _in_flight[key]
+        if error is not None:
+            shared.set_exception(error)
+        else:
+            shared.set_result(receipt)
 
 
 async def executable_book(client, row, *, allow_one_sided):
     """Return observed liquidity and a scoped provider failure for one market."""
     try:
         async with asyncio.timeout(4):
-            market = await client.get_market(slug=row.slug)
+            market, _ = await public_read(client, "get_market", slug=row.slug)
             if (str(market.version) != "v2" or market.condition_id != row.condition_id
                     or market.state.accepting_orders is not True or market.state.closed is not False
                     or row.outcome_index not in (0, 1)):
@@ -32,8 +73,7 @@ async def executable_book(client, row, *, allow_one_sided):
             outcome = (market.outcomes.yes, market.outcomes.no)[row.outcome_index]
             if outcome.position_id != row.asset_id or outcome.label != row.outcome:
                 return None, None
-            book = await client.get_order_book(asset_id=row.asset_id)
-            received = now_ms()
+            book, received = await public_read(client, "get_order_book", asset_id=row.asset_id)
     except (TimeoutError, PolymarketError) as exc:
         return None, "market evidence unavailable: " + type(exc).__name__
 
@@ -86,11 +126,10 @@ class ActivityUnavailable(RuntimeError):
 
 async def activity_rows(client, cfg, floor_ms, lots):
     async with asyncio.timeout(16):
-        page = await client.list_activity(user=cfg["leader"], sort_direction="DESC", page_size=ACTIVITY_PAGE_SIZE,
-                                          start=floor_ms // 1000).first_page()
+        page, arrival = await public_read(client, "list_activity", user=cfg["leader"], sort_direction="DESC",
+                                          page_size=ACTIVITY_PAGE_SIZE, start=floor_ms // 1000)
     if len(page.items) > ACTIVITY_PAGE_SIZE:
         raise ValueError("Activity response exceeds the requested page size")
-    arrival = now_ms()
     rows = []
     sale_policy = cfg["policy"] == 3
     waiting = []
@@ -141,6 +180,7 @@ async def resolved_holdings(client, cfg, lots):
         resolution_states = {lot["condition"]: {"status": "unavailable"} for lot in open_lots.values()}
         try:
             async with asyncio.timeout(5):
+                # Each wallet reader supplies its own terminal evidence for reconciliation.
                 resolutions = await client.get_resolutions(condition_ids=sorted(resolution_states))
         except (UnexpectedResponseError, ValidationError) as exc:
             # The SDK rejected the body before it could attribute trustworthy rows to conditions.

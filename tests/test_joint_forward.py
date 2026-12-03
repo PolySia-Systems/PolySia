@@ -4,14 +4,17 @@ import asyncio
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from decimal import Decimal
 from threading import Event
 from time import monotonic, sleep
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from polysia import foundation, joint_forward as forward, joint_shadow as joint
 from polysia.discovery_schema import save_draft, save_selection
+from polysia.shadow_public import fetch as sdk_fetch
 from polysia.shadow_store import ObsoletePoll, create, now_ms, subscribe
 from polysia.shadow_worker import cycle
 
@@ -208,6 +211,49 @@ class Forward(unittest.TestCase):
                                      2 if scenario=="after return" else 0)
                 finally:
                     forward.subscribe(run,False)
+
+    def test_overlapping_sdk_resolutions_remain_independent_at_credit_maturity(self):
+        from polymarket import AsyncPublicClient
+        from polymarket.models.data.resolutions import Resolution
+
+        run, gen = self.new((A, B))
+        self.clock += 10_001
+        self.feed = {w: [trade(1, "BUY", w, self.clock, "8")] for w in (A, B)}
+        forward.poll(run, gen)
+        self.clock += 10_001
+        self.feed = {w: [dict(trade(2, "SELL", w, self.clock, "1"), id="resolution:11", side="RESOLVE",
+                              payout="1", book=None)] for w in (A, B)}
+        forward.poll(run, gen)
+        state = joint.report(run)["state"]
+        self.assertEqual(sum(Decimal(m["lots"]["11"]["receivable_usd"]) for m in state["members"].values()), 8)
+        self.clock += 61_000
+        wallets, queries = {}, {}
+        condition = "0x" + "c" * 64
+
+        def listing(client, *, user, **_):
+            wallets[client] = user
+            return SimpleNamespace(first_page=AsyncMock(return_value=SimpleNamespace(items=[], next_cursor=None)))
+
+        async def resolution(client, *, condition_ids):
+            wallet = wallets[client]
+            queries[wallet] = condition_ids
+            await asyncio.sleep(.1)
+            stamp = datetime.fromtimestamp(self.clock / 1000, timezone.utc).isoformat()
+            return [Resolution.parse_response(dict(condition_id=condition, status="resolved", extended_review=False,
+                        was_disputed=False, new_version_q=False, last_update_timestamp=stamp, resolved_at=stamp,
+                        payouts=[1000000, 0] if wallet == A else [0, 1000000]))]
+
+        with patch("polysia.shadow_public.fetch", sdk_fetch), patch("polysia.shadow_public.now_ms", return_value=self.clock), \
+                patch.object(AsyncPublicClient, "list_activity", listing), patch.object(AsyncPublicClient, "get_resolutions", resolution):
+            forward.poll(run, gen)
+        self.assertEqual(queries, {A: [condition], B: [condition]})
+        account = joint.report(run)
+        state = account["state"]
+        self.assertEqual({w: claims[condition]["payouts"] for w, claims in state["latest_resolution_evidence"].items()},
+                         {A: ["1", "0"], B: ["0", "1"]})
+        self.assertIn("11", state["disputes"])
+        self.assertEqual(Decimal(account["shared_spendable_usd"]), 0)
+        self.assertFalse(any(j["kind"] == "capital_return" for j in state["journal"]))
 
     def test_interrupted_sale_requires_same_decimals_source_quote_and_no_terminal(self):
         for change in ("equivalent","changed quote","missing","changed source","terminal","stale"):
