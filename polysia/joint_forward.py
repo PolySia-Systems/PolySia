@@ -308,7 +308,8 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=Non
         else:
             ledger._post(state, result)
     else:
-        state["clock_ms"] = max(state["clock_ms"], event["received_ms"])
+        if event["received_ms"] <= when:
+            state["clock_ms"] = max(state["clock_ms"], event["received_ms"])
         if asset in state.get("disputes", {}) or (side == "BUY" and state.get("disputes")):
             decision = "settlement disputed; shared entries and affected outcome held"
         elif index in state["invalid_observations"]:
@@ -365,12 +366,11 @@ def independent_exit(event, lots, waiting):
                all(lot["condition"] != condition for lot in lots[leader].values()) for leader in waiting)
 
 
-def dispatch(run, owner, initial, lots, batches, unread, waiting, issues):
-    """Persist each delivered reader once. Only exclusive exits may cross an unfinished reader."""
-    rows_by_wallet = {leader: batch[0] for leader, batch in batches.items()}
+def dispatch_queue(db, run, owner, initial, lots, batches, unread, waiting, issues):
+    """Persist reader evidence and its complete recoverable queue before any native work."""
     start = len(initial["observations"])
     old_queue = len(initial["queue"])
-    with connect() as db:
+    with db.transaction():
         _, cfg, state = ledger._read(db, run, lock=True)
         check_generation(state, owner)
         when = now_ms()
@@ -390,9 +390,15 @@ def dispatch(run, owner, initial, lots, batches, unread, waiting, issues):
             earliest_buy = min((e["received_ms"] for e in new if e["side"] == "BUY"), default=None)
             if earliest_buy is not None:
                 ready = [claim for claim in ready if state["observations"][claim[0]]["received_ms"] <= earliest_buy]
-            remaining = {tuple(claim) for claim in ready}
-            claims = ready + [claim for claim in claims if tuple(claim) not in remaining]
+            priority = {tuple(claim) for claim in ready}
+            claims = ready + [claim for claim in claims if tuple(claim) not in priority]
             stop = keep + len(ready)
+            for position in range(state["cursor"], old_queue):
+                index, _ = state["queue"][position]
+                event = state["observations"][index]
+                if event["leader"] not in batches or not independent_exit(event, lots, waiting):
+                    stop = position
+                    break
         else:
             stop = keep + len(claims)
         state["queue"][keep:] = claims
@@ -404,9 +410,13 @@ def dispatch(run, owner, initial, lots, batches, unread, waiting, issues):
             state["last_poll_ms"] = when
             state["poll_count"] += 1
         ledger._save(db, run, state)
+    return stop
 
+
+def dispatch_steps(db, run, owner, batches, waiting, issues, stop):
+    rows_by_wallet = {leader: batch[0] for leader, batch in batches.items()}
     while True:
-        with connect() as db:
+        with db.transaction():
             request, cfg, state = ledger._read(db, run, lock=True)
             check_generation(state, owner)
             if state["cursor"] >= stop:
@@ -416,16 +426,22 @@ def dispatch(run, owner, initial, lots, batches, unread, waiting, issues):
                 return
             if not waiting and not state["pending"]:
                 index, _ = state["queue"][state["cursor"]]
-                ledger._settle(state, state["observations"][index]["received_ms"])
+                ledger._settle(state, min(now_ms(), state["observations"][index]["received_ms"]))
             needs_match = step(db, run, request, cfg, state, rows_by_wallet, issues, owner)
         if needs_match:
             result = ledger._match_pending(state, forward=True)
             intent = state["pending"]
-            with connect() as db:
+            with db.transaction():
                 request, cfg, state = ledger._read(db, run, lock=True)
                 check_generation(state, owner)
                 if state["pending"] == intent:
                     step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result)
+
+
+def dispatch(run, owner, initial, lots, batches, unread, waiting, issues):
+    with connect() as db:
+        stop = dispatch_queue(db, run, owner, initial, lots, batches, unread, waiting, issues)
+        dispatch_steps(db, run, owner, batches, waiting, issues, stop)
 
 
 async def poll_readers(run, owner, cfg, initial):
@@ -446,9 +462,8 @@ async def poll_readers(run, owner, cfg, initial):
                 leader = tasks.pop(task)
                 batches[leader] = unread[leader] = task.result()
             waiting = set(tasks.values())
-            if waiting and (initial["cursor"] != len(initial["queue"]) or
-                            not any(independent_exit(e, lots, waiting) for rows, *_ in unread.values()
-                                    for e in rows if e["leader"] in lots)):
+            if waiting and not any(independent_exit(e, lots, waiting) for rows, *_ in unread.values()
+                                   for e in rows if e["leader"] in lots):
                 continue
             # SDK reads continue on the event loop during the DB commits and native match.
             await asyncio.to_thread(dispatch, run, owner, initial, lots, batches, unread, waiting, issues)

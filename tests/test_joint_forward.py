@@ -378,6 +378,42 @@ class Forward(unittest.TestCase):
                 finally:
                     forward.subscribe(run, False)
 
+    def test_interrupted_exclusive_exit_recovers_before_slow_reader_and_stop_fences_late_entry(self):
+        run, gen, _ = self.prepare_distinct_readers()
+        sale = dict(trade(3, "SELL", A, self.clock, "3"), source_ms=self.clock-17_000)
+        self.feed[A] = [sale]
+        with patch.object(joint, "_match_pending", side_effect=RuntimeError("controlled restart")):
+            with self.assertRaisesRegex(RuntimeError, "controlled restart"):
+                forward.poll(run, gen)
+        approved = joint.report(run)["state"]["pending"]["order"]["id"]
+        self.clock += 10_001
+        posted, release = Event(), Event()
+        native_post = joint._post
+        def finish(state, result):
+            native_post(state, result)
+            posted.set()
+        async def fetch(cfg, floor, held):
+            if cfg["leader"] == A:
+                return [dict(sale,received_ms=self.clock)], False, self.clock, {}
+            await asyncio.to_thread(release.wait, 6)
+            return [trade(4, "BUY", B, self.clock, "8", "33")], False, self.clock, {}
+        with patch("polysia.shadow_public.fetch", side_effect=fetch), patch.object(joint, "_post", side_effect=finish), ThreadPoolExecutor(1) as pool:
+            active = pool.submit(forward.poll, run, gen)
+            try:
+                self.assertTrue(posted.wait(3))
+                stopped = forward.subscribe(run, False)
+                self.assertFalse(stopped["receipts"][-1]["complete"])
+                self.assertIsNone(stopped["pending"])
+            finally:
+                release.set()
+            with self.assertRaises(ObsoletePoll):
+                active.result(5)
+        state = joint.report(run)["state"]
+        self.assertEqual([j["order"]["id"] for j in state["journal"]
+                          if j["kind"] == "matched" and j["order"]["side"] == "SELL"], [approved])
+        self.assertTrue(all(e["asset"] != "33" for e in state["observations"]))
+        self.assertFalse(state["supervised"])
+
     def test_pause_between_simulated_match_and_posting(self):
         run, gen = self.new()
         self.clock += 1000
