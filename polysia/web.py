@@ -37,13 +37,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self, method):
         path = urlsplit(self.path).path
-        if method == "GET" and path == "/selection-review":
+        if method == "GET" and path in ("/selection-review", "/accounts"):
+            title, mount = ("Wallets", "wallets") if path == "/accounts" else ("Saved rank review", "selection-review")
             entries = discovery_web.WORKSPACE_ENTRIES if discovery_web else {}
-            if "js" in entries and "css" in entries:
-                shell = Path(__file__).with_name("selection_review.html").read_text(encoding="utf-8")
-                shell = shell.replace("{{CSS}}", entries["css"]).replace("{{JS}}", entries["js"])
-                return self.reply(200, "text/html; charset=utf-8", shell.encode())
-            return self.reply(503, "text/html; charset=utf-8", b'<p>Rank review is unavailable. <a href="/#saved">Return to saved workspace</a></p>')
+            shell = Path(__file__).with_name("workspace_app.html").read_text(encoding="utf-8")
+            shell = shell.replace("{{TITLE}}", title).replace("{{MOUNT}}", mount)
+            available = "js" in entries and "css" in entries
+            assets = (f'<link rel="stylesheet" href="{entries["css"]}"><script type="module" src="{entries["js"]}"></script>'
+                      if available else "")
+            return self.reply(200 if available else 503, "text/html; charset=utf-8", shell.replace("{{ASSETS}}", assets).encode())
         if path == "/operations/backup":
             from polysia.backup_web import download
             return download(self, method)

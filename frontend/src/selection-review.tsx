@@ -59,7 +59,7 @@ function Evidence({review}:{review:Review}) {
 export function SelectionReview() {
   const values = new URLSearchParams(location.search).getAll("address");
   const address = values.length === 1 && /^0x[0-9a-f]{40}$/i.test(values[0]) ? values[0].toLowerCase() : "";
-  const query = useQuery({queryKey:["selection-review",address], enabled:Boolean(address),
+  const query = useQuery({queryKey:["selection-review",address], enabled:Boolean(address), networkMode:"always",
     queryFn:({signal})=>readReview(address,signal)});
   return <><Navigation area="saved"/>
     <main id="content" className="frame rank-review" tabIndex={-1}>

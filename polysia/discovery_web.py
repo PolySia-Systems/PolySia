@@ -2,7 +2,6 @@
 
 import re
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 
 from polysia import discovery_api
 
@@ -15,9 +14,6 @@ ASSETS = {
     "/assets/operations.css": ("operations.css", "text/css; charset=utf-8"),
     "/assets/release.js": ("release.js", "text/javascript; charset=utf-8"),
     "/assets/backup.js": ("backup.js", "text/javascript; charset=utf-8"),
-    "/accounts": ("accounts.html", "text/html; charset=utf-8"),
-    "/assets/accounts.js": ("accounts.js", "text/javascript; charset=utf-8"),
-    "/assets/wallet-positions.js": ("wallet-positions.js", "text/javascript; charset=utf-8"),
     "/": ("research.html", "text/html; charset=utf-8"),
     "/explore": ("explore.html", "text/html; charset=utf-8"),
     "/assets/explore.js": ("explore.js", "text/javascript; charset=utf-8"),
@@ -59,11 +55,5 @@ def handle(handler, method, path):
     if method != "GET" or path not in ASSETS:
         return False
     name, mime = ASSETS[path]
-    if path == "/accounts" and "js" in WORKSPACE_ENTRIES and parse_qs(urlsplit(handler.path).query).get("ui") != ["classic"]:
-        shell = (STATIC / name).read_text(encoding="utf-8")
-        # The existing page initializes first and also works if this module is unavailable.
-        module = f'<script type="module" src="{WORKSPACE_ENTRIES["js"]}"></script>'
-        handler.reply(200, mime, shell.replace("</body>", module+"</body>").encode())
-        return True
     handler.reply(200, mime, (STATIC / name).read_bytes())
     return True

@@ -25,7 +25,7 @@ async function lookup({address,signal}:{address:string;signal:AbortSignal}):Prom
   return value;
 }
 
-export function WalletLookup() {
+export function WalletLookup({onUse}:{onUse:(wallet:string)=>void}) {
   const [input,setInput] = useState("");
   const [evidence,setEvidence] = useState<Observation|null>(null);
   const [failure,setFailure] = useState<LookupFailure|null>(null);
@@ -54,18 +54,7 @@ export function WalletLookup() {
     }
   }
 
-  function useWallet(wallet:string) {
-    const panel = document.querySelector<HTMLDetailsElement>("#add-wallet");
-    const address = panel?.querySelector<HTMLInputElement>('[name="address"]');
-    const label = panel?.querySelector<HTMLInputElement>('[name="label"]');
-    if (panel && address && label) {
-      panel.open = true;
-      address.value = wallet;
-      label.focus();
-    }
-  }
-
-  return <div data-wallet-ui="react">
+  return <div>
     <form onSubmit={event => {event.preventDefault(); void submit();}}>
       <label>Public signer or profile address<input ref={addressField} autoComplete="off" autoCapitalize="none" spellCheck={false}
         required pattern="0x[0-9a-fA-F]{40}" value={input} onChange={event => {
@@ -82,11 +71,11 @@ export function WalletLookup() {
           GNOSIS_SAFE:"Safe wallet"}[evidence.wallet_type]) : "Signer relationship unverified"}</p>
         <p className="hint">{evidence.stale ? "Last available result · " : "Observed "}<time dateTime={evidence.observed_at}>
           {new Date(evidence.observed_at).toISOString()}</time> · View only</p>
-        {!pending && !evidence.stale && <Button type="button" className="secondary outline"
-          onClick={() => useWallet(evidence.trading_wallet)}>Use this trading wallet</Button>}
+        {!pending && !evidence.stale && <Button type="button" variant="outline"
+          onClick={() => onUse(evidence.trading_wallet)}>Use this trading wallet</Button>}
       </section>}
       {failure && <p>{failure.message}</p>}
-      {failure?.temporary && <Button type="button" className="secondary outline" onClick={() => {
+      {failure?.temporary && <Button type="button" variant="outline" onClick={() => {
         addressField.current?.focus(); void submit();
       }}>Retry lookup</Button>}
     </div>

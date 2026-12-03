@@ -61,8 +61,7 @@ test("public value shows coverage, excludes stale and missing values, and reject
   await expect(page.locator("#wallet-detail h3")).toHaveText("Bramble");
   await page.getByRole("button",{name:"Remove from watched wallets"}).click();
   await expect(page.locator("#feedback")).toContainText("removed");
-  const finished=page.waitForResponse(r=>r.url().includes("watched?overview=1"));
-  release(); await finished;
+  release();
   await expect(list).not.toContainText("Bramble");
   await expect(overview).not.toContainText("4.10");
   await expect(page.locator("#wallet-detail")).not.toContainText(wallets[1].address);

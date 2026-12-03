@@ -49,7 +49,6 @@ test("wallet lookup retains only matching time-stamped evidence during an outage
   await page.route("**/api/resolve-wallet?*", route => route.fulfill({status,
     json:status === 200 ? response : {error:status === 503 ? "Provider interrupted." : "Evidence unavailable."}}));
   await page.goto("/accounts");
-  await expect(page.locator("[data-wallet-ui=react]")).toBeAttached();
   await page.getByText("Find a trading wallet").click();
   const input = page.getByLabel("Public signer or profile address");
   await input.fill(signer);
@@ -102,7 +101,6 @@ test("overlapping lookup, keyboard handoff and explicit save on narrow and wide 
       source:"Polymarket Gamma public profile",access:"view_only",stale:false,observed_at:new Date().toISOString()}});
   });
   await page.goto("/accounts");
-  await expect(page.locator("[data-wallet-ui=react]")).toBeAttached();
   await page.getByText("Find a trading wallet").click();
   const input=page.getByLabel("Public signer or profile address");
   await input.fill(a); await input.press("Enter"); await arrived;
@@ -131,33 +129,6 @@ test("overlapping lookup, keyboard handoff and explicit save on narrow and wide 
   expect(saved[0]).toMatchObject({label:"Watched example",address:wallet});
 });
 
-test("classic explicit and unavailable bundle keep the lookup functional",async({page})=>{
-  for(const path of ["/accounts?ui=classic","/accounts"]){
-    await page.route("**/ui/workspace-*.js",route=>route.abort());
-    const signer="0x"+"4".repeat(40);
-    let modified={};
-    await page.route("**/api/resolve-wallet?*",route=>route.fulfill({json:{
-      requested_address:signer,trading_wallet:"0x"+"5".repeat(40),wallet_type:null,
-      source:"Polymarket Gamma public profile",access:"view_only",observed_at:new Date().toISOString(),stale:false,...modified}}));
-    await page.goto(path);
-    await page.getByText("Find a trading wallet").click();
-    await page.getByLabel("Public signer or profile address").fill(signer);
-    const submit=page.getByRole("button",{name:"Look up wallet"});
-    for (const bad of [{requested_address:"0x"+"6".repeat(40)},{wallet_type:"SESSION_SIGNER"},
-      {access:"authorized"},{observed_at:"2016-12-31T23:59:60Z"}]) {
-      modified={};await submit.click();
-      await expect(page.getByRole("button",{name:"Use this trading wallet"})).toBeVisible();
-      modified=bad;await submit.click();
-      await expect(page.locator("#lookup-result")).toContainText("could not be verified");
-      await expect(page.getByRole("button",{name:"Use this trading wallet"})).toHaveCount(0);
-    }
-    modified={};await submit.click();
-    await page.getByRole("button",{name:"Use this trading wallet"}).click();
-    await expect(page.getByLabel("Private label")).toBeFocused();
-    await expect(page.locator("[data-wallet-ui=react]")).toHaveCount(0);
-  }
-});
-
 test("incompatible classification and mismatched input cannot offer a wallet",async({page})=>{
   const address="0x"+"7".repeat(40), wallet="0x"+"8".repeat(40);
   const result={requested_address:address,trading_wallet:wallet,wallet_type:"DEPOSIT_WALLET",
@@ -165,11 +136,10 @@ test("incompatible classification and mismatched input cannot offer a wallet",as
   let modified={};
   await page.route("**/api/resolve-wallet?*",route=>route.fulfill({json:{...result,...modified}}));
   await page.goto("/accounts");
-  await expect(page.locator("[data-wallet-ui=react]")).toBeAttached();
   await page.getByText("Find a trading wallet").click();
   await page.getByLabel("Public signer or profile address").fill(address);
   const submit=page.getByRole("button",{name:"Look up wallet"});
-  for(const incompatible of [{requested_address:wallet},{wallet_type:"AUTHORIZED"},{trading_wallet:address},
+  for(const incompatible of [{requested_address:wallet},{wallet_type:"AUTHORIZED"},{access:"authorized"},{trading_wallet:address},
     {observed_at:"2016-12-31T23:59:60Z"}]){
     modified={};await submit.click();
     await expect(page.getByRole("button",{name:"Use this trading wallet"})).toBeVisible();
