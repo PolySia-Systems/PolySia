@@ -135,14 +135,10 @@ def report(run):
     with connect() as db:
         request, config, state = _read(db, run)
     reserve = D(state["pending"]["reserve_usd"]) if state["pending"] else D(0)
+    finished = config["mode"] == "joint_shadow_replay" and state["cursor"] == len(config["schedule"]) and not state["pending"]
     return dict(joint_replay=str(run), request=request, config=config, state=state,
                 reserved_usd=str(reserve), shared_spendable_usd=str(D(state["cash_usd"]) - reserve),
-                finished=cfg_mode_finished(config, state))
-
-
-def cfg_mode_finished(config, state):
-    return (state["cursor"] == len(config["schedule"]) and not state["pending"]
-            if config["mode"] == "joint_shadow_replay" else not state["supervised"] and state["capacity_reached"])
+                finished=finished)
 
 
 def _settle(state, when):

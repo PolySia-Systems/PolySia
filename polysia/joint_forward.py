@@ -239,6 +239,10 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner):
             decision = event.get("reason", "unsupported action")
         elif terminal or leader in issues or when - event["source_ms"] > MAX_DELAY_MS:
             decision = "expired, incomplete or terminal public evidence"
+        elif side == "BUY" and not any(r["id"] == event["id"] and r.get("book") and event.get("book")
+                                       and r["book"].get("hash") and r["book"]["hash"] == event["book"].get("hash")
+                                       for r in rows_by_wallet[leader]):
+            decision = "entry no longer verified by this public observation poll"
         else:
             try:
                 number(event["shares"])

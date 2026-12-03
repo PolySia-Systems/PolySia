@@ -12,6 +12,9 @@ from polysia.shadow_public import poll
 from polysia.shadow_store import ObsoletePoll
 
 
+CADENCE = 10
+
+
 def poll_one(row):
     run_id, generation, shared = row
     try:
@@ -24,14 +27,18 @@ def poll_one(row):
     return dict(run=str(run_id), **result)
 
 
-def cycle():
+def subscriptions():
     validate_mode()
     with connect() as db:
-        rows = db.execute("SELECT id,(state->>'generation')::integer,false FROM shadow_runs "
+        return db.execute("SELECT id,(state->>'generation')::integer,false FROM shadow_runs "
                           "WHERE state->>'supervised'='true' UNION ALL "
                           "SELECT id,(state->>'generation')::integer,true FROM shadow_joint_replays "
                           "WHERE config->>'mode'='joint_shadow_forward' AND state->>'supervised'='true' "
                           "AND state->>'restore_hold'='false' ORDER BY id LIMIT 2").fetchall()
+
+
+def cycle():
+    rows = subscriptions()
     with ThreadPoolExecutor(max_workers=2) as pool:
         return dict(subscriptions=len(rows), polls=list(pool.map(poll_one, rows)))
 
@@ -39,13 +46,24 @@ def cycle():
 def run(cycles=1, *, serve=False):
     if not 1 <= cycles <= 24:
         raise ValueError("Choose between one and 24 worker cycles")
-    while serve or cycles > 0:
-        started = monotonic()
-        try:
-            result = cycle()
-        except MaintenanceActive:
-            result = {"deferred":"workspace update in progress"}
+    def log(result):
         print(json.dumps(result, sort_keys=True), flush=True)
-        cycles -= 1
-        if serve or cycles > 0:
-            sleep(max(0, 10 - (monotonic() - started)))
+
+    active = {}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        while serve or cycles > 0:
+            started = monotonic()
+            completed = [active.pop(key).result() for key in list(active) if active[key].done()]
+            try:
+                rows = subscriptions()
+                for row in rows:
+                    if len(active) < 2 and row[0] not in active:
+                        active[row[0]] = pool.submit(poll_one, row)
+                log(dict(subscriptions=len(rows), in_flight=len(active), polls=completed))
+            except MaintenanceActive:
+                log(dict(deferred="workspace update in progress", polls=completed))
+            cycles -= 1
+            if serve or cycles > 0:
+                sleep(max(0, CADENCE - (monotonic() - started)))
+        if active:
+            log(dict(polls=[future.result() for future in active.values()]))
