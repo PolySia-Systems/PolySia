@@ -8,7 +8,8 @@ const {components} = JSON.parse(await readFile("contracts/operations.openapi.jso
 const selection = JSON.parse(await readFile("../docs/api/selection-review-v1.schema.json", "utf8"));
 const walletLookup = JSON.parse(await readFile("contracts/wallet-lookup-v1.schema.json", "utf8"));
 const walletPositions = JSON.parse(await readFile("contracts/wallet-position-page-v1.schema.json", "utf8"));
-const schemas = {...components.schemas, SelectionReview: selection, WalletLookup: walletLookup, WalletPositionPage: walletPositions};
+const directory = JSON.parse(await readFile("contracts/run-directory-v1.schema.json", "utf8"));
+const schemas = {...components.schemas, RunDirectoryPage: directory, SelectionReview: selection, WalletLookup: walletLookup, WalletPositionPage: walletPositions};
 const ajv = new Ajv2020({code:{source:true}});
 addFormats(ajv, ["date-time", "uuid"]);
 const names = {};
