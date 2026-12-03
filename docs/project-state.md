@@ -55,7 +55,7 @@ Record nonsecret identity and access references only. Secret values, database co
 
 **Public wallets** Independent [five-wallet valuation checks](reviews/m5-watch-overview.md) verified partial coverage, freshness, deduplication and reported USDC position value.
 
-**Active work** Protected main integrated public position paging at `fe7455755cbea9c8351ffe303d61defa86ed6312`. Independent Helsinki verification matched two SDK pages and exercised expiry and wallet removal. [Independent evidence](reviews/saved-wallet-pages.md). Before expanding affected surfaces, close duplicate frontend implementations, qualify representative working screens and exercise fresh-agent continuation. [Migration scope and criteria](tasks/frontend-migration.md).
+**Current delivery** The [workspace migration](reviews/workspace-migration.md) passed independent installed qualification. Protected release `b7506964e9e8bff34bb83a6f8b54883a5b82132f` contains the accepted product. The [harness](reviews/current-harness.md) also passed the practical fresh-agent evaluation. The remaining delivery step is the exact-pair Helsinki cutover and its installation-specific checks.
 
 **M3 access** The [account decision](tasks/m3-account.md#existing-account-authorization) records real public Deposit Wallet observations and independent review of private access options. The optional key-based observer is outside owner onboarding. Private order access and revocation remain unverified. Complete historical corrections, sustained monitoring and funded M4 remain open.
 
