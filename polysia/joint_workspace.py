@@ -7,12 +7,13 @@ from multiprocessing import get_context
 from threading import BoundedSemaphore
 from uuid import UUID
 
-from polysia import joint_shadow
+from polysia import joint_forward, joint_shadow
 from polysia.discovery_data import DiscoveryError
 from polysia.foundation import connect
 
 ROUTES = {"joint-source":"GET", "joint-list":"GET", "joint-report":"GET", "joint-start":"POST", "joint-step":"POST",
-          "joint-pause":"POST", "joint-resume":"POST", "joint-release":"POST"}
+          "joint-pause":"POST", "joint-resume":"POST", "joint-release":"POST", "joint-forward-start":"POST",
+          "joint-supervise":"POST", "joint-unsupervise":"POST"}
 
 
 MATCH_SLOT = BoundedSemaphore(1)
@@ -48,9 +49,9 @@ def listing(fields):
     if fields:
         raise ValueError("Joint replay listing takes no parameters")
     with connect() as db:
-        rows = db.execute("SELECT id::text, config->'members', request->>'start_ms' FROM shadow_joint_replays "
+        rows = db.execute("SELECT id::text, config->'members', request->>'start_ms',config->>'mode' FROM shadow_joint_replays "
                           "ORDER BY (request->>'start_ms')::bigint DESC,id LIMIT 50")
-        return {"replays":[dict(id=key, members=members, start_ms=int(start)) for key, members, start in rows]}
+        return {"replays":[dict(id=key, members=members, start_ms=int(start), mode=mode) for key, members, start, mode in rows]}
 
 
 def dispatch(name, fields):
@@ -63,7 +64,11 @@ def dispatch(name, fields):
             from polysia.joint_source import preview
             return preview(UUID(str(fields["run"])))
         run = UUID(str(fields["replay"]))
-        if name == "joint-start":
+        if name == "joint-forward-start":
+            if set(fields) != {"replay", "drafts", "cash", "asset_cap_usd"}:
+                raise ValueError("Supply the saved revisions, shared cash and per-outcome limit.")
+            joint_forward.create(run, fields["drafts"], fields["cash"], fields["asset_cap_usd"])
+        elif name == "joint-start":
             if not isinstance(fields.get("drafts"), list) or not all(isinstance(d, list) and len(d) == 2
                                                                       for d in fields["drafts"]):
                 raise ValueError("Select two saved draft revisions")
@@ -90,7 +95,9 @@ def dispatch(name, fields):
                 required.add("compact")
             if set(fields) != required or not isinstance(fields["version"], str):
                 raise ValueError("Refresh the joint replay before changing its state")
-            if name == "joint-step":
+            if name in ("joint-supervise", "joint-unsupervise"):
+                joint_forward.subscribe(run, name == "joint-supervise", expected=fields["version"])
+            elif name == "joint-step":
                 step(run, fields["version"])
             else:
                 joint_shadow.control(run, name.removeprefix("joint-"), fields.get("member"),

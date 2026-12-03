@@ -108,6 +108,17 @@ def check_generation(state, generation):
         raise ObsoletePoll("This polling generation was stopped")
 
 
+def reserve_subscription_slots(db, requested):
+    """Caller holds the workspace subscription advisory lock."""
+    used = db.execute(
+        "SELECT (SELECT count(*) FROM shadow_runs WHERE state->>'supervised'='true') + "
+        "coalesce((SELECT sum((config->>'reader_slots')::int) FROM shadow_joint_replays "
+        "WHERE state->>'supervised'='true' AND config->>'mode'='joint_shadow_forward'), 0)"
+    ).fetchone()[0]
+    if used + requested > 2:
+        raise ValueError("Two supervised public wallet readers fit this workspace. Stop another subscription first.")
+
+
 def set_subscription(db, run_id, enabled):
     db.execute("SELECT pg_advisory_xact_lock(81074021)")
     cfg, state = read(db, run_id, locked=True)
@@ -115,8 +126,8 @@ def set_subscription(db, run_id, enabled):
         raise ValueError("Supervision requires a public Shadow run")
     if bool(state.get("supervised")) == enabled:
         return state
-    if enabled and db.execute("SELECT count(*) FROM shadow_runs WHERE state->>'supervised'='true'").fetchone()[0] >= 2:
-        raise ValueError("Two supervised public runs are already active; stop another subscription first")
+    if enabled:
+        reserve_subscription_slots(db, 1)
     when = now_ms()
     if not enabled:
         from polysia.shadow_cycle import cancel_unsent

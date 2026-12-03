@@ -14,6 +14,7 @@ from polysia.shadow_cycle import MAX_DELAY_MS, executable_price, fee, fixed_entr
 
 MODEL_VERSION = "joint-v1-receipt-book-1"
 SALE_MODEL_VERSION = "joint-sale-receipt-book-2"
+FORWARD_MODEL_VERSION = "joint-forward-book-1"
 
 
 def snapshot_digest(request, config):
@@ -26,6 +27,25 @@ def migrate(db):
     db.execute("""CREATE TABLE IF NOT EXISTS shadow_joint_replays (
         id uuid PRIMARY KEY, request jsonb NOT NULL, config jsonb NOT NULL, state jsonb NOT NULL
     )""")
+
+
+def load_members(db, revisions):
+    members = {}
+    for key, revision in sorted(revisions.items()):
+        row = db.execute("SELECT revision,address,name,budget_usd,entry_usd,policy_version "
+                         "FROM discovery_drafts WHERE id=%s FOR SHARE", (key,)).fetchone()
+        if not row or row[0] != revision or row[5] not in (1, 3):
+            raise ValueError("Missing, revised or unsupported draft. Choose a current v1 or v3 revision.")
+        members[key] = dict(revision=revision, leader=row[1], name=row[2], budget_usd=str(row[3]),
+                            entry_usd=str(row[4]), policy_version=row[5])
+    return members
+
+
+def initial_state(start_ms, cash, members):
+    return dict(cursor=0, clock_ms=start_ms, cash_usd=cash, fees_usd="0", pending=None,
+                remaining_asks={}, last_fills={}, terminal={}, journal=[], controls=[], restore_hold=False,
+                members={k:dict(available_usd=m["budget_usd"], fees_usd="0", lots={}, paused=False,
+                                floor_ms=start_ms) for k, m in members.items()})
 
 
 def create(run, drafts, cash, start_ms, events, *, recorded=None):
@@ -58,14 +78,7 @@ def create(run, drafts, cash, start_ms, events, *, recorded=None):
             if existing[0] != request:
                 raise ValueError("Joint replay ID already belongs to a different request")
             return run
-        members = {}
-        for key, revision in sorted(request["revisions"].items()):
-            row = db.execute("SELECT revision,address,name,budget_usd,entry_usd,policy_version "
-                             "FROM discovery_drafts WHERE id=%s FOR SHARE", (key,)).fetchone()
-            if not row or row[0] != revision or row[5] not in (1, 3):
-                raise ValueError("Missing, revised or unsupported draft. Choose a current v1 or v3 revision.")
-            members[key] = dict(revision=revision, leader=row[1], name=row[2], budget_usd=str(row[3]),
-                                entry_usd=str(row[4]), policy_version=row[5])
+        members = load_members(db, request["revisions"])
         if recorded and any(member["leader"] != origin["leader"] for member in members.values()):
             raise ValueError("Choose two drafts following the recorded wallet.")
         sale_model = any(m["policy_version"] == 3 for m in members.values())
@@ -82,10 +95,7 @@ def create(run, drafts, cash, start_ms, events, *, recorded=None):
                       settlement_model="Payout becomes spendable at the first event at least 60 seconds after receipt.",
                       valuation="Open shares are unmarked. Outcomes apply only to this replay.")
         config["snapshot_sha256"] = snapshot_digest(request, config)
-        state = dict(cursor=0, clock_ms=start_ms, cash_usd=request["starting_cash_usd"], fees_usd="0",
-                     pending=None, remaining_asks={}, last_fills={}, terminal={}, journal=[], controls=[], restore_hold=False,
-                     members={k:dict(available_usd=m["budget_usd"], fees_usd="0", lots={}, paused=False,
-                                     floor_ms=start_ms) for k, m in members.items()})
+        state = initial_state(start_ms, request["starting_cash_usd"], members)
         if sale_model:
             state["remaining_bids"] = {}
         db.execute("INSERT INTO shadow_joint_replays VALUES (%s,%s,%s,%s)",
@@ -100,7 +110,7 @@ def _read(db, run, lock=False):
         raise ValueError("Joint replay not found")
     if lock:
         request, config, _ = row
-        if config.get("model_version") not in (MODEL_VERSION, SALE_MODEL_VERSION):
+        if config.get("model_version") not in (MODEL_VERSION, SALE_MODEL_VERSION, FORWARD_MODEL_VERSION):
             raise ValueError("Unsupported joint replay model. Inspect the export and start a new replay UUID.")
         if config.get("snapshot_sha256") != snapshot_digest(request, config):
             raise ValueError("Frozen joint replay inputs differ from their snapshot digest. Inspect the export.")
@@ -127,7 +137,12 @@ def report(run):
     reserve = D(state["pending"]["reserve_usd"]) if state["pending"] else D(0)
     return dict(joint_replay=str(run), request=request, config=config, state=state,
                 reserved_usd=str(reserve), shared_spendable_usd=str(D(state["cash_usd"]) - reserve),
-                finished=state["cursor"] == len(config["schedule"]) and not state["pending"])
+                finished=cfg_mode_finished(config, state))
+
+
+def cfg_mode_finished(config, state):
+    return (state["cursor"] == len(config["schedule"]) and not state["pending"]
+            if config["mode"] == "joint_shadow_replay" else not state["supervised"] and state["capacity_reached"])
 
 
 def _settle(state, when):
@@ -218,6 +233,14 @@ def _claim(run, cfg, state, member_id, event, book, request):
         cap = D(cfg["members"][member_id]["entry_usd"])
         if cap > D(member["available_usd"]) or cap > D(state["cash_usd"]):
             return "fixed entry exceeds remaining strategy budget or shared cash"
+        if "asset_cap_usd" in request:
+            exposure = D(0)
+            for account in state["members"].values():
+                held = account["lots"].get(asset)
+                if held and D(held["shares"]) > 0:
+                    exposure += D(held["cost_basis_usd"]) * D(held["shares"]) / D(held["acquired_shares"])
+            if exposure + cap > D(request["asset_cap_usd"]):
+                return "fixed entry exceeds shared outcome exposure limit"
         size, reserve = fixed_entry(cap, limit)
     if size < D(book["minimum"]):
         return "rounded IOC below market minimum"
@@ -237,7 +260,7 @@ def _claim(run, cfg, state, member_id, event, book, request):
 
 
 def _post(state):
-    from polysia.shadow_match import match_history
+    from polysia.shadow_match_worker import match
 
     intent = state["pending"]
     order = intent["order"]
@@ -247,7 +270,7 @@ def _post(state):
                and j["order"]["asset"] == order["asset"]] if sale else []
     orders = [dict(j["order"], result=j["result"]) for j in history]
     starting_cash = history[0]["cash_before_usd"] if history else intent["cash_before_usd"]
-    result = match_history([*orders, order], starting_cash)
+    result = match([*orders, order], starting_cash)
     shares = sum((D(f["size"]) for f in result["fills"]), D(0))
     gross = sum((D(f["size"]) * D(f["price"]) for f in result["fills"]), D(0))
     cost = fee(gross)
@@ -294,6 +317,8 @@ def advance(run, *, expected=None):
     with connect() as db:
         request, config, state = _read(db, run, lock=True)
         check_view(state, expected)
+        if config["mode"] != "joint_shadow_replay":
+            raise ValueError("Forward decisions require an active public polling generation.")
         if state["restore_hold"]:
             raise ValueError("Restored joint replay is held. Inspect the snapshot and release it explicitly.")
         if state["pending"]:
@@ -329,7 +354,7 @@ def advance(run, *, expected=None):
 def control(run, action, member_id=None, *, expected=None):
     validate_mode()
     with connect() as db:
-        _, _, state = _read(db, run, lock=True)
+        _, cfg, state = _read(db, run, lock=True)
         check_view(state, expected)
         if action == "release":
             if state["restore_hold"]:
@@ -350,10 +375,19 @@ def control(run, action, member_id=None, *, expected=None):
                     state["journal"].append(dict(pending, kind="unsent_entry_suppressed"))
                     state.update(pending=None, cursor=state["cursor"] + 1)
             elif member["paused"]:
+                if cfg["mode"] == "joint_shadow_forward" and (state["restore_hold"] or not state["supervised"]
+                                                              or state["capacity_reached"]):
+                    raise ValueError("Inspect restored state, enable observation and verify capacity before resuming entries.")
                 if len(state["controls"]) >= 128:
                     raise ValueError("Joint replay control history limit reached. Entries stay paused.")
                 state["controls"].append(dict(action=action, member=key, cursor=state["cursor"],
                                               clock_ms=state["clock_ms"]))
-                member.update(paused=False, floor_ms=state["clock_ms"])
+                floor = state["clock_ms"]
+                if cfg["mode"] == "joint_shadow_forward":
+                    from polysia.shadow_store import now_ms
+                    floor = max(floor, now_ms())
+                member.update(paused=False, floor_ms=floor)
+                if cfg["mode"] == "joint_shadow_forward":
+                    member["gap"] = False
         _save(db, run, state)
     return dict(action=action, replay=str(run), member=str(member_id) if member_id else None)

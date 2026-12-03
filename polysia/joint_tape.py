@@ -14,12 +14,17 @@ SALE_PRIORITY = ("Earliest receiver timestamp first. At equal receipt time, sett
 BOOK_FACTS = ("bid", "ask", "bid_size", "ask_size", "minimum", "tick")
 
 
-def canonical_request(drafts, cash, start_ms, events):
+def canonical_revisions(drafts):
     if len(drafts) != 2 or any(type(rev) is not int or rev < 1 for _, rev in drafts):
         raise ValueError("Select exactly two saved draft revisions")
     revisions = {str(UUID(str(key))): rev for key, rev in drafts}
     if len(revisions) != 2:
         raise ValueError("Select two distinct saved drafts")
+    return revisions
+
+
+def canonical_request(drafts, cash, start_ms, events):
+    revisions = canonical_revisions(drafts)
     capital = number(cash, maximum=Decimal(1000000), places=2)
     if not isinstance(events, list) or not 1 <= len(events) <= MAX_EVENTS:
         raise ValueError("Supply 1 to 64 recorded observations")

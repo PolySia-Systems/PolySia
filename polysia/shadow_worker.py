@@ -7,14 +7,15 @@ from time import monotonic, sleep
 import psycopg
 
 from polysia.foundation import MaintenanceActive, connect, validate_mode
+from polysia import joint_forward
 from polysia.shadow_public import poll
 from polysia.shadow_store import ObsoletePoll
 
 
 def poll_one(row):
-    run_id, generation = row
+    run_id, generation, shared = row
     try:
-        result = poll(run_id, generation=generation)
+        result = joint_forward.poll(run_id, generation) if shared else poll(run_id, generation=generation)
     except ObsoletePoll:
         result = dict(deferred="subscription or worker ownership changed")
     except (RuntimeError, ValueError, psycopg.Error) as exc:
@@ -26,8 +27,11 @@ def poll_one(row):
 def cycle():
     validate_mode()
     with connect() as db:
-        rows = db.execute("SELECT id,(state->>'generation')::integer FROM shadow_runs "
-                          "WHERE state->>'supervised'='true' ORDER BY id LIMIT 2").fetchall()
+        rows = db.execute("SELECT id,(state->>'generation')::integer,false FROM shadow_runs "
+                          "WHERE state->>'supervised'='true' UNION ALL "
+                          "SELECT id,(state->>'generation')::integer,true FROM shadow_joint_replays "
+                          "WHERE config->>'mode'='joint_shadow_forward' AND state->>'supervised'='true' "
+                          "AND state->>'restore_hold'='false' ORDER BY id LIMIT 2").fetchall()
     with ThreadPoolExecutor(max_workers=2) as pool:
         return dict(subscriptions=len(rows), polls=list(pool.map(poll_one, rows)))
 

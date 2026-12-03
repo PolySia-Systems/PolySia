@@ -1,0 +1,291 @@
+"""Supervised public observations for two strategies sharing one simulated cash ledger."""
+
+import asyncio
+from decimal import Decimal
+from uuid import uuid4
+
+from psycopg.types.json import Jsonb
+
+from polysia import joint_shadow as ledger
+from polysia import shadow_public
+from polysia.foundation import connect, validate_mode
+from polysia.joint_tape import SALE_PRIORITY, canonical_revisions, schedule
+from polysia.shadow_cycle import MAX_DELAY_MS, number
+from polysia.shadow_store import ObsoletePoll, PollOwner, check_generation, now_ms, reserve_subscription_slots
+
+
+OBSERVATION_LIMIT = 512
+EXIT_TAIL = 64
+SOURCE_FACTS = ("side", "source_ms", "asset", "condition", "outcome_index", "price", "shares", "payout", "transaction")
+
+
+def create(run, drafts, cash, asset_cap):
+    validate_mode()
+    revisions = canonical_revisions(drafts)
+    budget = number(cash, maximum=Decimal(1000000), places=2)
+    cap = number(asset_cap, maximum=budget, places=2)
+    with connect() as db:
+        db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,7311))", (str(run),))
+        existing = db.execute("SELECT request,config FROM shadow_joint_replays WHERE id=%s", (run,)).fetchone()
+        request = dict(revisions=revisions, starting_cash_usd=f"{budget:.2f}", asset_cap_usd=f"{cap:.2f}")
+        if existing:
+            if existing[1]["mode"] != "joint_shadow_forward" or any(existing[0].get(k) != v for k,v in request.items()):
+                raise ValueError("This run ID already belongs to a different configuration")
+            return run
+        members = ledger.load_members(db, revisions)
+        if any(m["policy_version"] != 3 or Decimal(m["entry_usd"]) > cap for m in members.values()):
+            raise ValueError("Choose two later-sale drafts with fixed entries within the shared outcome limit.")
+        start = now_ms()
+        request["start_ms"] = start
+        config = dict(mode="joint_shadow_forward", model_version=ledger.FORWARD_MODEL_VERSION, source="public",
+                      members=members, priority=SALE_PRIORITY, engine="NautilusTrader 2.0.0rc10",
+                      reader_slots=len({m["leader"] for m in members.values()}),
+                      fee_model="Assumed 1% of gross, rounded up to 0.000001 simulated USD",
+                      settlement_model="Modeled return after 60 seconds at the next polling receipt.",
+                      valuation="Open shares are unmarked. Cash alone is not portfolio return.")
+        config["snapshot_sha256"] = ledger.snapshot_digest(request, config)
+        state = ledger.initial_state(start, request["starting_cash_usd"], members)
+        for member in state["members"].values():
+            member.update(paused=True, gap=False)
+        state.update(supervised=False, generation=0, remaining_bids={}, observations=[], queue=[], receipts=[],
+                     last_poll_ms=None, last_attempt_ms=None, poll_token=None, poll_count=0, capacity_reached=False,
+                     omitted=0, invalid_observations=[], latest_resolution_evidence={})
+        db.execute("INSERT INTO shadow_joint_replays VALUES (%s,%s,%s,%s)",
+                   (run, Jsonb(request), Jsonb(config), Jsonb(state)))
+    return run
+
+
+def discard_pending(state, reason):
+    intent = state["pending"]
+    state["journal"].append(dict(intent, kind="unsent_" + intent["order"]["side"].lower() + "_suppressed", reason=reason))
+    state.update(pending=None, cursor=state["cursor"] + 1)
+
+
+def subscribe(run, enabled, expected=None):
+    validate_mode()
+    with connect() as db:
+        db.execute("SELECT pg_advisory_xact_lock(81074021)")
+        _, cfg, state = ledger._read(db, run, lock=True)
+        if cfg["mode"] != "joint_shadow_forward":
+            raise ValueError("Only a public forward account can be supervised.")
+        if state["supervised"] == enabled:
+            return state
+        ledger.check_view(state, expected)
+        if enabled:
+            if state["restore_hold"]:
+                raise ValueError("Release the inspected restore hold before starting observation.")
+            reserve_subscription_slots(db, cfg["reader_slots"])
+        when = now_ms()
+        for member in state["members"].values():
+            member.update(paused=True, floor_ms=max(member["floor_ms"], when))
+        if state["pending"] and state["pending"]["order"]["side"] == "BUY":
+            discard_pending(state, "subscription changed")
+        state.update(supervised=enabled, generation=state["generation"] + 1, poll_token=None, last_attempt_ms=None)
+        state["controls"].append(dict(action="supervise" if enabled else "unsupervise", clock_ms=when))
+        ledger._save(db, run, state)
+    return state
+
+
+def holdings(cfg, state, leader):
+    lots = {}
+    for key, definition in cfg["members"].items():
+        if definition["leader"] != leader:
+            continue
+        for asset, lot in state["members"][key]["lots"].items():
+            if Decimal(lot["shares"]) and asset not in state["terminal"]:
+                lots[asset] = dict(size=lot["shares"], condition=lot["condition"],
+                                   outcome_index=lot["outcome_index"], resolved=False)
+    return lots
+
+
+async def read_leaders(cfg, state):
+    async def read_one(leader):
+        earliest = min(state["members"][key]["floor_ms"] for key, m in cfg["members"].items() if m["leader"] == leader)
+        floor = max(earliest, (state["last_poll_ms"] or earliest) - MAX_DELAY_MS)
+        try:
+            rows, clipped, received, resolutions = await shadow_public.fetch(
+                dict(leader=leader, policy=3), floor, holdings(cfg, state, leader))
+            return rows, clipped, received, resolutions, None
+        except Exception as exc:
+            return [], False, now_ms(), {}, type(exc).__name__
+    leaders = sorted({m["leader"] for m in cfg["members"].values()})
+    return dict(zip(leaders, await asyncio.gather(*(read_one(leader) for leader in leaders)), strict=True))
+
+
+def keep_event(state, event):
+    count = len(state["observations"])
+    if count < OBSERVATION_LIMIT:
+        return True
+    state["capacity_reached"] = True
+    asset = event["asset"]
+    held = any(Decimal(m["lots"].get(asset, {}).get("shares", "0")) > 0 for m in state["members"].values())
+    return held and (event["side"] == "RESOLVE" or
+                     (event["side"] == "SELL" and count < OBSERVATION_LIMIT + EXIT_TAIL))
+
+
+def ingest(cfg, state, batches, when):
+    seen = {(e["leader"], e["id"]):i for i,e in enumerate(state["observations"])}
+    books = {}
+    def book_facts(book):
+        return tuple(Decimal(book[k]) if book.get(k) is not None else None
+                     for k in ("ask", "ask_size", "bid", "bid_size", "tick", "minimum"))
+    for i, event in enumerate(state["observations"]):
+        book = event.get("book")
+        if book:
+            books.setdefault((event["asset"], book["source_ms"]), []).append(i)
+    new = []
+    issues = {}
+    for leader, (rows, clipped, received, resolutions, error) in batches.items():
+        issue = error or ("activity continuation remains" if clipped else None)
+        state["latest_resolution_evidence"][leader] = resolutions
+        for event in rows:
+            if event["leader"] != leader:
+                issue = "wrong source wallet"
+                continue
+            identity = (leader, event["id"])
+            previous_index = seen.get(identity)
+            if previous_index is not None:
+                prior = state["observations"][previous_index]
+                if any(event.get(k) != prior.get(k) for k in SOURCE_FACTS):
+                    issue = "conflicting observation identity"
+                    if previous_index not in state["invalid_observations"]:
+                        state["invalid_observations"].append(previous_index)
+                continue
+            if not keep_event(state, event):
+                state["omitted"] += 1
+                continue
+            index = len(state["observations"])
+            seen[identity] = index
+            new.append(event)
+            state["observations"].append(event)
+            book = event.get("book")
+            if book:
+                tied = books.setdefault((event["asset"], book["source_ms"]), [])
+                if tied and any(book_facts(state["observations"][i]["book"]) != book_facts(book) for i in tied):
+                    for i in [*tied, index]:
+                        issues[state["observations"][i]["leader"]] = "conflicting book at identical source time"
+                        if i not in state["invalid_observations"]:
+                            state["invalid_observations"].append(i)
+                tied.append(index)
+        if issue:
+            issues[leader] = issue
+        member_floors = [state["members"][k]["floor_ms"] for k, m in cfg["members"].items() if m["leader"] == leader]
+        previous = max(state["last_poll_ms"] or 0, min(member_floors))
+        if received - previous > MAX_DELAY_MS:
+            issues.setdefault(leader, "poll interval exceeded 30 seconds")
+    for key, member in state["members"].items():
+        if cfg["members"][key]["leader"] in issues:
+            member.update(gap=True, paused=True)
+        if state["capacity_reached"]:
+            member["paused"] = True
+    base = len(state["observations"]) - len(new)
+    state["queue"].extend([base + i, member] for i, member in schedule({"events":new}, cfg["members"]))
+    state["poll_count"] += 1
+    state["receipts"] = [*state["receipts"][-31:], dict(received_ms=when, new=len(new), issues=issues,
+                         readers={k:dict(rows=len(v[0]), clipped=v[1], received_ms=v[2], error=v[4])
+                                  for k,v in batches.items()})]
+    state["last_poll_ms"] = when
+    ledger._settle(state, when)
+    return issues
+
+
+def step(db, run, request, cfg, state, rows_by_wallet, issues, owner):
+    when = now_ms()
+    index, key = state["queue"][state["cursor"]]
+    event = state["observations"][index]
+    side, asset, leader = event["side"], event["asset"], event["leader"]
+    pending = state["pending"]
+    terminal = any(r["side"] == "RESOLVE" and r["asset"] == asset and r["source_ms"] <= r["received_ms"]
+                   for rows in rows_by_wallet.values() for r in rows)
+    if pending:
+        fresh = when - min(pending["source_ms"], pending["order"]["book"]["source_ms"]) <= MAX_DELAY_MS
+        suppressed = not fresh or terminal or leader in issues or index in state["invalid_observations"]
+        if side == "BUY":
+            repeated = next((r for r in rows_by_wallet[leader] if r["id"] == event["id"]), None)
+            book = repeated and repeated.get("book")
+            old_book = event.get("book") or {}
+            interrupted = pending["poll_token"] != owner.token
+            suppressed |= (state["members"][key]["paused"] or shadow_public.increase_superseded(event, rows_by_wallet[leader])
+                           or (interrupted and (not book or not book.get("hash") or any(
+                               book.get(f) != old_book.get(f) for f in ("hash", "ask", "ask_size", "source_ms")))))
+        if suppressed:
+            discard_pending(state, "public evidence expired, changed, incomplete or superseded")
+        else:
+            ledger._post(state)
+    else:
+        state["clock_ms"] = max(state["clock_ms"], event["received_ms"])
+        if index in state["invalid_observations"]:
+            decision = "conflicting public evidence"
+        elif event["source_ms"] > event["received_ms"]:
+            decision = "future source evidence"
+        elif side == "RESOLVE":
+            try:
+                payout = number(event["payout"], maximum=Decimal(1), places=6, zero=True)
+                if any(lot.get("condition") != event.get("condition") for m in state["members"].values()
+                       if (lot := m["lots"].get(asset))):
+                    raise ValueError("terminal condition differs from held outcome")
+                if any(lot["entered_ms"] > event["source_ms"] for m in state["members"].values()
+                       if (lot := m["lots"].get(asset))):
+                    raise ValueError("terminal source predates a simulated fill")
+                decision = ledger._resolve(state, dict(event, payout=str(payout)))
+            except (KeyError, ValueError):
+                decision = "invalid or conflicting terminal evidence; inspect the shared holding"
+                for member in state["members"].values():
+                    if asset in member["lots"]:
+                        member.update(paused=True, gap=True)
+        elif side not in ("BUY", "SELL"):
+            decision = event.get("reason", "unsupported action")
+        elif terminal or leader in issues or when - event["source_ms"] > MAX_DELAY_MS:
+            decision = "expired, incomplete or terminal public evidence"
+        else:
+            try:
+                number(event["shares"])
+                decision = ledger._claim(run, cfg, state, key, event, event.get("book"),
+                                         dict(request, recorded={"source":"public"}, events=state["observations"]))
+            except (ValueError, KeyError, TypeError):
+                decision = "invalid or missing public execution evidence"
+        state["journal"].append(dict(kind=decision, member=key or None, received_ms=event["received_ms"],
+                                     source_id=event["id"], event_index=index))
+        if state["pending"]:
+            state["pending"]["poll_token"] = owner.token
+        else:
+            state["cursor"] += 1
+    ledger._save(db, run, state)
+
+
+def poll(run, generation):
+    validate_mode()
+    with connect() as guard:
+        if not guard.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s,7312))", (str(run),)).fetchone()[0]:
+            return dict(deferred="another joint poll is running")
+        with connect() as db:
+            _, cfg, state = ledger._read(db, run, lock=True)
+            if cfg["mode"] != "joint_shadow_forward" or state["restore_hold"] or not state["supervised"]:
+                raise ObsoletePoll("Joint observation is disabled or restored")
+            check_generation(state, generation)
+            started = now_ms()
+            if started - (state["last_attempt_ms"] or 0) < 10_000:
+                return dict(deferred="poll cadence")
+            owner = PollOwner(generation, str(uuid4()))
+            state.update(poll_token=owner.token, last_attempt_ms=started)
+            ledger._save(db, run, state)
+        try:
+            batches = asyncio.run(read_leaders(cfg, state))
+            rows_by_wallet = {leader: batch[0] for leader, batch in batches.items()}
+            with connect() as db:
+                _, cfg, state = ledger._read(db, run, lock=True)
+                check_generation(state, owner)
+                issues = ingest(cfg, state, batches, now_ms())
+                ledger._save(db, run, state)
+            while True:
+                with connect() as db:
+                    request, cfg, state = ledger._read(db, run, lock=True)
+                    check_generation(state, owner)
+                    if state["cursor"] == len(state["queue"]):
+                        break
+                    step(db, run, request, cfg, state, rows_by_wallet, issues, owner)
+            return dict(readers=len(batches), observed=sum(len(rows) for rows in rows_by_wallet.values()), issues=issues)
+        finally:
+            with connect() as db:
+                db.execute("UPDATE shadow_joint_replays SET state=jsonb_set(state,'{poll_token}','null'::jsonb) "
+                           "WHERE id=%s AND state->>'poll_token'=%s", (run, owner.token))
