@@ -29,11 +29,11 @@ function Backup() {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
-    setMessage("Preparing a consistent database snapshot…");
+    setMessage("Preparing a consistent database snapshotâ€¦");
     try {
       const result = await prepareBackup();
       setReceipt(result);
-      setMessage("Ready to save · " + result.size.toLocaleString() + " bytes");
+      setMessage("Ready to save Â· " + result.size.toLocaleString() + " bytes");
     } catch (error) {
       const detail = error instanceof Error ? error.message : "Backup interrupted.";
       setMessage(detail + (receipt ? " Your previous backup is still available." : "") + " You can retry here.");
@@ -47,7 +47,7 @@ function Backup() {
     <h2 id="backup-heading">Workspace backup</h2>
     <p>Save your settings, strategies and simulated trading history to a device you control.</p>
     <Button id="backup-download" aria-disabled={busy} onClick={prepare}>
-      <Archive aria-hidden="true"/>{busy ? "Preparing backup…" : "Prepare backup"}
+      <Archive aria-hidden="true"/>{busy ? "Preparing backupâ€¦" : "Prepare backup"}
     </Button>
     <p role="status" id="backup-status">{message}</p>
     {receipt && <div className="receipt" id="backup-receipt">
@@ -75,7 +75,7 @@ function Release() {
       : ["applying", "requested", "rolling_back"].includes(q.state.data?.phase || "") ? 3000 : false,
   });
   const notice = query.data;
-  const failure = uncertain || (query.error ? "Waiting for the workspace. " + query.error.message : "");
+  const failure = uncertain || (query.error ? "Update status unknown. Waiting for the workspace. " + query.error.message : "");
   const observed = query.dataUpdatedAt ? new Date(query.dataUpdatedAt).toISOString() : "";
   useEffect(() => {
     if (!query.isError && observed) setUncertain(undefined);
@@ -106,8 +106,8 @@ function Release() {
         <p>{phases[notice.phase] ?? "Unknown update state."}</p>
         {notice.target && <p>Target revision <code>{notice.target}</code></p>}
         {notice.detail && <p>{notice.detail}</p>}
-        {!failure && <p className="observed-time">Checked <time dateTime={observed}>{observed.slice(11, 19)} UTC · {observed.slice(0, 10)}</time></p>}
-      </> : !failure && <p>Reading update status…</p>}
+        {!failure && <p className="observed-time">Checked <time dateTime={observed}>{observed.slice(11, 19)} UTC Â· {observed.slice(0, 10)}</time></p>}
+      </> : !failure && <p>Reading update statusâ€¦</p>}
     </div>
     <div className="actions">
       {notice?.phase === "staged" && !failure &&
@@ -115,6 +115,7 @@ function Release() {
       <Button id="update-refresh" variant="outline" disabled={applying} onClick={() => void query.refetch()}>
         <RotateCw aria-hidden="true"/>Refresh update status
       </Button>
+      {failure && <a className="diagnostic-link" href="/api/release-status">Read release diagnostics</a>}
     </div>
   </section>;
 }
