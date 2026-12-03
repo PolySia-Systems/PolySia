@@ -116,3 +116,24 @@ test("an offline refresh preserves the comparison until a confirmed removal", as
   await expect(page.getByRole("status")).toContainText("not in the saved workspace");
   await expect(title).toHaveCount(0);
 });
+
+test("opening a saved workspace defers leaderboard reads until Discovery is visible", async ({ page }) => {
+  const reads = [];
+  await page.route("**/api/workspace", route => route.fulfill({ json: {
+    period: "month", revision: 1, selections: [], drafts: [],
+  } }));
+  await page.route("**/api/leaderboard?**", route => {
+    reads.push(new URL(route.request().url()).searchParams.get("period"));
+    return route.fulfill({ json: { rows: [] } });
+  });
+  await page.goto("/#saved");
+  await expect(page.getByText("Your saved strategy drafts will appear here.")).toBeVisible();
+  expect(reads).toEqual([]);
+  await page.getByRole("link", { name: "Discovery", exact: true }).click();
+  await expect(page.getByText("No traders returned for this period.")).toBeVisible();
+  expect(reads).toEqual(["month"]);
+  await page.getByRole("link", { name: "Saved workspace", exact: true }).click();
+  await page.getByRole("link", { name: "Discovery", exact: true }).click();
+  await expect(page.getByText("No traders returned for this period.")).toBeVisible();
+  expect(reads).toEqual(["month"]);
+});
