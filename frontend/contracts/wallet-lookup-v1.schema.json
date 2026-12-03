@@ -7,7 +7,7 @@
   "properties": {
     "requested_address": {"type": "string", "pattern": "^0x[0-9a-f]{40}$"},
     "trading_wallet": {"type": "string", "pattern": "^0x[0-9a-f]{40}$"},
-    "wallet_type": {"type": ["string","null"]},
+    "wallet_type": {"enum": ["DEPOSIT_WALLET","POLY_PROXY","GNOSIS_SAFE",null]},
     "access": {"const": "view_only"},
     "source": {"const": "Polymarket Gamma public profile"},
     "observed_at": {"type": "string", "format": "date-time"},

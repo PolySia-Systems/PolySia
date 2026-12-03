@@ -104,3 +104,23 @@ test("classic explicit and unavailable bundle keep the lookup functional",async(
     await expect(page.locator("[data-wallet-ui=react]")).toHaveCount(0);
   }
 });
+
+test("incompatible classification and mismatched input cannot offer a wallet",async({page})=>{
+  const address="0x"+"7".repeat(40), wallet="0x"+"8".repeat(40);
+  const result={requested_address:address,trading_wallet:wallet,wallet_type:"DEPOSIT_WALLET",
+    source:"Polymarket Gamma public profile",access:"view_only",stale:false,observed_at:new Date().toISOString()};
+  let modified={};
+  await page.route("**/api/resolve-wallet?*",route=>route.fulfill({json:{...result,...modified}}));
+  await page.goto("/accounts");
+  await expect(page.locator("[data-wallet-ui=react]")).toBeAttached();
+  await page.getByText("Find a trading wallet").click();
+  await page.getByLabel("Public signer or profile address").fill(address);
+  const submit=page.getByRole("button",{name:"Look up wallet"});
+  for(const incompatible of [{requested_address:wallet},{wallet_type:"AUTHORIZED"},{trading_wallet:address}]){
+    modified={};await submit.click();
+    await expect(page.getByRole("button",{name:"Use this trading wallet"})).toBeVisible();
+    modified=incompatible;await submit.click();
+    await expect(page.locator("#lookup-result")).toContainText("could not be verified");
+    await expect(page.getByRole("button",{name:"Use this trading wallet"})).toHaveCount(0);
+  }
+});
