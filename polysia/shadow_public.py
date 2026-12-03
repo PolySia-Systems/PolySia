@@ -14,10 +14,15 @@ from polysia.shadow_cycle import MAX_DELAY_MS, control, observe, recover, settle
 from polysia.shadow_store import PollOwner, append, check_generation, now_ms, read, save
 
 
+ACTIVITY_PAGE_SIZE = 64
+
+
 async def fetch(cfg, floor_ms, lots):
     async with asyncio.timeout(16), AsyncPublicClient() as client:
-        page = await client.list_activity(user=cfg["leader"], sort_direction="DESC", page_size=20,
+        page = await client.list_activity(user=cfg["leader"], sort_direction="DESC", page_size=ACTIVITY_PAGE_SIZE,
                                           start=floor_ms // 1000).first_page()
+        if len(page.items) > ACTIVITY_PAGE_SIZE:
+            raise ValueError("Activity response exceeds the requested page size")
         arrival = now_ms()
         rows = []
         books = {}
@@ -131,7 +136,8 @@ def poll_owned(guard, run_id, generation, cfg, state):
         control(run_id, "gap", generation=generation, reason="public read failed: " + type(exc).__name__)
         raise RuntimeError("Public read failed. Inspect the run and resume from a fresh cutoff.") from exc
     if clipped:
-        control(run_id, "gap", generation=generation, reason="activity exceeded the single 20-row page")
+        control(run_id, "gap", generation=generation,
+                reason=f"activity continuation remains after one page (limit {ACTIVITY_PAGE_SIZE})")
     outcomes = []
     for event in rows:
         decision = observe(run_id, event, source="public", generation=generation)
