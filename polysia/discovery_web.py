@@ -36,41 +36,54 @@ for suffix in (".css", ".js"):
         WORKSPACE_ENTRIES[suffix[1:]] = entries[0]
 
 
-def asset_present(asset):
+def read_asset(asset, limit=-1):
     try:
-        return asset.is_file() and asset.stat().st_size > 0
+        if asset.is_file():
+            with asset.open("rb") as stream:
+                return stream.read(limit)
     except OSError:
-        return False
+        pass
+    return b""
+
+
+def asset_readable(asset):
+    return bool(read_asset(asset, limit=1))
 
 
 def missing_entry_assets():
     return [f"ui/workspace-*.{kind}" for kind in ("css", "js")
-            if kind not in WORKSPACE_ENTRIES or not asset_present(UI_ASSETS[WORKSPACE_ENTRIES[kind]])]
+            if kind not in WORKSPACE_ENTRIES or not asset_readable(UI_ASSETS[WORKSPACE_ENTRIES[kind]])]
 
 
 def missing_discovery_assets():
-    return [f"static/{name}" for name, _ in ASSETS.values() if not asset_present(STATIC / name)]
+    return [f"static/{name}" for name, _ in ASSETS.values() if not asset_readable(STATIC / name)]
 
 
 def handle(handler, method, path):
-    if method == "GET" and path == "/ui/third-party-notices.txt":
-        notice = UI / "third-party-notices.md"
-        if notice.is_file():
-            handler.reply(200, "text/plain; charset=utf-8", notice.read_bytes())
-            return True
-    if method == "GET" and path in UI_ASSETS:
+    if method != "GET":
+        return False
+
+    cache = "no-store"
+    if path == "/ui/third-party-notices.txt":
+        asset, mime = UI / "third-party-notices.md", "text/plain; charset=utf-8"
+    elif path in UI_ASSETS:
         asset = UI_ASSETS[path]
         mime = "text/javascript" if asset.suffix == ".js" else "text/css"
-        handler.reply(200, mime + "; charset=utf-8", asset.read_bytes(),
-                      cache_control="public, max-age=31536000, immutable")
-        return True
-    if method != "GET" or path not in ASSETS:
+        mime += "; charset=utf-8"
+        cache = "public, max-age=31536000, immutable"
+    elif path in ASSETS:
+        name, mime = ASSETS[path]
+        asset = STATIC / name
+    else:
         return False
-    name, mime = ASSETS[path]
-    content = (STATIC / name).read_bytes()
+
+    content = read_asset(asset)
+    if not content:
+        handler.frontend_unavailable()
+        return True
     if path == "/":
         entry = WORKSPACE_ENTRIES.get("js")
         module = f'<script type="module" src="{entry}"></script>' if entry else ""
         content = content.replace(b"{{RUN_DIRECTORY_MODULE}}", module.encode())
-    handler.reply(200, mime, content)
+    handler.reply(200, mime, content, cache_control=cache)
     return True

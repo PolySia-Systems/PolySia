@@ -43,11 +43,11 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if method == "GET" and path in ("/selection-review", "/accounts"):
             title, mount = ("Wallets", "wallets") if path == "/accounts" else ("Saved rank review", "selection-review")
-            if discovery_web.missing_entry_assets() or not discovery_web.asset_present(WORKSPACE_SHELL):
+            shell = discovery_web.read_asset(WORKSPACE_SHELL)
+            if not shell or discovery_web.missing_entry_assets():
                 return self.frontend_unavailable()
-            shell = WORKSPACE_SHELL.read_text(encoding="utf-8")
-            page = shell.replace("{{TITLE}}", title).replace("{{MOUNT}}", mount).replace("{{ASSETS}}", entry_tags())
-            return self.reply(200, "text/html; charset=utf-8", page.encode())
+            page = shell.replace(b"{{TITLE}}", title.encode()).replace(b"{{MOUNT}}", mount.encode())
+            return self.reply(200, "text/html; charset=utf-8", page.replace(b"{{ASSETS}}", entry_tags().encode()))
         if path == "/operations/backup":
             from polysia.backup_web import download
             return download(self, method)
@@ -64,21 +64,24 @@ class Handler(BaseHTTPRequestHandler):
     def operations(self, path):
         state = status()
         missing_entries = discovery_web.missing_entry_assets()
-        missing_shells = [shell.name for shell in (OPERATIONS_SHELL, WORKSPACE_SHELL)
-                          if not discovery_web.asset_present(shell)]
+        shell = discovery_web.read_asset(OPERATIONS_SHELL, limit=1 if path == "/health" else -1)
+        missing_shells = []
+        if not shell:
+            missing_shells.append(OPERATIONS_SHELL.name)
+        if not discovery_web.asset_readable(WORKSPACE_SHELL):
+            missing_shells.append(WORKSPACE_SHELL.name)
         missing = missing_entries + missing_shells + discovery_web.missing_discovery_assets()
         if missing and state["ready"]:
             state.update(ready=False, error="frontend_incomplete", components=missing)
         code = 200 if state["ready"] else 503
         if path == "/health":
             return self.reply(code, "application/json", json.dumps(state).encode())
-        if missing_entries or OPERATIONS_SHELL.name in missing_shells:
+        if missing_entries or not shell:
             return self.frontend_unavailable()
-        shell = OPERATIONS_SHELL.read_text(encoding="utf-8")
         # JSON inside a script element must never form an HTML closing tag.
         initial = json.dumps(state).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-        page = shell.replace("{{ASSETS}}", entry_tags()).replace("{{INITIAL_HEALTH}}", initial)
-        self.reply(code, "text/html; charset=utf-8", page.encode())
+        page = shell.replace(b"{{ASSETS}}", entry_tags().encode()).replace(b"{{INITIAL_HEALTH}}", initial.encode())
+        self.reply(code, "text/html; charset=utf-8", page)
 
 
 if __name__ == "__main__":

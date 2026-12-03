@@ -37,6 +37,30 @@ REQUIRED_COLUMNS = {
 }
 
 
+# Keys used by workspace upserts, single-row lookups, replay ordering and deduplication.
+REQUIRED_KEYS = {
+    ("schema_migrations", ("version",)),
+    ("foundation_probes", ("id",)),
+    ("discovery_selections", ("address",)),
+    ("discovery_drafts", ("id",)),
+    ("discovery_settings", ("singleton",)),
+    ("watched_wallets", ("id",)),
+    ("watched_wallets", ("address",)),
+    ("shadow_runs", ("id",)),
+    ("shadow_journal", ("seq",)),
+    ("shadow_observations", ("run_id", "source_id")),
+    ("shadow_intents", ("id",)),
+    ("shadow_joint_replays", ("id",)),
+}
+
+CONFLICT_KEYS = {
+    ("discovery_selections", ("address",)),
+    ("discovery_drafts", ("id",)),
+    ("discovery_settings", ("singleton",)),
+    ("watched_wallets", ("address",)),
+}
+
+
 def validate_mode():
     if (os.getenv("POLYSIA_EXECUTION_MODE", "shadow") != "shadow"
             or os.getenv("POLYSIA_LIVE_ENABLED", "false").lower() != "false"):
@@ -123,6 +147,32 @@ def required_package_version(package):
     return installed_version
 
 
+def incompatible_keys(db):
+    rows = db.execute("""
+        SELECT c.relname, array_agg(a.attname::text ORDER BY a.attname::text COLLATE "C"),
+               i.indimmediate
+        FROM pg_catalog.pg_index i
+        JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, position)
+          ON k.position <= i.indnkeyatts
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum
+        WHERE n.nspname = 'public' AND c.relname = ANY(%s)
+          AND i.indisunique AND i.indisvalid AND i.indisready AND i.indislive
+          AND i.indpred IS NULL AND i.indexprs IS NULL
+        GROUP BY c.relname, i.indexrelid, i.indimmediate
+        HAVING bool_and(a.attnotnull)
+    """, (list(REQUIRED_COLUMNS),))
+    immediate, deferred = set(), set()
+    for table, columns, enforced_immediately in rows:
+        keys = immediate if enforced_immediately else deferred
+        keys.add((table, tuple(columns)))
+    # PostgreSQL may infer every matching index for ON CONFLICT, including a
+    # deferrable duplicate that fails at execution even beside an immediate key.
+    incompatible = (REQUIRED_KEYS - immediate) | (CONFLICT_KEYS & deferred)
+    return {table for table, _ in incompatible}
+
+
 def status():
     validate_mode()
     state = {"application": "polysia", "environment": os.getenv("POLYSIA_ENVIRONMENT_NAME"),
@@ -149,10 +199,11 @@ def status():
             missing = sorted(REQUIRED_COLUMNS.keys() - columns.keys())
             if missing:
                 return dict(state, ready=False, error="schema_missing", components=missing)
-            incompatible = sorted(table for table, required in REQUIRED_COLUMNS.items()
-                                  if not required.items() <= columns[table].items())
+            incompatible = {table for table, required in REQUIRED_COLUMNS.items()
+                            if not required.items() <= columns[table].items()}
+            incompatible.update(incompatible_keys(db))
             if incompatible:
-                return dict(state, ready=False, error="schema_incompatible", components=incompatible)
+                return dict(state, ready=False, error="schema_incompatible", components=sorted(incompatible))
             versions, has_settings = db.execute("""
                 SELECT array_agg(version ORDER BY version),
                        EXISTS (SELECT FROM public.discovery_settings WHERE singleton)
