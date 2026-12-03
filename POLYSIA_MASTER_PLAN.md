@@ -97,6 +97,8 @@ Keep application access, public-address observation, verified trading-wallet ide
 
 Account Connections owns discovery, verification, authorization, connection health, recovery, renewal, and revocation. It does not choose leaders or calculate economic results. Keep it a cohesive module within the chosen application architecture.
 
+The existing-account journey starts with the official unified SDK's public wallet capabilities. A dedicated CLOB read-only key is optional for operators who already hold one. Before adding private account access, qualify the provider's actual consent scope, read coverage, expiry and revocation for the intended wallet. A venue session that permits order cancellation exceeds a read-only grant. Follow the [current route decision](docs/tasks/m3-account.md#existing-account-authorization) and retain NautilusTrader as the sole submission path.
+
 The user must be able to:
 
 - Watch a public address with an honest **View only** state, without a false ownership claim.
@@ -240,6 +242,8 @@ Validate the final normalized/signable request against the approved intent, rese
 Track intent, unfilled order remainder, matched fills and settlement separately. Canceling a remainder does not erase fills; matched is not automatically settled. Preserve identity through correction/retry and reconcile mixed or failed settlement under the selected contract. [P12]
 
 ## 7. Reuse policy for the rest of the product
+
+For a material integration decision, check current official releases, migration notes, removed APIs and production restrictions against the installed artifacts. Exercise the smallest real workflow that can distinguish the alternatives. Record the chosen pin, actual result and condition for revisiting the decision. Deprecated interfaces require an evidenced need and independent review.
 
 Before building a new capability, independently look for existing project code, upstream products, modules, components and skills that solve the user's actual problem. Include suitable published experimental releases. For a consequential choice, record the candidate used, the smallest adaptation, any remaining gap and the representative evidence. A reviewer checks the actual implementation against these claims before expansion. Choose them when they reduce total delivery and maintenance effort. Check consequential gaps, released behavior, installation/upgrade burden, licensing/attribution and recovery in a short task decision; do not launch separate audit projects. Custom work should fill demonstrated gaps or provide PolySia-specific value.
 
