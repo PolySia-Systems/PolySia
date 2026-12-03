@@ -28,7 +28,7 @@ function observationCoverage(coverage) {
     if (polls.completed) {
       rows.push(["First public batch received",observed(polls.first_receipt_ms)],["Last public batch received",observed(polls.last_receipt_ms)]);
       const tally = (value, receipts) => value === null ? "Not recorded"
-        : value + " Â· " + receipts + " of " + polls.completed + " polls reported";
+        : value + " · " + receipts + " of " + polls.completed + " polls reported";
       rows.push(["Incomplete activity pages",tally(polls.incomplete_pages,polls.page_receipts)],
         ["Duplicate deliveries",tally(polls.duplicate_deliveries,polls.duplicate_receipts)]);
     }
@@ -43,7 +43,7 @@ function observationCoverage(coverage) {
 function periodResults(period) {
   const block = element("section");
   block.append(element("h4", period.first_utc + " through " + period.last_utc + " UTC"));
-  block.append(element("p", "Exported " + period.exported_at_utc + " Â· Journal through #" + period.journal_through_seq, "hint"));
+  block.append(element("p", "Exported " + period.exported_at_utc + " · Journal through #" + period.journal_through_seq, "hint"));
   block.append(element("p", period.basis, "hint"));
   if (period.evidence_issue) {
     const issue = period.evidence_issue;
@@ -121,7 +121,7 @@ function periodPanel(id, defaultMs, runRequest) {
       return;
     }
     const version = ++attempt;
-    status.textContent = "Reading period evidenceâ€¦";
+    status.textContent = "Reading period evidence…";
     button.disabled = true;
     try {
       const result = await request("run-export?" + new URLSearchParams({run:id, from:first, through:last}));
@@ -162,7 +162,7 @@ async function showRun(id, origin) {
   const trigger = origin || document.activeElement;
   const fromReport = Boolean(origin) || evidencePane.contains(trigger) || trigger===document.body;
   const shouldFocus = () => document.activeElement === trigger || document.activeElement === document.body;
-  const status = element("p","Reading run evidenceâ€¦","hint");
+  const status = element("p","Reading run evidence…","hint");
   status.setAttribute("role","status");
   evidencePane.querySelector("[data-read-status]")?.remove();
   status.dataset.readStatus = "";
@@ -185,11 +185,11 @@ async function showRun(id, origin) {
     for (const [label,value] of [
       ["Input",config.source],["Entry control",state.gap ? "Observation gap" : state.paused ? "Paused" : "Enabled"],
       ["Public monitoring",config.source === "public" ? (state.supervised ? "Subscribed" : "Off") : "Replay clock"],
-      ["Run capacity",state.truncated ? "Copy result truncated Â· settlement monitored" : state.capacity_reached ? "Observation limit Â· exits and settlement only" : "Within declared limits"],
+      ["Run capacity",state.truncated ? "Copy result truncated · settlement monitored" : state.capacity_reached ? "Observation limit · exits and settlement only" : "Within declared limits"],
       ["Draft revision", config.draft?.revision ?? "Replay fixture"],
       ["Exit policy",({1:"Hold through resolution",2:"Reduce with attributed source sales",3:"Exit on a later observed sale"})[config.policy] || "Unrecognized policy"],
       ["Last public poll",config.source === "public" ? (state.last_poll_ms ? observed(state.last_poll_ms) : "Awaiting first poll") : "Replay input"],
-      ["Last source observation",result.last_observation ? observed(result.last_observation.occurred_ms) + " Â· " + result.last_observation.evidence.action : "None observed"],
+      ["Last source observation",result.last_observation ? observed(result.last_observation.occurred_ms) + " · " + result.last_observation.evidence.action : "None observed"],
       ["Budget",config.budget],["Spendable cash",result.spendable_usd],["Reserved",state.reserved],
       ["Pending settlement",result.pending_settlement_usd],["Simulated fees",state.fees],
       ["Open outcomes",Object.values(state.lots).filter(lot=>Number(lot.size)>0).length]
@@ -204,18 +204,18 @@ async function showRun(id, origin) {
       const row = element("div");
       const phase = lot.resolved ? "Resolved" : Number(lot.size) > 0 ? "Open" : "Closed";
       const owed = state.receivables.filter(item => item.asset === asset).map(item => "$" + item.amount + " due " + observed(item.due_ms));
-      row.append(element("dt",asset),element("dd",lot.size + " shares Â· " + phase + (owed.length ? " Â· " + owed.join(", ") : "")));
+      row.append(element("dt",asset),element("dd",lot.size + " shares · " + phase + (owed.length ? " · " + owed.join(", ") : "")));
       positions.append(row);
     }
     holdings.append(positions);
     if (result.latest_decision) {
       const {kind,evidence,occurred_ms} = result.latest_decision;
       holdings.append(element("h4","Latest decision"),element("p",kind.replaceAll("_"," ") +
-        (evidence.reason ? " Â· " + evidence.reason : "") + " Â· " + observed(occurred_ms)));
+        (evidence.reason ? " · " + evidence.reason : "") + " · " + observed(occurred_ms)));
     }
-    if (state.gap && result.last_gap) holdings.append(element("p","Observation gap Â· " + (result.last_gap.evidence.reason || "Review required")));
+    if (state.gap && result.last_gap) holdings.append(element("p","Observation gap · " + (result.last_gap.evidence.reason || "Review required")));
     const buttons=element("div",undefined,"run-actions");
-    const policy = element("p", "Fixed entry $" + config.entry + " Â· " + config.fee_model + ". " + config.settlement_model + ".", "hint");
+    const policy = element("p", "Fixed entry $" + config.entry + " · " + config.fee_model + ". " + config.settlement_model + ".", "hint");
     if(config.source==="public") {
       const command=state.paused || state.gap ? "resume" : "pause";
       const control=action(command==="resume" ? "Resume new entries" : "Pause new entries",async()=>{
