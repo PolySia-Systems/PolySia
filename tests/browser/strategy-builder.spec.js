@@ -1,0 +1,82 @@
+import {test,expect} from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+
+test("preview outage retains the verified rules, identity and draft inputs",async ({page},info)=>{
+  const address="0x"+"7".repeat(40);
+  await page.route("**/api/workspace",r=>r.fulfill({json:{period:"week",revision:1,selections:[{name:"Selected trader",address}],drafts:[]}}));
+  let outage=false;
+  await page.route("**/api/preview",r=>outage ? r.fulfill({status:503,json:{error:"Preview service unavailable."}}) :
+    r.fulfill({json:{preview:"Verified rules for "+r.request().postDataJSON().budget_usd+" USD."}}));
+  await page.goto("/#saved");
+  const origin=page.getByRole("button",{name:"New draft"});
+  await origin.focus();await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading",{name:"Strategy builder"})).toBeFocused();
+  await expect(page.locator("#preview")).toContainText("100.00 USD");
+  outage=true;
+  await page.getByLabel("Budget (USD)").fill("85.50");
+  await expect(page.locator("#preview")).toContainText("Previous preview");
+  await expect(page.locator("#preview")).toContainText("100.00 USD");
+  await expect(page.locator("#preview")).toContainText("Preview service unavailable.");
+  await expect(page.getByRole("button",{name:"Save draft",exact:true})).toBeDisabled();
+  for (const width of [1366,375,320]) {
+    await page.setViewportSize({width,height:900});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    expect((await new AxeBuilder({page}).include("#editor").analyze()).violations).toEqual([]);
+    await page.locator("#editor").screenshot({path:info.outputPath("outage-"+width+".png")});
+  }
+  outage=false;
+  await page.getByRole("button",{name:"Retry preview"}).click();
+  await expect(page.locator("#preview")).toHaveText("Verified rules for 85.50 USD.");
+  await expect(page.locator("#editor")).toContainText(address);
+  await page.getByRole("button",{name:"Close editor"}).click();
+  await expect(origin).toBeFocused();
+});
+
+test("saved selection leads to a sale-exit revision, independent copy and Shadow run",
+  {tag:"@public-provider"},async ({page,request},info)=>{
+  const name="Sale exit QA "+Date.now();
+  await page.goto("/");
+  await page.locator("#board-rows .trader").first().click({timeout:30000});
+  await page.getByRole("button",{name:"Save trader & build draft"}).click();
+  await page.getByLabel("Draft name").fill(name);
+  await page.getByLabel("Budget (USD)").fill("84.50");
+  await page.getByLabel("Per entry (USD)").fill("4.25");
+  await page.getByLabel("Exit rule").selectOption("3");
+  const preview=page.locator("#preview");
+  await expect(preview).toContainText("Partial fills");
+  await expect(preview).toContainText("$84.50");
+  const save=page.getByRole("button",{name:"Save draft",exact:true});
+  await save.click();
+  await expect(page.locator("#feedback")).toContainText("Draft saved.");
+  await page.goto("/#saved");
+  const saved=page.locator("#draft-list .list-item").filter({hasText:new RegExp("^"+name+"\\s*Budget")});
+  await saved.getByRole("button",{name:"Duplicate"}).click();
+  await expect(page.getByLabel("Exit rule")).toHaveValue("3");
+  await expect(page.getByLabel("Draft name")).toHaveValue(name+" copy");
+  await page.getByLabel("Exit rule").selectOption("1");
+  await save.click();
+  await expect(page.locator("#feedback")).toContainText("Draft saved.");
+  const workspace=await (await request.get("/api/workspace")).json();
+  const original=workspace.drafts.find(d=>d.name===name);
+  const copy=workspace.drafts.find(d=>d.name===name+" copy");
+  expect([original.policy_version,copy.policy_version]).toEqual([3,1]);
+  expect(original.id).not.toBe(copy.id);
+  await saved.getByRole("button",{name:"Edit"}).click();
+  await expect(page.getByLabel("Exit rule")).toHaveValue("3");
+  await expect(preview).toContainText("Partial fills");
+  for (const width of [1366,375]) {
+    await page.setViewportSize({width,height:900});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    expect((await new AxeBuilder({page}).include("#editor").analyze()).violations).toEqual([]);
+    await page.locator("#editor").screenshot({path:info.outputPath("saved-sale-exit-"+width+".png")});
+  }
+  await page.locator("#editor").getByRole("button",{name:"Start Shadow"}).click();
+  await expect(page.locator("#run-evidence h3")).toHaveText(name);
+  await expect(page.locator("#run-evidence")).toContainText("Exit on a later observed sale");
+  const evidence=await (await request.get(await page.getByRole("link",{name:"Download evidence"}).getAttribute("href"))).json();
+  expect(evidence.config).toMatchObject({budget:"84.50",entry:"4.25",policy:3,draft:{id:original.id,revision:1}});
+  expect(evidence.state.supervised).toBe(false);
+  await info.attach("saved-run-reconciliation",{body:JSON.stringify({name,original:original.id,copy:copy.id,
+    revision:original.revision,policy:evidence.config.policy,supervised:evidence.state.supervised,run:evidence.run}),
+    contentType:"application/json"});
+});

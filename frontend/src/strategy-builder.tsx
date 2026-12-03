@@ -110,7 +110,7 @@ function Editor({session,current,close}:{session:Session;current:()=>boolean;clo
   }
   return <section className="panel strategy-editor" id="editor" aria-labelledby="edit-title">
     <header className="builder-heading"><div><h2 id="edit-title" tabIndex={-1} ref={heading}>Strategy builder</h2>
-      <p>Predictions · Independent Shadow account</p></div>
+      <p>Predictions Â· Independent Shadow account</p></div>
       <button className="secondary outline" type="button" onClick={close}>Close editor</button></header>
     <div className="builder-body"><form id="draft-form" onSubmit={event=>{
       event.preventDefault();void submit("save",event.currentTarget);
@@ -129,8 +129,8 @@ function Editor({session,current,close}:{session:Session;current:()=>boolean;clo
     </form>
     <section className="builder-review" aria-labelledby="preview-title"><h3 id="preview-title">Strategy preview</h3>
       <div id="preview" aria-live="polite">
-        {!reviewed && <p className={error ? "builder-error" : "hint"}>{error || "Checking the current rules…"}</p>}
-        {preview && <>{!reviewed && <p className="hint">Previous preview · <time dateTime={preview.readAt}>{preview.readAt.slice(11,19)} UTC</time></p>}
+        {!reviewed && <p className={error ? "builder-error" : "hint"}>{error || "Checking the current rulesâ€¦"}</p>}
+        {preview && <>{!reviewed && <p className="hint">Previous preview Â· <time dateTime={preview.readAt}>{preview.readAt.slice(0,19).replace("T"," ")} UTC</time></p>}
           <p>{preview.text}</p></>}
       </div>
       {error && <button className="secondary outline" type="button" onClick={()=>{setFailure(null);setAttempt(n=>n+1)}}>Retry preview</button>}
@@ -138,13 +138,18 @@ function Editor({session,current,close}:{session:Session;current:()=>boolean;clo
     </section></div>
     <footer className="builder-footer">
       <div><strong>{draft.revision ? "Revision "+draft.revision : "New draft"}</strong>
-        <span className="subline">{unchanged ? "Saved · Ready for Shadow once verified" : "Unsaved changes"}</span></div>
+        <span className="subline">{unchanged ? "Saved Â· Ready for Shadow once verified" : "Unsaved changes"}</span></div>
       <div className="run-actions">
-        <button form="draft-form" type="submit" className={unchanged ? "secondary outline" : ""} disabled={!!busy || !reviewed}>{busy==="save" ? "Saving…" : "Save draft"}</button>
+        <button form="draft-form" type="submit" className={unchanged ? "secondary outline" : ""} disabled={!!busy || !reviewed}>{busy==="save" ? "Savingâ€¦" : "Save draft"}</button>
         {unchanged && <button type="button" disabled={!!busy || !reviewed}
-          onClick={event=>void submit("activate",event.currentTarget)}>{busy==="activate" ? "Opening run…" : "Start Shadow"}</button>}
+          onClick={event=>void submit("activate",event.currentTarget)}>{busy==="activate" ? "Opening runâ€¦" : "Start Shadow"}</button>}
       </div>
     </footer>
-    {writeError && <p className="builder-error builder-write-error" role="alert">{writeError} Check Saved workspace before trying again.</p>}
+    {writeError && <div className="builder-error builder-write-error"><p role="alert">{writeError}</p>
+      <button type="button" className="secondary outline" onClick={async()=>{
+        const ok=await handoff.refresh();
+        if (current()) handoff.announce(ok ? "Saved workspace refreshed. Open Edit to review the saved revision." :
+          "Workspace refresh failed. Retry when the connection returns.");
+      }}>Refresh saved workspace</button></div>}
   </section>;
 }
