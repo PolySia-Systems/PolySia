@@ -1,0 +1,115 @@
+"""Cold public activity bursts through the installed poll, PostgreSQL and native matcher."""
+
+import asyncio
+from datetime import datetime, timezone
+from decimal import Decimal
+import os
+from time import monotonic
+from types import SimpleNamespace as Record
+import unittest
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from polymarket.models.data.activity import TradeActivity
+from polysia import foundation, shadow_public
+from polysia.shadow import report
+from polysia.shadow_store import create, now_ms
+
+
+LEADER = "0x" + "1" * 40
+
+
+def new_run():
+    with foundation.connect() as db:
+        return create(db, leader=LEADER, budget=Decimal("100"), entry=Decimal("4"), policy=1,
+                      source="public", start_ms=now_ms()-5000)
+
+
+def feed(count, *, excess=False):
+    """Validate sanitized wire rows with the pinned SDK before serving newest first."""
+    stamp = now_ms() // 1000
+    condition = "0x" + "2"*64
+    rows = []
+    for index in range(count):
+        buy = 20 <= index < 25
+        token = str(100 + index) if buy else "999"
+        rows.append(TradeActivity.model_validate(dict(
+            proxy_wallet=LEADER, timestamp=stamp, transaction_hash=f"0x{index + 1:064x}",
+            type="TRADE", condition_id=condition, token_id=token, side="BUY" if buy else "SELL",
+            size="10", usdc_size="4", price="0.40", outcome="Yes", outcome_index=0, slug="m-"+token)))
+    client = MagicMock()
+    def listing(**query):
+        size = query["page_size"]
+        newest = list(reversed(rows))
+        page = Record(items=newest if excess else newest[:size], next_cursor="more" if count > size else None)
+        return Record(first_page=AsyncMock(return_value=page))
+    client.list_activity.side_effect = listing
+    async def market(*, slug):
+        yes = Record(position_id=slug[2:],label="Yes")
+        return Record(version="v2",condition_id=condition,state=Record(accepting_orders=True,closed=False),
+                      outcomes=Record(yes=yes,no=Record(position_id="888",label="No")))
+    async def book(*, asset_id):
+        level = Record(price=Decimal(".40"),size=Decimal("10"))
+        return Record(asset_id=asset_id,condition_id=condition,timestamp=datetime.now(timezone.utc),
+                      asks=[level],bids=[Record(price=Decimal(".39"),size=Decimal("10"))],
+                      min_order_size=1,tick_size=Decimal(".01"),hash="synthetic-book")
+    client.get_market = AsyncMock(side_effect=market)
+    client.get_order_book = AsyncMock(side_effect=book)
+    client.get_resolutions = AsyncMock(return_value=[])
+    client.__aenter__.return_value = client
+    return client
+
+
+@unittest.skipUnless(os.getenv("POLYSIA_SHADOW_TEST_DB")=="1","requires isolated PostgreSQL")
+class ColdBurst(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        foundation.migrate()
+
+    def test_complete_native_matches_and_clipped_page(self):
+        for count in (21,64,65):
+            with self.subTest(count=count):
+                run = new_run()
+                client = feed(count)
+                started = monotonic()
+                with patch.object(shadow_public,"AsyncPublicClient",return_value=client):
+                    receipt = shadow_public.poll(run)
+                duration = monotonic()-started
+                snap = report(run,export=True)
+                fills = [f for intent in snap["intents"] for f in intent["result"]["fills"]]
+                matched = 0 if count==65 else min(count-20,4)
+                self.assertEqual(len(fills),matched)
+                self.assertEqual(len(snap["observations"]),min(count,64))
+                self.assertEqual(receipt["clipped"],count==65)
+                self.assertEqual(snap["state"]["gap"],count==65)
+                self.assertEqual(client.list_activity.call_count,1)
+                self.assertEqual(client.list_activity.call_args.kwargs["page_size"],64)
+                self.assertEqual(client.get_order_book.await_count,matched)
+                self.assertEqual(client.get_market.await_count,matched)
+                if count==64:
+                    self.assertIn("missing or stale follower book timing",receipt["decisions"])
+                if count==65:
+                    self.assertIn("activity continuation remains after one page (limit 64)",
+                                  [row["evidence"].get("reason") for row in snap["journal"]])
+                print(f"cold rows={count} clipped={receipt['clipped']} fills={len(fills)} elapsed_s={duration:.3f}")
+
+    def test_oversized_and_timed_out_reads_pause_without_entries(self):
+        for slow in (False,True):
+            run = new_run()
+            client = feed(65,excess=True)
+            if slow:
+                # The real SDK deadline cancels this hung first page.
+                client.list_activity.side_effect = lambda **_: Record(first_page=lambda: asyncio.sleep(40))
+            started = monotonic()
+            with patch.object(shadow_public,"AsyncPublicClient",return_value=client), self.assertRaises(RuntimeError):
+                shadow_public.poll(run)
+            duration = monotonic()-started
+            snap = report(run,export=True)
+            self.assertTrue(snap["state"]["gap"])
+            self.assertIsNone(snap["state"]["poll_token"])
+            self.assertEqual(snap["intents"],[])
+            client.get_market.assert_not_awaited()
+            expected = "TimeoutError" if slow else "ValueError"
+            self.assertIn("public read failed: "+expected,[row["evidence"].get("reason") for row in snap["journal"]])
+            if slow:
+                self.assertLess(duration,30)
+            print(f"failed read={expected} elapsed_s={duration:.3f}")
