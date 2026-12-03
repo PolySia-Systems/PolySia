@@ -132,13 +132,17 @@ function Detail({id}:{id:string}) {
     {(query.isError || error) && <div role="alert" className="forward-warning">{query.isError ? errorText(query.error) : error}
       {report && " Showing the last verified account read at "+utc(query.dataUpdatedAt)+"."} Refresh the account before changing controls.</div>}
     {report && state && <>
-      <section className="forward-balance"><div><h2>{state.restore_hold ? "Restored account on hold" : state.capacity_reached ? "Observation capacity reached" :
+      <section className="forward-balance"><div><h2>{state.restore_hold ? "Restored account on hold" : Object.keys(state.disputes || {}).length ? "Settlement disputed" : state.capacity_reached ? "Observation capacity reached" :
         state.supervised ? "Public monitoring enabled" : "Public monitoring off"}</h2><p>{id}</p></div>
         <p>{state.restore_hold ? "Review the allocations and pending commitments below before releasing this account."
           : !state.supervised ? "Enable monitoring to read new public activity. Each strategy requires a separate decision to resume entries."
           : "The worker checks new public activity. Review each strategy’s entry status below."}</p>
         <Summary entries={[["Shared cash",usd(state.cash_usd)],["Spendable",usd(report.shared_spendable_usd)],["Reserved",usd(report.reserved_usd)],
           ["Fees paid",usd(state.fees_usd)],["Per-outcome limit",usd(report.request.asset_cap_usd)]]}/>
+        {Object.entries(state.disputes || {}).map(([asset, dispute])=><p className="forward-warning" key={asset}>
+          Outcome {asset} · {dispute.reason}. New entries and this outcome’s capital return are held.
+          Previously returned {usd(dispute.restricted_return_usd)}.
+        </p>)}
         {state.capacity_reached && <p>{state.omitted} observations omitted. New entries are held.</p>}
         {state.pending && <p>Pending {state.pending.order.side} · {report.config.members[state.pending.member].name} · {state.pending.order.size} shares at {usd(state.pending.order.limit)}</p>}
         <div className="actions">{state.restore_hold ? <Button disabled={disabled} onClick={()=>void change("release")}>Release restore hold</Button> :
@@ -154,11 +158,11 @@ function Detail({id}:{id:string}) {
             <small>Trading wallet {m.leader}</small>
             <Summary entries={[["Budget",usd(m.budget_usd)],["Per entry",usd(m.entry_usd)],["Available allocation",usd(member.available_usd)],["Fees",usd(member.fees_usd)]]}/>
             {!Object.keys(member.lots).length && <p>No positions recorded.</p>}
-            {Object.entries(member.lots).map(([asset,lot])=><p key={asset}>{asset} · {lot.returned_ms!==undefined ? "Settled" : lot.receivable_usd!==undefined ? "Awaiting return" : lot.shares+" shares"}
+            {Object.entries(member.lots).map(([asset,lot])=><p key={asset}>{asset} · {state.disputes?.[asset] ? "Settlement disputed" : lot.returned_ms!==undefined ? "Settled" : lot.receivable_usd!==undefined ? "Awaiting return" : lot.shares+" shares"}
               {lot.receivable_usd!==undefined && lot.returned_ms===undefined && " · Receivable "+usd(lot.receivable_usd)}
               {" · Historical purchase cost "+usd(lot.cost_basis_usd)}</p>)}
             <Button variant="outline" aria-label={(member.paused ? "Resume entries for " : "Pause entries for ")+m.name}
-              disabled={disabled || state.restore_hold || !state.supervised || (member.paused && state.capacity_reached)}
+              disabled={disabled || state.restore_hold || !state.supervised || (member.paused && (state.capacity_reached || Boolean(Object.keys(state.disputes || {}).length)))}
               onClick={()=>void change(member.paused ? "resume" : "pause",key)}>{member.paused ? "Resume entries" : "Pause entries"}</Button>
           </section>;
         })}

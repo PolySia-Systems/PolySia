@@ -49,6 +49,9 @@ function verify(data:unknown,id:string):JointForwardReport {
     throw new Error("The allocation records do not match the saved strategies.");
   if ((data.state.restore_hold || !data.state.supervised) && members.some(key=>!data.state.members[key].paused))
     throw new Error("The reported entry controls conflict with the monitoring state.");
+  if (Object.keys(data.state.disputes || {}).length && (!/^0(?:\.0+)?$/.test(data.shared_spendable_usd) ||
+      members.some(key=>!data.state.members[key].paused)))
+    throw new Error("The disputed settlement conflicts with the reported spending controls.");
   if (data.config.reader_slots!==new Set(Object.values(data.config.members).map(m=>m.leader)).size)
     throw new Error("The configured reader slots differ from the selected wallets.");
   return data;
