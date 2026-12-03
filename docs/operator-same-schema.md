@@ -1,6 +1,6 @@
 # Host-only same-schema cutover
 
-The operator tool supports one independently reviewed source/target pair. Its source is 577b0e73acf8fe65bfd3740bdb1adb5ecb10d3eb and its target is f2620f547ddd405823fcec0247e2486d12a6a3c7. The only approved change among the ordinary controller's guarded files is the exact public wallet-read implementation. Both releases use the same schema and interlock. Ordinary application-only staging keeps its byte-for-byte guard. An operator runs the tool from its own reviewed immutable checkout.
+This immutable operator returns a fully installed workspace from `b7506964e9e8bff34bb83a6f8b54883a5b82132f` to `329d34db31ea916c139299f61ad3e2f579698781`. Preserve the closed upgrade receipt. Make a fresh backup of the current installed database, certify against the original exact application image and apply this newly issued reverse certificate. The steps below use the active installation as the source. Keep post-upgrade records. The ordinary controller and all storage guards remain in force.
 
 Before certification, finish any pending update, pause Shadow supervision, and reconcile pending work and reservations. Keep the existing source and target source archives and both exact qualified Docker image IDs. Store a normal workspace backup and its original SHA-256 receipt in a root-owned private directory. The dedicated rehearsal requires enough local space for a restored database and its bounded temporary dumps. Its isolated services receive only a clone socket and private temporary mounts.
 

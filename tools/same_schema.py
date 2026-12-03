@@ -21,10 +21,10 @@ from polysia.backup_contract import HEADER, MAX_BYTES, TABLES
 from release_update import COMPATIBLE, QUIET, SERVICES, Installation, UpdateError, check, command, inspect, write_json
 
 
-BASE = "577b0e73acf8fe65bfd3740bdb1adb5ecb10d3eb"
-TARGET = "f2620f547ddd405823fcec0247e2486d12a6a3c7"
+BASE = "b7506964e9e8bff34bb83a6f8b54883a5b82132f"
+TARGET = "329d34db31ea916c139299f61ad3e2f579698781"
 # Exact reviewed archive content; no generic exemption for schema-bearing modules.
-WATCH_HASHES = ("190f91fa1114df44b3b2fc30c10991267100b5013c18abcc670fc3334e281a5a",
+WATCH_HASHES = ("03de2ea6d936c942cc81ef2e6f7a55c025d1bbee9b4be48629af4c15253b9b2c",
                 "629058a0af2381c4850a32d8b3bc0ad741fd8f2becf889958c0a3be26237649f")
 FULL_KEY = "PolySiaSnapshot"
 STRICT_QUIET = (QUIET + " AND NOT EXISTS(SELECT FROM shadow_runs WHERE (state->>'reserved')::numeric "
