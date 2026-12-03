@@ -116,7 +116,8 @@ test("incompatible classification and mismatched input cannot offer a wallet",as
   await page.getByText("Find a trading wallet").click();
   await page.getByLabel("Public signer or profile address").fill(address);
   const submit=page.getByRole("button",{name:"Look up wallet"});
-  for(const incompatible of [{requested_address:wallet},{wallet_type:"AUTHORIZED"},{trading_wallet:address}]){
+  for(const incompatible of [{requested_address:wallet},{wallet_type:"AUTHORIZED"},{trading_wallet:address},
+    {observed_at:"2016-12-31T23:59:60Z"}]){
     modified={};await submit.click();
     await expect(page.getByRole("button",{name:"Use this trading wallet"})).toBeVisible();
     modified=incompatible;await submit.click();

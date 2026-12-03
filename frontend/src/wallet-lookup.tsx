@@ -19,7 +19,7 @@ async function lookup({address,signal}:{address:string;signal:AbortSignal}):Prom
       : "The public wallet evidence could not be verified.",temporary);
   }
   const value:unknown = await response.json().catch(() => null);
-  if (!isWalletLookup(value) || value.requested_address !== address
+  if (!isWalletLookup(value) || !Number.isFinite(Date.parse(value.observed_at)) || value.requested_address !== address
       || (value.trading_wallet === address && value.wallet_type !== null))
     throw new LookupFailure("The public wallet evidence could not be verified.",false);
   return value;
