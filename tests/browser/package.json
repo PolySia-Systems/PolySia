@@ -1,1 +1,1 @@
-{"name":"polysia-browser-checks","private":true,"type":"module","scripts":{"test":"playwright test"},"devDependencies":{"@axe-core/playwright":"4.14.1","@playwright/test":"1.65.2"}}
+{"name":"polysia-browser-checks","private":true,"type":"module","scripts":{"test":"playwright test","test:offline":"playwright test --config explore-offline.config.js"},"devDependencies":{"@axe-core/playwright":"4.14.1","@playwright/test":"1.65.2"}}
