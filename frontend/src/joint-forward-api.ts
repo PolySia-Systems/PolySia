@@ -1,3 +1,4 @@
+import {decimalText} from "./strategy-api";
 import {isJointForwardReport,isOperationError,isSavedDraft} from "./generated/validate.cjs";
 import type {JointForwardReport,SavedDraft} from "./generated/types";
 
@@ -46,6 +47,10 @@ function verify(data:unknown,id:string):JointForwardReport {
       members.some(key=>!isAccountId(key) || !Object.hasOwn(data.state.members,key)) ||
       (data.state.pending && !members.includes(data.state.pending.member)))
     throw new Error("The allocation records do not match the saved strategies.");
+  if ((data.state.restore_hold || !data.state.supervised) && members.some(key=>!data.state.members[key].paused))
+    throw new Error("The reported entry controls conflict with the monitoring state.");
+  if (data.config.reader_slots!==new Set(Object.values(data.config.members).map(m=>m.leader)).size)
+    throw new Error("The configured reader slots differ from the selected wallets.");
   return data;
 }
 export async function readAccount(id:string,signal:AbortSignal) {
@@ -55,8 +60,10 @@ export async function readAccount(id:string,signal:AbortSignal) {
 export type CreateInput={drafts:[string,number][];cash:string;asset_cap_usd:string};
 export async function createAccount(id:string,input:CreateInput) {
   const report=verify(await api("joint-forward-start",{replay:id,...input}),id);
-  if (!input.drafts.every(([key,revision])=>report.config.members[key]?.revision===revision))
-    throw new Error("Could not verify the saved strategy revisions in this account.");
+  if (!input.drafts.every(([key,revision])=>report.config.members[key]?.revision===revision) ||
+      decimalText(report.request.starting_cash_usd)!==decimalText(input.cash) ||
+      decimalText(report.request.asset_cap_usd)!==decimalText(input.asset_cap_usd))
+    throw new Error("Could not verify the saved revisions and limits in this account.");
   return report;
 }
 export type Control="supervise"|"unsupervise"|"pause"|"resume"|"release";

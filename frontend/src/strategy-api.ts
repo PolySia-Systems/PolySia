@@ -27,7 +27,7 @@ export async function previewDraft(draft:Definition,signal:AbortSignal) {
 }
 
 // The server canonicalizes decimal input. Compare its text receipt without floating-point arithmetic.
-function decimalText(value:string) {
+export function decimalText(value:string) {
   const [whole,fraction=""]=value.split(".");
   return whole.replace(/^0+(?=\d)/,"")+"."+fraction.padEnd(2,"0");
 }

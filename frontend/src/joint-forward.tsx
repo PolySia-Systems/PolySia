@@ -155,6 +155,7 @@ function Detail({id}:{id:string}) {
             <Summary entries={[["Budget",usd(m.budget_usd)],["Per entry",usd(m.entry_usd)],["Available allocation",usd(member.available_usd)],["Fees",usd(member.fees_usd)]]}/>
             {!Object.keys(member.lots).length && <p>No positions recorded.</p>}
             {Object.entries(member.lots).map(([asset,lot])=><p key={asset}>{asset} · {lot.returned_ms!==undefined ? "Settled" : lot.receivable_usd!==undefined ? "Awaiting return" : lot.shares+" shares"}
+              {lot.receivable_usd!==undefined && lot.returned_ms===undefined && " · Receivable "+usd(lot.receivable_usd)}
               {" · Historical purchase cost "+usd(lot.cost_basis_usd)}</p>)}
             <Button variant="outline" aria-label={(member.paused ? "Resume entries for " : "Pause entries for ")+m.name}
               disabled={disabled || state.restore_hold || !state.supervised || (member.paused && state.capacity_reached)}
