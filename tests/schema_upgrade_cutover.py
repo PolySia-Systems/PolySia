@@ -20,12 +20,17 @@ def main():
     parser.add_argument("--project", required=True)
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--interrupt", action="store_true")
+    parser.add_argument("--interrupt-publication", action="store_true")
     args = parser.parse_args()
     if not re.fullmatch(r"polysia-s8-upgrade-qa(?:-[a-z0-9]{1,6})?", args.project):
         parser.error("Use a dedicated schema-upgrade QA installation.")
     install = upgrade.Installation(args.project, args.port)
     proof = install.control/upgrade.RECEIPT
     job = json.loads(proof.read_text())
+    if args.interrupt_publication:
+        with install.lock(), patch.object(upgrade, "finish", side_effect=lambda *_: os._exit(48)):
+            upgrade.apply(install, job, upgrade.operator())
+        raise AssertionError("The verified migration was never ready for publication.")
     if args.interrupt:
         # Interrupt after both real target services verify, before terminal publication.
         def interrupt(directory):
@@ -61,6 +66,12 @@ def main():
         pass
     else:
         raise AssertionError("The interrupted workspace accepted a write.")
+    crash = subprocess.run([sys.executable, __file__, *sys.argv[1:], "--interrupt-publication"], timeout=300)
+    assert crash.returncode == 48, crash.returncode
+    preparing = proof.read_bytes()
+    assert json.loads(preparing)["phase"] == "finalizing" and json.loads(preparing)["outcome"] == "verified"
+    invoke("cancel", 1, "forward recovery")
+    assert proof.read_bytes() == preparing and (install.state/"workspace-hold.json").exists()
     invoke("apply")
     assert not (install.state/"workspace-hold.json").exists()
     assert upgrade.business(args.project) == job["records"]

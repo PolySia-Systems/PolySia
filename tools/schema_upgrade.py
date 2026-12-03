@@ -134,6 +134,7 @@ def apply(install, job, identity, *, cancel=False):
         check(not cancel or phase == "withdrawn", "A migrated workspace requires forward recovery.")
         return job
     if phase == "finalizing":
+        check(not cancel or job["outcome"] == "withdrawn", "A migrated workspace requires forward recovery.")
         with rehearsal.exclusive_workspace(install):
             return finish(install, job)
     check(phase in ("certified", "applying"), "Unknown migration phase.")
