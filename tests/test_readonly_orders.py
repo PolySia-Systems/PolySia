@@ -25,7 +25,7 @@ def page(rows, cursor=""):
 
 
 def order(ident="one", maker=WALLET):
-    return {"id":ident,"maker_address":maker,"owner":"must-never-appear-in-receipts"}
+    return {"id":ident,"status":"LIVE","maker_address":maker,"owner":"must-never-appear-in-receipts"}
 
 
 class Reading(unittest.TestCase):
@@ -55,6 +55,12 @@ class Reading(unittest.TestCase):
             self.assertEqual((result["coverage"],result["unique_orders_seen"]),("unverified",None))
         switched = self.collect(page([order()],"b"),page([order("two",SIGNER)]))
         self.assertEqual((switched["reason"],switched["unique_orders_seen"]),("maker_mismatch",None))
+        for invalid in (dict(order(),status="FILLED"), {"id":"two","maker_address":WALLET}):
+            result = self.collect(page([invalid]))
+            self.assertEqual((result["coverage"],result["reason"],result["unique_orders_seen"]),
+                             ("unverified","non_live_or_missing_status",None))
+            result = self.collect(page([order()],"next"),page([invalid]))
+            self.assertEqual((result["coverage"],result["unique_orders_seen"]),("partial",1))
 
     def test_pinned_private_request_and_status_handling(self):
         key = bytearray(secrets.token_urlsafe(24),"ascii")
@@ -72,7 +78,7 @@ class Reading(unittest.TestCase):
                 self.assertIsNone(constructor.call_args.kwargs["context"].keylog_filename)
                 self.assertEqual(conn.request.call_args.args,("GET","/data/wallet-open-orders?cursor=https%3A%2F%2Fother.invalid%2F%3Fx%26part"))
                 self.assertEqual(conn.request.call_args.kwargs["headers"],{"POLY_ADDRESS":SIGNER,"POLY_READONLY_API_KEY":key,
-                                                                          "Cache-Control":"no-store","Accept":"application/json"})
+                                                                          "Cache-Control":"no-store, no-cache","Accept":"application/json"})
                 response.read1.assert_not_called()
                 conn.close.assert_called_once()
 
@@ -87,6 +93,19 @@ class Reading(unittest.TestCase):
         with self.assertRaises(orders.ObservationError) as bad:
             orders.request(connection,"/",{},32)
         self.assertEqual(bad.exception.reason,"response_limit")
+        response.read1 = BytesIO(b'{"data":[{}],"data":[],"next_cursor":""}').read1
+        with self.assertRaises(orders.ObservationError) as ambiguous:
+            orders.request(connection,"/",{},256)
+        self.assertEqual(ambiguous.exception.reason,"incompatible_response")
+        response.headers.add_header("Content-Length","10")
+        response.read1 = BytesIO(b'{}').read1
+        with self.assertRaises(orders.ObservationError) as short:
+            orders.request(connection,"/",{},32)
+        self.assertEqual(short.exception.reason,"incomplete_response")
+        response.headers.add_header("Age","180")
+        with self.assertRaises(orders.ObservationError) as cached:
+            orders.request(connection,"/",{"POLY_READONLY_API_KEY":""},32)
+        self.assertEqual(cached.exception.reason,"cached_response")
 
     def test_local_identity_gates_private_key(self):
         now = datetime.now(timezone.utc)

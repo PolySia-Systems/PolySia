@@ -48,9 +48,15 @@ def read_reference(root):
 
 
 def request(connection, route, headers, limit):
+    def unambiguous_object(pairs):
+        obj = dict(pairs)
+        if len(pairs) != len(obj):
+            raise ValueError("Duplicate JSON field.")
+        return obj
+
     try:
         deadline = monotonic() + 15
-        connection.request("GET",route,headers=dict(headers, **{"Cache-Control":"no-store", "Accept":"application/json"}))
+        connection.request("GET",route,headers=dict(headers, **{"Cache-Control":"no-store, no-cache", "Accept":"application/json"}))
         response = connection.getresponse()
         if response.status != 200:
             raise ObservationError({
@@ -59,12 +65,21 @@ def request(connection, route, headers, limit):
             }.get(response.status,"unexpected_http_status"), response.status)
         if response.headers.get_content_type() != "application/json":
             raise ObservationError("incompatible_response")
+        if ("POLY_READONLY_API_KEY" in headers
+                and (response.headers.get("Age","0").strip() != "0"
+                     or response.headers.get("CF-Cache-Status","").upper() in {"HIT","STALE","UPDATING","REVALIDATED"})):
+            raise ObservationError("cached_response")
+        length = response.headers.get("Content-Length")
+        if length is not None and (not length.isascii() or not length.isdecimal() or len(length) > 10 or int(length) > limit):
+            raise ObservationError("response_limit")
         raw = bytearray()
         while len(raw) <= limit and monotonic() < deadline:
             chunk = response.read1(min(65536,limit + 1 - len(raw)))
             if not chunk:
+                if length is not None and len(raw) != int(length):
+                    raise ObservationError("incomplete_response")
                 try:
-                    return json.loads(raw)
+                    return json.loads(raw, object_pairs_hook=unambiguous_object)
                 except (ValueError, RecursionError):
                     raise ObservationError("incompatible_response") from None
             raw.extend(chunk)
@@ -127,6 +142,8 @@ def collect(signer, wallet, key):
                 if not isinstance(row.get("maker_address"),str) or row["maker_address"].lower() != wallet:
                     # Conflicting scope invalidates all accumulated private results.
                     return {"coverage":"unverified","reason":"maker_mismatch","pages_verified":0,"unique_orders_seen":None}
+                if row.get("status") != "LIVE":
+                    raise ObservationError("non_live_or_missing_status")
                 page_ids.add(row["id"])
             orders.update(page_ids)
             pages += 1
