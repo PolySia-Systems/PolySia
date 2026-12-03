@@ -1,6 +1,6 @@
 # Host-only same-schema cutover
 
-This immutable operator returns a fully installed workspace from `b7506964e9e8bff34bb83a6f8b54883a5b82132f` to `329d34db31ea916c139299f61ad3e2f579698781`. Preserve the closed upgrade receipt. Make a fresh backup of the current installed database, certify against the original exact application image and apply this newly issued reverse certificate. The steps below use the active installation as the source. Keep post-upgrade records. The ordinary controller and all storage guards remain in force.
+The forward operator supports `329d34db31ea916c139299f61ad3e2f579698781` to `b7506964e9e8bff34bb83a6f8b54883a5b82132f` for public wallet paging and the workspace migration. The controller checks both exact public wallet module hashes and every other protected file. Preserve the previous closed receipt before certification. See the [earlier installation procedure](https://github.com/PolySia-Systems/PolySia/blob/481327d022336568d1c3bb23ac371323ddab60ce/docs/operator-same-schema.md) for its original pair.
 
 Before certification, finish any pending update, pause Shadow supervision, and reconcile pending work and reservations. Keep the existing source and target source archives and both exact qualified Docker image IDs. Store a normal workspace backup and its original SHA-256 receipt in a root-owned private directory. The dedicated rehearsal requires enough local space for a restored database and its bounded temporary dumps. Its isolated services receive only a clone socket and private temporary mounts.
 
@@ -24,3 +24,5 @@ python3 tools/same_schema.py --project "$PROJECT" --port "$PORT" rollback
 ```
 
 The last two commands correspond to different recovery phases. Only a host operator can choose them. The public Operations screen reports progress and recovery status. Later compatible releases can use the existing ordinary staging workflow.
+
+After a successful terminal upgrade, preserve its receipt and create a fresh backup of the current data. To return to the former application with subsequent records intact, use the [immutable reverse controller and instructions](https://github.com/PolySia-Systems/PolySia/blob/7e8e9329a356098b4f57c4f3b72205638f246c52/docs/operator-same-schema.md), the retained previous image ID, and a new reverse certification. The forward certificate supports rollback only during interrupted application.
