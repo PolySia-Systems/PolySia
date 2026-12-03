@@ -1,0 +1,80 @@
+import {test, expect} from "@playwright/test";
+
+test("recover an older directory page and return to the selected evidence by keyboard", async ({page}) => {
+  const first = (await (await page.request.get("/api/runs")).json()).runs[0];
+  expect(first).toBeTruthy();
+  const next = first.started_ms + ":" + first.id;
+  const older = {...first, id:"ad40d4ef-0d5f-455e-b152-fe82860bcd6b", name:"Earlier replay"};
+  const requests = [];
+  let continuationReads = 0;
+  page.on("request", r => {
+    const {pathname} = new URL(r.url());
+    if (pathname.startsWith("/api/")) requests.push(r.method()+" "+pathname);
+  });
+  await page.route(/\/api\/runs(?:\?|$)/, route => {
+    const cursor = new URL(route.request().url()).searchParams.get("cursor");
+    if (!cursor) return route.fulfill({json:{runs:[first], next_cursor:next}});
+    expect(cursor).toBe(next);
+    if (++continuationReads===1) return route.fulfill({status:503, json:{error:"Offline"}});
+    return route.fulfill({json:{runs:[older], next_cursor:null}});
+  });
+  await page.setViewportSize({width:390, height:844});
+  await page.goto("/#runs");
+  const directory = page.locator("#run-directory");
+  const inspect = directory.getByRole("button",{name:"Inspect"});
+  await inspect.press("Enter");
+  const heading = page.locator("#run-evidence h3");
+  await expect(heading).toBeFocused();
+  await page.getByRole("button",{name:"Back to saved runs"}).press("Enter");
+  await expect(inspect).toBeFocused();
+  const selected = await heading.textContent();
+  await directory.getByRole("button",{name:"Older runs"}).press("Enter");
+  await expect(directory.getByRole("status")).toContainText("Still showing page 1");
+  await expect(directory.locator("[data-run]")).toHaveAttribute("data-run",first.id);
+  await expect(heading).toHaveText(selected);
+  await directory.getByRole("button",{name:"Retry directory"}).press("Enter");
+  await expect(directory.getByRole("status")).toHaveText("Page 2 · 1 run · End of history");
+  await expect(directory.getByRole("heading")).toBeFocused();
+  await expect(directory.locator("[data-run]")).toHaveAttribute("data-run",older.id);
+  await expect(heading).toHaveText(selected);
+  await directory.getByRole("button",{name:"Newer runs"}).press("Enter");
+  await expect(directory.locator("[data-run]")).toHaveAttribute("data-run",first.id);
+  expect(continuationReads).toBe(2);
+  expect(requests.filter(path=>!["GET /api/run","GET /api/runs","GET /api/workspace"].includes(path))).toEqual([]);
+});
+
+test("retain verified control states and recover a failed same-run refresh", async ({page}) => {
+  const {runs} = await (await page.request.get("/api/runs")).json();
+  const [a,b] = runs;
+  expect(b).toBeTruthy();
+  const detail = await (await page.request.get("/api/run?run="+a.id)).json();
+  await page.route(/\/api\/runs(?:\?|$)/, route=>route.fulfill({json:{
+    runs:[{...a,gap:false,paused:false},b],next_cursor:null
+  }}));
+  let fail = false;
+  await page.route("**/api/run?run="+a.id,route=>fail
+    ? route.fulfill({status:503,json:{error:"Limited test outage"}})
+    : route.fulfill({json:{...detail,state:{...detail.state,gap:false,paused:true}}}));
+  await page.goto("/#runs");
+  const inspect = id=>page.locator('[data-run="'+id+'"]').getByRole("button",{name:"Inspect"});
+  const row = page.locator('[data-run="'+a.id+'"]');
+  await inspect(a.id).click();
+  await expect(row).toContainText("Entries paused");
+  await inspect(b.id).click();
+  await expect(page.getByRole("link",{name:"Download evidence",exact:true})).toHaveAttribute("href",/run-export/);
+  await expect(page.locator("#run-evidence h3")).toBeFocused();
+  await expect(row).toContainText("Entries paused");
+  await inspect(a.id).click();
+  const heading = page.locator("#run-evidence h3");
+  await expect(heading).toBeFocused();
+  fail=true;
+  await page.getByRole("button",{name:"Refresh",exact:true}).press("Enter");
+  await expect(page.locator("#run-evidence [data-read-status]")).toContainText("last verified report");
+  await expect(heading).toBeVisible();
+  await expect(page.getByRole("button",{name:"Back to saved runs"})).toBeVisible();
+  const retry=page.locator("#run-evidence").getByRole("button",{name:"Retry",exact:true});
+  await expect(retry).toBeFocused();
+  fail=false;
+  await retry.press("Enter");
+  await expect(heading).toBeFocused();
+});

@@ -1,7 +1,7 @@
 """One explicit, bounded public Data API activity read and at most four book lookups."""
 
 import asyncio
-from decimal import Decimal, ROUND_DOWN
+from decimal import Decimal, DecimalException, ROUND_DOWN
 from hashlib import sha256
 import json
 from uuid import uuid4
@@ -10,7 +10,7 @@ from polymarket import AsyncPublicClient, PolymarketError
 from polymarket.models.data.activity import TradeActivity
 
 from polysia.foundation import connect
-from polysia.shadow_cycle import MAX_DELAY_MS, cancel_unsent, control, observe, recover, settle_due
+from polysia.shadow_cycle import MAX_DELAY_MS, cancel_unsent, control, number, observe, recover, settle_due
 from polysia.shadow_store import PollOwner, append, check_generation, now_ms, read, save
 
 
@@ -38,13 +38,35 @@ async def executable_book(client, row, *, allow_one_sided):
         return None, None
     if not allow_one_sided and not (book.asks and book.bids):
         return None, None
-    evidence = dict(minimum=str(book.min_order_size), tick=str(book.tick_size), received_ms=received,
-                    source_ms=int(book.timestamp.timestamp() * 1000), hash=book.hash)
-    for name, levels in (("bid", book.bids), ("ask", book.asks)):
-        if levels:
+    return public_book_values(book, received)
+
+
+def public_book_values(book, received):
+    # The SDK decodes wire decimals. The matcher supports a narrower price,
+    # tick and size domain. Reject one unsupported quote before it reaches a run.
+    try:
+        tick = number(str(book.tick_size), maximum=Decimal(1), places=4)
+        number(str(book.min_order_size), places=2)
+        evidence = dict(minimum=str(book.min_order_size), tick=str(book.tick_size), received_ms=received,
+                        source_ms=int(book.timestamp.timestamp() * 1000), hash=book.hash)
+        prices = {}
+        for name, levels in (("bid", book.bids), ("ask", book.asks)):
+            if not levels:
+                continue
             level = levels[-1]
-            evidence[name] = str(level.price)
-            evidence[name+"_size"] = format(level.size.quantize(Decimal(".01"), rounding=ROUND_DOWN), "f")
+            price = number(str(level.price), maximum=Decimal(1), places=4)
+            if price >= 1 or price % tick:
+                raise ValueError("price increment")
+            size = level.size
+            if not size.is_finite() or not 0 <= size <= Decimal("1000000000"):
+                raise ValueError("level size")
+            prices[name] = price
+            evidence[name] = str(price)
+            evidence[name + "_size"] = format(size.quantize(Decimal(".01"), rounding=ROUND_DOWN), "f")
+        if "bid" in prices and "ask" in prices and prices["ask"] <= prices["bid"]:
+            raise ValueError("crossed book")
+    except (ValueError, DecimalException, OverflowError):
+        return None, "market evidence unavailable: unsupported book price, increment or size"
     return evidence, None
 
 
