@@ -5,6 +5,7 @@ from datetime import datetime
 from polysia import discovery_data as data
 from polysia.discovery_schema import PERIODS
 from polysia.foundation import connect
+from polysia.workspace_http import WorkspaceError
 
 
 MESSAGES = {
@@ -114,12 +115,12 @@ def review(address):
         db.execute("SET TRANSACTION READ ONLY")
         row = db.execute("SELECT saved_at,evidence FROM discovery_selections WHERE address=%s", (address,)).fetchone()
     if not row:
-        raise data.DiscoveryError(404, "This trader has no saved selection.")
+        raise WorkspaceError(404, "This trader has no saved selection.")
     result = saved_comparison(address, *row)
     if "status" in result:
         return result
     try:
         current = data.pnl_standing(address, result["context"]["period"])
-    except data.DiscoveryError as error:
+    except WorkspaceError as error:
         return finish(result, "missing_evidence", "current_unavailable" if error.status == 503 else "current_contract")
     return compare(result, current)

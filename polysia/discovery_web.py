@@ -1,9 +1,7 @@
-"""Serve the local research workspace and the bounded discovery API."""
+"""Serve the installed workspace entry assets and classic pages."""
 
 import re
 from pathlib import Path
-
-from polysia import discovery_api
 
 
 STATIC = Path(__file__).with_name("static")
@@ -66,8 +64,6 @@ def handle(handler, method, path):
         handler.reply(200, mime + "; charset=utf-8", asset.read_bytes(),
                       cache_control="public, max-age=31536000, immutable")
         return True
-    if path.startswith("/api/"):
-        return discovery_api.handle(handler, method, path)
     if method != "GET" or path not in ASSETS:
         return False
     name, mime = ASSETS[path]

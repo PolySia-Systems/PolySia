@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from polysia import discovery_web
+from polysia import discovery_web, workspace_api
 from polysia.foundation import migrate, status
 
 
@@ -53,7 +53,7 @@ class Handler(BaseHTTPRequestHandler):
             return download(self, method)
         if method == "GET" and path in ("/health", "/operations"):
             return self.operations(path)
-        if discovery_web.handle(self, method, path):
+        if workspace_api.handle(self, method, path) or discovery_web.handle(self, method, path):
             return
         self.reply(404, "text/plain; charset=utf-8", b"Page not found.")
 

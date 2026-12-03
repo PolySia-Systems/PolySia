@@ -12,6 +12,7 @@ from polymarket.models.data.activity import TradeActivity
 
 from polysia import discovery_data as data, discovery_schema as store
 from polysia.shadow_cycle import fee
+from polysia.workspace_http import WorkspaceError
 
 ROUTES = dict.fromkeys(("explore-board", "explore-wallet", "explore-search", "explore-sample"), "GET")
 FAMILIES = {"predictions": "overall", "combos": "combos", "perps": None}
@@ -59,7 +60,7 @@ def perps_row(raw, *, standing=False):
 
 def perps(period, cursor=None, address=None):
     if cursor is not None and not re.fullmatch(r"[1-9][0-9]{0,2}", cursor):
-        raise data.DiscoveryError(400, "Invalid Perps page offset.")
+        raise WorkspaceError(400, "Invalid Perps page offset.")
     offset = int(cursor or 0)
     limit = min(data.PAGE_SIZE, 1000 - offset)
 
@@ -158,21 +159,21 @@ def dispatch(name, query):
         "explore-search": {"term", "cursor"}, "explore-sample": {"address", "budget", "policy"},
     }
     if set(query) - fields[name]:
-        raise data.DiscoveryError(400, "This discovery query contains unsupported fields.")
+        raise WorkspaceError(400, "This discovery query contains unsupported fields.")
     cursor = query.get("cursor")
     if cursor is not None and not (1 <= len(cursor) <= 4096 and cursor.isascii() and cursor.isprintable()):
-        raise data.DiscoveryError(400, "Invalid continuation. Reload the first page.")
+        raise WorkspaceError(400, "Invalid continuation. Reload the first page.")
     if name == "explore-search":
         term = query.get("term", "").strip()
         if not 2 <= len(term) <= 80 or not term.isprintable():
-            raise data.DiscoveryError(400, "Enter between 2 and 80 printable characters for a profile search.")
+            raise WorkspaceError(400, "Enter between 2 and 80 printable characters for a profile search.")
         return profile_search(term, cursor)
     if name == "explore-sample":
         address = store.address_value(query.get("address"))
         budget = store.money(query.get("budget"), "budget")
         policy = query.get("policy")
         if policy not in ("hold", "exit"):
-            raise data.DiscoveryError(400, "Choose a holding preference.")
+            raise WorkspaceError(400, "Choose a holding preference.")
         if policy == "exit":
             return dict(outcome="No policy match", budget=budget, reason="Public Shadow drafts support holding through resolution. An early-exit requirement excludes that policy.", policy=policy)
         sample = market_sample(address)
@@ -198,7 +199,7 @@ def dispatch(name, query):
     family = query.get("family")
     period = store.period_value(query.get("period", "week"))
     if family not in FAMILIES:
-        raise data.DiscoveryError(400, "Choose Predictions, Perps or Combos.")
+        raise WorkspaceError(400, "Choose Predictions, Perps or Combos.")
     if name == "explore-wallet":
         return standing(family, period, store.address_value(query.get("address")))
     if family == "perps":

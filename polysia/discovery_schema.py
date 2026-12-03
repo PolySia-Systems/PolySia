@@ -6,8 +6,8 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from polysia.discovery_data import DiscoveryError
 from polysia.foundation import connect
+from polysia.workspace_http import WorkspaceError
 
 
 PERIODS = ("day", "week", "month", "all")
@@ -49,45 +49,45 @@ def migrate(db):
 
 def address_value(raw):
     if not isinstance(raw, str) or not re.fullmatch(r"0x[0-9a-fA-F]{40}", raw):
-        raise DiscoveryError(400, "Enter a wallet address beginning with 0x and containing 40 hexadecimal digits.")
+        raise WorkspaceError(400, "Enter a wallet address beginning with 0x and containing 40 hexadecimal digits.")
     return raw.lower()
 
 
 def period_value(raw):
     if raw not in PERIODS:
-        raise DiscoveryError(400, "Choose day, week, month or all.")
+        raise WorkspaceError(400, "Choose day, week, month or all.")
     return raw
 
 
 def revision_value(raw):
     if type(raw) is not int or not 0 <= raw < 2147483647:
-        raise DiscoveryError(400, "This revision is invalid. Reload your workspace.")
+        raise WorkspaceError(400, "This revision is invalid. Reload your workspace.")
     return raw
 
 
 def money(raw, label):
     if not isinstance(raw, str) or not re.fullmatch(r"[0-9]{1,7}(?:\.[0-9]{1,2})?", raw):
-        raise DiscoveryError(400, f"Enter {label} as a positive dollar amount with up to two decimal places.")
+        raise WorkspaceError(400, f"Enter {label} as a positive dollar amount with up to two decimal places.")
     value = Decimal(raw)
     if not Decimal("0.01") <= value <= Decimal("1000000"):
-        raise DiscoveryError(400, f"{label.capitalize()} must be between $0.01 and $1,000,000.")
+        raise WorkspaceError(400, f"{label.capitalize()} must be between $0.01 and $1,000,000.")
     return f"{value:.2f}"
 
 
 def draft_definition(body):
     if set(body) != set(DRAFT_FIELDS):
-        raise DiscoveryError(400, "The draft fields are incomplete or unsupported.")
+        raise WorkspaceError(400, "The draft fields are incomplete or unsupported.")
     try:
         draft_id = str(UUID(str(body["id"])))
     except ValueError:
-        raise DiscoveryError(400, "The draft ID is invalid. Open the builder again.")
+        raise WorkspaceError(400, "The draft ID is invalid. Open the builder again.")
     name = body["name"]
     if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80 or not name.isprintable():
-        raise DiscoveryError(400, "Give the draft a name between 1 and 80 printable characters.")
+        raise WorkspaceError(400, "Give the draft a name between 1 and 80 printable characters.")
     budget = money(body["budget_usd"], "budget")
     entry = money(body["entry_usd"], "entry size")
     if Decimal(entry) > Decimal(budget):
-        raise DiscoveryError(400, "The entry size exceeds the strategy budget. Reduce the entry or edit the budget.")
+        raise WorkspaceError(400, "The entry size exceeds the strategy budget. Reduce the entry or edit the budget.")
     return dict(id=draft_id, revision=revision_value(body["revision"]), address=address_value(body["address"]),
                 name=name.strip(), budget_usd=budget, entry_usd=entry)
 
@@ -132,7 +132,7 @@ def save_selection(evidence):
 def save_draft(draft):
     with connect() as db:
         if not db.execute("SELECT 1 FROM discovery_selections WHERE address=%s", (draft["address"],)).fetchone():
-            raise DiscoveryError(400, "Save this trader to your workspace before saving the draft.")
+            raise WorkspaceError(400, "Save this trader to your workspace before saving the draft.")
         if draft["revision"] == 0:
             result = db.execute("""
                 INSERT INTO discovery_drafts(id,revision,address,name,budget_usd,entry_usd)
@@ -147,7 +147,7 @@ def save_draft(draft):
             """, draft)
         row = result.fetchone()
         if row is None:
-            raise DiscoveryError(409, "This draft has changed. Reload your workspace before saving again.")
+            raise WorkspaceError(409, "This draft has changed. Reload your workspace before saving again.")
         return with_preview(dict(draft, revision=row[0]))
 
 
@@ -156,5 +156,5 @@ def save_settings(period, revision):
         row = db.execute("UPDATE discovery_settings SET period=%s, revision=revision+1 "
                          "WHERE singleton AND revision=%s RETURNING revision", (period, revision)).fetchone()
         if row is None:
-            raise DiscoveryError(409, "The period was changed elsewhere. Reload your workspace before saving.")
+            raise WorkspaceError(409, "The period was changed elsewhere. Reload your workspace before saving.")
         return dict(period=period, revision=row[0])
