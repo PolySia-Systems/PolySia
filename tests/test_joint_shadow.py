@@ -1,6 +1,7 @@
 """Two real saved v1 drafts, one simulated account, PostgreSQL and the pinned Nautilus matcher."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from decimal import Decimal as D
 from importlib.metadata import version
 import os
@@ -39,6 +40,35 @@ class JointReplay(unittest.TestCase):
             save_draft(dict(id=key, revision=0, address=leader, name="Joint fixture",
                             budget_usd=cap, entry_usd="2.02", policy_version=policy))
         return [(key, 1) for key in ids]
+
+    def test_directory_paginates_each_mode_before_applying_the_limit(self):
+        from psycopg.types.json import Jsonb
+        from polysia.joint_workspace import listing
+
+        forward, replay = "joint_shadow_forward", "joint_shadow_replay"
+        with foundation.connect() as db:
+            db.execute("CREATE TEMP TABLE shadow_joint_replays (LIKE public.shadow_joint_replays INCLUDING ALL)")
+
+            def insert(mode, start):
+                key = uuid4()
+                db.execute("INSERT INTO shadow_joint_replays VALUES (%s,%s,%s,'{}')",
+                           (key, Jsonb({"start_ms":start}), Jsonb({"mode":mode, "members":{}})))
+                return str(key)
+
+            groups = {mode:sorted(insert(mode, start) for _ in range(51))
+                      for mode, start in ((forward, START), (replay, START+1))}
+            with patch("polysia.joint_workspace.connect", return_value=nullcontext(db)):
+                self.assertEqual([r["id"] for r in listing({})["replays"]], groups[replay][:50])
+                for mode, keys in groups.items():
+                    first = listing({"mode":mode})
+                    self.assertEqual([r["id"] for r in first["replays"]], keys[:50])
+                    insert(mode, START+2)
+                    last = listing({"mode":mode, "cursor":first["next_cursor"]})
+                    self.assertEqual([r["id"] for r in last["replays"]], keys[50:])
+                    self.assertIsNone(last["next_cursor"])
+                for fields in ({"mode":"wrong"}, {"cursor":""}, {"cursor":f"{2**63}:{keys[0]}"}, {"offset":"50"}):
+                    with self.subTest(fields=fields), self.assertRaises(ValueError):
+                        listing(fields)
 
     def test_later_sale_claims_share_finite_bids_and_exact_attributed_inventory(self):
         drafts = self.drafts(policies=(3, 3))

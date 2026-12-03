@@ -9,6 +9,7 @@ from uuid import UUID
 
 from polysia import joint_forward, joint_shadow
 from polysia.foundation import connect
+from polysia.shadow_directory import RUN_PAGE_SIZE, parse_cursor
 from polysia.workspace_http import WorkspaceError, unique_pairs
 
 ROUTES = {"joint-source":"GET", "joint-list":"GET", "joint-report":"GET", "joint-start":"POST", "joint-step":"POST",
@@ -46,12 +47,26 @@ def step(run, version):
 
 
 def listing(fields):
-    if fields:
-        raise ValueError("Joint replay listing takes no parameters")
+    if fields.keys() - {"mode", "cursor"}:
+        raise ValueError("Unknown shared directory parameter")
+    conditions = []
+    args = []
+    if "mode" in fields:
+        if fields["mode"] not in ("joint_shadow_forward", "joint_shadow_replay"):
+            raise ValueError("Choose forward accounts or recorded replays")
+        conditions.append("config->>'mode'=%s")
+        args.append(fields["mode"])
+    if "cursor" in fields:
+        started, key = parse_cursor(fields["cursor"])
+        conditions.append("((request->>'start_ms')::bigint < %s OR ((request->>'start_ms')::bigint = %s AND id > %s))")
+        args.extend([started, started, key])
+    where = " WHERE " + " AND ".join(conditions) if conditions else ""
     with connect() as db:
-        rows = db.execute("SELECT id::text, config->'members', request->>'start_ms',config->>'mode' FROM shadow_joint_replays "
-                          "ORDER BY (request->>'start_ms')::bigint DESC,id LIMIT 50")
-        return {"replays":[dict(id=key, members=members, start_ms=int(start), mode=mode) for key, members, start, mode in rows]}
+        rows = db.execute("SELECT id,config->'members',(request->>'start_ms')::bigint,config->>'mode' "
+                          "FROM shadow_joint_replays" + where + " ORDER BY (request->>'start_ms')::bigint DESC,id ASC LIMIT %s",
+                          [*args, RUN_PAGE_SIZE + 1]).fetchall()
+    page = [dict(id=str(key), members=members, start_ms=start, mode=mode) for key, members, start, mode in rows[:RUN_PAGE_SIZE]]
+    return {"replays":page, "next_cursor":f"{page[-1]['start_ms']}:{page[-1]['id']}" if len(rows) > RUN_PAGE_SIZE else None}
 
 
 def dispatch(name, fields):

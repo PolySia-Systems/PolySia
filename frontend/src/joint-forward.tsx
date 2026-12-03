@@ -1,5 +1,5 @@
-import {useEffect,useRef,useState} from "react";
-import {useQuery,useQueryClient} from "@tanstack/react-query";
+import {useEffect,useLayoutEffect,useRef,useState} from "react";
+import {useInfiniteQuery,useQuery,useQueryClient} from "@tanstack/react-query";
 import {Button} from "./components/ui/button";
 import {Navigation} from "./navigation";
 import {accountUrl,control,createAccount,directory,drafts,readAccount,isAccountId,type Control,type CreateInput} from "./joint-forward-api";
@@ -18,7 +18,24 @@ function creationKey(input:CreateInput) {
   const id=crypto.randomUUID();sessionStorage.setItem(key,JSON.stringify({id,signature}));return id;
 }
 function Setup() {
-  const list=useQuery({queryKey:["forward-directory"],queryFn:({signal})=>directory(signal)});
+  const list=useInfiniteQuery({queryKey:["forward-directory"],initialPageParam:null as string|null,
+    queryFn:({signal,pageParam})=>directory(pageParam,signal),getNextPageParam:page=>page.next});
+  const accounts=list.data?.pages.flatMap(page=>page.accounts) || [];
+  const focusAfterLoad=useRef<{offset:number;trigger:HTMLButtonElement}|null>(null);
+  useLayoutEffect(()=>{
+    const target=focusAfterLoad.current;
+    if (!target || list.isFetchingNextPage) return;
+    focusAfterLoad.current=null;
+    const first=accounts[target.offset];
+    if (first && (document.activeElement===target.trigger ||
+        (!target.trigger.isConnected && document.activeElement===document.body)))
+      document.getElementById("account-"+first.id)?.focus();
+  },[accounts,list.isFetchingNextPage]);
+  function older(trigger:HTMLButtonElement) {
+    if (list.isFetching || focusAfterLoad.current) return;
+    focusAfterLoad.current={offset:accounts.length,trigger};
+    void list.fetchNextPage();
+  }
   const options=useQuery({queryKey:["forward-drafts"],queryFn:({signal})=>drafts(signal)});
   const [picked,setPicked]=useState(["",""]);
   const [cash,setCash]=useState("");
@@ -67,11 +84,14 @@ function Setup() {
         <Button type="submit" disabled={busy || options.isError || choices.length<2}>{busy ? "Creating account…" : "Create Shadow account"}</Button>
       </form>
     </section>
-    <section className="forward-panel"><h2>Recent shared accounts</h2>
+    <section className="forward-panel"><h2>Saved shared accounts</h2>
       {list.isLoading && <p role="status">Reading accounts…</p>}
-      {list.isError && <p role="alert">{errorText(list.error)} <Button variant="outline" onClick={()=>void list.refetch()}>Retry directory</Button></p>}
-      {list.data?.length===0 && <p>No forward accounts in the latest 50 shared workspaces.</p>}
-      <ul>{list.data?.map(a=><li key={a.id}><a href={accountUrl(a.id)}>{a.names.join(" + ")}</a><small>{a.id}</small></li>)}</ul>
+      {list.isError && <p role="alert">{errorText(list.error)} {accounts.length ? "Previously loaded accounts are still shown." :
+        <Button type="button" variant="outline" onClick={()=>void list.refetch()}>Retry directory</Button>}</p>}
+      {list.isSuccess && !accounts.length && <p>No shared accounts saved yet.</p>}
+      <ul>{accounts.map(a=><li key={a.id}><a id={"account-"+a.id} href={accountUrl(a.id)}>{a.names.join(" + ")}</a><small>{a.id}</small></li>)}</ul>
+      {list.hasNextPage && <Button type="button" variant="outline" aria-disabled={list.isFetching}
+        onClick={e=>older(e.currentTarget)}>{list.isFetchingNextPage ? "Reading older accounts…" : list.isFetchNextPageError ? "Retry older accounts" : "Load older accounts"}</Button>}
       <a href="/joint-shadow">Open recorded replays</a>
     </section></div>;
 }

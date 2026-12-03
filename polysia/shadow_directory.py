@@ -9,16 +9,21 @@ from polysia.foundation import connect
 RUN_PAGE_SIZE = 50
 
 
+def parse_cursor(cursor):
+    match = re.fullmatch(r"([1-9][0-9]{0,18}):([0-9a-f-]{36})", cursor)
+    if not match or int(match[1]) > 2**63 - 1:
+        raise ValueError("Invalid run directory cursor.")
+    started, key = int(match[1]), UUID(match[2])
+    if str(key) != match[2]:
+        raise ValueError("Invalid run directory cursor.")
+    return started, key
+
+
 def read_page(cursor=None):
     args = []
     after = ""
     if cursor is not None:
-        match = re.fullmatch(r"([1-9][0-9]{0,18}):([0-9a-f-]{36})", cursor)
-        if not match or int(match[1]) > 2**63 - 1:
-            raise ValueError("Invalid run directory cursor.")
-        started, key = int(match[1]), UUID(match[2])
-        if str(key) != match[2]:
-            raise ValueError("Invalid run directory cursor.")
+        started, key = parse_cursor(cursor)
         after = "WHERE (config->>'start_ms')::bigint < %s OR ((config->>'start_ms')::bigint = %s AND id > %s)"
         args = [started, started, key]
     with connect() as db:

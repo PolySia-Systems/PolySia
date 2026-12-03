@@ -23,13 +23,15 @@ export async function drafts(signal:AbortSignal):Promise<SavedDraft[]> {
     throw new Error("Could not verify the saved strategy revisions.");
   return data.drafts.filter(d=>d.policy_version===3);
 }
-export async function directory(signal:AbortSignal) {
-  const data=await api("joint-list",undefined,signal);
+export async function directory(cursor:string|null,signal:AbortSignal) {
+  const params=new URLSearchParams({mode:forwardMode});
+  if (cursor) params.set("cursor",cursor);
+  const data=await api("joint-list?"+params,undefined,signal);
   if (!object(data) || !Array.isArray(data.replays)) throw new Error("Could not verify the shared account directory.");
   const accounts:{id:string;names:string[]}[]=[];
   for (const row of data.replays) {
     if (!object(row)) throw new Error("Invalid account directory entry.");
-    if (row.mode!==forwardMode) continue;
+    if (row.mode!==forwardMode) throw new Error("The shared directory returned another account type.");
     if (!isAccountId(row.id) || !object(row.members)) throw new Error("Could not verify a saved account.");
     const names=Object.values(row.members).map(m=>{
       if (!object(m) || typeof m.name!=="string") throw new Error("Missing strategy name in the directory.");
@@ -38,7 +40,11 @@ export async function directory(signal:AbortSignal) {
     if (names.length!==2) throw new Error("Could not verify the strategies in a saved account.");
     accounts.push({id:row.id,names});
   }
-  return accounts;
+  const next=data.next_cursor;
+  if (next!==null && (typeof next!=="string" || !/^[1-9]\d{0,18}:[a-f0-9-]{36}$/.test(next) ||
+      !accounts.length || !next.endsWith(":"+accounts[accounts.length-1].id) || next===cursor))
+    throw new Error("Could not verify the continuation for these accounts.");
+  return {accounts,next};
 }
 function verify(data:unknown,id:string):JointForwardReport {
   if (!isJointForwardReport(data) || data.joint_replay!==id) throw new Error("The shared account receipt is incomplete or belongs to another account.");

@@ -263,8 +263,47 @@ function windowLabel(window) {
   return count + " · " + dates + " UTC";
 }
 
+let replayCursor = null;
+let loadingOlder = false;
+
+function appendReplays(list) {
+  const options = list.replays.map(row => {
+    if (row.mode !== "joint_shadow_replay") throw new Error("Unrecognized replay directory entry.");
+    return new Option(Object.values(row.members).map(m => m.name).join(" + ") + " | " + row.id, row.id);
+  });
+  const next = list.next_cursor;
+  if (next !== null && (typeof next !== "string" || next === replayCursor || !options.length ||
+      !next.endsWith(":" + options.at(-1).value))) throw new Error("Invalid replay continuation.");
+  $("saved").append(...options);
+  replayCursor = next;
+  $("older").hidden = !next;
+  return options.length;
+}
+
+$("older").onclick = async () => {
+  if (loadingOlder || !replayCursor) return;
+  loadingOlder = true;
+  const older = $("older");
+  older.setAttribute("aria-disabled", "true");
+  older.textContent = "Reading older replays…";
+  try {
+    const page = await request("joint-list", {mode:"joint_shadow_replay", cursor:replayCursor}, "GET");
+    const focusSelect = document.activeElement === older;
+    const count = appendReplays(page);
+    older.textContent = "Load older replays";
+    if (focusSelect) $("saved").focus();
+    notice(count + " older replays added to Saved replays.");
+  } catch (error) {
+    older.textContent = "Retry older replays";
+    notice(error.message + " Previously loaded replays are still available.");
+  } finally {
+    older.removeAttribute("aria-disabled");
+    loadingOlder = false;
+  }
+};
+
 async function load() {
-  const [workspace, list] = await Promise.all([request("workspace", {}, "GET"), request("joint-list", {}, "GET")]);
+  const [workspace, list] = await Promise.all([request("workspace", {}, "GET"), request("joint-list", {mode:"joint_shadow_replay"}, "GET")]);
   drafts = workspace.drafts;
   if (sourceRun) {
     $("file-input").hidden = true;
@@ -300,7 +339,7 @@ async function load() {
     $("draft-help").textContent = sourceRun ? "Save two strategies following this run’s wallet in Saved workspace." : "Save two strategy drafts in Saved workspace before creating a replay.";
     $("launch").disabled = true;
   }
-  for (const r of list.replays.filter(item=>item.mode !== "joint_shadow_forward")) $("saved").add(new Option(Object.values(r.members).map(m => m.name).join(" + ") + " | " + r.id, r.id));
+  appendReplays(list);
   const id = new URLSearchParams(location.search).get("replay");
   if (id) await openReplay(id);
 }
