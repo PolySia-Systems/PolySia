@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from uuid import uuid4
 
 import maintenance
@@ -60,10 +61,12 @@ def archive_key(path, expected):
         return match[1].decode("ascii")
 
 
-def dump(project, key, *, archive=False):
+def dump(project, key, *, archive=False, schema=False):
     # Private bounded spool, CLI-compatible logical data, constraints, indexes and sequence state.
     args = ["pg_dump", "--dbname=polysia", "--no-owner", "--no-privileges", "--lock-wait-timeout=5s",
             "--restrict-key="+key]
+    if schema:
+        args.append("--schema-only")
     with tempfile.TemporaryFile(mode="w+b") as output:
         if archive:
             output.write(HEADER)
@@ -129,6 +132,50 @@ def qualified_images(install, before, image):
           "The installed or target image differs from the reviewed pair.")
 
 
+def boot_clone(project, image, revision):
+    """Run both real service entrypoints on the fenced, network-isolated restore."""
+    opts = ["docker","run","-d","--network","none","--cap-drop","ALL",
+            "--mount",f"type=volume,source={project}_socket,target=/var/run/postgresql,readonly",
+            "--tmpfs","/run/polysia-update/state:rw,nosuid,nodev,size=1m",
+            "--tmpfs","/run/polysia-update/inbox:rw,nosuid,nodev,size=1m",
+            "-e","PGHOST=/var/run/postgresql","-e","PGDATABASE=polysia","-e","PGUSER=nobody",
+            "-e","POLYSIA_ENVIRONMENT_NAME="+project,"-e","POLYSIA_EXECUTION_MODE=shadow","-e","POLYSIA_LIVE_ENABLED=false"]
+    started = []
+    try:
+        # Never pass the production update volumes or the source database socket.
+        app = command(*opts,image)
+        started.append(app)
+        deadline = time.monotonic() + 40
+        while time.monotonic() < deadline:
+            check(inspect("container",app)["State"]["Running"], "Restored application startup failed.")
+            try:
+                raw = command("docker","exec",app,"python","-c","from urllib.request import urlopen; "
+                              "print(urlopen('http://127.0.0.1:8000/health',timeout=2).read().decode())")
+            except UpdateError:
+                time.sleep(1)
+                continue
+            health = json.loads(raw)
+            check(health.get("ready") and health.get("environment") == project and health.get("mode") == "shadow"
+                  and health.get("live_enabled") is False and health["release"]["source_revision"] == revision,
+                  "Restored application health or source identity failed verification.")
+            break
+        else:
+            raise UpdateError("Restored application did not reach readiness.")
+        worker = command(*opts, image, "python","-m","polysia.shadow","worker","--serve")
+        started.append(worker)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            check(inspect("container",worker)["State"]["Running"], "Restored worker startup failed.")
+            if '{"polls": [], "subscriptions": 0}' in command("docker","logs","--tail","4",worker).splitlines():
+                break
+            time.sleep(1)
+        else:
+            raise UpdateError("Restored worker did not report an idle cycle.")
+    finally:
+        if started:
+            command("docker","rm","-f",*started)
+
+
 def certify(install, archive, receipt, image):
     ordinary_idle(install)
     old, _ = validate_sources(install)
@@ -147,21 +194,21 @@ def certify(install, archive, receipt, image):
         identity = db_identity(install)
         check(dump(install.project, key, archive=True) == receipt, "The installed source differs from the verified archive.")
         source_digest = dump(install.project, FULL_KEY)
+        source_schema = dump(install.project, FULL_KEY, schema=True)
     clone = maintenance.restore(archive, receipt)["project"]
     check(re.fullmatch(r"polysia-r-[a-f0-9]{30}", clone) and clone != install.project, "Unexpected restore project.")
     try:
+        check(dump(clone, FULL_KEY, schema=True) == source_schema,
+              "The restore does not reproduce the full source schema.")
         clone_digest = dump(clone, FULL_KEY)
-        for engine in (before, image, before):
-            command("docker","run","--rm","--network","none","--read-only","--cap-drop","ALL",
-                    "--mount",f"type=volume,source={clone}_socket,target=/var/run/postgresql,readonly",
-                    "-e","PGHOST=/var/run/postgresql","-e","PGDATABASE=polysia","-e","PGUSER=nobody",
-                    "--entrypoint","python",engine,"-m","polysia.foundation","migrate")
+        for engine, revision in ((before, BASE), (image, TARGET), (before, BASE)):
+            boot_clone(clone, engine, revision)
             check(dump(clone, FULL_KEY) == clone_digest, "A schema, data or sequence change occurred on the restored clone.")
     finally:
         maintenance.compose(clone, "down","--volumes", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    job = dict(version=1, id=uuid4().hex, phase="certified", base=BASE, target=TARGET, before=before,image=image,
+    job = dict(version=2, id=uuid4().hex, phase="certified", base=BASE, target=TARGET, before=before,image=image,
                database=identity, archive=str(archive), archive_sha256=receipt, source_dump=source_digest,
-               restore_dump=clone_digest)
+               restore_dump=clone_digest, schema_dump=source_schema)
     target = install.control/"same-schema.json"
     if target.exists():
         check(json.loads(target.read_text())["phase"] in ("certified","verified","rolled_back"),
@@ -217,7 +264,7 @@ def finalize(install, job):
 def cutover(install, job, rollback):
     old, new = validate_sources(install)
     qualified_images(install, job["before"], job["image"])
-    check(job["version"] == 1 and job["base"] == BASE and job["target"] == TARGET,
+    check(job["version"] == 2 and job["base"] == BASE and job["target"] == TARGET,
           "The operator receipt was issued for a different pair.")
     check(not (install.inbox/job["id"]).exists(), "Unexpected web request for a host-only job.")
     hold = install.state/"workspace-hold.json"
@@ -304,7 +351,7 @@ def main():
             if args.action != "status":
                 job = cutover(install,job,args.action == "rollback")
         print(json.dumps({key:job[key] for key in ("id","phase","base","target","before","image",
-                                                   "archive_sha256","source_dump","restore_dump")}, sort_keys=True))
+                                                   "archive_sha256","source_dump","restore_dump","schema_dump")}, sort_keys=True))
 
 
 if __name__ == "__main__":
