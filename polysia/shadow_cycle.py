@@ -85,39 +85,65 @@ def control(run_id, action, replay_ms=None, reason=None, *, generation=None):
         return state
 
 
-def hold_conflicting_payouts(run_id, rows, generation, when):
-    """Compare every terminal observation in this batch before it can release capital."""
+def resolution_conflict(details, payouts, outcome_index):
+    """Compare affirmative lifecycle and binary payout evidence from all readers."""
+    values = set(payouts)
+    claims = [claim for detail in details for claim in detail.get("claims", [detail])]
+    for claim in claims:
+        pair = claim.get("payouts")
+        if claim.get("status") == "resolved" and pair and outcome_index in (0, 1):
+            values.add(D(pair[outcome_index]))
+    if len(values) > 1:
+        return "conflicting terminal payouts"
+    for claim in claims:
+        status = claim.get("status", "unavailable")
+        if status in ("challenged", "disputed", "arbitration"):
+            return "conflicting provider resolution metadata"
+        if values and (status not in ("resolved", "unavailable") or
+                       (status == "resolved" and claim.get("payouts_valid", claim.get("payouts_available")) is False)):
+            return "conflicting provider resolution metadata"
+    return None
+
+
+def hold_conflicting_payouts(run_id, rows, generation, when, metadata):
+    """Compare the whole receipt before any event can mature simulated capital."""
     payouts = {}
     for row in rows:
         if row["side"] == "RESOLVE" and row["source_ms"] <= row["received_ms"]:
             payouts.setdefault(row["asset"], []).append(row)
-    if not payouts:
+    if not payouts and not metadata:
         return
     with connect() as db:
         _, state = read(db, run_id, locked=True)
         check_generation(state, generation)
-        for asset, events in payouts.items():
-            lot = state["lots"].get(asset)
-            if not lot or asset in state.get("disputes", {}):
+        changed = False
+        for asset, lot in state["lots"].items():
+            detail = metadata.get(lot.get("condition"))
+            events = payouts.get(asset, ())
+            if (not events and not detail) or asset in state.get("disputes", {}):
                 continue
             values = {number(row["payout"], maximum=D(1), places=6, zero=True) for row in events}
-            previous = db.execute("SELECT event->>'payout' FROM shadow_observations WHERE run_id=%s "
-                                  "AND event->>'asset'=%s AND event->>'side'='RESOLVE' "
-                                  "AND (event->>'source_ms')::bigint <= (event->>'received_ms')::bigint",
-                                  (run_id, asset))
-            values.update(D(value) for value, in previous)
-            if len(values) <= 1:
+            if values or lot.get("resolved"):
+                previous = db.execute("SELECT event->>'payout' FROM shadow_observations WHERE run_id=%s "
+                                      "AND event->>'asset'=%s AND event->>'side'='RESOLVE' "
+                                      "AND (event->>'source_ms')::bigint <= (event->>'received_ms')::bigint",
+                                      (run_id, asset))
+                values.update(D(value) for value, in previous)
+            issue = resolution_conflict([detail] if detail else [], values, lot.get("outcome_index"))
+            if issue is None:
                 continue
             returned = db.execute("SELECT coalesce(sum((evidence->>'amount')::numeric),0) FROM shadow_journal "
                                   "WHERE run_id=%s AND kind='modeled_capital_return' AND evidence->>'asset'=%s",
                                   (run_id, asset)).fetchone()[0]
             dispute = dict(asset=asset, payouts=[str(v) for v in sorted(values)], received_ms=when,
-                           reason="conflicting terminal payouts", restricted_return_usd=str(returned))
+                           reason=issue, resolution=detail, restricted_return_usd=str(returned))
+            changed = True
             state.setdefault("disputes", {})[asset] = dispute
             state.update(paused=True, gap=True)
             cancel_unsent(db, run_id, state, dispute["reason"], when, include_sale=True)
             append(db, run_id, "settlement_disputed", when, dispute)
-        save(db, run_id, state)
+        if changed:
+            save(db, run_id, state)
 
 
 def settle_due(db, run_id, state, when):

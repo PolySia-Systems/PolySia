@@ -75,7 +75,7 @@ function periodResults(period) {
     if (!Object.keys(state.assets).length) block.append(element("p", "No recorded outcome holdings."));
     for (const [asset, holding] of Object.entries(state.assets)) {
       const row = element("div");
-      const phase = {unresolved:"Unresolved", awaiting_return:"Awaiting return", returned:"Settled"}[holding.settlement];
+      const phase = {unresolved:"Unresolved", awaiting_return:"Awaiting return", returned:"Settled", disputed:"Settlement disputed"}[holding.settlement] || "Unrecognized settlement state";
       row.append(element("strong", asset), evidenceRows([
         ["Open shares", holding.open_units], ["Historical purchase cost", "$" + holding.purchase_cost_usd],
         ["Cumulative fees", "$" + holding.fees_usd], ["Settlement", phase], ["Receivable", "$" + holding.receivable_usd],

@@ -144,15 +144,25 @@ async def resolved_holdings(client, cfg, lots):
             resolutions = ()
             for evidence in resolution_states.values():
                 evidence["reason"] = type(exc).__name__
+        claims = {}
         for resolved in resolutions:
             if resolved.condition_id not in resolution_states:
                 continue
-            resolution_states[resolved.condition_id] = dict(status=str(resolved.status), disputed=resolved.was_disputed,
-                                                            updated=resolved.last_updated_at.isoformat(),
-                                                            payouts_available=resolved.payouts is not None)
-            if (str(resolved.status) != "resolved" or resolved.payouts is None or len(resolved.payouts) != 2
-                    or any(v < 0 or v > 1 or v != v.quantize(Decimal(".000001")) for v in resolved.payouts)
-                    or sum(resolved.payouts) != 1):
+            status = str(resolved.status)
+            payouts = resolved.payouts
+            valid = (payouts is not None and len(payouts) == 2 and
+                     all(v.is_finite() and 0 <= v <= 1 and v == v.quantize(Decimal(".000001")) for v in payouts)
+                     and sum(payouts) == 1)
+            pair = tuple(decimal_text(v) for v in payouts) if valid else ()
+            detail = dict(status=status, disputed=resolved.was_disputed, updated=resolved.last_updated_at.isoformat(),
+                          payouts_available=payouts is not None, payouts_valid=valid, payouts=list(pair))
+            # Compare distinct financial claims even if the provider delivers the same condition twice.
+            by_fact = claims.setdefault(resolved.condition_id, {})
+            fact = (status, pair, payouts is not None)
+            old = by_fact.get(fact)
+            if old is None or (detail["updated"], detail["disputed"]) > (old["updated"], old["disputed"]):
+                by_fact[fact] = detail
+            if status != "resolved" or not valid:
                 continue
             for asset, lot in open_lots.items():
                 if resolved.condition_id != lot["condition"] or lot["outcome_index"] not in (0, 1):
@@ -164,6 +174,9 @@ async def resolved_holdings(client, cfg, lots):
                                  lifecycle=str(resolved.status), condition=resolved.condition_id,
                                  provider_updated=resolved.last_updated_at.isoformat(),
                                  resolved_at=resolved.resolved_at.isoformat() if resolved.resolved_at else None))
+        for condition, by_fact in claims.items():
+            facts = [by_fact[key] for key in sorted(by_fact)]
+            resolution_states[condition] = facts[0] if len(facts) == 1 else dict(status="multiple", claims=facts)
     return rows, resolution_states
 
 
@@ -269,7 +282,7 @@ def poll_owned(guard, run_id, generation, cfg, state):
         reason = "public read failed: " + (str(exc) if partial else type(exc).__name__)
         control(run_id, "gap", generation=generation, reason=reason)
         if partial:
-            hold_conflicting_payouts(run_id, exc.rows, generation, exc.received)
+            hold_conflicting_payouts(run_id, exc.rows, generation, exc.received, exc.resolutions)
             for event in exc.rows:
                 observe(run_id, event, source="public", generation=generation)
         with connect() as db:
@@ -281,7 +294,7 @@ def poll_owned(guard, run_id, generation, cfg, state):
                 current["latest_resolution_evidence"] = exc.resolutions
             save(db, run_id, current)
         raise RuntimeError("Public read failed. Inspect the run and resume from a fresh cutoff.") from exc
-    hold_conflicting_payouts(run_id, rows, generation, done)
+    hold_conflicting_payouts(run_id, rows, generation, done, resolutions)
     if clipped:
         control(run_id, "gap", generation=generation,
                 reason=f"activity continuation remains after one page (limit {ACTIVITY_PAGE_SIZE})")

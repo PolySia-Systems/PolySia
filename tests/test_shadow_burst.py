@@ -257,6 +257,47 @@ class ColdBurst(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "disputed"):
                     control(run, "resume")
 
+    def test_sdk_challenge_holds_terminal_cash_in_both_row_orders_and_after_activity_timeout(self):
+        from polymarket.models.data.resolutions import Resolution
+
+        for case in ("challenge first", "challenge last", "after terminal, activity failed"):
+            with self.subTest(case=case):
+                run = new_run()
+                with patch.object(shadow_public, "AsyncPublicClient", return_value=feed(21)):
+                    shadow_public.poll(run)
+                before = report(run)["state"]
+                condition = before["lots"]["120"]["condition"]
+                stamp = datetime.now(timezone.utc).isoformat()
+
+                def claim(status, payouts):
+                    return Resolution.parse_response(dict(condition_id=condition, status=status,
+                        extended_review=False, was_disputed=status=="challenged", new_version_q=False,
+                        last_update_timestamp=stamp, resolved_at=stamp if status=="resolved" else None, payouts=payouts))
+
+                terminal, challenge = claim("resolved", [1000000,0]), claim("challenged", None)
+                provider = feed(0)
+                with patch.object(shadow_public, "AsyncPublicClient", return_value=provider):
+                    if case.startswith("after"):
+                        provider.get_resolutions.return_value = [terminal]
+                        shadow_public.poll(run)
+                        provider.get_resolutions.return_value = [challenge]
+                        provider.list_activity.side_effect = TimeoutError("activity unavailable")
+                    else:
+                        provider.get_resolutions.return_value = [challenge,terminal] if case=="challenge first" else [terminal,challenge]
+                    with patch.object(shadow_public, "now_ms", return_value=now_ms()+120000):
+                        if case.startswith("after"):
+                            with self.assertRaises(RuntimeError):
+                                shadow_public.poll(run)
+                        else:
+                            shadow_public.poll(run)
+                result = report(run, export=True)
+                self.assertEqual(Decimal(result["state"]["cash"]), Decimal(before["cash"]))
+                self.assertEqual(result["spendable_usd"], "0")
+                self.assertIn("120", result["state"]["disputes"])
+                self.assertFalse(any(row["kind"]=="modeled_capital_return" for row in result["journal"]))
+                with self.assertRaisesRegex(ValueError, "disputed"):
+                    control(run, "resume")
+
     def test_sdk_decoded_off_grid_book_preserves_next_market_and_poll_receipt(self):
         from polymarket.models.clob.order_book import OrderBook
 

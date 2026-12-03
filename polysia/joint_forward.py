@@ -11,7 +11,7 @@ from polysia import shadow_public
 from polysia.foundation import connect, required_package_version, validate_mode
 from polysia.joint_tape import SALE_PRIORITY, canonical_revisions, schedule
 from polysia.public_identity import public_trade_key, same_source_facts
-from polysia.shadow_cycle import MAX_DELAY_MS, number
+from polysia.shadow_cycle import MAX_DELAY_MS, number, resolution_conflict
 from polysia.shadow_store import ObsoletePoll, PollOwner, check_generation, now_ms, reserve_subscription_slots
 
 
@@ -178,15 +178,13 @@ def inspect_terminal_batch(state, batches, when):
                 issue = "inconsistent terminal lifecycle or source time"
         if len(conditions) != 1 or None in conditions or len(outcomes) > 1 or len(payouts) > 1:
             issue = "conflicting terminal payout or outcome identity"
-        for wallet, (_rows, _clipped, _received, metadata, _error) in batches.items():
-            for condition in conditions:
-                detail = metadata.get(condition, {})
-                status = detail.get("status", "unavailable")
-                if status in ("challenged", "disputed", "arbitration") or (payouts and (
-                        status not in ("resolved", "unavailable") or
-                        (status == "resolved" and detail.get("payouts_available") is False))):
-                    issue = "conflicting provider resolution metadata"
-                    evidence.append(dict(detail, leader=wallet, condition=condition))
+        details = [dict(metadata[condition], leader=wallet, condition=condition)
+                   for wallet, (_rows, _clipped, _received, metadata, _error) in batches.items()
+                   for condition in conditions if condition in metadata]
+        lifecycle_issue = resolution_conflict(details, payouts, next(iter(outcomes)) if len(outcomes) == 1 else None)
+        if lifecycle_issue:
+            issue = lifecycle_issue
+            evidence.extend(details)
         if issue:
             dispute(state, asset, when, issue, evidence)
 
