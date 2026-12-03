@@ -1,9 +1,9 @@
 # PolySia — Master Plan
 
 **Document version:** 2.0 — Greenfield Final
-**Updated:** 2 December 2026
+**Updated:** 3 December 2026
 **Language:** English
-**Status:** Planning baseline for a new implementation. No application, host readiness, installed skill, engine integration, acceptance result or funded-trading permission is established by this document. Start with the bounded foundation milestone M0 in §10.
+**Status:** Product requirements and milestone dependencies. The [project state](docs/project-state.md) identifies the installed release and current work. The [acceptance register](docs/acceptance.md) records verification and remaining gaps.
 
 ## 1. Purpose and authority
 
@@ -497,9 +497,9 @@ The supported financial journey must additionally account for:
 
 Classify outcomes as verified, partial, failed, blocked, unsupported, or unverified, with the achieved scope and evidence. An optional shortfall need not block an independent useful result. A required financial/authority property must not be silently weakened to make the implementation pass. Include owner feedback and actual rendered task completion; automated UI checks and hypothetical walkthroughs are not human testing. A successful connection test is not a filled trade.
 
-## 12. Current decisions and unresolved work
+## 12. Initial decisions and conditional scope
 
-| Item | Current state | Decision point |
+| Item | Starting position at M0 | Decision point |
 | --- | --- | --- |
 | Fresh repository/environment/harness | Current owner decision | Establish fresh project resources, actual target and effective instructions at M0. |
 | Execution readiness | Planning package only; application acceptance unverified | Begin M0, then the M1 installed owner journey. |
@@ -543,7 +543,7 @@ Capital/delay sensitivity is due before an expanded performance claim, not a req
 
 Small explicitly partial prototypes remain permissible but do not complete the supported shadow lifecycle.
 
-**Next implementation action:** run M0 in §10 on the actually selected clean repository/host, then continue into the real-data M1 journey. Resolve intended account-route feasibility early without collecting all later credentials. Real trading and paid background ingestion require their applicable authority and cost bounds (§9).
+**Continuing implementation.** Resume from the current task and installed release in [project state](docs/project-state.md). Use §10 to select work whose prerequisites are satisfied and the [acceptance register](docs/acceptance.md) to identify the next missing evidence. Real trading and paid background ingestion require the authority and cost bounds in §9.
 
 ## 13. Sources and evidence limits
 
