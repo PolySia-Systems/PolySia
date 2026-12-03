@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal as D
+from importlib.metadata import version
 import os
 import unittest
 from unittest.mock import patch
@@ -122,6 +123,21 @@ class JointReplay(unittest.TestCase):
             joint.create(uuid4(), drafts, "4.04", None, None, recorded=recorded)
         with self.assertRaisesRegex(ValueError, "different request"):
             joint.create(run, drafts, "4.05", None, None, recorded=recorded)
+
+    def test_creation_records_installed_engine_and_retry_preserves_earlier_snapshot(self):
+        revisions = self.drafts()
+        earlier = uuid4()
+        event = observation()
+        with patch("polysia.foundation.installed_release", return_value={"packages": {"nautilus-trader": "2.0.0rc9"}}):
+            joint.create(earlier, revisions, "4.04", START, [event])
+        snapshot = joint.report(earlier)
+        self.assertEqual(snapshot["config"]["engine"], "NautilusTrader 2.0.0rc9")
+
+        current = joint.create(uuid4(), revisions, "4.04", START, [event])
+        current_engine = version("nautilus-trader")
+        self.assertEqual(joint.report(current)["config"]["engine"], f"NautilusTrader {current_engine}")
+        self.assertEqual(joint.create(earlier, revisions, "4.04", START, [event]), earlier)
+        self.assertEqual(joint.report(earlier), snapshot)
 
     def complete(self, run):
         for _ in range(260):

@@ -1,12 +1,10 @@
-# Runtime secrets; the committed example contains no credentials.
+# Local runtime configuration and secret directories.
 .env
 .env.*
-!.env.example
 *.env
-!polysia.env.example
 secrets/
 
-# Local dependencies and generated output; extend for the selected stack at M0.
+# Local dependencies and generated output.
 .venv/
 __pycache__/
 *.py[cod]

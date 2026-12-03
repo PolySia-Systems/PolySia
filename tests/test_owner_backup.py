@@ -1,19 +1,187 @@
 """Exercise the installed pg_dump 18, the exported snapshot and HTTP resource controls."""
 
+from contextlib import contextmanager
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
+import json
 import os
+from pathlib import Path
 import subprocess
+from tempfile import TemporaryDirectory
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import psycopg
 
-from polysia import backup, foundation
+from polysia import backup, discovery_web, foundation, web
+
+
+@contextmanager
+def readiness_server():
+    with ThreadingHTTPServer(("127.0.0.1", 0), web.Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
+        thread.start()
+        try:
+            yield server.server_port
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def request(port, path, body=None):
+    connection = HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        headers = {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"} if body else {}
+        connection.request("POST" if body else "GET", path, json.dumps(body) if body else None, headers)
+        response = connection.getresponse()
+        return response.status, response.read()
+    finally:
+        connection.close()
 
 
 @unittest.skipUnless(os.getenv("POLYSIA_BACKUP_TEST_DB") == "1", "requires isolated PostgreSQL")
 class Archive(unittest.TestCase):
+    def test_readiness_rejects_missing_table_and_wrong_column_type(self):
+        self.assertTrue(foundation.status()["ready"])
+        for alter, restore, error in (
+            ("ALTER TABLE watched_wallets RENAME TO readiness_test_wallets",
+             "ALTER TABLE readiness_test_wallets RENAME TO watched_wallets", "schema_missing"),
+            ("ALTER TABLE watched_wallets ALTER COLUMN label TYPE varchar(60)",
+             "ALTER TABLE watched_wallets ALTER COLUMN label TYPE text", "schema_incompatible"),
+        ):
+            with self.subTest(error=error):
+                with foundation.database() as db:
+                    db.execute(alter)
+                try:
+                    state = foundation.status()
+                    self.assertFalse(state["ready"])
+                    self.assertEqual(state["error"], error)
+                    self.assertEqual(state["components"], ["watched_wallets"])
+                finally:
+                    with foundation.database() as db:
+                        db.execute(restore)
+        self.assertTrue(foundation.status()["ready"])
+
+    def test_health_and_operations_reject_an_incomplete_frontend(self):
+        self.assertEqual(discovery_web.missing_entry_assets(), [])
+        entries = {"js": discovery_web.WORKSPACE_ENTRIES["js"]}
+        handler = Mock()
+        with patch.object(discovery_web, "WORKSPACE_ENTRIES", entries):
+            web.Handler.operations(handler, "/health")
+            code, mime, body = handler.reply.call_args.args
+            self.assertEqual((code, mime), (503, "application/json"))
+            state = json.loads(body)
+            self.assertFalse(state["ready"])
+            self.assertEqual(state["error"], "frontend_incomplete")
+            self.assertEqual(state["components"], ["ui/workspace-*.css"])
+
+            web.Handler.operations(handler, "/operations")
+            handler.frontend_unavailable.assert_called_once_with()
+
+
+    def test_unreadable_bundle_returns_503_and_recovers(self):
+        route = discovery_web.WORKSPACE_ENTRIES["css"]
+        contents = discovery_web.UI_ASSETS[route].read_bytes()
+        with TemporaryDirectory() as directory, readiness_server() as port:
+            css = Path(directory) / "workspace-test.css"
+            css.write_bytes(contents)
+            with patch.dict(discovery_web.UI_ASSETS, {route: css}):
+                self.assertEqual(request(port, "/health")[0], 200)
+                css.chmod(0)
+                self.assertEqual(css.stat().st_size, len(contents))
+                with self.assertRaises(PermissionError):
+                    css.read_bytes()
+
+                status, raw = request(port, "/health")
+                self.assertEqual(status, 503)
+                health = json.loads(raw)
+                self.assertFalse(health["ready"])
+                self.assertEqual(health["error"], "frontend_incomplete")
+                self.assertEqual(health["components"], ["ui/workspace-*.css"])
+                for path in ("/operations", "/accounts", route):
+                    self.assertEqual(request(port, path)[0], 503, path)
+
+                css.chmod(0o644)
+                for path in ("/health", "/operations", "/accounts"):
+                    self.assertEqual(request(port, path)[0], 200, path)
+                self.assertEqual(request(port, route), (200, contents))
+
+    def test_wallet_upsert_requires_a_usable_address_key(self):
+        with readiness_server() as port:
+            address = "0x" + uuid4().hex.rjust(40, "0")
+            def wallet(label):
+                status, raw = request(port, "/api/watch", {"address": address, "label": label})
+                return status, json.loads(raw)
+
+            status, initial = wallet("Readiness test")
+            self.assertEqual(status, 200)
+            with foundation.database() as db:
+                db.execute("ALTER TABLE watched_wallets DROP CONSTRAINT watched_wallets_address_key")
+            try:
+                for index in ("", "UNIQUE (address) DEFERRABLE",
+                              "ON watched_wallets (address) WHERE address > ''",
+                              "ON watched_wallets ((lower(address)))",
+                              "ON watched_wallets (id) INCLUDE (address)",
+                              "ON watched_wallets (address, label)"):
+                    with self.subTest(index=index):
+                        if index:
+                            with foundation.database() as db:
+                                if index.startswith("UNIQUE"):
+                                    db.execute("ALTER TABLE watched_wallets ADD CONSTRAINT readiness_test_key " + index)
+                                else:
+                                    db.execute("CREATE UNIQUE INDEX readiness_test_key " + index)
+                        try:
+                            self.assertEqual(wallet("Unavailable")[0], 503)
+                            status, raw = request(port, "/health")
+                            self.assertEqual(status, 503)
+                            health = json.loads(raw)
+                            self.assertFalse(health["ready"])
+                            self.assertEqual(health["error"], "schema_incompatible")
+                            self.assertEqual(health["components"], ["watched_wallets"])
+                            self.assertEqual(request(port, "/operations")[0], 503)
+                        finally:
+                            if index:
+                                with foundation.database() as db:
+                                    if index.startswith("UNIQUE"):
+                                        db.execute("ALTER TABLE watched_wallets DROP CONSTRAINT readiness_test_key")
+                                    else:
+                                        db.execute("DROP INDEX readiness_test_key")
+                with foundation.database() as db:
+                    db.execute("CREATE UNIQUE INDEX readiness_test_key ON watched_wallets (address) INCLUDE (label)")
+                try:
+                    self.assertEqual(request(port, "/health")[0], 200)
+                    self.assertEqual(request(port, "/operations")[0], 200)
+                    self.assertEqual(wallet("Recovered"), (200, dict(initial, label="Recovered")))
+                finally:
+                    with foundation.database() as db:
+                        db.execute("DROP INDEX readiness_test_key")
+            finally:
+                with foundation.database() as db:
+                    db.execute("ALTER TABLE watched_wallets ADD CONSTRAINT watched_wallets_address_key UNIQUE (address)")
+                    db.execute("DELETE FROM watched_wallets WHERE address = %s", (address,))
+
+    def test_shadow_identity_accepts_reordered_equivalent_key(self):
+        with foundation.database() as db:
+            db.execute("ALTER TABLE shadow_observations DROP CONSTRAINT shadow_observations_pkey")
+        try:
+            state = foundation.status()
+            self.assertFalse(state["ready"])
+            self.assertEqual(state["error"], "schema_incompatible")
+            self.assertEqual(state["components"], ["shadow_observations"])
+            with foundation.database() as db:
+                db.execute("CREATE UNIQUE INDEX readiness_test_observations "
+                           "ON shadow_observations (source_id, run_id) INCLUDE (event)")
+            try:
+                self.assertTrue(foundation.status()["ready"])
+            finally:
+                with foundation.database() as db:
+                    db.execute("DROP INDEX readiness_test_observations")
+        finally:
+            with foundation.database() as db:
+                db.execute("ALTER TABLE shadow_observations ADD PRIMARY KEY (run_id, source_id)")
+
     def test_one_snapshot_for_guard_and_dump(self):
         before, after = uuid4(), uuid4()
         foundation.write_probe(before)

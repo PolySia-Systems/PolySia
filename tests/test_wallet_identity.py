@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 from polymarket._internal.environment import PRODUCTION_CONFIG
 from polymarket._internal.wallet import derive_uups_deposit_wallet_address
 from polysia import discovery_data, watch_accounts
+from polysia.workspace_http import WorkspaceError
 
 
 class WalletIdentity(unittest.TestCase):
@@ -41,7 +42,7 @@ class WalletIdentity(unittest.TestCase):
         from polymarket.errors import UnexpectedResponseError
         with self.assertRaises(UnexpectedResponseError):
             self.lookup(signer,[SimpleNamespace(wallet=wallet),SimpleNamespace(wallet=signer)])
-        with self.assertRaises(discovery_data.DiscoveryError):
+        with self.assertRaises(WorkspaceError):
             self.lookup(signer,[None])
 
     def test_definitive_result_supersedes_older_inflight_read(self):
@@ -55,18 +56,18 @@ class WalletIdentity(unittest.TestCase):
             return {"wallet":"earlier"}
 
         async def missing(_):
-            raise discovery_data.DiscoveryError(404, "Missing profile.")
+            raise WorkspaceError(404, "Missing profile.")
 
         with ThreadPoolExecutor() as pool:
             earlier = pool.submit(discovery_data.public_read, key, slow)
             try:
                 self.assertTrue(started.wait(5))
-                with self.assertRaises(discovery_data.DiscoveryError) as definitive:
+                with self.assertRaises(WorkspaceError) as definitive:
                     discovery_data.public_read(key,missing)
                 self.assertEqual(definitive.exception.status,404)
             finally:
                 release.set()
-            with self.assertRaises(discovery_data.DiscoveryError) as late:
+            with self.assertRaises(WorkspaceError) as late:
                 earlier.result(timeout=5)
             self.assertEqual(late.exception.status,503)
         self.assertNotIn(key,discovery_data._cache)

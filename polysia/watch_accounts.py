@@ -11,6 +11,7 @@ from polysia import discovery_data
 from polysia.discovery_schema import address_value
 from polysia.foundation import connect
 from polysia.wallet_positions import position_page
+from polysia.workspace_http import WorkspaceError
 
 
 OVERVIEW_LIMIT = 4
@@ -35,11 +36,11 @@ def list_wallets():
 
 def save_wallet(fields):
     if set(fields) != {"address", "label"}:
-        raise discovery_data.DiscoveryError(400, "Provide one public trading wallet address and a label.")
+        raise WorkspaceError(400, "Provide one public trading wallet address and a label.")
     address = address_value(fields["address"])
     label = fields["label"].strip() if isinstance(fields["label"], str) else ""
     if not 1 <= len(label) <= 60 or not label.isprintable():
-        raise discovery_data.DiscoveryError(400, "Use a label of 1 to 60 printable characters.")
+        raise WorkspaceError(400, "Use a label of 1 to 60 printable characters.")
     with connect() as db:
         key = db.execute("""
             INSERT INTO watched_wallets (id,address,label) VALUES (%s,%s,%s)
@@ -54,7 +55,7 @@ def key_value(fields):
             return UUID(str(fields["id"]))
     except ValueError:
         pass
-    raise discovery_data.DiscoveryError(400, "Choose one saved wallet.")
+    raise WorkspaceError(400, "Choose one saved wallet.")
 
 
 def saved_wallet(fields):
@@ -62,7 +63,7 @@ def saved_wallet(fields):
     with connect() as db:
         row = db.execute("SELECT address,label FROM watched_wallets WHERE id=%s", (key,)).fetchone()
     if not row:
-        raise discovery_data.DiscoveryError(404, "This watched wallet is unavailable.")
+        raise WorkspaceError(404, "This watched wallet is unavailable.")
     return {"id":str(key), "address":row[0], "label":row[1]}
 
 
@@ -70,7 +71,7 @@ def report(fields):
     output = saved_wallet(fields)
     try:
         output["positions"] = position_page(output)
-    except discovery_data.DiscoveryError as error:
+    except WorkspaceError as error:
         output["positions"] = {"unavailable":True, "temporary":error.status == 503}
     output["portfolio"] = read_position_value(output["address"])
     output.update(confirmed_wallet(fields, output))
@@ -81,7 +82,7 @@ def confirmed_wallet(fields, original):
     # A removal, re-add or rename can commit while the provider is responding.
     current = saved_wallet(fields)
     if current["address"] != original["address"]:
-        raise discovery_data.DiscoveryError(409, "The saved wallet has changed.")
+        raise WorkspaceError(409, "The saved wallet has changed.")
     return current
 
 
@@ -99,13 +100,13 @@ def read_position_value(address):
 
     try:
         return discovery_data.public_read(("watch", "portfolio", address), portfolio)
-    except discovery_data.DiscoveryError as error:
+    except WorkspaceError as error:
         return {"unavailable":True, "temporary":error.status == 503}
 
 
 def overview(page=1):
     if not _overview_capacity.acquire(blocking=False):
-        raise discovery_data.DiscoveryError(503, "A wallet overview is being read. Retry shortly.")
+        raise WorkspaceError(503, "A wallet overview is being read. Retry shortly.")
     try:
         wallets = sorted(list_wallets(), key=lambda row: row["address"])
         # The unique canonical address in watched_wallets is the counting identity.
@@ -165,13 +166,13 @@ def overview(page=1):
 def resolve_wallet(fields):
     """Resolve public provider identity without opening an account session."""
     if set(fields) != {"address"}:
-        raise discovery_data.DiscoveryError(400, "Provide one public signer or profile address.")
+        raise WorkspaceError(400, "Provide one public signer or profile address.")
     address = address_value(fields["address"])
 
     async def lookup(client):
         row = await client.get_public_profile(address)
         if not row or not row.wallet:
-            raise discovery_data.DiscoveryError(404, "Polymarket has no public trading wallet for this address.")
+            raise WorkspaceError(404, "Polymarket has no public trading wallet for this address.")
         wallet = address_value(str(row.wallet))
         kind = None
         if wallet != address:
@@ -204,10 +205,10 @@ def dispatch(name, fields):
         if fields.get("overview") == "1" and set(fields) <= {"overview", "page"}:
             page = fields.get("page", "1")
             if not isinstance(page, str) or not page.isascii() or not page.isdigit() or not 1 <= len(page) <= 8 or int(page) < 1:
-                raise discovery_data.DiscoveryError(400, "Choose a positive overview page.")
+                raise WorkspaceError(400, "Choose a positive overview page.")
             return overview(int(page))
         if fields:
-            raise discovery_data.DiscoveryError(400, "Wallet listing takes no filters.")
+            raise WorkspaceError(400, "Wallet listing takes no filters.")
         return {"wallets":list_wallets()}
     if name == "watch":
         return save_wallet(fields)

@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from polymarket.errors import UnexpectedResponseError
 from polysia import discovery_data as data, watch_accounts as watch
+from polysia.workspace_http import WorkspaceError
 
 
 def member(i):
@@ -81,7 +82,7 @@ class Overview(unittest.TestCase):
                 self.assertEqual(expired["subtotal_usdc"], "1.2")
                 self.assertEqual(expired["fresh_count"], 1)
         for page in ("0", "-1", "abc", "100000000"):
-            with self.assertRaises(data.DiscoveryError):
+            with self.assertRaises(WorkspaceError):
                 watch.dispatch("watched", {"overview":"1", "page":page})
 
     def test_mutation_during_read_relabels_and_discards_removed_or_readded_values(self):
@@ -107,7 +108,7 @@ class Overview(unittest.TestCase):
                 earlier = pool.submit(watch.overview)
                 try:
                     self.assertTrue(entered.wait(4))
-                    with self.assertRaises(data.DiscoveryError) as busy:
+                    with self.assertRaises(WorkspaceError) as busy:
                         watch.overview()
                     self.assertEqual(busy.exception.status, 503)
                 finally:

@@ -1,4 +1,4 @@
-"""Loopback HTTP boundary for the public research journey and private draft workspace."""
+"""Loopback JSON API for the PolySia workspace."""
 
 import json
 import re
@@ -7,8 +7,8 @@ from urllib.parse import parse_qsl, urlsplit
 import psycopg
 
 from polysia import discovery_data as data, discovery_schema as store
-from polysia.discovery_data import DiscoveryError
 from polysia import explore, joint_workspace, release_request, selection_review, shadow_workspace, watch_accounts
+from polysia.workspace_http import WorkspaceError, unique_pairs
 
 
 ROUTES = {"selection-review": "GET", "leaderboard": "GET", "trader": "GET", "workspace": "GET", "selection": "POST",
@@ -24,64 +24,55 @@ ROUTES.update(shadow_workspace.ROUTES)
 ROUTES.update(explore.ROUTES)
 
 
-def _pairs(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise DiscoveryError(400, "A request field occurs more than once.")
-        result[key] = value
-    return result
-
-
 def _fields(values, allowed, required=()):
     if set(values).difference(allowed) or set(required).difference(values):
-        raise DiscoveryError(400, "This request contains missing or unsupported fields.")
+        raise WorkspaceError(400, "This request contains missing or unsupported fields.")
 
 
 def _body(handler, maximum=4096):
     if handler.headers.get_content_type() != "application/json":
-        raise DiscoveryError(415, "Send a JSON request.")
+        raise WorkspaceError(415, "Send a JSON request.")
     lengths = handler.headers.get_all("Content-Length", [])
     if handler.headers.get("Transfer-Encoding") or len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,6}", lengths[0]):
-        raise DiscoveryError(400, "A valid JSON body length is required.")
+        raise WorkspaceError(400, "A valid JSON body length is required.")
     size = int(lengths[0])
     if not 1 <= size <= maximum:
-        raise DiscoveryError(413, "The request exceeds the supported size.")
+        raise WorkspaceError(413, "The request exceeds the supported size.")
     previous_timeout = handler.connection.gettimeout()
     try:
         handler.connection.settimeout(4)
         raw = handler.rfile.read(size)
     except TimeoutError:
-        raise DiscoveryError(408, "The request body timed out.")
+        raise WorkspaceError(408, "The request body timed out.")
     finally:
         handler.connection.settimeout(previous_timeout)
     try:
-        payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_pairs)
+        payload = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_pairs)
     except (ValueError, RecursionError):
-        raise DiscoveryError(400, "The request must contain valid UTF-8 JSON.")
+        raise WorkspaceError(400, "The request must contain valid UTF-8 JSON.")
     if len(raw) != size or not isinstance(payload, dict):
-        raise DiscoveryError(400, "Send one complete JSON object.")
+        raise WorkspaceError(400, "Send one complete JSON object.")
     return payload
 
 
 def _dispatch(handler, method, name):
     if name not in ROUTES:
-        raise DiscoveryError(404, "Unknown API route.")
+        raise WorkspaceError(404, "Unknown API route.")
     if method != ROUTES[name]:
-        raise DiscoveryError(405, "This method is unsupported for the requested resource.")
+        raise WorkspaceError(405, "This method is unsupported for the requested resource.")
     hosts = handler.headers.get_all("Host", [])
     if len(hosts) != 1 or not re.fullmatch(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", hosts[0], re.I):
-        raise DiscoveryError(403, "Use the local PolySia SSH tunnel to reach the workspace.")
+        raise WorkspaceError(403, "Use the local PolySia SSH tunnel to reach the workspace.")
     if len(handler.path) > 8192:
-        raise DiscoveryError(414, "The query is too long.")
+        raise WorkspaceError(414, "The query is too long.")
     try:
-        query = _pairs(parse_qsl(urlsplit(handler.path).query, keep_blank_values=True, max_num_fields=4))
+        query = unique_pairs(parse_qsl(urlsplit(handler.path).query, keep_blank_values=True, max_num_fields=4))
     except ValueError:
-        raise DiscoveryError(400, "The query is invalid.")
+        raise WorkspaceError(400, "The query is invalid.")
     if method == "POST":
         origins = handler.headers.get_all("Origin", [])
         if len(origins) != 1 or origins[0].lower() != "http://" + hosts[0].lower():
-            raise DiscoveryError(403, "Save changes from the same PolySia workspace tab.")
+            raise WorkspaceError(403, "Save changes from the same PolySia workspace tab.")
         _fields(query, ())
         body = _body(handler, 790528 if name == "joint-start" else 4096)
         if name in joint_workspace.ROUTES:
@@ -127,7 +118,7 @@ def _dispatch(handler, method, name):
     _fields(query, ("period", "cursor"))
     cursor = query.get("cursor")
     if cursor is not None and (not 1 <= len(cursor) <= 4096 or not cursor.isascii() or not cursor.isprintable()):
-        raise DiscoveryError(400, "The continuation cursor is invalid. Reload the first page.")
+        raise WorkspaceError(400, "The continuation cursor is invalid. Reload the first page.")
     return data.leaderboard(period, cursor)
 
 
@@ -137,7 +128,7 @@ def handle(handler, method, path):
     try:
         result = _dispatch(handler, method, path[5:])
         status = 200
-    except DiscoveryError as error:
+    except WorkspaceError as error:
         result, status = {"error": str(error)}, error.status
     except psycopg.Error:
         result, status = {"error": "Workspace storage is unavailable. Check Operations and try again."}, 503

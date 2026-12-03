@@ -13,4 +13,17 @@
 
 Operations, Wallets and Saved/rank are the migration checkpoints. Preserve installed workflows elsewhere until their replacements qualify. Use shared design tokens, the existing service and tested backend contracts. Adopt a table, chart or additional integration when it serves a named product decision. An external integration, cloud account, paid ingestion or funded action requires its own authority. [Current state](project-state.md)
 
+## Workspace API contracts
+
+[The workspace router](../polysia/workspace_api.py) owns loopback JSON dispatch, method and origin checks, and safe HTTP error responses. Domain modules produce evidence and enforce their own request rules. [The service](../polysia/web.py) also serves health, HTML, and assets. [The backup handler](../polysia/backup_web.py) streams the private archive.
+
+| Workflow | Authoritative contract | Producer | Browser consumer |
+| --- | --- | --- | --- |
+| Operations health, release requests and backup | [Operations OpenAPI](../frontend/contracts/operations.openapi.json) | [Readiness and HTTP status](../polysia/web.py), [release request](../polysia/release_request.py), [backup handler](../polysia/backup_web.py) | [Operations HTTP client](../frontend/src/api.ts) |
+| Saved rank review | [Rank review response schema](api/selection-review-v1.schema.json) | [Selection review](../polysia/selection_review.py) | [Rank evidence checks](../frontend/src/selection-evidence.ts) |
+| Wallet identity and local address bookmarks | [Wallet lookup response schema](../frontend/contracts/wallet-lookup-v1.schema.json), [Wallets workspace response schemas](../frontend/contracts/wallet-workspace-v1.schema.json) | [Watched wallets](../polysia/watch_accounts.py) | [Lookup](../frontend/src/wallet-lookup.tsx), [Wallets](../frontend/src/wallets.tsx), [overview](../frontend/src/wallet-overview.tsx) |
+| Wallet position pages | [Position page response schema](../frontend/contracts/wallet-position-page-v1.schema.json) | [Wallet positions](../polysia/wallet_positions.py) | [Position and portfolio reads](../frontend/src/wallet-api.ts) |
+
+[The build script](../frontend/scripts/contracts.mjs) generates TypeScript types and validators from these sources. Change the owning schema and verify the corresponding producer and consumer when a wire contract changes. The browser also checks request and evidence consistency, such as wallet identity and cursor progress. The Operations client validates binary backup receipts and release status. The Wallets client handles request cancellation, public-provider timeouts and stale data.
+
 The repository is public. On 2026-12-03 the owner deferred choosing a project-wide license for original PolySia code. Third-party notices remain attached to their components.

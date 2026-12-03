@@ -97,7 +97,7 @@ Keep application access, public-address observation, verified trading-wallet ide
 
 Account Connections owns discovery, verification, authorization, connection health, recovery, renewal, and revocation. It does not choose leaders or calculate economic results. Keep it a cohesive module within the chosen application architecture.
 
-The existing-account journey starts with the official unified SDK's public wallet capabilities. A dedicated CLOB read-only key is optional for operators who already hold one. Before adding private account access, qualify the provider's actual consent scope, read coverage, expiry and revocation for the intended wallet. A venue session that permits order cancellation exceeds a read-only grant. Follow the [current route decision](docs/tasks/m3-account.md#existing-account-authorization) and retain NautilusTrader as the sole submission path.
+The existing-account journey starts with the official unified SDK's public wallet capabilities. Before adding private account access, qualify the provider's actual consent scope, read coverage, expiry and revocation for the intended wallet. A venue session that permits order cancellation exceeds a read-only grant. Follow the [current route decision](docs/tasks/m3-account.md#existing-account-authorization) and retain NautilusTrader as the sole submission path.
 
 The user must be able to:
 

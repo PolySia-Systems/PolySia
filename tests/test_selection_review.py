@@ -9,7 +9,8 @@ import unittest
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from polysia import discovery_api, discovery_data as data, discovery_schema as store, selection_review as review
+from polysia import workspace_api, discovery_data as data, discovery_schema as store, selection_review as review
+from polysia.workspace_http import WorkspaceError
 
 
 ADDR = "0x" + "5" * 40
@@ -29,7 +30,7 @@ def request(address, *, fields=""):
     handler = Mock(path="/api/selection-review?address="+address+fields)
     handler.headers = Message()
     handler.headers["Host"] = "127.0.0.1:19879"
-    discovery_api.handle(handler, "GET", "/api/selection-review")
+    workspace_api.handle(handler, "GET", "/api/selection-review")
     status, _, body = handler.reply.call_args.args
     return status, json.loads(body)
 
@@ -107,8 +108,8 @@ class SelectionReview(unittest.TestCase):
         before = store.workspace()
         account = report(run, export=True)
         for obs,expected in [(observed(rank=10,observed_at=(datetime.now(UTC)+timedelta(seconds=1)).isoformat()),"rank_changed"),
-                             (data.DiscoveryError(503,"timeout"),"current_unavailable"),
-                             (data.DiscoveryError(502,"wallet mismatch"),"current_contract")]:
+                             (WorkspaceError(503,"timeout"),"current_unavailable"),
+                             (WorkspaceError(502,"wallet mismatch"),"current_contract")]:
             with patch.object(data, "pnl_standing",side_effect=[obs]) as sdk:
                 status, result = request(address)
                 self.assertEqual(status,200)

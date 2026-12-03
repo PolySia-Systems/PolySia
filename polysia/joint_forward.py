@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 
 from polysia import joint_shadow as ledger
 from polysia import shadow_public
-from polysia.foundation import connect, validate_mode
+from polysia.foundation import connect, required_package_version, validate_mode
 from polysia.joint_tape import SALE_PRIORITY, canonical_revisions, schedule
 from polysia.shadow_cycle import MAX_DELAY_MS, number
 from polysia.shadow_store import ObsoletePoll, PollOwner, check_generation, now_ms, reserve_subscription_slots
@@ -38,7 +38,7 @@ def create(run, drafts, cash, asset_cap):
         start = now_ms()
         request["start_ms"] = start
         config = dict(mode="joint_shadow_forward", model_version=ledger.FORWARD_MODEL_VERSION, source="public",
-                      members=members, priority=SALE_PRIORITY, engine="NautilusTrader 2.0.0rc10",
+                      members=members, priority=SALE_PRIORITY, engine=f"NautilusTrader {required_package_version('nautilus-trader')}",
                       reader_slots=len({m["leader"] for m in members.values()}),
                       fee_model="Assumed 1% of gross, rounded up to 0.000001 simulated USD",
                       settlement_model="Modeled return after 60 seconds at the next polling receipt.",

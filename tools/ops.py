@@ -126,7 +126,9 @@ def main():
             elif state["ready"]:
                 print(f"Ready · {state['mode']} · PostgreSQL {state['database']} · schema {state['schema']}")
             else:
-                print(f"Unavailable ({state['error']}). Check services with docker compose ps, then run setup and start.")
+                components = ", ".join(state.get("components", []))
+                detail = f" Affected components: {components}." if components else ""
+                print(f"Unavailable ({state['error']}).{detail} Check services with docker compose ps and inspect /health.")
             return int(not state["ready"])
         case "check":
             result = check(project)

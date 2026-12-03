@@ -8,8 +8,8 @@ from threading import BoundedSemaphore
 from uuid import UUID
 
 from polysia import joint_forward, joint_shadow
-from polysia.discovery_data import DiscoveryError
 from polysia.foundation import connect
+from polysia.workspace_http import WorkspaceError, unique_pairs
 
 ROUTES = {"joint-source":"GET", "joint-list":"GET", "joint-report":"GET", "joint-start":"POST", "joint-step":"POST",
           "joint-pause":"POST", "joint-resume":"POST", "joint-release":"POST", "joint-forward-start":"POST",
@@ -80,9 +80,8 @@ def dispatch(name, fields):
                 tape = fields["tape"]
                 if not isinstance(tape, str) or len(tape.encode("utf-8")) > 262144:
                     raise ValueError("Replay file exceeds 256 KiB")
-                from polysia.discovery_api import _pairs
                 joint_shadow.create(run, fields["drafts"], fields["cash"], fields["start_ms"],
-                                    json.loads(tape, object_pairs_hook=_pairs))
+                                    json.loads(tape, object_pairs_hook=unique_pairs))
             else:
                 raise ValueError("Choose one observation source and two saved drafts")
         elif name == "joint-report":
@@ -108,4 +107,4 @@ def dispatch(name, fields):
             return {k:result[k] for k in ("joint_replay","version","finished")}
         return result
     except (ValueError, KeyError, TypeError, RecursionError, ArithmeticError, RuntimeError) as error:
-        raise DiscoveryError(409, f"Joint replay could not proceed. {error}") from error
+        raise WorkspaceError(409, f"Joint replay could not proceed. {error}") from error
