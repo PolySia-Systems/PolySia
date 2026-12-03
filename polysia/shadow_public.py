@@ -71,87 +71,118 @@ def public_book_values(book, received):
 
 
 
+class ActivityUnavailable(RuntimeError):
+    """The activity page failed while independently available settlement evidence survived."""
+
+    def __init__(self, cause, rows, received, resolutions):
+        super().__init__(type(cause).__name__)
+        self.rows = rows
+        self.received = received
+        self.resolutions = resolutions
+
+
+async def activity_rows(client, cfg, floor_ms, lots):
+    async with asyncio.timeout(16):
+        page = await client.list_activity(user=cfg["leader"], sort_direction="DESC", page_size=ACTIVITY_PAGE_SIZE,
+                                          start=floor_ms // 1000).first_page()
+    if len(page.items) > ACTIVITY_PAGE_SIZE:
+        raise ValueError("Activity response exceeds the requested page size")
+    arrival = now_ms()
+    rows = []
+    sale_policy = cfg["policy"] == 3
+    waiting = []
+    for row in reversed(page.items):
+        if row.wallet.lower() != cfg["leader"]:
+            raise ValueError("Activity includes another participant")
+        source_ms = int(row.timestamp.timestamp()) * 1000
+        raw_id = [str(row.transaction_hash), str(row.type), getattr(row, "asset_id", None),
+                  getattr(row, "side", None), str(getattr(row, "shares", "")), str(getattr(row, "price", ""))]
+        ident = sha256(json.dumps(raw_id).encode()).hexdigest()
+        event = dict(id=ident, leader=cfg["leader"], source_ms=source_ms, received_ms=arrival,
+                     activity_arrival_ms=arrival, transaction=str(row.transaction_hash), asset="UNKNOWN",
+                     side="UNSUPPORTED", reason="unsupported participant activity " + str(row.type))
+        if isinstance(row, TradeActivity):
+            event.update(asset=str(row.asset_id), side=str(row.side), shares=str(row.shares), price=str(row.price),
+                         slug=row.slug, condition=str(row.condition_id), outcome_index=row.outcome_index)
+            lot = lots.get(event["asset"])
+            open_sale = (sale_policy and event["side"] == "SELL" and lot and not lot["resolved"]
+                         and Decimal(lot["size"]) > 0 and lot["condition"] == event["condition"]
+                         and lot["outcome_index"] == event["outcome_index"])
+            if ((event["side"] == "BUY" or open_sale) and not page.next_cursor and
+                    floor_ms < source_ms <= arrival and arrival - source_ms <= MAX_DELAY_MS):
+                key = (row.asset_id, row.condition_id, row.slug, row.outcome, row.outcome_index)
+                waiting.append((key, event, row))
+        rows.append(event)
+    # Spend scarce quote requests on held-position exits first. Event order stays unchanged.
+    requested = {}
+    for key, event, row in sorted(waiting, key=lambda item: item[1]["side"] != "SELL"):
+        if len(requested) < 4:
+            requested.setdefault(key, row)
+    results = await asyncio.gather(*(executable_book(client, row, allow_one_sided=sale_policy)
+                                     for row in requested.values()))
+    books = dict(zip(requested, results, strict=True))
+    for key, event, _ in waiting:
+        book, issue = books.get(key, (None, None))
+        event["book"] = book
+        if issue:
+            event["book_issue"] = issue
+    return rows, bool(page.next_cursor)
+
+
+async def resolved_holdings(client, cfg, lots):
+    rows = []
+    open_lots = {asset: lot for asset, lot in lots.items()
+                 if lot.get("condition") and not lot["resolved"] and Decimal(lot["size"]) > 0}
+    resolution_states = {}
+    if open_lots:
+        resolution_states = {lot["condition"]: {"status": "unavailable"} for lot in open_lots.values()}
+        try:
+            async with asyncio.timeout(5):
+                resolutions = await client.get_resolutions(condition_ids=sorted(resolution_states))
+        except (TimeoutError, PolymarketError) as exc:
+            resolutions = ()
+            for evidence in resolution_states.values():
+                evidence["reason"] = type(exc).__name__
+        for resolved in resolutions:
+            if resolved.condition_id not in resolution_states:
+                continue
+            resolution_states[resolved.condition_id] = dict(status=str(resolved.status), disputed=resolved.was_disputed,
+                                                            updated=resolved.last_updated_at.isoformat(),
+                                                            payouts_available=resolved.payouts is not None)
+            if str(resolved.status) != "resolved" or resolved.payouts is None or sum(resolved.payouts) != 1:
+                continue
+            for asset, lot in open_lots.items():
+                if resolved.condition_id != lot["condition"] or lot["outcome_index"] not in (0, 1):
+                    continue
+                # Observation is verified now; original resolution time stays distinct.
+                arrived = now_ms()
+                rows.append(dict(id="resolution:" + asset, asset=asset, leader=cfg["leader"], side="RESOLVE",
+                                 source_ms=int(resolved.last_updated_at.timestamp() * 1000), received_ms=arrived, payout=str(resolved.payouts[lot["outcome_index"]]),
+                                 lifecycle=str(resolved.status), condition=resolved.condition_id,
+                                 provider_updated=resolved.last_updated_at.isoformat(),
+                                 resolved_at=resolved.resolved_at.isoformat() if resolved.resolved_at else None))
+    return rows, resolution_states
+
+
 async def fetch(cfg, floor_ms, lots):
     async with AsyncPublicClient() as client:
-        async with asyncio.timeout(16):
-            page = await client.list_activity(user=cfg["leader"], sort_direction="DESC", page_size=ACTIVITY_PAGE_SIZE,
-                                              start=floor_ms // 1000).first_page()
-        if len(page.items) > ACTIVITY_PAGE_SIZE:
-            raise ValueError("Activity response exceeds the requested page size")
-        arrival = now_ms()
-        rows = []
-        sale_policy = cfg["policy"] == 3
-        waiting = []
-        for row in reversed(page.items):
-            if row.wallet.lower() != cfg["leader"]:
-                raise ValueError("Activity includes another participant")
-            source_ms = int(row.timestamp.timestamp()) * 1000
-            raw_id = [str(row.transaction_hash), str(row.type), getattr(row, "asset_id", None),
-                      getattr(row, "side", None), str(getattr(row, "shares", "")), str(getattr(row, "price", ""))]
-            ident = sha256(json.dumps(raw_id).encode()).hexdigest()
-            event = dict(id=ident, leader=cfg["leader"], source_ms=source_ms, received_ms=arrival,
-                         activity_arrival_ms=arrival, transaction=str(row.transaction_hash), asset="UNKNOWN",
-                         side="UNSUPPORTED", reason="unsupported participant activity " + str(row.type))
-            if isinstance(row, TradeActivity):
-                event.update(asset=str(row.asset_id), side=str(row.side), shares=str(row.shares), price=str(row.price),
-                             slug=row.slug, condition=str(row.condition_id), outcome_index=row.outcome_index)
-                lot = lots.get(event["asset"])
-                open_sale = (sale_policy and event["side"] == "SELL" and lot and not lot["resolved"]
-                             and Decimal(lot["size"]) > 0 and lot["condition"] == event["condition"]
-                             and lot["outcome_index"] == event["outcome_index"])
-                if ((event["side"] == "BUY" or open_sale) and not page.next_cursor and
-                        floor_ms < source_ms <= arrival and arrival - source_ms <= MAX_DELAY_MS):
-                    key = (row.asset_id, row.condition_id, row.slug, row.outcome, row.outcome_index)
-                    waiting.append((key, event, row))
-            rows.append(event)
-        # Spend scarce quote requests on held-position exits first. Event order stays unchanged.
-        requested = {}
-        for key, event, row in sorted(waiting, key=lambda item: item[1]["side"] != "SELL"):
-            if len(requested) < 4:
-                requested.setdefault(key, row)
-        results = await asyncio.gather(*(executable_book(client, row, allow_one_sided=sale_policy)
-                                         for row in requested.values()))
-        books = dict(zip(requested, results, strict=True))
-        for key, event, _ in waiting:
-            book, issue = books.get(key, (None, None))
-            event["book"] = book
-            if issue:
-                event["book_issue"] = issue
-        open_lots = {asset: lot for asset, lot in lots.items()
-                     if lot.get("condition") and not lot["resolved"] and Decimal(lot["size"]) > 0}
-        resolution_states = {}
-        if open_lots:
-            resolution_states = {lot["condition"]: {"status": "unavailable"} for lot in open_lots.values()}
-            try:
-                async with asyncio.timeout(5):
-                    resolutions = await client.get_resolutions(condition_ids=sorted(resolution_states))
-            except (TimeoutError, PolymarketError) as exc:
-                resolutions = ()
-                for evidence in resolution_states.values():
-                    evidence["reason"] = type(exc).__name__
-            for resolved in resolutions:
-                if resolved.condition_id not in resolution_states:
-                    continue
-                resolution_states[resolved.condition_id] = dict(status=str(resolved.status), disputed=resolved.was_disputed,
-                                                                updated=resolved.last_updated_at.isoformat(),
-                                                                payouts_available=resolved.payouts is not None)
-                if str(resolved.status) != "resolved" or resolved.payouts is None or sum(resolved.payouts) != 1:
-                    continue
-                for asset, lot in open_lots.items():
-                    if resolved.condition_id != lot["condition"] or lot["outcome_index"] not in (0, 1):
-                        continue
-                    # Observation is verified now; original resolution time stays distinct.
-                    arrived = now_ms()
-                    rows.append(dict(id="resolution:" + asset, asset=asset, leader=cfg["leader"], side="RESOLVE",
-                                     source_ms=int(resolved.last_updated_at.timestamp() * 1000), received_ms=arrived, payout=str(resolved.payouts[lot["outcome_index"]]),
-                                     lifecycle=str(resolved.status), condition=resolved.condition_id,
-                                     provider_updated=resolved.last_updated_at.isoformat(),
-                                     resolved_at=resolved.resolved_at.isoformat() if resolved.resolved_at else None))
-        # One decision batch after all lookups, preserving actual activity and book arrival separately.
-        done = now_ms()
-        for event in rows:
+        activity, settlement = await asyncio.gather(activity_rows(client, cfg, floor_ms, lots),
+                                                  resolved_holdings(client, cfg, lots), return_exceptions=True)
+    if isinstance(settlement, BaseException):
+        raise settlement
+    resolved, resolutions = settlement
+    done = now_ms()
+    if isinstance(activity, (TimeoutError, PolymarketError, ValueError)):
+        for event in resolved:
             event["received_ms"] = done
-        return rows, bool(page.next_cursor), done, resolution_states
+        raise ActivityUnavailable(activity, resolved, done, resolutions) from activity
+    if isinstance(activity, BaseException):
+        raise activity
+    rows, clipped = activity
+    rows.extend(resolved)
+    for event in rows:
+        event["received_ms"] = done
+    return rows, clipped, done, resolutions
 
 
 def poll(run_id, *, generation=None):
@@ -221,7 +252,20 @@ def poll_owned(guard, run_id, generation, cfg, state):
     try:
         rows, clipped, done, resolutions = asyncio.run(fetch(cfg, floor, state["lots"]))
     except Exception as exc:
-        control(run_id, "gap", generation=generation, reason="public read failed: " + type(exc).__name__)
+        partial = isinstance(exc, ActivityUnavailable)
+        reason = "public read failed: " + (str(exc) if partial else type(exc).__name__)
+        control(run_id, "gap", generation=generation, reason=reason)
+        if partial:
+            for event in exc.rows:
+                observe(run_id, event, source="public", generation=generation)
+        with connect() as db:
+            _, current = read(db, run_id, locked=True)
+            check_generation(current, generation)
+            when = now_ms()
+            settle_due(db, run_id, current, when)
+            if partial:
+                current["latest_resolution_evidence"] = exc.resolutions
+            save(db, run_id, current)
         raise RuntimeError("Public read failed. Inspect the run and resume from a fresh cutoff.") from exc
     if clipped:
         control(run_id, "gap", generation=generation,

@@ -179,6 +179,40 @@ class ColdBurst(unittest.TestCase):
         self.assertIsNone(snap["state"]["pending"])
         self.assertEqual(Decimal(snap["state"]["reserved"]), Decimal(0))
 
+    def test_activity_outage_preserves_terminal_read_and_due_capital(self):
+        run = new_run()
+        with patch.object(shadow_public, "AsyncPublicClient", return_value=feed(21)):
+            shadow_public.poll(run)
+        before = report(run, export=True)
+        lot = before["state"]["lots"]["120"]
+        cash = Decimal(before["state"]["cash"])
+        held = Decimal(lot["size"])
+        self.assertGreater(held, 0)
+        failed = feed(0)
+        failed.list_activity.side_effect = TimeoutError("activity unavailable")
+        stamp = datetime.now(timezone.utc)
+        failed.get_resolutions.return_value = [Record(
+            condition_id=lot["condition"], status="resolved", payouts=[Decimal(1), Decimal(0)],
+            was_disputed=False, last_updated_at=stamp, resolved_at=stamp)]
+        with patch.object(shadow_public, "AsyncPublicClient", return_value=failed):
+            with self.assertRaises(RuntimeError):
+                shadow_public.poll(run)
+            gap = report(run, export=True)
+            self.assertTrue(gap["state"]["gap"])
+            self.assertTrue(gap["state"]["lots"]["120"]["resolved"])
+            self.assertEqual(Decimal(gap["state"]["cash"]), cash)
+            due = gap["state"]["receivables"][0]["due_ms"]
+            with patch.object(shadow_public, "now_ms", return_value=due), self.assertRaises(RuntimeError):
+                shadow_public.poll(run)
+            with patch.object(shadow_public, "now_ms", return_value=due+1), self.assertRaises(RuntimeError):
+                shadow_public.poll(run)
+        after = report(run, export=True)
+        self.assertEqual(Decimal(after["state"]["cash"]), cash + held)
+        self.assertEqual(after["state"]["receivables"], [])
+        self.assertEqual(after["observation_coverage"]["public_polls"]["completed"], 1)
+        self.assertEqual(len([r for r in after["journal"] if r["kind"] == "modeled_capital_return"]), 1)
+        failed.get_resolutions.assert_awaited_once()
+
     def test_sdk_decoded_off_grid_book_preserves_next_market_and_poll_receipt(self):
         from polymarket.models.clob.order_book import OrderBook
 

@@ -106,6 +106,8 @@ async def read_leaders(cfg, state):
             rows, clipped, received, resolutions = await shadow_public.fetch(
                 dict(leader=leader, policy=3), floor, holdings(cfg, state, leader))
             return rows, clipped, received, resolutions, None
+        except shadow_public.ActivityUnavailable as exc:
+            return exc.rows, False, exc.received, exc.resolutions, str(exc)
         except Exception as exc:
             return [], False, now_ms(), {}, type(exc).__name__
     leaders = sorted({m["leader"] for m in cfg["members"].values()})
