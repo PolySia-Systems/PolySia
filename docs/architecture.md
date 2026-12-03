@@ -12,3 +12,5 @@
 | Quantitative research | Preserve native time, observation time, provider and capture gaps, revisions and configuration, model and dataset identity, transaction costs and selection bias. Expand automated experiments, simulation, backtests, cross-provider analytics and comparisons using reproducible inputs and retained trials. Future risk analysis, portfolio tooling, plugin and research integrations require an actual consumer and independent validation. |
 
 Operations migrates first. Its backup digest and release request are verified at the current backend boundary. Keep one runtime service for the UI and API. Revisit table, chart, router, typed client generation and richer discovery/account layouts with the first concrete dependent journey. An external integration, cloud account, paid ingestion or funded action requires its own authority. [Current state](project-state.md)
+
+The repository is public. On 2026-12-03 the owner deferred choosing a project-wide license for original PolySia code. Third-party notices remain attached to their components.
