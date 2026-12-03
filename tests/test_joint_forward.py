@@ -126,6 +126,30 @@ class Forward(unittest.TestCase):
         self.assertTrue(all(m["gap"] and m["paused"] for m in state["members"].values()))
         self.assertEqual(state["invalid_observations"],[0])
 
+    def test_gap_cause_survives_receipt_rotation_and_preserves_legacy_unknowns(self):
+        from polysia import joint_coverage
+
+        run, gen = self.new()
+        self.feed[A] = TimeoutError("fixture")
+        self.round(run,gen)
+        first = joint.report(run)
+        first_time = first["state"]["receipts"][0]["readers"][A]["received_ms"]
+        self.feed[A] = []
+        for key in first["state"]["members"]:
+            joint.control(run,"resume",key)
+        for _ in range(34):
+            self.round(run,gen)
+        final = joint.report(run)
+        self.assertEqual(len(final["state"]["receipts"]),32)
+        self.assertTrue(all(not r["issues"] for r in final["state"]["receipts"]))
+        self.assertEqual(final["observation_coverage"]["wallets"][A],
+                         dict(affected_receipts=1,first_ms=first_time,last_ms=first_time,last_reason="TimeoutError"))
+        self.assertEqual(final["observation_coverage"]["earlier_unknown"],0)
+        old = dict(final["state"])
+        del old["earlier_receipts"]
+        self.assertEqual(joint_coverage.report(old)["earlier_unknown"],3)
+        self.assertFalse(joint_coverage.report(old)["wallets"])
+
     def test_terminal_batch_disputes_before_maturity_after_return_and_consensus(self):
         for scenario in ("same batch", "at maturity", "after return", "metadata", "agreement"):
             with self.subTest(scenario=scenario):

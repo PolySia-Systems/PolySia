@@ -100,12 +100,19 @@ function Summary({entries}:{entries:[string,string][]}) {
   return <dl className="forward-ledger">{entries.map(([name,value])=><div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>;
 }
 function Evidence({report}:{report:JointForwardReport}) {
-  const {config,state}=report;
+  const {config,state,observation_coverage:coverage}=report;
   const receipt=state.receipts.at(-1);
   return <>
     <section className="forward-panel"><h2>Public observations</h2>
       <p>{state.last_poll_ms===null ? "Awaiting the first public poll." : "Last public poll "+utc(state.last_poll_ms)+"."}
-        {" "}{state.poll_count} recorded polls.</p>
+        {" "}{state.poll_count} completed polls · {coverage.recent_receipts} recent receipts available.</p>
+      {coverage.earlier_unknown>0 && <p>Observation quality is unknown for {coverage.earlier_unknown} earlier completed polls.</p>}
+      {coverage.partial_receipts>0 && <p>{coverage.partial_receipts} partial poll receipts recorded.</p>}
+      {Object.entries(coverage.wallets).map(([wallet,gap])=><p key={wallet}>
+        {Object.values(config.members).filter(m=>m.leader===wallet).map(m=>m.name).join(" + ") || wallet}
+        {" · "}{gap.affected_receipts} receipts with observation gaps. First {utc(gap.first_ms)}.
+        {" "}Latest {utc(gap.last_ms)} · {gap.last_reason}.
+      </p>)}
       {receipt && <><p>{receipt.new} new observations at {utc(receipt.received_ms)}.</p>
         {Object.entries(receipt.readers).map(([leader,read])=><div className="forward-evidence" key={leader}>
           <strong>{Object.values(config.members).filter(m=>m.leader===leader).map(m=>m.name).join(" + ") || leader}</strong>

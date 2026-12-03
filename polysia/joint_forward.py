@@ -7,6 +7,7 @@ from uuid import uuid4
 from psycopg.types.json import Jsonb
 
 from polysia import joint_shadow as ledger
+from polysia.joint_coverage import retain_receipt
 from polysia import shadow_public
 from polysia.foundation import connect, required_package_version, validate_mode
 from polysia.joint_tape import SALE_PRIORITY, canonical_revisions, schedule
@@ -398,10 +399,7 @@ def dispatch(run, owner, initial, lots, batches, unread, waiting, issues):
         receipt = dict(received_ms=when, new=len(new), issues=issues, token=owner.token, complete=not waiting,
                        readers={k:dict(rows=len(v[0]), clipped=v[1], received_ms=v[2], error=v[4])
                                 for k,v in batches.items()})
-        if state["receipts"] and state["receipts"][-1].get("token") == owner.token:
-            state["receipts"][-1] = receipt
-        else:
-            state["receipts"] = [*state["receipts"][-31:], receipt]
+        retain_receipt(state, receipt)
         if not waiting:
             state["last_poll_ms"] = when
             state["poll_count"] += 1

@@ -7,6 +7,7 @@ from uuid import uuid5
 
 from psycopg.types.json import Jsonb
 
+from polysia import joint_coverage
 from polysia.foundation import connect, required_package_version, validate_mode
 from polysia.joint_tape import PRIORITY, SALE_PRIORITY, canonical_request, current_book, schedule
 from polysia.shadow_cycle import MAX_DELAY_MS, executable_price, fee, fixed_entry, number, sale_policy_identity
@@ -136,9 +137,12 @@ def report(run):
         request, config, state = _read(db, run)
     reserve = D(state["pending"]["reserve_usd"]) if state["pending"] else D(0)
     finished = config["mode"] == "joint_shadow_replay" and state["cursor"] == len(config["schedule"]) and not state["pending"]
-    return dict(joint_replay=str(run), request=request, config=config, state=state,
+    result = dict(joint_replay=str(run), request=request, config=config, state=state,
                 reserved_usd=str(reserve), shared_spendable_usd="0" if state.get("disputes") else str(D(state["cash_usd"]) - reserve),
                 finished=finished)
+    if config["mode"] == "joint_shadow_forward":
+        result["observation_coverage"] = joint_coverage.report(state)
+    return result
 
 
 def _settle(state, when):
