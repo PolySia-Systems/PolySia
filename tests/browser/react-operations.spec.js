@@ -9,7 +9,9 @@ test("the built Operations journey is accessible and its classic route stays usa
     await expect(page.locator("main[data-ui=react]")).toBeVisible();
     await expect(page.locator("#update-status")).not.toHaveText("Reading update status…");
     const health=await (await request.get("/health")).json();
-    await expect(page.locator(".build-id")).toContainText(health.release.source_revision);
+    const revision = health.release.source_revision;
+    if (revision !== null) expect(revision).toMatch(/^[a-f0-9]{40}$/);
+    await expect(page.locator(".build-id code")).toHaveText(revision ?? "Unversioned working copy");
     const geometry=await page.locator(".mast").evaluate(mast=>{
       const bounds=mast.getBoundingClientRect();
       return [...mast.querySelectorAll("a")].every(link=>{
