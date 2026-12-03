@@ -41,6 +41,11 @@ WORKSPACE_ENTRIES = {
 
 
 def handle(handler, method, path):
+    if method == "GET" and path == "/ui/third-party-notices.txt":
+        notice = UI / "third-party-notices.md"
+        if notice.is_file():
+            handler.reply(200, "text/plain; charset=utf-8", notice.read_bytes())
+            return True
     if method == "GET" and path in UI_ASSETS:
         asset = UI_ASSETS[path]
         mime = "text/javascript" if asset.suffix == ".js" else "text/css"
