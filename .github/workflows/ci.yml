@@ -37,7 +37,7 @@ jobs:
           docker run --rm --network none -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" "$image" python -m unittest -v tests/test_engine_probe.py
       - name: Check discovery contracts and concurrent draft edits
         run: |
-          docker compose --project-name polysia-ci run --rm --no-deps -T -e POLYSIA_TEST_DATABASE=1 -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" app python -m unittest -v tests/test_discovery.py tests/test_wallet_identity.py tests/test_watch_overview.py tests/test_explore.py
+          docker compose --project-name polysia-ci run --rm --no-deps -T -e POLYSIA_TEST_DATABASE=1 -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" app python -m unittest -v tests/test_discovery.py tests/test_wallet_identity.py tests/test_watch_overview.py tests/test_explore.py tests/test_selection_review.py
       - name: Exercise Shadow reservations, recovery and worker ownership
         run: |
           docker compose --project-name polysia-ci stop shadow-worker
