@@ -10,6 +10,18 @@ import {message, readReport, source, walletApi, WalletError, type PublicReport, 
 import {isSavedWallet, isWalletDirectory, isWalletRemoval} from "./generated/validate.cjs";
 import "./wallets.css";
 
+const viewedWalletKey = "polysia.wallets.viewed";
+const unavailableChoice = "The previously viewed wallet is no longer available. Choose a saved wallet.";
+
+function identity(wallet:Wallet) {
+  return wallet.id + ":" + wallet.address;
+}
+
+function rememberedChoice() {
+  try {return sessionStorage.getItem(viewedWalletKey)}
+  catch {return null}
+}
+
 function WalletDetails({wallet,onRemoved,onRemove,removing}:{wallet:Wallet;onRemoved:(id:string)=>void;onRemove:()=>void;removing:boolean}) {
   const client = useQueryClient();
   const key = ["watch-report",wallet.id,wallet.address];
@@ -59,9 +71,15 @@ export function Wallets() {
   const labelInput = useRef<HTMLInputElement>(null);
   const formPanel = useRef<HTMLDetailsElement>(null);
 
-  function choose(id:string|null,deliberate=false) {
-    if (deliberate) choices.current++;
-    selectedRef.current=id;setSelected(id);
+  function choose(wallet:Wallet|null,deliberate=false) {
+    if (deliberate) {
+      choices.current++;
+      // Empty means a former choice was removed. Only a new tab defaults to the first wallet.
+      try {sessionStorage.setItem(viewedWalletKey,wallet ? identity(wallet) : "")}
+      catch { /* Selection still works when browser storage is disabled. */ }
+    }
+    selectedRef.current=wallet?.id ?? null;
+    setSelected(selectedRef.current);
   }
   function apply(rows:Wallet[], fromOverview=false) {
     const next = new Map(rows.map(w=>[w.id,w]));
@@ -72,7 +90,7 @@ export function Wallets() {
     for (const w of known.current) {
       if (next.get(w.id)?.address !== w.address) {
         client.removeQueries({queryKey:["watch-report",w.id,w.address]});
-        if (selectedRef.current===w.id) choose(null,true);
+        if (selectedRef.current===w.id) {choose(null,true);setFeedback(unavailableChoice)}
       }
     }
     known.current = rows;setMembers(rows);
@@ -84,12 +102,27 @@ export function Wallets() {
       if (!isWalletDirectory(result)) throw new WalletError("The saved wallet list could not be verified.",502);
       if (version !== listRead.current) return;
       apply(result.wallets);setListError("");observed.current = new Date().toISOString();
-      if (auto && !selectedRef.current && result.wallets.length) choose(result.wallets[0].id);
+      if (auto && !selectedRef.current) {
+        const saved = rememberedChoice();
+        const match = saved === null ? result.wallets[0] : result.wallets.find(w=>identity(w) === saved);
+        if (match) choose(match);
+        else if (saved) {choose(null,true);setFeedback(unavailableChoice)}
+      }
     } catch (error) {
       if (version === listRead.current) setListError(message(error));
     }
   }
-  useEffect(()=>{void load(true);return ()=>{listRead.current++}},[]);
+  useEffect(()=>{
+    void load(true);
+    function returning(event:PageTransitionEvent) {
+      if (event.persisted) {
+        choose(null);
+        void load(true);
+      }
+    }
+    window.addEventListener("pageshow",returning);
+    return ()=>{listRead.current++;window.removeEventListener("pageshow",returning)};
+  },[]);
   function forget(id:string) {
     listRead.current++;
     apply(known.current.filter(w=>w.id !== id));
@@ -116,7 +149,7 @@ export function Wallets() {
       await load();
       setAddress("");setLabel("");if (formPanel.current) formPanel.current.open=false;
       setFeedback("Wallet saved.");
-      if (choices.current === atSubmit && known.current.some(w=>w.id===saved.id)) choose(saved.id);
+      if (choices.current === atSubmit && known.current.some(w=>identity(w)===identity(saved))) choose(saved,true);
     } catch (error) {setFeedback(message(error))}
     finally {setSaving(false)}
   }
@@ -141,7 +174,7 @@ export function Wallets() {
             <Button disabled={saving} type="submit">{saving ? "Saving wallet…" : "Save wallet"}</Button></form>
         </details><p id="feedback" role="status">{feedback}</p>
         <WalletList key={overviewVersion} wallets={members ?? []} selected={selected} listError={!!listError}
-          onSelect={w=>{choose(w.id,true);requestAnimationFrame(()=>document.getElementById("selected-wallet")?.focus())}}
+          onSelect={w=>{setFeedback("");choose(w,true);requestAnimationFrame(()=>document.getElementById("selected-wallet")?.focus())}}
           onMembers={rows=>{++listRead.current;apply(rows,true);setListError("");observed.current=new Date().toISOString()}}/>
       </section>
       {wallet ? <WalletDetails key={wallet.id+wallet.address} wallet={wallet} onRemoved={forget}

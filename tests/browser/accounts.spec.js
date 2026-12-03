@@ -92,3 +92,47 @@ test("late wallet save respects selection and removal survives a list outage", a
   await page.getByRole("button",{name:"Three",exact:true}).click();
   await expect(page.locator("#wallet-detail h2")).toHaveText("Three");
 });
+
+for (const change of ["address","bookmark","removed"]) {
+  test("returning viewer keeps the selected wallet and resolves a changed "+change, async({page})=>{
+    const wallets=["Alder","Birch"].map((label,i)=>({
+      id:"00000000-0000-4000-9000-00000000000"+(i+1),address:"0x"+String(i+1).repeat(40),label
+    }));
+    let available=wallets;
+    const writes=[],reads=[];
+    page.on("request",r=>{if(r.method()==="POST") writes.push(r.url())});
+    await page.route("**/api/watched",r=>r.fulfill({json:{wallets:available}}));
+    await page.route("**/api/watch-view?*",r=>{
+      const id=new URL(r.request().url()).searchParams.get("id");
+      reads.push(id);
+      const wallet=available.find(w=>w.id===id);
+      return r.fulfill({json:{...wallet,portfolio:{unavailable:true},positions:{unavailable:true}}});
+    });
+    await page.goto("/accounts");
+    const detail=page.locator("#wallet-detail h2");
+    await expect(detail).toHaveText("Alder");
+    await page.getByRole("button",{name:"Birch",exact:true}).click();
+    await expect(detail).toHaveText("Birch");
+    await page.reload();
+    await expect(detail).toHaveText("Birch");
+    const browserData=await page.evaluate(()=>JSON.stringify([sessionStorage,localStorage]));
+    expect(browserData).not.toContain("Birch");
+    await page.getByRole("link",{name:"Operations",exact:true}).click();
+    await page.goBack();
+    await expect(detail).toHaveText("Birch");
+    available=[wallets[0]];
+    if(change==="address") available.push({...wallets[1],address:"0x"+"9".repeat(40)});
+    if(change==="bookmark") available.push({...wallets[1],id:"00000000-0000-4000-9000-000000000003"});
+    await page.getByRole("link",{name:"Operations",exact:true}).click();
+    const before=reads.length;
+    await page.goBack();
+    await expect(page.locator("#feedback")).toContainText("previously viewed wallet");
+    await expect(detail).toHaveText("Public account view");
+    expect(reads.slice(before)).toEqual([]);
+    await page.getByRole("button",{name:"Alder",exact:true}).click();
+    await expect(detail).toHaveText("Alder");
+    await page.reload();
+    await expect(detail).toHaveText("Alder");
+    expect(writes).toEqual([]);
+  });
+}
