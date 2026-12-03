@@ -61,12 +61,14 @@ def archive_key(path, expected):
         return match[1].decode("ascii")
 
 
-def dump(project, key, *, archive=False, schema=False):
+def dump(project, key, *, archive=False, schema=False, business=False):
     # Private bounded spool, CLI-compatible logical data, constraints, indexes and sequence state.
     args = ["pg_dump", "--dbname=polysia", "--no-owner", "--no-privileges", "--lock-wait-timeout=5s",
             "--restrict-key="+key]
     if schema:
         args.append("--schema-only")
+    if business:
+        args.extend(("--data-only", "--exclude-table=public.schema_migrations"))
     with tempfile.TemporaryFile(mode="w+b") as output:
         if archive:
             output.write(HEADER)
@@ -79,7 +81,7 @@ def dump(project, key, *, archive=False, schema=False):
         return maintenance.digest(output)
 
 
-def db_identity(install):
+def db_identity(install, base=BASE):
     volume = install.volume("database")
     db = inspect("container", install.project+"-db-1")
     labels = db["Config"]["Labels"]
@@ -88,7 +90,7 @@ def db_identity(install):
           and len(mount) == 1 and mount[0]["Type"] == "volume" and mount[0]["Name"] == install.project+"_database"
           and Path(mount[0]["Source"]) == volume, "Unexpected source database mount.")
     st = volume.stat()
-    system_id = install.compose(install.release(BASE), "exec","-T","--user","postgres","db",
+    system_id = install.compose(install.release(base), "exec","-T","--user","postgres","db",
                                 "psql","-XqAt","-d","polysia","-c","SELECT system_identifier FROM pg_control_system()")
     return dict(project=install.project, port=install.port, db_container=db["Id"], database_image=db["Image"],
                 volume=str(volume), dev=st.st_dev, inode=st.st_ino, system_id=system_id)
@@ -166,7 +168,7 @@ def reap_clone(install):
     sync_directory(install.control)
 
 
-def boot_clone(project, image, revision):
+def boot_clone(project, image, revision, *, schema=None):
     """Run both real service entrypoints on the fenced, network-isolated restore."""
     opts = ["docker","run","-d","--label",REHEARSAL_LABEL+"="+project,"--network","none","--cap-drop","ALL",
             "--mount",f"type=volume,source={project}_socket,target=/var/run/postgresql,readonly",
@@ -190,6 +192,7 @@ def boot_clone(project, image, revision):
                 continue
             health = json.loads(raw)
             check(health.get("ready") and health.get("environment") == project and health.get("mode") == "shadow"
+                  and (schema is None or health.get("schema") == schema)
                   and health.get("live_enabled") is False and health["release"]["source_revision"] == revision,
                   "Restored application health or source identity failed verification.")
             break
@@ -200,7 +203,8 @@ def boot_clone(project, image, revision):
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             check(inspect("container",worker)["State"]["Running"], "Restored worker startup failed.")
-            if '{"polls": [], "subscriptions": 0}' in command("docker","logs","--tail","4",worker).splitlines():
+            idle = {'{"polls": [], "subscriptions": 0}', '{"in_flight": 0, "polls": [], "subscriptions": 0}'}
+            if idle.intersection(command("docker","logs","--tail","4",worker).splitlines()):
                 break
             time.sleep(1)
         else:

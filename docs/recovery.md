@@ -79,3 +79,21 @@ python3 tools/release_update.py --project polysia-dev --port 18765 retry
 ```
 
 When the target fails to start or verify, use `python3 tools/release_update.py --project polysia-dev --port 18765 rollback` on the host. This reuses the saved previous image ID and deployment configuration, rechecks pending work, verifies both running services and republishes their original revision. A second offer can be staged after successful rollback. The previous image remains tagged locally. Recovery after an incompatible schema or an external financial effect requires separate reconciliation. Archive import is an explicit recovery operation. Release offers and update requests are host-specific and are excluded from workspace backups. [Docker Compose update options](https://docs.docker.com/reference/cli/docker/compose/up/) · [systemd path activation](https://www.freedesktop.org/software/systemd/man/latest/systemd.path.html)
+
+### Rehearse and install the Section 8 schema migration
+
+Use the audited host SSH login for the authorized installation. The previous application revision is `f018c28e1fb04c4d89899d9c7f8cc236c6c38edc` with schema 1. Stage the reviewed target Git archive in its release directory and retain its exact locally qualified image. Confirm the project, loopback port, archive digest and intended operator against the installation record. Independent release approval and the owner's cutover route remain prerequisites to applying a certificate.
+
+Complete any existing update and inspect obligations. Pause active subscriptions and reconcile pending work and reservations through the existing controls. The upgrade retains paused settings, open exposure, receipts and financial history in the original database volume. Keep the prior image, source and a fresh private schema-1 archive with its independent receipt. Run the following inside the target archive using the verified values for this installation.
+
+```sh
+cd "/opt/$PROJECT/releases/$TARGET"
+python3 tools/schema_upgrade.py --project "$PROJECT" --port "$PORT" certify "$ARCHIVE" \
+    --sha256 "$ARCHIVE_SHA256" --target "$TARGET" --image "$TESTED_IMAGE_ID"
+python3 tools/schema_upgrade.py --project "$PROJECT" --port "$PORT" apply
+python3 tools/schema_upgrade.py --project "$PROJECT" --port "$PORT" status
+```
+
+Certification compares the original volume and complete source snapshot with the protected backup, restores into a generated network-isolated installation, and boots both releases there. It checks the complete target catalog, table data, sequence state and worker cycle. During cutover the web and CLI write interlock remains held across interruption. The certificate binds the database, artifacts, installation and audited login. If a rehearsal is interrupted, repeat certification or use `reap` to remove its tracked disposable clone.
+
+After interruption, use `status` then repeat `apply` from the same archive and login. The command checks which schema actually committed. Before migration commits, `cancel` returns the installation to the prior application on the existing volume. Schema 2 requires forward recovery. Preserve the current volume, resume the qualified image, and keep subsequent valid writes. For host loss, recover the newest verified schema-2 archive into a fresh fenced project using the restore command above, then reconcile any more recent activity with the surviving installation before cutover. A changed business fingerprint or unknown catalog requires operator reconciliation while the hold remains. After successful installation verify the service identities, operator view and obligations, then take and restore-test a fresh private backup covering newer writes.
