@@ -59,7 +59,7 @@ test("public value shows coverage, excludes stale and missing values, and reject
   await read.click();
   await blocked;
   await list.getByRole("button",{name:"Bramble"}).click();
-  await expect(page.locator("#wallet-detail h3")).toHaveText("Bramble");
+  await expect(page.locator("#wallet-detail h2")).toHaveText("Bramble");
   await page.getByRole("button",{name:"Remove from watched wallets"}).click();
   await expect(page.locator("#feedback")).toContainText("removed");
   release(); await settled;

@@ -69,7 +69,8 @@ export function SelectionReview() {
       <div role="status" className="review-status">
         {!address ? "Choose a trader from the saved workspace."
           : query.isError ? (query.data ? "Showing the last successful comparison. " : "") + query.error.message
-          : query.isFetching ? "Reading the saved selection and provider standing…" : ""}
+          : query.isFetching ? "Reading the saved selection and provider standing…"
+          : query.data === null ? "This trader is not in the saved workspace." : ""}
       </div>
       {query.data && <Evidence review={query.data}/>}
       {address && <Button variant="outline" aria-disabled={query.isFetching} onClick={()=>{

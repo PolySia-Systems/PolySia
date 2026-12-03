@@ -22,19 +22,20 @@ function WalletDetails({wallet,onRemoved,onRemove,removing}:{wallet:Wallet;onRem
   const report = query.isError ? null : query.data;
   const notice = query.isError ? message(query.error) : query.isFetching ? "Reading the public portfolio…" : report?.notice;
   return <section id="wallet-detail" className="account-sheet" aria-labelledby="selected-wallet">
-    <h3 id="selected-wallet" tabIndex={-1}>{wallet.label}</h3>
+    <h2 id="selected-wallet" tabIndex={-1}>{wallet.label}</h2>
     <code className="full-address">{wallet.address}</code>
     <p className="scope authority">Ownership unverified · Trading disabled</p>
     {report && <div className="portfolio-value">
-      <h4>Public position value</h4>
-      <p>{report.portfolio ? <><strong>{report.portfolio.usdc} USDC</strong> · {source(report.portfolio)}</> : "Value unavailable"}</p>
+      <h3>Public position value</h3>
+      <div>{report.portfolio ? <><strong>{report.portfolio.usdc} USDC</strong>
+        <time dateTime={report.portfolio.observed_at}>{source(report.portfolio)}</time></> : "Value unavailable"}</div>
       <p className="scope">Spendable cash and private orders require authenticated access.</p>
     </div>}
     <p role="status" className="detail-notice">{notice}</p>
     <div className="actions"><Button disabled={query.isFetching} variant="outline" onClick={()=>void query.refetch()}><RefreshCw aria-hidden="true"/>
       {query.isError || report?.notice ? "Retry" : "Refresh public data"}</Button></div>
     {report && (report.positions ? <Positions key={query.dataUpdatedAt} wallet={wallet} first={report.positions}
-      disabled={query.isFetching} onRemoved={()=>onRemoved(wallet.id)}/> : <div className="positions"><h4>Open Predictions positions</h4><p>Position data unavailable.</p></div>)}
+      disabled={query.isFetching} onRemoved={()=>onRemoved(wallet.id)}/> : <div className="positions"><h3>Open Predictions positions</h3><p>Position data unavailable.</p></div>)}
     <Button className="remove-wallet" variant="link" disabled={removing} onClick={onRemove}>Remove from watched wallets</Button>
   </section>;
 }

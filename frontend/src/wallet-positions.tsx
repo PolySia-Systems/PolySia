@@ -44,7 +44,7 @@ export function Positions({wallet,first,disabled,onRemoved}:{wallet:Wallet;first
     onClick={()=>void read({index,cursor})}>{label}</Button>;
   const count = page.items.length;
   return <section className="positions" aria-label="Open Predictions positions">
-    <h4 ref={heading} tabIndex={-1}>Open Predictions positions · Page {index+1}</h4>
+    <h3 ref={heading} tabIndex={-1}>Open Predictions positions · Page {index+1}</h3>
     <p className="scope">Polymarket shows active, non-archived markets with a 0.1-share minimum, highest current value first.</p>
     <small><time dateTime={page.observed_at}>{source(page)}</time></small>
     <dl>{page.items.map(row=><div key={row.asset_id} data-asset={row.asset_id}>

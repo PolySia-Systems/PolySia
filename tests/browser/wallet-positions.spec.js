@@ -105,3 +105,50 @@ test("a late continuation cannot overwrite a newly selected wallet",async({page}
   await expect(panel).toContainText("Elm market 1");
   await expect(panel).not.toContainText("Birch");
 });
+
+test("returning viewer opens two real Predictions position pages", {tag:"@public-provider"}, async({page},info)=>{
+  const address = "0x629c2844d5c0e36774a67fe10dcd43ca31a76c01";
+  const label = "Public position sample";
+  const directory = await (await page.request.get("/api/watched")).json();
+  expect(directory.wallets.some(w=>w.address === address),"use a disposable workspace without this bookmark").toBe(false);
+  await page.goto("/accounts");
+  await page.getByText("Find a trading wallet",{exact:true}).click();
+  await page.getByLabel("Public signer or profile address").fill(address);
+  await page.getByRole("button",{name:"Look up wallet"}).press("Enter");
+  await page.getByRole("button",{name:"Use this trading wallet"}).press("Enter",{timeout:35000});
+  await expect(page.getByLabel("Trading wallet address")).toHaveValue(address);
+  expect((await (await page.request.get("/api/watched")).json()).wallets.some(w=>w.address===address)).toBe(false);
+  await page.getByLabel("Private label").fill(label);
+  await page.getByRole("button",{name:"Save wallet"}).click();
+  await expect(page.getByRole("heading",{name:label})).toBeVisible();
+  await page.reload();
+  await page.getByRole("button",{name:label,exact:true}).click();
+  const panel = page.getByRole("region",{name:"Open Predictions positions"});
+  const assets = ()=>panel.locator("[data-asset]").evaluateAll(nodes=>nodes.map(node=>node.dataset.asset));
+  await expect(panel.locator("[data-asset]")).toHaveCount(15,{timeout:35000});
+  const first = await assets();
+  const next = panel.getByRole("button",{name:"Next positions"});
+  const read = page.waitForResponse(r=>new URL(r.url()).pathname === "/api/watch-positions");
+  await next.press("Enter");
+  const receipt = await read;
+  expect(receipt.status()).toBe(200);
+  const second = await receipt.json();
+  await expect(panel.getByRole("heading")).toHaveText("Open Predictions positions · Page 2");
+  await expect(panel.getByRole("heading")).toBeFocused();
+  expect(await assets()).toEqual(second.items.map(row=>row.asset_id));
+  expect(second.items.length).toBe(15);
+  expect(second.address).toBe(address);
+  expect(second.currency).toBe("USDC");
+  expect(await assets()).not.toEqual(first);
+  await info.attach("public-position-receipt",{body:JSON.stringify({first_count:first.length,second_count:second.items.length,
+    different_asset_ids:second.items.filter(row=>!first.includes(row.asset_id)).length,source:second.source,observed_at:second.observed_at,
+    first_asset:first[0],second_asset:second.items[0].asset_id}),contentType:"application/json"});
+  for(const width of [390,1366]) {
+    await page.setViewportSize({width,height:844});
+    await panel.getByRole("heading").scrollIntoViewIfNeeded();
+    await page.screenshot({path:info.outputPath("public-positions-"+width+".png")});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  await page.getByRole("button",{name:"Remove from watched wallets"}).click();
+  await expect(page.locator("#feedback")).toContainText("removed");
+});
