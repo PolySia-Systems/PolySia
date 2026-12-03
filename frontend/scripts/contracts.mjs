@@ -20,9 +20,17 @@ for (const [name, schema] of Object.entries(schemas)) {
   types.push(await compile({...schema, title:name}, name, {bannerComment:"", additionalProperties:true}));
   guards.push("export function is" + name + "(input: unknown): input is " + name + ";");
 }
+const walletWorkspace = JSON.parse(await readFile("contracts/wallet-workspace-v1.schema.json", "utf8"));
+ajv.addSchema(walletWorkspace, "WalletWorkspace");
+types.push(await compile(walletWorkspace, "WalletWorkspace", {bannerComment:""}));
+const walletTypes = ["SavedWallet","WalletDirectory","WalletRemoval","WalletPortfolio","WalletOverview"];
+for (const name of walletTypes) {
+  names["is" + name] = "WalletWorkspace#/$defs/" + name;
+  guards.push("export function is" + name + "(input: unknown): input is " + name + ";");
+}
 const dir = "src/generated/";
 await mkdir(dir, {recursive:true});
 await writeFile(dir + "types.ts", types.join("\n"));
 await writeFile(dir + "validate.cjs", standalone.default(ajv, names));
 await writeFile(dir + "validate.d.cts",
-  "import type {" + Object.keys(schemas).join(",") + "} from './types';\n" + guards.join("\n") + "\n");
+  "import type {" + [...Object.keys(schemas), ...walletTypes].join(",") + "} from './types';\n" + guards.join("\n") + "\n");

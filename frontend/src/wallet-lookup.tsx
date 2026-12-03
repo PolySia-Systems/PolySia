@@ -2,6 +2,7 @@ import {useEffect, useRef, useState} from "react";
 import {useMutation} from "@tanstack/react-query";
 import {Button} from "./components/ui/button";
 import type {WalletLookup as Observation} from "./generated/types";
+import {temporary, walletApi, WalletError} from "./wallet-api";
 import {isWalletLookup} from "./generated/validate.cjs";
 
 class LookupFailure extends Error {
@@ -9,23 +10,23 @@ class LookupFailure extends Error {
 }
 
 async function lookup({address,signal}:{address:string;signal:AbortSignal}):Promise<Observation> {
-  const response = await fetch("/api/resolve-wallet?" + new URLSearchParams({address}), {
-    cache:"no-store", signal:AbortSignal.any([signal, AbortSignal.timeout(32000)]),
-  });
-  if (!response.ok) {
-    const temporary = [408,429,500,503,504].includes(response.status);
-    throw new LookupFailure(temporary ? "The public profile service is temporarily unavailable."
-      : response.status === 404 ? "No public trading wallet was found for this address."
-      : "The public wallet evidence could not be verified.",temporary);
+  let value:unknown;
+  try {
+    value = await walletApi("resolve-wallet?"+new URLSearchParams({address}),{signal});
+  } catch (error) {
+    if (!(error instanceof WalletError)) throw error;
+    const retry = temporary(error);
+    throw new LookupFailure(retry ? "The public profile service is temporarily unavailable."
+      : error.status === 404 ? "No public trading wallet was found for this address."
+      : "The public wallet evidence could not be verified.",retry);
   }
-  const value:unknown = await response.json().catch(() => null);
   if (!isWalletLookup(value) || !Number.isFinite(Date.parse(value.observed_at)) || value.requested_address !== address
       || (value.trading_wallet === address && value.wallet_type !== null))
     throw new LookupFailure("The public wallet evidence could not be verified.",false);
   return value;
 }
 
-export function WalletLookup() {
+export function WalletLookup({onUse}:{onUse:(wallet:string)=>void}) {
   const [input,setInput] = useState("");
   const [evidence,setEvidence] = useState<Observation|null>(null);
   const [failure,setFailure] = useState<LookupFailure|null>(null);
@@ -54,18 +55,7 @@ export function WalletLookup() {
     }
   }
 
-  function useWallet(wallet:string) {
-    const panel = document.querySelector<HTMLDetailsElement>("#add-wallet");
-    const address = panel?.querySelector<HTMLInputElement>('[name="address"]');
-    const label = panel?.querySelector<HTMLInputElement>('[name="label"]');
-    if (panel && address && label) {
-      panel.open = true;
-      address.value = wallet;
-      label.focus();
-    }
-  }
-
-  return <div data-wallet-ui="react">
+  return <div>
     <form onSubmit={event => {event.preventDefault(); void submit();}}>
       <label>Public signer or profile address<input ref={addressField} autoComplete="off" autoCapitalize="none" spellCheck={false}
         required pattern="0x[0-9a-fA-F]{40}" value={input} onChange={event => {
@@ -82,11 +72,11 @@ export function WalletLookup() {
           GNOSIS_SAFE:"Safe wallet"}[evidence.wallet_type]) : "Signer relationship unverified"}</p>
         <p className="hint">{evidence.stale ? "Last available result · " : "Observed "}<time dateTime={evidence.observed_at}>
           {new Date(evidence.observed_at).toISOString()}</time> · View only</p>
-        {!pending && !evidence.stale && <Button type="button" className="secondary outline"
-          onClick={() => useWallet(evidence.trading_wallet)}>Use this trading wallet</Button>}
+        {!pending && !evidence.stale && <Button type="button" variant="outline"
+          onClick={() => onUse(evidence.trading_wallet)}>Use this trading wallet</Button>}
       </section>}
       {failure && <p>{failure.message}</p>}
-      {failure?.temporary && <Button type="button" className="secondary outline" onClick={() => {
+      {failure?.temporary && <Button type="button" variant="outline" onClick={() => {
         addressField.current?.focus(); void submit();
       }}>Retry lookup</Button>}
     </div>

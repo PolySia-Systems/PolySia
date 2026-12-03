@@ -24,7 +24,7 @@ test("a saved trader opens its rank receipts and survives a failed refresh", asy
   await page.goto("/#saved");
   const link=page.getByRole("link",{name:"Review rank for Sample trader"});
   await expect(link).toHaveAttribute("href",url);
-  await link.click();
+  await link.focus();await link.press("Enter");
   await expect(page.getByRole("heading",{name:"Rank changed",exact:true})).toBeVisible();
   await expect(page.getByText("3 places closer to first")).toBeVisible();
   await expect(page.getByRole("heading",{name:"At selection"}).locator("..")).toContainText("#8");
@@ -40,7 +40,7 @@ test("a saved trader opens its rank receipts and survives a failed refresh", asy
   }
   fail=true;
   const refresh=page.getByRole("button",{name:"Refresh comparison"});
-  await refresh.click();
+  await refresh.focus();await refresh.press("Enter");
   await expect(page.getByRole("status")).toContainText("last successful comparison");
   await expect(page.getByText("3 places closer to first")).toBeVisible();
   fail=false;
@@ -98,6 +98,23 @@ test("inconsistent status, movement and clocks retain the last verified receipt"
   await refresh.click();
   await expect(page.getByRole("heading",{name:"Rank unchanged"})).toBeVisible();
   await expect(page.getByRole("status")).toBeEmpty();
+});
+
+test("an offline refresh preserves the comparison until a confirmed removal", async({page,context})=>{
+  await page.route("**/api/selection-review?**",route=>route.fulfill({json:evidence}));
+  await page.goto(url);
+  const title=page.getByRole("heading",{name:"Rank changed",exact:true});
+  await expect(title).toBeVisible();
+  await page.unroute("**/api/selection-review?**");
+  await context.setOffline(true);
+  await page.getByRole("button",{name:"Refresh comparison"}).press("Enter");
+  await expect(page.getByRole("status")).toContainText("last successful comparison");
+  await expect(title).toBeVisible();
+  await page.route("**/api/selection-review?**",route=>route.fulfill({status:404,json:{error:"Removed"}}));
+  await context.setOffline(false);
+  await page.getByRole("button",{name:"Refresh comparison"}).click();
+  await expect(page.getByRole("status")).toContainText("not in the saved workspace");
+  await expect(title).toHaveCount(0);
 });
 
 test("opening a saved workspace defers leaderboard reads until Discovery is visible", async ({ page }) => {

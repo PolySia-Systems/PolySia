@@ -1,8 +1,32 @@
 <!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PolySia · Workspace identity</title>
-<style>@font-face{font-family:DM;src:url(../../polysia/static/dm-sans.woff2)}*{box-sizing:border-box}body{max-width:64rem;padding:clamp(1rem,5vw,4rem);margin:auto;font:1rem/1.5 DM,sans-serif;background:#f6f5f8;color:#25233b}header{display:flex;align-items:center;gap:1rem}img{width:3.5rem}h1{font-size:3rem;letter-spacing:-.04em}h2{font-size:1.55rem}section{margin:1rem 0 2rem}ul{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:.8rem}li{min-width:9rem}i{display:block;height:2.5rem;border-radius:.45rem;background:var(--swatch);border:1px solid #dedde6}article{padding:1.25rem;border:1px solid #dedde6;border-radius:12px;background:white}p{max-width:44rem}small{color:#5e6170}a{color:#5344ac}</style>
-<header><img src="../../polysia/static/mark.svg" alt=""><h1>PolySia</h1></header>
-<section><h2>Research workspace</h2><p>DM Sans pairs compact names and tabular figures with generous space around the user’s next action. Use the same identity from trader inspection through draft preview.</p></section>
-<section><h2>Semantic colors</h2><ul><li><i style="--swatch:#25233b"></i>Ink · #25233B</li><li><i style="--swatch:#5344ac"></i>Action · #5344AC</li><li><i style="--swatch:#f6f5f8"></i>Canvas · #F6F5F8</li><li><i style="--swatch:#5e6170"></i>Secondary · #5E6170</li></ul></section>
-<section><h2>Inspection pattern</h2><article><small>Predictions · wallet evidence</small><h2>Trader inspection</h2><p>Pair every ranking with its period and unit. Expose incomplete coverage in words. Reserve the primary action for carrying the selection into a draft.</p></article></section>
-<a href="identity.md">Source decisions and licensing</a></html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PolySia · Workspace identity</title>
+<link rel="stylesheet" href="../../polysia/static/tokens.css">
+<style>
+@font-face{font-family:"DM Sans";src:url(../../polysia/static/dm-sans.woff2);font-weight:100 1000}
+*{box-sizing:border-box}body{margin:0;color:var(--ps-ink);background:var(--ps-canvas);font:1rem/1.5 var(--ps-font)}
+main{width:min(60rem,calc(100% - 2.5rem));margin:clamp(2rem,6vw,4rem) auto}
+header{display:flex;align-items:center;gap:.8rem}header img{width:3.25rem}
+h1,h2,p{margin:0}h1{font-size:clamp(2.6rem,6vw,4rem);line-height:1.1;letter-spacing:-.04em}
+h2{font-size:1.35rem;letter-spacing:-.025em}section{margin:2rem 0}
+p,small,dt{color:var(--ps-subtle)}a{color:var(--ps-iris);text-underline-offset:.2em}
+ul,dl{padding:0;margin:.65rem 0}ul{list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(7rem,1fr));gap:.75rem}
+i{display:block;height:1.4rem;background:var(--swatch);border-radius:.25rem}
+article{background:var(--ps-paper);padding:clamp(1rem,3vw,2rem);border:1px solid var(--ps-rule);border-radius:.75rem}
+dl>div{display:flex;align-items:baseline;justify-content:space-between;gap:1rem;padding:.6rem 0;border-bottom:1px solid var(--ps-rule)}
+dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}strong{font-variant-numeric:tabular-nums;font-size:clamp(1.7rem,4vw,2.4rem);letter-spacing:-.035em}
+</style></head>
+<body><main><header><img src="../../polysia/static/mark.svg" alt=""><h1>PolySia</h1></header>
+<section><h2>Workspace palette</h2><ul>
+<li><i style="--swatch:var(--ps-plum)"></i>Workspace</li><li><i style="--swatch:var(--ps-ink)"></i>Text</li>
+<li><i style="--swatch:var(--ps-iris)"></i>Action</li><li><i style="--swatch:var(--ps-subtle)"></i>Secondary</li>
+<li><i style="--swatch:var(--ps-success)"></i>Ready</li><li><i style="--swatch:var(--ps-caution)"></i>Attention</li></ul></section>
+<article><h2>Reported position value</h2><p>Two watched public wallets</p>
+<p><strong>465,172.6612</strong> USDC</p>
+<dl><div><dt>First observation</dt><dd>60,222.1692 USDC</dd></div>
+<div><dt>Second observation</dt><dd>404,950.492 USDC</dd></div></dl>
+<p>Observed 2 Dec 2026, 23:10:49–23:10:53 UTC.</p>
+<small>Historical sample from the <a href="../reviews/m5-watch-overview.md">installed wallet review</a>.</small></article>
+<section><h2>Working references</h2>
+<p><a href="evidence/operations-modern-desktop.png">Desktop Operations</a> · <a href="evidence/operations-modern-mobile.png">Mobile Operations</a> · <a href="identity.md">Identity, type and asset sources</a></p></section>
+</main></body></html>

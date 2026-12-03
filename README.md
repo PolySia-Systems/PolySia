@@ -14,7 +14,7 @@ In **Saved workspace → Selected traders → Review rank**, compare the saved P
 
 The installed release serves its bundled frontend dependency notices at `/ui/third-party-notices.txt`.
 
-The Operations page is the first React and TypeScript route. The release image builds the client on Node LTS and serves its local assets from Python. The classic page is available at `/operations?ui=classic`. To reproduce the client build on the laptop, run `npm ci --ignore-scripts` followed by `npm run build` inside `frontend/`. [Product architecture](docs/architecture.md) · [Installed browser evidence](docs/reviews/react-operations.md)
+The release image builds the React and TypeScript client on Node LTS and serves its assets from Python. If Operations fails to load, open `/health` or run `python3 tools/ops.py status --json` on the host. A failed staged deployment can recover its previous verified image using the [operator recovery procedure](docs/recovery.md#apply-an-operator-staged-application-update). For a local client build, run `npm ci --ignore-scripts` followed by `npm run build` inside `frontend/`. [Product architecture](docs/architecture.md)
 
 ## Run the development release
 

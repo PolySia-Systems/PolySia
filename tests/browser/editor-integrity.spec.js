@@ -48,6 +48,19 @@ test("expired cursor can return to page one without changing the period",async (
     await route.fulfill({json:{period:params.get("period"),rows:[{address:wallet,name:"Sample",rank:1,pnl:"2",volume:"4"}],next_cursor:"expired"}});
   });
   await page.goto("/");
+  await page.setViewportSize({width:375,height:812});
+  const targets = [page.getByRole("button",{name:"Sample"}), page.getByLabel("Period"),
+    page.locator("#discovery > .intro a"), page.getByRole("button",{name:"Load more traders"})];
+  for (const target of targets) {
+    await expect(target).toBeVisible();
+    const box = await target.boundingBox();
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+  }
+  await page.setViewportSize({width:320,height:780});
+  const header = await page.locator(".board .panel-head").boundingBox();
+  const period = await page.getByLabel("Period").boundingBox();
+  expect(period.x).toBeGreaterThanOrEqual(header.x);
+  expect(period.x + period.width).toBeLessThanOrEqual(header.x + header.width);
   await page.getByRole("button",{name:"Load more traders"}).click();
   await page.getByRole("button",{name:"Reload first page"}).click();
   await expect.poll(()=>firstPages).toBe(2);

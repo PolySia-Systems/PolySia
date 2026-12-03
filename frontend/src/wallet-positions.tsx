@@ -1,54 +1,63 @@
-import {useLayoutEffect, useRef} from "react";
-import {createRoot, type Root} from "react-dom/client";
+import {useEffect, useRef, useState} from "react";
 import type {WalletPositionPage} from "./generated/types";
+import {acceptsPage, source, walletApi, WalletError, type Wallet} from "./wallet-api";
 import {Button} from "./components/ui/button";
 
-type PositionsView = {
-  heading:string;
-  scope:string;
-  observation:string;
-  items:WalletPositionPage["items"];
-  coverage:string;
-  message:string;
-  actions:{label:string;run:()=>void;disabled:boolean}[];
-  focusHeading:boolean;
-};
-
-function Positions({view}:{view:PositionsView}) {
+type Destination = {index:number; cursor:string|null};
+export function Positions({wallet,first,disabled,onRemoved}:{wallet:Wallet;first:WalletPositionPage;disabled:boolean;onRemoved:()=>void}) {
+  const [page,setPage] = useState(first);
+  const [history,setHistory] = useState<(string|null)[]>([null]);
+  const [pending,setPending] = useState(false);
+  const [notice,setNotice] = useState("");
+  const [retry,setRetry] = useState<Destination|null>(null);
+  const [restart,setRestart] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
-  useLayoutEffect(() => {
-    if (view.focusHeading) heading.current?.focus();
-  },[view]);
-  return <section aria-label="Open Predictions positions" data-positions-ui="react">
-    <h4 ref={heading} tabIndex={-1}>{view.heading}</h4>
-    <p>{view.scope}</p>
-    <small>{view.observation}</small>
-    <dl>{view.items.map(row => <div key={row.asset_id} data-asset={row.asset_id}>
+  const active = useRef<AbortController|null>(null);
+  useEffect(()=>()=>active.current?.abort(),[]);
+  const index = history.length - 1;
+  async function read(target:Destination) {
+    if (active.current || disabled) return;
+    const request = new AbortController();
+    active.current = request;
+    setPending(true);
+    heading.current?.focus();
+    setNotice("Reading position page "+(target.index+1)+"…");
+    try {
+      const params = new URLSearchParams({id:wallet.id});
+      if (target.cursor) params.set("cursor",target.cursor);
+      const result = await walletApi<unknown>("watch-positions?"+params,{signal:request.signal});
+      if (request.signal.aborted) return;
+      const path = [...history.slice(0,target.index),target.cursor];
+      if (!acceptsPage(result,wallet,target.cursor) || (result.next_cursor && path.includes(result.next_cursor)))
+        throw new WalletError("Invalid position page.",502);
+      setHistory(path); setPage(result); setRetry(null); setRestart(false); setNotice("");
+    } catch (error) {
+      if (request.signal.aborted) return;
+      if (error instanceof WalletError && error.status === 404) {onRemoved();return;}
+      const invalid = error instanceof WalletError && [400,409,502].includes(error.status);
+      setRestart(invalid); setRetry(target);
+      setNotice((invalid ? "The requested page could not be verified. Start again from page 1." :
+        "Position page "+(target.index+1)+" could not be read. You can retry.")+" Showing the earlier observation for page "+(index+1)+".");
+    } finally {active.current = null; if (!request.signal.aborted) setPending(false);}
+  }
+  const action = (label:string,index:number,cursor:string|null)=><Button variant="outline" type="button" disabled={pending || disabled}
+    onClick={()=>void read({index,cursor})}>{label}</Button>;
+  const count = page.items.length;
+  return <section className="positions" aria-label="Open Predictions positions">
+    <h3 ref={heading} tabIndex={-1}>Open Predictions positions · Page {index+1}</h3>
+    <p className="scope">Polymarket shows active, non-archived markets with a 0.1-share minimum, highest current value first.</p>
+    <small><time dateTime={page.observed_at}>{source(page)}</time></small>
+    <dl>{page.items.map(row=><div key={row.asset_id} data-asset={row.asset_id}>
       <dt>{row.title} · {row.outcome || "Unknown outcome"}{row.status === "REDEEMABLE" && " · Redeemable"}</dt>
       <dd>{row.shares} shares · {row.value_usdc} USDC</dd>
     </div>)}</dl>
-    <p className="hint">{view.coverage}</p>
-    {view.message && <p role="status">{view.message}</p>}
-    <div className="run-actions">{view.actions.map(action => <Button key={action.label} type="button"
-      className="secondary outline" disabled={action.disabled} onClick={action.run}>{action.label}</Button>)}</div>
+    <p className="scope">{count} {count===1 ? "position" : "positions"} on this page. {page.limit_reached ? "The source limit was reached. More positions may exist."
+      : page.more ? "More positions are available." : !index && !count ? "No positions matched this public view." : "The source returned no further page."}
+      {(index>0 || page.more) && " Positions can change between reads."}</p>
+    <p role="status">{notice}</p>
+    <div className="actions">{restart ? action("Return to first page",0,null) : <>
+      {index>0 && action("Previous positions",index-1,history[index-1])}
+      {retry ? action("Retry positions",retry.index,retry.cursor) : page.next_cursor && action("Next positions",index+1,page.next_cursor)}
+    </>}</div>
   </section>;
 }
-
-// The classic page owns the selected wallet, request lifetime and history. The
-// module upgrades its position panel even when the first response arrived early.
-class WalletPositions extends HTMLElement {
-  declare view?:PositionsView;
-  private root?:Root;
-  connectedCallback() {
-    this.root = createRoot(this);
-    this.paint();
-  }
-  paint() {
-    if (this.view) this.root?.render(<Positions view={this.view}/>);
-  }
-  disconnectedCallback() {
-    this.root?.unmount();
-    this.root = undefined;
-  }
-}
-customElements.define("wallet-position-page", WalletPositions);

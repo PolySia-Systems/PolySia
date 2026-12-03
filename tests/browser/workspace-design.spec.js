@@ -35,7 +35,8 @@ test("update information recovers independently of the available backup control"
   await page.route("**/api/release-status", route => route.fulfill({json: {phase: "withdrawn"}}));
   await page.route("**/api/release-status", route => route.abort(), {times: 1});
   await page.goto("/operations");
-  await expect(page.locator("#update-status")).toContainText("Waiting for the workspace");
+  await expect(page.locator("#update-status")).toContainText("Update status unknown");
+  await expect(page.getByRole("link", {name: "Read release diagnostics"})).toHaveAttribute("href", "/api/release-status");
   await expect(page.getByRole("button", {name: "Prepare backup"})).toBeEnabled();
   await page.getByRole("button", {name: "Refresh update status"}).click();
   await expect(page.locator("#update-status")).toContainText("withdrew");
