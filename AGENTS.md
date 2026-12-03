@@ -92,6 +92,8 @@ Follow the selected stack and adoption boundaries in the Master Plan and [archit
 
 ## Integration and cold handoff
 
+Run independent product, qualification and UI work in parallel when their changes and test resources can be isolated. At each integration, retire superseded code, dependencies, references and disposable resources after the replacement and its recovery path have been verified. Preserve useful regression cases, evidence, account history and unrelated active work. Keep the next action in project state aligned with actual delivery.
+
 One contributor owns shared schema/lockfile/deployment edits at a time. Parallel tasks use isolated branches/worktrees and distinct test resources. Preserve other contributors' active work. A separate worktree is not a separate provider quota or trading account.
 
 Capture the reviewer report faithfully, including defects and uncertainty. A reviewer that only read executor prose has not independently validated behavior. Recheck affected claims after code, dependency, configuration or environment changes. Repository protections, check provenance and bypass privileges must be observed before claiming enforcement.
