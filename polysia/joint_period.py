@@ -9,7 +9,37 @@ from polysia.shadow_period import Ledger, bounds, number
 
 FLOWS = ("buy_gross_usd", "sale_gross_usd", "fees_usd", "returned_usd")
 SUPPRESSED = {"unsent_entry_suppressed", "unsent_buy_suppressed", "unsent_sell_suppressed"}
+# Pre-booking-schema decisions used their operator-facing reason as the only discriminator.
+# A new/unknown reason cannot be classified from its event index or final cash alone.
+LEGACY_NON_POSTINGS = {
+    "already resolved", "settlement clock", "outside replay window", "v1 holds through resolution",
+    "unsupported source evidence", "paused or outside entry window", "no unresolved copied exposure",
+    "sale precedes copied entry or source ordering is ambiguous", "sale outcome identity differs from copied holding",
+    "resolved or already attempted outcome", "a later or concurrent sale supersedes this entry",
+    "leader observation exceeded 30-second delay", "new snapshot predates or coincides with prior simulated consumption",
+    "snapshot already allocated; wait for fresh follower liquidity", "shared ask depth exhausted", "shared bid depth exhausted",
+    "fixed entry exceeds remaining strategy budget or shared cash", "fixed entry exceeds shared outcome exposure limit",
+    "rounded IOC below market minimum", "missing or invalid trade outcome identity", "missing or invalid public trade identity",
+    "missing or stale follower book timing", "incomplete follower book level", "invalid spread or price increment",
+    "book has no executable two-sided depth", "no executable ask depth", "no executable bid depth",
+    "price exceeds zero adverse deviation from leader", "settlement disputed; shared entries and affected outcome held",
+    "conflicting public evidence", "future source evidence", "invalid or conflicting terminal evidence; inspect the shared holding",
+    "unsupported action", "receipt predates committed shared decisions", "expired, incomplete or terminal public evidence",
+    "trade no longer verified by this public observation poll", "invalid or missing public execution evidence",
+}
 ZERO = Decimal(0)
+
+
+def nonposting(row, event):
+    if not event:
+        return False
+    if "financial_effect" in row:
+        return row["financial_effect"] == "none"
+    kind = row["kind"]
+    if kind in LEGACY_NON_POSTINGS:
+        return True
+    return (event["side"] == "UNSUPPORTED" and kind == event.get("reason")
+            and kind.startswith("unsupported participant activity "))
 
 
 class SharedJournal:
@@ -19,9 +49,11 @@ class SharedJournal:
         self.events = state["observations"] if config["mode"] == "joint_shadow_forward" else request["events"]
         self.starting_cash = ZERO
         self.members = {key: Ledger() for key in config["members"]}
+        self.terminal = {}
         # Older approvals saved the intent details on the disposition or the outstanding reservation.
         self.intents = {(row["member"], row["source_id"]):row for row in [*state["journal"], state["pending"]]
                         if row and row.get("order")}
+        self.orders = {row["order"]["id"]:row["order"] for row in self.intents.values()}
 
     def event(self, row):
         if "event_index" not in row:
@@ -69,17 +101,25 @@ class SharedJournal:
                 if self.cash() != number(row["cash_after_usd"]):
                     raise ValueError("Shared closing cash disagrees with the matched receipt")
         elif kind == "modeled resolution":
+            asset = event["asset"]
+            payout = number(event["payout"])
+            if asset in self.terminal or payout > 1:
+                raise ValueError("Invalid terminal payout or duplicate resolution")
+            self.terminal[asset] = payout
             for account in self.members.values():
-                asset = event["asset"]
                 if asset in account.holdings:
-                    value = account.holdings[asset].units * number(event["payout"])
+                    value = account.holdings[asset].units * payout
                     account.post("modeled_resolution", dict(asset=asset, value=value, payout=event["payout"]))
         elif kind == "capital_return":
             member.post("modeled_capital_return", dict(asset=row["asset"], amount=row["returned_usd"]))
         elif kind == "settlement_disputed":
+            returned = sum((m.holdings[row["asset"]].returned for m in self.members.values()
+                            if row["asset"] in m.holdings), ZERO)
+            if returned != number(row["restricted_return_usd"]):
+                raise ValueError("Disputed capital does not match the attributed returns")
             for account in self.members.values():
                 account.post(kind, row)
-        elif event is None or row.get("financial_effect") not in (None, "none"):
+        elif not nonposting(row, event):
             raise ValueError("Unsupported financial journal entry")
 
     def snapshot(self):
@@ -90,6 +130,9 @@ class SharedJournal:
             saved = member.snapshot()
             allocations[key] = dict(available_usd=saved["cash_usd"], **{k:saved[k] for k in (
                 "reserved_usd", "receivable_usd", "pending_intents", "assets", *FLOWS)})
+            allocations[key]["commitments"] = {identity:dict(asset=asset, side=side,
+                requested_units=self.orders[identity]["size"], reserved_usd=str(reserve))
+                for identity,(asset,side,reserve) in member.pending.items()}
             for field in totals:
                 totals[field] += Decimal(saved[field])
             pending += saved["pending_intents"]
@@ -99,6 +142,8 @@ class SharedJournal:
                     pending_intents=pending, members=allocations, **{k:str(v) for k,v in totals.items()})
 
     def check_current(self, state):
+        if self.terminal != {asset:number(row["payout"]) for asset,row in state["terminal"].items()}:
+            raise ValueError("Terminal payouts disagree with the saved account")
         if self.cash() != number(state["cash_usd"]) or sum(m.fees for m in self.members.values()) != number(state["fees_usd"]):
             raise ValueError("Shared cash or fees disagree with the saved account")
         for key, member in self.members.items():
@@ -109,7 +154,10 @@ class SharedJournal:
             for asset, holding in member.holdings.items():
                 lot = saved["lots"][asset]
                 if (holding.units != number(lot["shares"]) or holding.purchase_cost != number(lot["cost_basis_usd"])
-                        or holding.receivable != number(lot.get("receivable_usd", 0))):
+                        or holding.receivable != number(lot.get("receivable_usd", 0))
+                        or bool(lot.get("settlement_disputed")) != (asset in member.disputes)
+                        or (lot.get("returned_ms") is not None and
+                            holding.returned != number(lot["settlement_shares"])*number(lot["payout"]))):
                     raise ValueError("Attributed holding disagrees with the saved lot")
             pending = state["pending"]
             expected = {} if not pending or pending["member"] != key else {
@@ -171,7 +219,9 @@ def period_report(run, request, cfg, state, first, last, captured_ms):
               "status":"reconciled", "limitations":notes, "opening":None, "closing":None,
               "activity":None, "decisions":[], "valuation":"Shares are unmarked. Purchase cost includes buy fees."}
     result = dict(joint_replay=str(run), version=joint_shadow.state_version(state), mode=cfg["mode"],
-                  member_names={key:m["name"] for key,m in cfg["members"].items()}, period=period)
+                  member_names={key:m["name"] for key,m in cfg["members"].items()}, period=period,
+                  policy={k:cfg.get(k) for k in ("engine","model_version","fee_model","settlement_model","snapshot_sha256")},
+                  revisions=request["revisions"])
     if start > as_of:
         period["status"] = "incomplete"
         notes.append("The selected period begins after the available account clock.")
@@ -204,7 +254,6 @@ def period_report(run, request, cfg, state, first, last, captured_ms):
                 break
             row = rows[seq]
             event = ledger.event(row)
-            ledger.apply(row, event)
             low, high = intervals[seq]
             if high >= start and low < stop:
                 order = row.get("order", {})
@@ -214,6 +263,7 @@ def period_report(run, request, cfg, state, first, last, captured_ms):
                     source_id=row.get("source_id"), occurred_ms=low if low == high else None,
                     earliest_ms=low, latest_ms=high, intent_id=row.get("intent_id") or order.get("id") or saved.get("order",{}).get("id"),
                     evidence=row, observation=event))
+            ledger.apply(row, event)
         ledger.check_current(state)
         period["opening"], period["closing"] = projected
         period["activity"] = activity(*projected)
@@ -232,7 +282,7 @@ def report(run, first, last):
     validate_mode()
     bounds(first, last)
     with connect() as db:
-        row = db.execute("SELECT request,config,state,(extract(epoch FROM statement_timestamp())*1000)::bigint "
+        row = db.execute("SELECT request,config,state,floor(extract(epoch FROM statement_timestamp())*1000)::bigint "
                          "FROM shadow_joint_replays WHERE id=%s", (run,)).fetchone()
     if row is None:
         raise ValueError("Shared account not found")
