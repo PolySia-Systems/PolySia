@@ -15,7 +15,8 @@ ROUTES = {"selection-review": "GET", "leaderboard": "GET", "trader": "GET", "wor
           "draft": "POST", "preview": "POST", "settings": "POST"}
 
 
-WATCH_ROUTES = {"resolve-wallet":"GET", "watched":"GET", "watch-view":"GET", "watch":"POST", "unwatch":"POST"}
+WATCH_ROUTES = {"resolve-wallet":"GET", "watched":"GET", "watch-view":"GET", "watch-positions":"GET",
+                "watch":"POST", "unwatch":"POST"}
 ROUTES.update({"release-status":"GET", "release-request":"POST"})
 ROUTES.update(WATCH_ROUTES)
 ROUTES.update(joint_workspace.ROUTES)

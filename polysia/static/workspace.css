@@ -53,3 +53,10 @@
 }
 #lookup-result .lookup-evidence p { margin-block: .4rem; overflow-wrap: anywhere; }
 #lookup-result .lookup-evidence button { margin-top: .5rem; min-height: 44px; }
+wallet-position-page {display:block;min-width:0;margin-block:1.2rem}
+wallet-position-page h4 {margin-bottom:.35rem}
+wallet-position-page h4:focus-visible {outline:3px solid var(--focus-ring);outline-offset:3px}
+wallet-position-page dl div {display:block}
+wallet-position-page dt,wallet-position-page dd {overflow-wrap:anywhere}
+wallet-position-page dd {margin:.2rem 0 0;text-align:left;font-size:.92rem}
+wallet-position-page .run-actions button {min-height:44px}

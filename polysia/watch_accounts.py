@@ -10,6 +10,7 @@ from polymarket.errors import UnexpectedResponseError
 from polysia import discovery_data
 from polysia.discovery_schema import address_value
 from polysia.foundation import connect
+from polysia.wallet_positions import position_page
 
 
 OVERVIEW_LIMIT = 4
@@ -56,28 +57,22 @@ def key_value(fields):
     raise discovery_data.DiscoveryError(400, "Choose one saved wallet.")
 
 
-def report(fields):
+def saved_wallet(fields):
     key = key_value(fields)
     with connect() as db:
         row = db.execute("SELECT address,label FROM watched_wallets WHERE id=%s", (key,)).fetchone()
     if not row:
         raise discovery_data.DiscoveryError(404, "This watched wallet is unavailable.")
-    address, label = row
+    return {"id":str(key), "address":row[0], "label":row[1]}
 
-    async def positions(client):
-        page = await client.list_positions(user=address, status="OPEN", page_size=15).first_page()
-        if any(position.wallet.lower() != address for position in page.items):
-            raise UnexpectedResponseError("Returned position belongs to a different wallet.")
-        return {"more":bool(page.next_cursor), "items":[
-            {"title":p.title or p.slug or p.condition_id, "outcome":p.outcome, "shares":str(p.current_size),
-             "value_usdc":str(p.current_value)} for p in page.items]}
 
-    output = {"id":str(key), "address":address, "label":label}
+def report(fields):
+    output = saved_wallet(fields)
     try:
-        output["positions"] = discovery_data.public_read(("watch", "positions", address), positions)
+        output["positions"] = position_page(output)
     except discovery_data.DiscoveryError as error:
         output["positions"] = {"unavailable":True, "temporary":error.status == 503}
-    output["portfolio"] = read_position_value(address)
+    output["portfolio"] = read_position_value(output["address"])
     return output
 
 
@@ -187,6 +182,15 @@ def resolve_wallet(fields):
 
 
 def dispatch(name, fields):
+    if name == "watch-positions":
+        args = dict(fields)
+        cursor = args.pop("cursor", None)
+        wallet = saved_wallet(args)
+        page = position_page(wallet, cursor)
+        # A removal and re-add may have committed while the provider was responding.
+        if saved_wallet(args)["address"] != wallet["address"]:
+            raise discovery_data.DiscoveryError(409, "The saved wallet has changed.")
+        return page
     if name == "resolve-wallet":
         return resolve_wallet(fields)
     if name == "watched":

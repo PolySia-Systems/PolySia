@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WalletPositionPage",
+  "description": "A single public OPEN Predictions page from GET /api/watch-positions?id=<saved UUID>[&cursor=<issued cursor>], also returned in watch-view.positions. Each page is an independent observation.",
+  "type": "object",
+  "required": ["wallet_id","address","currency","cursor","next_cursor","more","limit_reached","items","source","observed_at","stale"],
+  "properties": {
+    "wallet_id": {"type":"string","format":"uuid"},
+    "address": {"type":"string","pattern":"^0x[0-9a-f]{40}$"},
+    "currency": {"const":"USDC"},
+    "cursor": {"$ref":"#/$defs/cursor"},
+    "next_cursor": {"$ref":"#/$defs/cursor"},
+    "more": {"type":"boolean"},
+    "limit_reached": {"type":"boolean"},
+    "source": {"const":"Polymarket Predictions Data API v2"},
+    "observed_at": {"type":"string","format":"date-time"},
+    "stale": {"type":"boolean"},
+    "items": {"type":"array","maxItems":15,"items":{
+      "type":"object","required":["asset_id","title","outcome","shares","value_usdc"],
+      "properties":{
+        "asset_id":{"type":"string","minLength":1,"maxLength":128},
+        "title":{"type":"string","minLength":1},
+        "outcome":{"type":["string","null"]},
+        "shares":{"$ref":"#/$defs/amount"},
+        "value_usdc":{"$ref":"#/$defs/amount"}
+      }
+    }}
+  },
+  "$defs": {
+    "cursor":{"type":["string","null"],"pattern":"^[!-~]+$","minLength":1,"maxLength":4096},
+    "amount":{"type":"string","pattern":"^[0-9]{1,256}(\\.[0-9]{1,128})?$"}
+  }
+}

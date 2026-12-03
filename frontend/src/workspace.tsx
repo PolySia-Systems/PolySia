@@ -4,6 +4,7 @@ import {Operations} from "./operations";
 import {SelectionReview} from "./selection-review";
 import {startupHealth} from "./api";
 import {WalletLookup} from "./wallet-lookup";
+import "./wallet-positions";
 import "./style.css";
 
 const element = document.getElementById("operations") ?? document.getElementById("selection-review");
