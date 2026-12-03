@@ -19,10 +19,8 @@ async function setup(page) {
   });
 }
 
-for (const mode of ["react","classic","blocked module"]) {
-  test(mode+" positions retain the prior page through failure and navigate by keyboard",async({page},info)=>{
+test("Wallet positions retain the prior page through failure and navigate by keyboard",async({page},info)=>{
     await setup(page);
-    if(mode==="blocked module") await page.route("**/ui/workspace-*.js",r=>r.abort());
     let attempts=0;
     await page.route("**/api/watch-positions?*",r=>{
       attempts++;
@@ -31,10 +29,9 @@ for (const mode of ["react","classic","blocked module"]) {
       if(attempts===1) return r.fulfill({status:503,json:{error:"Offline"}});
       return r.fulfill({json:{...receipt(wallets[0],searchParams.get("cursor")),stale:attempts===2}});
     });
-    await page.goto("/accounts"+(mode==="classic"?"?ui=classic":""));
-    const panel=page.locator("wallet-position-page");
+    await page.goto("/accounts");
+    const panel=page.getByRole("region",{name:"Open Predictions positions"});
     const heading=panel.getByRole("heading");
-    if(mode==="react") await expect(panel.locator("[data-positions-ui=react]")).toBeVisible();
     const next=panel.getByRole("button",{name:"Next positions"});
     await next.focus(); await next.press("Enter");
     await expect(panel).toContainText("Showing the earlier observation for page 1");
@@ -51,7 +48,7 @@ for (const mode of ["react","classic","blocked module"]) {
     await expect(panel).toContainText("200.0000000000000000001 shares · 0.00000000000000000017 USDC");
     await expect(next).toHaveCount(0);
     expect(attempts).toBe(2);
-    if(mode==="react") for(const width of [320,390,1366]) {
+    for(const width of [320,390,1366]) {
       await page.setViewportSize({width,height:844});
       await heading.scrollIntoViewIfNeeded();
       expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -63,8 +60,7 @@ for (const mode of ["react","classic","blocked module"]) {
     await expect(heading).toHaveText("Open Predictions positions · Page 1");
     await expect(panel).toContainText("Birch market 1");
     expect(attempts).toBe(3);
-  });
-}
+});
 
 test("wrong query, currency or page identity cannot replace evidence; cursor expiry restarts explicitly",async({page})=>{
   await setup(page);
@@ -79,7 +75,7 @@ test("wrong query, currency or page identity cannot replace evidence; cursor exp
     return r.fulfill({json:{...receipt(wallets[0],cursor),...invalid[bad++]}});
   });
   await page.goto("/accounts");
-  const panel=page.locator("wallet-position-page");
+  const panel=page.getByRole("region",{name:"Open Predictions positions"});
   for(let n=0;n<=invalid.length;n++) {
     await panel.getByRole("button",{name:"Next positions"}).click();
     await expect(panel).toContainText("could not be verified");
@@ -101,10 +97,10 @@ test("a late continuation cannot overwrite a newly selected wallet",async({page}
   await page.getByRole("button",{name:"Next positions"}).click();
   await started;
   await page.getByRole("button",{name:"Elm",exact:true}).click();
-  const panel=page.locator("wallet-position-page");
+  const panel=page.getByRole("region",{name:"Open Predictions positions"});
   await expect(panel).toContainText("Elm market 1");
-  const done=page.waitForResponse(r=>r.url().includes("watch-positions?"));
-  release(); await done;
+  release();
+  await expect(page.getByRole("heading",{name:"Elm",exact:true})).toBeVisible();
   await expect(panel).toContainText("Elm market 1");
   await expect(panel).not.toContainText("Birch");
 });

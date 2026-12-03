@@ -13,7 +13,7 @@ test("public wallet remains view only across rename, reload and removal", {tag:"
   await page.getByRole("button",{name:"Save wallet",exact:true}).click();
   await expect(page.locator("#wallet-detail")).toContainText("Trading disabled",{timeout:35000});
   await expect(page.locator("#wallet-detail")).toContainText(address);
-  await expect(page.locator("#wallet-detail")).toContainText("Public portfolio value");
+  await expect(page.locator("#wallet-detail")).toContainText("Public position value");
   const original=await (await page.request.get("/api/watched")).json();
   const wallet=original.wallets.find(w=>w.address===address);
   const changed=await page.request.post("/api/watch",{headers:{origin:new URL(page.url()).origin},
@@ -84,7 +84,7 @@ test("late wallet save respects selection and removal survives a list outage", a
   release(); await expect(page.locator("#feedback")).toContainText("Wallet saved");
   await expect(page.locator("#wallet-detail h3")).toHaveText("Two");
   await page.getByRole("button",{name:"Remove from watched wallets"}).click();
-  await expect(page.locator("#wallet-list")).toContainText("Last successful list read");
+  await expect(page.getByRole("status").filter({hasText:"List offline."})).toContainText("Last successful list read");
   await expect(page.getByRole("button",{name:"Two",exact:true})).toHaveCount(0);
   await page.getByRole("button",{name:"Three",exact:true}).click();
   await expect(page.locator("#wallet-detail h3")).toHaveText("Three");
