@@ -31,6 +31,7 @@ export function WalletLookup() {
   const [failure,setFailure] = useState<LookupFailure|null>(null);
   const [pending,setPending] = useState(false);
   const active = useRef<AbortController|null>(null);
+  const addressField = useRef<HTMLInputElement>(null);
   const {mutateAsync} = useMutation({mutationFn:lookup,retry:false,gcTime:0,networkMode:"always"});
   useEffect(() => () => active.current?.abort(),[]);
 
@@ -66,7 +67,7 @@ export function WalletLookup() {
 
   return <div data-wallet-ui="react">
     <form onSubmit={event => {event.preventDefault(); void submit();}}>
-      <label>Public signer or profile address<input autoComplete="off" autoCapitalize="none" spellCheck={false}
+      <label>Public signer or profile address<input ref={addressField} autoComplete="off" autoCapitalize="none" spellCheck={false}
         required pattern="0x[0-9a-fA-F]{40}" value={input} onChange={event => {
           active.current?.abort();
           setInput(event.target.value); setEvidence(null); setFailure(null); setPending(false);
@@ -77,14 +78,17 @@ export function WalletLookup() {
       {pending && <p>Reading the Polymarket profile…</p>}
       {evidence && <section aria-label="Public wallet evidence" className="lookup-evidence">
         <strong>Public trading wallet</strong><p className="wallet">{evidence.trading_wallet}</p>
-        <p>{evidence.wallet_type ? "SDK address match · "+evidence.wallet_type : "Signer relationship unverified"}</p>
+        <p>{evidence.wallet_type ? "SDK address match · "+({DEPOSIT_WALLET:"Deposit wallet",POLY_PROXY:"Proxy wallet",
+          GNOSIS_SAFE:"Safe wallet"}[evidence.wallet_type]) : "Signer relationship unverified"}</p>
         <p className="hint">{evidence.stale ? "Last available result · " : "Observed "}<time dateTime={evidence.observed_at}>
           {new Date(evidence.observed_at).toISOString()}</time> · View only</p>
         {!pending && !evidence.stale && <Button type="button" className="secondary outline"
           onClick={() => useWallet(evidence.trading_wallet)}>Use this trading wallet</Button>}
       </section>}
       {failure && <p>{failure.message}</p>}
-      {failure?.temporary && <Button type="button" className="secondary outline" onClick={() => void submit()}>Retry lookup</Button>}
+      {failure?.temporary && <Button type="button" className="secondary outline" onClick={() => {
+        addressField.current?.focus(); void submit();
+      }}>Retry lookup</Button>}
     </div>
   </div>;
 }

@@ -24,8 +24,10 @@ test("wallet lookup retains only matching time-stamped evidence during an outage
   await expect(result).toContainText(wallet);
   await expect(result.getByRole("button",{name:"Use this trading wallet"})).toHaveCount(0);
   status = 200;
-  await result.getByRole("button",{name:"Retry lookup"}).click();
+  const retry=result.getByRole("button",{name:"Retry lookup"});
+  await retry.focus();await retry.press("Enter");
   await expect(result).toContainText("Observed ");
+  await expect(input).toBeFocused();
   status = 502;
   await lookup.click();
   await expect(result).toContainText("could not be verified");

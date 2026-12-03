@@ -303,7 +303,8 @@ function renderLookup(result, message = "") {
     const address = text("p",result.trading_wallet);
     address.className = "wallet";
     lookupResult.append(text("strong","Public trading wallet"), address,
-      text("p",result.wallet_type ? "SDK address match · "+result.wallet_type : "Signer relationship unverified"),
+      text("p",result.wallet_type ? "SDK address match · "+({DEPOSIT_WALLET:"Deposit wallet",POLY_PROXY:"Proxy wallet",
+        GNOSIS_SAFE:"Safe wallet"}[result.wallet_type]) : "Signer relationship unverified"),
       text("p",source(result)+" · View only"));
     if (!result.stale) lookupResult.append(button("Use this trading wallet",() => {
       document.querySelector("#add-wallet").open = true;
@@ -340,7 +341,9 @@ resolveForm.onsubmit = async event => {
     const result = previous && temporary ? {...previous,stale:true} : null;
     lastLookup = result ? {input,result} : null;
     renderLookup(result,error.message);
-    if (temporary) lookupResult.append(button("Retry lookup",() => resolveForm.requestSubmit()));
+    if (temporary) lookupResult.append(button("Retry lookup",() => {
+      resolveForm.elements.address.focus(); resolveForm.requestSubmit();
+    }));
   }
 };
 refresh(true);
