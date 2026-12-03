@@ -1,14 +1,10 @@
-import type {WalletPositionPage} from "./generated/types";
-import {isWalletPositionPage} from "./generated/validate.cjs";
+import type {WalletPositionPage, SavedWallet, WalletOverview, WalletPortfolio} from "./generated/types";
+import {isWalletPositionPage, isWalletPortfolio} from "./generated/validate.cjs";
 
-export type Wallet = {id:string; address:string; label:string};
+export type Wallet = SavedWallet;
 type Unavailable = {unavailable:true; temporary?:boolean};
-export type Portfolio = {usdc:string; observed_at:string; stale?:boolean};
-export type PublicReport = {portfolio:Portfolio | null; positions:WalletPositionPage | null; notice:string};
-export type OverviewRow = Wallet & {status:"fresh" | "stale" | "unavailable" | "incompatible" | "deferred"; usdc?:string; observed_at?:string};
-export type Overview = {currency:string; wallets:OverviewRow[]; wallet_count:number; fresh_count:number;
-  subtotal_usdc:string|null; complete:boolean; read_at:string; oldest_observed_at:string|null; newest_observed_at:string|null;
-  fresh_seconds:number; limit:number; page?:number; pages?:number};
+export type PublicReport = {portfolio:WalletPortfolio | null; positions:WalletPositionPage | null; notice:string};
+export type Overview = WalletOverview;
 
 export class WalletError extends Error {
   constructor(message:string,readonly status:number){super(message)}
@@ -41,8 +37,10 @@ export function acceptsPage(page:unknown, wallet:Wallet, cursor:string|null):pag
     && new Set(page.items.map(row=>row.asset_id)).size === page.items.length;
 }
 
+const utc = new Intl.DateTimeFormat("en-GB",{timeZone:"UTC",day:"2-digit",month:"short",year:"numeric",
+  hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
 export function source(part:{stale?:boolean;observed_at:string}) {
-  return (part.stale ? "Last available result · " : "Observed ") + new Date(part.observed_at).toISOString();
+  return (part.stale ? "Last available result · " : "Observed ") + utc.format(new Date(part.observed_at))+" UTC";
 }
 
 function unavailable(part:unknown):part is Unavailable {
@@ -51,13 +49,12 @@ function unavailable(part:unknown):part is Unavailable {
 
 export async function readReport(wallet:Wallet, previous:PublicReport|undefined, signal:AbortSignal):Promise<PublicReport> {
   try {
-    const data = await walletApi<Wallet & {positions:unknown;portfolio:Portfolio|Unavailable}>(
+    const data = await walletApi<Wallet & {positions:unknown;portfolio:unknown}>(
       "watch-view?"+new URLSearchParams({id:wallet.id}),{signal});
     if (data.id !== wallet.id || data.address !== wallet.address)
       throw new WalletError("The returned wallet differs from the selection.",502);
     const positions = acceptsPage(data.positions,wallet,null) ? data.positions : null;
-    const portfolio = data.portfolio && !unavailable(data.portfolio) && typeof data.portfolio.usdc === "string"
-      && /^\d+(\.\d+)?$/.test(data.portfolio.usdc) && Number.isFinite(Date.parse(data.portfolio.observed_at)) ? data.portfolio : null;
+    const portfolio = isWalletPortfolio(data.portfolio) && Number.isFinite(Date.parse(data.portfolio.observed_at)) ? data.portfolio : null;
     return {
       positions:positions ?? (unavailable(data.positions) && data.positions.temporary !== false && previous?.positions ? {...previous.positions,stale:true} : null),
       portfolio:portfolio ?? (unavailable(data.portfolio) && data.portfolio.temporary !== false && previous?.portfolio ? {...previous.portfolio,stale:true} : null),

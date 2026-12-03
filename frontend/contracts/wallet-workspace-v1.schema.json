@@ -1,0 +1,45 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "title":"Watched wallet workspace",
+  "description":"Version 1 responses for local public wallet bookmarks and bounded Predictions position valuations. Mutations require the existing same-origin POST and never confer financial authority.",
+  "anyOf":[{"$ref":"#/$defs/SavedWallet"},{"$ref":"#/$defs/WalletDirectory"},{"$ref":"#/$defs/WalletOverview"},{"$ref":"#/$defs/WalletPortfolio"},{"$ref":"#/$defs/WalletRemoval"}],
+  "$defs":{
+    "SavedWallet":{
+      "description":"POST /api/watch with address and label returns the saved or renamed local bookmark. GET /api/watch-view?id=UUID returns this identity plus portfolio and positions. Each unavailable part has unavailable=true and temporary indicates whether earlier matching evidence may be retained.",
+      "type":"object","required":["id","address","label"],
+      "properties":{"id":{"type":"string","format":"uuid"},"address":{"type":"string","pattern":"^0x[0-9a-f]{40}$"},"label":{"type":"string","minLength":1,"maxLength":60}}
+    },
+    "WalletDirectory":{
+      "description":"GET /api/watched returns the saved directory.",
+      "type":"object","required":["wallets"],"properties":{"wallets":{"type":"array","items":{"$ref":"#/$defs/SavedWallet"}}}
+    },
+    "WalletRemoval":{
+      "description":"POST /api/unwatch with id removes a local bookmark.",
+      "type":"object","required":["removed"],"properties":{"removed":{"const":true}}
+    },
+    "WalletPortfolio":{
+      "description":"Successful portfolio part of watch-view, public Predictions position value in USDC. The sibling positions part follows wallet-position-page-v1.",
+      "type":"object","required":["usdc","observed_at","stale","source"],
+      "properties":{"usdc":{"$ref":"#/$defs/WalletAmount"},"observed_at":{"type":"string","format":"date-time"},
+        "stale":{"type":"boolean"},"source":{"const":"Polymarket Predictions Data API v2"}}
+    },
+    "WalletAmount":{"type":"string","pattern":"^[0-9]+(\\.[0-9]+)?$"},
+    "WalletOverviewRow":{
+      "allOf":[{"$ref":"#/$defs/SavedWallet"},{"type":"object","required":["status"],"properties":{
+        "status":{"enum":["fresh","stale","unavailable","incompatible","deferred"]},"usdc":{"$ref":"#/$defs/WalletAmount"},
+        "observed_at":{"type":"string","format":"date-time"}},
+        "if":{"properties":{"status":{"enum":["fresh","stale"]}}},"then":{"required":["usdc","observed_at"]},
+        "else":{"not":{"anyOf":[{"required":["usdc"]},{"required":["observed_at"]}]}}}]
+    },
+    "WalletOverview":{
+      "description":"GET /api/watched?overview=1[&page=N] returns a bounded group and subtotal over fresh reads. Deferred, unavailable and stale values are excluded.",
+      "type":"object","required":["wallets","currency","source","wallet_count","fresh_count","subtotal_usdc","complete","read_at","oldest_observed_at","newest_observed_at","fresh_seconds","limit","page","pages"],
+      "properties":{"wallets":{"type":"array","items":{"$ref":"#/$defs/WalletOverviewRow"}},"currency":{"const":"USDC"},
+        "source":{"const":"Polymarket Predictions Data API v2"},"wallet_count":{"type":"integer","minimum":0},
+        "fresh_count":{"type":"integer","minimum":0},"subtotal_usdc":{"anyOf":[{"$ref":"#/$defs/WalletAmount"},{"type":"null"}]},
+        "complete":{"type":"boolean"},"read_at":{"type":"string","format":"date-time"},"oldest_observed_at":{"type":["string","null"],"format":"date-time"},
+        "newest_observed_at":{"type":["string","null"],"format":"date-time"},"fresh_seconds":{"type":"integer","minimum":1},
+        "limit":{"type":"integer","minimum":1},"page":{"type":"integer","minimum":1},"pages":{"type":"integer","minimum":1}}
+    }
+  }
+}

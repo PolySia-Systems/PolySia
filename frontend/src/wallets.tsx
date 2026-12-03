@@ -7,6 +7,7 @@ import {WalletLookup} from "./wallet-lookup";
 import {WalletList} from "./wallet-overview";
 import {Positions} from "./wallet-positions";
 import {message, readReport, source, walletApi, WalletError, type PublicReport, type Wallet} from "./wallet-api";
+import {isSavedWallet, isWalletDirectory, isWalletRemoval} from "./generated/validate.cjs";
 import "./wallets.css";
 
 function WalletDetails({wallet,onRemoved,onRemove,removing}:{wallet:Wallet;onRemoved:(id:string)=>void;onRemove:()=>void;removing:boolean}) {
@@ -78,7 +79,8 @@ export function Wallets() {
   async function load(auto=false) {
     const version = ++listRead.current;
     try {
-      const result = await walletApi<{wallets:Wallet[]}>("watched");
+      const result = await walletApi<unknown>("watched");
+      if (!isWalletDirectory(result)) throw new WalletError("The saved wallet list could not be verified.",502);
       if (version !== listRead.current) return;
       apply(result.wallets);setListError("");observed.current = new Date().toISOString();
       if (auto && !selectedRef.current && result.wallets.length) choose(result.wallets[0].id);
@@ -95,7 +97,8 @@ export function Wallets() {
   async function remove(wallet:Wallet) {
     setRemoving(true);setFeedback("");
     try {
-      await walletApi("unwatch",{body:{id:wallet.id}});
+      const receipt = await walletApi<unknown>("unwatch",{body:{id:wallet.id}});
+      if (!isWalletRemoval(receipt)) throw new WalletError("Check the wallet list to confirm removal.",502);
       forget(wallet.id);setFeedback("Wallet removed from your local watch list.");
     } catch (error) {setFeedback(message(error))}
     finally {setRemoving(false)}
@@ -105,7 +108,9 @@ export function Wallets() {
     const atSubmit = choices.current;
     setSaving(true);setFeedback("");
     try {
-      const saved = await walletApi<Wallet>("watch",{body:{address,label}});
+      const saved = await walletApi<unknown>("watch",{body:{address,label}});
+      if (!isSavedWallet(saved) || saved.address !== address.toLowerCase() || saved.label !== label.trim())
+        throw new WalletError("Check the wallet list to confirm the saved bookmark.",502);
       ++listRead.current;apply([...known.current.filter(w=>w.id !== saved.id),saved]);
       await load();
       setAddress("");setLabel("");if (formPanel.current) formPanel.current.open=false;
@@ -140,7 +145,7 @@ export function Wallets() {
       </section>
       {wallet ? <WalletDetails key={wallet.id+wallet.address} wallet={wallet} onRemoved={forget}
         removing={removing} onRemove={()=>void remove(wallet)}/> :
-        <section className="wallet-empty"><h2>Public account view</h2><p>{members?.length ? "Select a saved wallet to see its public value and positions."
+        <section id="wallet-detail" className="wallet-empty"><h2>Public account view</h2><p>{members?.length ? "Select a saved wallet to see its public value and positions."
           : "Find a trading wallet from its public signer or profile address, or add a known trading address."}</p></section>}
     </div>
   </main></>;

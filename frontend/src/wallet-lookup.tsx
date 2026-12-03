@@ -2,6 +2,7 @@ import {useEffect, useRef, useState} from "react";
 import {useMutation} from "@tanstack/react-query";
 import {Button} from "./components/ui/button";
 import type {WalletLookup as Observation} from "./generated/types";
+import {temporary, walletApi, WalletError} from "./wallet-api";
 import {isWalletLookup} from "./generated/validate.cjs";
 
 class LookupFailure extends Error {
@@ -9,16 +10,16 @@ class LookupFailure extends Error {
 }
 
 async function lookup({address,signal}:{address:string;signal:AbortSignal}):Promise<Observation> {
-  const response = await fetch("/api/resolve-wallet?" + new URLSearchParams({address}), {
-    cache:"no-store", signal:AbortSignal.any([signal, AbortSignal.timeout(32000)]),
-  });
-  if (!response.ok) {
-    const temporary = [408,429,500,503,504].includes(response.status);
-    throw new LookupFailure(temporary ? "The public profile service is temporarily unavailable."
-      : response.status === 404 ? "No public trading wallet was found for this address."
-      : "The public wallet evidence could not be verified.",temporary);
+  let value:unknown;
+  try {
+    value = await walletApi("resolve-wallet?"+new URLSearchParams({address}),{signal});
+  } catch (error) {
+    if (!(error instanceof WalletError)) throw error;
+    const retry = temporary(error);
+    throw new LookupFailure(retry ? "The public profile service is temporarily unavailable."
+      : error.status === 404 ? "No public trading wallet was found for this address."
+      : "The public wallet evidence could not be verified.",retry);
   }
-  const value:unknown = await response.json().catch(() => null);
   if (!isWalletLookup(value) || !Number.isFinite(Date.parse(value.observed_at)) || value.requested_address !== address
       || (value.trading_wallet === address && value.wallet_type !== null))
     throw new LookupFailure("The public wallet evidence could not be verified.",false);

@@ -1,6 +1,6 @@
 import {test, expect} from "@playwright/test";
 
-test("public wallet remains view only across rename, reload and removal", async ({page}) => {
+test("public wallet remains view only across rename, reload and removal", {tag:"@public-provider"}, async ({page}) => {
   const title="Wallet QA "+Date.now();
   // Read an unrelated current public board participant in this disposable namespace.
   const board=await page.request.get("/api/leaderboard?period=week");
@@ -38,7 +38,7 @@ test("failed refresh retains wallet-specific timestamps and partial results", as
     attempt++;
     if(attempt===2) return r.fulfill({status:503,json:{error:"Provider interrupted."}});
     const stamp="2026-03-01T10:00:00Z";
-    const portfolio={usdc:"3.25",observed_at:stamp};
+    const portfolio={source:"Polymarket Predictions Data API v2",stale:false,usdc:"3.25",observed_at:stamp};
     const positions={wallet_id:id,address:item.address,currency:"USDC",cursor:null,next_cursor:null,limit_reached:false,
       source:"Polymarket Predictions Data API v2",stale:false,items:[],more:false,observed_at:stamp};
     return r.fulfill({json:{...item,portfolio:attempt===3?{unavailable:true}:portfolio,positions}});
@@ -52,7 +52,8 @@ test("failed refresh retains wallet-specific timestamps and partial results", as
   await page.getByRole("button",{name:"Retry",exact:true}).click();
   await expect(page.locator("#wallet-detail")).toContainText("Some public data could not be refreshed");
   await expect(page.locator("#wallet-detail")).toContainText("3.25 USDC · Last available result");
-  await expect(page.locator("#wallet-detail small")).toHaveText("Observed 2026-03-01T10:00:00.000Z");
+  await expect(page.locator("#wallet-detail small time")).toHaveAttribute("datetime","2026-03-01T10:00:00Z");
+  await expect(page.locator(".portfolio-value strong")).toHaveText("3.25 USDC");
   await page.getByRole("button",{name:"Retry",exact:true}).click();
   await expect(page.locator("#wallet-detail")).toContainText("3.25 USDC · Observed");
 });

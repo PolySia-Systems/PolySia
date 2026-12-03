@@ -15,7 +15,7 @@ async function setup(page) {
   await page.route("**/api/watched",r=>r.fulfill({json:{wallets}}));
   await page.route("**/api/watch-view?*",r=>{
     const wallet = wallets.find(w=>w.id===new URL(r.request().url()).searchParams.get("id"));
-    return r.fulfill({json:{...wallet,portfolio:{usdc:"3.10",observed_at:stamp},positions:receipt(wallet)}});
+    return r.fulfill({json:{...wallet,portfolio:{source:"Polymarket Predictions Data API v2",stale:false,usdc:"3.10",observed_at:stamp},positions:receipt(wallet)}});
   });
 }
 
@@ -87,11 +87,12 @@ test("wrong query, currency or page identity cannot replace evidence; cursor exp
 
 test("a late continuation cannot overwrite a newly selected wallet",async({page})=>{
   await setup(page);
-  let start, release;
+  let start, release, completed;
+  const settled = new Promise(resolve=>{completed=resolve});
   const started = new Promise(resolve=>{start=resolve});
   const held = new Promise(resolve=>{release=resolve});
   await page.route("**/api/watch-positions?*",async r=>{
-    start(); await held; await r.fulfill({json:receipt(wallets[0],"issued")});
+    start(); await held; try {await r.fulfill({json:receipt(wallets[0],"issued")})} finally {completed()}
   });
   await page.goto("/accounts");
   await page.getByRole("button",{name:"Next positions"}).click();
@@ -99,7 +100,7 @@ test("a late continuation cannot overwrite a newly selected wallet",async({page}
   await page.getByRole("button",{name:"Elm",exact:true}).click();
   const panel=page.getByRole("region",{name:"Open Predictions positions"});
   await expect(panel).toContainText("Elm market 1");
-  release();
+  release(); await settled;
   await expect(page.getByRole("heading",{name:"Elm",exact:true})).toBeVisible();
   await expect(panel).toContainText("Elm market 1");
   await expect(panel).not.toContainText("Birch");
