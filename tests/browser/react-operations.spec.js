@@ -33,10 +33,14 @@ test("the built Operations journey is accessible and its classic route stays usa
 test("unknown release submission waits for a new observation before another request", async ({page})=>{
   const id="a".repeat(32), target="b".repeat(40);
   let submits=0;
+  let unavailable=false;
   let observed={phase:"staged",id,target};
-  await page.route("**/api/release-status",route=>route.fulfill({json:observed}));
+  await page.route("**/api/release-status",route=>unavailable
+    ? route.fulfill({status:503,json:{error:"Offline during reconciliation"}})
+    : route.fulfill({json:observed}));
   await page.route("**/api/release-request",route=>{
     submits++;
+    unavailable=true;
     expect(route.request().postDataJSON()).toEqual({id});
     observed={phase:"requested",id,target};
     return route.abort();
@@ -45,6 +49,7 @@ test("unknown release submission waits for a new observation before another requ
   await page.getByRole("button",{name:"Install staged release"}).click();
   await expect(page.locator("#update-status")).toContainText("Installation request unconfirmed");
   await expect(page.locator("#update-apply")).toBeHidden();
+  unavailable=false;
   await page.locator("#update-refresh").click();
   await expect(page.locator("#update-status")).toContainText("Request saved");
   expect(submits).toBe(1);
