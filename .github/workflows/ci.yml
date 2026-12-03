@@ -22,6 +22,9 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: git diff --check "$BASE_SHA" HEAD
 
+      - name: Verify the read-only observer transport and receipt contracts
+        run: python3 -m unittest -v tests.test_readonly_orders.Reading
+
       - name: Build locked environment and run database failure checks
         env:
           POLYSIA_PROJECT: polysia-ci
