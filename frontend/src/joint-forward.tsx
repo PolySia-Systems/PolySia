@@ -129,7 +129,7 @@ function Detail({id}:{id:string}) {
   return <>
     <div className="forward-toolbar"><a href={accountUrl("")}>All shared accounts</a>
       <Button variant="outline" disabled={busy || query.isFetching} onClick={()=>void refresh()}>{query.isFetching ? "Reading account…" : "Refresh account"}</Button></div>
-    {(query.isError || error) && <div role="alert" className="forward-warning">{error || errorText(query.error)}
+    {(query.isError || error) && <div role="alert" className="forward-warning">{query.isError ? errorText(query.error) : error}
       {report && " Showing the last verified account read at "+utc(query.dataUpdatedAt)+"."} Refresh the account before changing controls.</div>}
     {report && state && <>
       <section className="forward-balance"><div><h2>{state.restore_hold ? "Restored account on hold" : state.capacity_reached ? "Observation capacity reached" :
