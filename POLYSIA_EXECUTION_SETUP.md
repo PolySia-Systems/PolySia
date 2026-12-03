@@ -14,7 +14,7 @@ Implementation, independent qualification and UI work may proceed in parallel wh
 
 Use two bounded correction rounds by default. Change method or record new evidence and budget for an extension. Stop routine polish when it no longer improves the outcome. On any consequential foundation change, obtain acknowledgment of the owning revision before affected work continues.
 
-In `tests/browser`, Playwright discovers all `*.spec.js`. The required Repository check runs `npm test -- --grep-invert @public-provider` after seeding its isolated database. Only cases that need current public provider data use the `@public-provider` tag. For either suite, set `POLYSIA_TEST_URL` to the candidate in a disposable nontrading namespace. Run the tagged suite there with `npm test -- --grep @public-provider`. These browser journeys can create or remove bookmarks, drafts and Shadow runs. The runner checks the application identity before running tests and rejects the owner installation.
+In `tests/browser`, Playwright discovers all `*.spec.js`. The required Repository check runs `npm test -- --grep-invert @public-provider` after seeding its isolated database. Only cases that need current public provider data use the `@public-provider` tag. For either suite, set `POLYSIA_TEST_URL` to the candidate in a disposable nontrading namespace. Run the tagged suite there with `npm test -- --grep @public-provider`. These browser journeys can create or remove bookmarks, drafts and Shadow runs. The runner checks the application identity before running tests and rejects the owner installation. With no application or network available, `npm run test:offline` exercises the self-contained Explore fixture using local assets and an intercepted origin.
 
 ## Qualify the harness
 
