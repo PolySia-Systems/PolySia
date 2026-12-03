@@ -30,30 +30,24 @@ jobs:
           python3 tools/ops.py start
           python3 tools/ops.py status --json
           python3 tools/ops.py check --json
-      - name: Exercise engine and reject deficient results
-        run: |
-          image=$(docker compose --project-name polysia-ci images -q app)
-          test -n "$image"
-          docker run --rm --network none -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" "$image" python -m unittest -v tests/test_engine_probe.py
-      - name: Check discovery contracts and concurrent draft edits
-        run: |
-          docker compose --project-name polysia-ci run --rm --no-deps -T -e POLYSIA_TEST_DATABASE=1 -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" app python -m unittest -v tests/test_discovery.py tests/test_wallet_identity.py tests/test_watch_overview.py tests/test_wallet_positions.py tests/test_explore.py tests/test_selection_review.py
-      - name: Exercise Shadow reservations, recovery and worker ownership
+      - name: Discover and run deterministic Python tests
         run: |
           docker compose --project-name polysia-ci stop shadow-worker
-          docker compose --project-name polysia-ci run --rm --no-deps -T -e POLYSIA_SHADOW_TEST_DB=1 -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" app python -m unittest discover -s tests -p test_shadow_cycle.py -v
-          docker compose --project-name polysia-ci run --rm --no-deps -T -e POLYSIA_SHADOW_TEST_DB=1 -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" app python -m unittest discover -s tests -p test_shadow_burst.py -v
-      - name: Exercise joint Shadow replay cash, finite depth and restart
-        run: |
-          docker compose --project-name polysia-ci run --rm --no-deps -T -e POLYSIA_SHADOW_TEST_DB=1 -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" app python -m unittest discover -s tests -p test_joint_shadow.py -v
+          # PostgreSQL is available through the Unix socket. Disable network access
+          # for every backend test, including the engine and provider doubles.
+          docker compose --project-name polysia-ci -f compose.yaml -f - run --rm --no-deps -T \
+            -e POLYSIA_TEST_DATABASE=1 -e POLYSIA_SHADOW_TEST_DB=1 -e POLYSIA_BACKUP_TEST_DB=1 \
+            -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" app python -m unittest discover -s tests -v <<'OFFLINE'
+          services:
+            app:
+              network_mode: none
+              ports: !reset []
+          OFFLINE
       - name: Seed isolated replay and period-report owner journeys
         run: |
           docker compose --project-name polysia-ci run --rm --no-deps -T -e POLYSIA_SHADOW_TEST_DB=1 -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" app python -m tests.seed_joint_ui
           docker compose --project-name polysia-ci run --rm --no-deps -T -e POLYSIA_SHADOW_TEST_DB=1 -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" app python -m tests.seed_period_report
 
-      - name: Verify the owner backup snapshot and schema interlocks
-        run: |
-          docker compose --project-name polysia-ci run --rm --no-deps -T -e POLYSIA_BACKUP_TEST_DB=1 -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" app python -m unittest discover -s tests -p test_owner_backup.py -v
       - name: Check editor integrity and recovery in Chromium
         working-directory: tests/browser
         env:
