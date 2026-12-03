@@ -132,9 +132,43 @@ def qualified_images(install, before, image):
           "The installed or target image differs from the reviewed pair.")
 
 
+REHEARSAL_LABEL = "org.polysia.rehearsal"
+
+
+def remember_clone(install, clone):
+    path = install.control/"rehearsal.json"
+    check(not path.exists() and re.fullmatch(r"polysia-r-[a-f0-9]{30}",clone) and clone != install.project,
+          "Unexpected or unfinished rehearsal project.")
+    for kind in ("container","volume","network"):
+        check(not command("docker",kind,"ls",*(["-a"] if kind == "container" else []),"-q","--filter",
+                          f"label=com.docker.compose.project={clone}"), "Rehearsal project already exists.")
+    write_json(path, dict(owner=install.project, clone=clone), 0o600)
+
+
+def reap_clone(install):
+    path = install.control/"rehearsal.json"
+    if not path.exists():
+        return
+    record = json.loads(path.read_text())
+    clone = record["clone"]
+    check(record["owner"] == install.project and clone != install.project
+          and re.fullmatch(r"polysia-r-[a-f0-9]{30}",clone), "Invalid private rehearsal ownership record.")
+    ids = command("docker","container","ls","-aq","--filter",f"label={REHEARSAL_LABEL}={clone}").splitlines()
+    for ident in ids:
+        c = inspect("container",ident)
+        check(c["Name"] in (f"/{clone}-probe-app",f"/{clone}-probe-worker")
+              and c["Config"]["Labels"].get(REHEARSAL_LABEL) == clone, "Unrecognized rehearsal service.")
+        command("docker","rm","-f",ident)
+    # This project was generated exclusively by restore() and persisted before
+    # its first Compose command. Never use a caller-supplied project for removal.
+    maintenance.compose(clone,"down","--volumes",stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    path.unlink()
+    sync_directory(install.control)
+
+
 def boot_clone(project, image, revision):
     """Run both real service entrypoints on the fenced, network-isolated restore."""
-    opts = ["docker","run","-d","--network","none","--cap-drop","ALL",
+    opts = ["docker","run","-d","--label",REHEARSAL_LABEL+"="+project,"--network","none","--cap-drop","ALL",
             "--mount",f"type=volume,source={project}_socket,target=/var/run/postgresql,readonly",
             "--tmpfs","/run/polysia-update/state:rw,nosuid,nodev,size=1m",
             "--tmpfs","/run/polysia-update/inbox:rw,nosuid,nodev,size=1m",
@@ -143,7 +177,7 @@ def boot_clone(project, image, revision):
     started = []
     try:
         # Never pass the production update volumes or the source database socket.
-        app = command(*opts,image)
+        app = command(*opts,"--name",project+"-probe-app",image)
         started.append(app)
         deadline = time.monotonic() + 40
         while time.monotonic() < deadline:
@@ -161,7 +195,7 @@ def boot_clone(project, image, revision):
             break
         else:
             raise UpdateError("Restored application did not reach readiness.")
-        worker = command(*opts, image, "python","-m","polysia.shadow","worker","--serve")
+        worker = command(*opts,"--name",project+"-probe-worker", image, "python","-m","polysia.shadow","worker","--serve")
         started.append(worker)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
@@ -177,6 +211,7 @@ def boot_clone(project, image, revision):
 
 
 def certify(install, archive, receipt, image):
+    reap_clone(install)
     ordinary_idle(install)
     old, _ = validate_sources(install)
     check((install.root/"current").resolve() == old, "The current release is not the qualified base.")
@@ -195,9 +230,8 @@ def certify(install, archive, receipt, image):
         check(dump(install.project, key, archive=True) == receipt, "The installed source differs from the verified archive.")
         source_digest = dump(install.project, FULL_KEY)
         source_schema = dump(install.project, FULL_KEY, schema=True)
-    clone = maintenance.restore(archive, receipt)["project"]
-    check(re.fullmatch(r"polysia-r-[a-f0-9]{30}", clone) and clone != install.project, "Unexpected restore project.")
     try:
+        clone = maintenance.restore(archive, receipt, before_create=lambda name: remember_clone(install,name))["project"]
         check(dump(clone, FULL_KEY, schema=True) == source_schema,
               "The restore does not reproduce the full source schema.")
         clone_digest = dump(clone, FULL_KEY)
@@ -205,7 +239,7 @@ def certify(install, archive, receipt, image):
             boot_clone(clone, engine, revision)
             check(dump(clone, FULL_KEY) == clone_digest, "A schema, data or sequence change occurred on the restored clone.")
     finally:
-        maintenance.compose(clone, "down","--volumes", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        reap_clone(install)
     job = dict(version=2, id=uuid4().hex, phase="certified", base=BASE, target=TARGET, before=before,image=image,
                database=identity, archive=str(archive), archive_sha256=receipt, source_dump=source_digest,
                restore_dump=clone_digest, schema_dump=source_schema)
@@ -364,12 +398,16 @@ def main():
     cert.add_argument("archive",type=Path)
     cert.add_argument("--sha256",required=True)
     cert.add_argument("--target-image",required=True)
-    for action in ("apply","rollback","cancel","status"):
+    for action in ("apply","rollback","cancel","status","reap"):
         sub.add_parser(action)
     args = parser.parse_args()
     check(os.geteuid() == 0, "Use a trusted Linux host operator session.")
     install = Installation(args.project,args.port)
     with install.lock():
+        if args.action == "reap":
+            reap_clone(install)
+            print("Rehearsal cleanup complete.")
+            return
         if args.action == "certify":
             job = certify(install,args.archive,args.sha256,args.target_image)
         else:
