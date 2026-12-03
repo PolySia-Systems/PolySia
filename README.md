@@ -66,7 +66,7 @@ The same archive builder is available while the website is stopped. On the insta
 | [docs/acceptance.md](docs/acceptance.md) | Requirement IDs and scoped evidence status |
 | [docs/technical-baseline.md](docs/technical-baseline.md) | Dated official release findings and the small M0 integration proof |
 | [docs/capabilities.md](docs/capabilities.md) | Task-specific skill/tool choices, provenance and installation proof |
-| [.codex/config.toml](.codex/config.toml) | Small project-level agent-concurrency configuration, project model preferences and agent concurrency |
+| [.codex/config.toml](.codex/config.toml) | Project model preferences and support-agent routing |
 | [.codex/agents/polysia-executor.toml](.codex/agents/polysia-executor.toml) | Executor role definition |
 | [.codex/agents/polysia-reviewer.toml](.codex/agents/polysia-reviewer.toml) | Reviewer role definition; instructions alone are not a security sandbox |
 

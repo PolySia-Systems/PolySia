@@ -10,6 +10,8 @@ from polymarket import AsyncPublicClient
 from polymarket.errors import PolymarketError, RateLimitError, RequestRejectedError, UnexpectedResponseError, UserInputError
 from pydantic import ValidationError
 
+from polysia.workspace_http import WorkspaceError
+
 
 PAGE_SIZE = 12
 FRESH_SECONDS = 60
@@ -21,12 +23,6 @@ _retry_after = {}
 _latest_read = {}
 SOURCE = "Polymarket Predictions Data API v2"
 PNL_RANK_SCOPE = {"family":"predictions", "category":"overall", "metric":"pnl_rank"}
-
-
-class DiscoveryError(Exception):
-    def __init__(self, status, message):
-        super().__init__(message)
-        self.status = status
 
 
 def fresh_cached_read(key):
@@ -61,7 +57,7 @@ def public_read(key, operation, *, source=SOURCE, provider="data"):
         current = _cache.get(key)
         if current and monotonic() - current[0] <= MAX_STALE_SECONDS:
             return dict(current[1], stale=True)
-        raise DiscoveryError(503, "Public data is temporarily unavailable. Please try again shortly.")
+        raise WorkspaceError(503, "Public data is temporarily unavailable. Please try again shortly.")
 
     token = object()
     with _lock:
@@ -100,20 +96,20 @@ def public_read(key, operation, *, source=SOURCE, provider="data"):
             return stale_or_error()
     except UserInputError:
         invalidate()
-        raise DiscoveryError(400, "The continuation cursor is invalid for this query. Reload the first page.")
+        raise WorkspaceError(400, "The continuation cursor is invalid for this query. Reload the first page.")
     except RequestRejectedError as error:
         if error.status == 400 and key[0] == "board" and key[-1]:
             invalidate()
-            raise DiscoveryError(409, "This leaderboard cursor has expired or changed. Reload the first page.")
+            raise WorkspaceError(409, "This leaderboard cursor has expired or changed. Reload the first page.")
         with _lock:
             return stale_or_error()
-    except DiscoveryError as error:
+    except WorkspaceError as error:
         if error.status in (400, 404, 409, 502):
             invalidate()
         raise
     except (UnexpectedResponseError, ValidationError) as error:
         invalidate()
-        raise DiscoveryError(502, "The provider response is incompatible with the expected public data contract.") from error
+        raise WorkspaceError(502, "The provider response is incompatible with the expected public data contract.") from error
     except (TimeoutError, PolymarketError):
         with _lock:
             return stale_or_error()
@@ -166,14 +162,14 @@ def trader(address, period):
     failures = 0
     try:
         board = pnl_standing(address, period)
-    except DiscoveryError as error:
+    except WorkspaceError as error:
         if error.status != 503:
             raise
         board = {}
         failures += 1
     try:
         stats = public_read(("profile", address), profile)
-    except DiscoveryError as error:
+    except WorkspaceError as error:
         if error.status != 503:
             raise
         stats = {}
@@ -181,8 +177,8 @@ def trader(address, period):
 
     if not board.get("available") and not stats.get("available"):
         if failures:
-            raise DiscoveryError(503, "Wallet evidence is temporarily unavailable. Try again shortly.")
-        raise DiscoveryError(404, "Polymarket returned no standing or profile statistics for this address.")
+            raise WorkspaceError(503, "Wallet evidence is temporarily unavailable. Try again shortly.")
+        raise WorkspaceError(404, "Polymarket returned no standing or profile statistics for this address.")
     times = [value["observed_at"] for value in (board, stats) if value.get("available")]
     return {"address": address, "period": period, "name": board.get("name") or address,
             "rank": board.get("rank"), "volume_rank": board.get("volume_rank"),

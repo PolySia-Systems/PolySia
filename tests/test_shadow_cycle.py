@@ -3,7 +3,7 @@
 import asyncio
 from contextlib import contextmanager
 import os
-from importlib.util import find_spec
+from importlib.metadata import version
 from threading import Event
 from time import monotonic, sleep
 import unittest
@@ -46,8 +46,27 @@ class ShadowCycle(unittest.TestCase):
             return create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
                           policy=policy, source="replay", start_ms=START)
 
+    def test_creation_records_installed_packages_and_preserves_earlier_receipt(self):
+        earlier_versions = {"nautilus-trader": "2.0.0rc9", "polymarket-client": "0.20.0"}
+        with patch("polysia.foundation.installed_release", return_value={"packages": earlier_versions}):
+            earlier = self.run_id()
+        receipt = report(earlier, export=True)
+        self.assertEqual(receipt["config"]["engine_version"], earlier_versions["nautilus-trader"])
+        self.assertEqual(receipt["config"]["sdk_version"], earlier_versions["polymarket-client"])
+
+        current = report(self.run_id(), export=True)
+        self.assertEqual(current["config"]["engine_version"], version("nautilus-trader"))
+        self.assertEqual(current["config"]["sdk_version"], version("polymarket-client"))
+        self.assertEqual(current["journal"][0]["evidence"], current["config"])
+        self.assertEqual(report(earlier, export=True), receipt)
+
+        missing = {**earlier_versions, "polymarket-client": None}
+        with patch("polysia.foundation.installed_release", return_value={"packages": missing}):
+            with self.assertRaisesRegex(RuntimeError, "Missing installed package identity for polymarket-client"):
+                self.run_id()
+
     def test_directory_keeps_timestamp_ties_across_newer_insert(self):
-        from polysia.discovery_data import DiscoveryError
+        from polysia.workspace_http import WorkspaceError
         from polysia.shadow_workspace import run_page
 
         with foundation.connect() as db:
@@ -75,10 +94,9 @@ class ShadowCycle(unittest.TestCase):
                 self.assertEqual([row["id"] for row in second["runs"]], expected[50:])
                 self.assertIsNone(second["next_cursor"])
                 for cursor in ("", "bad", f"{2**63}:{expected[0]}", f"{START}:not-an-id"):
-                    with self.subTest(cursor=cursor), self.assertRaises(DiscoveryError):
+                    with self.subTest(cursor=cursor), self.assertRaises(WorkspaceError):
                         run_page({"cursor":cursor})
 
-    @unittest.skipUnless(find_spec("polysia.discovery_schema"), "requires integrated M1 saved-draft schema")
     def test_concurrent_activation_keeps_one_run_and_respects_removed_subscription(self):
         from polysia.discovery_schema import save_draft, save_selection
         save_selection(dict(address=LEADER, name="Shadow qualification"))

@@ -12,8 +12,9 @@ from uuid import uuid4
 from psycopg import sql
 from polymarket.errors import TransportError
 
-from polysia import discovery_api as api, discovery_data as data, discovery_schema as store
+from polysia import workspace_api as api, discovery_data as data, discovery_schema as store
 from polysia.foundation import connect
+from polysia.workspace_http import WorkspaceError
 
 
 ADDRESS = "0x" + "1" * 40
@@ -75,12 +76,12 @@ class DiscoveryTests(unittest.TestCase):
         with patch.object(data, "monotonic", return_value=190):
             fallback = data.public_read(key, unavailable)
         self.assertEqual(fallback, dict(initial, stale=True))
-        with patch.object(data, "monotonic", return_value=4000), self.assertRaises(data.DiscoveryError):
+        with patch.object(data, "monotonic", return_value=4000), self.assertRaises(WorkspaceError):
             data.public_read(key, unavailable)
 
     def test_partial_profile_preserves_unknown_and_zero(self):
         stats = {"available": True, "markets_traded": 0, "trade_count": 0, "observed_at": "2026-01-01T12:00:00Z"}
-        with patch.object(data, "public_read", side_effect=[data.DiscoveryError(503, "outage"), stats]):
+        with patch.object(data, "public_read", side_effect=[WorkspaceError(503, "outage"), stats]):
             detail = data.trader(ADDRESS, "week")
         self.assertTrue(detail["partial"])
         self.assertEqual(detail["stats"]["trade_count"], 0)
@@ -109,27 +110,27 @@ class PostgresTests(unittest.TestCase):
                 store.migrate(db)
                 store.migrate(db)
             body = store.draft_definition(draft())
-            with self.assertRaises(data.DiscoveryError):
+            with self.assertRaises(WorkspaceError):
                 store.save_draft(body)
             first = {"name": "Public observation", "address": ADDRESS, "period": "week", "rank": 4}
             store.save_selection(first)
             store.save_selection(dict(first, rank=7))
             saved = store.save_draft(body)
-            with self.assertRaises(data.DiscoveryError):
+            with self.assertRaises(WorkspaceError):
                 store.save_draft(body)
             edit = dict(body, revision=saved["revision"], budget_usd="50.00")
 
             def save_once():
                 try:
                     return store.save_draft(edit)["revision"]
-                except data.DiscoveryError as error:
+                except WorkspaceError as error:
                     return error.status
 
             with ThreadPoolExecutor(max_workers=2) as pool:
                 self.assertEqual(sorted(task.result() for task in [pool.submit(save_once), pool.submit(save_once)]),
                                  [2, 409])
             self.assertEqual(store.save_settings("day", 0), {"period": "day", "revision": 1})
-            with self.assertRaises(data.DiscoveryError):
+            with self.assertRaises(WorkspaceError):
                 store.save_settings("all", 0)
             workspace = store.workspace()
             self.assertEqual(workspace["period"], "day")

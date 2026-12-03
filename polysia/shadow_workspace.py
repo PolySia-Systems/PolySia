@@ -2,11 +2,11 @@
 
 from uuid import UUID
 
-from polysia.discovery_data import DiscoveryError
-from polysia.shadow_directory import read_page
 from polysia.shadow import report
 from polysia.shadow_cycle import control
+from polysia.shadow_directory import read_page
 from polysia.shadow_store import activate_draft, subscribe
+from polysia.workspace_http import WorkspaceError
 
 ROUTES = {"runs": "GET", "run": "GET", "run-export": "GET", "activate": "POST",
           "pause": "POST", "resume": "POST", "supervise": "POST", "unsupervise": "POST"}
@@ -16,7 +16,7 @@ def identifier(value):
     try:
         return UUID(str(value))
     except (TypeError, ValueError):
-        raise DiscoveryError(400, "Invalid draft or run identifier.")
+        raise WorkspaceError(400, "Invalid draft or run identifier.")
 
 
 def summary(run_id, config, state):
@@ -27,11 +27,11 @@ def summary(run_id, config, state):
 
 def run_page(fields):
     if set(fields) - {"cursor"}:
-        raise DiscoveryError(400, "The run directory accepts one continuation cursor.")
+        raise WorkspaceError(400, "The run directory accepts one continuation cursor.")
     try:
         rows, following = read_page(fields.get("cursor"))
     except ValueError as exc:
-        raise DiscoveryError(400, "Invalid run directory cursor.") from exc
+        raise WorkspaceError(400, "Invalid run directory cursor.") from exc
     return {"runs":[summary(*row) for row in rows], "next_cursor":following}
 
 
@@ -40,12 +40,12 @@ def dispatch(name, fields):
         return run_page(fields)
     if name == "activate":
         if set(fields) != {"draft","revision"} or type(fields["revision"]) is not int or fields["revision"] < 1:
-            raise DiscoveryError(400,"Select a saved draft revision.")
+            raise WorkspaceError(400,"Select a saved draft revision.")
         draft_id = identifier(fields["draft"])
         try:
             run = activate_draft(str(draft_id), fields["revision"])
         except ValueError as exc:
-            raise DiscoveryError(409,str(exc))
+            raise WorkspaceError(409,str(exc))
         return {"run":str(run)}
     dates = None
     if name == "run-export" and set(fields) == {"run","from","through"}:
@@ -54,23 +54,23 @@ def dispatch(name, fields):
         try:
             bounds(*dates)
         except ValueError as exc:
-            raise DiscoveryError(400, str(exc)) from exc
+            raise WorkspaceError(400, str(exc)) from exc
     elif set(fields) != {"run"}:
-        raise DiscoveryError(400,"One Shadow run identifier is required.")
+        raise WorkspaceError(400,"One Shadow run identifier is required.")
     run = identifier(fields["run"])
     try:
         result = report(run, export=name == "run-export", dates=dates)
     except ValueError as exc:
-        raise DiscoveryError(404, str(exc)) from exc
+        raise WorkspaceError(404, str(exc)) from exc
     try:
         if name in ("supervise", "unsupervise"):
             subscribe(run, name == "supervise")
             return report(run)
         if name in ("pause","resume"):
             if result["config"]["source"] != "public":
-                raise DiscoveryError(409,"Use the explicit replay clock in the operator command for replay runs.")
+                raise WorkspaceError(409,"Use the explicit replay clock in the operator command for replay runs.")
             control(run,name)
             result = report(run)
         return result
     except ValueError as exc:
-        raise DiscoveryError(409, str(exc)) from exc
+        raise WorkspaceError(409, str(exc)) from exc

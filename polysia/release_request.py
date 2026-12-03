@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import re
 
-from polysia.discovery_data import DiscoveryError
+from polysia.workspace_http import WorkspaceError
 
 
 ROOT = Path("/run/polysia-update")
@@ -17,9 +17,9 @@ def notice():
     except FileNotFoundError:
         return {"phase": "unconfigured"}
     except (OSError, ValueError):
-        raise DiscoveryError(503, "Release information is unavailable. Try again.")
+        raise WorkspaceError(503, "Release information is unavailable. Try again.")
     if not isinstance(data, dict) or not re.fullmatch(r"[a-f0-9]{32}", str(data.get("id", ""))):
-        raise DiscoveryError(503, "Invalid release information. Contact the operator.")
+        raise WorkspaceError(503, "Invalid release information. Contact the operator.")
     if data["phase"] == "staged" and (ROOT / "inbox" / data["id"]).is_dir():
         return dict(data, phase="requested")
     return data
@@ -33,17 +33,17 @@ def request(fields):
             fcntl.flock(lock, fcntl.LOCK_SH)
             return accept(fields)
     except FileNotFoundError:
-        raise DiscoveryError(409, "No release has been staged.")
+        raise WorkspaceError(409, "No release has been staged.")
 
 
 def accept(fields):
     data = notice()
     if set(fields) != {"id"} or fields["id"] != data.get("id") or not data.get("id"):
-        raise DiscoveryError(409, "The staged release changed. Refresh before updating.")
+        raise WorkspaceError(409, "The staged release changed. Refresh before updating.")
     if data["phase"] in ("requested", "applying", "verified"):
         return data
     if data["phase"] != "staged":
-        raise DiscoveryError(409, "Have the operator resolve the recorded failure first.")
+        raise WorkspaceError(409, "Have the operator resolve the recorded failure first.")
     inbox = ROOT / "inbox"
     try:
         (inbox / data["id"]).mkdir(mode=0o700, exist_ok=True)
@@ -53,5 +53,5 @@ def accept(fields):
         finally:
             os.close(fd)
     except OSError:
-        raise DiscoveryError(503, "The release request could not be saved. Retry from Operations.")
+        raise WorkspaceError(503, "The release request could not be saved. Retry from Operations.")
     return notice()

@@ -8,6 +8,7 @@ from uuid import uuid4
 from polymarket.errors import TransportError, UnexpectedResponseError
 
 from polysia import discovery_data as data, explore
+from polysia.workspace_http import WorkspaceError
 
 
 class ExploreTests(TestCase):
@@ -17,27 +18,27 @@ class ExploreTests(TestCase):
         async def healthy(_):
             return {"ok":True}
         with patch.object(data, "_retry_after", {}):
-            with self.assertRaises(data.DiscoveryError):
+            with self.assertRaises(WorkspaceError):
                 data.public_read(("perps-limit",str(uuid4())), limited, provider="perps")
             for provider in ("data","gamma"):
                 self.assertTrue(data.public_read(("read",str(uuid4())), healthy, provider=provider)["ok"])
-            with self.assertRaises(data.DiscoveryError):
+            with self.assertRaises(WorkspaceError):
                 data.public_read(("perps-limit",str(uuid4())), healthy, provider="perps")
 
     def test_incompatible_source_is_distinct_from_transient_outage(self):
         for error, expected in ((TransportError("outage"), 503), (UnexpectedResponseError("schema"), 502)):
             async def fail(client):
                 raise error
-            with self.assertRaises(data.DiscoveryError) as caught:
+            with self.assertRaises(WorkspaceError) as caught:
                 data.public_read(("test", str(uuid4())), fail)
             self.assertEqual(caught.exception.status, expected)
 
     def test_perps_rejects_mismatched_window_and_invalid_offset(self):
         with patch.object(explore, "perps_get", return_value={"window":"day", "sort_by":"pnl"}):
-            with self.assertRaises(data.DiscoveryError) as caught:
+            with self.assertRaises(WorkspaceError) as caught:
                 explore.perps("week")
             self.assertEqual(caught.exception.status, 502)
-        with self.assertRaises(data.DiscoveryError) as caught:
+        with self.assertRaises(WorkspaceError) as caught:
             explore.perps("week", cursor="1000")
         self.assertEqual(caught.exception.status, 400)
 

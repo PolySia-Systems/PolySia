@@ -1,5 +1,4 @@
-# Project-scoped starting configuration for current Codex clients.
-# Verify the actual installed client's schema and project trust at M0.
+# Project-scoped Codex preferences. Verify effective routing in the installed client.
 # Project model preferences; permissions and authenticated access are inherited.
 # This file neither grants external/financial authority nor installs plugins.
 

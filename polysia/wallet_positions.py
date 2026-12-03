@@ -3,6 +3,7 @@
 from polymarket.errors import RequestRejectedError, UnexpectedResponseError, UserInputError
 
 from polysia import discovery_data
+from polysia.workspace_http import WorkspaceError
 
 
 def position_amount(amount):
@@ -20,9 +21,9 @@ def position_page(wallet, cursor=None):
     prefix = ("watch-positions", wallet["id"], address)
     if cursor is not None:
         if not valid_cursor(cursor):
-            raise discovery_data.DiscoveryError(400, "Invalid position cursor. Start again at the first page.")
+            raise WorkspaceError(400, "Invalid position cursor. Start again at the first page.")
         if not discovery_data.issued_continuation(prefix, cursor):
-            raise discovery_data.DiscoveryError(409, "This position cursor has expired or changed. Start again at the first page.")
+            raise WorkspaceError(409, "This position cursor has expired or changed. Start again at the first page.")
 
     async def positions(client):
         query = client.list_positions(user=address, status="OPEN", page_size=15)
@@ -31,7 +32,7 @@ def position_page(wallet, cursor=None):
         except (RequestRejectedError, UserInputError) as error:
             if cursor and (isinstance(error, UserInputError) or error.status == 400):
                 discovery_data.discard_rejected_continuation(prefix, cursor)
-                raise discovery_data.DiscoveryError(409, "This position cursor has changed. Start again at the first page.") from error
+                raise WorkspaceError(409, "This position cursor has changed. Start again at the first page.") from error
             raise
         following = page.next_cursor
         ids = {p.asset_id for p in page.items}
