@@ -137,7 +137,7 @@ def report(run):
     reserve = D(state["pending"]["reserve_usd"]) if state["pending"] else D(0)
     finished = config["mode"] == "joint_shadow_replay" and state["cursor"] == len(config["schedule"]) and not state["pending"]
     return dict(joint_replay=str(run), request=request, config=config, state=state,
-                reserved_usd=str(reserve), shared_spendable_usd=str(D(state["cash_usd"]) - reserve),
+                reserved_usd=str(reserve), shared_spendable_usd="0" if state.get("disputes") else str(D(state["cash_usd"]) - reserve),
                 finished=finished)
 
 
@@ -145,7 +145,7 @@ def _settle(state, when):
     for member_id, member in state["members"].items():
         for asset, lot in member["lots"].items():
             due = lot.get("return_due_ms")
-            if due is None or lot.get("returned_ms") is not None or due > when:
+            if due is None or lot.get("returned_ms") is not None or due > when or asset in state.get("disputes", {}):
                 continue
             value = D(lot["receivable_usd"])
             state["cash_usd"] = str(D(state["cash_usd"]) + value)
@@ -170,7 +170,7 @@ def _resolve(state, event):
             if lot["entered_ms"] > event["source_ms"]:
                 raise ValueError("Terminal evidence predates a simulated fill. Correct the tape under a new ID.")
             value = D(lot["shares"]) * payout
-            lot.update(shares="0", receivable_usd=str(value), payout=str(payout),
+            lot.update(settlement_shares=lot["shares"], shares="0", receivable_usd=str(value), payout=str(payout),
                        return_due_ms=event["received_ms"] + 60000)
     return "modeled resolution"
 
@@ -380,6 +380,8 @@ def control(run, action, member_id=None, *, expected=None):
                     state["journal"].append(dict(pending, kind="unsent_entry_suppressed"))
                     state.update(pending=None, cursor=state["cursor"] + 1)
             elif member["paused"]:
+                if state.get("disputes"):
+                    raise ValueError("Shared entries are held by unresolved settlement evidence.")
                 if cfg["mode"] == "joint_shadow_forward" and (state["restore_hold"] or not state["supervised"]
                                                               or state["capacity_reached"]):
                     raise ValueError("Inspect restored state, enable observation and verify capacity before resuming entries.")

@@ -10,6 +10,7 @@ from polysia import joint_shadow as ledger
 from polysia import shadow_public
 from polysia.foundation import connect, required_package_version, validate_mode
 from polysia.joint_tape import SALE_PRIORITY, canonical_revisions, schedule
+from polysia.public_identity import public_trade_key, same_source_facts
 from polysia.shadow_cycle import MAX_DELAY_MS, number
 from polysia.shadow_store import ObsoletePoll, PollOwner, check_generation, now_ms, reserve_subscription_slots
 
@@ -92,7 +93,10 @@ def holdings(cfg, state, leader):
         if definition["leader"] != leader:
             continue
         for asset, lot in state["members"][key]["lots"].items():
-            if Decimal(lot["shares"]) and asset not in state["terminal"]:
+            if asset in state["terminal"] or asset in state.get("disputes", {}):
+                lots[asset] = dict(size=lot["shares"], condition=lot["condition"], outcome_index=lot["outcome_index"],
+                                   resolved=True, monitor_resolution=True)
+            elif Decimal(lot["shares"]):
                 lots[asset] = dict(size=lot["shares"], condition=lot["condition"],
                                    outcome_index=lot["outcome_index"], resolved=False)
     return lots
@@ -125,8 +129,77 @@ def keep_event(state, event):
                      (event["side"] == "SELL" and count < OBSERVATION_LIMIT + EXIT_TAIL))
 
 
+def dispute(state, asset, when, reason, evidence):
+    disputes = state.setdefault("disputes", {})
+    if asset in disputes:
+        return
+    returned = sum((Decimal(j["returned_usd"]) for j in state["journal"]
+                    if j["kind"] == "capital_return" and j["asset"] == asset), Decimal(0))
+    record = dict(reason=reason, received_ms=when, evidence=evidence, restricted_return_usd=str(returned))
+    disputes[asset] = record
+    state["journal"].append(dict(record, kind="settlement_disputed", asset=asset))
+    for member in state["members"].values():
+        if asset in member["lots"]:
+            member["lots"][asset]["settlement_disputed"] = True
+        member.update(gap=True, paused=True)
+
+
+def inspect_terminal_batch(state, batches, when):
+    """Compare every participant's affirmative terminal evidence before maturing or posting any payout."""
+    assets = {asset for member in state["members"].values() for asset in member["lots"]}
+    incoming = [e for wallet, (rows, *_rest) in batches.items() for e in rows
+                if e["leader"] == wallet and e["side"] == "RESOLVE"]
+    inspecting = assets | {e["asset"] for e in incoming}
+    for asset in inspecting:
+        if asset in state.get("disputes", {}):
+            continue
+        lots = [m["lots"][asset] for m in state["members"].values() if asset in m["lots"]]
+        events = [e for e in (*state["observations"], *incoming) if e["side"] == "RESOLVE" and e["asset"] == asset]
+        conditions = {lot["condition"] for lot in lots}
+        outcomes = {lot["outcome_index"] for lot in lots}
+        payouts = set()
+        evidence = []
+        prior = state["terminal"].get(asset)
+        if prior:
+            payouts.add(Decimal(prior["payout"]))
+            evidence.append(dict(prior, basis="recorded terminal"))
+        issue = None
+        for event in events:
+            conditions.add(event.get("condition"))
+            if event.get("outcome_index") is not None:
+                outcomes.add(event["outcome_index"])
+            evidence.append({k:event.get(k) for k in ("leader","id","source_ms","condition","outcome_index","payout")})
+            try:
+                payouts.add(number(event["payout"], maximum=Decimal(1), places=6, zero=True))
+            except (KeyError, ValueError):
+                issue = "unusable terminal payout"
+            if (event["source_ms"] > event["received_ms"] or any(l["entered_ms"] > event["source_ms"] for l in lots)
+                    or event.get("lifecycle", "resolved") != "resolved"):
+                issue = "inconsistent terminal lifecycle or source time"
+        if len(conditions) != 1 or None in conditions or len(outcomes) > 1 or len(payouts) > 1:
+            issue = "conflicting terminal payout or outcome identity"
+        for wallet, (_rows, _clipped, _received, metadata, _error) in batches.items():
+            for condition in conditions:
+                detail = metadata.get(condition, {})
+                status = detail.get("status", "unavailable")
+                if status in ("challenged", "disputed", "arbitration") or (payouts and (
+                        status not in ("resolved", "unavailable") or
+                        (status == "resolved" and detail.get("payouts_available") is False))):
+                    issue = "conflicting provider resolution metadata"
+                    evidence.append(dict(detail, leader=wallet, condition=condition))
+        if issue:
+            dispute(state, asset, when, issue, evidence)
+
+
 def ingest(cfg, state, batches, when):
-    seen = {(e["leader"], e["id"]):i for i,e in enumerate(state["observations"])}
+    inspect_terminal_batch(state, batches, when)
+    seen = {}
+    trades = {}
+    for i, event in enumerate(state["observations"]):
+        seen[(event["leader"], event["id"])] = i
+        key = public_trade_key(event)
+        if key is not None:
+            trades.setdefault((event["leader"], key), i)
     books = {}
     def book_facts(book):
         return tuple(Decimal(book[k]) if book.get(k) is not None else None
@@ -146,9 +219,15 @@ def ingest(cfg, state, batches, when):
                 continue
             identity = (leader, event["id"])
             previous_index = seen.get(identity)
+            trade_key = public_trade_key(event)
+            if previous_index is None and trade_key is not None:
+                previous_index = trades.get((leader, trade_key))
             if previous_index is not None:
                 prior = state["observations"][previous_index]
-                if any(event.get(k) != prior.get(k) for k in SOURCE_FACTS):
+                keys = SOURCE_FACTS
+                if prior["side"] == event["side"] == "RESOLVE":
+                    keys = ("asset", "condition", "outcome_index", "payout")
+                if not same_source_facts(prior, event, keys):
                     issue = "conflicting observation identity"
                     if previous_index not in state["invalid_observations"]:
                         state["invalid_observations"].append(previous_index)
@@ -158,6 +237,8 @@ def ingest(cfg, state, batches, when):
                 continue
             index = len(state["observations"])
             seen[identity] = index
+            if trade_key is not None:
+                trades[(leader, trade_key)] = index
             new.append(event)
             state["observations"].append(event)
             book = event.get("book")
@@ -191,6 +272,25 @@ def ingest(cfg, state, batches, when):
     return issues
 
 
+def revalidated(event, rows):
+    field = "ask" if event["side"] == "BUY" else "bid"
+    key = public_trade_key(event)
+    original = event.get("book") or {}
+    if not original.get("hash"):
+        return False
+    for row in rows:
+        if row["id"] != event["id"] and (key is None or public_trade_key(row) != key):
+            continue
+        book = row.get("book") or {}
+        if not same_source_facts(event, row, SOURCE_FACTS) or not book.get("hash"):
+            return False
+        if original["hash"] != book["hash"] or original["source_ms"] != book.get("source_ms"):
+            return False
+        return all(book.get(k) is not None and original.get(k) is not None and Decimal(book[k]) == Decimal(original[k])
+                   for k in (field, field + "_size", "minimum", "tick"))
+    return False
+
+
 def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=None):
     when = now_ms()
     index, key = state["queue"][state["cursor"]]
@@ -201,15 +301,12 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=Non
                    for rows in rows_by_wallet.values() for r in rows)
     if pending:
         fresh = when - min(pending["source_ms"], pending["order"]["book"]["source_ms"]) <= MAX_DELAY_MS
-        suppressed = not fresh or terminal or leader in issues or index in state["invalid_observations"]
+        suppressed = (not fresh or terminal or leader in issues or index in state["invalid_observations"]
+                      or asset in state.get("disputes", {}) or (side == "BUY" and bool(state.get("disputes"))))
+        if pending["poll_token"] != owner.token:
+            suppressed |= not revalidated(event, rows_by_wallet[leader])
         if side == "BUY":
-            repeated = next((r for r in rows_by_wallet[leader] if r["id"] == event["id"]), None)
-            book = repeated and repeated.get("book")
-            old_book = event.get("book") or {}
-            interrupted = pending["poll_token"] != owner.token
-            suppressed |= (state["members"][key]["paused"] or shadow_public.increase_superseded(event, rows_by_wallet[leader])
-                           or (interrupted and (not book or not book.get("hash") or any(
-                               book.get(f) != old_book.get(f) for f in ("hash", "ask", "ask_size", "source_ms")))))
+            suppressed |= state["members"][key]["paused"] or shadow_public.increase_superseded(event, rows_by_wallet[leader])
         if suppressed:
             discard_pending(state, "public evidence expired, changed, incomplete or superseded")
         elif result is None:
@@ -218,7 +315,9 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=Non
             ledger._post(state, result)
     else:
         state["clock_ms"] = max(state["clock_ms"], event["received_ms"])
-        if index in state["invalid_observations"]:
+        if asset in state.get("disputes", {}) or (side == "BUY" and state.get("disputes")):
+            decision = "settlement disputed; shared entries and affected outcome held"
+        elif index in state["invalid_observations"]:
             decision = "conflicting public evidence"
         elif event["source_ms"] > event["received_ms"]:
             decision = "future source evidence"
@@ -241,10 +340,8 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=Non
             decision = event.get("reason", "unsupported action")
         elif terminal or leader in issues or when - event["source_ms"] > MAX_DELAY_MS:
             decision = "expired, incomplete or terminal public evidence"
-        elif side == "BUY" and not any(r["id"] == event["id"] and r.get("book") and event.get("book")
-                                       and r["book"].get("hash") and r["book"]["hash"] == event["book"].get("hash")
-                                       for r in rows_by_wallet[leader]):
-            decision = "entry no longer verified by this public observation poll"
+        elif not revalidated(event, rows_by_wallet[leader]):
+            decision = "trade no longer verified by this public observation poll"
         else:
             try:
                 number(event["shares"])

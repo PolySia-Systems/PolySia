@@ -125,6 +125,100 @@ class Forward(unittest.TestCase):
         self.assertTrue(all(m["gap"] and m["paused"] for m in state["members"].values()))
         self.assertEqual(state["invalid_observations"],[0])
 
+    def test_terminal_batch_disputes_before_maturity_after_return_and_consensus(self):
+        for scenario in ("same batch", "at maturity", "after return", "metadata", "agreement"):
+            with self.subTest(scenario=scenario):
+                run, gen = self.new((A,B))
+                try:
+                    self.clock += 10_001
+                    self.feed = {w:[trade(1,"BUY",w,self.clock,"8")] for w in (A,B)}
+                    forward.poll(run,gen)
+                    self.assertEqual(Decimal(joint.report(run)["state"]["cash_usd"]), 0)
+                    self.clock += 10_001
+                    def resolution(w, payout):
+                        return dict(trade(2,"SELL",w,self.clock,"1"),id="resolution:11",side="RESOLVE",
+                                    payout=payout,book=None)
+                    self.feed = {A:[resolution(A,"1.0")], B:[resolution(B,"0" if scenario=="same batch" else "1")]}
+                    forward.poll(run,gen)
+                    self.clock += 61_000
+                    if scenario == "at maturity":
+                        self.feed = {A:[resolution(A,"0")],B:[]}
+                    else:
+                        self.feed = {A:[],B:[]}
+                    if scenario == "metadata":
+                        async def metadata(cfg, floor, lots):
+                            self.assertTrue(lots["11"]["monitor_resolution"])
+                            return [], False, self.clock, {"0x"+"c"*64:{"status":"challenged"}}
+                        with patch("polysia.shadow_public.fetch",side_effect=metadata):
+                            forward.poll(run,gen)
+                    else:
+                        forward.poll(run,gen)
+                    if scenario == "after return":
+                        self.assertEqual(Decimal(joint.report(run)["state"]["cash_usd"]), 8)
+                        self.clock += 10_001
+                        self.feed[B]=[resolution(B,"0")]
+                        forward.poll(run,gen)
+                    snap = joint.report(run)
+                    state = snap["state"]
+                    lots = [m["lots"]["11"] for m in state["members"].values()]
+                    if scenario == "agreement":
+                        self.assertEqual(Decimal(snap["shared_spendable_usd"]),8)
+                        self.assertFalse(state.get("disputes"))
+                        continue
+                    self.assertEqual(Decimal(snap["shared_spendable_usd"]),0)
+                    self.assertEqual(Decimal(state["cash_usd"]),8 if scenario=="after return" else 0)
+                    self.assertTrue(all(lot["settlement_disputed"] for lot in lots))
+                    self.assertTrue(all(m["gap"] and m["paused"] for m in state["members"].values()))
+                    self.assertEqual(Decimal(state["disputes"]["11"]["restricted_return_usd"]),
+                                     8 if scenario=="after return" else 0)
+                    if scenario == "same batch":
+                        self.assertNotIn("11",state["terminal"])
+                        self.assertEqual(sum(Decimal(l["shares"]) for l in lots),8)
+                    elif scenario != "after return":
+                        self.assertEqual(sum(Decimal(l["receivable_usd"]) for l in lots),8)
+                    with self.assertRaisesRegex(ValueError,"settlement"):
+                        joint.control(run,"resume",next(iter(state["members"])))
+                    self.round(run,gen,"BUY")
+                    self.assertEqual(sum(j["kind"]=="capital_return" for j in joint.report(run)["state"]["journal"]),
+                                     2 if scenario=="after return" else 0)
+                finally:
+                    forward.subscribe(run,False)
+
+    def test_interrupted_sale_requires_same_decimals_source_quote_and_no_terminal(self):
+        for change in ("equivalent","changed quote","missing","changed source","terminal","stale"):
+            with self.subTest(change=change):
+                run, gen = self.new()
+                try:
+                    self.round(run,gen,"BUY",depth="8")
+                    self.clock += 10_001
+                    sale = trade(2,"SELL",A,self.clock,"2")
+                    self.feed[A] = [sale]
+                    with patch("polysia.joint_shadow._match_pending",side_effect=RuntimeError("interruption")):
+                        with self.assertRaisesRegex(RuntimeError,"interruption"):
+                            forward.poll(run,gen)
+                    self.clock += 35_000 if change=="stale" else 10_001
+                    echo = dict(sale,received_ms=self.clock,id="same-tx-alt-id",price="0.4900",shares="0.010000",
+                                book=dict(sale["book"],received_ms=self.clock,bid="0.490",bid_size="2.00"))
+                    if change == "changed quote":
+                        echo["book"]["bid_size"] = "3"
+                    if change == "changed source":
+                        echo["source_ms"] -= 1
+                    self.feed[A] = [] if change=="missing" else [echo]
+                    if change == "terminal":
+                        self.feed[A].append(dict(echo,id="resolution:11",side="RESOLVE",payout="1",book=None))
+                    forward.poll(run,gen)
+                    state = joint.report(run)["state"]
+                    sales = [j for j in state["journal"] if j["kind"]=="matched" and j["order"]["side"]=="SELL"]
+                    self.assertEqual(len(sales), int(change=="equivalent"))
+                    self.assertEqual(sum(e["side"]=="SELL" for e in state["observations"]),1)
+                    self.assertEqual(bool(state["invalid_observations"]),change=="changed source")
+                    if change!="terminal":
+                        self.assertEqual(sum(Decimal(m["lots"]["11"]["shares"]) for m in state["members"].values()),
+                                         6 if change=="equivalent" else 8)
+                    self.assertIsNone(state["pending"])
+                finally:
+                    forward.subscribe(run,False)
+
     def test_distinct_readers_scoped_failure_and_shared_workspace_capacity(self):
         run, gen = self.new((A,B))
         with foundation.connect() as db:
