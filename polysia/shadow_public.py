@@ -10,14 +10,14 @@ from polymarket import AsyncPublicClient, PolymarketError
 from polymarket.models.data.activity import TradeActivity
 
 from polysia.foundation import connect
-from polysia.shadow_cycle import MAX_DELAY_MS, control, observe, recover, settle_due
+from polysia.shadow_cycle import MAX_DELAY_MS, cancel_unsent, control, observe, recover, settle_due
 from polysia.shadow_store import PollOwner, append, check_generation, now_ms, read, save
 
 
 ACTIVITY_PAGE_SIZE = 64
 
 
-async def executable_book(client, row):
+async def executable_book(client, row, *, allow_one_sided):
     """Return observed liquidity and a scoped provider failure for one market."""
     try:
         async with asyncio.timeout(4):
@@ -34,15 +34,19 @@ async def executable_book(client, row):
     except (TimeoutError, PolymarketError) as exc:
         return None, "market evidence unavailable: " + type(exc).__name__
 
-    if (book.asset_id != row.asset_id or book.condition_id != row.condition_id
-            or not book.timestamp or not book.asks or not book.bids):
+    if book.asset_id != row.asset_id or book.condition_id != row.condition_id or not book.timestamp:
         return None, None
-    bid, ask = book.bids[-1], book.asks[-1]
-    return dict(bid=str(bid.price), ask=str(ask.price),
-                bid_size=format(bid.size.quantize(Decimal(".01"), rounding=ROUND_DOWN), "f"),
-                ask_size=format(ask.size.quantize(Decimal(".01"), rounding=ROUND_DOWN), "f"),
-                minimum=str(book.min_order_size), tick=str(book.tick_size), received_ms=received,
-                source_ms=int(book.timestamp.timestamp() * 1000), hash=book.hash), None
+    if not allow_one_sided and not (book.asks and book.bids):
+        return None, None
+    evidence = dict(minimum=str(book.min_order_size), tick=str(book.tick_size), received_ms=received,
+                    source_ms=int(book.timestamp.timestamp() * 1000), hash=book.hash)
+    for name, levels in (("bid", book.bids), ("ask", book.asks)):
+        if levels:
+            level = levels[-1]
+            evidence[name] = str(level.price)
+            evidence[name+"_size"] = format(level.size.quantize(Decimal(".01"), rounding=ROUND_DOWN), "f")
+    return evidence, None
+
 
 
 async def fetch(cfg, floor_ms, lots):
@@ -54,7 +58,7 @@ async def fetch(cfg, floor_ms, lots):
             raise ValueError("Activity response exceeds the requested page size")
         arrival = now_ms()
         rows = []
-        requested = {}
+        sale_policy = cfg["policy"] == 3
         waiting = []
         for row in reversed(page.items):
             if row.wallet.lower() != cfg["leader"]:
@@ -69,17 +73,25 @@ async def fetch(cfg, floor_ms, lots):
             if isinstance(row, TradeActivity):
                 event.update(asset=str(row.asset_id), side=str(row.side), shares=str(row.shares), price=str(row.price),
                              slug=row.slug, condition=str(row.condition_id), outcome_index=row.outcome_index)
-                if (event["side"] == "BUY" and not page.next_cursor and
+                lot = lots.get(event["asset"])
+                open_sale = (sale_policy and event["side"] == "SELL" and lot and not lot["resolved"]
+                             and Decimal(lot["size"]) > 0 and lot["condition"] == event["condition"]
+                             and lot["outcome_index"] == event["outcome_index"])
+                if ((event["side"] == "BUY" or open_sale) and not page.next_cursor and
                         floor_ms < source_ms <= arrival and arrival - source_ms <= MAX_DELAY_MS):
                     key = (row.asset_id, row.condition_id, row.slug, row.outcome, row.outcome_index)
-                    if key in requested or len(requested) < 4:
-                        requested.setdefault(key, row)
-                        waiting.append((key, event))
+                    waiting.append((key, event, row))
             rows.append(event)
-        results = await asyncio.gather(*(executable_book(client, row) for row in requested.values()))
+        # Spend scarce quote requests on held-position exits first. Event order stays unchanged.
+        requested = {}
+        for key, event, row in sorted(waiting, key=lambda item: item[1]["side"] != "SELL"):
+            if len(requested) < 4:
+                requested.setdefault(key, row)
+        results = await asyncio.gather(*(executable_book(client, row, allow_one_sided=sale_policy)
+                                         for row in requested.values()))
         books = dict(zip(requested, results, strict=True))
-        for key, event in waiting:
-            book, issue = books[key]
+        for key, event, _ in waiting:
+            book, issue = books.get(key, (None, None))
             event["book"] = book
             if issue:
                 event["book_issue"] = issue
@@ -147,8 +159,37 @@ def poll(run_id, *, generation=None):
                            "WHERE id=%s AND state->>'poll_token'=%s", (run_id, generation.token))
 
 
+def increase_superseded(event, rows):
+    """Use only the delivered batch. Provider timestamps can tie within one second."""
+    return any(sale["side"] in ("SELL", "RESOLVE") and sale["asset"] == event["asset"]
+               and sale.get("condition") == event.get("condition")
+               and (sale["side"] == "RESOLVE" or sale.get("outcome_index") == event.get("outcome_index"))
+               and sale["source_ms"] <= sale["received_ms"]
+               and (sale["side"] == "RESOLVE" or sale["source_ms"] >= event["source_ms"]) for sale in rows)
+
+
+def reconcile_interrupted(run_id, generation, rows, done):
+    with connect() as db:
+        _, current = read(db, run_id, locked=True)
+        check_generation(current, generation)
+        if current["pending"]:
+            intent = db.execute("SELECT intent FROM shadow_intents WHERE id=%s AND run_id=%s",
+                                (current["pending"], run_id)).fetchone()[0]
+            if intent["side"] == "BUY":
+                source = dict(intent, source_ms=intent["source_entry_ms"])
+                repeated = next((row for row in rows if row["id"] == intent["source_id"]), None)
+                book = repeated and repeated.get("book")
+                if (increase_superseded(source, rows) or not book or not book.get("hash")
+                        or book["hash"] != intent["book"].get("hash")
+                        or book.get("ask") != intent["book"].get("ask")
+                        or book.get("ask_size") != intent["book"].get("ask_size")):
+                    cancel_unsent(db, run_id, current, "interrupted entry no longer verified", done)
+                    save(db, run_id, current)
+    recover(run_id, generation=generation)
+
+
 def poll_owned(guard, run_id, generation, cfg, state):
-    if state["pending"]:
+    if state["pending"] and cfg["policy"] != 3:
         recover(run_id, generation=generation)
         cfg, state = read(guard, run_id)
         check_generation(state, generation)
@@ -163,9 +204,12 @@ def poll_owned(guard, run_id, generation, cfg, state):
     if clipped:
         control(run_id, "gap", generation=generation,
                 reason=f"activity continuation remains after one page (limit {ACTIVITY_PAGE_SIZE})")
+    if state["pending"] and cfg["policy"] == 3:
+        reconcile_interrupted(run_id, generation, rows, done)
     outcomes = []
     for event in rows:
-        decision = observe(run_id, event, source="public", generation=generation)
+        stop_entry = cfg["policy"] == 3 and event["side"] == "BUY" and increase_superseded(event, rows)
+        decision = observe(run_id, event, source="public", generation=generation, superseded=stop_entry)
         if decision == "recorded":
             recover(run_id, generation=generation)
         outcomes.append(decision)

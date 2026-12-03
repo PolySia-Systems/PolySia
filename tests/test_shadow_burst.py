@@ -148,6 +148,37 @@ class ColdBurst(unittest.TestCase):
         self.assertTrue(snap["intents"][0]["result"]["fills"])
         self.assertTrue(any("unavailable" in decision for decision in receipt["decisions"]))
 
+    def test_public_sale_uses_only_observed_bid_and_copied_units(self):
+        with foundation.connect() as db:
+            run = create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
+                         policy=3, source="public", start_ms=now_ms()-15000)
+        # Pass typed provider rows through the actual poll, durable approval, matcher and export.
+        stamp = now_ms() // 1000 - 5
+        buy_client = feed(21)
+        entry = asyncio.run(buy_client.list_activity(page_size=64).first_page()).items[0]
+        self.assertEqual(str(entry.side), "BUY")
+        for index, (side, price, depth) in enumerate((("BUY","0.40","10"), ("SELL","0.39","2"))):
+            client = feed(21)
+            row = entry.model_copy(update={"side":side, "price":Decimal(price),
+                "timestamp":datetime.fromtimestamp(stamp+index, timezone.utc),
+                "transaction_hash":f"0x{index+501:064x}"})
+            client.list_activity.side_effect = lambda **_: Record(first_page=AsyncMock(
+                return_value=Record(items=[row],next_cursor=None)))
+            quote = Record(price=Decimal(price),size=Decimal(depth))
+            client.get_order_book.side_effect = None
+            client.get_order_book.return_value = Record(asset_id=row.asset_id,condition_id=row.condition_id,
+                timestamp=datetime.fromtimestamp(stamp+index+1, timezone.utc),
+                asks=[quote] if side=="BUY" else [], bids=[quote] if side=="SELL" else [],
+                min_order_size=1,tick_size=Decimal("0.01"),hash="side-"+side)
+            with patch.object(shadow_public,"AsyncPublicClient",return_value=client):
+                receipt = shadow_public.poll(run)
+            self.assertEqual(receipt["decisions"], ["recorded"])
+        snap = report(run,export=True)
+        self.assertEqual([intent["intent"]["side"] for intent in snap["intents"]], ["BUY","SELL"])
+        self.assertEqual(Decimal(snap["state"]["lots"][str(entry.asset_id)]["size"]), Decimal(8))
+        self.assertIsNone(snap["state"]["pending"])
+        self.assertEqual(Decimal(snap["state"]["reserved"]), Decimal(0))
+
     def test_failed_markets_and_books_consume_attempt_budget(self):
         run = new_run()
         client = feed(64,misses=True)
