@@ -39,6 +39,29 @@ function evidenceRows(values) {
   return list;
 }
 
+function observationCoverage(coverage) {
+  const panel = element("section", undefined, "observation-coverage");
+  panel.append(element("h4","Observation coverage"));
+  const polls = coverage.public_polls;
+  const rows = [["Distinct recorded observations",coverage.recorded_observations],["Recorded gap declarations",coverage.gap_declarations]];
+  if (polls) {
+    panel.append(element("p","Polymarket public activity and resolution reads for this run.", "hint"));
+    rows.unshift(["Completed public polls",polls.completed]);
+    if (polls.completed) {
+      rows.push(["First completed poll",observed(polls.first_receipt_ms)],["Last completed poll",observed(polls.last_receipt_ms)]);
+      const tally = (value, receipts) => value === null ? "Not recorded"
+        : value + " · " + receipts + " of " + polls.completed + " polls reported";
+      rows.push(["Incomplete activity pages",tally(polls.incomplete_pages,polls.page_receipts)],
+        ["Duplicate deliveries",tally(polls.duplicate_deliveries,polls.duplicate_receipts)]);
+    }
+    panel.append(evidenceRows(rows),element("p",
+      "Deferred attempts are not journaled. Missed events and continuous coverage are unknown.", "hint"));
+  } else {
+    panel.append(element("p","Replay input uses its recorded clock. Public polling does not apply.", "hint"),evidenceRows(rows));
+  }
+  return panel;
+}
+
 function periodResults(period) {
   const block = element("section");
   block.append(element("h4", period.first_utc + " through " + period.last_utc + " UTC"));
@@ -83,7 +106,7 @@ function periodResults(period) {
       block.append(row);
     }
   }
-  block.append(element("p", period.corrections, "hint"));
+  block.append(observationCoverage(period.observation_coverage), element("p", period.corrections, "hint"));
   return block;
 }
 
@@ -218,7 +241,7 @@ async function showRun(id) {
     reuse.href = "/joint-shadow?" + new URLSearchParams({source:id});
     buttons.append(action("Refresh",()=>showRun(id)),download,reuse);
     const range = periodPanel(id, result.last_observation?.occurred_ms || config.start_ms, requestId);
-    evidencePane.replaceChildren(heading,element("p",config.leader,"wallet"),rows,holdings,policy,element("p","Amounts in simulated USD. "+ result.valuation,"hint"),buttons,range);
+    evidencePane.replaceChildren(heading,element("p",config.leader,"wallet"),rows,observationCoverage(result.observation_coverage),holdings,policy,element("p","Amounts in simulated USD. "+ result.valuation,"hint"),buttons,range);
   } catch(error) {if(requestId===reading)evidencePane.replaceChildren(element("p",error.message),action("Retry",()=>showRun(id)));}
 }
 async function activateSaved(item,button) {

@@ -97,6 +97,8 @@ class ShadowCycle(unittest.TestCase):
                 self.assertFalse(invocation.done())
                 competing = cycle()
                 self.assertTrue(all("deferred" in row for row in competing["polls"]))
+                self.assertEqual(report(fast)["observation_coverage"]["public_polls"]["completed"], 1)
+                self.assertEqual(report(slow)["observation_coverage"]["public_polls"]["completed"], 0)
                 stopped = subscribe(slow, False)
                 self.assertTrue(stopped["paused"])
                 rejoined = subscribe(slow, True)
