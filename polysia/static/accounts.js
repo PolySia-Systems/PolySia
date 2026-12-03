@@ -157,24 +157,25 @@ overviewRefresh.onclick = () => readOverview();
 previousGroup.onclick = () => readOverview(overviewRead.page - 1);
 nextGroup.onclick = () => readOverview(overviewRead.page + 1);
 
-function renderReport(id, v, status = "", retry = false) {
+function missingWallet(id) {
+  reports.delete(id);
+  if (knownWallets) setWallets(knownWallets.filter(wallet => wallet.id !== id));
+  renderWalletList();
+  detail.replaceChildren(text("p","This watched wallet is unavailable."));
+  void refresh();
+}
+
+function renderReport(id, v, status = "", retry = false, refreshing = false) {
     const wallet=text("p",v.address); wallet.className="wallet";
     const p=v.portfolio, pos=v.positions;
     detail.replaceChildren(text("h3",v.label),wallet,text("p","View only · Ownership unverified · Trading disabled"),
       text("h4","Public portfolio value"),text("p",p.unavailable ? "Unavailable" : p.usdc+" USDC · "+source(p)),
-      text("p","Spendable cash and private orders require authenticated access."),text("h4","Open Predictions positions"));
-    if(pos.unavailable) detail.append(text("p","Position data unavailable."));
+      text("p","Spendable cash and private orders require authenticated access."));
+    if(pos.unavailable) detail.append(text("h4","Open Predictions positions"),text("p","Position data unavailable."));
     else {
-      detail.append(text("small",source(pos)));
-      const rows=document.createElement("dl");
-      for(const row of pos.items) {
-        const pair=document.createElement("div");
-        pair.append(text("dt",row.title+" · "+(row.outcome || "Unknown outcome")),text("dd",row.shares+" shares · "+row.value_usdc+" USDC"));
-        rows.append(pair);
-      }
-      detail.append(rows);
-      if(!pos.items.length) detail.append(text("p","No open positions reported."));
-      if(pos.more) detail.append(text("p","Showing the first 15 open positions."));
+      const host = document.createElement("wallet-position-page");
+      detail.append(host);
+      showPositionPages(host,v,refreshing,() => missingWallet(id));
     }
     const remove=button("Remove from watched wallets",async()=>{
       remove.disabled=true;
@@ -196,7 +197,7 @@ async function inspect(id, {automatic=false}={}) {
   selected=id;
   const version=++readVersion;
   const previous=reports.get(id);
-  if(previous) renderReport(id,previous,"Refreshing public data…");
+  if(previous) renderReport(id,previous,"Refreshing public data…",false,true);
   else detail.replaceChildren(text("p","Reading the public portfolio…"));
   try {
     const v=await api("watch-view?"+new URLSearchParams({id}));
@@ -208,6 +209,9 @@ async function inspect(id, {automatic=false}={}) {
       return;
     }
     let partial = false;
+    if (!v.positions?.unavailable && !validPositionPage(v.positions,wallet,null)) {
+      v.positions = {unavailable:true,temporary:false};
+    }
     for (const key of ["portfolio","positions"]) {
       if(v[key].unavailable) {
         partial = true;
@@ -218,6 +222,7 @@ async function inspect(id, {automatic=false}={}) {
     renderReport(id,v,partial ? "Some public data could not be refreshed." : "",partial);
   } catch(error) {
     if(version!==readVersion) return;
+    if(error.status === 404) {missingWallet(id); return;}
     if(previous && (!error.status || [408, 429, 500, 503, 504].includes(error.status))) {
       const stale={...previous, portfolio:{...previous.portfolio,stale:true},positions:{...previous.positions,stale:true}};
       reports.set(id,stale);

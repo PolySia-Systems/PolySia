@@ -39,7 +39,8 @@ test("failed refresh retains wallet-specific timestamps and partial results", as
     if(attempt===2) return r.fulfill({status:503,json:{error:"Provider interrupted."}});
     const stamp="2026-03-01T10:00:00Z";
     const portfolio={usdc:"3.25",observed_at:stamp};
-    const positions={items:[],more:false,observed_at:stamp};
+    const positions={wallet_id:id,address:item.address,currency:"USDC",cursor:null,next_cursor:null,limit_reached:false,
+      source:"Polymarket Predictions Data API v2",stale:false,items:[],more:false,observed_at:stamp};
     return r.fulfill({json:{...item,portfolio:attempt===3?{unavailable:true}:portfolio,positions}});
   });
   await page.goto("/accounts");

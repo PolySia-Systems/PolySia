@@ -38,6 +38,23 @@ def fresh_cached_read(key):
     return None
 
 
+def issued_continuation(prefix, cursor):
+    """Only resume a cursor previously observed for this exact public query."""
+    with _lock:
+        now = monotonic()
+        return any(key[:-1] == prefix and now - stamp <= MAX_STALE_SECONDS
+                   and result.get("next_cursor") == cursor
+                   for key, (stamp, result) in _cache.items())
+
+
+def discard_rejected_continuation(prefix, cursor):
+    with _lock:
+        issuers = [key for key, (_, result) in _cache.items()
+                   if key[:-1] == prefix and result.get("next_cursor") == cursor]
+        for key in issuers:
+            del _cache[key]
+
+
 def public_read(key, operation, *, source=SOURCE, provider="data"):
     def stale_or_error():
         # Caller holds the lock. A later definitive failure may have removed the entry.
