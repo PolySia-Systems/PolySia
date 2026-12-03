@@ -12,6 +12,8 @@ For a simple Persian owner guide, read [START_HERE_FA.md](START_HERE_FA.md).
 
 In **Saved workspace → Selected traders → Review rank**, compare the saved Predictions standing with the latest comparable public read. The page shows the provider window, UTC capture times, and the reason a comparison is available or missing. Refreshing this page leaves strategies and runs unchanged. [Rank comparison contract](docs/api/selection-review.md)
 
+The installed release serves its bundled frontend dependency notices at `/ui/third-party-notices.txt`.
+
 The Operations page is the first React and TypeScript route. The release image builds the client on Node LTS and serves its local assets from Python. The classic page is available at `/operations?ui=classic`. To reproduce the client build on the laptop, run `npm ci --ignore-scripts` followed by `npm run build` inside `frontend/`. [Product architecture](docs/architecture.md) · [Installed browser evidence](docs/reviews/react-operations.md)
 
 ## Run the development release

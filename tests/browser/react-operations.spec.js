@@ -32,6 +32,16 @@ test("the built Operations journey is accessible and its classic route stays usa
   await expect(page.locator("#update-status")).not.toHaveText("Reading update status…");
 });
 
+test("the installed release exposes the bundled dependency notices", async ({request}) => {
+  const response = await request.get("/ui/third-party-notices.txt");
+  expect(response.status()).toBe(200);
+  expect(response.headers()["content-type"]).toContain("text/plain");
+  const notices = await response.text();
+  for (const component of ["react-dom", "@base-ui/react", "lucide-react", "shadcn/ui", "Tailwind CSS"])
+    expect(notices).toContain(component);
+  expect(notices).toContain("Copyright (c) 2023 shadcn");
+});
+
 test("unknown release submission waits for a new observation before another request", async ({page})=>{
   const id="a".repeat(32), target="b".repeat(40);
   let submits=0;

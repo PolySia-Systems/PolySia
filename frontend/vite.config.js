@@ -6,6 +6,7 @@ export default defineConfig({
   plugins: [tailwindcss()],
   resolve: {alias: {"@": fileURLToPath(new URL("./src", import.meta.url))}},
   build: {
+    license: {fileName: "third-party-notices.md"},
     rolldownOptions: {
       input: "src/workspace.tsx",
       output: {entryFileNames: "workspace-[hash].js", assetFileNames: "workspace-[hash][extname]"},
