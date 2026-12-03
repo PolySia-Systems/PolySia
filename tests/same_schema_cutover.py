@@ -21,7 +21,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", required=True)
     parser.add_argument("--port", type=int, required=True)
-    parser.add_argument("--crash", choices=["before-hold","before-images","before-terminal"])
+    parser.add_argument("--crash", choices=["during-rehearsal","before-hold","before-images","before-terminal"])
     args = parser.parse_args()
     if not re.fullmatch(r"polysia-sameschema-qa(?:-[a-z0-9]{1,6})?",args.project):
         parser.error("Use a dedicated polysia-sameschema-qa installation.")
@@ -32,7 +32,17 @@ def main():
     old = install.release(ss.BASE)
     if args.crash:
         with install.lock():
-            if args.crash == "before-hold":
+            if args.crash == "during-rehearsal":
+                command = ss.command
+                def stop_after_worker(*argv, **kw):
+                    result = command(*argv, **kw)
+                    if argv[:2] == ("docker","run") and argv[-2:] == ("worker","--serve"):
+                        assert ss.inspect("container",result)["State"]["Running"]
+                        os._exit(47)
+                    return result
+                with patch.object(ss,"command",stop_after_worker):
+                    ss.certify(install,Path(job["archive"]),job["archive_sha256"],job["image"])
+            elif args.crash == "before-hold":
                 write_json = ss.write_json
                 def before_hold(path, data, mode):
                     if path == install.state/"workspace-hold.json":
@@ -56,7 +66,7 @@ def main():
     cmd = [sys.executable,str(ROOT/"tools/same_schema.py"),"--project",project,"--port",str(args.port)]
     ordinary = [sys.executable,str(old/"tools/release_update.py"),"--project",project,"--port",str(args.port)]
     def invoke(argv, *, success=True, needle=None, wanted=None):
-        answer = subprocess.run(argv,capture_output=True,text=True,timeout=360)
+        answer = subprocess.run(argv,capture_output=True,text=True,timeout=480)
         assert (answer.returncode == 0) == success, answer.stderr[-300:]
         if needle:
             assert needle in answer.stderr, answer.stderr[-300:]
@@ -83,6 +93,37 @@ def main():
     assert sql("SELECT count(*) FROM shadow_runs") == "1"
     initial = ss.dump(project,ss.FULL_KEY)
     assert job["source_dump"] == initial
+    relaunch = [sys.executable,__file__,"--project",project,"--port",str(args.port),"--crash"]
+    invoke(relaunch+["during-rehearsal"],success=False,wanted=47)
+    attempt = install.control/"rehearsal.json"
+    clone = json.loads(attempt.read_text())["clone"]
+    probes = ["docker","container","ls","-aq","--filter",f"label={ss.REHEARSAL_LABEL}={clone}"]
+    assert len(ss.command(*probes).splitlines()) == 2
+    assert ss.inspect("container",clone+"-db-1")["State"]["Running"]
+    invoke(cmd+["reap"])
+    invoke(cmd+["reap"])
+    assert not attempt.exists() and not ss.command(*probes)
+    for kind in ("container","volume","network"):
+        assert not ss.command("docker",kind,"ls",*(["-a"] if kind == "container" else []),"-q",
+                              "--filter","label=com.docker.compose.project="+clone)
+    assert ss.db_identity(install) == job["database"] and ss.dump(project,ss.FULL_KEY) == initial
+    cert_args = cmd+["certify",job["archive"],"--sha256",job["archive_sha256"],"--target-image"]
+    sql("CREATE SEQUENCE qualification_extra_sequence")
+    try:
+        invoke(cert_args+[job["image"]],success=False,needle="full source schema")
+    finally:
+        sql("DROP SEQUENCE qualification_extra_sequence")
+    # A release marker alone cannot qualify an image with a broken default entrypoint.
+    temporary = ss.command("docker","create","--network","none",job["image"])
+    try:
+        broken = ss.command("docker","commit","--change",'CMD ["false"]',temporary)
+        try:
+            invoke(cert_args+[broken],success=False,needle="Restored application startup failed")
+        finally:
+            ss.command("docker","image","rm",broken)
+    finally:
+        ss.command("docker","rm",temporary)
+    assert json.loads(proof_path.read_text()) == job and not attempt.exists()
     invoke(ordinary + ["stage",ss.TARGET,job["image"]],success=False,needle="changes deployment or storage definitions")
     # Positive reservation with no pending ID is deliberately inconsistent; the operator must defer.
     sql("""UPDATE shadow_runs SET state=jsonb_set(state,'{reserved}','"1"'::jsonb)""")
@@ -98,7 +139,6 @@ def main():
     finally:
         sql("SELECT setval('shadow_journal_seq_seq', (SELECT max(seq) FROM shadow_journal), true)")
     assert ss.dump(project,ss.FULL_KEY) == initial
-    relaunch = [sys.executable,__file__,"--project",project,"--port",str(args.port),"--crash"]
     invoke(relaunch+["before-hold"],success=False,wanted=47)
     assert not (install.state/"workspace-hold.json").exists()
     record = """from polysia.watch_accounts import save_wallet
@@ -147,7 +187,9 @@ save_wallet({"address":"0x"+"7"*40, "label":"Accepted during interrupted prepara
     print(json.dumps(dict(phase=final["phase"],source=ss.BASE,target=ss.TARGET,prior=job["before"],
                           image=job["image"],source_dump=initial,restore_dump=final["restore_dump"],
                           archive_sha256=job["archive_sha256"],quiet_refusals=True,unchanged_volume=True,
-                          unchanged_database=True,interrupted_before_images=True,restored_previous=True,
+                          unchanged_database=True,interrupted_rehearsal_reaped=True,broken_boot_rejected=True,
+                          incomplete_schema_rejected=True,prehold_write_preserved=True,
+                          interrupted_before_images=True,restored_previous=True,
                           interrupted_before_terminal=True,retry_verified=True)))
 
 
