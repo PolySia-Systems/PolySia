@@ -1,0 +1,13 @@
+# Saved selection review
+
+`GET /api/selection-review?address=0x…` serves a read-only comparison for the selected trader in the returning researcher's saved workspace. The route takes one wallet address. Python loads the immutable selection and reads one matching trader standing from the existing public SDK/cache. The owner-facing React research route can call this on demand after selecting a saved trader. Use a query key containing both the response version and canonical address, fence stale responses when the selection changes, and render the backend's status, evidence times and action together. No background collection is required.
+
+The [version 1 response schema](selection-review-v1.schema.json) defines the four result states, reasons and next actions. A 200 response contains the baseline even when a temporary public provider error prevents comparison. A 404 means the workspace has no selection for this address. Malformed queries and caller-supplied scope overrides return 400, and a workspace storage failure returns 503.
+
+A comparable observation has the same canonical wallet, Predictions Data API v2 overall category, provider window and PnL ordinal rank as the saved record. A lower numerical rank is closer to first place. Day, week, month and lifetime retain their provider definitions. The capture records the time PolySia read the standing. A later comparison must be newer than both the saved standing and the instant the trader was saved. The aggregate profile timestamp can include unrelated lifetime statistics and cannot substitute for the standing timestamp.
+
+A changed rank carries a direction and number of places and invites inspection of the saved selection. The result describes two observed standings; it cannot establish a personal reason for saving, sustained performance or copy suitability. A null PnL rank in a returned standing and an absent standing at the lookup boundary have distinct reason codes. Both lack a numerical comparison. Same-response cache hits are healthy waiting. A partial saved detail with fresh rank and a missing profile can still be comparable. Legacy data with combined stale status or without provenance remains unresolved.
+
+See the [independent acceptance and installed evidence](../reviews/m5-selection-review.md).
+
+The first save for an address wins. Later saves, reads and reviews preserve the original selection, draft revisions and run configuration. To qualify the route in an isolated installation, run `python -m unittest -v tests.test_selection_review` with `POLYSIA_TEST_DATABASE=1` and the test directory mounted as in the repository's discovery checks.

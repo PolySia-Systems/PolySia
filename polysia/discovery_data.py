@@ -20,6 +20,7 @@ _capacity = BoundedSemaphore(4)
 _retry_after = {}
 _latest_read = {}
 SOURCE = "Polymarket Predictions Data API v2"
+PNL_RANK_SCOPE = {"family":"predictions", "category":"overall", "metric":"pnl_rank"}
 
 
 class DiscoveryError(Exception):
@@ -125,15 +126,19 @@ def leaderboard(period, cursor=None, *, category="overall"):
     return public_read(("board", category, period, cursor), fetch)
 
 
-def trader(address, period):
+def pnl_standing(address, period):
     async def standing(client):
-        row = await client.get_trader_leaderboard_standing(user=address, category="overall", window=period)
+        row = await client.get_trader_leaderboard_standing(user=address, category=PNL_RANK_SCOPE["category"], window=period)
         if row and row.wallet.lower() != address:
             raise UnexpectedResponseError("Returned standing belongs to another wallet.")
         return {"available": row is not None, "rank": row.pnl_rank if row else None,
                 "volume_rank": row.volume_rank if row else None, "pnl": str(row.pnl) if row else None,
                 "volume": str(row.volume) if row else None, "name": row.user_name if row else None}
 
+    return public_read(("standing", address, period), standing)
+
+
+def trader(address, period):
     async def profile(client):
         row = await client.get_user_stats(user=address)
         return {"available": row is not None, "markets_traded": row.traded_market_count if row else None,
@@ -143,7 +148,7 @@ def trader(address, period):
 
     failures = 0
     try:
-        board = public_read(("standing", address, period), standing)
+        board = pnl_standing(address, period)
     except DiscoveryError as error:
         if error.status != 503:
             raise
@@ -168,5 +173,7 @@ def trader(address, period):
             "stats": {field: stats.get(field) for field in
                       ("markets_traded", "trade_count", "trade_count_as_of", "profile_wallet")},
             "source": SOURCE, "observed_at": min(times), "standing_observed_at": board.get("observed_at"),
+            "standing_scope": dict(PNL_RANK_SCOPE),
+            "standing_stale": board.get("stale"), "standing_available": board.get("available"),
             "stats_observed_at": stats.get("observed_at"), "stale": bool(board.get("stale") or stats.get("stale")),
             "partial": not (board.get("available") and stats.get("available") and stats.get("trade_count") is not None)}
