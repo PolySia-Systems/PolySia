@@ -44,3 +44,16 @@
   .mast .bar nav { grid-area: 2 / 1 / 3 / -1; display: flex; flex-wrap: wrap; gap: 0 .9rem; }
   .mast .bar nav a { height: auto; font-size: .88rem; white-space: nowrap; }
 }
+
+.board-observation {
+  display: block;
+  margin-top: .35rem;
+  color: var(--muted);
+  font-size: .83rem;
+  font-variant-numeric: tabular-nums;
+}
+.board-observation:empty, .board .foot:has(> button):not(:has(> button:not([hidden]))) { display: none; }
+@media (max-width: 600px) {
+  #discovery > .intro { flex-direction: column; align-items: flex-start; gap: .65rem; }
+  .mast .bar nav { display: grid; grid-template-columns: repeat(3, max-content); gap: 0 clamp(.6rem, 3vw, 1rem); }
+}
