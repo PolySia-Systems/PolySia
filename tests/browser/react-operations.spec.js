@@ -29,6 +29,7 @@ test("the installed Operations view identifies the build, readiness and executio
   await expect(page.getByRole("heading", {name: "Workspace ready"})).toBeVisible();
   await expect(page.getByRole("heading", {name: "Shadow mode"})).toBeVisible();
   await expect(page.getByText("Funded trading is disabled.")).toBeVisible();
+  await expect(page.locator("#update-status time")).toHaveText(/^\d{2}:\d{2}:\d{2} UTC · \d{4}-\d{2}-\d{2}$/);
   await expect(page.locator("#update-status time")).toHaveAttribute("datetime", /^\d{4}-\d{2}-\d{2}T/);
 });
 
