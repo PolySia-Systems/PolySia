@@ -64,6 +64,7 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit
           npx --no-install playwright install --with-deps chromium --only-shell
+          node --test verify-target.test.js
           npm test -- --grep-invert @public-provider
 
       - name: Release CI resources
