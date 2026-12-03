@@ -20,7 +20,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible {outline:3px solid 
 .bar nav {gap:clamp(.65rem,1.3vw,1.4rem);align-self:stretch}
 .bar a {color:#eeebff;text-decoration:none;min-height:44px}
 .bar nav a,.bar .ops {font-size:.92rem;white-space:nowrap}
-.bar .ops {margin-inline-start:auto;text-decoration:underline;text-underline-offset:.4em}
+.bar .ops {margin-inline-start:auto}.bar [aria-current] {text-decoration:underline;text-underline-offset:.4em}
 .bar a:hover {color:white;text-decoration:underline}
 .bar :focus-visible {outline:2px solid white;outline-offset:-2px}
 .ops-workspace {padding:clamp(1.6rem,4vw,3.8rem) 0 3rem}
@@ -63,3 +63,26 @@ code {font-size:.82rem;overflow-wrap:anywhere}
  .readiness strong{padding:.15rem .5rem}.readiness>svg{width:1.2rem}.bar .brand img{width:1.75rem;height:1.75rem}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;scroll-behavior:auto!important}}
+
+.rank-review {padding:clamp(1.6rem,4vw,3rem) 0 3rem}
+.rank-review h1 {margin:.8rem 0 .45rem}
+.back-link {display:inline-flex;align-items:center;gap:.45rem;min-height:44px;text-decoration:underline}
+.back-link svg {width:1rem;height:1rem}
+.rank-identity {color:var(--color-muted-foreground);overflow-wrap:anywhere}
+.rank-identity span {margin-inline-end:.4rem}
+.rank-panel,.rank-source,.review-status {max-width:52rem}
+.rank-panel {background:var(--color-card);border:1px solid var(--color-border);border-radius:.85rem;margin:1.55rem 0 0;padding:clamp(1rem,3vw,2.1rem)}
+.rank-outcome {display:flex;align-items:baseline;gap:.5rem 1rem;flex-wrap:wrap}
+.rank-outcome strong {color:var(--color-primary);font-weight:620;font-variant-numeric:tabular-nums}
+.rank-reason,.observed-time {color:var(--color-muted-foreground)}
+.rank-reason {margin:.5rem 0 1.25rem}
+.rank-pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-top:1px solid var(--color-border)}
+.rank-observation {padding:1.05rem .5rem 0 0}
+.rank-observation h3 {font-weight:600}
+.rank-number {font-size:clamp(1.55rem,4vw,2.6rem);font-weight:600;letter-spacing:-.04em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.observed-time {font-size:.875rem}
+.rank-source {margin:1rem 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.8rem 1rem}
+.rank-source dt,.rank-source dd {font-size:.92rem;text-align:start}
+.rank-source dt {margin-bottom:.2rem}
+.review-status:not(:empty) {border-inline-start:3px solid var(--color-primary);padding:.5rem .85rem;margin:1rem 0;background:var(--color-secondary)}
+@media(max-width:600px){.rank-source {grid-template-columns:1fr}.rank-source>div {display:grid;grid-template-columns:6.4rem 1fr}.rank-observation:nth-child(2) {padding-inline-start:.6rem}}

@@ -32,10 +32,10 @@ ASSETS = {
 # Only generated, content-addressed entry assets in this installed image are served.
 UI = Path(__file__).with_name("ui")
 UI_ASSETS = {
-    "/ui/" + asset.name: asset for asset in UI.glob("operations-*")
-    if asset.is_file() and re.fullmatch(r"operations-[A-Za-z0-9_-]+\.(js|css)", asset.name)
+    "/ui/" + asset.name: asset for asset in UI.glob("workspace-*")
+    if asset.is_file() and re.fullmatch(r"workspace-[A-Za-z0-9_-]+\.(js|css)", asset.name)
 }
-OPERATIONS_ENTRIES = {
+WORKSPACE_ENTRIES = {
     asset.suffix[1:]: path for path, asset in UI_ASSETS.items()
 }
 

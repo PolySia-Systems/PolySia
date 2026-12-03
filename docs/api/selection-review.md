@@ -11,3 +11,5 @@ A changed rank carries a direction and number of places and invites inspection o
 See the [independent acceptance and installed evidence](../reviews/m5-selection-review.md).
 
 The first save for an address wins. Later saves, reads and reviews preserve the original selection, draft revisions and run configuration. To qualify the route in an isolated installation, run `python -m unittest -v tests.test_selection_review` with `POLYSIA_TEST_DATABASE=1` and the test directory mounted as in the repository's discovery checks.
+
+Wire timestamps are RFC 3339 with an explicit timezone, ordinary seconds (00–59) and up to six fractional digits. Comparable rows require a baseline observed by selection time and a later read strictly after selection time. Waiting can reuse the same receipt. Changed rows must have the reported ordinal movement, while other states carry no change. Consumers reject inconsistent receipts before replacing the last confirmed result.

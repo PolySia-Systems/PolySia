@@ -2,6 +2,7 @@ FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c4423
 WORKDIR /ui
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY docs/api/selection-review-v1.schema.json /docs/api/selection-review-v1.schema.json
 COPY frontend/ ./
 RUN npm run build
 

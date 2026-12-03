@@ -7,8 +7,8 @@ export default defineConfig({
   resolve: {alias: {"@": fileURLToPath(new URL("./src", import.meta.url))}},
   build: {
     rolldownOptions: {
-      input: "src/operations.tsx",
-      output: {entryFileNames: "operations-[hash].js", assetFileNames: "operations-[hash][extname]"},
+      input: "src/workspace.tsx",
+      output: {entryFileNames: "workspace-[hash].js", assetFileNames: "workspace-[hash][extname]"},
     },
     cssCodeSplit: false,
   },
