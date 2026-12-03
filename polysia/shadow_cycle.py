@@ -42,18 +42,19 @@ def journal_skip(db, run_id, event, reason):
     return reason
 
 
-def cancel_unsent(db, run_id, state, reason, when):
+def cancel_unsent(db, run_id, state, reason, when, *, include_sale=False):
     pending = state["pending"]
     if pending is None:
         return
     row = db.execute("SELECT intent FROM shadow_intents WHERE id=%s", (pending,)).fetchone()
     intent = row[0]
-    if intent["side"] != "BUY":
+    if intent["side"] != "BUY" and not include_sale:
         return
     db.execute("UPDATE shadow_intents SET result=%s WHERE id=%s",
                (Jsonb(dict(suppressed=reason)), pending))
     state.update(pending=None, reserved="0")
-    append(db, run_id, "unsent_entry_suppressed", when, dict(intent_id=pending, reason=reason))
+    kind = "unsent_entry_suppressed" if intent["side"] == "BUY" else "unsent_sale_suppressed"
+    append(db, run_id, kind, when, dict(intent_id=pending, reason=reason))
 
 
 def control(run_id, action, replay_ms=None, reason=None, *, generation=None):
@@ -112,8 +113,15 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
         if existing:
             # Delivery time and a later book can differ on an overlap. Source facts must agree.
             keys = ("source_ms", "asset", "side", "price", "shares", "payout", "leader", "source_lot", "source_lot_size")
+            if cfg["policy"] == 3:
+                keys += ("condition", "outcome_index", "transaction")
             if any(existing[0].get(k) != event.get(k) for k in keys):
-                cancel_unsent(db, run_id, state, "conflicting observation identity", when)
+                cancel_sale = False
+                if cfg["policy"] == 3 and state["pending"]:
+                    pending_source = db.execute("SELECT intent->>'source_id' FROM shadow_intents WHERE id=%s",
+                                                (state["pending"],)).fetchone()[0]
+                    cancel_sale = pending_source == event["id"]
+                cancel_unsent(db, run_id, state, "conflicting observation identity", when, include_sale=cancel_sale)
                 state["gap"] = True
                 save(db, run_id, state)
                 append(db, run_id, "conflicting_identity", when, dict(source_id=event["id"]))
@@ -137,8 +145,9 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
             lot = state["lots"].get(asset)
             final_resolution = side == "RESOLVE" and lot and not lot["resolved"]
             due_tick = side == "TICK" and any(item["due_ms"] <= when for item in state["receivables"])
-            reduction = (side == "SELL" and cfg["policy"] == 2 and lot and not lot["resolved"]
-                         and D(lot["size"]) > 0 and lot["source_lot"] == event.get("source_lot"))
+            reduction = (side == "SELL" and lot and not lot["resolved"] and D(lot["size"]) > 0
+                         and (cfg["policy"] == 3 or
+                              (cfg["policy"] == 2 and lot["source_lot"] == event.get("source_lot"))))
             if reduction and state.get("tail_sales", 0) < EXIT_OBSERVATIONS:
                 state["tail_sales"] = state.get("tail_sales", 0) + 1
                 save(db, run_id, state)
@@ -150,7 +159,7 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
                 return "run observation limit; entries closed, settlement monitored"
         db.execute("INSERT INTO shadow_observations VALUES (%s,%s,%s)", (run_id, event["id"], Jsonb(event)))
         append(db, run_id, "observed", when, dict(source_id=event["id"], asset=asset, action=side))
-        cutoff = state["floor_ms"] if side == "BUY" else cfg["start_ms"]
+        cutoff = state["floor_ms"] if side == "BUY" or cfg["policy"] == 3 else cfg["start_ms"]
         if observed > when or (side != "RESOLVE" and (observed <= cutoff or when < state["cursor_ms"])):
             return journal_skip(db, run_id, event, "outside active observation window")
         when = max(when, state["cursor_ms"])
@@ -197,7 +206,7 @@ def decide(db, run_id, cfg, state, event, superseded):
         if state["pending"]:
             pending = db.execute("SELECT intent FROM shadow_intents WHERE id=%s", (state["pending"],)).fetchone()[0]
             if pending["asset"] == asset:
-                cancel_unsent(db, run_id, state, "terminal resolution", when)
+                cancel_unsent(db, run_id, state, "terminal resolution", when, include_sale=cfg["policy"] == 3)
                 if state["pending"]:
                     recover_locked(db, run_id, cfg, state)
                 lot = state["lots"].get(asset)
@@ -217,6 +226,31 @@ def decide(db, run_id, cfg, state, event, superseded):
         return None
     if event.get("unsupported"):
         return event["unsupported"]
+    sale_trigger = cfg["policy"] == 3
+    if sale_trigger and cfg["source"] == "public" and (
+        not re.fullmatch(r"[0-9]{1,78}", asset)
+        or not re.fullmatch(r"0x[0-9a-fA-F]{64}", str(event.get("condition") or ""))
+        or not re.fullmatch(r"0x[0-9a-fA-F]{64}", str(event.get("transaction") or ""))
+        or type(event.get("outcome_index")) is not int or event["outcome_index"] not in (0, 1)
+    ):
+        return "missing or invalid public trade identity"
+    if sale_trigger and side == "BUY" and db.execute(
+        "SELECT 1 FROM shadow_observations WHERE run_id=%s AND event->>'asset'=%s AND event->>'side'='SELL' "
+        "AND (event->>'source_ms')::bigint BETWEEN %s AND (event->>'received_ms')::bigint LIMIT 1",
+        (run_id, asset, event["source_ms"]),
+    ).fetchone():
+        return "a later or concurrent sale supersedes this entry"
+    if sale_trigger and side == "SELL":
+        if state["pending"]:
+            pending = db.execute("SELECT intent FROM shadow_intents WHERE id=%s", (state["pending"],)).fetchone()[0]
+            if (pending["asset"] == asset and pending["side"] == "BUY"
+                    and event["source_ms"] >= pending["source_entry_ms"]):
+                cancel_unsent(db, run_id, state, "subsequent or concurrent leader sale", when)
+        if lot:
+            if (event.get("condition"), event.get("outcome_index")) != (lot.get("condition"), lot.get("outcome_index")):
+                return "sale outcome identity differs from copied holding"
+            if event["source_ms"] <= lot["source_entry_ms"]:
+                return "sale precedes copied entry or source ordering is ambiguous"
     if cfg["policy"] == 2 and not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,120}", str(event.get("source_lot") or "")):
         return "missing source lot attribution"
     if side == "BUY" and cfg["policy"] == 2 and not event.get("source_lot_size"):
@@ -252,7 +286,7 @@ def decide(db, run_id, cfg, state, event, superseded):
             return "first entry already attempted for outcome"
         if D(cfg["entry"]) > D(state["cash"]):
             return "fixed entry exceeds remaining spendable cash"
-    elif cfg["policy"] != 2 or not lot or D(lot["size"]) == 0:
+    elif cfg["policy"] not in (2, 3) or not lot or D(lot["size"]) == 0:
         return "policy holds through resolution or has no copied exposure"
 
     book = event.get("book")
@@ -262,15 +296,30 @@ def decide(db, run_id, cfg, state, event, superseded):
                         and 0 <= when - book["received_ms"] <= MAX_DELAY_MS
                         and 0 <= book["received_ms"] - book["source_ms"] <= MAX_DELAY_MS):
         return "missing or stale follower book timing"
-    bid = number(book["bid"], maximum=D(1), places=4)
-    ask = number(book["ask"], maximum=D(1), places=4)
     tick = number(book["tick"], maximum=D(1), places=4)
     minimum = number(book["minimum"], places=2)
-    if not (bid < ask < 1 and bid % tick == 0 and ask % tick == 0):
+    executable = "ask" if side == "BUY" else "bid"
+    prices = {}
+    for field in ("bid", "ask"):
+        px, size = book.get(field), book.get(field + "_size")
+        if sale_trigger and px is None and size is None:
+            continue
+        if px is None or size is None:
+            return "incomplete follower book level"
+        value = number(px, maximum=D(1), places=4)
+        if value >= 1 or value % tick != 0:
+            return "invalid spread or price increment"
+        if number(size, places=2, zero=True) == 0:
+            if not sale_trigger:
+                return "book has no executable two-sided depth"
+            continue
+        prices[field] = value
+    if "bid" in prices and "ask" in prices and prices["bid"] >= prices["ask"]:
         return "invalid spread or price increment"
-    for field in ("ask_size", "bid_size"):
-        if number(book[field], places=2, zero=True) == 0:
-            return "book has no executable two-sided depth"
+    if executable not in prices:
+        return "no executable " + executable + " depth"
+    if sale_trigger and when - book["source_ms"] > MAX_DELAY_MS:
+        return "missing or stale follower book timing"
     leader_px = number(event["price"], maximum=D(1))
     leader_qty = number(event["shares"])
     denominator = leader_qty
@@ -278,7 +327,7 @@ def decide(db, run_id, cfg, state, event, superseded):
         denominator = number(event["source_lot_size"])
         if denominator < leader_qty:
             return "source fragment exceeds attributed source lot"
-    limit = ask if side == "BUY" else bid
+    limit = prices[executable]
     if (side == "BUY" and limit > leader_px) or (side == "SELL" and limit < leader_px):
         return "price exceeds zero adverse deviation from leader"
     if db.execute("SELECT 1 FROM shadow_intents WHERE run_id=%s AND asset=%s "
@@ -291,6 +340,9 @@ def decide(db, run_id, cfg, state, event, superseded):
         if reserve > D(cfg["entry"]):
             size -= CENT
             reserve = size * limit + fee(size * limit)
+    elif sale_trigger:
+        size = D(lot["size"])
+        reserve = D(0)
     else:
         # The v2 denominator is the source lot recorded at first entry. Never infer
         # whole-wallet inventory, or compound percentages against a shrinking position.
@@ -308,6 +360,8 @@ def decide(db, run_id, cfg, state, event, superseded):
     intent = dict(id=intent_id, side=side, asset=asset, size=str(size), limit=str(limit), book=book,
                   reserve=str(reserve), source_id=event["id"], source_entry_ms=event["source_ms"], source_lot=event.get("source_lot"), source_qty=str(denominator), received_ms=when,
                   condition=event.get("condition"), outcome_index=event.get("outcome_index"))
+    if sale_trigger:
+        intent.update(book_model=cfg["book_model"], source_lot=None, source_qty=None)
     db.execute("INSERT INTO shadow_intents(id,run_id,asset,intent) VALUES (%s,%s,%s,%s)",
                (intent_id, run_id, asset, Jsonb(intent)))
     state.update(pending=intent_id, reserved=str(reserve))
@@ -333,10 +387,15 @@ def recover_locked(db, run_id, cfg, state):
     pending = UUID(state["pending"])
     intent = db.execute("SELECT intent FROM shadow_intents WHERE run_id=%s AND id=%s AND result IS NULL",
                         (run_id, pending)).fetchone()[0]
-    if cfg["source"] == "public" and intent["side"] == "BUY" and now_ms() - intent["received_ms"] > MAX_DELAY_MS:
-        cancel_unsent(db, run_id, state, "expired follower book before matching", now_ms())
-        save(db, run_id, state)
-        return "expired"
+    if cfg["source"] == "public":
+        checked = now_ms()
+        oldest = intent["received_ms"]
+        if cfg["policy"] == 3:
+            oldest = min(intent["source_entry_ms"], intent["book"]["source_ms"], oldest)
+        if (intent["side"] == "BUY" or cfg["policy"] == 3) and checked - oldest > MAX_DELAY_MS:
+            cancel_unsent(db, run_id, state, "expired follower book before matching", checked, include_sale=True)
+            save(db, run_id, state)
+            return "expired"
     history = [dict(old, result=res) for old, res in db.execute(
         "SELECT intent,result FROM shadow_intents WHERE run_id=%s AND asset=%s AND result IS NOT NULL "
         "AND NOT(result ? 'suppressed') ORDER BY seq", (run_id, intent["asset"]))]
@@ -353,11 +412,12 @@ def recover_locked(db, run_id, cfg, state):
             raise RuntimeError("Buy exceeds reserved cash")
         cash -= gross + cost
         state["lots"][intent["asset"]] = dict(original_size=str(size), size=str(size),
-                                             source_qty=intent["source_qty"], source_sold="0",
                                              source_entry_ms=source_entry_ms(db, run_id, intent["asset"], intent),
-                                             source_lot=intent["source_lot"], condition=intent.get("condition"),
-                                             outcome_index=intent.get("outcome_index"),
+                                             condition=intent.get("condition"), outcome_index=intent.get("outcome_index"),
                                              cost_basis_usd=str(gross + cost), resolved=False)
+        if cfg["policy"] != 3:
+            state["lots"][intent["asset"]].update(source_qty=intent["source_qty"], source_sold="0",
+                                                 source_lot=intent["source_lot"])
     else:
         lot = state["lots"][intent["asset"]]
         if size > D(lot["size"]):

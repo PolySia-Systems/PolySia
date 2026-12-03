@@ -70,7 +70,7 @@ class Ledger:
             if self.pending or entry["side"] not in ("BUY", "SELL") or not entry["asset"]:
                 raise ValueError("Invalid approval")
             self.pending[identity] = (entry["asset"], entry["side"], number(entry["reserve"]))
-        elif kind == "unsent_entry_suppressed":
+        elif kind in ("unsent_entry_suppressed", "unsent_sale_suppressed"):
             del self.pending[entry["intent_id"]]
         elif kind == "matched":
             asset, side, reserve = self.pending.pop(entry["intent_id"])

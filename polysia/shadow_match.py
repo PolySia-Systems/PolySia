@@ -5,9 +5,9 @@ from decimal import Decimal
 from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
 from nautilus_trader.execution import MakerTakerFeeModel
 from nautilus_trader.model import (
-    AccountType, AssetClass, BinaryOption, ClientOrderId, Currency, InstrumentId,
-    Money, OmsType, OrderFilled, OrderSide, OrderStatus, Price, Quantity, QuoteTick,
-    Symbol, TimeInForce, Venue,
+    AccountType, AssetClass, BinaryOption, BookAction, BookOrder, BookType, ClientOrderId,
+    Currency, InstrumentId, Money, OmsType, OrderBookDelta, OrderBookDeltas, OrderFilled,
+    OrderSide, OrderStatus, Price, Quantity, QuoteTick, RecordFlag, Symbol, TimeInForce, Venue,
 )
 from nautilus_trader.trading import Strategy
 
@@ -33,6 +33,9 @@ class ShadowOrders(Strategy):
         self.subscribe_quotes(self.instrument.id)
 
     def on_quote(self, quote):
+        self.submit_approved()
+
+    def submit_approved(self):
         intent = next(self.orders)
         side = OrderSide.BUY if intent["side"] == "BUY" else OrderSide.SELL
         order = self.order_factory.limit(
@@ -49,10 +52,33 @@ class ShadowOrders(Strategy):
         self.submit_order(order)
 
 
+class DepthOrders(ShadowOrders):
+    def on_start(self):
+        self.subscribe_book_deltas(self.instrument.id, BookType.L2_MBP)
+
+    def on_book_deltas(self, deltas):
+        self.submit_approved()
+
+
+def depth_snapshot(instrument_id, book, ns, sequence):
+    deltas = [OrderBookDelta.clear(instrument_id, sequence, ns, ns)]
+    levels = [(side, field) for side, field in ((OrderSide.BUY, "bid"), (OrderSide.SELL, "ask"))
+              if book.get(field) is not None and Decimal(book[field + "_size"]) > 0]
+    for offset, (side, field) in enumerate(levels, 1):
+        order = BookOrder(side, price(book[field]), quantity(book[field + "_size"]), 0)
+        flags = RecordFlag.F_LAST.value if offset == len(levels) else 0
+        deltas.append(OrderBookDelta(instrument_id, BookAction.ADD, order, flags, sequence + offset, ns, ns))
+    return OrderBookDeltas(instrument_id, deltas)
+
+
 def match_history(intents, budget):
     """Match one outcome. Historical fills must still agree before accounting for new ones."""
     if not intents or len({i["asset"] for i in intents}) != 1:
         raise ValueError("Match one native outcome at a time")
+    models = {i.get("book_model", "quote") for i in intents}
+    if len(models) != 1 or models - {"quote", "L2_MBP"}:
+        raise ValueError("Incompatible matching model in immutable intent history")
+    depth = models == {"L2_MBP"}
     symbol = Symbol(intents[0]["asset"])
     venue = Venue("SHADOW")
     usd = Currency.from_str("USD")
@@ -71,15 +97,20 @@ def match_history(intents, budget):
         engine.add_venue(venue=venue, oms_type=OmsType.NETTING, account_type=AccountType.CASH,
                          base_currency=usd, starting_balances=[Money.from_str(f"{budget} USD")],
                          fee_model=MakerTakerFeeModel(maker_rate=Decimal(0), taker_rate=Decimal(0)),
+                         book_type=BookType.L2_MBP if depth else BookType.L1_MBP,
                          liquidity_consumption=True)
         engine.add_instrument(instrument)
-        engine.add_strategy(ShadowOrders(instrument, intents))
+        strategy = DepthOrders if depth else ShadowOrders
+        engine.add_strategy(strategy(instrument, intents))
         ticks = []
         previous_ns = 0
-        for intent in intents:
+        for index, intent in enumerate(intents):
             book = intent["book"]
             ns = max(int(book["received_ms"]) * 1_000_000, previous_ns + 1)
             previous_ns = ns
+            if depth:
+                ticks.append(depth_snapshot(instrument.id, book, ns, 3 * index + 1))
+                continue
             ticks.append(QuoteTick(
                 instrument_id=instrument.id, bid_price=price(book["bid"]),
                 ask_price=price(book["ask"]), bid_size=quantity(book["bid_size"]),

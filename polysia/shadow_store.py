@@ -63,10 +63,10 @@ def read(db, run_id, *, locked=False):
 
 def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None):
     validate_mode()
-    if not re.fullmatch(r"0x[0-9a-f]{40}", leader) or policy not in (1, 2):
+    if not re.fullmatch(r"0x[0-9a-f]{40}", leader) or policy not in (1, 2, 3):
         raise ValueError("A single wallet and a supported policy are required")
-    if source not in ("public", "replay") or (source == "public" and policy != 1):
-        raise ValueError("Public runs support saved v1 drafts; v2 copied-lot reductions require replay inputs")
+    if source not in ("public", "replay") or (source == "public" and policy == 2):
+        raise ValueError("Public runs support saved v1 and v3 drafts; v2 copied-lot reductions require replay inputs")
     if not all(n.is_finite() and 0 < n <= Decimal("1000000") and n == n.quantize(Decimal(".01"))
                for n in (entry, budget)) or entry > budget:
         raise ValueError("Require 0.01 <= fixed entry <= budget <= 1000000 USD")
@@ -79,6 +79,9 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None):
                   adverse_deviation="zero versus leader fill price", slippage="IOC limit at executable top of book",
                   latency_limit_ms=30000, allocation="independent simulated USD, unleveraged",
                   risk="entire allocated stake at risk", model_version=1, engine_version="2.0.0rc10", sdk_version="0.21.0")
+    if policy == 3:
+        config.update(model_version=2, book_model="L2_MBP",
+                      exit_rule="Request the remaining copied shares on a strictly later eligible sale of this outcome.")
     state = dict(cash=str(budget), reserved="0", fees="0", lots={}, receivables=[],
                  cursor_ms=start_ms, floor_ms=start_ms, paused=False, gap=False,
                  pending=None, last_poll_ms=None, supervised=False, generation=0, last_attempt_ms=None)

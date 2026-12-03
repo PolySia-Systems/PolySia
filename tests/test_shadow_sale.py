@@ -1,0 +1,117 @@
+"""The public-sale trigger uses follower holdings and observed native L2 liquidity."""
+
+import os
+import unittest
+from decimal import Decimal
+from unittest.mock import patch
+
+from polysia import foundation
+from polysia.shadow import replay, report
+from polysia.shadow_cycle import control, observe, recover
+from polysia.shadow_store import create
+
+
+START = 1_800_000_000_000
+LEADER = "0x" + "1" * 40
+
+
+def trade(i, side, *, source=None, asset="11", liquidity="10", shares="0.01", **changes):
+    observed = START + (i if source is None else source) * 1000
+    arrived = START + i * 1000 + 100
+    field, px = ("ask", "0.40") if side == "BUY" else ("bid", "0.39")
+    book = {field: px, field + "_size": liquidity, "tick": "0.01", "minimum": "1",
+            "received_ms": arrived, "source_ms": arrived - 10}
+    return {"id": f"trade-{i}", "transaction": f"0x{i:064x}", "asset": asset, "condition": "0x" + "2" * 64,
+            "outcome_index": 0, "leader": LEADER, "side": side, "price": px, "shares": shares,
+            "source_ms": observed, "received_ms": arrived, "book": book, **changes}
+
+
+@unittest.skipUnless(os.getenv("POLYSIA_SHADOW_TEST_DB") == "1", "requires isolated PostgreSQL")
+class LaterSale(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        foundation.migrate()
+
+    def new(self, source="replay", policy=3):
+        with foundation.connect() as db:
+            return create(db, leader=LEADER, budget=Decimal(20), entry=Decimal(10),
+                          policy=policy, source=source, start_ms=START)
+
+    def test_native_held_quantity_partial_exit_retry_and_settlement(self):
+        run = self.new("public")
+        def act(event):
+            with patch("polysia.shadow_cycle.now_ms", return_value=event["received_ms"]):
+                decision = observe(run, event, source="public")
+                if decision == "recorded":
+                    recover(run)
+                return decision
+
+        self.assertEqual(act(trade(1, "BUY")), "recorded")
+        self.assertIn("already attempted", act(trade(2, "BUY")))
+        self.assertIn("ambiguous", act(trade(3, "SELL", source=1)))
+        self.assertIn("differs", act(trade(4, "SELL", outcome_index=1)))
+        self.assertIn("identity", act(trade(5, "SELL", transaction=None)))
+        self.assertIn("no copied exposure", act(trade(6, "SELL", asset="12")))
+        self.assertIn("no executable bid", act(trade(7, "SELL", book=trade(7, "BUY")["book"])))
+        self.assertIn("zero adverse", act(trade(8, "SELL", price="0.40")))
+        self.assertEqual(act(trade(9, "SELL", liquidity="2")), "recorded")
+        self.assertEqual(act(trade(9, "SELL", liquidity="2")), "duplicate")
+        second = trade(10, "SELL", liquidity="3")
+        with patch("polysia.shadow_cycle.now_ms", return_value=second["received_ms"]):
+            control(run, "pause")
+            self.assertEqual(observe(run, second, source="public"), "recorded")
+            pending = report(run, export=True)["intents"][-1]
+            self.assertEqual(Decimal(pending["intent"]["size"]), 8)
+            self.assertIsNone(pending["result"])
+            self.assertEqual(recover(run)["fills"][0]["size"], "3.00")
+            self.assertEqual(recover(run), "idle")
+        self.assertIn("delay", act(trade(41, "SELL", source=10)))
+        self.assertIn("paused", act(trade(42, "BUY", asset="12")))
+        self.assertEqual(act(trade(43, "RESOLVE", payout="1")), "recorded")
+        self.assertEqual(act(trade(105, "TICK")), "recorded")
+        snap = report(run, export=True)
+        self.assertEqual([Decimal(i["intent"]["size"]) for i in snap["intents"]],
+                         [Decimal("24.75"), Decimal(10), Decimal(8)])
+        self.assertTrue(all(i["intent"]["source_qty"] is None for i in snap["intents"]))
+        self.assertEqual(Decimal(snap["state"]["cash"]), Decimal("22.8905"))
+        self.assertEqual(Decimal(snap["state"]["fees"]), Decimal(".0595"))
+        self.assertEqual(snap["state"]["lots"]["11"]["size"], "0")
+        self.assertEqual(snap["state"]["receivables"], [])
+
+    def test_expired_public_recovery_preserves_holding_and_allows_later_sale(self):
+        run = self.new("public")
+        buy, sale = trade(1, "BUY"), trade(2, "SELL")
+        with patch("polysia.shadow_cycle.now_ms", return_value=buy["received_ms"]):
+            observe(run, buy, source="public")
+            recover(run)
+        observe(run, sale, source="public")
+        with patch("polysia.shadow_cycle.now_ms", return_value=sale["source_ms"] + 30_001):
+            self.assertEqual(recover(run), "expired")
+        state = report(run)["state"]
+        self.assertEqual(Decimal(state["lots"]["11"]["size"]), 10)
+        self.assertIsNone(state["pending"])
+        subsequent = trade(38, "SELL")
+        with patch("polysia.shadow_cycle.now_ms", return_value=subsequent["received_ms"]):
+            observe(run, subsequent, source="public")
+            self.assertEqual(recover(run)["status"], "FILLED")
+        snap = report(run, export=True, dates=("2027-01-15", "2027-01-15"))
+        self.assertEqual(Decimal(snap["period"]["closing_cash_usd"]), Decimal("19.821"))
+        self.assertEqual(snap["period"]["closing"]["pending_intents"], 0)
+
+    def test_superseded_increase_and_legacy_policy(self):
+        for sell_first in (True, False):
+            run = self.new()
+            buy, sale = trade(1, "BUY"), trade(2, "SELL", source=1)
+            buy["received_ms"] = sale["received_ms"]
+            replay(run, [sale, buy] if sell_first else [buy, sale])
+            self.assertEqual(report(run, export=True)["intents"], [])
+        run = self.new()
+        observe(run, trade(1, "BUY"))
+        observe(run, trade(2, "SELL", source=1))
+        self.assertEqual(recover(run), "idle")
+        self.assertEqual(Decimal(report(run)["state"]["cash"]), 20)
+        for version in (1, 2):
+            run = self.new(policy=version)
+            entry = trade(1, "BUY", source_lot="lot", source_lot_size="10")
+            self.assertNotEqual(observe(run, entry), "recorded")
+            self.assertEqual(report(run, export=True)["intents"], [])
