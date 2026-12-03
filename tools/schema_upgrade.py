@@ -48,6 +48,15 @@ def quiescent(install):
     check(value == "t", "Pause supervision and reconcile pending work and reservations before maintenance.")
 
 
+def check_socket_users(install):
+    # Source-release CLI workers can share the socket without being either Compose service.
+    users = command("docker", "container", "ls", "--all", "--filter", "volume="+install.project+"_socket",
+                    "--format", "{{.Names}}").splitlines()
+    services = {install.project+"-"+service+"-1" for service in ("db", *SERVICES)}
+    extras = sorted(set(users) - services)
+    check(not extras, "Close extra workspace database clients before migration: " + ", ".join(extras))
+
+
 def schema_version(install):
     return install.compose(install.release(BASE), "exec", "-T", "--user", "nobody", "db", *maintenance.PSQL,
                            "-c", "SELECT string_agg(version::text, ',' ORDER BY version) FROM schema_migrations")
@@ -107,6 +116,8 @@ def finish(install, job):
     # transactions may already have committed after the ordinary terminal publication.
     ordinary = json.loads(install.manifest.read_text())
     if ordinary["id"] == job["id"]:
+        if job["outcome"] == "verified":
+            check_socket_users(install)
         check(ordinary["phase"] in ("failed", job["outcome"]), "Unexpected ordinary release state.")
         if ordinary["phase"] == "failed":
             held = install.state/"workspace-hold.json"
@@ -164,6 +175,7 @@ def apply(install, job, identity, *, cancel=False):
             check(rehearsal.dump(install.project, rehearsal.FULL_KEY, schema=True) == job["source_schema"],
                   "Original catalog changed. Keep the hold and reconcile.")
         else:
+            check_socket_users(install)
             rehearsal.archive_key(Path(job["archive"]), job["archive_sha256"])
             quiescent(install)
             check(business(install.project) == job["records"], "Business data changed. Preserve the workspace and investigate.")

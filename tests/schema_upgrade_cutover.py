@@ -52,6 +52,16 @@ def main():
 
     ident = upgrade.rehearsal.db_identity(install, upgrade.BASE)
     if job["phase"] == "certified":
+        old = install.release(upgrade.BASE)
+        extra = install.compose(old, "run", "--rm", "--no-deps", "-d", "app",
+                                "python", "-m", "polysia.shadow", "worker", "--serve")
+        assert re.fullmatch(r"[a-f0-9]{64}", extra)
+        try:
+            invoke("apply", 1, "extra workspace database clients")
+            assert json.loads(proof.read_text())["phase"] == "certified"
+            assert upgrade.schema_version(install) == "1"
+        finally:
+            upgrade.command("docker", "stop", extra)
         crash = subprocess.run([sys.executable, __file__, *sys.argv[1:], "--interrupt"], timeout=300)
         assert crash.returncode == 47, crash.returncode
     assert json.loads(proof.read_text())["phase"] == "applying"
