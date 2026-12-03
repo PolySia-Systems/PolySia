@@ -39,6 +39,34 @@ class JointReplay(unittest.TestCase):
                             budget_usd=cap, entry_usd="2.02"))
         return [(key, 1) for key in ids]
 
+    def test_saved_observations_keep_capture_identity_and_survive_a_lost_ack(self):
+        from polysia import joint_source, shadow_cycle, shadow_store
+        with foundation.connect() as db:
+            source = shadow_store.create(db, leader=A, budget=D("20"), entry=D("2"), source="replay",
+                                         policy=1, start_ms=START)
+        entry = observation("no-book", book=None)
+        shadow_cycle.observe(source, entry, source="replay")
+        origin, = joint_source.preview(source)["windows"]
+        self.assertEqual(origin["source"], "replay")
+        self.assertEqual(origin["coverage"]["observations"], 1)
+        drafts = self.drafts()
+        recorded = (source, origin["digest"])
+        run = joint.create(uuid4(), drafts, "4.04", None, None, recorded=recorded)
+        report = joint.report(run)
+        self.assertEqual(report["request"]["events"], [entry])
+        self.assertEqual(report["request"]["recorded"], origin)
+        self.assertEqual(self.complete(run)["state"]["cash_usd"], "4.04")
+        with self.assertRaisesRegex(ValueError, "recorded wallet"):
+            joint.create(uuid4(), self.drafts((A, B)), "4.04", None, None, recorded=recorded)
+        shadow_cycle.observe(source, dict(entry, price="0.48"), source="replay")
+        summary = joint_source.preview(source)
+        self.assertEqual((summary["gaps"], summary["excluded"], summary["windows"]), (1, 1, []))
+        self.assertEqual(joint.create(run, drafts, "4.04", None, None, recorded=recorded), run)
+        with self.assertRaisesRegex(ValueError, "window changed"):
+            joint.create(uuid4(), drafts, "4.04", None, None, recorded=recorded)
+        with self.assertRaisesRegex(ValueError, "different request"):
+            joint.create(run, drafts, "4.05", None, None, recorded=recorded)
+
     def complete(self, run):
         for _ in range(260):
             if joint.advance(run) == "finished":

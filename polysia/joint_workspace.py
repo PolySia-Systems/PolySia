@@ -11,7 +11,7 @@ from polysia import joint_shadow
 from polysia.discovery_data import DiscoveryError
 from polysia.foundation import connect
 
-ROUTES = {"joint-list":"GET", "joint-report":"GET", "joint-start":"POST", "joint-step":"POST",
+ROUTES = {"joint-source":"GET", "joint-list":"GET", "joint-report":"GET", "joint-start":"POST", "joint-step":"POST",
           "joint-pause":"POST", "joint-resume":"POST", "joint-release":"POST"}
 
 
@@ -57,19 +57,29 @@ def dispatch(name, fields):
     try:
         if name == "joint-list":
             return listing(fields)
+        if name == "joint-source":
+            if set(fields) != {"run"}:
+                raise ValueError("Choose one recorded source run")
+            from polysia.joint_source import preview
+            return preview(UUID(str(fields["run"])))
         run = UUID(str(fields["replay"]))
         if name == "joint-start":
-            if set(fields) != {"replay","drafts","cash","start_ms","tape"}:
-                raise ValueError("Select two saved drafts, a shared budget, a starting time and a replay file")
-            tape = fields["tape"]
-            if not isinstance(tape, str) or len(tape.encode("utf-8")) > 262144:
-                raise ValueError("Replay file exceeds 256 KiB")
-            if not isinstance(fields["drafts"], list) or not all(isinstance(d, list) and len(d) == 2
-                                                                  for d in fields["drafts"]):
+            if not isinstance(fields.get("drafts"), list) or not all(isinstance(d, list) and len(d) == 2
+                                                                      for d in fields["drafts"]):
                 raise ValueError("Select two saved draft revisions")
-            from polysia.discovery_api import _pairs
-            joint_shadow.create(run, fields["drafts"], fields["cash"], fields["start_ms"],
-                                json.loads(tape, object_pairs_hook=_pairs))
+            common = {"replay","drafts","cash"}
+            if set(fields) == common | {"source","window"}:
+                joint_shadow.create(run, fields["drafts"], fields["cash"], None, None,
+                                    recorded=(UUID(str(fields["source"])), fields["window"]))
+            elif set(fields) == common | {"start_ms","tape"}:
+                tape = fields["tape"]
+                if not isinstance(tape, str) or len(tape.encode("utf-8")) > 262144:
+                    raise ValueError("Replay file exceeds 256 KiB")
+                from polysia.discovery_api import _pairs
+                joint_shadow.create(run, fields["drafts"], fields["cash"], fields["start_ms"],
+                                    json.loads(tape, object_pairs_hook=_pairs))
+            else:
+                raise ValueError("Choose one observation source and two saved drafts")
         elif name == "joint-report":
             if set(fields) != {"replay"}:
                 raise ValueError("Select one joint replay")

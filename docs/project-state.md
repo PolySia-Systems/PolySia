@@ -2,7 +2,7 @@
 
 **Plan:** 2.0 — Greenfield Final
 **Prepared:** 2026-12-02
-**Product status:** Running Shadow release on Helsinki with public three-family discovery, saved drafts, watch-only accounts, a single-strategy simulated copy cycle, UTC cash reports and operator backup/recovery. The wider M3/M5 scope and funded M4 remain open.
+**Product status:** Running Shadow release on Helsinki with public three-family discovery, saved drafts, watch-only accounts, single-strategy simulated copying, two-strategy shared replay, UTC holdings/settlement reports and operator backup/recovery. The wider M3/M5 scope and funded M4 remain open.
 **Current stage:** Laptop implementation and Helsinki qualification.
 
 This is the active state entry point. Keep current decisions, actionable facts and links here; move completed task details to their task records without removing evidence.
@@ -47,9 +47,13 @@ Record nonsecret identity and access references only. Secret values, database co
 
 **Workspace design** Operations and navigation passed [browser and independent design review](reviews/m5-workspace-design.md).
 
-**Active outcomes** Owner-facing coordinated Shadow replay and historical financial reporting. Authenticated ownership, delegated access, complete historical position/correction accounting, sustained forward observation and funded use remain open. No signing material belongs in project records. No background public monitoring is needed unless an operator explicitly selects a run.
+**Owner replay and public observation** The installed [shared-account UI](reviews/m5-joint-owner-ui.md) and a bounded [public observation through zero-payout settlement](reviews/m5-forward-observation.md) passed independent review. The collection task finished with supervision off.
 
-**Resume** Protected release `75eaa6a3ac5c0eaa49e4eca0f725e5f808493c27` was installed with application and database ready, and its running Compose release directory matched the operator symlink. A private address-only watch was imported through the owner tunnel. The independent encrypted laptop backup was decrypted in memory and its digest matched the host receipt. No account information is embedded here. Inspect the current protected branch and running release. In Helsinki, use `cd /opt/polysia-dev/current && python3 tools/ops.py status --json`. Use the separate QA project for writable browser checks. The development stack is loopback-only.
+**Financial reporting and replay** [Historical UTC holdings](reviews/m5-period-holdings.md) and [reuse of stored observations](reviews/m5-replay-source.md) passed their bounded independent reviews.
+
+**Active outcomes** Multi-wallet public overview and remaining coverage under the Master Plan. Authenticated ownership, delegated access, complete historical position/correction accounting, sustained forward observation and funded use remain open. No signing material belongs in project records. No background public monitoring is needed unless an operator explicitly selects a run.
+
+**Resume** Protected release `3adc04fcbc7a4e6fc7ae0bb649a3c7c648ba6886` was installed with application and database ready, and its running Compose release directory matched the operator symlink. A private address-only watch was imported through the owner tunnel. The independent encrypted laptop backup was decrypted in memory and its digest matched the host receipt. No account information is embedded here. Inspect the current protected branch and running release. In Helsinki, use `cd /opt/polysia-dev/current && python3 tools/ops.py status --json`. Use the separate QA project for writable browser checks. The development stack is loopback-only.
 
 ## 3. Accepted planning decisions
 
