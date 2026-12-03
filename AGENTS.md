@@ -86,6 +86,10 @@ For domain names, preserve distinctions among user/account/signer, strategy/run,
 
 For UI work, follow the Master Plan's brand board, actual rendered-state and accessibility criteria. For operator commands, follow its CLI contract. Do not claim visual quality from library installation or human usability from an automated test.
 
+## Frontend and headless product evolution
+
+Follow the selected stack and adoption boundaries in the Master Plan and [architecture decision](docs/architecture.md). Migrate one installed journey at a time with the existing backend authoritative. Preserve working interfaces, precision, authorization, error recovery and a reversible route. Qualify the actual build, narrow and wide layouts, keyboard flow, axe results and independent rendered review. Keep contract changes and their fixtures in the same candidate. Verify skill source and applicable permissions before use. Notify active roles of material decisions at their next checkpoint.
+
 ## Integration and cold handoff
 
 One contributor owns shared schema/lockfile/deployment edits at a time. Parallel tasks use isolated branches/worktrees and distinct test resources. Preserve other contributors' active work. A separate worktree is not a separate provider quota or trading account.

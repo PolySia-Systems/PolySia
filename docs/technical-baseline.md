@@ -111,3 +111,7 @@ These official primary sources support the dated documentary observations above.
 - **DB2:** [PostgreSQL 18.7 release notes](https://www.postgresql.org/docs/18/release-18-7.html).
 
 This document provides a source-backed starting decision and a verification contract. It does not certify target-host access, working credentials, runtime compatibility, account authorization, measured latency, financial correctness, profitability, or completion of any product acceptance test.
+
+## Frontend build baseline
+
+The owner selected the frontend stack in the Master Plan on 2026-12-03. The frontend manifest and npm lock own exact artifacts. The Dockerfile pins the Node LTS build image and the existing Python/PostgreSQL runtime. Verify a clean Linux install, strict type check, production build, served asset paths, accessibility and installed browser behavior on Helsinki. Declare migrated surfaces in the acceptance index after review. [Vite](https://vite.dev/guide/), [Node releases](https://nodejs.org/en/about/previous-releases), [official shadcn Vite integration](https://ui.shadcn.com/docs/installation/vite).

@@ -1,8 +1,6 @@
 # PolySia — Agent capabilities
 
-Reviewed: 2026-12-02. Status: **selection policy and source review only**.
-No package below has been installed, executed, benchmarked, or security-audited on the selected host by preparing this document.
-This delivery installs none of these packages; its registry starts **UNINSTALLED / UNVERIFIED**. Actual host availability must be inventoried.
+The [capability lock](capabilities.lock.json) records verified assets and host tools. The selection table also includes planned and optional capabilities. Current frontend evidence and local skill identities are recorded in the [Operations review](reviews/react-operations.md).
 
 ## 1. Responsibility and authority
 
@@ -77,7 +75,7 @@ An installation success message proves installation only. A smoke check proves o
 
 ## 5. Portable manifest and change control
 
-When the first capability is installed, create `docs/capabilities.lock.json` in the repository.
+Update `docs/capabilities.lock.json` for newly installed capabilities.
 Keep the readable policy here; keep exact machine-reproducible installation facts in that manifest.
 For every installed capability, record these fields:
 
