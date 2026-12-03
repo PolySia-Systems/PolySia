@@ -5,6 +5,8 @@ Results below apply to the scope exercised at each recorded revision.
 
 The Master Plan owns the full criteria. This file maps them to milestones and observed evidence; do not copy all requirements into another competing specification. A milestone can verify a declared supported subset while broader scope remains open.
 
+The [Section 8 evidence by delivery stage](project-state.md#2-current-task) identifies qualified candidates, observed public forward windows, controlled simulation, outstanding independent checks and owner installation.
+
 ## 1. Requirement map
 
 | ID | Contract | First due / completion scope | Current result | Evidence |
