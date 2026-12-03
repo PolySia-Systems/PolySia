@@ -6,6 +6,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from threading import Event
+from time import monotonic, sleep
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -268,6 +269,90 @@ class Forward(unittest.TestCase):
             forward.subscribe(run,True)
         joint.control(run, "release")
         self.assertTrue(all(m["paused"] for m in forward.subscribe(run,True)["members"].values()))
+
+    def prepare_distinct_readers(self, *, shared_condition=False, shared_asset=False):
+        run, gen = self.new((A,B))
+        self.clock += 10_001
+        other = trade(2, "BUY", B, self.clock, "8", "11" if shared_asset else "22")
+        if not shared_condition:
+            other["condition"] = "0x" + "d" * 64
+        elif not shared_asset:
+            other["outcome_index"] = 1
+        self.feed = {A:[trade(1, "BUY", A, self.clock, "8")], B:[other]}
+        forward.poll(run, gen)
+        self.feed = {}
+        for _ in range(3):
+            self.round(run, gen)
+        self.clock += 10_001
+        return run, gen, other
+
+    def test_independent_sale_commits_while_unrelated_wallet_read_is_outstanding(self):
+        run, gen, _ = self.prepare_distinct_readers()
+        sale = dict(trade(3, "SELL", A, self.clock, "3"), source_ms=self.clock-28_000)
+        entry = trade(4, "BUY", A, self.clock, "8", "33")
+        waiting, release = Event(), Event()
+        async def fetch(cfg, floor, held):
+            if cfg["leader"] == A:
+                self.assertEqual(set(held), {"11"})
+                return [entry, sale], False, self.clock, {}
+            self.assertEqual(set(held), {"22"})
+            waiting.set()
+            await asyncio.to_thread(release.wait, 6)
+            raise TimeoutError()
+        with patch("polysia.shadow_public.fetch", side_effect=fetch), ThreadPoolExecutor(1) as pool:
+            active = pool.submit(forward.poll, run, gen)
+            try:
+                self.assertTrue(waiting.wait(3))
+                deadline = monotonic() + 3
+                while True:
+                    snap = joint.report(run)
+                    member = next(m for k,m in snap["state"]["members"].items() if snap["config"]["members"][k]["leader"] == A)
+                    if Decimal(member["lots"]["11"]["shares"]) == 1 or monotonic() >= deadline:
+                        break
+                    sleep(.015)
+                self.assertEqual(Decimal(member["lots"]["11"]["shares"]), 1)
+                self.assertFalse(snap["state"]["receipts"][-1]["complete"])
+                self.assertEqual(set(snap["state"]["receipts"][-1]["readers"]), {A})
+                self.assertNotIn("33", member["lots"])
+                self.assertFalse(active.done())
+            finally:
+                self.clock += 4_000
+                release.set()
+            self.assertEqual(active.result(5)["issues"], {B: "TimeoutError"})
+        state = joint.report(run)["state"]
+        self.assertTrue(state["receipts"][-1]["complete"])
+        self.assertEqual(state["receipts"][-1]["readers"][A]["received_ms"], self.clock-4_000)
+        fills = [j for j in state["journal"] if j["kind"] == "matched" and j["order"]["side"] == "SELL"]
+        self.assertEqual([Decimal(f["size"]) for f in fills[0]["result"]["fills"]], [3])
+
+    def test_related_slow_reader_keeps_condition_finality_and_bid_priority(self):
+        for competing in (False, True):
+            with self.subTest(competing=competing):
+                run, gen, other = self.prepare_distinct_readers(shared_condition=True, shared_asset=competing)
+                try:
+                    when = self.clock
+                    sale = trade(3, "SELL", A, when, "5")
+                    async def fetch(cfg, floor, held):
+                        if cfg["leader"] == A:
+                            return [sale], False, when, {}
+                        await asyncio.sleep(.2)
+                        if competing:
+                            return [dict(sale, leader=B)], False, when, {}
+                        opposite = dict(other, side="RESOLVE", id="resolution:22", payout="1", book=None,
+                                        received_ms=when, source_ms=when-5)
+                        return [opposite], False, when, {other["condition"]: {"status":"resolved"}}
+                    with patch("polysia.shadow_public.fetch", side_effect=fetch):
+                        forward.poll(run, gen)
+                    state = joint.report(run)["state"]
+                    sales = [j for j in state["journal"] if j["kind"] == "matched" and j["order"]["side"] == "SELL"]
+                    if competing:
+                        self.assertEqual([j["member"] for j in sales], sorted(state["members"]))
+                        self.assertEqual([sum(Decimal(f["size"]) for f in j["result"]["fills"]) for j in sales], [4,1])
+                    else:
+                        self.assertFalse(sales)
+                        self.assertIn("22", state["terminal"])
+                finally:
+                    forward.subscribe(run, False)
 
     def test_pause_between_simulated_match_and_posting(self):
         run, gen = self.new()

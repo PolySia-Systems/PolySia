@@ -102,20 +102,21 @@ def holdings(cfg, state, leader):
     return lots
 
 
-async def read_leaders(cfg, state):
-    async def read_one(leader):
-        earliest = min(state["members"][key]["floor_ms"] for key, m in cfg["members"].items() if m["leader"] == leader)
-        floor = max(earliest, (state["last_poll_ms"] or earliest) - MAX_DELAY_MS)
-        try:
-            rows, clipped, received, resolutions = await shadow_public.fetch(
-                dict(leader=leader, policy=3), floor, holdings(cfg, state, leader))
-            return rows, clipped, received, resolutions, None
-        except shadow_public.ActivityUnavailable as exc:
-            return exc.rows, False, exc.received, exc.resolutions, str(exc)
-        except Exception as exc:
-            return [], False, now_ms(), {}, type(exc).__name__
-    leaders = sorted({m["leader"] for m in cfg["members"].values()})
-    return dict(zip(leaders, await asyncio.gather(*(read_one(leader) for leader in leaders)), strict=True))
+def last_reader_ms(state, leader):
+    for receipt in reversed(state["receipts"]):
+        if leader in receipt["readers"]:
+            return receipt["readers"][leader]["received_ms"]
+    return 0
+
+
+async def read_one(leader, floor, lots):
+    try:
+        rows, clipped, received, resolutions = await shadow_public.fetch(dict(leader=leader, policy=3), floor, lots)
+        return rows, clipped, received, resolutions, None
+    except shadow_public.ActivityUnavailable as exc:
+        return exc.rows, False, exc.received, exc.resolutions, str(exc)
+    except Exception as exc:
+        return [], False, now_ms(), {}, type(exc).__name__
 
 
 def keep_event(state, event):
@@ -189,8 +190,7 @@ def inspect_terminal_batch(state, batches, when):
             dispute(state, asset, when, issue, evidence)
 
 
-def ingest(cfg, state, batches, when):
-    inspect_terminal_batch(state, batches, when)
+def ingest(cfg, state, batches):
     seen = {}
     trades = {}
     for i, event in enumerate(state["observations"]):
@@ -206,7 +206,6 @@ def ingest(cfg, state, batches, when):
         book = event.get("book")
         if book:
             books.setdefault((event["asset"], book["source_ms"]), []).append(i)
-    new = []
     issues = {}
     for leader, (rows, clipped, received, resolutions, error) in batches.items():
         issue = error or ("activity continuation remains" if clipped else None)
@@ -237,7 +236,6 @@ def ingest(cfg, state, batches, when):
             seen[identity] = index
             if trade_key is not None:
                 trades[(leader, trade_key)] = index
-            new.append(event)
             state["observations"].append(event)
             book = event.get("book")
             if book:
@@ -251,7 +249,7 @@ def ingest(cfg, state, batches, when):
         if issue:
             issues[leader] = issue
         member_floors = [state["members"][k]["floor_ms"] for k, m in cfg["members"].items() if m["leader"] == leader]
-        previous = max(state["last_poll_ms"] or 0, min(member_floors))
+        previous = max(last_reader_ms(state, leader), min(member_floors))
         if received - previous > MAX_DELAY_MS:
             issues.setdefault(leader, "poll interval exceeded 30 seconds")
     for key, member in state["members"].items():
@@ -259,14 +257,6 @@ def ingest(cfg, state, batches, when):
             member.update(gap=True, paused=True)
         if state["capacity_reached"]:
             member["paused"] = True
-    base = len(state["observations"]) - len(new)
-    state["queue"].extend([base + i, member] for i, member in schedule({"events":new}, cfg["members"]))
-    state["poll_count"] += 1
-    state["receipts"] = [*state["receipts"][-31:], dict(received_ms=when, new=len(new), issues=issues,
-                         readers={k:dict(rows=len(v[0]), clipped=v[1], received_ms=v[2], error=v[4])
-                                  for k,v in batches.items()})]
-    state["last_poll_ms"] = when
-    ledger._settle(state, when)
     return issues
 
 
@@ -295,11 +285,16 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=Non
     event = state["observations"][index]
     side, asset, leader = event["side"], event["asset"], event["leader"]
     pending = state["pending"]
-    terminal = any(r["side"] == "RESOLVE" and r["asset"] == asset and r["source_ms"] <= r["received_ms"]
-                   for rows in rows_by_wallet.values() for r in rows)
+    condition = event.get("condition")
+    terminal = any(r["side"] == "RESOLVE" and r["source_ms"] <= r["received_ms"] <= when
+                   and (r["asset"] == asset or (condition and r.get("condition") == condition))
+                   for r in state["observations"]) or any(
+        metadata.get(condition, {}).get("status") == "resolved"
+        for metadata in state["latest_resolution_evidence"].values())
     if pending:
         fresh = when - min(pending["source_ms"], pending["order"]["book"]["source_ms"]) <= MAX_DELAY_MS
-        suppressed = (not fresh or terminal or leader in issues or index in state["invalid_observations"]
+        suppressed = (not fresh or event["received_ms"] > when or pending["source_ms"] <= state["members"][key]["floor_ms"]
+                      or terminal or leader in issues or index in state["invalid_observations"]
                       or asset in state.get("disputes", {}) or (side == "BUY" and bool(state.get("disputes"))))
         if pending["poll_token"] != owner.token:
             suppressed |= not revalidated(event, rows_by_wallet[leader])
@@ -317,7 +312,7 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=Non
             decision = "settlement disputed; shared entries and affected outcome held"
         elif index in state["invalid_observations"]:
             decision = "conflicting public evidence"
-        elif event["source_ms"] > event["received_ms"]:
+        elif event["source_ms"] > event["received_ms"] or event["received_ms"] > when:
             decision = "future source evidence"
         elif side == "RESOLVE":
             try:
@@ -336,6 +331,8 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=Non
                         member.update(paused=True, gap=True)
         elif side not in ("BUY", "SELL"):
             decision = event.get("reason", "unsupported action")
+        elif event["received_ms"] < state["clock_ms"]:
+            decision = "receipt predates committed shared decisions"
         elif terminal or leader in issues or when - event["source_ms"] > MAX_DELAY_MS:
             decision = "expired, incomplete or terminal public evidence"
         elif not revalidated(event, rows_by_wallet[leader]):
@@ -357,6 +354,114 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=Non
     return False
 
 
+def independent_exit(event, lots, waiting):
+    """Only these readers can observe a terminal for the condition or sell its finite bids."""
+    asset = event["asset"]
+    if event["side"] != "SELL" or asset not in lots[event["leader"]]:
+        return False
+    condition = event.get("condition")
+    return all(asset not in lots[leader] and
+               all(lot["condition"] != condition for lot in lots[leader].values()) for leader in waiting)
+
+
+def dispatch(run, owner, initial, lots, batches, unread, waiting, issues):
+    """Persist each delivered reader once. Only exclusive exits may cross an unfinished reader."""
+    rows_by_wallet = {leader: batch[0] for leader, batch in batches.items()}
+    start = len(initial["observations"])
+    old_queue = len(initial["queue"])
+    with connect() as db:
+        _, cfg, state = ledger._read(db, run, lock=True)
+        check_generation(state, owner)
+        when = now_ms()
+        inspect_terminal_batch(state, batches, when)
+        issues.update(ingest(cfg, state, unread))
+        # A previous attempt's unposted intent and its queue keep their original identities.
+        # Re-order only this attempt's new, still unclaimed work at the common cash boundary.
+        completed = {tuple(claim) for claim in state["queue"][old_queue:state["cursor"]]}
+        new = state["observations"][start:]
+        claims = [[start + i, member] for i, member in schedule({"events":new}, cfg["members"])
+                  if (start + i, member) not in completed]
+        keep = max(old_queue, state["cursor"])
+        if waiting:
+            ready = [claim for claim in claims if independent_exit(state["observations"][claim[0]], lots, waiting)]
+            # A sale cannot fund an earlier available buy retroactively. Real wallet receipts
+            # stamp a completed page once, but retained and injected evidence can span receipts.
+            earliest_buy = min((e["received_ms"] for e in new if e["side"] == "BUY"), default=None)
+            if earliest_buy is not None:
+                ready = [claim for claim in ready if state["observations"][claim[0]]["received_ms"] <= earliest_buy]
+            remaining = {tuple(claim) for claim in ready}
+            claims = ready + [claim for claim in claims if tuple(claim) not in remaining]
+            stop = keep + len(ready)
+        else:
+            stop = keep + len(claims)
+        state["queue"][keep:] = claims
+        receipt = dict(received_ms=when, new=len(new), issues=issues, token=owner.token, complete=not waiting,
+                       readers={k:dict(rows=len(v[0]), clipped=v[1], received_ms=v[2], error=v[4])
+                                for k,v in batches.items()})
+        if state["receipts"] and state["receipts"][-1].get("token") == owner.token:
+            state["receipts"][-1] = receipt
+        else:
+            state["receipts"] = [*state["receipts"][-31:], receipt]
+        if not waiting:
+            state["last_poll_ms"] = when
+            state["poll_count"] += 1
+        ledger._save(db, run, state)
+
+    while True:
+        with connect() as db:
+            request, cfg, state = ledger._read(db, run, lock=True)
+            check_generation(state, owner)
+            if state["cursor"] >= stop:
+                if not waiting:
+                    ledger._settle(state, now_ms())
+                    ledger._save(db, run, state)
+                return
+            if not waiting and not state["pending"]:
+                index, _ = state["queue"][state["cursor"]]
+                ledger._settle(state, state["observations"][index]["received_ms"])
+            needs_match = step(db, run, request, cfg, state, rows_by_wallet, issues, owner)
+        if needs_match:
+            result = ledger._match_pending(state, forward=True)
+            intent = state["pending"]
+            with connect() as db:
+                request, cfg, state = ledger._read(db, run, lock=True)
+                check_generation(state, owner)
+                if state["pending"] == intent:
+                    step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result)
+
+
+async def poll_readers(run, owner, cfg, initial):
+    leaders = sorted({m["leader"] for m in cfg["members"].values()})
+    lots = {leader: holdings(cfg, initial, leader) for leader in leaders}
+    batches, unread, issues = {}, {}, {}
+    tasks = {}
+    try:
+        for leader in leaders:
+            earliest = min(initial["members"][key]["floor_ms"] for key, m in cfg["members"].items()
+                           if m["leader"] == leader)
+            floor = max(earliest, last_reader_ms(initial, leader) - MAX_DELAY_MS)
+            task = asyncio.create_task(read_one(leader, floor, lots[leader]))
+            tasks[task] = leader
+        while tasks:
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in sorted(done, key=tasks.get):
+                leader = tasks.pop(task)
+                batches[leader] = unread[leader] = task.result()
+            waiting = set(tasks.values())
+            if waiting and (initial["cursor"] != len(initial["queue"]) or
+                            not any(independent_exit(e, lots, waiting) for rows, *_ in unread.values()
+                                    for e in rows if e["leader"] in lots)):
+                continue
+            # SDK reads continue on the event loop during the DB commits and native match.
+            await asyncio.to_thread(dispatch, run, owner, initial, lots, batches, unread, waiting, issues)
+            unread.clear()
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    return dict(readers=len(batches), observed=sum(len(batch[0]) for batch in batches.values()), issues=issues)
+
+
 def poll(run, generation):
     validate_mode()
     with connect() as guard:
@@ -374,31 +479,7 @@ def poll(run, generation):
             state.update(poll_token=owner.token, last_attempt_ms=started)
             ledger._save(db, run, state)
         try:
-            batches = asyncio.run(read_leaders(cfg, state))
-            rows_by_wallet = {leader: batch[0] for leader, batch in batches.items()}
-            with connect() as db:
-                _, cfg, state = ledger._read(db, run, lock=True)
-                check_generation(state, owner)
-                issues = ingest(cfg, state, batches, now_ms())
-                ledger._save(db, run, state)
-            while True:
-                with connect() as db:
-                    request, cfg, state = ledger._read(db, run, lock=True)
-                    check_generation(state, owner)
-                    if state["cursor"] == len(state["queue"]):
-                        break
-                    needs_match = step(db, run, request, cfg, state, rows_by_wallet, issues, owner)
-                if needs_match:
-                    # The simulation is local and repeatable. Keep pause/removal and other controls
-                    # responsive, then recheck the same approval, ownership and clock before posting.
-                    result = ledger._match_pending(state, forward=True)
-                    intent = state["pending"]
-                    with connect() as db:
-                        request, cfg, state = ledger._read(db, run, lock=True)
-                        check_generation(state, owner)
-                        if state["pending"] == intent:
-                            step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result)
-            return dict(readers=len(batches), observed=sum(len(rows) for rows in rows_by_wallet.values()), issues=issues)
+            return asyncio.run(poll_readers(run, owner, cfg, state))
         finally:
             with connect() as db:
                 db.execute("UPDATE shadow_joint_replays SET state=jsonb_set(state,'{poll_token}','null'::jsonb) "
