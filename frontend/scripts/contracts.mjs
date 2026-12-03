@@ -6,7 +6,7 @@ import {compile} from "json-schema-to-typescript";
 
 const {components} = JSON.parse(await readFile("contracts/operations.openapi.json", "utf8"));
 const selection = JSON.parse(await readFile("../docs/api/selection-review-v1.schema.json", "utf8"));
-const walletLookup = JSON.parse(await readFile("../docs/api/wallet-lookup-v1.schema.json", "utf8"));
+const walletLookup = JSON.parse(await readFile("contracts/wallet-lookup-v1.schema.json", "utf8"));
 const schemas = {...components.schemas, SelectionReview: selection, WalletLookup: walletLookup};
 const ajv = new Ajv2020({code:{source:true}});
 addFormats(ajv, ["date-time"]);
