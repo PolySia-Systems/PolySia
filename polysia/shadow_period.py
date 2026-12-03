@@ -61,9 +61,14 @@ class Ledger:
     returned: Decimal = Decimal(0)
     holdings: dict = field(default_factory=dict)
     pending: dict = field(default_factory=dict)
+    disputes: set = field(default_factory=set)
 
     def post(self, kind, entry):
-        if kind == "activated":
+        if kind == "settlement_disputed":
+            self.disputes.add(entry["asset"])
+            if entry["asset"] in self.holdings:
+                self.holdings[entry["asset"]].settlement = "disputed"
+        elif kind == "activated":
             self.allocated += number(entry["budget"])
         elif kind == "approved":
             identity = entry["id"]
@@ -124,7 +129,7 @@ class Ledger:
         cash = self.cash
         reserved = sum((amount for _, _, amount in self.pending.values()), Decimal(0))
         receivable = sum((h.receivable for h in self.holdings.values()), Decimal(0))
-        return dict(cash_usd=str(cash), reserved_usd=str(reserved), spendable_usd=str(cash - reserved),
+        return dict(cash_usd=str(cash), reserved_usd=str(reserved), spendable_usd="0" if self.disputes else str(cash - reserved),
                     receivable_usd=str(receivable), pending_intents=len(self.pending),
                     allocated_usd=str(self.allocated), buy_gross_usd=str(self.buys),
                     sale_gross_usd=str(self.sales), fees_usd=str(self.fees), returned_usd=str(self.returned),

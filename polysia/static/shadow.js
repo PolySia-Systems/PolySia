@@ -202,12 +202,16 @@ async function showRun(id, origin) {
     const positions = element("dl");
     for (const [asset,lot] of Object.entries(state.lots)) {
       const row = element("div");
-      const phase = lot.resolved ? "Resolved" : Number(lot.size) > 0 ? "Open" : "Closed";
+      const phase = state.disputes?.[asset] ? "Disputed · Trading and return held" : lot.resolved ? "Resolved" : Number(lot.size) > 0 ? "Open" : "Closed";
       const owed = state.receivables.filter(item => item.asset === asset).map(item => "$" + item.amount + " due " + observed(item.due_ms));
       row.append(element("dt",asset),element("dd",lot.size + " shares · " + phase + (owed.length ? " · " + owed.join(", ") : "")));
       positions.append(row);
     }
     holdings.append(positions);
+    for (const [asset, dispute] of Object.entries(state.disputes || {})) {
+      holdings.append(element("p", "Payout disputed for " + asset + ". New entries are held. Previously returned: $" +
+        dispute.restricted_return_usd + ". See the evidence export for the conflicting payouts."));
+    }
     if (result.latest_decision) {
       const {kind,evidence,occurred_ms} = result.latest_decision;
       holdings.append(element("h4","Latest decision"),element("p",kind.replaceAll("_"," ") +
@@ -232,7 +236,7 @@ async function showRun(id, origin) {
           if(requestId === reading) await showRun(id);
         } catch(error) {announce(error.message);} finally {if(requestId===reading) toggle.disabled=false;}
       });
-      if (state.capacity_reached || state.intent_limit) control.disabled = true;
+      if (state.capacity_reached || state.intent_limit || Object.keys(state.disputes || {}).length) control.disabled = true;
       control.dataset.runControl = toggle.dataset.runControl = "";
       buttons.append(control,toggle);
     }

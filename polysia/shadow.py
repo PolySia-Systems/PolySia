@@ -21,7 +21,7 @@ def report(run_id, *, export=False, dates=None):
         cfg, state = read(db, run_id)
         cash = Decimal(state["cash"])
         reserve = Decimal(state["reserved"])
-        out = dict(run=str(run_id), config=cfg, state=state, spendable_usd=str(cash - reserve),
+        out = dict(run=str(run_id), config=cfg, state=state, spendable_usd="0" if state.get("disputes") else str(cash - reserve),
                    pending_settlement_usd=str(sum((Decimal(r["amount"]) for r in state["receivables"]), Decimal(0))),
                    valuation="Open shares are unmarked; cash changes alone are not portfolio returns.")
         out["observation_coverage"] = observation_coverage(db, run_id, cfg["source"])

@@ -11,7 +11,7 @@ from polymarket.models.data.activity import TradeActivity
 
 from polysia.foundation import connect
 from polysia.public_identity import decimal_text, public_trade_key, same_source_facts
-from polysia.shadow_cycle import MAX_DELAY_MS, cancel_unsent, control, number, observe, recover, settle_due
+from polysia.shadow_cycle import MAX_DELAY_MS, cancel_unsent, control, hold_conflicting_payouts, number, observe, recover, settle_due
 from polysia.shadow_store import PollOwner, append, check_generation, now_ms, read, save
 
 
@@ -133,7 +133,7 @@ async def activity_rows(client, cfg, floor_ms, lots):
 async def resolved_holdings(client, cfg, lots):
     rows = []
     open_lots = {asset: lot for asset, lot in lots.items()
-                 if lot.get("condition") and not lot["resolved"] and Decimal(lot["size"]) > 0}
+                 if lot.get("condition") and (lot.get("monitor_resolution") or lot["resolved"] or Decimal(lot["size"]) > 0)}
     resolution_states = {}
     if open_lots:
         resolution_states = {lot["condition"]: {"status": "unavailable"} for lot in open_lots.values()}
@@ -150,7 +150,9 @@ async def resolved_holdings(client, cfg, lots):
             resolution_states[resolved.condition_id] = dict(status=str(resolved.status), disputed=resolved.was_disputed,
                                                             updated=resolved.last_updated_at.isoformat(),
                                                             payouts_available=resolved.payouts is not None)
-            if str(resolved.status) != "resolved" or resolved.payouts is None or sum(resolved.payouts) != 1:
+            if (str(resolved.status) != "resolved" or resolved.payouts is None or len(resolved.payouts) != 2
+                    or any(v < 0 or v > 1 or v != v.quantize(Decimal(".000001")) for v in resolved.payouts)
+                    or sum(resolved.payouts) != 1):
                 continue
             for asset, lot in open_lots.items():
                 if resolved.condition_id != lot["condition"] or lot["outcome_index"] not in (0, 1):
@@ -267,6 +269,7 @@ def poll_owned(guard, run_id, generation, cfg, state):
         reason = "public read failed: " + (str(exc) if partial else type(exc).__name__)
         control(run_id, "gap", generation=generation, reason=reason)
         if partial:
+            hold_conflicting_payouts(run_id, exc.rows, generation, exc.received)
             for event in exc.rows:
                 observe(run_id, event, source="public", generation=generation)
         with connect() as db:
@@ -278,6 +281,7 @@ def poll_owned(guard, run_id, generation, cfg, state):
                 current["latest_resolution_evidence"] = exc.resolutions
             save(db, run_id, current)
         raise RuntimeError("Public read failed. Inspect the run and resume from a fresh cutoff.") from exc
+    hold_conflicting_payouts(run_id, rows, generation, done)
     if clipped:
         control(run_id, "gap", generation=generation,
                 reason=f"activity continuation remains after one page (limit {ACTIVITY_PAGE_SIZE})")

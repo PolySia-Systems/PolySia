@@ -173,6 +173,13 @@ class ColdBurst(unittest.TestCase):
             with patch.object(shadow_public,"AsyncPublicClient",return_value=client):
                 receipt = shadow_public.poll(run)
             self.assertEqual(receipt["decisions"], ["recorded"])
+        # Redelivery changes decimal scale and available depth while the transaction is identical.
+        repeat = row.model_copy(update={"price": Decimal("0.390"), "shares": Decimal("10.00")})
+        client.list_activity.side_effect = lambda **_: Record(first_page=AsyncMock(
+            return_value=Record(items=[repeat], next_cursor=None)))
+        client.get_order_book.return_value.bids = [Record(price=Decimal(".390"), size=Decimal("5"))]
+        with patch.object(shadow_public, "AsyncPublicClient", return_value=client):
+            self.assertEqual(shadow_public.poll(run)["decisions"], ["duplicate"])
         snap = report(run,export=True)
         self.assertEqual([intent["intent"]["side"] for intent in snap["intents"]], ["BUY","SELL"])
         self.assertEqual(Decimal(snap["state"]["lots"][str(entry.asset_id)]["size"]), Decimal(8))
@@ -211,7 +218,44 @@ class ColdBurst(unittest.TestCase):
         self.assertEqual(after["state"]["receivables"], [])
         self.assertEqual(after["observation_coverage"]["public_polls"]["completed"], 1)
         self.assertEqual(len([r for r in after["journal"] if r["kind"] == "modeled_capital_return"]), 1)
-        failed.get_resolutions.assert_awaited_once()
+        self.assertEqual(failed.get_resolutions.await_count, 3)
+
+    def test_disputed_public_payout_cannot_be_spent_before_or_after_credit(self):
+        for late in (False, True):
+            with self.subTest(previously_returned=late):
+                run = new_run()
+                with patch.object(shadow_public, "AsyncPublicClient", return_value=feed(21)):
+                    shadow_public.poll(run)
+                entry = report(run)
+                held = entry["state"]["lots"]["120"]
+                previous_cash = Decimal(entry["state"]["cash"])
+                stamp = datetime.now(timezone.utc)
+                def resolution(payout):
+                    return Record(condition_id=held["condition"], status="resolved", payouts=[payout,1-payout],
+                                  was_disputed=False, last_updated_at=stamp, resolved_at=stamp)
+                terminal = feed(0)
+                terminal.get_resolutions.return_value = [resolution(Decimal(1))]
+                with patch.object(shadow_public, "AsyncPublicClient", return_value=terminal):
+                    if late:
+                        shadow_public.poll(run)
+                        due = report(run)["state"]["receivables"][0]["due_ms"]
+                        with patch.object(shadow_public, "now_ms", return_value=due):
+                            shadow_public.poll(run)
+                        terminal.get_resolutions.return_value = [resolution(Decimal(0))]
+                    else:
+                        terminal.get_resolutions.return_value.append(resolution(Decimal(0)))
+                    with patch.object(shadow_public, "now_ms", return_value=now_ms()+120000):
+                        shadow_public.poll(run)
+                        shadow_public.poll(run)
+                end = report(run, export=True)
+                self.assertEqual(end["spendable_usd"], "0")
+                self.assertEqual(end["state"]["disputes"]["120"]["payouts"], ["0","1"])
+                returned = Decimal(held["size"]) if late else Decimal(0)
+                self.assertEqual(Decimal(end["state"]["cash"]), previous_cash + returned)
+                self.assertEqual(Decimal(end["state"]["disputes"]["120"]["restricted_return_usd"]), returned)
+                self.assertEqual(sum(r["kind"]=="settlement_disputed" for r in end["journal"]), 1)
+                with self.assertRaisesRegex(ValueError, "disputed"):
+                    control(run, "resume")
 
     def test_sdk_decoded_off_grid_book_preserves_next_market_and_poll_receipt(self):
         from polymarket.models.clob.order_book import OrderBook
