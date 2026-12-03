@@ -46,6 +46,7 @@ for (const mode of ["react","classic","blocked module"]) {
     await expect(panel).toContainText("Last available result");
     await expect(panel.locator("dt")).toHaveCount(2);
     await expect(panel).toContainText("Birch market 3");
+    await expect(panel).toContainText("0.1-share minimum, highest current value first");
     await expect(panel).toContainText("Birch market 2 · Yes · Redeemable");
     await expect(panel).toContainText("200.0000000000000000001 shares · 0.00000000000000000017 USDC");
     await expect(next).toHaveCount(0);

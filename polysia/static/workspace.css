@@ -55,6 +55,7 @@
 #lookup-result .lookup-evidence button { margin-top: .5rem; min-height: 44px; }
 wallet-position-page {display:block;min-width:0;margin-block:1.2rem}
 wallet-position-page h4 {margin-bottom:.35rem;text-wrap:balance;scroll-margin-block-start:1rem}
+wallet-position-page h4+p {color:var(--muted);font-size:.87rem;margin:0 0 .45rem}
 wallet-position-page h4:focus-visible {outline:3px solid var(--focus-ring);outline-offset:3px}
 wallet-position-page dl div {display:block}
 wallet-position-page dt,wallet-position-page dd {overflow-wrap:anywhere}

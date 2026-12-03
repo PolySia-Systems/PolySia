@@ -5,6 +5,7 @@ import {Button} from "./components/ui/button";
 
 type PositionsView = {
   heading:string;
+  scope:string;
   observation:string;
   items:WalletPositionPage["items"];
   coverage:string;
@@ -20,6 +21,7 @@ function Positions({view}:{view:PositionsView}) {
   },[view]);
   return <section aria-label="Open Predictions positions" data-positions-ui="react">
     <h4 ref={heading} tabIndex={-1}>{view.heading}</h4>
+    <p>{view.scope}</p>
     <small>{view.observation}</small>
     <dl>{view.items.map(row => <div key={row.asset_id} data-asset={row.asset_id}>
       <dt>{row.title} · {row.outcome || "Unknown outcome"}{row.status === "REDEEMABLE" && " · Redeemable"}</dt>

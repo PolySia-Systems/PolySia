@@ -36,7 +36,7 @@ function paintClassicPositions(host, view) {
     control.disabled = action.disabled;
     actions.append(control);
   }
-  host.replaceChildren(heading,text("small",view.observation),rows,coverage);
+  host.replaceChildren(heading,text("p",view.scope),text("small",view.observation),rows,coverage);
   if (view.message) {
     const notice = text("p",view.message);
     notice.setAttribute("role","status");
@@ -64,9 +64,10 @@ function showPositionPages(host, wallet, refreshing, onRemoved) {
     const count = page.items.length;
     const coverage = page.limit_reached ? "The source limit was reached. More positions may exist."
       : page.more ? "More positions are available."
-      : index === 0 && !count ? "No open positions reported." : "The source returned no further page.";
+      : index === 0 && !count ? "No positions matched this public view." : "The source returned no further page.";
     host.view = {
       heading:"Open Predictions positions · Page "+(index+1),
+      scope:"Polymarket shows active, non-archived markets with a 0.1-share minimum, highest current value first.",
       observation:source(page), items:page.items,
       coverage:count+" "+(count === 1 ? "position" : "positions")+" on this page. "+coverage
         + (index > 0 || page.more ? " Positions can change between reads." : ""),
