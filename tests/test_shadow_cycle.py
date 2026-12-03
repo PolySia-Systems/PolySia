@@ -63,7 +63,7 @@ class ShadowCycle(unittest.TestCase):
                 with db.transaction():
                     yield db
 
-            with patch("polysia.shadow_workspace.connect", session):
+            with patch("polysia.shadow_directory.connect", session):
                 first = run_page({})
                 expected = sorted(map(str, keys))
                 self.assertEqual([row["id"] for row in first["runs"]], expected[:50])

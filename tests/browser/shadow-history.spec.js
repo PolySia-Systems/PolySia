@@ -42,3 +42,39 @@ test("recover an older directory page and return to the selected evidence by key
   expect(continuationReads).toBe(2);
   expect(requests.filter(path=>!["GET /api/run","GET /api/runs","GET /api/workspace"].includes(path))).toEqual([]);
 });
+
+test("retain verified control states and recover a failed same-run refresh", async ({page}) => {
+  const {runs} = await (await page.request.get("/api/runs")).json();
+  const [a,b] = runs;
+  expect(b).toBeTruthy();
+  const detail = await (await page.request.get("/api/run?run="+a.id)).json();
+  await page.route(/\/api\/runs(?:\?|$)/, route=>route.fulfill({json:{
+    runs:[{...a,gap:false,paused:false},b],next_cursor:null
+  }}));
+  let fail = false;
+  await page.route("**/api/run?run="+a.id,route=>fail
+    ? route.fulfill({status:503,json:{error:"Limited test outage"}})
+    : route.fulfill({json:{...detail,state:{...detail.state,gap:false,paused:true}}}));
+  await page.goto("/#runs");
+  const inspect = id=>page.locator('[data-run="'+id+'"]').getByRole("button",{name:"Inspect"});
+  const row = page.locator('[data-run="'+a.id+'"]');
+  await inspect(a.id).click();
+  await expect(row).toContainText("Entries paused");
+  await inspect(b.id).click();
+  await expect(page.getByRole("link",{name:"Download evidence",exact:true})).toHaveAttribute("href",/run-export/);
+  await expect(page.locator("#run-evidence h3")).toBeFocused();
+  await expect(row).toContainText("Entries paused");
+  await inspect(a.id).click();
+  const heading = page.locator("#run-evidence h3");
+  await expect(heading).toBeFocused();
+  fail=true;
+  await page.getByRole("button",{name:"Refresh",exact:true}).press("Enter");
+  await expect(page.locator("#run-evidence [data-read-status]")).toContainText("last verified report");
+  await expect(heading).toBeVisible();
+  await expect(page.getByRole("button",{name:"Back to saved runs"})).toBeVisible();
+  const retry=page.locator("#run-evidence").getByRole("button",{name:"Retry",exact:true});
+  await expect(retry).toBeFocused();
+  fail=false;
+  await retry.press("Enter");
+  await expect(heading).toBeFocused();
+});

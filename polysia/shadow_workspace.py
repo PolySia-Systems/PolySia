@@ -1,10 +1,9 @@
 """Single-operator Shadow controls, reached through the workspace's loopback boundary."""
 
-import re
 from uuid import UUID
 
 from polysia.discovery_data import DiscoveryError
-from polysia.foundation import connect
+from polysia.shadow_directory import read_page
 from polysia.shadow import report
 from polysia.shadow_cycle import control
 from polysia.shadow_store import activate_draft, subscribe
@@ -26,34 +25,14 @@ def summary(run_id, config, state):
             "gap":state["gap"], "started_ms":config["start_ms"], "last_poll_ms":state["last_poll_ms"]}
 
 
-RUN_PAGE_SIZE = 50
-
-
 def run_page(fields):
     if set(fields) - {"cursor"}:
         raise DiscoveryError(400, "The run directory accepts one continuation cursor.")
-    args = []
-    after = ""
-    if "cursor" in fields:
-        match = re.fullmatch(r"([1-9][0-9]{0,18}):([0-9a-f-]{36})", fields["cursor"])
-        if not match or int(match[1]) > 2**63 - 1:
-            raise DiscoveryError(400, "Invalid run directory cursor.")
-        started, key = int(match[1]), identifier(match[2])
-        if str(key) != match[2]:
-            raise DiscoveryError(400, "Invalid run directory cursor.")
-        after = "WHERE (config->>'start_ms')::bigint < %s OR ((config->>'start_ms')::bigint = %s AND id > %s)"
-        args = [started, started, key]
-    with connect() as db:
-        db.execute("SET TRANSACTION READ ONLY")
-        rows = db.execute("SELECT id,config,state FROM shadow_runs " + after +
-                          " ORDER BY (config->>'start_ms')::bigint DESC,id ASC LIMIT %s",
-                          [*args, RUN_PAGE_SIZE + 1]).fetchall()
-    runs = [summary(*row) for row in rows[:RUN_PAGE_SIZE]]
-    following = None
-    if len(rows) > RUN_PAGE_SIZE:
-        last = runs[-1]
-        following = f"{last['started_ms']}:{last['id']}"
-    return {"runs":runs, "next_cursor":following}
+    try:
+        rows, following = read_page(fields.get("cursor"))
+    except ValueError as exc:
+        raise DiscoveryError(400, "Invalid run directory cursor.") from exc
+    return {"runs":[summary(*row) for row in rows], "next_cursor":following}
 
 
 def dispatch(name, fields):

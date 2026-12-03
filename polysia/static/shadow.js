@@ -149,13 +149,34 @@ function periodPanel(id, defaultMs, runRequest) {
 
 
 let reading = 0;
+let displayedRun = null;
+
+function returnToRuns(id) {
+  return action("Back to saved runs",()=>{
+    (document.getElementById("inspect-"+id) || document.getElementById("runs-title"))?.focus();
+  });
+}
 async function showRun(id, origin) {
   const requestId = ++reading;
-  releasePeriodDownload();
-  evidencePane.replaceChildren(element("p","Reading run evidence…"));
+  const sameRun = displayedRun?.id === id;
+  const trigger = origin || document.activeElement;
+  const shouldFocus = () => document.activeElement === trigger || document.activeElement === document.body;
+  const status = element("p","Reading run evidence…","hint");
+  status.setAttribute("role","status");
+  evidencePane.querySelector("[data-read-status]")?.remove();
+  status.dataset.readStatus = "";
+  if (sameRun) {
+    evidencePane.querySelectorAll("[data-run-control]").forEach(button=>button.disabled=true);
+    evidencePane.prepend(status);
+  } else {
+    displayedRun=null;
+    releasePeriodDownload();
+    evidencePane.replaceChildren(status,returnToRuns(id));
+  }
   try {
     const result = await request("run?" + new URLSearchParams({run:id}));
     if (requestId !== reading) return;
+    if (result.run !== id) throw new Error("The returned report belongs to a different run.");
     const {config,state} = result;
     const heading = element("h3",config.draft?.name || "Replay");
     window.dispatchEvent(new CustomEvent("shadow-run-inspected",{detail:{id,paused:state.paused,gap:state.gap}}));
@@ -201,16 +222,17 @@ async function showRun(id, origin) {
         try {
           await request(command,{run:id});
           if(requestId === reading) await showRun(id);
-        } catch(error) {announce(error.message);} finally {control.disabled=false;}
+        } catch(error) {announce(error.message);} finally {if(requestId===reading) control.disabled=false;}
       });
       const toggle = action(state.supervised ? "Stop monitoring" : "Monitor public activity", async () => {
         toggle.disabled = true;
         try {
           await request(state.supervised ? "unsupervise" : "supervise", {run:id});
           if(requestId === reading) await showRun(id);
-        } catch(error) {announce(error.message);} finally {toggle.disabled=false;}
+        } catch(error) {announce(error.message);} finally {if(requestId===reading) toggle.disabled=false;}
       });
       if (state.capacity_reached || state.intent_limit) control.disabled = true;
+      control.dataset.runControl = toggle.dataset.runControl = "";
       buttons.append(control,toggle);
     }
     const download=element("a","Download evidence");
@@ -218,14 +240,24 @@ async function showRun(id, origin) {
     download.download="polysia-shadow-"+id+".json";
     const reuse = element("a","Use these observations in a shared replay");
     reuse.href = "/joint-shadow?" + new URLSearchParams({source:id});
-    const back = action("Back to saved runs",()=>{
-      (document.getElementById("inspect-"+id) || document.getElementById("runs-title"))?.focus();
-    });
+    const back = returnToRuns(id);
     buttons.append(action("Refresh",()=>showRun(id)),download,reuse);
     const range = periodPanel(id, result.last_observation?.occurred_ms || config.start_ms, requestId);
+    const focusReport = shouldFocus() && (origin || evidencePane.contains(trigger) || trigger===document.body);
+    releasePeriodDownload();
+    displayedRun = {id, readAt:new Date().toISOString()};
     evidencePane.replaceChildren(heading,back,element("p",config.leader,"wallet"),rows,observationCoverage(result.observation_coverage),holdings,policy,element("p","Amounts in simulated USD. "+ result.valuation,"hint"),buttons,range);
-    if (origin && document.activeElement === origin) {heading.tabIndex = -1;heading.focus();}
-  } catch(error) {if(requestId===reading)evidencePane.replaceChildren(element("p",error.message),action("Retry",()=>showRun(id)));}
+    if (focusReport) {heading.tabIndex = -1;heading.focus();}
+  } catch(error) {
+    if(requestId!==reading) return;
+    const moveFocus = shouldFocus();
+    const retry = action("Retry",()=>showRun(id));
+    status.textContent = sameRun
+      ? "Showing the last verified report, read at "+displayedRun.readAt+". "+error.message
+      : "Could not read the selected run. "+error.message;
+    status.append(" ",retry);
+    if(moveFocus) retry.focus();
+  }
 }
 async function activateSaved(item,button) {
   button.disabled=true;

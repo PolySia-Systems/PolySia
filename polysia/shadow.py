@@ -88,7 +88,9 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="action", required=True)
     from polysia import joint_cli
     joint_cli.arguments(commands)
-    commands.add_parser("list", help="List the 50 newest Shadow runs and current entry controls.")
+    listing = commands.add_parser("list", help="List saved Shadow runs and their current entry controls.")
+    listing.add_argument("--page", action="store_true", help="Return runs with the next continuation cursor.")
+    listing.add_argument("--cursor", help="Continue from an earlier directory response. Implies --page.")
     activate = commands.add_parser("activate", help="Snapshot a saved v1 draft for one public Shadow run.")
     activate.add_argument("draft", type=UUID)
     activate.add_argument("revision", type=int)
@@ -129,13 +131,12 @@ def main(argv=None):
         case "joint":
             result = joint_cli.execute(args)
         case "list":
-            with connect() as db:
-                db.execute("SET TRANSACTION READ ONLY")
-                rows = db.execute("SELECT id::text,config,state FROM shadow_runs "
-                                  "ORDER BY (config->>'start_ms')::bigint DESC,id LIMIT 50")
-                result = [dict(run=run, source=cfg["source"], leader=cfg["leader"], policy=cfg["policy"],
-                               started_ms=cfg["start_ms"], paused=state["paused"], gap=state["gap"],
-                               pending=state["pending"], supervised=bool(state.get("supervised"))) for run, cfg, state in rows]
+            from polysia.shadow_directory import read_page
+            rows, following = read_page(args.cursor)
+            runs = [dict(run=str(run), source=cfg["source"], leader=cfg["leader"], policy=cfg["policy"],
+                         started_ms=cfg["start_ms"], paused=state["paused"], gap=state["gap"],
+                         pending=state["pending"], supervised=bool(state.get("supervised"))) for run, cfg, state in rows]
+            result = dict(runs=runs,next_cursor=following) if args.page or args.cursor is not None else runs
         case "worker":
             from polysia.shadow_worker import run
             return run(args.cycles, serve=args.serve)
