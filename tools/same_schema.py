@@ -211,7 +211,7 @@ def certify(install, archive, receipt, image):
                restore_dump=clone_digest, schema_dump=source_schema)
     target = install.control/"same-schema.json"
     if target.exists():
-        check(json.loads(target.read_text())["phase"] in ("certified","verified","rolled_back"),
+        check(json.loads(target.read_text())["phase"] in ("certified", *TERMINAL),
               "Recover the existing operator maintenance intent.")
     write_json(target, job, 0o600)
     return job
@@ -240,14 +240,17 @@ def finalize(install, job):
     if ordinary["id"] == job["id"]:
         check(ordinary["phase"] in ("failed", outcome), "Unexpected ordinary release state.")
         if ordinary["phase"] != outcome:
-            revision = BASE if outcome == "rolled_back" else TARGET
-            image = job["before"] if outcome == "rolled_back" else job["image"]
+            revision = TARGET if outcome == "verified" else BASE
+            image = job["image"] if outcome == "verified" else job["before"]
             check((install.root/"current").resolve() == install.release(revision)
                   and install.services() == [image, image], "The verified installation changed before publication.")
-            held = json.loads((install.state/"workspace-hold.json").read_text())
-            check(held.get("id") == job["id"], "The verified workspace interlock is missing.")
-            check_snapshot(install, job)
-            install.publish(dict(ordinary, phase=outcome, detail="Operator verified the release and original workspace."))
+            if outcome != "withdrawn":
+                held = json.loads((install.state/"workspace-hold.json").read_text())
+                check(held.get("id") == job["id"], "The verified workspace interlock is missing.")
+                check_snapshot(install, job)
+            install.publish(dict(ordinary, phase=outcome,
+                                 detail="Operator canceled before service replacement." if outcome == "withdrawn"
+                                 else "Operator verified the release and original workspace."))
         install.release_hold(job)
         sync_directory(install.state)
     else:
@@ -259,6 +262,30 @@ def finalize(install, job):
     job = dict(job,phase=outcome)
     write_json(install.control/"same-schema.json", job, 0o600)
     return job
+
+
+def preparing(install, job):
+    if not install.manifest.exists():
+        return False
+    ordinary = json.loads(install.manifest.read_text())
+    return ordinary["phase"] == "failed" and ordinary["id"] == job["id"]
+
+
+def cancel(install, job):
+    # The private phase stays 'certified' until both the ordinary sentinel and
+    # workspace hold are durable. No images or services can have been replaced.
+    with exclusive_workspace(install):
+        if job["phase"] == "finalizing" and job["outcome"] == "withdrawn":
+            return finalize(install, job)
+        check(job["phase"] == "certified" and preparing(install, job),
+              "Only interrupted preparation before service replacement can be canceled.")
+        check(install.services() == [job["before"]]*2 and (install.root/"current").resolve() == install.release(BASE)
+              and db_identity(install) == job["database"], "Original services or database identity differs.")
+        hold = install.state/"workspace-hold.json"
+        check(not hold.exists() or json.loads(hold.read_text()).get("id") == job["id"], "Another operation holds the workspace.")
+        job = dict(job,phase="finalizing",outcome="withdrawn")
+        write_json(install.control/"same-schema.json", job, 0o600)
+        return finalize(install, job)
 
 
 def cutover(install, job, rollback):
@@ -282,7 +309,8 @@ def cutover(install, job, rollback):
           "This certificate is closed or a rollback must be completed.")
     check(not rollback or phase in ("applying","rolling_back"), "Only an interrupted operator migration can roll back.")
     if phase == "certified":
-        ordinary_idle(install)
+        if not preparing(install, job):
+            ordinary_idle(install)
         check(current == old and install.services() == [job["before"]]*2, "Source release or installed image changed.")
     else:
         check(all(value in (job["before"], job["image"]) for value in install.services(resuming=True)),
@@ -298,9 +326,9 @@ def cutover(install, job, rollback):
         command("docker","image","tag",job["before"],install.project+"-qualified:"+BASE)
         command("docker","image","tag",job["image"],install.project+"-qualified:"+TARGET)
         job = dict(job,phase="rolling_back" if rollback else "applying")
-        write_json(path, job, 0o600)
         operator_notice(install, job, "Operator-controlled same-schema maintenance. Use the host recovery command if interrupted.")
         write_json(hold, {"id":job["id"]}, 0o644)
+        write_json(path, job, 0o600)
         # Ordinary processing cannot acquire the host lock during this operation.
         # After an interruption it restores the actionable failed/host-only notice.
         write_json(install.state/"notice.json", dict(id=job["id"], target=TARGET, phase=job["phase"],
@@ -336,7 +364,7 @@ def main():
     cert.add_argument("archive",type=Path)
     cert.add_argument("--sha256",required=True)
     cert.add_argument("--target-image",required=True)
-    for action in ("apply","rollback","status"):
+    for action in ("apply","rollback","cancel","status"):
         sub.add_parser(action)
     args = parser.parse_args()
     check(os.geteuid() == 0, "Use a trusted Linux host operator session.")
@@ -348,7 +376,9 @@ def main():
             path = install.control/"same-schema.json"
             check(path.is_file(), "No operator certificate exists for this installation.")
             job = json.loads(path.read_text())
-            if args.action != "status":
+            if args.action == "cancel":
+                job = cancel(install,job)
+            elif args.action != "status":
                 job = cutover(install,job,args.action == "rollback")
         print(json.dumps({key:job[key] for key in ("id","phase","base","target","before","image",
                                                    "archive_sha256","source_dump","restore_dump","schema_dump")}, sort_keys=True))

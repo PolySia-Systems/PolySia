@@ -21,7 +21,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", required=True)
     parser.add_argument("--port", type=int, required=True)
-    parser.add_argument("--crash", choices=["before-images","before-terminal"])
+    parser.add_argument("--crash", choices=["before-hold","before-images","before-terminal"])
     args = parser.parse_args()
     if not re.fullmatch(r"polysia-sameschema-qa(?:-[a-z0-9]{1,6})?",args.project):
         parser.error("Use a dedicated polysia-sameschema-qa installation.")
@@ -32,7 +32,15 @@ def main():
     old = install.release(ss.BASE)
     if args.crash:
         with install.lock():
-            if args.crash == "before-images":
+            if args.crash == "before-hold":
+                write_json = ss.write_json
+                def before_hold(path, data, mode):
+                    if path == install.state/"workspace-hold.json":
+                        os._exit(47)
+                    return write_json(path,data,mode)
+                with patch.object(ss,"write_json",before_hold):
+                    ss.cutover(install,job,False)
+            elif args.crash == "before-images":
                 command = ss.command
                 def interrupt(*argv, **kw):
                     if argv == ("docker","image","tag",job["image"],project+"-app"):
@@ -91,6 +99,20 @@ def main():
         sql("SELECT setval('shadow_journal_seq_seq', (SELECT max(seq) FROM shadow_journal), true)")
     assert ss.dump(project,ss.FULL_KEY) == initial
     relaunch = [sys.executable,__file__,"--project",project,"--port",str(args.port),"--crash"]
+    invoke(relaunch+["before-hold"],success=False,wanted=47)
+    assert not (install.state/"workspace-hold.json").exists()
+    record = """from polysia.watch_accounts import save_wallet
+save_wallet({"address":"0x"+"7"*40, "label":"Accepted during interrupted preparation"})"""
+    install.compose(old,"run","--rm","--no-deps","-T","app","python","-c",record)
+    invoke(cmd+["apply"],success=False,needle="differs")
+    invoke(cmd+["cancel"])
+    assert json.loads(proof_path.read_text())["phase"] == "withdrawn"
+    assert sql("SELECT count(*) FROM watched_wallets WHERE label='Accepted during interrupted preparation'") == "1"
+    new_archive = Path(job["archive"]).with_name("after-prepare-"+ss.uuid4().hex+".sql")
+    receipt = ss.maintenance.backup(project,new_archive)
+    invoke(cmd+["certify",str(new_archive),"--sha256",receipt["sha256"],"--target-image",job["image"]])
+    job = json.loads(proof_path.read_text())
+    initial = job["source_dump"]
     invoke(relaunch+["before-images"],success=False,wanted=47)
     is_fenced()
     invoke(ordinary+["process"])
