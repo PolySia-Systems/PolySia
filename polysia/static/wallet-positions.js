@@ -10,6 +10,7 @@ function validPositionPage(page, wallet, cursor) {
     && Array.isArray(page.items) && page.items.length <= 15
     && (!page.more || (page.next_cursor !== cursor && !page.limit_reached && page.items.length > 0))
     && page.items.every(row => row && typeof row.asset_id === "string" && row.asset_id.length >= 1 && row.asset_id.length <= 128
+      && (row.status === "OPEN" || row.status === "REDEEMABLE")
       && typeof row.title === "string" && row.title.length > 0 && (row.outcome === null || typeof row.outcome === "string")
       && amount(row.value_usdc) && amount(row.shares))
     && new Set(page.items.map(row => row.asset_id)).size === page.items.length;
@@ -22,7 +23,8 @@ function paintClassicPositions(host, view) {
   for (const row of view.items) {
     const pair = document.createElement("div");
     pair.dataset.asset = row.asset_id;
-    pair.append(text("dt",row.title+" · "+(row.outcome || "Unknown outcome")),text("dd",row.shares+" shares · "+row.value_usdc+" USDC"));
+    pair.append(text("dt",row.title+" · "+(row.outcome || "Unknown outcome")+(row.status === "REDEEMABLE" ? " · Redeemable" : "")),
+      text("dd",row.shares+" shares · "+row.value_usdc+" USDC"));
     rows.append(pair);
   }
   const coverage = text("p",view.coverage);

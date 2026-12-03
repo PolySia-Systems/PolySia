@@ -16,11 +16,12 @@
     "observed_at": {"type":"string","format":"date-time"},
     "stale": {"type":"boolean"},
     "items": {"type":"array","maxItems":15,"items":{
-      "type":"object","required":["asset_id","title","outcome","shares","value_usdc"],
+      "type":"object","required":["asset_id","title","outcome","status","shares","value_usdc"],
       "properties":{
         "asset_id":{"type":"string","minLength":1,"maxLength":128},
         "title":{"type":"string","minLength":1},
         "outcome":{"type":["string","null"]},
+        "status":{"enum":["OPEN","REDEEMABLE"]},
         "shares":{"$ref":"#/$defs/amount"},
         "value_usdc":{"$ref":"#/$defs/amount"}
       }

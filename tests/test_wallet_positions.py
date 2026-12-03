@@ -39,13 +39,16 @@ class PositionPages(unittest.TestCase):
                 positions.position_page(self.wallet,cursor)
             self.assertEqual(invalid.exception.status,status)
         self.client.list_positions.assert_called_once_with(user=self.wallet["address"],status="OPEN",page_size=15)
-        second = SimpleNamespace(items=[self.row],next_cursor=None,limit_reached=True)
+        # The provider OPEN filter includes unredeemed, settled holdings.
+        second = SimpleNamespace(items=[SimpleNamespace(**(vars(self.row)|{"status":"REDEEMABLE"}))],
+                                 next_cursor=None,limit_reached=True)
         self.query.from_cursor.return_value.first_page = AsyncMock(return_value=second)
         result = positions.position_page(self.wallet,"from-provider")
         self.query.from_cursor.assert_called_once_with("from-provider")
         self.assertEqual(result["cursor"],"from-provider")
         self.assertTrue(result["limit_reached"])
         self.assertFalse(result["more"])
+        self.assertEqual(result["items"][0]["status"],"REDEEMABLE")
         self.assertEqual(result["items"][0]["shares"],"3.0000000000000000001")
         self.assertEqual(result["items"][0]["value_usdc"],"0."+"0"*23+"1")
         self.assertEqual(self.client.list_positions.call_count,2)

@@ -8,7 +8,7 @@ function receipt(wallet,cursor=null) {
   const rows = cursor ? [2,3] : [1,2]; // A changing list may overlap across independent reads.
   return {wallet_id:wallet.id,address:wallet.address,currency:"USDC",cursor,next_cursor:cursor?null:"issued",
     limit_reached:false,more:!cursor,source:"Polymarket Predictions Data API v2",stale:false,observed_at:stamp,
-    items:rows.map(n=>({asset_id:String(n),title:wallet.label+" market "+n,outcome:"Yes",
+    items:rows.map(n=>({asset_id:String(n),title:wallet.label+" market "+n,outcome:"Yes",status:n===2?"REDEEMABLE":"OPEN",
       shares:"200.0000000000000000001",value_usdc:"0.00000000000000000017"}))};
 }
 async function setup(page) {
@@ -46,6 +46,7 @@ for (const mode of ["react","classic","blocked module"]) {
     await expect(panel).toContainText("Last available result");
     await expect(panel.locator("dt")).toHaveCount(2);
     await expect(panel).toContainText("Birch market 3");
+    await expect(panel).toContainText("Birch market 2 · Yes · Redeemable");
     await expect(panel).toContainText("200.0000000000000000001 shares · 0.00000000000000000017 USDC");
     await expect(next).toHaveCount(0);
     expect(attempts).toBe(2);

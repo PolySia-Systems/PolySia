@@ -22,7 +22,8 @@ function Positions({view}:{view:PositionsView}) {
     <h4 ref={heading} tabIndex={-1}>{view.heading}</h4>
     <small>{view.observation}</small>
     <dl>{view.items.map(row => <div key={row.asset_id} data-asset={row.asset_id}>
-      <dt>{row.title} · {row.outcome || "Unknown outcome"}</dt><dd>{row.shares} shares · {row.value_usdc} USDC</dd>
+      <dt>{row.title} · {row.outcome || "Unknown outcome"}{row.status === "REDEEMABLE" && " · Redeemable"}</dt>
+      <dd>{row.shares} shares · {row.value_usdc} USDC</dd>
     </div>)}</dl>
     <p className="hint">{view.coverage}</p>
     {view.message && <p role="status">{view.message}</p>}

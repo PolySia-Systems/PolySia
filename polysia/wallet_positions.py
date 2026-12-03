@@ -35,12 +35,12 @@ def position_page(wallet, cursor=None):
         following = page.next_cursor
         ids = {p.asset_id for p in page.items}
         if (len(page.items) > 15 or len(ids) != len(page.items)
-                or any(p.wallet.lower() != address or p.status != "OPEN" for p in page.items)
+                or any(p.wallet.lower() != address or p.status not in ("OPEN","REDEEMABLE") for p in page.items)
                 or (following is not None and (not valid_cursor(following) or following == cursor or not page.items or page.limit_reached))):
             raise UnexpectedResponseError("Invalid public position page or continuation.")
         return {"wallet_id":wallet["id"], "address":address, "currency":"USDC", "cursor":cursor,
                 "next_cursor":following, "limit_reached":page.limit_reached, "more":bool(following), "items":[
-            {"asset_id":str(p.asset_id), "title":p.title or p.slug or p.condition_id, "outcome":p.outcome,
+            {"asset_id":str(p.asset_id), "title":p.title or p.slug or p.condition_id, "outcome":p.outcome, "status":p.status,
              "shares":position_amount(p.current_size), "value_usdc":position_amount(p.current_value)} for p in page.items]}
 
     return discovery_data.public_read((*prefix, cursor), positions)
