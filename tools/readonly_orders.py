@@ -179,7 +179,12 @@ def run(action):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    class PrivateArgumentParser(argparse.ArgumentParser):
+        def error(self, message):
+            # argparse's default diagnostics repeat arbitrary supplied arguments.
+            self.exit(2, "Use store or observe. Enter the dedicated key only at the masked prompt.\n")
+
+    parser = PrivateArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("store","observe"))
     args = parser.parse_args()
     try:

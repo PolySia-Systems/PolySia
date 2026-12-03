@@ -29,6 +29,16 @@ def order(ident="one", maker=WALLET):
 
 
 class Reading(unittest.TestCase):
+    def test_bad_arguments_are_redacted(self):
+        misplaced = secrets.token_urlsafe(24)
+        for args in (["store",misplaced],[misplaced]):
+            output = StringIO()
+            with (patch.object(sys,"argv",["readonly_orders.py",*args]),contextlib.redirect_stdout(output),
+                  contextlib.redirect_stderr(output),self.assertRaises(SystemExit) as failure):
+                orders.main()
+            self.assertEqual(failure.exception.code,2)
+            self.assertNotIn(misplaced,output.getvalue())
+
     def collect(self, *pages):
         with patch.object(orders,"private_page",side_effect=pages):
             return orders.collect(SIGNER,WALLET,bytearray(secrets.token_urlsafe(24),"ascii"))
