@@ -1,7 +1,7 @@
 # PolySia — current project state
 
 **Plan:** 2.0 — Greenfield Final
-**Updated:** 2026-12-03
+**Updated:** 2026-12-04
 **Product status:** Running Shadow release on Helsinki with public three-family discovery, saved drafts, watch-only accounts, single-strategy simulated copying, two-strategy shared replay, UTC holdings/settlement reports and operator backup/recovery. The wider M3/M5 scope and funded M4 remain open.
 **Current stage:** Laptop implementation and Helsinki qualification.
 
@@ -31,7 +31,9 @@ Record nonsecret identity and access references only. Secret values, database co
 
 **Primary assignment.** The owner adopted the [Section 8 execution runbook, revision 2.0](tasks/section-8.md). Deliver an installed Predictions strategy from selection through simulated entry, reduction, settlement and attributable reporting. Independent/shared portfolios, fault recovery and the Live prerequisites each retain their own acceptance gates. The acceptance index holds the earlier milestone evidence.
 
-**Delivery and ownership.** The directory was independently accepted in PR 39. The core executor delivered independent and shared public Shadow execution, the UI executor owns the shared-account journey, and the coordinator owns integration, migration and release. [PR 40](https://github.com/PolySia-Systems/PolySia/pull/40) combines the changes. Independent review rejected `d976a75` for repeated effects after decimal reformatting, interrupted sales using superseded evidence and disputed payouts becoming spendable. The same-account slow-reader boundary also remains open. The integrated corrections require exact regression and independent review. The original Hygiene Sol assignment transferred to its successor. Independent review rejected that runtime candidate on two false-ready cases. The correction owner delivered `4fcd14f` in [PR 38](https://github.com/PolySia-Systems/PolySia/pull/38); independent Astra rechecked the frozen final head and accepted the runtime packet, integrated at `21e99e0`. The [hygiene ledger](tasks/project-hygiene.md) retains the remaining work.
+**Execution ownership.** The current Section 8 candidate and its test results are in [PR 40](https://github.com/PolySia-Systems/PolySia/pull/40). The coordinator owns integration and the release decision. Separate Astra reviewers qualify the financial behavior and the database cutover. The shared-account candidate runs in isolated Helsinki environments. Critical findings on disputed settlement and delayed wallet reads require independent verification on the integrated revision.
+
+The original Hygiene Sol assignment stopped at quota and transferred to a successor. Independent review rejected two false-ready cases, then accepted corrected head `6c1beec`. The runtime packet merged at `21e99e0`. Remaining hygiene findings retain their named owners in the [hygiene ledger](tasks/project-hygiene.md). [Runtime PR](https://github.com/PolySia-Systems/PolySia/pull/38)
 
 **Evidence by delivery stage.**
 
@@ -49,7 +51,7 @@ The pinned [activity model](https://github.com/Polymarket/py-sdk/blob/b93b8ab4ff
 
 **M3 access** The [account decision](tasks/m3-account.md#existing-account-authorization) records real public Deposit Wallet observations and independent review of private access options. The optional key-based observer is outside owner onboarding. Private order access and revocation remain unverified. Complete historical corrections, sustained monitoring and funded M4 remain open.
 
-**Resume** Helsinki owner application and worker both run protected release `f018c28e1fb04c4d89899d9c7f8cc236c6c38edc` in Shadow mode. The protected pre-upgrade backup was restored and both releases were exercised in old/new/old order. After ordinary installation, both service image identities, the release link, the original volume and complete logical database fingerprint matched the qualified receipt. Edge showed saved runs and the verified update at 390 and 1366 px. The installation retained the original database and passed a read-only owner wallet journey. Use the private owner tunnel on 18765. The host retained the previous image and both [immutable operator directions](reviews/workspace-migration.md#owner-installation-and-return). The [public poll report](reviews/shadow-observation-coverage.md) passed independent Helsinki qualification. Protected PR 35 integrated the report at 442a7fd. A fresh reviewer rejected two directory candidates for stale status and lost keyboard focus. Final candidate 9a55a4e passed independent review and integrated in [PR 39](https://github.com/PolySia-Systems/PolySia/pull/39) at f018c28. The reviewer reconciled a real retained report behind 53 newer runs in Edge at 390 and 1366 px, checked same-run 503 recovery and focus, and compared the API and CLI over 57 rows. The coordinator separately passed both browser regressions on Helsinki.
+**Installed owner revision.** The Helsinki health response on port 18765 reported `f018c28e1fb04c4d89899d9c7f8cc236c6c38edc`, schema 1 and Shadow mode with Live disabled. Both web and worker used image `sha256:9413ae7b17dd95bbd9a70fc3109a80417bca539d63af1cc2151bf9526e0c9ddb`. The actual owner archive was restored privately before this release was installed. Old/new/old qualification, physical volume identity, a complete business-data comparison and read-only browser checks at 390 and 1366 px passed. Protected main has integrated the further changes in PRs 37 and 38. Use the private owner tunnel at 18765 and keep the previous qualified image and recovery directions. [Directory review](https://github.com/PolySia-Systems/PolySia/pull/39) · [Recovery](recovery.md)
 
 ## 3. Accepted planning decisions
 
