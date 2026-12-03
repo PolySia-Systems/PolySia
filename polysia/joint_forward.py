@@ -59,7 +59,8 @@ def create(run, drafts, cash, asset_cap):
 
 def discard_pending(state, reason):
     intent = state["pending"]
-    state["journal"].append(dict(intent, kind="unsent_" + intent["order"]["side"].lower() + "_suppressed", reason=reason))
+    state["journal"].append(dict(intent, kind="unsent_" + intent["order"]["side"].lower() + "_suppressed",
+                                 reason=reason, booked_ms=now_ms()))
     state.update(pending=None, cursor=state["cursor"] + 1)
 
 
@@ -139,7 +140,7 @@ def dispute(state, asset, when, reason, evidence):
                     if j["kind"] == "capital_return" and j["asset"] == asset), Decimal(0))
     record = dict(reason=reason, received_ms=when, evidence=evidence, restricted_return_usd=str(returned))
     disputes[asset] = record
-    state["journal"].append(dict(record, kind="settlement_disputed", asset=asset))
+    state["journal"].append(dict(record, kind="settlement_disputed", asset=asset, booked_ms=when))
     for member in state["members"].values():
         if asset in member["lots"]:
             member["lots"][asset]["settlement_disputed"] = True
@@ -307,6 +308,7 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=Non
             return True
         else:
             ledger._post(state, result)
+            state["journal"][-1]["booked_ms"] = when
     else:
         if event["received_ms"] <= when:
             state["clock_ms"] = max(state["clock_ms"], event["received_ms"])
@@ -346,8 +348,7 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=Non
                                          dict(request, recorded={"source":"public"}, events=state["observations"]))
             except (ValueError, KeyError, TypeError):
                 decision = "invalid or missing public execution evidence"
-        state["journal"].append(dict(kind=decision, member=key or None, received_ms=event["received_ms"],
-                                     source_id=event["id"], event_index=index))
+        ledger.record_decision(state, decision, event, index, key, when)
         if state["pending"]:
             state["pending"]["poll_token"] = owner.token
         else:
@@ -421,12 +422,14 @@ def dispatch_steps(db, run, owner, batches, waiting, issues, stop):
             check_generation(state, owner)
             if state["cursor"] >= stop:
                 if not waiting:
-                    ledger._settle(state, now_ms())
+                    when = now_ms()
+                    ledger._settle(state, when, booked_ms=when)
                     ledger._save(db, run, state)
                 return
             if not waiting and not state["pending"]:
                 index, _ = state["queue"][state["cursor"]]
-                ledger._settle(state, min(now_ms(), state["observations"][index]["received_ms"]))
+                when = now_ms()
+                ledger._settle(state, min(when, state["observations"][index]["received_ms"]), booked_ms=when)
             needs_match = step(db, run, request, cfg, state, rows_by_wallet, issues, owner)
         if needs_match:
             result = ledger._match_pending(state, forward=True)

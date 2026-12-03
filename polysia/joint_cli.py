@@ -25,6 +25,9 @@ def arguments(commands):
     ):
         parser = actions.add_parser(name, help=summary, description=summary)
         parser.add_argument("replay", type=UUID, help="Operator-chosen idempotent joint replay UUID.")
+        if name == "export":
+            parser.add_argument("--from", dest="first", help="First UTC day, inclusive.")
+            parser.add_argument("--through", help="Last UTC day, inclusive.")
         if name in ("start", "forward"):
             parser.add_argument("--draft", nargs=2, action="append", required=True, metavar=("UUID", "REVISION"),
                                 help="Repeat for the two distinct current saved revisions.")
@@ -55,6 +58,9 @@ def execute(args):
         config = joint_shadow.report(run)["config"]
         return dict(joint_replay=str(run), mode=config["mode"], starting_cash_usd=args.cash, priority=config["priority"])
     if action == "export":
+        if args.first is not None or args.through is not None:
+            from polysia.joint_period import report
+            return report(run, args.first, args.through)
         return joint_shadow.report(run)
     if action == "step":
         return dict(joint_replay=str(run), decision=joint_shadow.advance(run))

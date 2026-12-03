@@ -145,7 +145,19 @@ def report(run):
     return result
 
 
-def _settle(state, when):
+def record_decision(state, decision, event, index, member, booked_ms):
+    row = dict(kind=decision, member=member or None, event_index=index, received_ms=event["received_ms"],
+               source_id=event["id"], booked_ms=booked_ms, financial_effect="none")
+    if decision == "approved":
+        pending = state["pending"]
+        row.update(financial_effect="reserve", intent_id=pending["order"]["id"], asset=event["asset"],
+                   side=event["side"], reserve_usd=pending["reserve_usd"])
+    elif decision == "modeled resolution":
+        row["financial_effect"] = "resolve"
+    state["journal"].append(row)
+
+
+def _settle(state, when, *, booked_ms=None):
     for member_id, member in state["members"].items():
         for asset, lot in member["lots"].items():
             due = lot.get("return_due_ms")
@@ -156,7 +168,8 @@ def _settle(state, when):
             member["available_usd"] = str(D(member["available_usd"]) + value)
             lot.update(returned_ms=when, receivable_usd="0")
             state["journal"].append(dict(kind="capital_return", member=member_id, asset=asset,
-                                         received_ms=when, returned_usd=str(value)))
+                                         received_ms=when, booked_ms=when if booked_ms is None else booked_ms,
+                                         returned_usd=str(value)))
 
 
 def _resolve(state, event):
@@ -313,7 +326,7 @@ def _post(state, result):
     state["fees_usd"] = str(D(state["fees_usd"]) + cost)
     member["available_usd"] = str(D(member["available_usd"]) + change)
     member["fees_usd"] = str(D(member["fees_usd"]) + cost)
-    posting = dict(intent, kind="matched", result=result, gross_usd=str(gross),
+    posting = dict(intent, kind="matched", booked_ms=state["clock_ms"], result=result, gross_usd=str(gross),
                    fee_usd=str(cost), cash_after_usd=state["cash_usd"])
     posting[field + "_after"] = remaining
     state["journal"].append(posting)
@@ -354,8 +367,7 @@ def advance(run, *, expected=None):
             decision = "settlement clock" if event["side"] == "TICK" else "v1 holds through resolution"
         if state["pending"] is None:
             state["cursor"] += 1
-        state["journal"].append(dict(kind=decision, member=member_id or None, event_index=index,
-                                     received_ms=when, source_id=event["id"]))
+        record_decision(state, decision, event, index, member_id, state["clock_ms"])
         _save(db, run, state)
         return decision
 
@@ -381,7 +393,9 @@ def control(run, action, member_id=None, *, expected=None):
                 member["paused"] = True
                 pending = state["pending"]
                 if pending and pending["member"] == key and pending["order"]["side"] == "BUY":
-                    state["journal"].append(dict(pending, kind="unsent_entry_suppressed"))
+                    from polysia.shadow_store import now_ms
+                    booked_ms = now_ms() if cfg["mode"] == "joint_shadow_forward" else state["clock_ms"]
+                    state["journal"].append(dict(pending, kind="unsent_entry_suppressed", booked_ms=booked_ms))
                     state.update(pending=None, cursor=state["cursor"] + 1)
             elif member["paused"]:
                 if state.get("disputes"):

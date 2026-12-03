@@ -12,7 +12,7 @@ from polysia.foundation import connect
 from polysia.shadow_directory import RUN_PAGE_SIZE, parse_cursor
 from polysia.workspace_http import WorkspaceError, unique_pairs
 
-ROUTES = {"joint-source":"GET", "joint-list":"GET", "joint-report":"GET", "joint-start":"POST", "joint-step":"POST",
+ROUTES = {"joint-source":"GET", "joint-list":"GET", "joint-report":"GET", "joint-period":"GET", "joint-start":"POST", "joint-step":"POST",
           "joint-pause":"POST", "joint-resume":"POST", "joint-release":"POST", "joint-forward-start":"POST",
           "joint-supervise":"POST", "joint-unsupervise":"POST"}
 
@@ -79,6 +79,16 @@ def dispatch(name, fields):
             from polysia.joint_source import preview
             return preview(UUID(str(fields["run"])))
         run = UUID(str(fields["replay"]))
+        if name == "joint-period":
+            if set(fields) != {"replay","from","through"}:
+                raise WorkspaceError(400, "Choose one shared account and both UTC dates.")
+            from polysia.joint_period import report
+            from polysia.shadow_period import bounds
+            try:
+                bounds(fields["from"], fields["through"])
+            except ValueError as exc:
+                raise WorkspaceError(400, str(exc)) from exc
+            return report(run, fields["from"], fields["through"])
         if name == "joint-forward-start":
             if set(fields) != {"replay", "drafts", "cash", "asset_cap_usd"}:
                 raise ValueError("Supply the saved revisions, shared cash and per-outcome limit.")
