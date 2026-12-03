@@ -148,6 +148,33 @@ class ColdBurst(unittest.TestCase):
         self.assertTrue(snap["intents"][0]["result"]["fills"])
         self.assertTrue(any("unavailable" in decision for decision in receipt["decisions"]))
 
+    def test_sdk_decoded_off_grid_book_preserves_next_market_and_poll_receipt(self):
+        from polymarket.models.clob.order_book import OrderBook
+
+        run = new_run()
+        client = feed(22)
+        valid_book = client.get_order_book.side_effect
+
+        async def books(*, asset_id):
+            if asset_id != "120":
+                return await valid_book(asset_id=asset_id)
+            return OrderBook.model_validate(dict(
+                market=f"0x{120:064x}", asset_id="120", timestamp=str(now_ms()),
+                bids=[dict(price=".39", size="10")], asks=[dict(price=".40001", size="10")],
+                min_order_size="1", tick_size=".01", neg_risk=False, hash="off-grid-test"))
+
+        client.get_order_book.side_effect = books
+        with patch.object(shadow_public, "AsyncPublicClient", return_value=client):
+            receipt = shadow_public.poll(run)
+        snap = report(run, export=True)
+        self.assertEqual(len(snap["observations"]), 22)
+        self.assertEqual(snap["observation_coverage"]["public_polls"]["completed"], 1)
+        self.assertEqual(snap["state"]["last_poll_ms"], receipt["observed_ms"])
+        self.assertFalse(snap["state"]["gap"])
+        self.assertIn("market evidence unavailable: unsupported book price, increment or size", receipt["decisions"])
+        self.assertEqual([intent["intent"]["asset"] for intent in snap["intents"]], ["121"])
+        self.assertTrue(snap["intents"][0]["result"]["fills"])
+
     def test_failed_markets_and_books_consume_attempt_budget(self):
         run = new_run()
         client = feed(64,misses=True)
