@@ -27,14 +27,15 @@ def new_run():
 def feed(count, *, excess=False):
     """Validate sanitized wire rows with the pinned SDK before serving newest first."""
     stamp = now_ms() // 1000
-    condition = "0x" + "2"*64
+    def condition(token):
+        return f"0x{int(token):064x}"
     rows = []
     for index in range(count):
         buy = 20 <= index < 25
         token = str(100 + index) if buy else "999"
         rows.append(TradeActivity.model_validate(dict(
             proxy_wallet=LEADER, timestamp=stamp, transaction_hash=f"0x{index + 1:064x}",
-            type="TRADE", condition_id=condition, token_id=token, side="BUY" if buy else "SELL",
+            type="TRADE", condition_id=condition(token), token_id=token, side="BUY" if buy else "SELL",
             size="10", usdc_size="4", price="0.40", outcome="Yes", outcome_index=0, slug="m-"+token)))
     client = MagicMock()
     def listing(**query):
@@ -45,11 +46,11 @@ def feed(count, *, excess=False):
     client.list_activity.side_effect = listing
     async def market(*, slug):
         yes = Record(position_id=slug[2:],label="Yes")
-        return Record(version="v2",condition_id=condition,state=Record(accepting_orders=True,closed=False),
-                      outcomes=Record(yes=yes,no=Record(position_id="888",label="No")))
+        return Record(version="v2",condition_id=condition(slug[2:]),state=Record(accepting_orders=True,closed=False),
+                      outcomes=Record(yes=yes,no=Record(position_id=str(int(slug[2:])+1000),label="No")))
     async def book(*, asset_id):
         level = Record(price=Decimal(".40"),size=Decimal("10"))
-        return Record(asset_id=asset_id,condition_id=condition,timestamp=datetime.now(timezone.utc),
+        return Record(asset_id=asset_id,condition_id=condition(asset_id),timestamp=datetime.now(timezone.utc),
                       asks=[level],bids=[Record(price=Decimal(".39"),size=Decimal("10"))],
                       min_order_size=1,tick_size=Decimal(".01"),hash="synthetic-book")
     client.get_market = AsyncMock(side_effect=market)
