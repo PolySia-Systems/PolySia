@@ -256,6 +256,8 @@ def decide(db, run_id, cfg, state, event, superseded):
         return "policy holds through resolution or has no copied exposure"
 
     book = event.get("book")
+    if not book and event.get("book_issue"):
+        return event["book_issue"]
     if not book or not (event["source_ms"] <= book["received_ms"] <= when
                         and 0 <= when - book["received_ms"] <= MAX_DELAY_MS
                         and 0 <= book["received_ms"] - book["source_ms"] <= MAX_DELAY_MS):
