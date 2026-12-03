@@ -1,5 +1,6 @@
 """Serve the local research workspace and the bounded discovery API."""
 
+import re
 from pathlib import Path
 
 from polysia import discovery_api
@@ -28,7 +29,24 @@ ASSETS = {
 }
 
 
+# Only generated, content-addressed entry assets in this installed image are served.
+UI = Path(__file__).with_name("ui")
+UI_ASSETS = {
+    "/ui/" + asset.name: asset for asset in UI.glob("operations-*")
+    if asset.is_file() and re.fullmatch(r"operations-[A-Za-z0-9_-]+\.(js|css)", asset.name)
+}
+OPERATIONS_ENTRIES = {
+    asset.suffix[1:]: path for path, asset in UI_ASSETS.items()
+}
+
+
 def handle(handler, method, path):
+    if method == "GET" and path in UI_ASSETS:
+        asset = UI_ASSETS[path]
+        mime = "text/javascript" if asset.suffix == ".js" else "text/css"
+        handler.reply(200, mime + "; charset=utf-8", asset.read_bytes(),
+                      cache_control="public, max-age=31536000, immutable")
+        return True
     if path.startswith("/api/"):
         return discovery_api.handle(handler, method, path)
     if method != "GET" or path not in ASSETS:

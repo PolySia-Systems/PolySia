@@ -1,0 +1,280 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "PolySia private Operations",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "description": "Workspace ready",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Workspace needs attention",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/release-status": {
+      "get": {
+        "operationId": "releaseStatus",
+        "responses": {
+          "200": {
+            "description": "Current release status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseNotice"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Operation rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/release-request": {
+      "post": {
+        "operationId": "requestRelease",
+        "description": "Same-origin, expected host-staged ID. Reconcile an unknown response before retrying.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestRelease"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Durable request or current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseNotice"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Operation rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/operations/backup": {
+      "post": {
+        "operationId": "prepareBackup",
+        "description": "Same-origin, private SQL snapshot. Validate byte count and SHA-256 before download.",
+        "responses": {
+          "200": {
+            "description": "Private workspace backup",
+            "headers": {
+              "X-Backup-SHA256": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              },
+              "Content-Length": {
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "exclusiveMaximum": 268435456
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Operation rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Health": {
+        "type": "object",
+        "properties": {
+          "application": {
+            "const": "polysia"
+          },
+          "mode": {
+            "const": "shadow"
+          },
+          "live_enabled": {
+            "const": false
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "python": {
+            "type": "string"
+          },
+          "release": {
+            "type": "object",
+            "properties": {
+              "source_revision": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "packages": {
+                "type": "object",
+                "properties": {
+                  "nautilus-trader": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "polymarket-client": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "nautilus-trader",
+                  "polymarket-client"
+                ]
+              }
+            },
+            "required": [
+              "source_revision",
+              "packages"
+            ]
+          },
+          "database": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "schema": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "application",
+          "mode",
+          "live_enabled",
+          "ready",
+          "environment",
+          "python",
+          "release"
+        ]
+      },
+      "ReleaseNotice": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "phase": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "phase"
+        ]
+      },
+      "RequestRelease": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "OperationError": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ]
+      }
+    }
+  }
+}
