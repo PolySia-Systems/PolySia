@@ -52,8 +52,11 @@
   font-size: .83rem;
   font-variant-numeric: tabular-nums;
 }
-.board-observation:empty, .board .foot:has(> button):not(:has(> button:not([hidden]))) { display: none; }
+.board-observation:empty, .board .foot:not(:has(button:not([hidden]))) { display: none; }
 @media (max-width: 600px) {
+  #content button, #content select, #content summary, #content input { min-height: var(--control-height); }
+  #content .board .trader { min-inline-size: var(--control-height); min-height: var(--control-height); }
+  #content .intro > a { display: inline-flex; align-items: center; min-height: var(--control-height); }
   #discovery > .intro { flex-direction: column; align-items: flex-start; gap: .65rem; }
   .mast .bar nav { display: grid; grid-template-columns: repeat(3, max-content); gap: 0 clamp(.6rem, 3vw, 1rem); }
 }
