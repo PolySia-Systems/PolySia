@@ -1,20 +1,13 @@
 # PolySia workspace identity
 
-The owner operates a private research workspace in a browser. The first screen centers on the current research question: which ranked wallet merits closer inspection? Show the provider scope and timestamp beside the rankings. Keep the saved selection visible through draft editing. Live execution is outside this surface.
+Use the chart-column mark and DM Sans across the private research workspace. The editable [mark](../../polysia/static/mark.svg) doubles as the local favicon. Dark plum identifies the workspace, iris identifies actions and focus, and green and amber accompany written outcomes. The [semantic tokens](../../polysia/static/tokens.css) feed the installed UI and [brand board](board.html).
 
-## Visual decisions
+## Decisions and evidence
 
-Use a light reading surface, dark plum navigation and iris focus/action color. Tabular figures align in the table; wrapping wallet identities and clear units serve narrow displays. Native keyboard-operable controls and the installed Pico CSS foundation provide the interaction primitives. The screen-specific styles and chart-column mark belong to PolySia. The mark is editable at `polysia/static/mark.svg`. The workspace CSS owns the semantic colors, type and spacing. Components use the same definitions in discovery, inspection and the draft editor.
+- Put the owner’s decision first. Discovery pairs each ranking with its scope, unit and observation time. Wallets pairs exact monetary and share quantities with their units and coverage. Align comparable figures with tabular numerals. Wrap identities and hashes without losing precision.
+- Use one primary action per decision. Keep navigation, current location, visible focus, and 44-pixel control targets usable on a phone. Preserve available evidence through failures, mark it stale, and give the reader a recovery action.
+- Operations pairs readiness with its supporting check, names the Shadow authority boundary, and shows the actual installation. Backup and update lead into their own outcomes. The plum-headed runtime ledger groups versions and immutable source identity for diagnosis. On phones it follows the actions. The [desktop](evidence/react-operations-desktop.png) and [mobile](evidence/react-operations-mobile.png) examples come from an installed application.
+- Use the selected React, Tailwind, shadcn/Base UI and Lucide primitives for migrated workflows. Existing discovery and simulation surfaces use Pico CSS 2.1.1, vendored from the official npm release with its [MIT notice](../../polysia/static/pico-license.txt). Share canonical color and type tokens across these surfaces.
+- DM Sans variable Latin comes from `@fontsource-variable/dm-sans` 5.3.0 and ships with its [SIL Open Font License](../../polysia/static/dm-sans-license.txt). The mark and board are original PolySia assets. The release includes the notices for its bundled frontend dependencies at `/ui/third-party-notices.txt`.
 
-## Sources and alternatives
-
-- Pico CSS 2.1.1 from the official npm release `@picocss/pico`. The vendored stylesheet and MIT notice are in `polysia/static/`. It fits semantic HTML and the existing Python runtime without a JavaScript framework. React with shadcn/ui and Base UI is the selected successor. The legacy Pico reference remains available while each migrated route is independently qualified.
-- DM Sans variable Latin from `@fontsource-variable/dm-sans` 5.3.0, with its SIL Open Font License. Font and notices are served locally. No external font or analytics request is needed.
-- UI/UX Pro Max was queried for a financial research workspace and a dense dashboard. Its hierarchy, legibility and keyboard guidance fit. The portfolio and enterprise marketing page patterns do not support this operator journey. Impeccable's Operate direction informs the critique of real screens.
-- Use the working leaderboard as the first reference composition. Check real names, missing values, error recovery, narrow layout, focus, period changes, selections and saved drafts before expanding to additional screens. Actual user feedback remains separate.
-
-## Operations and workspace navigation
-
-Keep the same primary destinations and current-page indicator across discovery, exploration, wallet management and operations. On narrow displays the destinations wrap into visible rows. Each navigation target has at least 44 CSS pixels of height. A keyboard user can skip the header and reach the first action directly.
-
-Place service readiness and the Shadow execution boundary before backup and update actions. Runtime versions and source identity come after the owner actions on a phone and alongside them on a wide screen. Success and attention states pair a semantic color with text. The React route uses the local font, Tailwind semantic colors, a Base UI button from the shadcn registry, and Lucide icons. The classic route retains Pico. The [desktop](evidence/react-operations-desktop.png) and [mobile](evidence/react-operations-mobile.png) references show the installed React route. Check the installed journey with `tests/browser/workspace-design.spec.js` and the downloaded backup with `tests/browser/owner-backup.spec.js`.
+UI/UX Pro Max's focus and loading-control guidance and Impeccable’s Operate guidance inform keyboard behavior and hierarchy. Test the actual installed pages and inspect their captures against the owner decisions. Record automated checks, independent critique and human feedback separately.

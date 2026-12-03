@@ -1,0 +1,7 @@
+# Operations and shared visual system
+
+Base `fe7455755cbea9c8351ffe303d61defa86ed6312`. Executor owns Operations and shared visual definitions. The coordinator owns independent review and integration. Initial checkpoint 30 minutes, investigation limit 90 minutes. Stop at a qualified candidate on Helsinki project `polysia-ops-modern`, port 19924.
+
+The owner needs to identify the installed workspace, determine readiness and financial authority, prepare and verify a recovery copy, and distinguish an available update from a failed lookup. The earlier capture gives equal visual weight to backup, update and runtime and puts readiness at the far edge away from its description. Backup and update have two independent browser implementations. The current behavior contract requires a known release ID and confirmation after uncertain submission.
+
+Q01 and A10 require one asset-backed workflow, clear status and observation time, keyboard use, responsive 390/1366 captures and accessible recovery on asset failure. A12 requires actual runtime identity and actionable diagnostics. The A17 subset requires durable update state after reopening and preservation of the last confirmed state after transport failure. Reuse the shipped React components, local DM Sans, chart-column mark, Base UI controls, OpenAPI validation, existing host controller and protected backup path. Funded authority, host replacement and private owner installation are outside this packet.

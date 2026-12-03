@@ -1,11 +1,10 @@
 """Loopback development service. The host publishes this through an SSH tunnel."""
 
 import json
-from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.util import find_spec
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 from polysia.foundation import migrate, status
 
@@ -61,27 +60,16 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/health":
             return self.reply(code, "application/json", json.dumps(state).encode())
         entries = discovery_web.WORKSPACE_ENTRIES if discovery_web else {}
-        if (path == "/operations" and parse_qs(urlsplit(self.path).query).get("ui") != ["classic"]
-                and "js" in entries and "css" in entries):
-            shell = Path(__file__).with_name("operations_app.html").read_text(encoding="utf-8")
-            # JSON inside a script element must never form an HTML closing tag.
-            initial = json.dumps(state).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-            shell = shell.replace("{{CSS}}", entries["css"]).replace("{{JS}}", entries["js"])
-            return self.reply(code, "text/html; charset=utf-8", shell.replace("{{INITIAL_HEALTH}}", initial).encode())
-        page = Path(__file__).with_name("operations.html").read_text(encoding="utf-8")
-        replacements = {
-            "READY": "true" if state["ready"] else "false",
-            "STATUS": "Ready" if state["ready"] else "Needs attention",
-            "DETAIL": "Database and schema checks passed." if state["ready"]
-                      else "Check the database service, then run setup again.",
-            "DATABASE": state.get("database", "Unavailable"), "SCHEMA": state.get("schema", "Unavailable"),
-            "PYTHON": state["python"],
-            "REVISION": state["release"]["source_revision"] or "Unversioned working copy",
-            "ENGINE": state["release"]["packages"]["nautilus-trader"] or "Unavailable",
-            "SDK": state["release"]["packages"]["polymarket-client"] or "Unavailable",
-        }
-        for key, value in replacements.items():
-            page = page.replace("{{" + key + "}}", escape(str(value)))
+        shell = Path(__file__).with_name("operations_app.html").read_text(encoding="utf-8")
+        assets = ""
+        if "js" in entries and "css" in entries:
+            assets = (f'<link rel="stylesheet" href="{entries["css"]}">'
+                      f'<script type="module" src="{entries["js"]}"></script>')
+        else:
+            code = 503
+        # JSON inside a script element must never form an HTML closing tag.
+        initial = json.dumps(state).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+        page = shell.replace("{{ASSETS}}", assets).replace("{{INITIAL_HEALTH}}", initial)
         self.reply(code, "text/html; charset=utf-8", page.encode())
 
 

@@ -1,7 +1,7 @@
 import {test, expect} from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
-test("the built Operations journey is accessible and its classic route stays usable", async ({page,request},testInfo) => {
+test("the installed Operations view identifies the build, readiness and execution boundary", async ({page,request},testInfo) => {
   for (const width of [320,390,768,1366]) {
     await page.setViewportSize({width,height:844});
     const response=await page.goto("/operations");
@@ -26,10 +26,11 @@ test("the built Operations journey is accessible and its classic route stays usa
       await page.screenshot({path:testInfo.outputPath("operations-"+width+".png"),fullPage:true});
     }
   }
-  await page.goto("/operations?ui=classic");
-  await expect(page.locator("main[data-ui=react]")).toHaveCount(0);
-  await expect(page.locator("#backup-download")).toBeEnabled();
-  await expect(page.locator("#update-status")).not.toHaveText("Reading update status…");
+  await expect(page.getByRole("heading", {name: "Workspace ready"})).toBeVisible();
+  await expect(page.getByRole("heading", {name: "Shadow mode"})).toBeVisible();
+  await expect(page.getByText("Funded trading is disabled.")).toBeVisible();
+  await expect(page.locator("#update-status time")).toHaveText(/^\d{2}:\d{2}:\d{2} UTC · \d{4}-\d{2}-\d{2}$/);
+  await expect(page.locator("#update-status time")).toHaveAttribute("datetime", /^\d{4}-\d{2}-\d{2}T/);
 });
 
 test("the installed release exposes the bundled dependency notices", async ({request}) => {
@@ -67,11 +68,18 @@ test("unknown release submission waits for a new observation before another requ
   expect(submits).toBe(1);
 });
 
-test("the classic fallback works when the packaged React entry cannot load", async ({page}) => {
+test("service diagnostics and retry remain available if the packaged workspace cannot load", async ({page}) => {
+  const writes = [];
+  page.on("request", request => {if (request.method() !== "GET") writes.push(request.url());});
   await page.route("**/ui/*.js", route => route.abort());
   await page.goto("/operations");
-  await page.getByRole("link", {name: "Open the classic Operations page"}).click();
-  await expect(page).toHaveURL(/ui=classic/);
-  await expect(page.getByRole("heading", {name: "Workspace backup"})).toBeVisible();
-  await expect(page.locator("#update-status")).not.toHaveText("Reading update status…");
+  await expect(page.getByText("python3 tools/ops.py status --json")).toBeVisible();
+  await expect(page.getByRole("button")).toHaveCount(0);
+  await page.getByRole("link", {name: "Read service health"}).click();
+  await expect(page.locator("body")).toContainText('"live_enabled": false');
+  await page.goBack();
+  await page.unroute("**/ui/*.js");
+  await page.getByRole("link", {name: "Retry Operations"}).click();
+  await expect(page.getByRole("button", {name: "Prepare backup"})).toBeEnabled();
+  expect(writes).toEqual([]);
 });

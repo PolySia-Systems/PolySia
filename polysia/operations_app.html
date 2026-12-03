@@ -1,7 +1,12 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer"><link rel="icon" href="/assets/mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="{{CSS}}"><script type="module" src="{{JS}}"></script>
+{{ASSETS}}
 <title>Operations · PolySia</title></head><body>
-<div id="operations"><main class="frame"><h1>Operations</h1><p><a href="/operations?ui=classic">Open the classic Operations page</a></p></main></div>
+<div id="operations"><main class="frame ops-recovery">
+<h1>Operations</h1>
+<p>If the workspace controls fail to load, check the service and retry.</p>
+<p><a href="/health">Read service health</a> · <a href="/operations">Retry Operations</a></p>
+<p>On the host, run <code>python3 tools/ops.py status --json</code> from the installed checkout.</p>
+</main></div>
 <script id="initial-health" type="application/json">{{INITIAL_HEALTH}}</script></body></html>
