@@ -1,10 +1,9 @@
 import {useEffect, useRef, useState} from "react";
-import {createRoot} from "react-dom/client";
-import {QueryClient, QueryClientProvider, useQuery, useQueryClient} from "@tanstack/react-query";
+import {useQuery, useQueryClient} from "@tanstack/react-query";
 import {Archive, ArrowDownToLine, Boxes, CircleCheck, CircleAlert, RotateCw, PackageCheck} from "lucide-react";
 import {Button} from "./components/ui/button";
 import {prepareBackup, releaseStatus, startupHealth} from "./api";
-import "./style.css";
+import {Navigation} from "./navigation";
 
 const phases: Record<string,string> = {
   unconfigured:"No operator-staged release is configured.", withdrawn:"The operator withdrew this release offer.",
@@ -13,8 +12,8 @@ const phases: Record<string,string> = {
   rollback_failed:"The operator needs to repair release recovery.", rolled_back:"The previous release is running and verified.",
   verified:"Installed and checked on this host.", failed:"Installation needs operator attention."
 };
-const client = new QueryClient({defaultOptions:{queries:{retry:false, refetchOnWindowFocus:false}}});
-const routes = [["Discovery","/"],["Explore","/explore"],["Saved workspace","/#saved"],["Shadow runs","/#runs"],["Wallets","/accounts"]];
+
+
 
 function Backup() {
   const [receipt, setReceipt] = useState<Awaited<ReturnType<typeof prepareBackup>>>();
@@ -78,13 +77,10 @@ function Release() {
   </section>;
 }
 
-function Operations({state}:{state:ReturnType<typeof startupHealth>}) {
+export function Operations({state}:{state:ReturnType<typeof startupHealth>}) {
   const pkg=state.release.packages;
   const rows=[["Execution mode","Shadow"],["NautilusTrader",pkg["nautilus-trader"]],["Polymarket SDK",pkg["polymarket-client"]],["Python",state.python],["PostgreSQL",state.database],["Schema revision",state.schema]];
-  return <><a href="#content" className="skip">Skip to operations</a>
-    <header className="mast"><div className="frame bar"><a className="brand" href="/" aria-label="PolySia home"><img src="/assets/mark.svg" alt="" width="34" height="34"/>PolySia</a>
-    <nav aria-label="Workspace">{routes.map(([label,href])=><a key={href} href={href}>{label}</a>)}</nav>
-    <a className="ops" href="/operations" aria-current="page">Operations</a></div></header>
+  return <><Navigation area="operations"/>
     <main id="content" className="frame ops-workspace" tabIndex={-1} data-ui="react">
       <h1>Operations</h1>
       <section className="readiness" aria-label="Environment status">
@@ -97,10 +93,4 @@ function Operations({state}:{state:ReturnType<typeof startupHealth>}) {
         <h2 id="runtime-title">Installed runtime</h2><dl>{rows.map(([key,value])=><div key={String(key)}><dt>{key}</dt><dd>{value ?? "Unavailable"}</dd></div>)}
         <div className="build-id"><dt>Source revision</dt><dd><code>{state.release.source_revision || "Unversioned working copy"}</code></dd></div></dl>
       </section></div></main></>;
-}
-
-const root=document.getElementById("operations");
-if (root) {
-  const state=startupHealth();
-  createRoot(root).render(<QueryClientProvider client={client}><Operations state={state}/></QueryClientProvider>);
 }

@@ -37,6 +37,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self, method):
         path = urlsplit(self.path).path
+        if method == "GET" and path == "/selection-review":
+            entries = discovery_web.WORKSPACE_ENTRIES if discovery_web else {}
+            if "js" in entries and "css" in entries:
+                shell = Path(__file__).with_name("selection_review.html").read_text(encoding="utf-8")
+                shell = shell.replace("{{CSS}}", entries["css"]).replace("{{JS}}", entries["js"])
+                return self.reply(200, "text/html; charset=utf-8", shell.encode())
+            return self.reply(503, "text/html; charset=utf-8", b'<p>Rank review is unavailable. <a href="/#saved">Return to saved workspace</a></p>')
         if path == "/operations/backup":
             from polysia.backup_web import download
             return download(self, method)
@@ -53,7 +60,7 @@ class Handler(BaseHTTPRequestHandler):
         code = 200 if state["ready"] else 503
         if path == "/health":
             return self.reply(code, "application/json", json.dumps(state).encode())
-        entries = discovery_web.OPERATIONS_ENTRIES if discovery_web else {}
+        entries = discovery_web.WORKSPACE_ENTRIES if discovery_web else {}
         if (path == "/operations" and parse_qs(urlsplit(self.path).query).get("ui") != ["classic"]
                 and "js" in entries and "css" in entries):
             shell = Path(__file__).with_name("operations_app.html").read_text(encoding="utf-8")

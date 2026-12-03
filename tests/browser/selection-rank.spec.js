@@ -1,0 +1,101 @@
+import {test, expect} from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+
+const address = "0x" + "1".repeat(40);
+const url = "/selection-review?address=" + address;
+const saved = "2026-01-02T10:01:00+00:00";
+const evidence = {
+  version:1, address, saved_at:saved,
+  context:{family:"predictions",category:"overall",metric:"pnl_rank",source:"Polymarket Predictions Data API v2",
+    period:"week",unit:"ordinal",provenance:"recorded_scope"},
+  baseline:{rank:8,observed_at:"2026-01-02T10:00:00+00:00"},
+  current:{rank:5,observed_at:"2026-01-02T10:15:00+00:00"},
+  rank_change:{places:3,direction:"toward_first"},status:"changed",reason:"rank_changed",
+  next_action:"review_saved_selection",explanation:"Compare the two observed PnL ranks and review the saved selection.",
+};
+
+test("a saved trader opens its rank receipts and survives a failed refresh", async ({page},info) => {
+  let payload=evidence, fail=false;
+  const mutations=[];
+  page.on("request",req=>{if(req.method()==="POST") mutations.push(new URL(req.url()).pathname);});
+  await page.route("**/api/workspace",r=>r.fulfill({json:{period:"week",revision:1,selections:[{name:"Sample trader",address}],drafts:[]}}));
+  await page.route("**/api/selection-review?**",r=>fail
+    ? r.fulfill({status:503,json:{error:"Offline"}}) : r.fulfill({json:payload}));
+  await page.goto("/#saved");
+  const link=page.getByRole("link",{name:"Review rank for Sample trader"});
+  await expect(link).toHaveAttribute("href",url);
+  await link.click();
+  await expect(page.getByRole("heading",{name:"Rank changed",exact:true})).toBeVisible();
+  await expect(page.getByText("3 places closer to first")).toBeVisible();
+  await expect(page.getByRole("heading",{name:"At selection"}).locator("..")).toContainText("#8");
+  await expect(page.getByRole("heading",{name:"Latest read"}).locator("..")).toContainText("#5");
+  await expect(page.getByText("Weekly · Overall PnL")).toBeVisible();
+  for(const width of [320,390,1366]) {
+    await page.setViewportSize({width,height:844});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if(width!==320) {
+      expect((await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"]).analyze()).violations.map(v=>v.id)).toEqual([]);
+      await page.screenshot({path:info.outputPath("rank-"+width+".png"),fullPage:true});
+    }
+  }
+  fail=true;
+  const refresh=page.getByRole("button",{name:"Refresh comparison"});
+  await refresh.click();
+  await expect(page.getByRole("status")).toContainText("last successful comparison");
+  await expect(page.getByText("3 places closer to first")).toBeVisible();
+  fail=false;
+  payload={...evidence,current:{rank:null,observed_at:"2026-01-02T10:16:00+00:00"},status:"missing_evidence",
+    reason:"no_standing",next_action:"inspect_evidence",explanation:"The provider returned no wallet standing for this window. Rank loss is unverified.",rank_change:null};
+  await refresh.click();
+  await expect(page.getByRole("heading",{name:"Comparison unavailable"})).toBeVisible();
+  await expect(page.getByText("3 places closer to first")).toHaveCount(0);
+  await expect(page.getByRole("heading",{name:"Latest read"}).locator("..")).toContainText("Unavailable");
+  await page.goBack();
+  await expect(page.getByRole("link",{name:"Review rank for Sample trader"})).toBeVisible();
+  expect(mutations).toEqual([]);
+});
+
+test("incompatible evidence and invalid saved selection links cannot show another trader's rank",async({page})=>{
+  let reads=0;
+  await page.route("**/api/selection-review?**",route=>{reads++;return route.fulfill({json:{...evidence,address:"0x"+"2".repeat(40)}});});
+  await page.goto(url);
+  await expect(page.getByRole("status")).toContainText("did not match");
+  await expect(page.getByText("#5",{exact:true})).toHaveCount(0);
+  await page.goto(url+"&address="+address);
+  await expect(page.getByRole("status")).toContainText("Choose a trader");
+  expect(reads).toBe(1);
+});
+
+test("inconsistent status, movement and clocks retain the last verified receipt", async({page})=>{
+  let payload=evidence;
+  let received=0;
+  await page.route("**/api/selection-review?**",route=>{received++;return route.fulfill({json:payload});});
+  await page.goto(url);
+  const title=page.getByRole("heading",{name:"Rank changed",exact:true});
+  await expect(title).toBeVisible();
+  const refresh=page.getByRole("button",{name:"Refresh comparison"});
+  const problems=[
+    {...evidence,status:"unchanged",reason:"rank_unchanged",next_action:"none"},
+    {...evidence,rank_change:{places:3,direction:"away_from_first"}},
+    {...evidence,rank_change:{places:5,direction:"toward_first"}},
+    {...evidence,saved_at:"2016-12-31T23:59:60Z"},
+    {...evidence,baseline:{...evidence.baseline,observed_at:"2016-12-31T23:59:60Z"}},
+    {...evidence,current:{...evidence.current,observed_at:"2016-12-31T23:59:60Z"}},
+    {...evidence,current:{...evidence.current,observed_at:saved}},
+  ];
+  for (const invalid of problems) {
+    payload=invalid;
+    const complete=page.waitForResponse(resp=>new URL(resp.url()).pathname==="/api/selection-review");
+    await refresh.click();
+    await complete;
+    await expect(page.getByRole("status")).toContainText("last successful comparison");
+    await expect(title).toBeVisible();
+    await expect(page.getByText("3 places closer to first")).toBeVisible();
+  }
+  expect(received).toBe(1+problems.length);
+  payload={...evidence,saved_at:"2026-01-02T10:01:00.001001Z",current:{rank:8,observed_at:"2026-01-02T10:01:00.001002Z"},
+    rank_change:null,status:"unchanged",reason:"rank_unchanged",next_action:"none",explanation:"The later observation has the same numerical PnL rank."};
+  await refresh.click();
+  await expect(page.getByRole("heading",{name:"Rank unchanged"})).toBeVisible();
+  await expect(page.getByRole("status")).toBeEmpty();
+});
