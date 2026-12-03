@@ -10,6 +10,7 @@ from polymarket import AsyncPublicClient, PolymarketError
 from polymarket.models.data.activity import TradeActivity
 
 from polysia.foundation import connect
+from polysia.public_identity import decimal_text, public_trade_key, same_source_facts
 from polysia.shadow_cycle import MAX_DELAY_MS, cancel_unsent, control, number, observe, recover, settle_due
 from polysia.shadow_store import PollOwner, append, check_generation, now_ms, read, save
 
@@ -95,14 +96,14 @@ async def activity_rows(client, cfg, floor_ms, lots):
         if row.wallet.lower() != cfg["leader"]:
             raise ValueError("Activity includes another participant")
         source_ms = int(row.timestamp.timestamp()) * 1000
-        raw_id = [str(row.transaction_hash), str(row.type), getattr(row, "asset_id", None),
-                  getattr(row, "side", None), str(getattr(row, "shares", "")), str(getattr(row, "price", ""))]
+        raw_id = [str(row.transaction_hash).lower(), str(row.type), getattr(row, "asset_id", None),
+                  getattr(row, "side", None), decimal_text(getattr(row, "shares", "")), decimal_text(getattr(row, "price", ""))]
         ident = sha256(json.dumps(raw_id).encode()).hexdigest()
         event = dict(id=ident, leader=cfg["leader"], source_ms=source_ms, received_ms=arrival,
-                     activity_arrival_ms=arrival, transaction=str(row.transaction_hash), asset="UNKNOWN",
+                     activity_arrival_ms=arrival, transaction=str(row.transaction_hash).lower(), asset="UNKNOWN",
                      side="UNSUPPORTED", reason="unsupported participant activity " + str(row.type))
         if isinstance(row, TradeActivity):
-            event.update(asset=str(row.asset_id), side=str(row.side), shares=str(row.shares), price=str(row.price),
+            event.update(asset=str(row.asset_id), side=str(row.side), shares=decimal_text(row.shares), price=decimal_text(row.price),
                          slug=row.slug, condition=str(row.condition_id), outcome_index=row.outcome_index)
             lot = lots.get(event["asset"])
             open_sale = (sale_policy and event["side"] == "SELL" and lot and not lot["resolved"]
@@ -228,16 +229,26 @@ def reconcile_interrupted(run_id, generation, rows, done):
         if current["pending"]:
             intent = db.execute("SELECT intent FROM shadow_intents WHERE id=%s AND run_id=%s",
                                 (current["pending"], run_id)).fetchone()[0]
-            if intent["side"] == "BUY":
-                source = dict(intent, source_ms=intent["source_entry_ms"])
-                repeated = next((row for row in rows if row["id"] == intent["source_id"]), None)
-                book = repeated and repeated.get("book")
-                if (increase_superseded(source, rows) or not book or not book.get("hash")
-                        or book["hash"] != intent["book"].get("hash")
-                        or book.get("ask") != intent["book"].get("ask")
-                        or book.get("ask_size") != intent["book"].get("ask_size")):
-                    cancel_unsent(db, run_id, current, "interrupted entry no longer verified", done)
-                    save(db, run_id, current)
+            source = db.execute("SELECT event FROM shadow_observations WHERE run_id=%s AND source_id=%s",
+                                (run_id, intent["source_id"])).fetchone()[0]
+            key = public_trade_key(source)
+            repeated = next((row for row in rows if row["id"] == intent["source_id"] or
+                             (key is not None and public_trade_key(row) == key)), None)
+            old_book = intent["book"]
+            book = repeated and repeated.get("book")
+            side = intent["side"]
+            quote = "ask" if side == "BUY" else "bid"
+            terminal = any(row["side"] == "RESOLVE" and row["asset"] == intent["asset"]
+                           and row["source_ms"] <= row["received_ms"] for row in rows)
+            superseded = side == "BUY" and increase_superseded(source, rows)
+            matching_source = repeated and same_source_facts(source, repeated, (
+                "transaction", "side", "asset", "condition", "outcome_index", "source_ms", "shares", "price"))
+            same_quote = book and old_book.get("hash") and old_book["hash"] == book.get("hash") and all(
+                decimal_text(old_book.get(field)) == decimal_text(book.get(field))
+                for field in (quote, quote + "_size", "minimum", "tick", "source_ms"))
+            if terminal or superseded or not matching_source or not same_quote:
+                cancel_unsent(db, run_id, current, "interrupted trade no longer verified", done, include_sale=True)
+                save(db, run_id, current)
     recover(run_id, generation=generation)
 
 
@@ -273,7 +284,7 @@ def poll_owned(guard, run_id, generation, cfg, state):
     if state["pending"] and cfg["policy"] == 3:
         reconcile_interrupted(run_id, generation, rows, done)
     outcomes = []
-    for event in rows:
+    for event in sorted(rows, key=lambda row: row["side"] != "RESOLVE"):
         stop_entry = cfg["policy"] == 3 and event["side"] == "BUY" and increase_superseded(event, rows)
         decision = observe(run_id, event, source="public", generation=generation, superseded=stop_entry)
         if decision == "recorded":

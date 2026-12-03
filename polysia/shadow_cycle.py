@@ -7,6 +7,7 @@ import re
 from psycopg.types.json import Jsonb
 
 from polysia.foundation import connect, validate_mode
+from polysia.public_identity import public_trade_key, same_source_facts
 from polysia.shadow_store import PollOwner, append, check_generation, now_ms, read, save
 
 D = Decimal
@@ -110,17 +111,25 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
             raise ValueError("Input source or leader differs from run snapshot")
         existing = db.execute("SELECT event FROM shadow_observations WHERE run_id=%s AND source_id=%s",
                               (run_id, event["id"])).fetchone()
+        # Archives can contain the earlier SDK spelling-dependent trade hash.
+        # Compare the original source facts within this bounded run before admitting a new effect.
+        trade_key = public_trade_key(event) if source == "public" and not existing else None
+        if trade_key:
+            candidates = db.execute("SELECT event FROM shadow_observations WHERE run_id=%s "
+                                    "AND lower(event->>'transaction')=%s AND event->>'asset'=%s",
+                                    (run_id, trade_key[0], event["asset"]))
+            existing = next((row for row in candidates if public_trade_key(row[0]) == trade_key), None)
         if existing:
             # Delivery time and a later book can differ on an overlap. Source facts must agree.
             keys = ("source_ms", "asset", "side", "price", "shares", "payout", "leader", "source_lot", "source_lot_size")
             if cfg["policy"] == 3:
                 keys += ("condition", "outcome_index", "transaction")
-            if any(existing[0].get(k) != event.get(k) for k in keys):
+            if not same_source_facts(existing[0], event, keys):
                 cancel_sale = False
                 if cfg["policy"] == 3 and state["pending"]:
                     pending_source = db.execute("SELECT intent->>'source_id' FROM shadow_intents WHERE id=%s",
                                                 (state["pending"],)).fetchone()[0]
-                    cancel_sale = pending_source == event["id"]
+                    cancel_sale = pending_source == existing[0]["id"]
                 cancel_unsent(db, run_id, state, "conflicting observation identity", when, include_sale=cancel_sale)
                 state["gap"] = True
                 save(db, run_id, state)

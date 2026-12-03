@@ -151,7 +151,7 @@ class PostgresTests(unittest.TestCase):
 
             exit_draft = store.save_draft(dict(body, revision=2, policy_version=3))
             self.assertEqual(exit_draft["policy_version"], 3)
-            with self.assertRaises(data.DiscoveryError) as old_client:
+            with self.assertRaises(WorkspaceError) as old_client:
                 store.save_draft(dict(body, revision=3))
             self.assertEqual(old_client.exception.status, 409)
             self.assertEqual(store.workspace()["drafts"][0]["policy_version"], 3)
