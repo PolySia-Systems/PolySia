@@ -324,7 +324,7 @@ def recover(run_id, *, generation=None):
 
 def recover_locked(db, run_id, cfg, state):
     """Complete an earlier approved local match under the same row lock."""
-    from polysia.shadow_match import match_history
+    from polysia.shadow_match_worker import match
 
     if not state["pending"]:
         return "idle"
@@ -338,7 +338,7 @@ def recover_locked(db, run_id, cfg, state):
     history = [dict(old, result=res) for old, res in db.execute(
         "SELECT intent,result FROM shadow_intents WHERE run_id=%s AND asset=%s AND result IS NOT NULL "
         "AND NOT(result ? 'suppressed') ORDER BY seq", (run_id, intent["asset"]))]
-    result = match_history([*history, intent], cfg["budget"])
+    result = match([*history, intent], cfg["budget"])
     fills = result["fills"]
     size = sum((D(f["size"]) for f in fills), D(0))
     gross = sum((D(f["size"]) * D(f["price"]) for f in fills), D(0))
