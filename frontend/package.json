@@ -7,7 +7,7 @@
     "node": "26.14.x"
   },
   "scripts": {
-    "build": "node scripts/contracts.mjs && tsc --noEmit && vite build"
+    "build": "node scripts/contracts.mjs && tsc --noEmit && vite build && node scripts/notices.mjs"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
