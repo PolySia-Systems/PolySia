@@ -1,4 +1,4 @@
-import {isHealth, isReleaseNotice, isOperationError} from "./generated/validate.js";
+import {isHealth, isReleaseNotice, isOperationError} from "./generated/validate.cjs";
 import type {RequestRelease} from "./generated/types";
 
 export function startupHealth() {

@@ -114,7 +114,12 @@ function renderSaved() {
   if (!workspace.drafts.length) drafts.append(element("p","Your saved strategy drafts will appear here."));
   for (const trader of workspace.selections) {
     const row = element("div",undefined,"list-item");
-    row.append(element("span",trader.name || trader.address),action("New draft",()=>openDraft(trader)));
+    const review = element("a", "Review rank");
+    review.href = "/selection-review?address=" + encodeURIComponent(trader.address);
+    review.setAttribute("aria-label", "Review rank for " + (trader.name || trader.address));
+    const actions = element("div", undefined, "run-actions");
+    actions.append(review, action("New draft",()=>openDraft(trader)));
+    row.append(element("span",trader.name || trader.address), actions);
     list.append(row);
   }
   for (const item of workspace.drafts) {
