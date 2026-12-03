@@ -4,6 +4,7 @@ import {Operations} from "./operations";
 import {SelectionReview} from "./selection-review";
 import {startupHealth} from "./api";
 import {StrategyBuilder} from "./strategy-builder";
+import {JointForward} from "./joint-forward";
 import {RunDirectory} from "./run-directory";
 import {Wallets} from "./wallets";
 import "./style.css";
@@ -14,6 +15,9 @@ if (element) {
   const page = element.id === "operations" ? <Operations state={startupHealth()}/> : element.id === "wallets" ? <Wallets/> : element.id === "run-directory" ? <RunDirectory/> : <SelectionReview/>;
   createRoot(element).render(<QueryClientProvider client={client}>{page}</QueryClientProvider>);
 }
+
+const joint = document.getElementById("joint-forward");
+if (joint) createRoot(joint).render(<QueryClientProvider client={client}><JointForward/></QueryClientProvider>);
 
 const builder = document.getElementById("strategy-builder");
 if (builder) createRoot(builder).render(<QueryClientProvider client={client}><StrategyBuilder/></QueryClientProvider>);

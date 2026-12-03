@@ -174,7 +174,12 @@ function render(data) {
 }
 
 async function openReplay(id) {
-  render(await request("joint-report", {replay:id}, "GET"));
+  const report = await request("joint-report", {replay:id}, "GET");
+  if (report.config.mode === "joint_shadow_forward") {
+    location.replace("/joint-shadow?forward="+encodeURIComponent(id));
+    return;
+  }
+  render(report);
   $("setup").open = false;
   $("account-heading").focus();
 }
@@ -295,7 +300,7 @@ async function load() {
     $("draft-help").textContent = sourceRun ? "Save two strategies following this run’s wallet in Saved workspace." : "Save two strategy drafts in Saved workspace before creating a replay.";
     $("launch").disabled = true;
   }
-  for (const r of list.replays) $("saved").add(new Option(Object.values(r.members).map(m => m.name).join(" + ") + " | " + r.id, r.id));
+  for (const r of list.replays.filter(item=>item.mode !== "joint_shadow_forward")) $("saved").add(new Option(Object.values(r.members).map(m => m.name).join(" + ") + " | " + r.id, r.id));
   const id = new URLSearchParams(location.search).get("replay");
   if (id) await openReplay(id);
 }

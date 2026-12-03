@@ -4,7 +4,7 @@ import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.util import find_spec
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from polysia.foundation import migrate, status
 
@@ -36,8 +36,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self, method):
         path = urlsplit(self.path).path
-        if method == "GET" and path in ("/selection-review", "/accounts"):
+        forward = path == "/joint-shadow" and "forward" in parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        if method == "GET" and (path in ("/selection-review", "/accounts") or forward):
             title, mount = ("Wallets", "wallets") if path == "/accounts" else ("Saved rank review", "selection-review")
+            if forward:
+                title, mount = "Shared Shadow accounts", "joint-forward"
             entries = discovery_web.WORKSPACE_ENTRIES if discovery_web else {}
             shell = Path(__file__).with_name("workspace_app.html").read_text(encoding="utf-8")
             shell = shell.replace("{{TITLE}}", title).replace("{{MOUNT}}", mount)

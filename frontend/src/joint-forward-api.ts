@@ -1,0 +1,65 @@
+import {isJointForwardReport,isOperationError,isSavedDraft} from "./generated/validate.cjs";
+import type {JointForwardReport,SavedDraft} from "./generated/types";
+
+export const forwardMode="joint_shadow_forward";
+export const accountUrl=(id:string)=>"/joint-shadow?forward="+encodeURIComponent(id);
+const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+export const isAccountId=(id:unknown):id is string=>typeof id==="string" && uuid.test(id);
+function object(v:unknown):v is Record<string,unknown> {return v!==null && typeof v==="object" && !Array.isArray(v)}
+
+async function api(path:string,body?:object,signal?:AbortSignal):Promise<unknown> {
+  const timeout=AbortSignal.timeout(25000);
+  const response=await fetch("/api/"+path,{cache:"no-store",signal:signal ? AbortSignal.any([signal,timeout]) : timeout,
+    ...(body ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)} : {})});
+  const data:unknown=await response.json().catch(()=>null);
+  if (!response.ok) throw new Error(isOperationError(data) ? data.error : "The workspace returned HTTP "+response.status+".");
+  return data;
+}
+
+export async function drafts(signal:AbortSignal):Promise<SavedDraft[]> {
+  const data=await api("workspace",undefined,signal);
+  if (!object(data) || !Array.isArray(data.drafts) || !data.drafts.every(isSavedDraft))
+    throw new Error("Could not verify the saved strategy revisions.");
+  return data.drafts.filter(d=>d.policy_version===3);
+}
+export async function directory(signal:AbortSignal) {
+  const data=await api("joint-list",undefined,signal);
+  if (!object(data) || !Array.isArray(data.replays)) throw new Error("Could not verify the shared account directory.");
+  const accounts:{id:string;names:string[]}[]=[];
+  for (const row of data.replays) {
+    if (!object(row)) throw new Error("Invalid account directory entry.");
+    if (row.mode!==forwardMode) continue;
+    if (!isAccountId(row.id) || !object(row.members)) throw new Error("Could not verify a saved account.");
+    const names=Object.values(row.members).map(m=>{
+      if (!object(m) || typeof m.name!=="string") throw new Error("Missing strategy name in the directory.");
+      return m.name;
+    });
+    if (names.length!==2) throw new Error("Could not verify the strategies in a saved account.");
+    accounts.push({id:row.id,names});
+  }
+  return accounts;
+}
+function verify(data:unknown,id:string):JointForwardReport {
+  if (!isJointForwardReport(data) || data.joint_replay!==id) throw new Error("The shared account receipt is incomplete or belongs to another account.");
+  const members=Object.keys(data.config.members);
+  if (members.length!==2 || Object.keys(data.state.members).length!==2 ||
+      members.some(key=>!isAccountId(key) || !Object.hasOwn(data.state.members,key)) ||
+      (data.state.pending && !members.includes(data.state.pending.member)))
+    throw new Error("The allocation records do not match the saved strategies.");
+  return data;
+}
+export async function readAccount(id:string,signal:AbortSignal) {
+  if (!isAccountId(id)) throw new Error("Select an account with a valid identifier.");
+  return verify(await api("joint-report?"+new URLSearchParams({replay:id}),undefined,signal),id);
+}
+export type CreateInput={drafts:[string,number][];cash:string;asset_cap_usd:string};
+export async function createAccount(id:string,input:CreateInput) {
+  const report=verify(await api("joint-forward-start",{replay:id,...input}),id);
+  if (!input.drafts.every(([key,revision])=>report.config.members[key]?.revision===revision))
+    throw new Error("Could not verify the saved strategy revisions in this account.");
+  return report;
+}
+export type Control="supervise"|"unsupervise"|"pause"|"resume"|"release";
+export async function control(report:JointForwardReport,action:Control,member?:string) {
+  return verify(await api("joint-"+action,{replay:report.joint_replay,version:report.version,...(member ? {member} : {})}),report.joint_replay);
+}
