@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState} from "react";
+import {isWalletOverview} from "./generated/validate.cjs";
 import {Button} from "./components/ui/button";
 import {message, temporary, walletApi, WalletError, type Overview, type Wallet} from "./wallet-api";
 
@@ -32,9 +33,14 @@ export function WalletList({wallets,selected,onSelect,onMembers,listError}:{wall
     const start = Date.now();
     const groupControl = document.activeElement;
     try {
-      const result = await walletApi<Overview>("watched?overview=1"+(page>1?"&page="+page:""),{signal:controller.signal});
+      const result = await walletApi<unknown>("watched?overview=1"+(page>1?"&page="+page:""),{signal:controller.signal});
       if (controller.signal.aborted) return;
-      if (result.currency !== "USDC" || !Array.isArray(result.wallets)) throw new WalletError("The returned valuation could not be verified.",502);
+      if (!isWalletOverview(result) || result.page > result.pages || result.wallet_count !== result.wallets.length
+          || result.fresh_count !== result.wallets.filter(row=>row.status==="fresh").length
+          || result.complete !== (result.wallet_count>0 && result.fresh_count===result.wallet_count)
+          || (result.subtotal_usdc === null) !== (result.fresh_count === 0)
+          || ![result.read_at,result.oldest_observed_at,result.newest_observed_at,...result.wallets.map(w=>w.observed_at)]
+            .every(value=>value == null || Number.isFinite(Date.parse(value)))) throw new WalletError("The returned valuation could not be verified.",502);
       const old = new Map(overview?.wallets.map(row=>[row.id,row]));
       result.wallets = result.wallets.map(row=>{
         const last = old.get(row.id);
@@ -67,7 +73,7 @@ export function WalletList({wallets,selected,onSelect,onMembers,listError}:{wall
       })}
     </div>
     {wallets.length>0 && <section className="wallet-overview">
-      <h3>Public position value</h3>
+      <h3>Watchlist value</h3>
       <p className="scope">Compare Predictions positions across watched wallets. Cash, equity and profit are unavailable from this measure.</p>
       <div id="overview-value" aria-live="polite">
         {overview && <>

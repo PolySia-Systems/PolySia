@@ -14,14 +14,14 @@ const utc = new Intl.DateTimeFormat("en-GB", {timeZone:"UTC", year:"numeric", mo
   hour:"2-digit", minute:"2-digit", second:"2-digit", hourCycle:"h23"});
 
 function Time({value}:{value:string | null}) {
-  return value ? <time dateTime={value}>{utc.format(new Date(value))} UTC</time> : <>Time unavailable</>;
+  return value ? <time dateTime={value}>{utc.format(new Date(value))}{value.match(/\.\d+/)?.[0]} UTC</time> : <>Time unavailable</>;
 }
 
 async function readReview(address: string, signal: AbortSignal) {
   const response = await fetch("/api/selection-review?address=" + encodeURIComponent(address), {
     signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]), cache:"no-store",
   });
-  if (response.status === 404) throw new Error("This trader is not in the saved workspace.");
+  if (response.status === 404) return null;
   if (!response.ok) throw new Error("The workspace could not read this selection.");
   const value: unknown = await response.json();
   if (!acceptsEvidence(value, address)) throw new Error("The response did not match this saved selection.");
@@ -59,7 +59,7 @@ function Evidence({review}:{review:Review}) {
 export function SelectionReview() {
   const values = new URLSearchParams(location.search).getAll("address");
   const address = values.length === 1 && /^0x[0-9a-f]{40}$/i.test(values[0]) ? values[0].toLowerCase() : "";
-  const query = useQuery({queryKey:["selection-review",address], enabled:Boolean(address), networkMode:"always",
+  const query = useQuery({queryKey:["selection-review",1,address], enabled:Boolean(address), networkMode:"always",
     queryFn:({signal})=>readReview(address,signal)});
   return <><Navigation area="saved"/>
     <main id="content" className="frame rank-review" tabIndex={-1}>
@@ -69,7 +69,8 @@ export function SelectionReview() {
       <div role="status" className="review-status">
         {!address ? "Choose a trader from the saved workspace."
           : query.isError ? (query.data ? "Showing the last successful comparison. " : "") + query.error.message
-          : query.isFetching ? "Reading the saved selection and provider standing…" : ""}
+          : query.isFetching ? "Reading the saved selection and provider standing…"
+          : query.data === null ? "This trader is not in the saved workspace." : ""}
       </div>
       {query.data && <Evidence review={query.data}/>}
       {address && <Button variant="outline" aria-disabled={query.isFetching} onClick={()=>{

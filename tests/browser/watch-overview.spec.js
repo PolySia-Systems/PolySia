@@ -6,13 +6,14 @@ const wallets = [1,2,3].map(i=>({id:"00000000-0000-4000-9000-00000000000"+i,
 test("public value shows coverage, excludes stale and missing values, and rejects late removed wallets", async ({page}, testInfo) => {
   const members = [...wallets];
   const stamp = new Date().toISOString();
-  let round = 0, release, waiting;
+  let round = 0, release, waiting, completed;
+  const settled = new Promise(resolve=>{completed=resolve});
   const blocked = new Promise(resolve=>{waiting=resolve;});
   const resumed = new Promise(resolve=>{release=resolve;});
   await page.route("**/api/watched",r=>r.fulfill({json:{wallets:members}}));
   await page.route("**/api/watch-view?*",r=>{
     const details=members.find(w=>w.id===new URL(r.request().url()).searchParams.get("id"));
-    return r.fulfill({json:{...details, positions:{items:[], observed_at:stamp}, portfolio:{usdc:"3.10",observed_at:stamp}}});
+    return r.fulfill({json:{...details, positions:{items:[], observed_at:stamp}, portfolio:{source:"Polymarket Predictions Data API v2",stale:false,usdc:"3.10",observed_at:stamp}}});
   });
   await page.route("**/api/unwatch",r=>{
     members.splice(members.findIndex(w=>w.id === r.request().postDataJSON().id),1);
@@ -26,12 +27,12 @@ test("public value shows coverage, excludes stale and missing values, and reject
       rows[2]={...members[2],status:"incompatible"};
     }
     const partial = round===2;
-    const result={wallets:rows, currency:"USDC", wallet_count:rows.length, fresh_count:partial?1:rows.length,
+    const result={source:"Polymarket Predictions Data API v2",page:1,pages:1,wallets:rows, currency:"USDC", wallet_count:rows.length, fresh_count:partial?1:rows.length,
       subtotal_usdc:partial?"0":"4.10", complete:!partial, read_at:stamp, oldest_observed_at:stamp,
       newest_observed_at:stamp, fresh_seconds:60, limit:4};
     if(round===3) return r.fulfill({status:503,json:{error:"Provider is busy."}});
     if(round===4) {waiting(); await resumed;}
-    return r.fulfill({json:result});
+    try {await r.fulfill({json:result})} finally {if(round===4) completed()}
   });
   await page.setViewportSize({width:390,height:844});
   await page.goto("/accounts");
@@ -58,10 +59,10 @@ test("public value shows coverage, excludes stale and missing values, and reject
   await read.click();
   await blocked;
   await list.getByRole("button",{name:"Bramble"}).click();
-  await expect(page.locator("#wallet-detail h3")).toHaveText("Bramble");
+  await expect(page.locator("#wallet-detail h2")).toHaveText("Bramble");
   await page.getByRole("button",{name:"Remove from watched wallets"}).click();
   await expect(page.locator("#feedback")).toContainText("removed");
-  release();
+  release(); await settled;
   await expect(list).not.toContainText("Bramble");
   await expect(overview).not.toContainText("4.10");
   await expect(page.locator("#wallet-detail")).not.toContainText(wallets[1].address);
@@ -69,7 +70,7 @@ test("public value shows coverage, excludes stale and missing values, and reject
 });
 
 test("an owner can inspect five wallets in two groups and see the evidence age", async ({page}) => {
-  const members=Array.from({length:5}, (_,i)=>({id:String(i),label:"Wallet "+(i+1),address:"0x"+String(i+1).repeat(40)}));
+  const members=Array.from({length:5}, (_,i)=>({id:"00000000-0000-4000-9000-00000000000"+i,label:"Wallet "+(i+1),address:"0x"+String(i+1).repeat(40)}));
   const stamp="2026-12-03T08:00:00.000Z";
   await page.clock.install({time:new Date(stamp)});
   await page.route("**/api/watched",r=>r.fulfill({json:{wallets:members}}));
@@ -80,7 +81,7 @@ test("an owner can inspect five wallets in two groups and see the evidence age",
     pages.push(group);
     const complete=group===2;
     const rows=members.map((w,i)=>complete || i<4 ? {...w,status:"fresh",usdc:"1",observed_at:stamp} : {...w,status:"deferred"});
-    return r.fulfill({json:{wallets:rows,currency:"USDC",wallet_count:5,fresh_count:complete?5:4,
+    return r.fulfill({json:{source:"Polymarket Predictions Data API v2",wallets:rows,currency:"USDC",wallet_count:5,fresh_count:complete?5:4,
       subtotal_usdc:complete?"5":"4", complete,read_at:stamp,oldest_observed_at:stamp,
       newest_observed_at:stamp,fresh_seconds:60,limit:4,page:group,pages:2}});
   });

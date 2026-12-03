@@ -49,7 +49,7 @@ test("wallet lookup retains only matching time-stamped evidence during an outage
   await page.route("**/api/resolve-wallet?*", route => route.fulfill({status,
     json:status === 200 ? response : {error:status === 503 ? "Provider interrupted." : "Evidence unavailable."}}));
   await page.goto("/accounts");
-  await page.getByText("Find a trading wallet").click();
+  await page.getByText("Find a trading wallet",{exact:true}).click();
   const input = page.getByLabel("Public signer or profile address");
   await input.fill(signer);
   const lookup = page.getByRole("button",{name:"Look up wallet"});
@@ -101,7 +101,7 @@ test("overlapping lookup, keyboard handoff and explicit save on narrow and wide 
       source:"Polymarket Gamma public profile",access:"view_only",stale:false,observed_at:new Date().toISOString()}});
   });
   await page.goto("/accounts");
-  await page.getByText("Find a trading wallet").click();
+  await page.getByText("Find a trading wallet",{exact:true}).click();
   const input=page.getByLabel("Public signer or profile address");
   await input.fill(a); await input.press("Enter"); await arrived;
   await input.fill(b); await input.press("Enter");
@@ -136,7 +136,7 @@ test("incompatible classification and mismatched input cannot offer a wallet",as
   let modified={};
   await page.route("**/api/resolve-wallet?*",route=>route.fulfill({json:{...result,...modified}}));
   await page.goto("/accounts");
-  await page.getByText("Find a trading wallet").click();
+  await page.getByText("Find a trading wallet",{exact:true}).click();
   await page.getByLabel("Public signer or profile address").fill(address);
   const submit=page.getByRole("button",{name:"Look up wallet"});
   for(const incompatible of [{requested_address:wallet},{wallet_type:"AUTHORIZED"},{access:"authorized"},{trading_wallet:address},
@@ -147,4 +147,17 @@ test("incompatible classification and mismatched input cannot offer a wallet",as
     await expect(page.locator("#lookup-result")).toContainText("could not be verified");
     await expect(page.getByRole("button",{name:"Use this trading wallet"})).toHaveCount(0);
   }
+});
+
+test("an interrupted workspace module offers a reload that restores the same journey",async({page})=>{
+  const writes=[];
+  page.on("request",r=>{if(r.method()==="POST")writes.push(r.url())});
+  await page.route("**/ui/workspace-*.js",r=>r.abort());
+  await page.goto("/accounts");
+  await expect(page.getByRole("link",{name:"reload this page"})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Save wallet"})).toHaveCount(0);
+  await page.unroute("**/ui/workspace-*.js");
+  await page.getByRole("link",{name:"reload this page"}).press("Enter");
+  await expect(page.getByRole("heading",{name:"Watched wallets"})).toBeVisible();
+  expect(writes).toEqual([]);
 });

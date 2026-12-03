@@ -14,7 +14,7 @@
 .wallet-directory form button {justify-self:start}
 .wallet-directory label {font-size:.875rem;font-weight:600}
 .wallet-directory input {display:block;width:100%;margin-top:.25rem;padding:.45rem .65rem;background:var(--color-card);border:1px solid var(--color-muted-foreground);border-radius:.35rem;min-height:44px;font:inherit;font-weight:400}
-.wallet-directory input:focus-visible,.positions h4:focus-visible,#selected-wallet:focus-visible {outline:3px solid var(--color-ring);outline-offset:3px}
+.wallet-directory input:focus-visible,.positions h3:focus-visible,#selected-wallet:focus-visible {outline:3px solid var(--color-ring);outline-offset:3px}
 .lookup-evidence,.wallets .list-notice {margin-bottom:.75rem;padding:.85rem;background:var(--color-secondary);overflow-wrap:anywhere}
 .lookup-evidence p {margin:.3rem 0}
 .lookup-evidence .wallet,.full-address {font-family:ui-monospace,monospace;font-size:.85rem;overflow-wrap:anywhere}
@@ -26,20 +26,21 @@
 .list-item code,.row-value small {display:block;color:var(--color-muted-foreground);font-size:.8rem}
 .row-value {text-align:right;font-size:.9rem;font-variant-numeric:tabular-nums}
 .wallet-overview {margin-top:1.25rem}
-.wallet-overview h3,.account-sheet h4 {font-weight:650;font-size:1.1rem;letter-spacing:-.02em}
+.wallet-overview h3,.account-sheet h3 {font-weight:650;font-size:1.1rem;letter-spacing:-.02em}
 .wallets .scope,.wallets small {font-size:.875rem}
 .wallet-overview .actions,.positions .actions {margin-top:.65rem}
 .wallet-overview #overview-value>strong {display:block;margin-top:.7rem}
 .account-sheet,.wallet-empty {padding:clamp(1rem,2.7vw,2rem);background:var(--color-card);border:1px solid var(--color-border);border-radius:.8rem}
-.account-sheet h3 {font-size:clamp(1.55rem,3vw,2.35rem);font-weight:650;letter-spacing:-.035em;line-height:1.1;margin-bottom:.5rem;overflow-wrap:anywhere}
+.account-sheet h2 {font-size:clamp(1.55rem,3vw,2.35rem);font-weight:650;letter-spacing:-.035em;line-height:1.1;margin-bottom:.5rem;overflow-wrap:anywhere}
 .wallet-empty p {max-width:48ch;margin-top:.65rem}
 .authority {margin:.3rem 0 1rem}
 .portfolio-value {margin:1rem 0;border-top:1px solid var(--color-border);padding-top:1rem}
 .portfolio-value p,.positions p {overflow-wrap:anywhere}
-.portfolio-value strong {font-variant-numeric:tabular-nums}
+.portfolio-value strong {display:block;font-size:clamp(1.45rem,3vw,2.1rem);letter-spacing:-.025em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.portfolio-value time {color:var(--color-muted-foreground);font-size:.875rem}
 .portfolio-value .scope {margin-top:.3rem}
 .positions {margin:1.25rem 0 0;padding-top:1.25rem;border-top:1px solid var(--color-border)}
-.positions h4 {scroll-margin-top:1rem}
+.positions h3 {scroll-margin-top:1rem}
 .positions .scope {margin:.35rem 0}
 .positions small,.positions dl {display:block;margin-bottom:.65rem}
 .positions dl>div {display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);align-items:baseline;gap:1rem;padding:.85rem 0;border-bottom:1px solid var(--color-border)}
