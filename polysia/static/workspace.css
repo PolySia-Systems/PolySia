@@ -60,3 +60,7 @@
   #discovery > .intro { flex-direction: column; align-items: flex-start; gap: .65rem; }
   .mast .bar nav { display: grid; grid-template-columns: repeat(3, max-content); gap: 0 clamp(.6rem, 3vw, 1rem); }
 }
+
+@media (max-width: 460px) {
+  .board .panel-head { align-items: flex-start; flex-direction: column; gap: .55rem; }
+}
