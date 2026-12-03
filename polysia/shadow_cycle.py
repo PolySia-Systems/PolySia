@@ -182,6 +182,61 @@ def source_entry_ms(db, run_id, asset, record):
     return row[0] if row else None
 
 
+def executable_price(event, book, *, one_sided):
+    side, when = event["side"], event["received_ms"]
+    if not book or not (event["source_ms"] <= book["received_ms"] <= when
+                        and 0 <= when - book["received_ms"] <= MAX_DELAY_MS
+                        and 0 <= book["received_ms"] - book["source_ms"] <= MAX_DELAY_MS):
+        return None, "missing or stale follower book timing"
+    tick = number(book["tick"], maximum=D(1), places=4)
+    executable = "ask" if side == "BUY" else "bid"
+    prices = {}
+    for field in ("bid", "ask"):
+        px, size = book.get(field), book.get(field + "_size")
+        if one_sided and px is None and size is None:
+            continue
+        if px is None or size is None:
+            return None, "incomplete follower book level"
+        value = number(px, maximum=D(1), places=4)
+        if value >= 1 or value % tick != 0:
+            return None, "invalid spread or price increment"
+        if number(size, places=2, zero=True) == 0:
+            if not one_sided:
+                return None, "book has no executable two-sided depth"
+            continue
+        prices[field] = value
+    if "bid" in prices and "ask" in prices and prices["bid"] >= prices["ask"]:
+        return None, "invalid spread or price increment"
+    if executable not in prices:
+        return None, "no executable " + executable + " depth"
+    if one_sided and when - book["source_ms"] > MAX_DELAY_MS:
+        return None, "missing or stale follower book timing"
+    leader_px = number(event["price"], maximum=D(1))
+    limit = prices[executable]
+    if (side == "BUY" and limit > leader_px) or (side == "SELL" and limit < leader_px):
+        return None, "price exceeds zero adverse deviation from leader"
+    return limit, None
+
+
+def fixed_entry(cap, limit):
+    size = (cap / (limit * D("1.01"))).quantize(CENT, rounding=ROUND_DOWN)
+    reserve = size * limit + fee(size * limit)
+    if reserve > cap:
+        size -= CENT
+        reserve = size * limit + fee(size * limit)
+    return size, reserve
+
+
+def sale_policy_identity(event, *, public):
+    if (not re.fullmatch(r"0x[0-9a-fA-F]{64}", str(event.get("condition") or ""))
+            or type(event.get("outcome_index")) is not int or event["outcome_index"] not in (0, 1)):
+        return "missing or invalid trade outcome identity"
+    if public and (not re.fullmatch(r"[0-9]{1,78}", event["asset"])
+                   or not re.fullmatch(r"0x[0-9a-fA-F]{64}", str(event.get("transaction") or ""))):
+        return "missing or invalid public trade identity"
+    return None
+
+
 def decide(db, run_id, cfg, state, event, superseded):
     asset, side, when = event["asset"], event["side"], event["received_ms"]
     lot = state["lots"].get(asset)
@@ -227,13 +282,10 @@ def decide(db, run_id, cfg, state, event, superseded):
     if event.get("unsupported"):
         return event["unsupported"]
     sale_trigger = cfg["policy"] == 3
-    if sale_trigger and cfg["source"] == "public" and (
-        not re.fullmatch(r"[0-9]{1,78}", asset)
-        or not re.fullmatch(r"0x[0-9a-fA-F]{64}", str(event.get("condition") or ""))
-        or not re.fullmatch(r"0x[0-9a-fA-F]{64}", str(event.get("transaction") or ""))
-        or type(event.get("outcome_index")) is not int or event["outcome_index"] not in (0, 1)
-    ):
-        return "missing or invalid public trade identity"
+    if sale_trigger:
+        identity_issue = sale_policy_identity(event, public=cfg["source"] == "public")
+        if identity_issue:
+            return identity_issue
     if sale_trigger and side == "BUY" and db.execute(
         "SELECT 1 FROM shadow_observations WHERE run_id=%s AND event->>'asset'=%s AND event->>'side'='SELL' "
         "AND (event->>'source_ms')::bigint BETWEEN %s AND (event->>'received_ms')::bigint LIMIT 1",
@@ -294,54 +346,22 @@ def decide(db, run_id, cfg, state, event, superseded):
     book = event.get("book")
     if not book and event.get("book_issue"):
         return event["book_issue"]
-    if not book or not (event["source_ms"] <= book["received_ms"] <= when
-                        and 0 <= when - book["received_ms"] <= MAX_DELAY_MS
-                        and 0 <= book["received_ms"] - book["source_ms"] <= MAX_DELAY_MS):
-        return "missing or stale follower book timing"
-    tick = number(book["tick"], maximum=D(1), places=4)
+    limit, reason = executable_price(event, book, one_sided=sale_trigger)
+    if reason:
+        return reason
     minimum = number(book["minimum"], places=2)
-    executable = "ask" if side == "BUY" else "bid"
-    prices = {}
-    for field in ("bid", "ask"):
-        px, size = book.get(field), book.get(field + "_size")
-        if sale_trigger and px is None and size is None:
-            continue
-        if px is None or size is None:
-            return "incomplete follower book level"
-        value = number(px, maximum=D(1), places=4)
-        if value >= 1 or value % tick != 0:
-            return "invalid spread or price increment"
-        if number(size, places=2, zero=True) == 0:
-            if not sale_trigger:
-                return "book has no executable two-sided depth"
-            continue
-        prices[field] = value
-    if "bid" in prices and "ask" in prices and prices["bid"] >= prices["ask"]:
-        return "invalid spread or price increment"
-    if executable not in prices:
-        return "no executable " + executable + " depth"
-    if sale_trigger and when - book["source_ms"] > MAX_DELAY_MS:
-        return "missing or stale follower book timing"
-    leader_px = number(event["price"], maximum=D(1))
     leader_qty = number(event["shares"])
     denominator = leader_qty
     if cfg["policy"] == 2 and side == "BUY":
         denominator = number(event["source_lot_size"])
         if denominator < leader_qty:
             return "source fragment exceeds attributed source lot"
-    limit = prices[executable]
-    if (side == "BUY" and limit > leader_px) or (side == "SELL" and limit < leader_px):
-        return "price exceeds zero adverse deviation from leader"
     if db.execute("SELECT 1 FROM shadow_intents WHERE run_id=%s AND asset=%s "
                   "AND intent->'book'->>'source_ms'=%s AND NOT(coalesce(result, '{}'::jsonb) ? 'suppressed')",
                   (run_id, asset, str(book["source_ms"]))).fetchone():
         return "snapshot already allocated; wait for fresh follower liquidity"
     if side == "BUY":
-        size = (D(cfg["entry"]) / (limit * D("1.01"))).quantize(CENT, rounding=ROUND_DOWN)
-        reserve = size * limit + fee(size * limit)
-        if reserve > D(cfg["entry"]):
-            size -= CENT
-            reserve = size * limit + fee(size * limit)
+        size, reserve = fixed_entry(D(cfg["entry"]), limit)
     elif sale_trigger:
         size = D(lot["size"])
         reserve = D(0)

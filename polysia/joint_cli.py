@@ -12,7 +12,7 @@ def arguments(commands):
     group = commands.add_parser("joint", help=__doc__, description=__doc__, epilog=PRIORITY)
     actions = group.add_subparsers(dest="joint_action", required=True)
     for name, summary in (
-        ("start", "Freeze two saved v1 drafts, one shared cash budget and a JSON observation array from stdin."),
+        ("start", "Freeze two saved v1 or v3 drafts, one shared cash budget and a JSON observation array from stdin."),
         ("step", "Commit one decision or reconcile the previously approved simulated IOC."),
         ("run", "Advance the frozen replay to the end or the first unresolved error."),
         ("export", "Export inputs, execution order, attributed positions, fills, fees and shared cash as JSON."),
@@ -40,7 +40,8 @@ def execute(args):
             raise ValueError("Joint tape exceeds 256 KiB")
         drafts = [(key, int(rev)) for key, rev in args.draft]
         joint_shadow.create(run, drafts, args.cash, args.start_ms, json.loads(payload))
-        return dict(joint_replay=str(run), mode="joint_shadow_replay", starting_cash_usd=args.cash, priority=PRIORITY)
+        config = joint_shadow.report(run)["config"]
+        return dict(joint_replay=str(run), mode=config["mode"], starting_cash_usd=args.cash, priority=config["priority"])
     if action == "export":
         return joint_shadow.report(run)
     if action == "step":

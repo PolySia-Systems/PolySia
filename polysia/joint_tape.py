@@ -1,4 +1,4 @@
-"""Bounded input contract and deterministic schedule for a saved-v1 joint Shadow replay."""
+"""Bounded input contract and deterministic schedule for a joint Shadow replay."""
 
 from decimal import Decimal
 import re
@@ -9,6 +9,8 @@ from polysia.shadow_cycle import number, timestamp
 MAX_EVENTS = 64
 PRIORITY = ("Earliest receiver timestamp first. At equal receipt time, terminal evidence and clock "
             "precede buys, then ascending saved draft UUID, leader and source ID.")
+SALE_PRIORITY = ("Earliest receiver timestamp first. At equal receipt time, settlement precedes sales, "
+                 "then entries. Ties use ascending draft UUID, wallet and source ID.")
 BOOK_FACTS = ("bid", "ask", "bid_size", "ask_size", "minimum", "tick")
 
 
@@ -44,12 +46,16 @@ def canonical_request(drafts, cash, start_ms, events):
             for field in ("received_ms", "source_ms"):
                 timestamp(book[field])
             for field in BOOK_FACTS:
+                if field in ("bid", "ask", "bid_size", "ask_size") and book.get(field) is None:
+                    continue
                 if field in ("bid", "ask", "tick"):
                     number(book[field], maximum=Decimal(1), places=4)
                 else:
                     number(book[field], places=2, zero=field != "minimum")
             identity = (event["asset"], book["source_ms"])
-            facts = tuple(Decimal(book[f]) for f in BOOK_FACTS)
+            facts = tuple(Decimal(book[f]) if book.get(f) is not None else None for f in BOOK_FACTS)
+            if any((book.get(f) is None) != (book.get(f + "_size") is None) for f in ("bid", "ask")):
+                raise ValueError("Incomplete price and size in book snapshot")
             if snapshots.setdefault(identity, facts) != facts:
                 raise ValueError("Conflicting depth or market rules for the same book snapshot")
         identity = (event["leader"], event["id"])
@@ -69,13 +75,17 @@ def current_book(events, asset, when):
 
 def schedule(request, members):
     claims = []
+    sale_model = any(m["policy_version"] == 3 for m in members.values())
     for index, event in enumerate(request["events"]):
         if event["leader"] not in {m["leader"] for m in members.values()}:
             raise ValueError("Replay observation leader is outside the saved drafts")
         if event["side"] == "BUY":
             recipients = [key for key, m in members.items() if m["leader"] == event["leader"]]
+        elif sale_model and event["side"] == "SELL":
+            recipients = [key for key, m in members.items() if m["leader"] == event["leader"]]
         else:
             recipients = [""]
         for key in recipients:
-            claims.append((event["received_ms"], bool(key), key, event["leader"], event["id"], index))
+            rank = ({"BUY": 2, "SELL": 1}.get(event["side"], 0) if sale_model else bool(key))
+            claims.append((event["received_ms"], rank, key, event["leader"], event["id"], index))
     return [[index, key] for _, _, key, _, _, index in sorted(claims)]

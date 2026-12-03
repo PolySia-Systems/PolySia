@@ -106,7 +106,7 @@ function memberCard(data, id) {
     row.append(element("dt", label), element("dd", dollars(value)));
     amounts.append(row);
   }
-  card.append(heading, amounts);
+  card.append(heading, amounts, element("p", member.policy_version === 3 ? "Exit on a later observed sale" : "Hold through resolution"));
   for (const [asset, lot] of Object.entries(state.lots)) {
     let description;
     if (lot.returned_ms !== undefined) {
@@ -148,7 +148,8 @@ function render(data) {
     const strategy = data.config.members[item.member]?.name;
     const fills = item.result?.fills.map(f => f.size + " shares at " + dollars(f.price)).join(", ");
     const extra = item.kind === "matched" ? " | " + (fills || "0 fills") + " | Fee " + dollars(item.fee_usd) +
-      " | Cash " + dollars(item.cash_after_usd) + " | Ask shares left " + item.ask_after :
+      " | Cash " + dollars(item.cash_after_usd) + (item.order.side === "SELL" ?
+        " | Bid shares left " + item.bid_after : " | Ask shares left " + item.ask_after) :
       item.kind === "capital_return" ? " | " + item.asset + " | " + dollars(item.returned_usd) + " returned to shared cash" : "";
     const kind = item.kind === "unsent_entry_suppressed" ? "Unsubmitted entry suppressed" :
       item.kind.replaceAll("_", " ");
