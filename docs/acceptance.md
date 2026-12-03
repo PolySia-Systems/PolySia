@@ -30,7 +30,7 @@ The Master Plan owns the full criteria. This file maps them to milestones and ob
 | A16 | Financial evidence and export | M2 simulated evidence; M4 actual evidence; maintenance export by M5 | partial | [M2 bounded cycle](reviews/m2.md), [M5 research and UTC report](reviews/m5-discovery.md), [shared replay](reviews/m5-joint-shadow.md), [owner replay](reviews/m5-joint-owner-ui.md), [public observation](reviews/m5-forward-observation.md), [period holdings](reviews/m5-period-holdings.md) |
 | A17 | Update and host loss | First supported release/update/recovery; full owner maintenance by M5 | partial | [Watch and recovery](reviews/watch-recovery.md), [shared replay](reviews/m5-joint-shadow.md), [owner backup](reviews/m5-owner-backup.md), [staged update](reviews/m5-release.md), [React Operations](reviews/react-operations.md), [Helsinki owner cutover](reviews/m5-same-schema-cutover.md#owner-installation) |
 | A18 | Execution continuity | M0 and every meaningful handoff | partial | [M0 candidate and independent review](reviews/m0.md) |
-| A19 | Trusted acceptance and input boundaries | M0 harness; financial effect boundary before M4 | partial | [M0 candidate and independent review](reviews/m0.md) |
+| A19 | Trusted acceptance and input boundaries | M0 harness; financial effect boundary before M4 | partial | [M0 candidate and independent review](reviews/m0.md), [Windows credential input boundary](reviews/m3-readonly-orders.md) |
 
 “First due” does not waive later parts of the criterion. Unsupported capabilities remain explicit product gaps unless an authorized scope decision changes the Master Plan. The financial journey's additional requirements in §11 apply whenever their corresponding capability is offered.
 
