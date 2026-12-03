@@ -64,3 +64,14 @@
 @media (max-width: 460px) {
   .board .panel-head { align-items: flex-start; flex-direction: column; gap: .55rem; }
 }
+
+@media (min-width:851px) {
+  #runs > .layout { grid-template-columns: minmax(16rem,1fr) minmax(0,1.8fr); }
+}
+#run-evidence .observation-coverage dl div {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(0,1fr);
+  gap: .75rem;
+}
+#run-evidence .observation-coverage h4 { margin-bottom: .35rem; }
+#run-evidence .observation-coverage .hint { margin-block: .35rem .75rem; }

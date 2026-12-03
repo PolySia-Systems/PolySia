@@ -151,5 +151,6 @@ def poll_owned(guard, run_id, generation, cfg, state):
         current["last_poll_ms"] = done
         current["latest_resolution_evidence"] = resolutions
         save(db, run_id, current)
-        append(db, run_id, "public_poll", done, dict(count=len(rows), clipped=clipped, floor_ms=floor, resolutions=resolutions))
+        append(db, run_id, "public_poll", done, dict(count=len(rows), clipped=clipped, duplicates=outcomes.count("duplicate"),
+                                                   floor_ms=floor, resolutions=resolutions))
     return dict(observed=len(rows), clipped=clipped, observed_ms=done, decisions=outcomes)
