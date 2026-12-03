@@ -58,6 +58,15 @@ test("create, reconcile and explicitly control two revisioned strategies on one 
     expect((await new AxeBuilder({page}).analyze()).violations).toEqual([]);
     await page.screenshot({path:info.outputPath("shared-account-"+width+".png"),fullPage:true});
   }
+  await page.getByRole("link",{name:"View UTC period report"}).click();
+  const response=page.waitForResponse(r=>r.url().includes("/api/joint-period?"));
+  await page.getByRole("button",{name:"Show period report"}).press("Enter");
+  const period=await (await response).json();
+  expect(period.joint_replay).toBe(sent.replay);
+  expect(period.mode).toBe("joint_shadow_forward");
+  expect(Number(period.period.closing.cash_usd)).toBe(25);
+  await expect(page.getByRole("heading",{name:"Account balances"})).toBeVisible();
+  await page.getByRole("link",{name:"Back to shared account"}).click();
   await page.getByRole("link",{name:"All shared accounts"}).click();
   await expect(page.getByRole("link",{name:a.name+" + "+b.name}).or(page.getByRole("link",{name:b.name+" + "+a.name})).first()).toBeVisible();
   await info.attach("shared-account",{body:JSON.stringify({id:sent.replay,revisions:sent.drafts,starting:stopped.request.starting_cash_usd,

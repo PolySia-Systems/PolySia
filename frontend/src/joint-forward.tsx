@@ -110,7 +110,7 @@ function Evidence({report}:{report:JointForwardReport}) {
       {coverage.partial_receipts>0 && <p>{coverage.partial_receipts} partial poll receipts recorded.</p>}
       {Object.entries(coverage.wallets).map(([wallet,gap])=><p key={wallet}>
         {Object.values(config.members).filter(m=>m.leader===wallet).map(m=>m.name).join(" + ") || wallet}
-        {" · "}{gap.affected_receipts} receipts with observation gaps. First {utc(gap.first_ms)}.
+        {" · "}{gap.affected_receipts===1 ? "1 receipt with an observation gap" : gap.affected_receipts+" receipts with observation gaps"}. First {utc(gap.first_ms)}.
         {" "}Latest {utc(gap.last_ms)} · {gap.last_reason}.
       </p>)}
       {receipt && <><p>{receipt.new} new observations at {utc(receipt.received_ms)}.</p>
@@ -175,6 +175,8 @@ function Detail({id}:{id:string}) {
         <div className="actions">{state.restore_hold ? <Button disabled={disabled} onClick={()=>void change("release")}>Release restore hold</Button> :
           <Button disabled={disabled} variant={state.supervised ? "outline" : "default"} onClick={()=>void change(state.supervised ? "unsupervise" : "supervise")}>
             {state.supervised ? "Stop monitoring and pause entries" : "Enable public monitoring"}</Button>}
+          <a href={"/joint-period?"+new URLSearchParams({forward:id,
+            day:new Date(state.last_poll_ms ?? report.request.start_ms).toISOString().slice(0,10)})}>View UTC period report</a>
           <a download={"shared-shadow-"+id+".json"} href={"/api/joint-report?"+new URLSearchParams({replay:id})}>Download account evidence</a></div>
       </section>
       <h2 className="forward-section-title">Strategy allocations</h2><div className="forward-columns equal">

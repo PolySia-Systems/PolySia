@@ -1,0 +1,288 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "PeriodFlows": {
+      "type": "object",
+      "properties": {
+        "buy_gross_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "sale_gross_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "fees_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "returned_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        }
+      },
+      "required": [
+        "buy_gross_usd",
+        "sale_gross_usd",
+        "fees_usd",
+        "returned_usd"
+      ]
+    },
+    "PeriodAsset": {
+      "type": "object",
+      "properties": {
+        "open_units": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "purchase_cost_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "fees_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "receivable_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "returned_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "settlement": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "open_units",
+        "purchase_cost_usd",
+        "fees_usd",
+        "receivable_usd",
+        "returned_usd",
+        "settlement"
+      ]
+    },
+    "PeriodMember": {
+      "type": "object",
+      "properties": {
+        "available_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "reserved_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "fees_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "assets": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PeriodAsset"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "available_usd",
+        "reserved_usd",
+        "fees_usd",
+        "assets"
+      ]
+    },
+    "PeriodBalance": {
+      "type": "object",
+      "properties": {
+        "cash_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "reserved_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "spendable_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "receivable_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "fees_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "pending_intents": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "members": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PeriodMember"
+          }
+        }
+      },
+      "required": [
+        "cash_usd",
+        "reserved_usd",
+        "spendable_usd",
+        "receivable_usd",
+        "fees_usd",
+        "pending_intents",
+        "members"
+      ]
+    },
+    "PeriodActivity": {
+      "type": "object",
+      "properties": {
+        "buy_gross_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "sale_gross_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "fees_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "returned_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "members": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PeriodFlows"
+          }
+        }
+      },
+      "required": [
+        "buy_gross_usd",
+        "sale_gross_usd",
+        "fees_usd",
+        "returned_usd",
+        "members"
+      ]
+    },
+    "PeriodAmount": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^-?[0-9]+(\\.[0-9]+)?$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "type": "object",
+  "properties": {
+    "joint_replay": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "mode": {
+      "enum": [
+        "joint_shadow_replay",
+        "joint_shadow_forward"
+      ]
+    },
+    "member_names": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "period": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "through": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "as_of_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8640000000000000
+        },
+        "end_exclusive_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8640000000000000
+        },
+        "time_basis": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "reconciled",
+            "incomplete"
+          ]
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "opening": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PeriodBalance"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "closing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PeriodBalance"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "activity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PeriodActivity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "from",
+        "through",
+        "as_of_ms",
+        "end_exclusive_ms",
+        "time_basis",
+        "status",
+        "limitations",
+        "opening",
+        "closing",
+        "activity"
+      ]
+    }
+  },
+  "required": [
+    "joint_replay",
+    "mode",
+    "member_names",
+    "version",
+    "period"
+  ]
+}

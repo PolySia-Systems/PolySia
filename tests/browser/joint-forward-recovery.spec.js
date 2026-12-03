@@ -27,7 +27,7 @@ test("restored and partial evidence explains required recovery without enabling 
   await expect(page.getByRole("heading",{name:"Restored account on hold"})).toBeVisible();
   await expect(page.getByText("2.00 shares",{exact:false}).first()).toBeVisible();
   await expect(page.getByText("Activity continuation remains",{exact:true})).toBeVisible();
-  await expect(page.getByText(/1 receipts with observation gaps/)).toBeVisible();
+  await expect(page.getByText(/1 receipt with an observation gap/)).toBeVisible();
   await expect(page.getByRole("button",{name:"Resume entries for Strategy A"})).toBeDisabled();
   await page.getByRole("button",{name:"Release restore hold"}).click();
   await expect(page.getByRole("alert")).toContainText("It changed.");

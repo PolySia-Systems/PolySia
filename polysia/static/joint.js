@@ -163,6 +163,8 @@ function render(data) {
     : "Caller-supplied replay observations.";
   $("fingerprint").textContent = (data.config.model_version || "Legacy model") + " | SHA-256 " +
     (data.config.snapshot_sha256 || "unavailable");
+  $("period").href = "/joint-period?" + new URLSearchParams({replay:data.joint_replay,
+    day:new Date(data.state.clock_ms).toISOString().slice(0,10)});
   $("export").href = "/api/joint-report?" + new URLSearchParams({replay:data.joint_replay});
   $("export").download = "polysia-shared-" + data.joint_replay + ".json";
   if (!$("saved").querySelector('option[value="' + data.joint_replay + '"]')) {

@@ -8,7 +8,7 @@ const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export const isAccountId=(id:unknown):id is string=>typeof id==="string" && uuid.test(id);
 function object(v:unknown):v is Record<string,unknown> {return v!==null && typeof v==="object" && !Array.isArray(v)}
 
-async function api(path:string,body?:object,signal?:AbortSignal):Promise<unknown> {
+export async function api(path:string,body?:object,signal?:AbortSignal):Promise<unknown> {
   const timeout=AbortSignal.timeout(25000);
   const response=await fetch("/api/"+path,{cache:"no-store",signal:signal ? AbortSignal.any([signal,timeout]) : timeout,
     ...(body ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)} : {})});

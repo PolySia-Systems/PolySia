@@ -42,9 +42,11 @@ class Handler(BaseHTTPRequestHandler):
     def dispatch(self, method):
         path = urlsplit(self.path).path
         forward = path == "/joint-shadow" and "forward" in parse_qs(urlsplit(self.path).query, keep_blank_values=True)
-        if method == "GET" and (path in ("/selection-review", "/accounts") or forward):
+        if method == "GET" and (path in ("/selection-review", "/accounts", "/joint-period") or forward):
             title, mount = ("Wallets", "wallets") if path == "/accounts" else ("Saved rank review", "selection-review")
-            if forward:
+            if path == "/joint-period":
+                title, mount = "Shared account period report", "joint-period"
+            elif forward:
                 title, mount = "Shared Shadow accounts", "joint-forward"
             shell = discovery_web.read_asset(WORKSPACE_SHELL)
             if not shell or discovery_web.missing_entry_assets():

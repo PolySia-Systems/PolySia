@@ -1,4 +1,5 @@
 import {test, expect} from "@playwright/test";
+import {readFile} from "node:fs/promises";
 
 const anchor = 1800000000000;
 const leader = "0x" + "1".repeat(40);
@@ -124,5 +125,27 @@ test("present returned positive and zero payouts as settled historical positions
     await expect(members).toContainText("Historical purchase cost $2.02");
     await expect(members).not.toContainText("awaiting settlement");
     await expect(page.locator("#history")).toContainText("YES01 | $" + (payout === "1" ? "4" : "0") + " returned to shared cash");
+    await page.getByRole("link",{name:"View UTC period report"}).press("Enter");
+    const show=page.getByRole("button",{name:"Show period report"});
+    const read=page.waitForResponse(r=>r.url().includes("/api/joint-period?"));
+    await show.press("Enter");
+    const original=await (await read).json();
+    expect(original.joint_replay).toBe(replay);
+    expect(original.period.status).toBe("reconciled");
+    expect(Number(original.period.activity.returned_usd)).toBe(payout==="1" ? 5 : 0);
+    await expect(page.getByRole("heading",{name:"Account balances"})).toBeVisible();
+    await expect(page.getByRole("heading",{name:drafts[0].name})).toBeVisible();
+    const download=page.getByRole("link",{name:"Download this period report"});
+    if (payout==="1") {
+      const transfer=page.waitForEvent("download");
+      await download.click();
+      expect(JSON.parse(await readFile(await (await transfer).path(),"utf8"))).toEqual(original);
+      await page.route("**/api/joint-period?*",r=>r.fulfill({json:{...original,joint_replay:crypto.randomUUID()}}),{times:1});
+      await show.click();
+      await expect(page.getByRole("alert")).toContainText("last verified");
+      await expect(page.getByRole("heading",{name:"Account balances"})).toBeVisible();
+    }
+    await page.setViewportSize({width:390,height:844});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   }
 });
