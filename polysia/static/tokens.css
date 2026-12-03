@@ -1,0 +1,17 @@
+:root {
+  --ps-ink: #25233b;
+  --ps-canvas: #f7f6f9;
+  --ps-paper: #fff;
+  --ps-plum: #211e33;
+  --ps-iris: #5344ac;
+  --ps-subtle: #545369;
+  --ps-rule: #d8d6e0;
+  --ps-lavender: #efedf8;
+  --ps-success: #285d46;
+  --ps-success-surface: #e4f0e9;
+  --ps-caution: #794208;
+  --ps-caution-surface: #fff0d6;
+  --ps-on-plum-muted: #d1cde3;
+  --ps-control-height: 2.75rem;
+  --ps-font: "DM Sans", sans-serif;
+}

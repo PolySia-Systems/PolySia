@@ -14,11 +14,15 @@ test("prepare, retry and independently verify the downloaded owner backup", asyn
   await expect(page.getByText(/You can retry here/)).toBeVisible();
   await expect(link).toBeHidden();
   const response = page.waitForResponse(resp => resp.url().endsWith("/operations/backup") && resp.ok());
-  await button.click();
+  await button.focus();
+  await page.keyboard.press("Enter");
   expect((await response).headers()["cache-control"]).toContain("no-store");
   await expect(link).toBeVisible();
+  await expect(button).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(link).toBeFocused();
   const waiting = page.waitForEvent("download");
-  await link.click();
+  await page.keyboard.press("Enter");
   const download = await waiting;
   const file = process.env.POLYSIA_OWNER_BACKUP_FILE || testInfo.outputPath("private-owner.sql");
   await download.saveAs(file);
