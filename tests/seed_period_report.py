@@ -1,11 +1,11 @@
-"""Create one finite historical replay for installed browser qualification in an isolated test database."""
+"""Seed historical report fixtures for installed browser qualification in an isolated database."""
 
 from decimal import Decimal
 import os
 
 from polysia import foundation
 from polysia.shadow import replay
-from polysia.shadow_store import create
+from polysia.shadow_store import append, create
 from tests.test_shadow_cycle import START, LEADER, event
 
 
@@ -19,3 +19,13 @@ if __name__ == "__main__":
                  event("resolution", "RESOLVE", offset=2 * 86_400_000 + 1000, payout="1"),
                  event("later-clock", "TICK", offset=4 * 86_400_000 + 1000)])
     print(run)
+
+    # Two generations of public receipts, with overlapping inputs and a bounded activity page.
+    with foundation.connect() as db:
+        public = create(db, leader=LEADER, budget=Decimal("25"), entry=Decimal("4"), policy=1,
+                        source="public", start_ms=START, draft={"name":"Coverage receipt fixture", "revision":1})
+        append(db, public, "public_poll", START+1000, dict(count=2, clipped=False, floor_ms=START))
+        append(db, public, "gap", START+9000, dict(reason="activity continuation remains after one page (limit 64)"))
+        append(db, public, "public_poll", START+10000, dict(count=4, clipped=True, duplicates=2, floor_ms=START))
+        append(db, public, "public_poll", START+86_400_000, dict(count=0, clipped=False, duplicates=0, floor_ms=START))
+    print(public)

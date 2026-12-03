@@ -17,6 +17,9 @@ test("inspect historical positions and download the displayed UTC ledger, includ
   await button.click();
   const payload = await (await completed).json();
   const period = payload.period;
+  expect(period.observation_coverage.source).toBe("replay");
+  expect(period.observation_coverage.public_polls).toBeNull();
+  await expect(panel).toContainText("Replay input uses its recorded clock");
   const text = panel.getByRole("heading", {name:day + " through " + day + " UTC"});
   await expect(text).toBeVisible();
   expect(Number(period.closing.assets.YES01.open_units)).toBe(8);
@@ -46,4 +49,46 @@ test("inspect historical positions and download the displayed UTC ledger, includ
   expect(Number((await visibleValues("Settlement cash returned"))[0].slice(1))).toBe(8);
   await page.setViewportSize({width:1366, height:900});
   await page.screenshot({path:testInfo.outputPath("period-desktop.png"), fullPage:true});
+});
+
+test("public poll evidence keeps historical unknowns and reconciles the selected UTC window",async({page},info)=>{
+  const writes=[];
+  page.on("request",r=>{if(r.method()==="POST") writes.push(r.url())});
+  await page.goto("/#runs");
+  await page.locator("#runs-list .list-item").filter({hasText:"Coverage receipt fixture"}).first()
+    .getByRole("button",{name:"Inspect"}).press("Enter");
+  const block=page.locator("#run-evidence > .observation-coverage");
+  const value=(panel,label)=>panel.getByText(label,{exact:true}).locator("+ dd");
+  await expect(value(block,"Completed public polls")).toHaveText("3");
+  await expect(value(block,"Incomplete activity pages")).toHaveText("1 · 3 of 3 polls reported");
+  await expect(value(block,"Duplicate deliveries")).toHaveText("2 · 2 of 3 polls reported");
+  await expect(block).toContainText("Deferred attempts are not journaled");
+  await expect(value(block,"Recorded gap declarations")).toHaveText("1");
+  for (const width of [390,1366]) {
+    await page.setViewportSize({width,height:844});
+    await block.scrollIntoViewIfNeeded();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if(width>850) expect((await block.boundingBox()).width).toBeGreaterThan((await page.locator("#runs-list").boundingBox()).width);
+    await block.screenshot({path:info.outputPath("coverage-"+width+".png")});
+  }
+  const panel=page.locator("#run-evidence details");
+  await panel.locator("summary").press("Enter");
+  for (const input of ["First UTC date","Last UTC date"]) await panel.getByLabel(input).fill("2027-01-15");
+  const response=page.waitForResponse(r=>r.url().includes("/api/run-export?"));
+  await panel.getByRole("button",{name:"Show period evidence"}).press("Enter");
+  const data=await (await response).json();
+  const whole=data.snapshot_at_export.observation_coverage;
+  const period=data.period.observation_coverage;
+  expect(whole.public_polls.time_basis).toBe("public_batch_received_utc");
+  expect(period.public_polls.time_basis).toBe(whole.public_polls.time_basis);
+  await expect(panel.getByText("First public batch received", {exact:true}).first()).toBeVisible();
+  expect(whole.public_polls.completed).toBe(3);
+  expect(period.public_polls.completed).toBe(2);
+  expect(period.public_polls.duplicate_receipts).toBe(1);
+  expect(period.public_polls.deferred_attempts).toBeNull();
+  await expect(value(panel,"Duplicate deliveries")).toHaveText("2 · 1 of 2 polls reported");
+  const download=page.waitForEvent("download");
+  await panel.getByRole("link",{name:"Download this period report"}).press("Enter");
+  expect(JSON.parse(await readFile(await (await download).path(),"utf8"))).toEqual(data);
+  expect(writes).toEqual([]);
 });
