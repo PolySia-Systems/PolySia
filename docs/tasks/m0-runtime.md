@@ -1,5 +1,7 @@
 # M0 runtime and persistence
 
+This record preserves the scope and commands used for the revisions below. See the [subsequent review](../reviews/m0.md) for its disposition and [project state](../project-state.md) for active assignments.
+
 The runtime executor owns the G00 PostgreSQL, dependency-lock and observable service proofs and the delivered Q02 operations. The work packet began at approximately 15:00 UTC on 2026-12-02 on the Helsinki test host. The 30-minute checkpoint and 90-minute investigation limit apply. The task revision at `7c8fbeb37b32f29f8ba2c16dbfd8c03b9c660e53` added a sanitized write-failure record. The executor received and acknowledged that revision before implementing the failure check. Candidate and independent acceptance are tracked in the active milestone record.
 
 ## Installed identities

@@ -505,10 +505,10 @@ Classify outcomes as verified, partial, failed, blocked, unsupported, or unverif
 
 ## 12. Initial decisions and conditional scope
 
+The table records assumptions at project inception. For installed revisions, qualified decisions and current work, use [project state](docs/project-state.md), the [technical baseline](docs/technical-baseline.md) and the [acceptance index](docs/acceptance.md).
+
 | Item | Starting position at M0 | Decision point |
 | --- | --- | --- |
-| Fresh repository/environment/harness | Current owner decision | Establish fresh project resources, actual target and effective instructions at M0. |
-| Execution readiness | Planning package only; application acceptance unverified | Begin M0, then the M1 installed owner journey. |
 | Modular product, small deployment | Working default; component lifecycle defined in §4 | Prove absence/removal without breaking independent functions; no hot-swap promise. |
 | Useful discovery across Predictions/Perps/Combos | Product direction; current public contracts documented, integration unverified | Deliver a usable increment, disclose gaps and close them without requiring broader live execution. |
 | Metric and query coverage | Definitions and acceptance specified in §§2 and 11 | Verify representative results, continuation and lookup against equivalent source queries. |

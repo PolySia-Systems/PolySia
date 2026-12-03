@@ -1,5 +1,7 @@
 # Two saved strategies on one simulated account
 
+This record preserves the scope and commands used for the revisions below. See the [subsequent review](../reviews/m5-joint-shadow.md) for its disposition and [project state](../project-state.md) for active assignments.
+
 Base `218e5af1ec916d52f02585e97770d5b3f42d24f1`, branch `codex/joint-shadow`. Master Plan 2.0 A05 shared simulated capital and liquidity, A14 bounded replay and scoped entry pause, A16 attributable financial evidence. The coordinator and executor adopted design revision 1 before implementation. The finite outcome is two saved v1 revisions on an explicitly funded *hypothetical* Predictions replay. Public supervision, live execution, sales-based v2, marked performance and period export for a joint account are outside this packet. Independent review owns acceptance. The investigation allowance is 90 minutes with a 30-minute checkpoint.
 
 ## Run a joint replay

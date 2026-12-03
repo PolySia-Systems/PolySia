@@ -1,4 +1,6 @@
-# Current frontend and engineering-practice qualification
+# Frontend and engineering-practice qualification
+
+This record preserves the scope and commands used for the revisions below. See the [subsequent review](../reviews/workspace-migration.md) for its disposition and [project state](../project-state.md) for active assignments.
 
 Base `fe7455755cbea9c8351ffe303d61defa86ed6312`. Protected public position paging passed its bounded independent review. The owner currently uses the last installed release recorded in [project state](../project-state.md). The coordinator owns integration and the release. Separate executors own Operations/shared design and Wallets/Saved. Review uses a previously uninvolved agent and a separate installation. Use the existing 30/90-minute investigation checkpoints.
 

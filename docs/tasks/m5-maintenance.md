@@ -1,5 +1,7 @@
 # M5 operational backup and restore
 
+This record preserves the scope and commands used for the revisions below. See the [subsequent review](../reviews/m5-owner-backup.md) for its disposition and [project state](../project-state.md) for active assignments.
+
 Base `527a55653223ca037e7ce4e039b1f6d7dd623306` incorporates the accepted task revision to include the M2 Shadow store. The executor owns the operator maintenance CLI, recovery instructions, and isolated qualification drill on branch `codex/maintenance`. The coordinator owns integration and independent review.
 
 Deliver the operator portion of Q02, A12 and A17. A trusted owner must be able to take a private, consistent snapshot, recover it from an independently kept copy into a new database with no active worker, inspect unchanged workspace and financial history, and retry after corruption without touching existing storage. Restored runs must retain commitments, pause entries and invalidate prior poll ownership. Defer update orchestration, funded reconciliation, UI maintenance and actual replacement hardware. Use the existing PostgreSQL 18 tools, Compose socket isolation, Shadow state and report. Check progress at 30 minutes and change approach or report a concrete blocker by 90 minutes.

@@ -1,5 +1,7 @@
 # Operations and shared visual system
 
+This record preserves the scope and commands used for the revisions below. See the [subsequent review](../reviews/workspace-migration.md) for its disposition and [project state](../project-state.md) for active assignments.
+
 Base `fe7455755cbea9c8351ffe303d61defa86ed6312`. Executor owns Operations and shared visual definitions. The coordinator owns independent review and integration. Initial checkpoint 30 minutes, investigation limit 90 minutes. Stop at a qualified candidate on Helsinki project `polysia-ops-modern`, port 19924.
 
 The owner needs to identify the installed workspace, determine readiness and financial authority, prepare and verify a recovery copy, and distinguish an available update from a failed lookup. At base, the earlier capture gave equal visual weight to backup, update and runtime and put readiness at the far edge away from its description. Backup and update had two independent browser implementations at base. The current behavior contract requires a known release ID and confirmation after uncertain submission.

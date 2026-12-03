@@ -1,5 +1,7 @@
 # Owner controls for a two-strategy Shadow replay
 
+This record preserves the scope and commands used for the revisions below. See the [subsequent review](../reviews/m5-joint-owner-ui.md) for its disposition and [project state](../project-state.md) for active assignments.
+
 Base `2fe12e0`, integrated with protected main `12f91f7` on the isolated `codex/joint-owner-ui` branch. Executable candidate `ca1da20df7bdafa7c2acd66b0babdee6a451d958`. The finite outcome covers the owner UI portions of Q01, A05, A10, A14 and A16. The owner selects two saved v1 revisions, one amount of hypothetical starting cash, one UTC start and one local tape. Scope excludes venue access, live accounts, funded actions, multi-user access and broader economic claims. The coordinator and independent reviewer own acceptance.
 
 ## Behavior and evidence boundaries
