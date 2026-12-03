@@ -1,6 +1,6 @@
 import {test, expect} from "@playwright/test";
 
-test("real Predictions leaderboard to durable editable draft", async ({page}) => {
+test("real Predictions leaderboard to durable editable draft", {tag:"@public-provider"}, async ({page}) => {
   const title = "Research check " + Date.now();
   await page.goto("/");
   const period = page.getByRole("combobox",{name:"Period",exact:true});
@@ -30,7 +30,7 @@ test("real Predictions leaderboard to durable editable draft", async ({page}) =>
   await expect(page.locator("#preview")).toContainText("exceeds");
 });
 
-test("narrow viewport and recoverable provider failure", async ({page}) => {
+test("narrow viewport and recoverable provider failure", {tag:"@public-provider"}, async ({page}) => {
   await page.setViewportSize({width:375,height:812});
   let fail = true;
   await page.route("**/api/leaderboard?*",async route => {

@@ -249,12 +249,21 @@ function hideEditor() {
   clearTimeout(previewTimer);
   ++editorGeneration; ++previewRevision;
 }
-window.addEventListener("hashchange",()=>{hideEditor();showWorkspace();});
+let initialWorkspaceRead = false;
+function loadVisibleBoard() {
+  if (initialWorkspaceRead && !byId("discovery").hidden && boardRequest === 0) return loadBoard();
+}
+window.addEventListener("hashchange", () => {
+  hideEditor();
+  showWorkspace();
+  loadVisibleBoard();
+});
 async function start() {
   showWorkspace();
   await refresh();
   period = Object.hasOwn(periods,workspace.period) ? workspace.period : "week";
   byId("period").value = period;
-  await loadBoard();
+  initialWorkspaceRead = true;
+  await loadVisibleBoard();
 }
 start();

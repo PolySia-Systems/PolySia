@@ -1,6 +1,6 @@
 import {test, expect} from "@playwright/test";
 
-test("public wallet remains view only across rename, reload and removal", async ({page}) => {
+test("public wallet remains view only across rename, reload and removal", {tag:"@public-provider"}, async ({page}) => {
   const title="Wallet QA "+Date.now();
   // Read an unrelated current public board participant in this disposable namespace.
   const board=await page.request.get("/api/leaderboard?period=week");

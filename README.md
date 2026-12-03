@@ -61,8 +61,7 @@ The same archive builder is available while the website is stopped. On the insta
 | --- | --- |
 | [POLYSIA_MASTER_PLAN.md](POLYSIA_MASTER_PLAN.md) | Product scope, selected baselines, milestone dependencies and acceptance contracts |
 | [AGENTS.md](AGENTS.md) | Short execution rules, roles, skill triggers and evidence loop |
-| [POLYSIA_EXECUTION_SETUP.md](POLYSIA_EXECUTION_SETUP.md) | Owner preparation, actual-host readiness, coordinator/reviewer/resume prompts |
-| [polysia.env.example](polysia.env.example) | Blank proposed configuration/credential aliases and safe mode defaults |
+| [POLYSIA_EXECUTION_SETUP.md](POLYSIA_EXECUTION_SETUP.md) | Isolated execution, role briefs, practical cold handoff and recovery |
 | [docs/project-state.md](docs/project-state.md) | Active task, actual target/revision, decisions, dependencies and next action |
 | [docs/acceptance.md](docs/acceptance.md) | Requirement IDs and scoped evidence status |
 | [docs/technical-baseline.md](docs/technical-baseline.md) | Dated official release findings and the small M0 integration proof |
@@ -90,7 +89,7 @@ M1 is a useful increment, not a redefinition of full completion. An unavailable 
 
 Git records everything needed to understand, reproduce, evaluate and continue engineering work. Runtime financial data and secrets remain in durable operational/protected stores with documented recovery. A Git checkout is not a wallet ledger or a backup of external financial activity.
 
-Version snapshots are documentary observations dated 2026-12-02. Resolve current suitable releases at setup, then pin them; a new session does not automatically upgrade the stack. Public discovery needs no trading key. Funded authority and paid provider use are never implied by this package.
+Runtime artifacts are pinned in the Docker and package lockfiles. Verify changes against the [technical baseline](docs/technical-baseline.md) and the installed build. Public discovery needs no trading key. Funded authority and paid provider use are never implied by this package.
 
 ## Evidence status
 

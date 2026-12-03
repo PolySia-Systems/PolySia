@@ -1,6 +1,6 @@
 import {test, expect} from "@playwright/test";
 
-test("public cross-instrument research and same-budget Predictions draft", async ({page}, testInfo) => {
+test("public cross-instrument research and same-budget Predictions draft", {tag:"@public-provider"}, async ({page}, testInfo) => {
   const pageErrors = [];
   page.on("pageerror", error => pageErrors.push(error.message));
   await page.goto("/");
