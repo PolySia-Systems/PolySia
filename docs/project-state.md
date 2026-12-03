@@ -1,6 +1,6 @@
-# PolySia â€” current project state
+# PolySia — current project state
 
-**Plan:** 2.0 â€” Greenfield Final
+**Plan:** 2.0 — Greenfield Final
 **Updated:** 2026-12-03
 **Product status:** Running Shadow release on Helsinki with public three-family discovery, saved drafts, watch-only accounts, single-strategy simulated copying, two-strategy shared replay, UTC holdings/settlement reports and operator backup/recovery. The wider M3/M5 scope and funded M4 remain open.
 **Current stage:** Laptop implementation and Helsinki qualification.
@@ -35,7 +35,7 @@ The executor owns the retained-run directory and the bounded comparison of nativ
 
 **M3 access** The [account decision](tasks/m3-account.md#existing-account-authorization) records real public Deposit Wallet observations and independent review of private access options. The optional key-based observer is outside owner onboarding. Private order access and revocation remain unverified. Complete historical corrections, sustained monitoring and funded M4 remain open.
 
-**Resume** Helsinki owner application and worker both run protected release `b7506964e9e8bff34bb83a6f8b54883a5b82132f` in Shadow mode. The installation retained the original database and passed a read-only owner wallet journey. Use the private owner tunnel on 18765. The host retained the previous image and both [immutable operator directions](reviews/workspace-migration.md#owner-installation-and-return). Public run coverage passed independent review at 6713939. The executor reached the retained run behind 53 newer runs on the isolated history installation at f63ea0f, with independent review pending. Section 8 B and C are in progress. The intended owner private grant and funded cycle remain outstanding.
+**Resume** Helsinki owner application and worker both run protected release `b7506964e9e8bff34bb83a6f8b54883a5b82132f` in Shadow mode. The installation retained the original database and passed a read-only owner wallet journey. Use the private owner tunnel on 18765. The host retained the previous image and both [immutable operator directions](reviews/workspace-migration.md#owner-installation-and-return). The [public poll report](reviews/shadow-observation-coverage.md) passed independent Helsinki qualification. Protected PR 35 integrated the report at 442a7fd. On the isolated f63ea0f installation the executor opened the retained run behind 53 newer runs. Independent review of the directory is due.
 
 ## 3. Accepted planning decisions
 

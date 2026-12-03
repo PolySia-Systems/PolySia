@@ -12,7 +12,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from polymarket.models.data.activity import TradeActivity
 from polysia import foundation, shadow_public
 from polysia.shadow import report
-from polysia.shadow_store import create, now_ms
+from polysia.shadow_cycle import control
+from polysia.shadow_store import append, create, now_ms
 
 
 LEADER = "0x" + "1" * 40
@@ -94,6 +95,38 @@ class ColdBurst(unittest.TestCase):
                                   [row["evidence"].get("reason") for row in snap["journal"]])
                 print(f"cold rows={count} clipped={receipt['clipped']} fills={len(fills)} elapsed_s={duration:.3f}")
 
+    def test_completed_polls_have_measured_duplicates_and_scoped_coverage(self):
+        with foundation.connect() as db:
+            run = create(db, leader=LEADER, budget=Decimal("100"), entry=Decimal("4"), policy=1,
+                         source="public", start_ms=1_577_836_799_000)
+        control(run, "resume")
+        client = feed(2, continuation=True)
+        with patch.object(shadow_public, "AsyncPublicClient", return_value=client):
+            first = shadow_public.poll(run)
+            second = shadow_public.poll(run)
+        self.assertEqual(second["decisions"], ["duplicate", "duplicate"])
+        self.assertNotIn("duplicate", first["decisions"])
+        known = report(run)["observation_coverage"]
+        self.assertEqual((known["recorded_observations"], known["gap_declarations"]), (2, 2))
+        self.assertEqual(known["public_polls"], dict(provider="Polymarket", time_basis="public_batch_received_utc", completed=2, first_receipt_ms=first["observed_ms"],
+                         last_receipt_ms=second["observed_ms"], page_receipts=2, incomplete_pages=2,
+                         duplicate_receipts=2, duplicate_deliveries=2, deferred_attempts=None))
+
+        # Earlier receipt formats have no duplicates and some do not classify the page.
+        # Invalid or contradictory data cannot silently count as a measured zero.
+        with foundation.connect() as db:
+            for info in ({"count":3, "clipped":False}, {}, {"count":2, "duplicates":3, "clipped":"false"}):
+                append(db, run, "public_poll", 1_577_836_800_000, info)
+        data = report(run, export=True, dates=("2020-01-01", "2020-01-01"))
+        lifetime = data["snapshot_at_export"]["observation_coverage"]
+        period = data["period"]["observation_coverage"]
+        self.assertEqual(lifetime["public_polls"]["completed"], 5)
+        self.assertEqual(lifetime["public_polls"]["duplicate_receipts"], 2)
+        self.assertEqual(period["public_polls"], dict(provider="Polymarket", time_basis="public_batch_received_utc", completed=3, first_receipt_ms=1_577_836_800_000,
+                         last_receipt_ms=1_577_836_800_000, page_receipts=1, incomplete_pages=0,
+                         duplicate_receipts=0, duplicate_deliveries=None, deferred_attempts=None))
+        self.assertEqual((period["gap_declarations"], period["recorded_observations"]), (0, 0))
+
     def test_failed_markets_and_books_consume_attempt_budget(self):
         run = new_run()
         client = feed(64,misses=True)
@@ -119,6 +152,8 @@ class ColdBurst(unittest.TestCase):
                 shadow_public.poll(run)
             duration = monotonic()-started
             snap = report(run,export=True)
+            self.assertEqual(snap["observation_coverage"]["public_polls"]["completed"],0)
+            self.assertGreaterEqual(snap["observation_coverage"]["gap_declarations"],1)
             self.assertTrue(snap["state"]["gap"])
             self.assertIsNone(snap["state"]["poll_token"])
             self.assertEqual(snap["intents"],[])

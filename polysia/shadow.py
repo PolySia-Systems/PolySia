@@ -9,6 +9,7 @@ from uuid import UUID
 import psycopg
 
 from polysia.foundation import connect, validate_mode
+from polysia.shadow_coverage import observation_coverage
 from polysia.shadow_cycle import control, observe, recover, timestamp
 from polysia.shadow_period import period_evidence
 from polysia.shadow_store import activate_draft, create, read, subscribe
@@ -23,6 +24,7 @@ def report(run_id, *, export=False, dates=None):
         out = dict(run=str(run_id), config=cfg, state=state, spendable_usd=str(cash - reserve),
                    pending_settlement_usd=str(sum((Decimal(r["amount"]) for r in state["receivables"]), Decimal(0))),
                    valuation="Open shares are unmarked; cash changes alone are not portfolio returns.")
+        out["observation_coverage"] = observation_coverage(db, run_id, cfg["source"])
         for key, predicate in (("last_observation", "kind='observed'"),
                                ("latest_decision", "kind NOT IN ('observed', 'public_poll')"),
                                ("last_gap", "kind='gap'")):
@@ -35,6 +37,8 @@ def report(run_id, *, export=False, dates=None):
             window = None
             if dates is not None:
                 window = period_evidence(db, run_id, *dates, activated_ms=cfg["start_ms"])
+                window["observation_coverage"] = observation_coverage(
+                    db, run_id, cfg["source"], (window["start_ms"], window["end_exclusive_ms"]))
                 # Raw intent rows are selected by receipt and carry the result visible in this snapshot.
                 out = {"run":str(run_id), "config":cfg, "period":window,
                        "snapshot_at_export":out,
