@@ -10,6 +10,8 @@ For a simple Persian owner guide, read [START_HERE_FA.md](START_HERE_FA.md).
 2. Read the current task and evidence in [project state](docs/project-state.md).
 3. Develop locally and validate the identified revision on the authorized Helsinki host.
 
+The Operations page is the first React and TypeScript route. The release image builds the client on Node LTS and serves its local assets from Python. The classic page is available at `/operations?ui=classic`. To reproduce the client build on the laptop, run `npm ci --ignore-scripts` followed by `npm run build` inside `frontend/`. [Product architecture](docs/architecture.md) · [Installed browser evidence](docs/reviews/react-operations.md)
+
 ## Run the development release
 
 Use the Linux x86_64 checkout on the designated host with Docker Compose and host Python 3.10+ for operator commands. Docker builds the pinned standard CPython 3.14.10 environment. PostgreSQL 18.7 uses a local Unix socket. The HTTP service binds to host loopback.
@@ -65,7 +67,7 @@ The same archive builder is available while the website is stopped. On the insta
 | [.codex/agents/polysia-executor.toml](.codex/agents/polysia-executor.toml) | Executor role definition |
 | [.codex/agents/polysia-reviewer.toml](.codex/agents/polysia-reviewer.toml) | Reviewer role definition; instructions alone are not a security sandbox |
 
-Third-party skill bodies are not included. Install reviewed, pinned, stage-relevant skills through the supported route; repo-local skill assets normally belong in `.agents/skills/`. Create the capability lock manifest when actual installation occurs. Do not install a whole overlapping ecosystem just to complete a checklist.
+Third-party skill bodies are not included. Install reviewed, pinned, stage-relevant skills through the supported route; repo-local skill assets normally belong in `.agents/skills/`. Record proven installations in the existing capability lock manifest. Do not install a whole overlapping ecosystem just to complete a checklist.
 
 ## Delivery order
 

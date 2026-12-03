@@ -1,7 +1,7 @@
 # PolySia — current project state
 
 **Plan:** 2.0 — Greenfield Final
-**Prepared:** 2026-12-02
+**Updated:** 2026-12-03
 **Product status:** Running Shadow release on Helsinki with public three-family discovery, saved drafts, watch-only accounts, single-strategy simulated copying, two-strategy shared replay, UTC holdings/settlement reports and operator backup/recovery. The wider M3/M5 scope and funded M4 remain open.
 **Current stage:** Laptop implementation and Helsinki qualification.
 
@@ -53,9 +53,11 @@ Record nonsecret identity and access references only. Secret values, database co
 
 **Financial reporting and replay** [Historical UTC holdings](reviews/m5-period-holdings.md) and [reuse of stored observations](reviews/m5-replay-source.md) passed their bounded independent reviews.
 
-**Active outcomes** Multi-wallet public overview and remaining coverage under the Master Plan. Authenticated ownership, delegated access, complete historical position/correction accounting, sustained forward observation and funded use remain open. No signing material belongs in project records. No background public monitoring is needed unless an operator explicitly selects a run.
+**Public wallets** Independent [five-wallet valuation checks](reviews/m5-watch-overview.md) verified partial coverage, freshness, deduplication and reported USDC position value.
 
-**Resume** Protected release `3adc04fcbc7a4e6fc7ae0bb649a3c7c648ba6886` was installed with application and database ready, and its running Compose release directory matched the operator symlink. A private address-only watch was imported through the owner tunnel. The independent encrypted laptop backup was decrypted in memory and its digest matched the host receipt. No account information is embedded here. Inspect the current protected branch and running release. In Helsinki, use `cd /opt/polysia-dev/current && python3 tools/ops.py status --json`. Use the separate QA project for writable browser checks. The development stack is loopback-only.
+**Architecture and active work** The [owner decision](architecture.md) takes effect incrementally. Both execution and review roles acknowledged `6c2c46b` during the existing work. The [first React Operations journey](reviews/react-operations.md) passed independent review. The next A09 slice compares a trader's saved selection evidence with a later comparable public observation. Authenticated account access, complete historical corrections, sustained monitoring and funded M4 remain open.
+
+**Resume** Inspect protected main and the installed revision with `cd /opt/polysia-dev/current && python3 tools/ops.py status --json` on Helsinki. The owner UI is loopback-only on port 18765. Use a separate QA project for writable browser checks. The host retains private workspace backups. Previously verified owner release `577b0e73acf8fe65bfd3740bdb1adb5ecb10d3eb` included recorded observation handoff and period reporting. No ongoing public collection or external trading is needed for these routes.
 
 ## 3. Accepted planning decisions
 
