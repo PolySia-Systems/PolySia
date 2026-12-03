@@ -1,6 +1,6 @@
 # Independent Shadow financial review
 
-**Decision: CHANGES_REQUIRED.** Exact candidate 3105525e780bc4be169045e735a24dc7310ffa67. Scope covers the Section 8 public-input financial and shared-reader cases assigned to this review. A historical result only applies to the revision shown.
+**Initial decision on the rejected baseline — CHANGES_REQUIRED.** Exact candidate 3105525e780bc4be169045e735a24dc7310ffa67. Scope covers the Section 8 public-input financial and shared-reader cases assigned to this review. A historical result only applies to the revision shown.
 
 ## Performed checks
 
@@ -21,3 +21,18 @@ Built the exact Git archive on Helsinki in private Compose project polysia-s8-fi
 ## Evidence and limits
 
 SHA256SUMS inventories source, executable probes and raw financial and browser receipts. The image ID was sha256:cfc2ba34502093b01133e2f3449a0e0a5a00d732379c1335a3bd65595ba8bd55. Only controlled Shadow effects were measured. The task did not include natural public sale observation, funded authority, owner usability or operator cutover.
+
+## Independent correction trials on 8e24bda
+
+The subsequent reviewer built revision `8e24bda05e0f707353153d5af585ae822611e2e3` on Helsinki, image `sha256:37d3569a29a375e5786a23693cafb81f545834496850abec5055c06142c720cb`. The QA service and separate PostgreSQL database were isolated from the owner installation. The coordinator checked the raw receipts and the completed native/database suite. The following results address the four baseline findings.
+
+| Finding | Observed result |
+| --- | --- |
+| Disputed payout and later spending | Conflicting or newly challenged results in either row order held both models at zero spendable cash. A contested prior 8.00 USD return remained visible. A second purchase could not spend it. Malformed payout pairs went through the official SDK decoder using a controlled HTTP transport. Neither account credited the malformed response. A consistent terminal result on opposite outcomes returned 4.00 USD to each four-share winning position across two separate cases. |
+| Slow sibling | A real six-second wait held one wallet reader open. The healthy sale was 26.608 seconds old upon receipt. While the sibling was still waiting, three shares had sold and one share remained. The final cash was 3.475300 USD. The earlier synthetic-clock case still expired after policy time advanced by four seconds in 50 milliseconds. |
+| History after receipt rotation | After the recorded timeout and explicit resumption, 35 polls exceeded the 32-entry recent window. The report retained the affected wallet, count of one, first and last times, and timeout reason. |
+| Settlement label | Installed Edge showed the disputed outcome, prior 8.00 USD cash return and zero spendable, with both shared member resume actions disabled. The later shared UTC period projection has its own acceptance cases. |
+
+In the same isolated image, all 48 tests in `test_joint_forward`, `test_shadow_sale`, `test_shadow_burst` and `test_shadow_cycle` passed in 136.433 seconds. The record includes unsuccessful trials. Two cold native starts exceeded the 30-second ceiling while other qualification jobs ran on the two-vCPU host. The successful sibling trial had already completed its native entry. This establishes that workload only. The trials used controlled provider responses and simulated financial state.
+
+The private evidence bundle includes the Git archive, executable probes, SDK wire receipts, wall-clock and browser outputs, and the complete regression log. The SHA-256 of its 38-file manifest is `9e151c51a4a539f6ae4dccce67ea16e306e653acbb778217d9c39aa0ae5943f5`. Later shared reporting, protected integration and the owner cutover require their own evidence.
