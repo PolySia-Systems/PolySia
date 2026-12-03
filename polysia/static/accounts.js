@@ -285,6 +285,12 @@ form.onsubmit=async event=>{
 };
 const resolveForm=document.querySelector("#resolve-form");
 const lookupResult=document.querySelector("#lookup-result");
+function validLookupTime(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i.test(value)
+      || !Number.isFinite(Date.parse(value)) || Number(value.slice(11,13)) > 23) return false;
+  // Date.parse normalizes some impossible calendar dates, e.g. February 30.
+  return new Date(value.slice(0,10)+"T00:00:00Z").toISOString().slice(0,10) === value.slice(0,10);
+}
 let lookupVersion = 0, lastLookup = null;
 resolveForm.oninput = () => {
   ++lookupVersion;
@@ -323,9 +329,7 @@ resolveForm.onsubmit = async event => {
         || result.source !== "Polymarket Gamma public profile" || typeof result.stale !== "boolean"
         || ![null,"DEPOSIT_WALLET","POLY_PROXY","GNOSIS_SAFE"].includes(result.wallet_type)
         || (result.trading_wallet === input && result.wallet_type !== null)
-        || typeof result.observed_at !== "string"
-        || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i.test(result.observed_at)
-        || !Number.isFinite(Date.parse(result.observed_at))) {
+        || !validLookupTime(result.observed_at)) {
       throw Object.assign(new Error("The public wallet evidence could not be verified."),{status:502});
     }
     lastLookup = {input,result};
