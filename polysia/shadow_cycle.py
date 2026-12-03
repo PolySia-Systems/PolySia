@@ -7,7 +7,7 @@ import re
 from psycopg.types.json import Jsonb
 
 from polysia.foundation import connect, validate_mode
-from polysia.shadow_store import append, check_generation, now_ms, read, save
+from polysia.shadow_store import PollOwner, append, check_generation, now_ms, read, save
 
 D = Decimal
 CENT = D("0.01")
@@ -244,6 +244,8 @@ def decide(db, run_id, cfg, state, event, superseded):
         if state["pending"]:
             pending = db.execute("SELECT intent FROM shadow_intents WHERE id=%s", (state["pending"],)).fetchone()[0]
             if (pending["asset"] == asset and pending["side"] == "BUY"
+                    and pending.get("condition") == event.get("condition")
+                    and pending.get("outcome_index") == event.get("outcome_index")
                     and event["source_ms"] >= pending["source_entry_ms"]):
                 cancel_unsent(db, run_id, state, "subsequent or concurrent leader sale", when)
         if lot:
@@ -375,6 +377,11 @@ def recover(run_id, *, generation=None):
     with connect() as db:
         cfg, state = read(db, run_id, locked=True)
         check_generation(state, generation)
+        if cfg["source"] == "public" and cfg["policy"] == 3 and state["pending"] and not isinstance(generation, PollOwner):
+            side = db.execute("SELECT intent->>'side' FROM shadow_intents WHERE id=%s",
+                              (state["pending"],)).fetchone()[0]
+            if side == "BUY":
+                return "pending entry awaits a current public observation poll"
         return recover_locked(db, run_id, cfg, state)
 
 

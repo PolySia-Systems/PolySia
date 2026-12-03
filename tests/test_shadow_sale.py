@@ -8,6 +8,7 @@ from unittest.mock import patch
 from polysia import foundation
 from polysia.shadow import replay, report
 from polysia.shadow_cycle import control, observe, recover
+from polysia.shadow_public import poll
 from polysia.shadow_store import create
 
 
@@ -37,9 +38,18 @@ class LaterSale(unittest.TestCase):
             return create(db, leader=LEADER, budget=Decimal(20), entry=Decimal(10),
                           policy=policy, source=source, start_ms=START)
 
+    def public_trade(self, run, trade_event):
+        when = trade_event["received_ms"]
+        with patch("polysia.shadow_cycle.now_ms", return_value=when), \
+                patch("polysia.shadow_public.now_ms", return_value=when), \
+                patch("polysia.shadow_public.fetch", return_value=([trade_event], False, when, {})):
+            return poll(run)["decisions"][0]
+
     def test_native_held_quantity_partial_exit_retry_and_settlement(self):
         run = self.new("public")
         def act(event):
+            if event["side"] == "BUY":
+                return self.public_trade(run, event)
             with patch("polysia.shadow_cycle.now_ms", return_value=event["received_ms"]):
                 decision = observe(run, event, source="public")
                 if decision == "recorded":
@@ -81,9 +91,7 @@ class LaterSale(unittest.TestCase):
     def test_expired_public_recovery_preserves_holding_and_allows_later_sale(self):
         run = self.new("public")
         buy, sale = trade(1, "BUY"), trade(2, "SELL")
-        with patch("polysia.shadow_cycle.now_ms", return_value=buy["received_ms"]):
-            observe(run, buy, source="public")
-            recover(run)
+        self.assertEqual(self.public_trade(run, buy), "recorded")
         observe(run, sale, source="public")
         with patch("polysia.shadow_cycle.now_ms", return_value=sale["source_ms"] + 30_001):
             self.assertEqual(recover(run), "expired")
@@ -97,6 +105,16 @@ class LaterSale(unittest.TestCase):
         snap = report(run, export=True, dates=("2027-01-15", "2027-01-15"))
         self.assertEqual(Decimal(snap["period"]["closing_cash_usd"]), Decimal("19.821"))
         self.assertEqual(snap["period"]["closing"]["pending_intents"], 0)
+
+    def test_interrupted_public_buy_waits_for_current_poll(self):
+        run = self.new("public")
+        buy = trade(1, "BUY")
+        observe(run, buy, source="public")
+        self.assertIn("awaits a current public observation poll", recover(run))
+        snap = report(run, export=True)
+        self.assertIsNone(snap["intents"][0]["result"])
+        self.assertEqual(Decimal(snap["state"]["cash"]), 20)
+        self.assertGreater(Decimal(snap["state"]["reserved"]), 0)
 
     def test_superseded_increase_and_legacy_policy(self):
         for sell_first in (True, False):
