@@ -17,10 +17,11 @@ Keep `AGENTS.md` short: triggers and links belong there; full third-party skill 
 Inspect applicable global guidance, plugins, hooks, and configuration on the actual execution host; a clean repository alone does not establish a clean harness.
 Record the effective project-relevant behavior. Keep installation and configuration changes within the authorized project scope and preserve unrelated global settings.
 
-## 2. Initial selection and use
+## 2. Capability selection and use
 
-These are initial choices for a small pilot, **not an empirically established ranking**.
-Install only what the current milestone needs; review this table when a concrete capability gap appears.
+The capability lock identifies the development laptop's selected, observed installations. Addy workflows apply to their named engineering tasks. UI/UX Pro Max provides local guidance for interface work. Impeccable's Operate and craft-floor guidance support rendered review. The lock records the evidence and limits of each observed installation. Build and CI dependencies remain pinned in their own lockfiles.
+
+Install only what the current milestone needs. Revisit a selection when a concrete capability gap appears.
 
 | Capability / kind | Trigger and intended use | Durable output | Evidence of useful operation | Initial policy |
 | --- | --- | --- | --- | --- |

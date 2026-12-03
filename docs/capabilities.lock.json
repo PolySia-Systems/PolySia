@@ -62,5 +62,54 @@
     "installer": "Existing global installation, identified using the host skills lock",
     "evidence": "Located the official skill in the upstream registry and verified the locally installed instruction file. No additional skill installed.",
     "security_advisory": "https://www.skills.sh/vercel-labs/skills/find-skills/security/snyk"
+  },
+  {
+    "name": "Agent Skills by Addy Osmani",
+    "kind": "host development plugin",
+    "version": "0.6.19",
+    "source": "https://github.com/addyosmani/agent-skills",
+    "source_path": "skills/",
+    "upstream_revision": "57d90c8b288b6d87787e6451f24af6e095ef4488",
+    "installed_path": "~/.codex/plugins/cache/agent-skills/agent-skills/0.6.19",
+    "license": "MIT",
+    "installer": "Existing Codex managed plugin",
+    "status": "verified-for-scope",
+    "scope": "Task-triggered instructions on the development laptop",
+    "instruction_sha256": {
+      "git-workflow-and-versioning": "eda099c54b9fd33ae280b315dba346d6ef56f3cba93f5f1940b71888ef794dd1",
+      "debugging-and-error-recovery": "1d3cf0730acb9d03f924689c9cde5f4f1afdc3d05cc6153a5e318299f8aa8db4"
+    },
+    "auto_update": "Managed by Codex. Reverify after update.",
+    "observed_at": "2026-12-03",
+    "evidence": "Manifest version and Git revision matched the inspected laptop package. The selected Git and debugging instructions were loaded during runtime hygiene work."
+  },
+  {
+    "name": "UI/UX Pro Max",
+    "kind": "host development skill",
+    "source": "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill",
+    "installed_path": "~/.agents/skills/ui-ux-pro-max",
+    "local_instruction_sha256": "798785faea346cf824b761b36cf5f47335cfaeb9c4f5082a0355247cb4e302a1",
+    "upstream_revision": null,
+    "license": "MIT (upstream)",
+    "installer": "Existing global installation. Exact installer and upstream revision are unrecorded.",
+    "status": "verified-for-scope",
+    "scope": "Local UX guideline search and instruction use",
+    "observed_at": "2026-12-03",
+    "evidence": "The instruction hash matches docs/reviews/react-operations.md. Local scripts/search.py with query 'keyboard focus async actions' and domain ux returned Loading Buttons and Focus States."
+  },
+  {
+    "name": "Impeccable",
+    "kind": "host development skill",
+    "version": "4.13.0",
+    "source": "https://github.com/pbakaus/impeccable",
+    "installed_path": "~/.agents/skills/impeccable",
+    "local_instruction_sha256": "8181a139c4e28ea77777a877c8d3eca988aa9a081d4ce07bfae3b1953b438f10",
+    "upstream_revision": null,
+    "license": "Apache-2.0 (upstream)",
+    "installer": "Existing global installation. Exact installer and upstream revision are unrecorded.",
+    "status": "verified-for-scope",
+    "scope": "Operate and craft-floor instructions",
+    "observed_at": "2026-12-03",
+    "evidence": "The installed instruction hash and version match docs/reviews/react-operations.md. The optional executable launcher and hooks are outside this evidence."
   }
 ]
