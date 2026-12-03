@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "WalletLookup",
+  "description": "GET /api/resolve-wallet?address=<public address>. Version 1 success. Errors return an HTTP error status and an error string. The operation reads a Gamma public profile, confirms its trading wallet and classifies the public signer relationship when supported.",
+  "type": "object",
+  "required": ["requested_address", "trading_wallet", "wallet_type", "access", "source", "observed_at", "stale"],
+  "properties": {
+    "requested_address": {"type": "string", "pattern": "^0x[0-9a-f]{40}$"},
+    "trading_wallet": {"type": "string", "pattern": "^0x[0-9a-f]{40}$"},
+    "wallet_type": {"enum": ["DEPOSIT_WALLET","POLY_PROXY","GNOSIS_SAFE",null]},
+    "access": {"const": "view_only"},
+    "source": {"const": "Polymarket Gamma public profile"},
+    "observed_at": {"type": "string", "format": "date-time"},
+    "stale": {"type": "boolean"}
+  }
+}

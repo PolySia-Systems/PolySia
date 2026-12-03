@@ -285,6 +285,12 @@ form.onsubmit=async event=>{
 };
 const resolveForm=document.querySelector("#resolve-form");
 const lookupResult=document.querySelector("#lookup-result");
+function validLookupTime(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i.test(value)
+      || !Number.isFinite(Date.parse(value)) || Number(value.slice(11,13)) > 23) return false;
+  // Date.parse normalizes some impossible calendar dates, e.g. February 30.
+  return new Date(value.slice(0,10)+"T00:00:00Z").toISOString().slice(0,10) === value.slice(0,10);
+}
 let lookupVersion = 0, lastLookup = null;
 resolveForm.oninput = () => {
   ++lookupVersion;
@@ -297,7 +303,8 @@ function renderLookup(result, message = "") {
     const address = text("p",result.trading_wallet);
     address.className = "wallet";
     lookupResult.append(text("strong","Public trading wallet"), address,
-      text("p",result.wallet_type ? "SDK address match · "+result.wallet_type : "Signer relationship unverified"),
+      text("p",result.wallet_type ? "SDK address match · "+({DEPOSIT_WALLET:"Deposit wallet",POLY_PROXY:"Proxy wallet",
+        GNOSIS_SAFE:"Safe wallet"}[result.wallet_type]) : "Signer relationship unverified"),
       text("p",source(result)+" · View only"));
     if (!result.stale) lookupResult.append(button("Use this trading wallet",() => {
       document.querySelector("#add-wallet").open = true;
@@ -316,6 +323,16 @@ resolveForm.onsubmit = async event => {
   try {
     const result = await api("resolve-wallet?"+new URLSearchParams({address:input}));
     if (version !== lookupVersion) return;
+    // Classic mode also operates when generated JS is unavailable. Verify the
+    // public lookup contract before retaining a response or offering handoff.
+    if (!result || result.requested_address !== input || typeof result.trading_wallet !== "string"
+        || !/^0x[0-9a-f]{40}$/.test(result.trading_wallet) || result.access !== "view_only"
+        || result.source !== "Polymarket Gamma public profile" || typeof result.stale !== "boolean"
+        || ![null,"DEPOSIT_WALLET","POLY_PROXY","GNOSIS_SAFE"].includes(result.wallet_type)
+        || (result.trading_wallet === input && result.wallet_type !== null)
+        || !validLookupTime(result.observed_at)) {
+      throw Object.assign(new Error("The public wallet evidence could not be verified."),{status:502});
+    }
     lastLookup = {input,result};
     renderLookup(result);
   } catch (error) {
@@ -324,7 +341,9 @@ resolveForm.onsubmit = async event => {
     const result = previous && temporary ? {...previous,stale:true} : null;
     lastLookup = result ? {input,result} : null;
     renderLookup(result,error.message);
-    if (temporary) lookupResult.append(button("Retry lookup",() => resolveForm.requestSubmit()));
+    if (temporary) lookupResult.append(button("Retry lookup",() => {
+      resolveForm.elements.address.focus(); resolveForm.requestSubmit();
+    }));
   }
 };
 refresh(true);

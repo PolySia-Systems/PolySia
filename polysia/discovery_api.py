@@ -101,6 +101,9 @@ def _dispatch(handler, method, name):
         return store.save_settings(store.period_value(body["period"]), store.revision_value(body["revision"]))
     if name in joint_workspace.ROUTES:
         return joint_workspace.dispatch(name, query)
+    if name == "resolve-wallet":
+        result = watch_accounts.resolve_wallet(query)
+        return dict(result, requested_address=query["address"].strip().lower())
     if name in WATCH_ROUTES:
         return watch_accounts.dispatch(name, query)
     if name in shadow_workspace.ROUTES:

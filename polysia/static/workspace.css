@@ -43,3 +43,13 @@
   .mast .bar nav { grid-area: 2 / 1 / 3 / -1; display: flex; flex-wrap: wrap; gap: 0 .9rem; }
   .mast .bar nav a { height: auto; font-size: .88rem; white-space: nowrap; }
 }
+
+/* Keep provider evidence visually separate from the lookup request. */
+#lookup-result .lookup-evidence {
+  margin-block: 1rem .5rem;
+  padding: .875rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+}
+#lookup-result .lookup-evidence p { margin-block: .4rem; overflow-wrap: anywhere; }
+#lookup-result .lookup-evidence button { margin-top: .5rem; min-height: 44px; }
