@@ -8,7 +8,7 @@ Use a light reading surface, dark plum navigation and iris focus/action color. T
 
 ## Sources and alternatives
 
-- Pico CSS 2.1.1 from the official npm release `@picocss/pico`. The vendored stylesheet and MIT notice are in `polysia/static/`. It fits semantic HTML and the existing Python runtime without a JavaScript framework. React with shadcn/ui remains a candidate if interactions outgrow this approach.
+- Pico CSS 2.1.1 from the official npm release `@picocss/pico`. The vendored stylesheet and MIT notice are in `polysia/static/`. It fits semantic HTML and the existing Python runtime without a JavaScript framework. React with shadcn/ui and Base UI is the selected successor. The legacy Pico reference remains available while each migrated route is independently qualified.
 - DM Sans variable Latin from `@fontsource-variable/dm-sans` 5.3.0, with its SIL Open Font License. Font and notices are served locally. No external font or analytics request is needed.
 - UI/UX Pro Max was queried for a financial research workspace and a dense dashboard. Its hierarchy, legibility and keyboard guidance fit. The portfolio and enterprise marketing page patterns do not support this operator journey. Impeccable's Operate direction informs the critique of real screens.
 - Use the working leaderboard as the first reference composition. Check real names, missing values, error recovery, narrow layout, focus, period changes, selections and saved drafts before expanding to additional screens. Actual user feedback remains separate.
