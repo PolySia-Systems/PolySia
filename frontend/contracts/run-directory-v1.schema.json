@@ -1,0 +1,18 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "description":"GET /api/runs[?cursor=...]. Saved Shadow runs in descending start time and ascending UUID order. Pass the server-provided next_cursor verbatim to continue. Navigation is read-only. Times are UTC epoch milliseconds.",
+  "type":"object","required":["runs","next_cursor"],
+  "properties":{
+    "runs":{"type":"array","maxItems":50,"items":{"type":"object",
+      "required":["id","name","source","leader","paused","gap","started_ms","last_poll_ms"],
+      "properties":{
+        "id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1},
+        "source":{"enum":["replay","public"]},"leader":{"type":"string","pattern":"^0x[0-9a-f]{40}$"},
+        "paused":{"type":"boolean"},"gap":{"type":"boolean"},
+        "started_ms":{"type":"integer","minimum":1,"maximum":8640000000000000},
+        "last_poll_ms":{"type":["integer","null"],"minimum":1,"maximum":8640000000000000}
+      }
+    }},
+    "next_cursor":{"type":["string","null"],"minLength":1,"maxLength":60}
+  }
+}

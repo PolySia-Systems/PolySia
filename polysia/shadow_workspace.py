@@ -2,11 +2,11 @@
 
 from uuid import UUID
 
-from polysia.workspace_http import WorkspaceError
-from polysia.foundation import connect
 from polysia.shadow import report
 from polysia.shadow_cycle import control
+from polysia.shadow_directory import read_page
 from polysia.shadow_store import activate_draft, subscribe
+from polysia.workspace_http import WorkspaceError
 
 ROUTES = {"runs": "GET", "run": "GET", "run-export": "GET", "activate": "POST",
           "pause": "POST", "resume": "POST", "supervise": "POST", "unsupervise": "POST"}
@@ -25,15 +25,19 @@ def summary(run_id, config, state):
             "gap":state["gap"], "started_ms":config["start_ms"], "last_poll_ms":state["last_poll_ms"]}
 
 
+def run_page(fields):
+    if set(fields) - {"cursor"}:
+        raise WorkspaceError(400, "The run directory accepts one continuation cursor.")
+    try:
+        rows, following = read_page(fields.get("cursor"))
+    except ValueError as exc:
+        raise WorkspaceError(400, "Invalid run directory cursor.") from exc
+    return {"runs":[summary(*row) for row in rows], "next_cursor":following}
+
+
 def dispatch(name, fields):
     if name == "runs":
-        if fields:
-            raise WorkspaceError(400,"Run listing does not take a filter.")
-        with connect() as db:
-            db.execute("SET TRANSACTION READ ONLY")
-            rows = db.execute("SELECT id,config,state FROM shadow_runs ORDER BY "
-                              "(config->>'start_ms')::bigint DESC,id LIMIT 50")
-            return {"runs":[summary(*row) for row in rows]}
+        return run_page(fields)
     if name == "activate":
         if set(fields) != {"draft","revision"} or type(fields["revision"]) is not int or fields["revision"] < 1:
             raise WorkspaceError(400,"Select a saved draft revision.")

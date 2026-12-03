@@ -1,6 +1,7 @@
 """PostgreSQL and the real pinned Nautilus matching engine. Use an isolated test namespace."""
 
 import asyncio
+from contextlib import contextmanager
 import os
 from importlib.metadata import version
 from threading import Event
@@ -63,6 +64,38 @@ class ShadowCycle(unittest.TestCase):
         with patch("polysia.foundation.installed_release", return_value={"packages": missing}):
             with self.assertRaisesRegex(RuntimeError, "Missing installed package identity for polymarket-client"):
                 self.run_id()
+
+    def test_directory_keeps_timestamp_ties_across_newer_insert(self):
+        from polysia.workspace_http import WorkspaceError
+        from polysia.shadow_workspace import run_page
+
+        with foundation.connect() as db:
+            db.execute("CREATE TEMP TABLE shadow_runs (LIKE public.shadow_runs INCLUDING ALL)")
+            db.execute("CREATE TEMP TABLE shadow_journal (LIKE public.shadow_journal INCLUDING ALL)")
+            with db.transaction():
+                keys = [create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
+                               policy=1, source="replay", start_ms=START) for _ in range(55)]
+            db.commit()
+
+            @contextmanager
+            def session():
+                with db.transaction():
+                    yield db
+
+            with patch("polysia.shadow_directory.connect", session):
+                first = run_page({})
+                expected = sorted(map(str, keys))
+                self.assertEqual([row["id"] for row in first["runs"]], expected[:50])
+                self.assertEqual(first["next_cursor"], f"{START}:{expected[49]}")
+                with db.transaction():
+                    create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
+                           policy=1, source="replay", start_ms=START + 1)
+                second = run_page({"cursor":first["next_cursor"]})
+                self.assertEqual([row["id"] for row in second["runs"]], expected[50:])
+                self.assertIsNone(second["next_cursor"])
+                for cursor in ("", "bad", f"{2**63}:{expected[0]}", f"{START}:not-an-id"):
+                    with self.subTest(cursor=cursor), self.assertRaises(WorkspaceError):
+                        run_page({"cursor":cursor})
 
     def test_concurrent_activation_keeps_one_run_and_respects_removed_subscription(self):
         from polysia.discovery_schema import save_draft, save_selection
