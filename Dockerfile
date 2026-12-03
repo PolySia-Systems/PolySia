@@ -1,3 +1,10 @@
+FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS frontend
+WORKDIR /ui
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
 FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
 FROM postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 AS pgclient
 # Only pg_dump and the client libraries absent from the pinned Trixie Python runtime.
@@ -18,6 +25,7 @@ RUN uv sync --locked --no-dev --no-build --no-cache
 COPY --from=pgclient /pgclient /opt/pgclient
 RUN LD_LIBRARY_PATH=/opt/pgclient/lib /opt/pgclient/pg_dump --version | grep -F '18.7'
 COPY polysia ./polysia
+COPY --from=frontend /ui/dist/ ./polysia/ui/
 ENV PATH="/app/.venv/bin:${PATH}" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER 65534:65534
 CMD ["python", "-m", "polysia.web"]

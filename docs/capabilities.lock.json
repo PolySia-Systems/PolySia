@@ -34,5 +34,33 @@
     "license": "Apache-2.0",
     "evidence": "docs/reviews/m1.md",
     "runtime": "Chrome channel on laptop; Chromium headless shell in CI"
+  },
+  {
+    "name": "shadcn",
+    "kind": "host development skill",
+    "source": "https://github.com/shadcn-ui/ui",
+    "source_path": "skills/shadcn/SKILL.md",
+    "installed_path": "~/.agents/skills/shadcn",
+    "skill_tree": "900e3dff4bc1b341db90a147bee6dbed4c2add3c",
+    "upstream_instruction_blob": "54da13fb6fdca971ec9ee4651cf5ff2cdab2236d",
+    "local_instruction_sha256": "5f0cd17c76c7d2c4fdcec111e12f1ff08d32a12ec3e4547efd000b5f8a7e4d9d",
+    "license": "MIT",
+    "installer": "Existing global installation, identified using the host skills lock",
+    "evidence": "Pinned shadcn 4.23.1 info --json identified Vite, Tailwind v4, base-nova, Lucide and the installed button.",
+    "security_advisory": "https://www.skills.sh/shadcn-ui/ui/shadcn/security/socket"
+  },
+  {
+    "name": "find-skills",
+    "kind": "host development skill",
+    "source": "https://github.com/vercel-labs/skills",
+    "source_path": "skills/find-skills/SKILL.md",
+    "installed_path": "~/.agents/skills/find-skills",
+    "skill_tree": "76a98a285cb0434f3d39e1a873823556330e398b",
+    "upstream_instruction_blob": "a41bdd074bb587afd861332cf2f473f3154de4d7",
+    "local_instruction_sha256": "c00eeea0e13e74fe4a9d84ba0a8542205a1b736d65f13134fe1a6647eb14976f",
+    "license": "MIT",
+    "installer": "Existing global installation, identified using the host skills lock",
+    "evidence": "Located the official skill in the upstream registry and verified the locally installed instruction file. No additional skill installed.",
+    "security_advisory": "https://www.skills.sh/vercel-labs/skills/find-skills/security/snyk"
   }
 ]
