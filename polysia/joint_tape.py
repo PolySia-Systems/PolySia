@@ -79,9 +79,7 @@ def schedule(request, members):
     for index, event in enumerate(request["events"]):
         if event["leader"] not in {m["leader"] for m in members.values()}:
             raise ValueError("Replay observation leader is outside the saved drafts")
-        if event["side"] == "BUY":
-            recipients = [key for key, m in members.items() if m["leader"] == event["leader"]]
-        elif sale_model and event["side"] == "SELL":
+        if event["side"] == "BUY" or (sale_model and event["side"] == "SELL"):
             recipients = [key for key, m in members.items() if m["leader"] == event["leader"]]
         else:
             recipients = [""]

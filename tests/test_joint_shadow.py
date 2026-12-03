@@ -54,7 +54,10 @@ class JointReplay(unittest.TestCase):
         unknown = dict(sale("unknown", 600, "20"), condition=None)
         first = sale("partial", 1000, "4.50")
         second = sale("close", 2000, "5")
-        run = joint.create(uuid4(), drafts, "4.04", START, [entry, first, unknown, stale, first, second])
+        resolution = dict(sale("resolve", 3000, "0"), side="RESOLVE", payout="1", book=None)
+        clock = dict(sale("clock", 64000, "0"), side="TICK", book=None)
+        run = joint.create(uuid4(), drafts, "4.04", START,
+                           [entry, first, unknown, stale, first, second, resolution, clock])
         for _ in range(20):
             if joint.advance(run) == "approved" and joint.report(run)["state"]["pending"]["order"]["side"] == "SELL":
                 break
@@ -68,15 +71,17 @@ class JointReplay(unittest.TestCase):
         self.assertEqual(joint.report(run)["state"]["pending"], pending)
         state = self.complete(run)["state"]
         matches = [j for j in state["journal"] if j["kind"] == "matched"]
-        self.assertEqual([D(j["result"]["fills"][0]["size"]) for j in matches], [4, 1, 4, D(".50"), D(".50")])
+        self.assertEqual([D(j["result"]["fills"][0]["size"]) for j in matches], [4, 1, 4, D(".50")])
         sales = matches[2:]
-        self.assertEqual([j["member"] for j in sales], [drafts[0][0], drafts[1][0], drafts[1][0]])
+        self.assertEqual([j["member"] for j in sales], [drafts[0][0], drafts[1][0]])
         self.assertEqual([(D(j["bid_before"]), D(j["bid_after"])) for j in sales],
-                         [(D("4.5"), D(".5")), (D(".5"), 0), (5, D("4.5"))])
-        self.assertEqual(D(state["cash_usd"]), D("3.9405"))
-        self.assertEqual(D(state["fees_usd"]), D(".0495"))
+                         [(D("4.5"), D(".5")), (D(".5"), 0)])
+        self.assertEqual(D(state["cash_usd"]), D("4.19795"))
+        self.assertEqual(D(state["fees_usd"]), D(".04705"))
         self.assertTrue(all(D(m["lots"]["YES01"]["shares"]) == 0 for m in state["members"].values()))
         reasons = [j["kind"] for j in state["journal"]]
+        self.assertIn("rounded IOC below market minimum", reasons)
+        self.assertEqual(sum(D(j["returned_usd"]) for j in state["journal"] if j["kind"] == "capital_return"), D(".5"))
         self.assertIn("sale precedes copied entry or source ordering is ambiguous", reasons)
         self.assertIn("missing or invalid trade outcome identity", reasons)
 

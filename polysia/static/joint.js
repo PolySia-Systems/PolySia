@@ -134,7 +134,7 @@ function render(data) {
   const pending = data.state.pending;
   const mode = data.state.restore_hold ? "Restored replay held" : data.finished ? "Replay finished" : "Replay in progress";
   $("phase").textContent = mode + " | Decision " + data.state.cursor + " of " + data.config.schedule.length +
-    " | " + at(data.state.clock_ms) + (pending ? " | Pending BUY for " + data.config.members[pending.member].name +
+    " | " + at(data.state.clock_ms) + (pending ? " | Pending " + pending.order.side + " for " + data.config.members[pending.member].name +
     ", " + pending.order.size + " shares at " + dollars(pending.order.limit) : "");
   showBalances(data);
   $("step").hidden = $("run").hidden = data.finished;
