@@ -157,6 +157,14 @@ overviewRefresh.onclick = () => readOverview();
 previousGroup.onclick = () => readOverview(overviewRead.page - 1);
 nextGroup.onclick = () => readOverview(overviewRead.page + 1);
 
+function missingWallet(id) {
+  reports.delete(id);
+  if (knownWallets) setWallets(knownWallets.filter(wallet => wallet.id !== id));
+  renderWalletList();
+  detail.replaceChildren(text("p","This watched wallet is unavailable."));
+  void refresh();
+}
+
 function renderReport(id, v, status = "", retry = false, refreshing = false) {
     const wallet=text("p",v.address); wallet.className="wallet";
     const p=v.portfolio, pos=v.positions;
@@ -167,13 +175,7 @@ function renderReport(id, v, status = "", retry = false, refreshing = false) {
     else {
       const host = document.createElement("wallet-position-page");
       detail.append(host);
-      showPositionPages(host,v,status === "Refreshing public data…",() => {
-        reports.delete(id);
-        ++readVersion;
-        selected = null;
-        detail.replaceChildren(text("p","This watched wallet is unavailable."));
-        void refresh();
-      });
+      showPositionPages(host,v,refreshing,() => missingWallet(id));
     }
     const remove=button("Remove from watched wallets",async()=>{
       remove.disabled=true;
@@ -195,7 +197,7 @@ async function inspect(id, {automatic=false}={}) {
   selected=id;
   const version=++readVersion;
   const previous=reports.get(id);
-  if(previous) renderReport(id,previous,"Refreshing public data…");
+  if(previous) renderReport(id,previous,"Refreshing public data…",false,true);
   else detail.replaceChildren(text("p","Reading the public portfolio…"));
   try {
     const v=await api("watch-view?"+new URLSearchParams({id}));
@@ -220,6 +222,7 @@ async function inspect(id, {automatic=false}={}) {
     renderReport(id,v,partial ? "Some public data could not be refreshed." : "",partial);
   } catch(error) {
     if(version!==readVersion) return;
+    if(error.status === 404) {missingWallet(id); return;}
     if(previous && (!error.status || [408, 429, 500, 503, 504].includes(error.status))) {
       const stale={...previous, portfolio:{...previous.portfolio,stale:true},positions:{...previous.positions,stale:true}};
       reports.set(id,stale);

@@ -40,7 +40,7 @@ jobs:
           docker run --rm --network none -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" "$image" python -m unittest -v tests/test_engine_probe.py
       - name: Check discovery contracts and concurrent draft edits
         run: |
-          docker compose --project-name polysia-ci run --rm --no-deps -T -e POLYSIA_TEST_DATABASE=1 -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" app python -m unittest -v tests/test_discovery.py tests/test_wallet_identity.py tests/test_watch_overview.py tests/test_explore.py tests/test_selection_review.py
+          docker compose --project-name polysia-ci run --rm --no-deps -T -e POLYSIA_TEST_DATABASE=1 -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" app python -m unittest -v tests/test_discovery.py tests/test_wallet_identity.py tests/test_watch_overview.py tests/test_wallet_positions.py tests/test_explore.py tests/test_selection_review.py
       - name: Exercise Shadow reservations, recovery and worker ownership
         run: |
           docker compose --project-name polysia-ci stop shadow-worker
@@ -64,7 +64,7 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit
           npx --no-install playwright install --with-deps chromium --only-shell
-          npm test -- editor-integrity.spec.js wallet-lookup.spec.js explore-offline.spec.js owner-backup.spec.js workspace-design.spec.js joint-owner.spec.js shadow-period.spec.js joint-source.spec.js react-operations.spec.js watch-overview.spec.js selection-rank.spec.js
+          npm test -- editor-integrity.spec.js wallet-lookup.spec.js explore-offline.spec.js owner-backup.spec.js workspace-design.spec.js joint-owner.spec.js shadow-period.spec.js joint-source.spec.js react-operations.spec.js watch-overview.spec.js wallet-positions.spec.js selection-rank.spec.js
 
       - name: Release CI resources
         if: always()

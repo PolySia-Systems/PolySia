@@ -73,7 +73,16 @@ def report(fields):
     except discovery_data.DiscoveryError as error:
         output["positions"] = {"unavailable":True, "temporary":error.status == 503}
     output["portfolio"] = read_position_value(output["address"])
+    output.update(confirmed_wallet(fields, output))
     return output
+
+
+def confirmed_wallet(fields, original):
+    # A removal, re-add or rename can commit while the provider is responding.
+    current = saved_wallet(fields)
+    if current["address"] != original["address"]:
+        raise discovery_data.DiscoveryError(409, "The saved wallet has changed.")
+    return current
 
 
 def read_position_value(address):
@@ -187,9 +196,7 @@ def dispatch(name, fields):
         cursor = args.pop("cursor", None)
         wallet = saved_wallet(args)
         page = position_page(wallet, cursor)
-        # A removal and re-add may have committed while the provider was responding.
-        if saved_wallet(args)["address"] != wallet["address"]:
-            raise discovery_data.DiscoveryError(409, "The saved wallet has changed.")
+        confirmed_wallet(args, wallet)
         return page
     if name == "resolve-wallet":
         return resolve_wallet(fields)

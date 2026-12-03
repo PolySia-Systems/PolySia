@@ -47,6 +47,14 @@ def issued_continuation(prefix, cursor):
                    for key, (stamp, result) in _cache.items())
 
 
+def discard_rejected_continuation(prefix, cursor):
+    with _lock:
+        issuers = [key for key, (_, result) in _cache.items()
+                   if key[:-1] == prefix and result.get("next_cursor") == cursor]
+        for key in issuers:
+            del _cache[key]
+
+
 def public_read(key, operation, *, source=SOURCE, provider="data"):
     def stale_or_error():
         # Caller holds the lock. A later definitive failure may have removed the entry.

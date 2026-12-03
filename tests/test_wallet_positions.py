@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
+from polymarket.errors import RequestRejectedError, TransportError
 from polysia import discovery_data as data, wallet_positions as positions, watch_accounts
 
 
@@ -68,8 +69,34 @@ class PositionPages(unittest.TestCase):
             positions.position_page(self.wallet,"unsafe")
         self.assertEqual(rejected.exception.status,409)
 
+    def test_expired_cursor_is_replaced_on_immediate_restart(self):
+        prefix = ("watch-positions",self.wallet["id"],self.wallet["address"])
+        other = dict(self.wallet,id=str(uuid4()))
+        self.first([self.row],"old")
+        positions.position_page(other)
+        self.query.from_cursor.return_value.first_page = AsyncMock(side_effect=RequestRejectedError("Expired",status=400))
+        with self.assertRaises(data.DiscoveryError) as rejected:
+            positions.position_page(self.wallet,"old")
+        self.assertEqual(rejected.exception.status,409)
+        self.assertFalse(data.issued_continuation(prefix,"old"))
+        self.assertTrue(data.issued_continuation(("watch-positions",other["id"],other["address"]),"old"))
+        # An outage cannot resurrect the invalidated issuer as a stale fallback.
+        self.query.first_page = AsyncMock(side_effect=TransportError("Interrupted"))
+        with self.assertRaises(data.DiscoveryError) as offline:
+            positions.position_page(self.wallet)
+        self.assertEqual(offline.exception.status,503)
+        self.assertEqual(self.first([self.row],"new")["next_cursor"],"new")
+        data.discard_rejected_continuation(prefix,"old")
+        self.assertTrue(data.issued_continuation(prefix,"new"))
+        self.query.from_cursor.return_value.first_page = AsyncMock(return_value=SimpleNamespace(
+            items=[self.row],next_cursor=None,limit_reached=False))
+        second = positions.position_page(self.wallet,"new")
+        self.assertEqual((second["cursor"],second["more"]),("new",False))
+
     def test_removed_bookmark_during_read_rejects_receipt(self):
-        with patch.object(watch_accounts,"saved_wallet",side_effect=[self.wallet,data.DiscoveryError(404,"Removed")]), \
-                patch.object(watch_accounts,"position_page",return_value={"items":[]}), self.assertRaises(data.DiscoveryError) as error:
-            watch_accounts.dispatch("watch-positions",{"id":self.wallet["id"]})
-        self.assertEqual(error.exception.status,404)
+        for route in ("watch-view","watch-positions"):
+            with self.subTest(route=route), patch.object(watch_accounts,"saved_wallet",side_effect=[dict(self.wallet),data.DiscoveryError(404,"Removed")]), \
+                    patch.object(watch_accounts,"read_position_value",return_value={"usdc":"3"}), \
+                    patch.object(watch_accounts,"position_page",return_value={"items":[]}), self.assertRaises(data.DiscoveryError) as error:
+                watch_accounts.dispatch(route,{"id":self.wallet["id"]})
+            self.assertEqual(error.exception.status,404)

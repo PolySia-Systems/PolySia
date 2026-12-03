@@ -1,6 +1,6 @@
 """Credential-free pages of OPEN Predictions positions for a saved trading wallet."""
 
-from polymarket.errors import RequestRejectedError, UnexpectedResponseError
+from polymarket.errors import RequestRejectedError, UnexpectedResponseError, UserInputError
 
 from polysia import discovery_data
 
@@ -28,8 +28,9 @@ def position_page(wallet, cursor=None):
         query = client.list_positions(user=address, status="OPEN", page_size=15)
         try:
             page = await (query.from_cursor(cursor) if cursor else query).first_page()
-        except RequestRejectedError as error:
-            if cursor and error.status == 400:
+        except (RequestRejectedError, UserInputError) as error:
+            if cursor and (isinstance(error, UserInputError) or error.status == 400):
+                discovery_data.discard_rejected_continuation(prefix, cursor)
                 raise discovery_data.DiscoveryError(409, "This position cursor has changed. Start again at the first page.") from error
             raise
         following = page.next_cursor
