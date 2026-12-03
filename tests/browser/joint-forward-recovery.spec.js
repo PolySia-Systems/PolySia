@@ -13,7 +13,10 @@ test("restored and partial evidence explains required recovery without enabling 
     journal:[{kind:"expired public evidence",member:a,received_ms:1800000005050}]};
   const report={joint_replay:id,version:"a".repeat(64),request:{start_ms:1800000000000,starting_cash_usd:"21.00",asset_cap_usd:"10.00"},
     config:{mode:"joint_shadow_forward",source:"public",reader_slots:1,valuation:"Open shares are unmarked.",fee_model:"Modeled costs",settlement_model:"Modeled settlement.",
-      members:{[a]:{...member,name:"Strategy A"},[b]:{...member,name:"Strategy B"}}},state,shared_spendable_usd:"19.50",reserved_usd:"0.00"};
+      members:{[a]:{...member,name:"Strategy A"},[b]:{...member,name:"Strategy B"}}},state,
+    observation_coverage:{recent_receipts:1,partial_receipts:0,earlier_unknown:0,wallets:{[leader]:{
+      affected_receipts:1,first_ms:1800000005050,last_ms:1800000005050,last_reason:"Activity continuation remains"}}},
+    shared_spendable_usd:"19.50",reserved_usd:"0.00"};
   const mutations=[];
   let wrong=false;
   await page.route("**/api/joint-*",r=>{
@@ -23,7 +26,8 @@ test("restored and partial evidence explains required recovery without enabling 
   await page.goto("/joint-shadow?forward="+id);
   await expect(page.getByRole("heading",{name:"Restored account on hold"})).toBeVisible();
   await expect(page.getByText("2.00 shares",{exact:false}).first()).toBeVisible();
-  await expect(page.getByText("Activity continuation remains")).toBeVisible();
+  await expect(page.getByText("Activity continuation remains",{exact:true})).toBeVisible();
+  await expect(page.getByText(/1 receipts with observation gaps/)).toBeVisible();
   await expect(page.getByRole("button",{name:"Resume entries for Strategy A"})).toBeDisabled();
   await page.getByRole("button",{name:"Release restore hold"}).click();
   await expect(page.getByRole("alert")).toContainText("It changed.");
