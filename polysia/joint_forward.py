@@ -191,7 +191,7 @@ def ingest(cfg, state, batches, when):
     return issues
 
 
-def step(db, run, request, cfg, state, rows_by_wallet, issues, owner):
+def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=None):
     when = now_ms()
     index, key = state["queue"][state["cursor"]]
     event = state["observations"][index]
@@ -212,8 +212,10 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner):
                                book.get(f) != old_book.get(f) for f in ("hash", "ask", "ask_size", "source_ms")))))
         if suppressed:
             discard_pending(state, "public evidence expired, changed, incomplete or superseded")
+        elif result is None:
+            return True
         else:
-            ledger._post(state)
+            ledger._post(state, result)
     else:
         state["clock_ms"] = max(state["clock_ms"], event["received_ms"])
         if index in state["invalid_observations"]:
@@ -257,6 +259,7 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner):
         else:
             state["cursor"] += 1
     ledger._save(db, run, state)
+    return False
 
 
 def poll(run, generation):
@@ -289,7 +292,17 @@ def poll(run, generation):
                     check_generation(state, owner)
                     if state["cursor"] == len(state["queue"]):
                         break
-                    step(db, run, request, cfg, state, rows_by_wallet, issues, owner)
+                    needs_match = step(db, run, request, cfg, state, rows_by_wallet, issues, owner)
+                if needs_match:
+                    # The simulation is local and repeatable. Keep pause/removal and other controls
+                    # responsive, then recheck the same approval, ownership and clock before posting.
+                    result = ledger._match_pending(state, forward=True)
+                    intent = state["pending"]
+                    with connect() as db:
+                        request, cfg, state = ledger._read(db, run, lock=True)
+                        check_generation(state, owner)
+                        if state["pending"] == intent:
+                            step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result)
             return dict(readers=len(batches), observed=sum(len(rows) for rows in rows_by_wallet.values()), issues=issues)
         finally:
             with connect() as db:

@@ -174,3 +174,29 @@ class Forward(unittest.TestCase):
             forward.subscribe(run,True)
         joint.control(run, "release")
         self.assertTrue(all(m["paused"] for m in forward.subscribe(run,True)["members"].values()))
+
+    def test_pause_between_simulated_match_and_posting(self):
+        run, gen = self.new()
+        self.clock += 1000
+        self.feed[A] = [trade(1,"BUY",A,self.clock,"5")]
+        entered, returned = Event(), Event()
+        original_match = joint._match_pending
+        def delayed(state, **kwargs):
+            result = original_match(state, **kwargs)
+            entered.set()
+            self.assertTrue(returned.wait(8))
+            return result
+        with patch.object(joint,"_match_pending",side_effect=delayed), ThreadPoolExecutor(1) as pool:
+            active = pool.submit(forward.poll,run,gen)
+            try:
+                self.assertTrue(entered.wait(35))
+                snapshot = joint.report(run)
+                self.assertIsNotNone(snapshot["state"]["pending"])
+                for key in snapshot["state"]["members"]:
+                    joint.control(run,"pause",key)
+            finally:
+                returned.set()
+            active.result(8)
+        snapshot = joint.report(run)
+        self.assertEqual(Decimal(snapshot["state"]["cash_usd"]),Decimal("4.04"))
+        self.assertFalse(any(j["kind"] == "matched" for j in snapshot["state"]["journal"]))

@@ -255,18 +255,27 @@ def _claim(run, cfg, state, member_id, event, book, request):
     return "approved"
 
 
-def _post(state):
-    from polysia.shadow_match_worker import match
+def _match_pending(state, *, forward=False):
+    if forward:
+        from polysia.shadow_match_worker import match
+    else:
+        from polysia.shadow_match import match_history as match
 
     intent = state["pending"]
     order = intent["order"]
-    member = state["members"][intent["member"]]
     sale = order["side"] == "SELL"
     history = [j for j in state["journal"] if j["kind"] == "matched" and j["member"] == intent["member"]
                and j["order"]["asset"] == order["asset"]] if sale else []
     orders = [dict(j["order"], result=j["result"]) for j in history]
     starting_cash = history[0]["cash_before_usd"] if history else intent["cash_before_usd"]
-    result = match([*orders, order], starting_cash)
+    return match([*orders, order], starting_cash)
+
+
+def _post(state, result):
+    intent = state["pending"]
+    order = intent["order"]
+    member = state["members"][intent["member"]]
+    sale = order["side"] == "SELL"
     shares = sum((D(f["size"]) for f in result["fills"]), D(0))
     gross = sum((D(f["size"]) * D(f["price"]) for f in result["fills"]), D(0))
     cost = fee(gross)
@@ -318,7 +327,7 @@ def advance(run, *, expected=None):
         if state["restore_hold"]:
             raise ValueError("Restored joint replay is held. Inspect the snapshot and release it explicitly.")
         if state["pending"]:
-            _post(state)
+            _post(state, _match_pending(state))
             _save(db, run, state)
             return "matched"
         if state["cursor"] == len(config["schedule"]):
