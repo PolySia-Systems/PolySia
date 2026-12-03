@@ -108,7 +108,7 @@ class ColdBurst(unittest.TestCase):
         self.assertNotIn("duplicate", first["decisions"])
         known = report(run)["observation_coverage"]
         self.assertEqual((known["recorded_observations"], known["gap_declarations"]), (2, 2))
-        self.assertEqual(known["public_polls"], dict(completed=2, first_receipt_ms=first["observed_ms"],
+        self.assertEqual(known["public_polls"], dict(provider="Polymarket", completed=2, first_receipt_ms=first["observed_ms"],
                          last_receipt_ms=second["observed_ms"], page_receipts=2, incomplete_pages=2,
                          duplicate_receipts=2, duplicate_deliveries=2, deferred_attempts=None))
 
@@ -122,7 +122,7 @@ class ColdBurst(unittest.TestCase):
         period = data["period"]["observation_coverage"]
         self.assertEqual(lifetime["public_polls"]["completed"], 5)
         self.assertEqual(lifetime["public_polls"]["duplicate_receipts"], 2)
-        self.assertEqual(period["public_polls"], dict(completed=3, first_receipt_ms=1_577_836_800_000,
+        self.assertEqual(period["public_polls"], dict(provider="Polymarket", completed=3, first_receipt_ms=1_577_836_800_000,
                          last_receipt_ms=1_577_836_800_000, page_receipts=1, incomplete_pages=0,
                          duplicate_receipts=0, duplicate_deliveries=None, deferred_attempts=None))
         self.assertEqual((period["gap_declarations"], period["recorded_observations"]), (0, 0))

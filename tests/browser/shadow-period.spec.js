@@ -68,6 +68,7 @@ test("public poll evidence keeps historical unknowns and reconciles the selected
     await page.setViewportSize({width,height:844});
     await block.scrollIntoViewIfNeeded();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if(width>850) expect((await block.boundingBox()).width).toBeGreaterThan((await page.locator("#runs-list").boundingBox()).width);
     await block.screenshot({path:info.outputPath("coverage-"+width+".png")});
   }
   const panel=page.locator("#run-evidence details");

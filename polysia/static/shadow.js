@@ -45,7 +45,7 @@ function observationCoverage(coverage) {
   const polls = coverage.public_polls;
   const rows = [["Distinct recorded observations",coverage.recorded_observations],["Recorded gap declarations",coverage.gap_declarations]];
   if (polls) {
-    panel.append(element("p","Polymarket public activity and resolution reads for this run.", "hint"));
+    panel.append(element("p",polls.provider + " public activity, with resolution checks for open holdings.", "hint"));
     rows.unshift(["Completed public polls",polls.completed]);
     if (polls.completed) {
       rows.push(["First completed poll",observed(polls.first_receipt_ms)],["Last completed poll",observed(polls.last_receipt_ms)]);
