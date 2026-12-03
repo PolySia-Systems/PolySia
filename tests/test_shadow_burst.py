@@ -298,6 +298,35 @@ class ColdBurst(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "disputed"):
                     control(run, "resume")
 
+    def test_malformed_sdk_settlement_response_cannot_mature_prior_payout(self):
+        from polymarket.models.data.resolutions import Resolution
+
+        run = new_run()
+        with patch.object(shadow_public, "AsyncPublicClient", return_value=feed(21)):
+            shadow_public.poll(run)
+        before = report(run)["state"]
+        condition = before["lots"]["120"]["condition"]
+        stamp = datetime.now(timezone.utc).isoformat()
+        raw = dict(condition_id=condition, status="resolved", extended_review=False, was_disputed=False,
+                   new_version_q=False, last_update_timestamp=stamp, resolved_at=stamp, payouts=[1000000,0])
+        provider = feed(0)
+
+        async def resolution(**_query):
+            return [Resolution.parse_response(raw)]
+
+        provider.get_resolutions.side_effect = resolution
+        with patch.object(shadow_public, "AsyncPublicClient", return_value=provider):
+            shadow_public.poll(run)
+            due = report(run)["state"]["receivables"][0]["due_ms"]
+            raw["payouts"] = [1000000]
+            with patch.object(shadow_public, "now_ms", return_value=due):
+                shadow_public.poll(run)
+        after = report(run)
+        self.assertEqual(after["state"]["latest_resolution_evidence"][condition]["status"], "invalid")
+        self.assertEqual(Decimal(after["state"]["cash"]), Decimal(before["cash"]))
+        self.assertEqual(after["spendable_usd"], "0")
+        self.assertIn("120", after["state"]["disputes"])
+
     def test_sdk_decoded_off_grid_book_preserves_next_market_and_poll_receipt(self):
         from polymarket.models.clob.order_book import OrderBook
 

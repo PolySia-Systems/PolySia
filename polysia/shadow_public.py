@@ -7,7 +7,9 @@ import json
 from uuid import uuid4
 
 from polymarket import AsyncPublicClient, PolymarketError
+from polymarket.errors import UnexpectedResponseError
 from polymarket.models.data.activity import TradeActivity
+from pydantic import ValidationError
 
 from polysia.foundation import connect
 from polysia.public_identity import decimal_text, public_trade_key, same_source_facts
@@ -140,6 +142,11 @@ async def resolved_holdings(client, cfg, lots):
         try:
             async with asyncio.timeout(5):
                 resolutions = await client.get_resolutions(condition_ids=sorted(resolution_states))
+        except (UnexpectedResponseError, ValidationError) as exc:
+            # The SDK rejected the body before it could attribute trustworthy rows to conditions.
+            resolutions = ()
+            for evidence in resolution_states.values():
+                evidence.update(status="invalid", reason=type(exc).__name__)
         except (TimeoutError, PolymarketError) as exc:
             resolutions = ()
             for evidence in resolution_states.values():
