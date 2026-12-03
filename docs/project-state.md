@@ -1,6 +1,6 @@
-# PolySia — current project state
+# PolySia â€” current project state
 
-**Plan:** 2.0 — Greenfield Final
+**Plan:** 2.0 â€” Greenfield Final
 **Updated:** 2026-12-03
 **Product status:** Running Shadow release on Helsinki with public three-family discovery, saved drafts, watch-only accounts, single-strategy simulated copying, two-strategy shared replay, UTC holdings/settlement reports and operator backup/recovery. The wider M3/M5 scope and funded M4 remain open.
 **Current stage:** Laptop implementation and Helsinki qualification.
@@ -29,37 +29,13 @@ Record nonsecret identity and access references only. Secret values, database co
 
 ## 2. Current task
 
-**M1 product candidate** `205491f41b4a5a48f98c9b6b7c126c0845ce18ef` passed independent review in isolated Helsinki QA. See the [M1 evidence and finding](reviews/m1.md). M0 acceptance is recorded in [the foundation review](reviews/m0.md).
+**Primary assignment.** The owner adopted the [Section 8 execution runbook, revision 2.0](tasks/section-8.md). Deliver an installed Predictions strategy from selection through simulated entry, reduction, settlement and attributable reporting. Independent/shared portfolios, fault recovery and the Live prerequisites each retain their own acceptance gates. The acceptance index holds the earlier milestone evidence.
 
-**M2 product candidate** `d77ef80e73b19d19e17e44314dd8fd26fcfc90e7` passed independent review for the bounded nontrading copy cycle. See [the review](reviews/m2.md) and [operating commands](tasks/m2-shadow.md).
-
-**Supervised runner** Independent [process isolation and recovery evidence](reviews/m2-supervised-match.md) covers native matcher termination, timeout and independent sibling progress. Cold start can require a retry.
-
-**Accepted subsets** M3 public account viewing and M5 logical backup/restore passed independent review at `67fe0add32f27cd8a830fefe54d44fed500beacd`. See [watch and recovery evidence](reviews/watch-recovery.md).
-
-**M5 accepted subsets** The real three-family discovery journey, comparison, budget handoff, outage recovery and UTC cash export passed independent review at `84526198897953c2a4ab2c85732ee1ef99a16f89`. See [the scope and evidence](reviews/m5-discovery.md).
-
-**Public identity** The signer-to-trading-wallet lookup and its outage/overlap handling passed [independent review](reviews/m3-identity.md).
-
-**Shared replay** Two saved v1 drafts can share simulated capital and available depth in a bounded operator replay. The [independent review](reviews/m5-joint-shadow.md) includes database restart, restore and recovery isolation.
-
-**Owner backup** Browser download and independent CLI restore passed [independent review](reviews/m5-owner-backup.md).
-
-**Application updates** Owner-requested, operator-qualified application replacement and recovery passed [independent review](reviews/m5-release.md).
-
-**Workspace design** Operations and navigation passed [browser and independent design review](reviews/m5-workspace-design.md).
-
-**Owner replay and public observation** The installed [shared-account UI](reviews/m5-joint-owner-ui.md) and a bounded [public observation through zero-payout settlement](reviews/m5-forward-observation.md) passed independent review. The collection task finished with supervision off.
-
-**Financial reporting and replay** [Historical UTC holdings](reviews/m5-period-holdings.md) and [reuse of stored observations](reviews/m5-replay-source.md) passed their bounded independent reviews.
-
-**Public wallets** Independent [five-wallet valuation checks](reviews/m5-watch-overview.md) verified partial coverage, freshness, deduplication and reported USDC position value.
-
-**Current delivery** The [workspace migration](reviews/workspace-migration.md) passed independent installed qualification. Protected release `b7506964e9e8bff34bb83a6f8b54883a5b82132f` contains the accepted product. The [harness](reviews/current-harness.md) also passed the practical fresh-agent evaluation. The [exact-pair installation and recovery](reviews/workspace-migration.md#owner-installation-and-return) also passed.
+The executor owns the retained-run directory and the bounded comparison of native execution routes on the pinned engine (B). The coordinator owns public-evidence qualification (C), the shared policy and schema contracts, integration and release. A separate Sol executor owns [project hygiene](tasks/project-hygiene.md). Both acknowledged the priority transition on 3 December. Consequential candidates require fresh Astra review. The common scenario starts with `tests/fixtures/shadow-cycle.json` and the existing shared replay cases, then tests a fresh public sale, an unknown position basis, overlap and a restart at the durable intent boundary.
 
 **M3 access** The [account decision](tasks/m3-account.md#existing-account-authorization) records real public Deposit Wallet observations and independent review of private access options. The optional key-based observer is outside owner onboarding. Private order access and revocation remain unverified. Complete historical corrections, sustained monitoring and funded M4 remain open.
 
-**Resume** Helsinki owner application and worker both run protected release `b7506964e9e8bff34bb83a6f8b54883a5b82132f` in Shadow mode. The installation retained the original database and passed a read-only owner wallet journey. Use the private owner tunnel on 18765. The host retained the previous image and both [immutable operator directions](reviews/workspace-migration.md#owner-installation-and-return). Public coverage evidence for each Shadow run (A15/A16) is the next independent development packet. Distinguish recorded polls and gaps, unobserved deferrals and historical receipts missing optional counts. Use an isolated test namespace and preserve historical records.
+**Resume** Helsinki owner application and worker both run protected release `b7506964e9e8bff34bb83a6f8b54883a5b82132f` in Shadow mode. The installation retained the original database and passed a read-only owner wallet journey. Use the private owner tunnel on 18765. The host retained the previous image and both [immutable operator directions](reviews/workspace-migration.md#owner-installation-and-return). Public run coverage passed independent review at 6713939. The executor reached the retained run behind 53 newer runs on the isolated history installation at f63ea0f, with independent review pending. Section 8 B and C are in progress. The intended owner private grant and funded cycle remain outstanding.
 
 ## 3. Accepted planning decisions
 
