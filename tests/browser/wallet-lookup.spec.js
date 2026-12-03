@@ -93,12 +93,24 @@ test("overlapping lookup, keyboard handoff and explicit save on narrow and wide 
 test("classic explicit and unavailable bundle keep the lookup functional",async({page})=>{
   for(const path of ["/accounts?ui=classic","/accounts"]){
     await page.route("**/ui/workspace-*.js",route=>route.abort());
+    const signer="0x"+"4".repeat(40);
+    let modified={};
     await page.route("**/api/resolve-wallet?*",route=>route.fulfill({json:{
-      trading_wallet:"0x"+"5".repeat(40),wallet_type:null,observed_at:new Date().toISOString(),stale:false}}));
+      requested_address:signer,trading_wallet:"0x"+"5".repeat(40),wallet_type:null,
+      source:"Polymarket Gamma public profile",access:"view_only",observed_at:new Date().toISOString(),stale:false,...modified}}));
     await page.goto(path);
     await page.getByText("Find a trading wallet").click();
-    await page.getByLabel("Public signer or profile address").fill("0x"+"4".repeat(40));
-    await page.getByRole("button",{name:"Look up wallet"}).click();
+    await page.getByLabel("Public signer or profile address").fill(signer);
+    const submit=page.getByRole("button",{name:"Look up wallet"});
+    for (const bad of [{requested_address:"0x"+"6".repeat(40)},{wallet_type:"SESSION_SIGNER"},
+      {access:"authorized"},{observed_at:"2016-12-31T23:59:60Z"}]) {
+      modified={};await submit.click();
+      await expect(page.getByRole("button",{name:"Use this trading wallet"})).toBeVisible();
+      modified=bad;await submit.click();
+      await expect(page.locator("#lookup-result")).toContainText("could not be verified");
+      await expect(page.getByRole("button",{name:"Use this trading wallet"})).toHaveCount(0);
+    }
+    modified={};await submit.click();
     await page.getByRole("button",{name:"Use this trading wallet"}).click();
     await expect(page.getByLabel("Private label")).toBeFocused();
     await expect(page.locator("[data-wallet-ui=react]")).toHaveCount(0);

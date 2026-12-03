@@ -316,6 +316,18 @@ resolveForm.onsubmit = async event => {
   try {
     const result = await api("resolve-wallet?"+new URLSearchParams({address:input}));
     if (version !== lookupVersion) return;
+    // Classic mode also operates when generated JS is unavailable. Verify the
+    // public lookup contract before retaining a response or offering handoff.
+    if (!result || result.requested_address !== input || typeof result.trading_wallet !== "string"
+        || !/^0x[0-9a-f]{40}$/.test(result.trading_wallet) || result.access !== "view_only"
+        || result.source !== "Polymarket Gamma public profile" || typeof result.stale !== "boolean"
+        || ![null,"DEPOSIT_WALLET","POLY_PROXY","GNOSIS_SAFE"].includes(result.wallet_type)
+        || (result.trading_wallet === input && result.wallet_type !== null)
+        || typeof result.observed_at !== "string"
+        || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i.test(result.observed_at)
+        || !Number.isFinite(Date.parse(result.observed_at))) {
+      throw Object.assign(new Error("The public wallet evidence could not be verified."),{status:502});
+    }
     lastLookup = {input,result};
     renderLookup(result);
   } catch (error) {
