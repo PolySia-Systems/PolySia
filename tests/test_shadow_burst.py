@@ -127,6 +127,27 @@ class ColdBurst(unittest.TestCase):
                          duplicate_receipts=0, duplicate_deliveries=None, deferred_attempts=None))
         self.assertEqual((period["gap_declarations"], period["recorded_observations"]), (0, 0))
 
+    def test_one_market_outage_preserves_activity_and_independent_native_fill(self):
+        run = new_run()
+        client = feed(22)
+        get_market = client.get_market.side_effect
+
+        async def partial_outage(*, slug):
+            if slug == "m-120":
+                raise TimeoutError("synthetic market timeout")
+            return await get_market(slug=slug)
+
+        client.get_market.side_effect = partial_outage
+        with patch.object(shadow_public, "AsyncPublicClient", return_value=client):
+            receipt = shadow_public.poll(run)
+
+        snap = report(run, export=True)
+        self.assertEqual(receipt["observed"], 22)
+        self.assertFalse(snap["state"]["gap"])
+        self.assertEqual([intent["intent"]["asset"] for intent in snap["intents"]], ["121"])
+        self.assertTrue(snap["intents"][0]["result"]["fills"])
+        self.assertTrue(any("unavailable" in decision for decision in receipt["decisions"]))
+
     def test_failed_markets_and_books_consume_attempt_budget(self):
         run = new_run()
         client = feed(64,misses=True)

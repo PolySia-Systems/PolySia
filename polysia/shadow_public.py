@@ -6,7 +6,7 @@ from hashlib import sha256
 import json
 from uuid import uuid4
 
-from polymarket import AsyncPublicClient
+from polymarket import AsyncPublicClient, PolymarketError
 from polymarket.models.data.activity import TradeActivity
 
 from polysia.foundation import connect
@@ -17,15 +17,45 @@ from polysia.shadow_store import PollOwner, append, check_generation, now_ms, re
 ACTIVITY_PAGE_SIZE = 64
 
 
+async def executable_book(client, row):
+    """Return observed liquidity and a scoped provider failure for one market."""
+    try:
+        async with asyncio.timeout(4):
+            market = await client.get_market(slug=row.slug)
+            if (str(market.version) != "v2" or market.condition_id != row.condition_id
+                    or market.state.accepting_orders is not True or market.state.closed is not False
+                    or row.outcome_index not in (0, 1)):
+                return None, None
+            outcome = (market.outcomes.yes, market.outcomes.no)[row.outcome_index]
+            if outcome.position_id != row.asset_id or outcome.label != row.outcome:
+                return None, None
+            book = await client.get_order_book(asset_id=row.asset_id)
+            received = now_ms()
+    except (TimeoutError, PolymarketError) as exc:
+        return None, "market evidence unavailable: " + type(exc).__name__
+
+    if (book.asset_id != row.asset_id or book.condition_id != row.condition_id
+            or not book.timestamp or not book.asks or not book.bids):
+        return None, None
+    bid, ask = book.bids[-1], book.asks[-1]
+    return dict(bid=str(bid.price), ask=str(ask.price),
+                bid_size=format(bid.size.quantize(Decimal(".01"), rounding=ROUND_DOWN), "f"),
+                ask_size=format(ask.size.quantize(Decimal(".01"), rounding=ROUND_DOWN), "f"),
+                minimum=str(book.min_order_size), tick=str(book.tick_size), received_ms=received,
+                source_ms=int(book.timestamp.timestamp() * 1000), hash=book.hash), None
+
+
 async def fetch(cfg, floor_ms, lots):
-    async with asyncio.timeout(16), AsyncPublicClient() as client:
-        page = await client.list_activity(user=cfg["leader"], sort_direction="DESC", page_size=ACTIVITY_PAGE_SIZE,
-                                          start=floor_ms // 1000).first_page()
+    async with AsyncPublicClient() as client:
+        async with asyncio.timeout(16):
+            page = await client.list_activity(user=cfg["leader"], sort_direction="DESC", page_size=ACTIVITY_PAGE_SIZE,
+                                              start=floor_ms // 1000).first_page()
         if len(page.items) > ACTIVITY_PAGE_SIZE:
             raise ValueError("Activity response exceeds the requested page size")
         arrival = now_ms()
         rows = []
-        books = {}
+        requested = {}
+        waiting = []
         for row in reversed(page.items):
             if row.wallet.lower() != cfg["leader"]:
                 raise ValueError("Activity includes another participant")
@@ -41,35 +71,30 @@ async def fetch(cfg, floor_ms, lots):
                              slug=row.slug, condition=str(row.condition_id), outcome_index=row.outcome_index)
                 if (event["side"] == "BUY" and not page.next_cursor and
                         floor_ms < source_ms <= arrival and arrival - source_ms <= MAX_DELAY_MS):
-                    key = (row.asset_id, row.condition_id, row.slug, row.outcome)
-                    if key not in books and len(books) < 4:
-                        market = await client.get_market(slug=row.slug)
-                        if (str(market.version) == "v2" and market.condition_id == row.condition_id
-                                and market.state.accepting_orders is True and market.state.closed is False
-                                and row.outcome_index in (0, 1)
-                                and (market.outcomes.yes, market.outcomes.no)[row.outcome_index].position_id == row.asset_id
-                                and (market.outcomes.yes, market.outcomes.no)[row.outcome_index].label == row.outcome):
-                            book = await client.get_order_book(asset_id=row.asset_id)
-                            received = now_ms()
-                            if (book.asset_id == row.asset_id and book.condition_id == row.condition_id
-                                    and book.timestamp and book.asks and book.bids):
-                                bid, ask = book.bids[-1], book.asks[-1]
-                                books[key] = dict(bid=str(bid.price), ask=str(ask.price), bid_size=format(
-                                    bid.size.quantize(Decimal(".01"), rounding=ROUND_DOWN), "f"),
-                                    ask_size=format(ask.size.quantize(Decimal(".01"),
-                                                                    rounding=ROUND_DOWN), "f"),
-                                    minimum=str(book.min_order_size), tick=str(book.tick_size),
-                                    received_ms=received, source_ms=int(book.timestamp.timestamp() * 1000),
-                                    hash=book.hash)
-                        books.setdefault(key, None)
-                    event["book"] = books.get(key)
+                    key = (row.asset_id, row.condition_id, row.slug, row.outcome, row.outcome_index)
+                    if key in requested or len(requested) < 4:
+                        requested.setdefault(key, row)
+                        waiting.append((key, event))
             rows.append(event)
+        results = await asyncio.gather(*(executable_book(client, row) for row in requested.values()))
+        books = dict(zip(requested, results, strict=True))
+        for key, event in waiting:
+            book, issue = books[key]
+            event["book"] = book
+            if issue:
+                event["book_issue"] = issue
         open_lots = {asset: lot for asset, lot in lots.items()
                      if lot.get("condition") and not lot["resolved"] and Decimal(lot["size"]) > 0}
         resolution_states = {}
         if open_lots:
-            resolutions = await client.get_resolutions(condition_ids=sorted({lot["condition"] for lot in open_lots.values()}))
             resolution_states = {lot["condition"]: {"status": "unavailable"} for lot in open_lots.values()}
+            try:
+                async with asyncio.timeout(5):
+                    resolutions = await client.get_resolutions(condition_ids=sorted(resolution_states))
+            except (TimeoutError, PolymarketError) as exc:
+                resolutions = ()
+                for evidence in resolution_states.values():
+                    evidence["reason"] = type(exc).__name__
             for resolved in resolutions:
                 if resolved.condition_id not in resolution_states:
                     continue
