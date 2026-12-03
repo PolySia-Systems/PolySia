@@ -12,6 +12,13 @@ from polysia.foundation import connect
 
 PERIODS = ("day", "week", "month", "all")
 DRAFT_FIELDS = ("id", "revision", "address", "name", "budget_usd", "entry_usd")
+EXIT_RULES = {
+    1: "Hold eligible positions through resolution.",
+    3: ("On a strictly later, fresh sale by this trader in the same outcome, request an exit "
+        "of the remaining copied shares. Partial fills leave the rest exposed. "
+        "Tied timestamps, missing evidence or an ineligible price cannot trigger a fill."),
+}
+
 
 
 def migrate(db):
@@ -33,7 +40,7 @@ def migrate(db):
             name text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
             budget_usd numeric(10,2) NOT NULL CHECK (budget_usd > 0 AND budget_usd <= 1000000),
             entry_usd numeric(10,2) NOT NULL CHECK (entry_usd > 0 AND entry_usd <= budget_usd),
-            policy_version integer NOT NULL DEFAULT 1 CHECK (policy_version = 1),
+            policy_version integer NOT NULL DEFAULT 1 CHECK (policy_version IN (1, 3)),
             updated_at timestamptz NOT NULL DEFAULT now()
         )
     """)
@@ -75,7 +82,7 @@ def money(raw, label):
 
 
 def draft_definition(body):
-    if set(body) != set(DRAFT_FIELDS):
+    if set(body) - {"policy_version"} != set(DRAFT_FIELDS):
         raise DiscoveryError(400, "The draft fields are incomplete or unsupported.")
     try:
         draft_id = str(UUID(str(body["id"])))
@@ -88,17 +95,24 @@ def draft_definition(body):
     entry = money(body["entry_usd"], "entry size")
     if Decimal(entry) > Decimal(budget):
         raise DiscoveryError(400, "The entry size exceeds the strategy budget. Reduce the entry or edit the budget.")
-    return dict(id=draft_id, revision=revision_value(body["revision"]), address=address_value(body["address"]),
-                name=name.strip(), budget_usd=budget, entry_usd=entry)
+    draft = dict(id=draft_id, revision=revision_value(body["revision"]), address=address_value(body["address"]),
+                 name=name.strip(), budget_usd=budget, entry_usd=entry)
+    if "policy_version" in body:
+        policy = body["policy_version"]
+        if type(policy) is not int or policy not in EXIT_RULES:
+            raise DiscoveryError(400, "Choose a supported Predictions exit policy.")
+        draft["policy_version"] = policy
+    return draft
 
 
 def with_preview(draft):
-    return dict(draft, preview=(
+    policy = draft.get("policy_version", 1)
+    return dict(draft, policy_version=policy, preview=(
         f"{draft['name']} follows {draft['address']} in Predictions. "
         f"Plan up to ${draft['entry_usd']} per first eligible buy in each outcome, "
         f"within a total simulated budget of ${draft['budget_usd']} including costs. "
         "Skip repeats and entries that cannot fit the remaining budget or market minimum. "
-        "Hold eligible positions through resolution; the entire allocated stake is at risk. "
+        f"{EXIT_RULES[policy]} The entire allocated stake is at risk. "
         "Draft only. No account is attached and no run or redemption is active."
     ))
 
@@ -113,8 +127,8 @@ def workspace():
     with connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         period, revision = db.execute("SELECT period,revision FROM discovery_settings WHERE singleton").fetchone()
-        drafts = [with_preview(dict(zip(DRAFT_FIELDS, row))) for row in db.execute(
-            "SELECT id::text,revision,address,name,budget_usd::text,entry_usd::text "
+        drafts = [with_preview(dict(zip((*DRAFT_FIELDS, "policy_version"), row, strict=True))) for row in db.execute(
+            "SELECT id::text,revision,address,name,budget_usd::text,entry_usd::text,policy_version "
             "FROM discovery_drafts ORDER BY updated_at DESC,id"
         )]
         return dict(period=period, revision=revision, selections=saved_selections(db), drafts=drafts)
@@ -130,21 +144,26 @@ def save_selection(evidence):
 
 
 def save_draft(draft):
+    # Older clients omit the exit rule. Only drafts with the original rule can be edited that way.
+    explicit_policy = "policy_version" in draft
+    draft = dict(draft, policy_version=draft.get("policy_version", 1))
     with connect() as db:
         if not db.execute("SELECT 1 FROM discovery_selections WHERE address=%s", (draft["address"],)).fetchone():
             raise DiscoveryError(400, "Save this trader to your workspace before saving the draft.")
         if draft["revision"] == 0:
             result = db.execute("""
-                INSERT INTO discovery_drafts(id,revision,address,name,budget_usd,entry_usd)
-                VALUES (%(id)s,1,%(address)s,%(name)s,%(budget_usd)s,%(entry_usd)s)
+                INSERT INTO discovery_drafts(id,revision,address,name,budget_usd,entry_usd,policy_version)
+                VALUES (%(id)s,1,%(address)s,%(name)s,%(budget_usd)s,%(entry_usd)s,%(policy_version)s)
                 ON CONFLICT (id) DO NOTHING RETURNING revision
             """, draft)
         else:
             result = db.execute("""
                 UPDATE discovery_drafts SET revision=revision+1, address=%(address)s,
-                    name=%(name)s, budget_usd=%(budget_usd)s, entry_usd=%(entry_usd)s, updated_at=now()
-                WHERE id=%(id)s AND revision=%(revision)s RETURNING revision
-            """, draft)
+                    name=%(name)s, budget_usd=%(budget_usd)s, entry_usd=%(entry_usd)s,
+                    policy_version=%(policy_version)s, updated_at=now()
+                WHERE id=%(id)s AND revision=%(revision)s AND (%(explicit_policy)s OR policy_version=1)
+                RETURNING revision
+            """, dict(draft, explicit_policy=explicit_policy))
         row = result.fetchone()
         if row is None:
             raise DiscoveryError(409, "This draft has changed. Reload your workspace before saving again.")

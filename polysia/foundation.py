@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 import psycopg
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def validate_mode():
@@ -72,8 +72,9 @@ def migrate():
         versions = [row[0] for row in db.execute("SELECT version FROM schema_migrations ORDER BY version")]
         if not versions:
             db.execute("CREATE TABLE foundation_probes (id uuid PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now())")
-            db.execute("INSERT INTO schema_migrations VALUES (%s)", (SCHEMA_VERSION,))
-        elif versions != [SCHEMA_VERSION]:
+            db.execute("INSERT INTO schema_migrations VALUES (1)")
+            versions = [1]
+        elif versions not in ([1], [1, SCHEMA_VERSION]):
             raise RuntimeError("Unknown schema revision. Use the matching application build.")
         if find_spec("polysia.discovery_schema") is not None:
             from polysia import discovery_schema
@@ -84,6 +85,14 @@ def migrate():
         shadow_store.migrate(db)
         from polysia import joint_shadow
         joint_shadow.migrate(db)
+        if versions == [1]:
+            db.execute("""
+                ALTER TABLE discovery_drafts
+                    DROP CONSTRAINT discovery_drafts_policy_version_check,
+                    ADD CONSTRAINT discovery_drafts_policy_version_check CHECK (policy_version IN (1, 3))
+            """)
+            db.execute("INSERT INTO schema_migrations VALUES (%s)", (SCHEMA_VERSION,))
+
 
 
 @cache

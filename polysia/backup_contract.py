@@ -10,10 +10,11 @@ HEADER = b"-- PolySia Shadow workspace backup v1\n"
 # when the source introduces another store that would need a recovery contract.
 CHECK = """
 DO $guard$
+DECLARE revisions integer[];
 BEGIN
+    SELECT array_agg(version ORDER BY version) INTO revisions FROM public.schema_migrations;
     IF current_setting('server_version_num')::integer / 10000 <> 18
-       OR (SELECT array_agg(version ORDER BY version) FROM public.schema_migrations)
-           IS DISTINCT FROM ARRAY[1]
+       OR (revisions IS DISTINCT FROM ARRAY[1] AND revisions IS DISTINCT FROM ARRAY[1,2])
        OR (SELECT array_agg(n.nspname || '.' || c.relname ORDER BY n.nspname, c.relname)
            FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
            WHERE c.relkind IN ('r','p','f','m') AND n.nspname !~ '^pg_'
@@ -24,6 +25,13 @@ BEGIN
           OR (config->>'source' IN ('public','replay')) IS DISTINCT FROM true
           OR jsonb_typeof(state) IS DISTINCT FROM 'object')
     THEN RAISE EXCEPTION 'Unsupported workspace storage or execution mode';
+    END IF;
+    IF revisions = ARRAY[1,2] AND
+       (to_regclass('public.shadow_joint_replays') IS NULL OR to_regclass('public.watched_wallets') IS NULL
+        OR NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='public.discovery_drafts'::regclass
+                       AND conname='discovery_drafts_policy_version_check' AND convalidated
+                       AND pg_get_expr(conbin,conrelid)='(policy_version = ANY (ARRAY[1, 3]))')) THEN
+        RAISE EXCEPTION 'Missing current strategy constraint or workspace table';
     END IF;
     IF to_regclass('public.shadow_joint_replays') IS NOT NULL THEN
         IF EXISTS (SELECT FROM public.shadow_joint_replays

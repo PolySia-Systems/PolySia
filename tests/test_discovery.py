@@ -48,6 +48,16 @@ class DiscoveryTests(unittest.TestCase):
                 body["entry_usd"] = entry
                 self.assertEqual(self.request("POST", "/api/preview", json.dumps(body).encode())[0], 400)
 
+    def test_versioned_exit_policy_changes_preview_and_rejects_unknown_rules(self):
+        for version in (2, 4, "3", True, 3.0):
+            body = dict(draft(), policy_version=version)
+            with self.subTest(version=version):
+                self.assertEqual(self.request("POST", "/api/preview", json.dumps(body).encode())[0], 400)
+        status, response = self.request("POST", "/api/preview", json.dumps(dict(draft(), policy_version=3)).encode())
+        self.assertEqual(status, 200)
+        self.assertIn("strictly later, fresh sale", response["preview"])
+        self.assertIn("Partial fills", response["preview"])
+
     def test_mutation_requires_http_loopback_origin_and_host(self):
         for origin, host in [(None, "localhost"), ("https://localhost", "localhost"),
                              ("http://example.test", "localhost"), ("http://example.test", "example.test"),
@@ -137,6 +147,16 @@ class PostgresTests(unittest.TestCase):
             self.assertEqual(len(workspace["drafts"]), 1)
             self.assertIn("$50.00", workspace["drafts"][0]["preview"])
             self.assertEqual(workspace["drafts"][0]["revision"], 2)
+
+            exit_draft = store.save_draft(dict(body, revision=2, policy_version=3))
+            self.assertEqual(exit_draft["policy_version"], 3)
+            with self.assertRaises(data.DiscoveryError) as old_client:
+                store.save_draft(dict(body, revision=3))
+            self.assertEqual(old_client.exception.status, 409)
+            self.assertEqual(store.workspace()["drafts"][0]["policy_version"], 3)
+            duplicate = store.save_draft(dict(body, id=str(uuid4()), revision=0, policy_version=3))
+            self.assertNotEqual(duplicate["id"], exit_draft["id"])
+            self.assertEqual(duplicate["revision"], 1)
 
     @staticmethod
     def drop(schema):
