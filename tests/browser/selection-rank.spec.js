@@ -99,3 +99,24 @@ test("inconsistent status, movement and clocks retain the last verified receipt"
   await expect(page.getByRole("heading",{name:"Rank unchanged"})).toBeVisible();
   await expect(page.getByRole("status")).toBeEmpty();
 });
+
+test("opening a saved workspace defers leaderboard reads until Discovery is visible", async ({ page }) => {
+  const reads = [];
+  await page.route("**/api/workspace", route => route.fulfill({ json: {
+    period: "month", revision: 1, selections: [], drafts: [],
+  } }));
+  await page.route("**/api/leaderboard?**", route => {
+    reads.push(new URL(route.request().url()).searchParams.get("period"));
+    return route.fulfill({ json: { rows: [] } });
+  });
+  await page.goto("/#saved");
+  await expect(page.getByText("Your saved strategy drafts will appear here.")).toBeVisible();
+  expect(reads).toEqual([]);
+  await page.getByRole("link", { name: "Discovery", exact: true }).click();
+  await expect(page.getByText("No traders returned for this period.")).toBeVisible();
+  expect(reads).toEqual(["month"]);
+  await page.getByRole("link", { name: "Saved workspace", exact: true }).click();
+  await page.getByRole("link", { name: "Discovery", exact: true }).click();
+  await expect(page.getByText("No traders returned for this period.")).toBeVisible();
+  expect(reads).toEqual(["month"]);
+});
