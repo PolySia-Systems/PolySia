@@ -8,10 +8,10 @@ import psycopg
 
 from polysia import discovery_data as data, discovery_schema as store
 from polysia.discovery_data import DiscoveryError
-from polysia import explore, joint_workspace, release_request, shadow_workspace, watch_accounts
+from polysia import explore, joint_workspace, release_request, selection_review, shadow_workspace, watch_accounts
 
 
-ROUTES = {"leaderboard": "GET", "trader": "GET", "workspace": "GET", "selection": "POST",
+ROUTES = {"selection-review": "GET", "leaderboard": "GET", "trader": "GET", "workspace": "GET", "selection": "POST",
           "draft": "POST", "preview": "POST", "settings": "POST"}
 
 
@@ -110,6 +110,9 @@ def _dispatch(handler, method, name):
         return release_request.notice()
     if name in explore.ROUTES:
         return explore.dispatch(name, query)
+    if name == "selection-review":
+        _fields(query, ("address",), ("address",))
+        return selection_review.review(store.address_value(query["address"]))
     if name == "workspace":
         _fields(query, ())
         return store.workspace()
