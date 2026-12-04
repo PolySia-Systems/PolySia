@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 
 from polysia.foundation import connect, validate_mode
 from polysia.public_identity import public_trade_key, same_source_facts
-from polysia.shadow_capacity import ordinary_room, remember_omitted_sale, sale_identity
+from polysia.shadow_capacity import omitted_sale, ordinary_room, remember_omitted_sale
 from polysia.shadow_store import PollOwner, append, check_generation, now_ms, read, save
 
 D = Decimal
@@ -461,8 +461,7 @@ def decide(db, run_id, cfg, state, event, superseded):
                 return "sale outcome identity differs from copied holding"
             if event["source_ms"] <= lot["source_entry_ms"]:
                 return "sale precedes copied entry or source ordering is ambiguous"
-            if (event["source_ms"] <= lot.get("omitted_sale_through_ms", 0)
-                    or (lot.get("omitted_sales") and sale_identity(event) in lot["omitted_sales"])):
+            if omitted_sale(lot, event):
                 return "sale at or before omitted source evidence; wait for a later eligible sale"
     if cfg["policy"] == 2 and not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,120}", str(event.get("source_lot") or "")):
         return "missing source lot attribution"

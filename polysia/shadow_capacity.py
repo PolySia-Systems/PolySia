@@ -19,11 +19,38 @@ def sale_identity(event):
     return event["id"]
 
 
+def future_sale_slot(event):
+    # Include the claimed source time. An unrelated trade cannot inherit a
+    # global cutoff merely by arriving after a malformed far-future timestamp.
+    key = f'{sale_identity(event)}/{event["source_ms"]}'.encode()
+    return sha256(key).hexdigest()[:2]
+
+
+def omitted_sale(lot, event):
+    observed = event["source_ms"]
+    if observed <= lot.get("omitted_sale_through_ms", 0) or (
+            lot.get("omitted_sales") and sale_identity(event) in lot["omitted_sales"]):
+        return True
+    future = lot.get("future_sale_slots")
+    if future and (span := future.get(future_sale_slot(event))):
+        return span[0] <= observed <= span[1]
+    return False
+
+
 def remember_omitted_sale(lot, event, max_age_ms):
     """Prevent re-pricing a rejected delivery for its remaining actionable life."""
     oldest = event["received_ms"] - max_age_ms
-    recent = {key: when for key, when in lot.get("omitted_sales", {}).items() if when >= oldest}
     observed = event["source_ms"]
+    if observed > event["received_ms"]:
+        # A far-future claim must remain inert when redelivered. Keep fixed
+        # identity/time hash slots, independently of the ordinary recent IDs.
+        # Collisions conservatively exclude only that slot within its span.
+        future = lot.setdefault("future_sale_slots", {})
+        slot = future_sale_slot(event)
+        lower, upper = future.get(slot, (observed, observed))
+        future[slot] = [min(lower, observed) if upper >= oldest else observed, max(upper, observed)]
+        return
+    recent = {key: when for key, when in lot.get("omitted_sales", {}).items() if oldest <= when <= event["received_ms"]}
     if oldest <= observed:
         if len(recent) < 64 or sale_identity(event) in recent:
             recent[sale_identity(event)] = observed
