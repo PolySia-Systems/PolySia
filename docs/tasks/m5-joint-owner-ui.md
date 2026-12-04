@@ -1,5 +1,7 @@
 # Owner controls for a two-strategy Shadow replay
 
+This record preserves the scope and commands used for the revisions below. See the [subsequent review](../reviews/m5-joint-owner-ui.md) for its disposition and [project state](../project-state.md) for active assignments.
+
 Base `2fe12e0`, integrated with protected main `12f91f7` on the isolated `codex/joint-owner-ui` branch. Executable candidate `ca1da20df7bdafa7c2acd66b0babdee6a451d958`. The finite outcome covers the owner UI portions of Q01, A05, A10, A14 and A16. The owner selects two saved v1 revisions, one amount of hypothetical starting cash, one UTC start and one local tape. Scope excludes venue access, live accounts, funded actions, multi-user access and broader economic claims. The coordinator and independent reviewer own acceptance.
 
 ## Behavior and evidence boundaries
@@ -30,4 +32,4 @@ From `tests/browser` on the laptop, `npm ci --ignore-scripts --no-audit` and `np
 
 An in-process matcher passed a single buy but crashed the threaded web server when a later request created a new native engine on a different request thread. The host kernel recorded faults in the pinned native extension and the application exited 139. Isolating native execution corrected that failure. A first cold-process-per-match implementation incurred repeated startup overhead under shared-host load; the final implementation reuses one capped child.
 
-Independent review of `e01d241e` found that a second deliberate identical launch reopened the old account and the UI confused historical purchase cost with an open position after payout. Those findings drove the final browser regressions. Independent verdict, trusted integration and any further cross-surface qualification are coordinator work. The dedicated QA database and raw synthetic evidence are retained. The screen implements recorded v1 replay only.
+Independent review of `e01d241e` found that a second deliberate identical launch reopened the old account and the UI confused historical purchase cost with an open position after payout. Those findings drove the final browser regressions. Independent verdict, trusted integration and any further cross-surface qualification are coordinator work. The screen implements recorded v1 replay only.

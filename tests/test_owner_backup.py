@@ -44,7 +44,9 @@ def request(port, path, body=None):
 @unittest.skipUnless(os.getenv("POLYSIA_BACKUP_TEST_DB") == "1", "requires isolated PostgreSQL")
 class Archive(unittest.TestCase):
     def test_readiness_rejects_missing_table_and_wrong_column_type(self):
-        self.assertTrue(foundation.status()["ready"])
+        state = foundation.status()
+        self.assertTrue(state["ready"])
+        self.assertEqual(state["schema"], foundation.SCHEMA_VERSION)
         for alter, restore, error in (
             ("ALTER TABLE watched_wallets RENAME TO readiness_test_wallets",
              "ALTER TABLE readiness_test_wallets RENAME TO watched_wallets", "schema_missing"),
@@ -184,10 +186,17 @@ class Archive(unittest.TestCase):
 
     def test_one_snapshot_for_guard_and_dump(self):
         before, after = uuid4(), uuid4()
-        foundation.write_probe(before)
+
+        def add_wallet(key, suffix):
+            with foundation.connect() as db:
+                db.execute("INSERT INTO watched_wallets VALUES (%s,%s,%s)",
+                           (key, "0x" + key.hex + suffix, "Backup snapshot fixture"))
+
+        add_wallet(before, "00000001")
         original = subprocess.run
+
         def concurrent_write(*args, **kwargs):
-            foundation.write_probe(after)
+            add_wallet(after, "00000002")
             return original(*args, **kwargs)
         try:
             with patch.object(backup.subprocess, "run", side_effect=concurrent_write), backup.archive() as (f, n, _):
@@ -197,9 +206,9 @@ class Archive(unittest.TestCase):
                 self.assertNotIn(str(after).encode(), data)
         finally:
             with foundation.connect() as db:
-                db.execute("DELETE FROM foundation_probes WHERE id IN (%s,%s)", (before, after))
+                db.execute("DELETE FROM watched_wallets WHERE id IN (%s,%s)", (before, after))
 
-    def test_migration_lock_and_unknown_storage_fail_closed(self):
+    def test_schema_lock_and_unknown_storage_fail_closed(self):
         with foundation.connect() as db:
             db.execute("SELECT pg_advisory_xact_lock(81074001)")
             with self.assertRaises(backup.BackupBusy), backup.archive():

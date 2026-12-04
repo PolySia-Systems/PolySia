@@ -7,10 +7,10 @@
 <p id="feedback" role="status"></p>
 <div class="joint-layout">
 <aside class="panel stack">
-<h2>Open a replay</h2><form id="open"><label for="saved">Saved replays</label><select id="saved" required><option value="">Select a replay</option></select><button class="outline">Open replay</button></form>
+<h2>Open a replay</h2><form id="open"><label for="saved">Saved replays</label><select id="saved" required><option value="">Select a replay</option></select><button class="outline">Open replay</button> <button type="button" class="outline" id="older" hidden>Load older replays</button></form>
 <details id="setup" open><summary>Create a replay</summary>
 <form id="create">
-<p id="draft-help" class="hint">Choose two saved hold-through-resolution drafts.</p>
+<p id="draft-help" class="hint">Choose two saved strategies to share simulated cash and book depth.</p>
 <label>First strategy<select required id="first"></select></label>
 <label>Second strategy<select required id="second"></select></label>
 <label>Shared starting cash (USD)<input required id="cash" type="text" inputmode="decimal" placeholder="20.00" pattern="[0-9]+([.][0-9]{1,2})?"></label>
@@ -27,7 +27,7 @@
 <button id="launch">Create simulated replay</button>
 <p class="hint">Each confirmed creation starts a separate simulated account, including repeated experiments with the same inputs.</p>
 </form></details>
-<a href="/#saved">Manage saved drafts</a>
+<a href="/joint-shadow?forward">Open shared Shadow accounts</a><br><a href="/#saved">Manage saved drafts</a>
 </aside>
 <section class="panel stack" aria-labelledby="account-heading"><h2 id="account-heading" tabindex="-1">Account evidence</h2>
 <p id="empty">Open a saved replay or create one to inspect the shared account.</p>
@@ -39,6 +39,6 @@
 <h3>Strategy allocations</h3><div id="members"></div>
 <h3>Decision history</h3><ol reversed id="history"></ol>
 <details><summary>Model and input identity</summary><p id="assumptions"></p><p id="source-origin"></p><p id="fingerprint" class="wallet"></p></details>
-<a id="export" download>Download full replay evidence</a>
+<a id="period">View UTC period report</a> · <a id="export" download>Download full replay evidence</a>
 </div></section>
 </div></main></body></html>

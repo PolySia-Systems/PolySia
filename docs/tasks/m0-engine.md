@@ -1,5 +1,7 @@
 # M0 engine and public-market evidence
 
+This record preserves the scope and commands used for the revisions below. See the [subsequent review](../reviews/m0.md) for its disposition and [project state](../project-state.md) for active assignments.
+
 G00 executor record, 2026-12-02 UTC. Scope is one approved synthetic copy fixture, one backtest fill, one bounded public SDK market query and the installed Nautilus adapter's independent retrieval. Base for integration is `6802ad4342bb50f7d20b736133b4a3cee1471b25`. The coordinator owns the frozen candidate and independent verdict in the project state. The executor acknowledged contract `7c8fbeb` and applied its separate SDK evidence requirement, integrated as `725febe`.
 
 ## Installed dependencies

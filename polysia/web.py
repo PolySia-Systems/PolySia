@@ -3,10 +3,10 @@
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from polysia import discovery_web, workspace_api
-from polysia.foundation import migrate, status
+from polysia.foundation import initialize_schema, status
 
 
 OPERATIONS_SHELL = Path(__file__).with_name("operations_app.html")
@@ -41,8 +41,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self, method):
         path = urlsplit(self.path).path
-        if method == "GET" and path in ("/selection-review", "/accounts"):
+        forward = path == "/joint-shadow" and "forward" in parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        if method == "GET" and (path in ("/selection-review", "/accounts", "/joint-period") or forward):
             title, mount = ("Wallets", "wallets") if path == "/accounts" else ("Saved rank review", "selection-review")
+            if path == "/joint-period":
+                title, mount = "Shared account period report", "joint-period"
+            elif forward:
+                title, mount = "Shared Shadow accounts", "joint-forward"
             shell = discovery_web.read_asset(WORKSPACE_SHELL)
             if not shell or discovery_web.missing_entry_assets():
                 return self.frontend_unavailable()
@@ -85,7 +90,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    migrate()
+    initialize_schema()
     with ThreadingHTTPServer(("0.0.0.0", 8000), Handler) as server:
         print("PolySia development HTTP service listening on port 8000. Check /health for readiness.", flush=True)
         server.serve_forever()

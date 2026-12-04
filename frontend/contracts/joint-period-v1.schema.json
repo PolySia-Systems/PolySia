@@ -1,0 +1,527 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "PeriodFlows": {
+      "type": "object",
+      "properties": {
+        "buy_gross_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "sale_gross_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "fees_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "returned_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        }
+      },
+      "required": [
+        "buy_gross_usd",
+        "sale_gross_usd",
+        "fees_usd",
+        "returned_usd"
+      ]
+    },
+    "PeriodAsset": {
+      "type": "object",
+      "properties": {
+        "open_units": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "purchase_cost_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "fees_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "receivable_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "returned_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "settlement": {
+          "enum": [
+            "unresolved",
+            "awaiting_return",
+            "returned",
+            "disputed",
+            null
+          ]
+        }
+      },
+      "required": [
+        "open_units",
+        "purchase_cost_usd",
+        "fees_usd",
+        "receivable_usd",
+        "returned_usd",
+        "settlement"
+      ]
+    },
+    "PeriodMember": {
+      "type": "object",
+      "properties": {
+        "available_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "reserved_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "fees_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "assets": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PeriodAsset"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "buy_gross_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "sale_gross_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "returned_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "receivable_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "pending_intents": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "commitments": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PeriodCommitment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "available_usd",
+        "reserved_usd",
+        "fees_usd",
+        "assets",
+        "buy_gross_usd",
+        "sale_gross_usd",
+        "returned_usd",
+        "receivable_usd",
+        "pending_intents",
+        "commitments"
+      ]
+    },
+    "PeriodBalance": {
+      "type": "object",
+      "properties": {
+        "cash_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "reserved_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "spendable_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "receivable_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "fees_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "pending_intents": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "members": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PeriodMember"
+          }
+        },
+        "buy_gross_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "sale_gross_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "returned_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        }
+      },
+      "required": [
+        "cash_usd",
+        "reserved_usd",
+        "spendable_usd",
+        "receivable_usd",
+        "fees_usd",
+        "pending_intents",
+        "members",
+        "buy_gross_usd",
+        "sale_gross_usd",
+        "returned_usd"
+      ]
+    },
+    "PeriodActivity": {
+      "type": "object",
+      "properties": {
+        "buy_gross_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "sale_gross_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "fees_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "returned_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "members": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PeriodFlows"
+          }
+        }
+      },
+      "required": [
+        "buy_gross_usd",
+        "sale_gross_usd",
+        "fees_usd",
+        "returned_usd",
+        "members"
+      ]
+    },
+    "PeriodAmount": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^-?[0-9]+(\\.[0-9]+)?$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "PeriodCommitment": {
+      "type": "object",
+      "properties": {
+        "asset": {
+          "type": "string",
+          "minLength": 1
+        },
+        "side": {
+          "enum": [
+            "BUY",
+            "SELL"
+          ]
+        },
+        "requested_units": {
+          "$ref": "#/$defs/PeriodAmount"
+        },
+        "reserved_usd": {
+          "$ref": "#/$defs/PeriodAmount"
+        }
+      },
+      "required": [
+        "asset",
+        "side",
+        "requested_units",
+        "reserved_usd"
+      ]
+    },
+    "PeriodTimestamp": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 8640000000000000
+    }
+  },
+  "type": "object",
+  "properties": {
+    "joint_replay": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "mode": {
+      "enum": [
+        "joint_shadow_replay",
+        "joint_shadow_forward"
+      ]
+    },
+    "member_names": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "period": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "through": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "as_of_ms": {
+          "$ref": "#/$defs/PeriodTimestamp"
+        },
+        "end_exclusive_ms": {
+          "$ref": "#/$defs/PeriodTimestamp"
+        },
+        "time_basis": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "reconciled",
+            "incomplete"
+          ]
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "opening": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PeriodBalance"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "closing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PeriodBalance"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "activity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PeriodActivity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "decisions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "sequence": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "minLength": 1
+              },
+              "member": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "occurred_ms": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/PeriodTimestamp"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "earliest_ms": {
+                "$ref": "#/$defs/PeriodTimestamp"
+              },
+              "latest_ms": {
+                "$ref": "#/$defs/PeriodTimestamp"
+              },
+              "evidence": {
+                "type": "object"
+              },
+              "observation": {
+                "anyOf": [
+                  {
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "asset": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "intent_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "sequence",
+              "kind",
+              "member",
+              "occurred_ms",
+              "earliest_ms",
+              "latest_ms",
+              "evidence",
+              "observation",
+              "asset",
+              "intent_id",
+              "source_id"
+            ]
+          }
+        },
+        "valuation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "from",
+        "through",
+        "as_of_ms",
+        "end_exclusive_ms",
+        "time_basis",
+        "status",
+        "limitations",
+        "opening",
+        "closing",
+        "activity",
+        "decisions",
+        "valuation"
+      ]
+    },
+    "revisions": {
+      "type": "object",
+      "minProperties": 2,
+      "maxProperties": 2,
+      "propertyNames": {
+        "format": "uuid",
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "policy": {
+      "type": "object",
+      "properties": {
+        "engine": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "model_version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "fee_model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "settlement_model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "snapshot_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "engine",
+        "model_version",
+        "fee_model",
+        "settlement_model",
+        "snapshot_sha256"
+      ]
+    }
+  },
+  "required": [
+    "joint_replay",
+    "mode",
+    "member_names",
+    "version",
+    "period",
+    "revisions",
+    "policy"
+  ]
+}

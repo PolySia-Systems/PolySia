@@ -1,18 +1,21 @@
-"""Transactional shared simulated cash and finite ask liquidity for two v1 draft revisions."""
+"""Transactional shared simulated cash and finite liquidity for two saved draft revisions."""
 
-from decimal import Decimal as D, ROUND_DOWN
+from decimal import Decimal as D
 from hashlib import sha256
 import json
 from uuid import uuid5
 
 from psycopg.types.json import Jsonb
 
+from polysia import joint_coverage
 from polysia.foundation import connect, required_package_version, validate_mode
-from polysia.joint_tape import PRIORITY, canonical_request, current_book, schedule
-from polysia.shadow_cycle import CENT, MAX_DELAY_MS, fee
+from polysia.joint_tape import PRIORITY, SALE_PRIORITY, canonical_request, current_book, schedule
+from polysia.shadow_cycle import MAX_DELAY_MS, executable_price, fee, fixed_entry, number, sale_policy_identity
 
 
 MODEL_VERSION = "joint-v1-receipt-book-1"
+SALE_MODEL_VERSION = "joint-sale-receipt-book-2"
+FORWARD_MODEL_VERSION = "joint-forward-book-1"
 
 
 def snapshot_digest(request, config):
@@ -21,10 +24,29 @@ def snapshot_digest(request, config):
     return sha256(wire).hexdigest()
 
 
-def migrate(db):
-    db.execute("""CREATE TABLE IF NOT EXISTS shadow_joint_replays (
+def create_schema(db):
+    db.execute("""CREATE TABLE shadow_joint_replays (
         id uuid PRIMARY KEY, request jsonb NOT NULL, config jsonb NOT NULL, state jsonb NOT NULL
     )""")
+
+
+def load_members(db, revisions):
+    members = {}
+    for key, revision in sorted(revisions.items()):
+        row = db.execute("SELECT revision,address,name,budget_usd,entry_usd,policy_version "
+                         "FROM discovery_drafts WHERE id=%s FOR SHARE", (key,)).fetchone()
+        if not row or row[0] != revision or row[5] not in (1, 3):
+            raise ValueError("Missing, revised or unsupported draft. Choose a current v1 or v3 revision.")
+        members[key] = dict(revision=revision, leader=row[1], name=row[2], budget_usd=str(row[3]),
+                            entry_usd=str(row[4]), policy_version=row[5])
+    return members
+
+
+def initial_state(start_ms, cash, members):
+    return dict(cursor=0, clock_ms=start_ms, cash_usd=cash, fees_usd="0", pending=None,
+                remaining_asks={}, last_fills={}, terminal={}, journal=[], controls=[], restore_hold=False,
+                members={k:dict(available_usd=m["budget_usd"], fees_usd="0", lots={}, paused=False,
+                                floor_ms=start_ms) for k, m in members.items()})
 
 
 def create(run, drafts, cash, start_ms, events, *, recorded=None):
@@ -57,27 +79,26 @@ def create(run, drafts, cash, start_ms, events, *, recorded=None):
             if existing[0] != request:
                 raise ValueError("Joint replay ID already belongs to a different request")
             return run
-        members = {}
-        for key, revision in sorted(request["revisions"].items()):
-            row = db.execute("SELECT revision,address,name,budget_usd,entry_usd,policy_version "
-                             "FROM discovery_drafts WHERE id=%s FOR SHARE", (key,)).fetchone()
-            if not row or row[0] != revision or row[5] != 1:
-                raise ValueError("Missing or revised saved v1 draft. Reload its current revision.")
-            members[key] = dict(revision=revision, leader=row[1], name=row[2], budget_usd=str(row[3]),
-                                entry_usd=str(row[4]), policy_version=row[5])
+        members = load_members(db, request["revisions"])
         if recorded and any(member["leader"] != origin["leader"] for member in members.values()):
             raise ValueError("Choose two drafts following the recorded wallet.")
-        config = dict(mode="joint_shadow_replay", model_version=MODEL_VERSION, members=members, priority=PRIORITY,
-                      schedule=schedule(request, members),
-                      engine=f"NautilusTrader {required_package_version('nautilus-trader')}",
+        sale_model = any(m["policy_version"] == 3 for m in members.values())
+        if sale_model:
+            for event in request["events"]:
+                if event["side"] == "SELL" and any(m["policy_version"] == 3 and m["leader"] == event["leader"]
+                                                   for m in members.values()):
+                    number(event.get("price"), maximum=D(1))
+                    number(event.get("shares"))
+        config = dict(mode="joint_shadow_replay", model_version=SALE_MODEL_VERSION if sale_model else MODEL_VERSION,
+                      members=members, priority=SALE_PRIORITY if sale_model else PRIORITY,
+                      schedule=schedule(request, members), engine=f"NautilusTrader {required_package_version('nautilus-trader')}",
                       fee_model="1% of gross, rounded up to 0.000001 simulated USD",
                       settlement_model="Payout becomes spendable at the first event at least 60 seconds after receipt.",
                       valuation="Open shares are unmarked. Outcomes apply only to this replay.")
         config["snapshot_sha256"] = snapshot_digest(request, config)
-        state = dict(cursor=0, clock_ms=start_ms, cash_usd=request["starting_cash_usd"], fees_usd="0",
-                     pending=None, remaining_asks={}, last_fills={}, terminal={}, journal=[], controls=[], restore_hold=False,
-                     members={k:dict(available_usd=m["budget_usd"], fees_usd="0", lots={}, paused=False,
-                                     floor_ms=start_ms) for k, m in members.items()})
+        state = initial_state(start_ms, request["starting_cash_usd"], members)
+        if sale_model:
+            state["remaining_bids"] = {}
         db.execute("INSERT INTO shadow_joint_replays VALUES (%s,%s,%s,%s)",
                    (run, Jsonb(request), Jsonb(config), Jsonb(state)))
     return run
@@ -90,7 +111,7 @@ def _read(db, run, lock=False):
         raise ValueError("Joint replay not found")
     if lock:
         request, config, _ = row
-        if config.get("model_version") != MODEL_VERSION:
+        if config.get("model_version") not in (MODEL_VERSION, SALE_MODEL_VERSION, FORWARD_MODEL_VERSION):
             raise ValueError("Unsupported joint replay model. Inspect the export and start a new replay UUID.")
         if config.get("snapshot_sha256") != snapshot_digest(request, config):
             raise ValueError("Frozen joint replay inputs differ from their snapshot digest. Inspect the export.")
@@ -115,23 +136,40 @@ def report(run):
     with connect() as db:
         request, config, state = _read(db, run)
     reserve = D(state["pending"]["reserve_usd"]) if state["pending"] else D(0)
-    return dict(joint_replay=str(run), request=request, config=config, state=state,
-                reserved_usd=str(reserve), shared_spendable_usd=str(D(state["cash_usd"]) - reserve),
-                finished=state["cursor"] == len(config["schedule"]) and not state["pending"])
+    finished = config["mode"] == "joint_shadow_replay" and state["cursor"] == len(config["schedule"]) and not state["pending"]
+    result = dict(joint_replay=str(run), request=request, config=config, state=state,
+                reserved_usd=str(reserve), shared_spendable_usd="0" if state.get("disputes") else str(D(state["cash_usd"]) - reserve),
+                finished=finished)
+    if config["mode"] == "joint_shadow_forward":
+        result["observation_coverage"] = joint_coverage.report(state)
+    return result
 
 
-def _settle(state, when):
+def record_decision(state, decision, event, index, member, booked_ms):
+    row = dict(kind=decision, member=member or None, event_index=index, received_ms=event["received_ms"],
+               source_id=event["id"], booked_ms=booked_ms, financial_effect="none")
+    if decision == "approved":
+        pending = state["pending"]
+        row.update(financial_effect="reserve", intent_id=pending["order"]["id"], asset=event["asset"],
+                   side=event["side"], reserve_usd=pending["reserve_usd"])
+    elif decision == "modeled resolution":
+        row["financial_effect"] = "resolve"
+    state["journal"].append(row)
+
+
+def _settle(state, when, *, booked_ms=None):
     for member_id, member in state["members"].items():
         for asset, lot in member["lots"].items():
             due = lot.get("return_due_ms")
-            if due is None or lot.get("returned_ms") is not None or due > when:
+            if due is None or lot.get("returned_ms") is not None or due > when or asset in state.get("disputes", {}):
                 continue
             value = D(lot["receivable_usd"])
             state["cash_usd"] = str(D(state["cash_usd"]) + value)
             member["available_usd"] = str(D(member["available_usd"]) + value)
             lot.update(returned_ms=when, receivable_usd="0")
             state["journal"].append(dict(kind="capital_return", member=member_id, asset=asset,
-                                         received_ms=when, returned_usd=str(value)))
+                                         received_ms=when, booked_ms=when if booked_ms is None else booked_ms,
+                                         returned_usd=str(value)))
 
 
 def _resolve(state, event):
@@ -149,87 +187,149 @@ def _resolve(state, event):
             if lot["entered_ms"] > event["source_ms"]:
                 raise ValueError("Terminal evidence predates a simulated fill. Correct the tape under a new ID.")
             value = D(lot["shares"]) * payout
-            lot.update(shares="0", receivable_usd=str(value), payout=str(payout),
+            lot.update(settlement_shares=lot["shares"], shares="0", receivable_usd=str(value), payout=str(payout),
                        return_due_ms=event["received_ms"] + 60000)
     return "modeled resolution"
 
 
-def _entry(run, cfg, state, member_id, event, book):
+def _claim(run, cfg, state, member_id, event, book, request):
+    policy = cfg["members"][member_id]["policy_version"]
+    sale = event["side"] == "SELL"
+    if sale and policy == 1:
+        return "v1 holds through resolution"
     member = state["members"][member_id]
-    asset = event["asset"]
-    when = event["received_ms"]
+    asset, when = event["asset"], event["received_ms"]
     if event.get("unsupported"):
         return "unsupported source evidence"
-    if member["paused"] or event["source_ms"] <= member["floor_ms"]:
+    if policy == 3:
+        identity_issue = sale_policy_identity(event, public=request.get("recorded", {}).get("source") == "public")
+        if identity_issue:
+            return identity_issue
+    if event["source_ms"] <= member["floor_ms"] or (member["paused"] and not sale):
         return "paused or outside entry window"
-    if asset in state["terminal"] or asset in member["lots"]:
+    lot = member["lots"].get(asset)
+    if sale:
+        if asset in state["terminal"] or not lot or D(lot["shares"]) == 0:
+            return "no unresolved copied exposure"
+        if event["source_ms"] <= lot["source_entry_ms"]:
+            return "sale precedes copied entry or source ordering is ambiguous"
+        if (event.get("condition"), event.get("outcome_index")) != (lot["condition"], lot["outcome_index"]):
+            return "sale outcome identity differs from copied holding"
+    elif asset in state["terminal"] or lot:
         return "resolved or already attempted outcome"
+    elif policy == 3 and any(
+        e["side"] == "SELL" and e["asset"] == asset and e["leader"] == event["leader"]
+        and event["source_ms"] <= e["source_ms"] <= e["received_ms"] <= when
+        for e in request["events"]
+    ):
+        return "a later or concurrent sale supersedes this entry"
     if when - event["source_ms"] > MAX_DELAY_MS:
         return "leader observation exceeded 30-second delay"
-    if not book or not (event["source_ms"] <= book["received_ms"] <= when
-                        and when - book["received_ms"] <= MAX_DELAY_MS
-                        and 0 <= book["received_ms"] - book["source_ms"] <= MAX_DELAY_MS):
-        return "missing or stale follower book timing"
-    bid, ask, tick = (D(book[k]) for k in ("bid", "ask", "tick"))
-    if not (bid < ask < 1 and bid % tick == 0 and ask % tick == 0):
-        return "invalid spread or price increment"
-    if D(book["bid_size"]) == 0 or D(book["ask_size"]) == 0:
-        return "book has no executable two-sided depth"
-    if ask > D(event["price"]):
-        return "price exceeds leader limit"
-    key = f"{asset}/{book['source_ms']}/ask"
+    limit, reason = executable_price(event, book, one_sided=policy == 3)
+    if reason:
+        return reason
+    field = "bid" if sale else "ask"
+    key = f"{asset}/{book['source_ms']}/{field}"
     last = state["last_fills"].get(asset)
-    if last and key != last["ask_key"] and book["source_ms"] <= last["decision_ms"]:
+    if last and key != last.get(field + "_key") and book["source_ms"] <= last["decision_ms"]:
         return "new snapshot predates or coincides with prior simulated consumption"
-    depth = state["remaining_asks"].get(key, book["ask_size"])
+    if policy == 3 and any(j["kind"] == "matched" and j["member"] == member_id
+                           and j["order"]["asset"] == asset and j["order"]["book"]["source_ms"] == book["source_ms"]
+                           for j in state["journal"]):
+        return "snapshot already allocated; wait for fresh follower liquidity"
+    depth = state["remaining_" + field + "s"].get(key, book[field + "_size"])
     if D(depth) <= 0:
-        return "shared ask depth exhausted"
-    cap = D(cfg["members"][member_id]["entry_usd"])
-    if cap > D(member["available_usd"]) or cap > D(state["cash_usd"]):
-        return "fixed entry exceeds remaining strategy budget or shared cash"
-    size = (cap / (ask * D("1.01"))).quantize(CENT, rounding=ROUND_DOWN)
-    reserve = size * ask + fee(size * ask)
-    if reserve > cap:
-        size -= CENT
-        reserve = size * ask + fee(size * ask)
+        return f"shared {field} depth exhausted"
+    if sale:
+        size, reserve = D(lot["shares"]), D(0)
+    else:
+        cap = D(cfg["members"][member_id]["entry_usd"])
+        if cap > D(member["available_usd"]) or cap > D(state["cash_usd"]):
+            return "fixed entry exceeds remaining strategy budget or shared cash"
+        if "asset_cap_usd" in request:
+            exposure = D(0)
+            for account in state["members"].values():
+                held = account["lots"].get(asset)
+                if held and D(held["shares"]) > 0:
+                    exposure += D(held["cost_basis_usd"]) * D(held["shares"]) / D(held["acquired_shares"])
+            if exposure + cap > D(request["asset_cap_usd"]):
+                return "fixed entry exceeds shared outcome exposure limit"
+        size, reserve = fixed_entry(cap, limit)
     if size < D(book["minimum"]):
         return "rounded IOC below market minimum"
     intent_id = str(uuid5(run, str(state["cursor"])))
-    order = dict(id=intent_id, side="BUY", asset=asset, size=str(size), limit=str(ask),
-                 book=dict(book, ask_size=depth))
-    state["pending"] = dict(member=member_id, source_id=event["id"], received_ms=when,
-                            reserve_usd=str(reserve), cash_before_usd=state["cash_usd"],
-                            ask_key=key, ask_before=depth, order=order)
+    order = dict(id=intent_id, side=event["side"], asset=asset, size=str(size), limit=str(limit),
+                 book={**book, field + "_size": depth})
+    pending = dict(member=member_id, source_id=event["id"], received_ms=when,
+                   reserve_usd=str(reserve), cash_before_usd=state["cash_usd"], order=order)
+    pending[field + "_key"] = key
+    pending[field + "_before"] = depth
+    if policy == 3:
+        order["book_model"] = "L2_MBP"
+        pending.update(source_ms=event["source_ms"], condition=event.get("condition"),
+                       outcome_index=event.get("outcome_index"))
+    state["pending"] = pending
     return "approved"
 
 
-def _post(state):
-    from polysia.shadow_match import match_history
+def _match_pending(state, *, forward=False):
+    if forward:
+        from polysia.shadow_match_worker import match
+    else:
+        from polysia.shadow_match import match_history as match
 
     intent = state["pending"]
     order = intent["order"]
+    sale = order["side"] == "SELL"
+    history = [j for j in state["journal"] if j["kind"] == "matched" and j["member"] == intent["member"]
+               and j["order"]["asset"] == order["asset"]] if sale else []
+    orders = [dict(j["order"], result=j["result"]) for j in history]
+    starting_cash = history[0]["cash_before_usd"] if history else intent["cash_before_usd"]
+    return match([*orders, order], starting_cash)
+
+
+def _post(state, result):
+    intent = state["pending"]
+    order = intent["order"]
     member = state["members"][intent["member"]]
-    result = match_history([order], intent["cash_before_usd"])
+    sale = order["side"] == "SELL"
     shares = sum((D(f["size"]) for f in result["fills"]), D(0))
     gross = sum((D(f["size"]) * D(f["price"]) for f in result["fills"]), D(0))
     cost = fee(gross)
-    debit = gross + cost
-    depth = D(intent["ask_before"])
+    field = "bid" if sale else "ask"
+    depth = D(intent[field + "_before"])
     cash = D(state["cash_usd"])
-    if (str(cash) != intent["cash_before_usd"] or shares > min(D(order["size"]), depth)
-            or debit > min(D(intent["reserve_usd"]), cash, D(member["available_usd"]))):
+    if str(cash) != intent["cash_before_usd"] or shares > min(D(order["size"]), depth):
         raise RuntimeError("Shared book, approved IOC or cash reservation did not reconcile")
-    state["remaining_asks"][intent["ask_key"]] = str(depth - shares)
+    if sale:
+        lot = member["lots"][order["asset"]]
+        if D(order["size"]) > D(lot["shares"]) or D(intent["reserve_usd"]) != 0:
+            raise RuntimeError("Sale exceeds its member's attributed exposure")
+        lot["shares"] = str(D(lot["shares"]) - shares)
+        change = gross - cost
+    else:
+        debit = gross + cost
+        if debit > min(D(intent["reserve_usd"]), cash, D(member["available_usd"])):
+            raise RuntimeError("Shared book, approved IOC or cash reservation did not reconcile")
+        lot = dict(shares=str(shares), entered_ms=intent["received_ms"], acquired_shares=str(shares),
+                   cost_basis_usd=str(debit))
+        if order.get("book_model") == "L2_MBP":
+            lot.update(source_entry_ms=intent["source_ms"], condition=intent["condition"],
+                       outcome_index=intent["outcome_index"])
+        member["lots"][order["asset"]] = lot
+        change = -debit
+    remaining = str(depth - shares)
+    state["remaining_" + field + "s"][intent[field + "_key"]] = remaining
     if shares:
-        state["last_fills"][order["asset"]] = dict(ask_key=intent["ask_key"], decision_ms=intent["received_ms"])
-    state["cash_usd"] = str(cash - debit)
+        state["last_fills"][order["asset"]] = {field + "_key": intent[field + "_key"], "decision_ms": intent["received_ms"]}
+    state["cash_usd"] = str(cash + change)
     state["fees_usd"] = str(D(state["fees_usd"]) + cost)
-    member["available_usd"] = str(D(member["available_usd"]) - debit)
+    member["available_usd"] = str(D(member["available_usd"]) + change)
     member["fees_usd"] = str(D(member["fees_usd"]) + cost)
-    member["lots"][order["asset"]] = dict(shares=str(shares), entered_ms=intent["received_ms"],
-                                         acquired_shares=str(shares), cost_basis_usd=str(debit))
-    state["journal"].append(dict(intent, kind="matched", result=result, gross_usd=str(gross),
-                                 fee_usd=str(cost), ask_after=str(depth - shares), cash_after_usd=str(cash - debit)))
+    posting = dict(intent, kind="matched", booked_ms=state["clock_ms"], result=result, gross_usd=str(gross),
+                   fee_usd=str(cost), cash_after_usd=state["cash_usd"])
+    posting[field + "_after"] = remaining
+    state["journal"].append(posting)
     state.update(pending=None, cursor=state["cursor"] + 1)
 
 
@@ -239,10 +339,12 @@ def advance(run, *, expected=None):
     with connect() as db:
         request, config, state = _read(db, run, lock=True)
         check_view(state, expected)
+        if config["mode"] != "joint_shadow_replay":
+            raise ValueError("Forward decisions require an active public polling generation.")
         if state["restore_hold"]:
             raise ValueError("Restored joint replay is held. Inspect the snapshot and release it explicitly.")
         if state["pending"]:
-            _post(state)
+            _post(state, _match_pending(state))
             _save(db, run, state)
             return "matched"
         if state["cursor"] == len(config["schedule"]):
@@ -256,17 +358,16 @@ def advance(run, *, expected=None):
             _settle(state, when)
         if not in_window:
             decision = "outside replay window"
-        elif event["side"] == "BUY":
+        elif member_id and event["side"] in ("BUY", "SELL"):
             book = current_book(request["events"], event["asset"], when)
-            decision = _entry(run, config, state, member_id, event, book)
+            decision = _claim(run, config, state, member_id, event, book, request)
         elif event["side"] == "RESOLVE":
             decision = _resolve(state, event)
         else:
             decision = "settlement clock" if event["side"] == "TICK" else "v1 holds through resolution"
         if state["pending"] is None:
             state["cursor"] += 1
-        state["journal"].append(dict(kind=decision, member=member_id or None, event_index=index,
-                                     received_ms=when, source_id=event["id"]))
+        record_decision(state, decision, event, index, member_id, state["clock_ms"])
         _save(db, run, state)
         return decision
 
@@ -274,7 +375,7 @@ def advance(run, *, expected=None):
 def control(run, action, member_id=None, *, expected=None):
     validate_mode()
     with connect() as db:
-        _, _, state = _read(db, run, lock=True)
+        _, cfg, state = _read(db, run, lock=True)
         check_view(state, expected)
         if action == "release":
             if state["restore_hold"]:
@@ -291,14 +392,27 @@ def control(run, action, member_id=None, *, expected=None):
                                                   clock_ms=state["clock_ms"]))
                 member["paused"] = True
                 pending = state["pending"]
-                if pending and pending["member"] == key:
-                    state["journal"].append(dict(pending, kind="unsent_entry_suppressed"))
+                if pending and pending["member"] == key and pending["order"]["side"] == "BUY":
+                    from polysia.shadow_store import now_ms
+                    booked_ms = now_ms() if cfg["mode"] == "joint_shadow_forward" else state["clock_ms"]
+                    state["journal"].append(dict(pending, kind="unsent_entry_suppressed", booked_ms=booked_ms))
                     state.update(pending=None, cursor=state["cursor"] + 1)
             elif member["paused"]:
+                if state.get("disputes"):
+                    raise ValueError("Shared entries are held by unresolved settlement evidence.")
+                if cfg["mode"] == "joint_shadow_forward" and (state["restore_hold"] or not state["supervised"]
+                                                              or state["capacity_reached"]):
+                    raise ValueError("Inspect restored state, enable observation and verify capacity before resuming entries.")
                 if len(state["controls"]) >= 128:
                     raise ValueError("Joint replay control history limit reached. Entries stay paused.")
                 state["controls"].append(dict(action=action, member=key, cursor=state["cursor"],
                                               clock_ms=state["clock_ms"]))
-                member.update(paused=False, floor_ms=state["clock_ms"])
+                floor = state["clock_ms"]
+                if cfg["mode"] == "joint_shadow_forward":
+                    from polysia.shadow_store import now_ms
+                    floor = max(floor, now_ms())
+                member.update(paused=False, floor_ms=floor)
+                if cfg["mode"] == "joint_shadow_forward":
+                    member["gap"] = False
         _save(db, run, state)
     return dict(action=action, replay=str(run), member=str(member_id) if member_id else None)

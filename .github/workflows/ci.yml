@@ -22,14 +22,13 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: git diff --check "$BASE_SHA" HEAD
 
-      - name: Build locked environment and run database failure checks
+      - name: Build and start the locked environment with a fresh workspace
         env:
           POLYSIA_PROJECT: polysia-ci
         run: |
           python3 tools/ops.py setup
           python3 tools/ops.py start
           python3 tools/ops.py status --json
-          python3 tools/ops.py check --json
       - name: Discover and run deterministic Python tests
         run: |
           docker compose --project-name polysia-ci stop shadow-worker

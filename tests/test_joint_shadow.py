@@ -1,6 +1,7 @@
 """Two real saved v1 drafts, one simulated account, PostgreSQL and the pinned Nautilus matcher."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from decimal import Decimal as D
 from importlib.metadata import version
 import os
@@ -30,15 +31,100 @@ def observation(source="entry", leader=A, received=100, **changes):
 class JointReplay(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        foundation.migrate()
+        foundation.initialize_schema()
 
-    def drafts(self, leaders=(A, A), cap="20.00"):
+    def drafts(self, leaders=(A, A), cap="20.00", policies=(1, 1)):
         ids = sorted([str(uuid4()), str(uuid4())])
-        for key, leader in zip(ids, leaders):
+        for key, leader, policy in zip(ids, leaders, policies, strict=True):
             save_selection(dict(address=leader, name="Joint Shadow fixture"))
             save_draft(dict(id=key, revision=0, address=leader, name="Joint fixture",
-                            budget_usd=cap, entry_usd="2.02"))
+                            budget_usd=cap, entry_usd="2.02", policy_version=policy))
         return [(key, 1) for key in ids]
+
+    def test_directory_paginates_each_mode_before_applying_the_limit(self):
+        from psycopg.types.json import Jsonb
+        from polysia.joint_workspace import listing
+
+        forward, replay = "joint_shadow_forward", "joint_shadow_replay"
+        with foundation.connect() as db:
+            db.execute("CREATE TEMP TABLE shadow_joint_replays (LIKE public.shadow_joint_replays INCLUDING ALL)")
+
+            def insert(mode, start):
+                key = uuid4()
+                db.execute("INSERT INTO shadow_joint_replays VALUES (%s,%s,%s,'{}')",
+                           (key, Jsonb({"start_ms":start}), Jsonb({"mode":mode, "members":{}})))
+                return str(key)
+
+            groups = {mode:sorted(insert(mode, start) for _ in range(51))
+                      for mode, start in ((forward, START), (replay, START+1))}
+            with patch("polysia.joint_workspace.connect", return_value=nullcontext(db)):
+                self.assertEqual([r["id"] for r in listing({})["replays"]], groups[replay][:50])
+                for mode, keys in groups.items():
+                    first = listing({"mode":mode})
+                    self.assertEqual([r["id"] for r in first["replays"]], keys[:50])
+                    insert(mode, START+2)
+                    last = listing({"mode":mode, "cursor":first["next_cursor"]})
+                    self.assertEqual([r["id"] for r in last["replays"]], keys[50:])
+                    self.assertIsNone(last["next_cursor"])
+                for fields in ({"mode":"wrong"}, {"cursor":""}, {"cursor":f"{2**63}:{keys[0]}"}, {"offset":"50"}):
+                    with self.subTest(fields=fields), self.assertRaises(ValueError):
+                        listing(fields)
+
+    def test_later_sale_claims_share_finite_bids_and_exact_attributed_inventory(self):
+        drafts = self.drafts(policies=(3, 3))
+        condition = {"condition": "0x" + "3" * 64, "outcome_index": 1}
+        entry = observation(**condition)
+        del entry["book"]["bid"], entry["book"]["bid_size"]
+        def sale(key, received, depth):
+            event = observation(key, received=received, side="SELL", shares="0.01", price="0.49", **condition)
+            del event["book"]["ask"], event["book"]["ask_size"]
+            event["book"]["bid_size"] = depth
+            return event
+        stale = sale("stale", 500, "20")
+        stale["source_ms"] = entry["source_ms"]
+        unknown = dict(sale("unknown", 600, "20"), condition=None)
+        first = sale("partial", 1000, "4.50")
+        second = sale("close", 2000, "5")
+        resolution = dict(sale("resolve", 3000, "0"), side="RESOLVE", payout="1", book=None)
+        clock = dict(sale("clock", 64000, "0"), side="TICK", book=None)
+        run = joint.create(uuid4(), drafts, "4.04", START,
+                           [entry, first, unknown, stale, first, second, resolution, clock])
+        for _ in range(20):
+            if joint.advance(run) == "approved" and joint.report(run)["state"]["pending"]["order"]["side"] == "SELL":
+                break
+        pending = joint.report(run)["state"]["pending"]
+        self.assertEqual(pending["member"], drafts[0][0])
+        joint.control(run, "pause", drafts[0][0])
+        self.assertEqual(joint.report(run)["state"]["pending"], pending)
+        with patch("polysia.joint_shadow._save", side_effect=RuntimeError("simulated commit failure")):
+            with self.assertRaisesRegex(RuntimeError, "commit failure"):
+                joint.advance(run)
+        self.assertEqual(joint.report(run)["state"]["pending"], pending)
+        state = self.complete(run)["state"]
+        matches = [j for j in state["journal"] if j["kind"] == "matched"]
+        self.assertEqual([D(j["result"]["fills"][0]["size"]) for j in matches], [4, 1, 4, D(".50")])
+        sales = matches[2:]
+        self.assertEqual([j["member"] for j in sales], [drafts[0][0], drafts[1][0]])
+        self.assertEqual([(D(j["bid_before"]), D(j["bid_after"])) for j in sales],
+                         [(D("4.5"), D(".5")), (D(".5"), 0)])
+        self.assertEqual(D(state["cash_usd"]), D("4.19795"))
+        self.assertEqual(D(state["fees_usd"]), D(".04705"))
+        self.assertTrue(all(D(m["lots"]["YES01"]["shares"]) == 0 for m in state["members"].values()))
+        reasons = [j["kind"] for j in state["journal"]]
+        self.assertIn("rounded IOC below market minimum", reasons)
+        self.assertEqual(sum(D(j["returned_usd"]) for j in state["journal"] if j["kind"] == "capital_return"), D(".5"))
+        self.assertIn("sale precedes copied entry or source ordering is ambiguous", reasons)
+        self.assertIn("missing or invalid trade outcome identity", reasons)
+
+    def test_mixed_versions_preserve_hold_and_gate_superseded_increase(self):
+        drafts = self.drafts(policies=(1, 3))
+        condition = {"condition": "0x" + "3" * 64, "outcome_index": 0}
+        buy = observation(**condition)
+        sell = observation("simultaneous", side="SELL", price="0.49", **condition)
+        state = self.complete(joint.create(uuid4(), drafts, "4.04", START, [buy, sell]))["state"]
+        self.assertEqual(D(state["members"][drafts[0][0]]["lots"]["YES01"]["shares"]), 4)
+        self.assertFalse(state["members"][drafts[1][0]]["lots"])
+        self.assertIn("a later or concurrent sale supersedes this entry", [j["kind"] for j in state["journal"]])
 
     def test_saved_observations_keep_capture_identity_and_survive_a_lost_ack(self):
         from polysia import joint_source, shadow_cycle, shadow_store

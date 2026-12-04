@@ -1,0 +1,50 @@
+import contextlib
+from io import StringIO
+from threading import Event
+from time import monotonic
+import unittest
+from unittest.mock import patch
+
+from polysia import shadow_worker
+
+
+class RollingPolling(unittest.TestCase):
+    def test_scheduled_round_rechecks_an_early_admission_at_most_once(self):
+        row = ("run", 7, False)
+        early = {"run": row[0], "deferred": "poll cadence", "retry_after_ms": 3}
+        with patch.object(shadow_worker, "subscriptions", return_value=[row]), \
+                patch.object(shadow_worker, "poll_one", return_value=early) as attempt, \
+                patch.object(shadow_worker, "sleep") as wait, contextlib.redirect_stdout(StringIO()):
+            shadow_worker.run(cycles=1)
+        wait.assert_called_once_with(.003)
+        self.assertEqual([call.args for call in attempt.call_args_list], [(row,), (row,)])
+
+    def test_later_round_owns_a_deadline_beyond_this_tick(self):
+        row = ("run", 7, True)
+        early = {"run": row[0], "deferred": "poll cadence", "retry_after_ms": 10_001}
+        with patch.object(shadow_worker, "subscriptions", return_value=[row]), \
+                patch.object(shadow_worker, "poll_one", return_value=early) as attempt, \
+                patch.object(shadow_worker, "sleep") as wait, contextlib.redirect_stdout(StringIO()):
+            shadow_worker.run(cycles=1)
+        wait.assert_not_called()
+        attempt.assert_called_once_with(row)
+
+    def test_slow_run_does_not_hold_a_healthy_siblings_next_poll(self):
+        rows = [("joint",1,True), ("independent",1,False)]
+        release = Event()
+        fast_polls = []
+        slow_finished = []
+        def execute(row):
+            if row[2]:
+                slow_finished.append(release.wait(2))
+            else:
+                fast_polls.append(monotonic())
+                if len(fast_polls) == 2:
+                    release.set()
+            return {"run":row[0]}
+        with patch.object(shadow_worker, "subscriptions", return_value=rows), \
+                patch.object(shadow_worker, "poll_one",side_effect=execute), \
+                patch.object(shadow_worker, "CADENCE", .05), contextlib.redirect_stdout(StringIO()):
+            shadow_worker.run(cycles=2)
+        self.assertEqual(slow_finished, [True])
+        self.assertEqual(len(fast_polls), 2)

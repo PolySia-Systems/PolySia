@@ -7,18 +7,26 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from polysia.foundation import connect
+from polysia.shadow_capacity import sale_capacity
 from polysia.workspace_http import WorkspaceError
 
 
 PERIODS = ("day", "week", "month", "all")
-DRAFT_FIELDS = ("id", "revision", "address", "name", "budget_usd", "entry_usd")
+DRAFT_FIELDS = ("id", "revision", "address", "name", "budget_usd", "entry_usd", "policy_version")
+EXIT_RULES = {
+    1: "Hold eligible positions through resolution.",
+    3: ("On a strictly later, fresh sale by this trader in the same outcome, request an exit "
+        "of the remaining copied shares. Partial fills leave the rest exposed. "
+        "Tied timestamps, missing evidence or an ineligible price cannot trigger a fill."),
+}
 
 
-def migrate(db):
+
+def create_schema(db):
     from polysia import watch_accounts
-    watch_accounts.migrate(db)
+    watch_accounts.create_schema(db)
     db.execute("""
-        CREATE TABLE IF NOT EXISTS discovery_selections (
+        CREATE TABLE discovery_selections (
             address text PRIMARY KEY CHECK (address ~ '^0x[0-9a-f]{40}$'),
             name text NOT NULL,
             evidence jsonb NOT NULL,
@@ -26,25 +34,25 @@ def migrate(db):
         )
     """)
     db.execute("""
-        CREATE TABLE IF NOT EXISTS discovery_drafts (
+        CREATE TABLE discovery_drafts (
             id uuid PRIMARY KEY,
             revision integer NOT NULL CHECK (revision > 0),
             address text NOT NULL REFERENCES discovery_selections,
             name text NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
             budget_usd numeric(10,2) NOT NULL CHECK (budget_usd > 0 AND budget_usd <= 1000000),
             entry_usd numeric(10,2) NOT NULL CHECK (entry_usd > 0 AND entry_usd <= budget_usd),
-            policy_version integer NOT NULL DEFAULT 1 CHECK (policy_version = 1),
+            policy_version integer NOT NULL CHECK (policy_version IN (1, 3)),
             updated_at timestamptz NOT NULL DEFAULT now()
         )
     """)
     db.execute("""
-        CREATE TABLE IF NOT EXISTS discovery_settings (
+        CREATE TABLE discovery_settings (
             singleton boolean PRIMARY KEY CHECK (singleton),
             period text NOT NULL CHECK (period IN ('day','week','month','all')),
             revision integer NOT NULL CHECK (revision >= 0)
         )
     """)
-    db.execute("INSERT INTO discovery_settings VALUES (true, 'week', 0) ON CONFLICT DO NOTHING")
+    db.execute("INSERT INTO discovery_settings VALUES (true, 'week', 0)")
 
 
 def address_value(raw):
@@ -75,7 +83,7 @@ def money(raw, label):
 
 
 def draft_definition(body):
-    if set(body) != set(DRAFT_FIELDS):
+    if body.keys() != set(DRAFT_FIELDS):
         raise WorkspaceError(400, "The draft fields are incomplete or unsupported.")
     try:
         draft_id = str(UUID(str(body["id"])))
@@ -88,17 +96,30 @@ def draft_definition(body):
     entry = money(body["entry_usd"], "entry size")
     if Decimal(entry) > Decimal(budget):
         raise WorkspaceError(400, "The entry size exceeds the strategy budget. Reduce the entry or edit the budget.")
+    policy = body["policy_version"]
+    if type(policy) is not int or policy not in EXIT_RULES:
+        raise WorkspaceError(400, "Choose a supported Predictions exit policy.")
     return dict(id=draft_id, revision=revision_value(body["revision"]), address=address_value(body["address"]),
-                name=name.strip(), budget_usd=budget, entry_usd=entry)
+                name=name.strip(), budget_usd=budget, entry_usd=entry, policy_version=policy)
 
 
 def with_preview(draft):
+    policy = draft["policy_version"]
+    capacity = ""
+    if policy == 3:
+        limits = sale_capacity()
+        minutes = limits["window_ms"] // 60_000
+        capacity = (f"A new independent run supports {limits['entry_intents']} entry approvals and "
+                    f"{limits['sales_per_outcome_per_window']} sale approvals per holding per {minutes} minutes. "
+                    f"Ordinary capture allows {limits['observations_per_window']} receipts per {minutes} minutes "
+                    f"and {limits['ordinary_receipt_bytes'] // 1048576} MiB in total. The first omitted ordinary "
+                    "receipt closes entries for this run. Exits and settlement continue. ")
     return dict(draft, preview=(
         f"{draft['name']} follows {draft['address']} in Predictions. "
         f"Plan up to ${draft['entry_usd']} per first eligible buy in each outcome, "
         f"within a total simulated budget of ${draft['budget_usd']} including costs. "
         "Skip repeats and entries that cannot fit the remaining budget or market minimum. "
-        "Hold eligible positions through resolution; the entire allocated stake is at risk. "
+        f"{EXIT_RULES[policy]} {capacity}The entire allocated stake is at risk. "
         "Draft only. No account is attached and no run or redemption is active."
     ))
 
@@ -113,8 +134,8 @@ def workspace():
     with connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         period, revision = db.execute("SELECT period,revision FROM discovery_settings WHERE singleton").fetchone()
-        drafts = [with_preview(dict(zip(DRAFT_FIELDS, row))) for row in db.execute(
-            "SELECT id::text,revision,address,name,budget_usd::text,entry_usd::text "
+        drafts = [with_preview(dict(zip(DRAFT_FIELDS, row, strict=True))) for row in db.execute(
+            "SELECT id::text,revision,address,name,budget_usd::text,entry_usd::text,policy_version "
             "FROM discovery_drafts ORDER BY updated_at DESC,id"
         )]
         return dict(period=period, revision=revision, selections=saved_selections(db), drafts=drafts)
@@ -135,15 +156,17 @@ def save_draft(draft):
             raise WorkspaceError(400, "Save this trader to your workspace before saving the draft.")
         if draft["revision"] == 0:
             result = db.execute("""
-                INSERT INTO discovery_drafts(id,revision,address,name,budget_usd,entry_usd)
-                VALUES (%(id)s,1,%(address)s,%(name)s,%(budget_usd)s,%(entry_usd)s)
+                INSERT INTO discovery_drafts(id,revision,address,name,budget_usd,entry_usd,policy_version)
+                VALUES (%(id)s,1,%(address)s,%(name)s,%(budget_usd)s,%(entry_usd)s,%(policy_version)s)
                 ON CONFLICT (id) DO NOTHING RETURNING revision
             """, draft)
         else:
             result = db.execute("""
                 UPDATE discovery_drafts SET revision=revision+1, address=%(address)s,
-                    name=%(name)s, budget_usd=%(budget_usd)s, entry_usd=%(entry_usd)s, updated_at=now()
-                WHERE id=%(id)s AND revision=%(revision)s RETURNING revision
+                    name=%(name)s, budget_usd=%(budget_usd)s, entry_usd=%(entry_usd)s,
+                    policy_version=%(policy_version)s, updated_at=now()
+                WHERE id=%(id)s AND revision=%(revision)s
+                RETURNING revision
             """, draft)
         row = result.fetchone()
         if row is None:

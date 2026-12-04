@@ -7,7 +7,7 @@ const saved = "2026-01-02T10:01:00+00:00";
 const evidence = {
   version:1, address, saved_at:saved,
   context:{family:"predictions",category:"overall",metric:"pnl_rank",source:"Polymarket Predictions Data API v2",
-    period:"week",unit:"ordinal",provenance:"recorded_scope"},
+    period:"week",unit:"ordinal"},
   baseline:{rank:8,observed_at:"2026-01-02T10:00:00+00:00"},
   current:{rank:5,observed_at:"2026-01-02T10:15:00+00:00"},
   rank_change:{places:3,direction:"toward_first"},status:"changed",reason:"rank_changed",

@@ -28,7 +28,7 @@ def seed():
     save_settings("month", 0)
     save_selection({"address": leader, "name": "Recovery fixture"})
     draft = save_draft(dict(id=str(uuid4()), revision=0, address=leader, name="Recovery drill",
-                            budget_usd="50.00", entry_usd="10.00"))
+                            budget_usd="50.00", entry_usd="10.00", policy_version=1))
     activate_draft(draft["id"], 1, supervised=True)
     with connect() as db:
         run = create(db, leader=leader, budget=Decimal("50.00"), entry=Decimal("10.00"),

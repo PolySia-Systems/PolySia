@@ -106,7 +106,7 @@ function memberCard(data, id) {
     row.append(element("dt", label), element("dd", dollars(value)));
     amounts.append(row);
   }
-  card.append(heading, amounts);
+  card.append(heading, amounts, element("p", member.policy_version === 3 ? "Exit on a later observed sale" : "Hold through resolution"));
   for (const [asset, lot] of Object.entries(state.lots)) {
     let description;
     if (lot.returned_ms !== undefined) {
@@ -134,7 +134,7 @@ function render(data) {
   const pending = data.state.pending;
   const mode = data.state.restore_hold ? "Restored replay held" : data.finished ? "Replay finished" : "Replay in progress";
   $("phase").textContent = mode + " | Decision " + data.state.cursor + " of " + data.config.schedule.length +
-    " | " + at(data.state.clock_ms) + (pending ? " | Pending BUY for " + data.config.members[pending.member].name +
+    " | " + at(data.state.clock_ms) + (pending ? " | Pending " + pending.order.side + " for " + data.config.members[pending.member].name +
     ", " + pending.order.size + " shares at " + dollars(pending.order.limit) : "");
   showBalances(data);
   $("step").hidden = $("run").hidden = data.finished;
@@ -148,7 +148,8 @@ function render(data) {
     const strategy = data.config.members[item.member]?.name;
     const fills = item.result?.fills.map(f => f.size + " shares at " + dollars(f.price)).join(", ");
     const extra = item.kind === "matched" ? " | " + (fills || "0 fills") + " | Fee " + dollars(item.fee_usd) +
-      " | Cash " + dollars(item.cash_after_usd) + " | Ask shares left " + item.ask_after :
+      " | Cash " + dollars(item.cash_after_usd) + (item.order.side === "SELL" ?
+        " | Bid shares left " + item.bid_after : " | Ask shares left " + item.ask_after) :
       item.kind === "capital_return" ? " | " + item.asset + " | " + dollars(item.returned_usd) + " returned to shared cash" : "";
     const kind = item.kind === "unsent_entry_suppressed" ? "Unsubmitted entry suppressed" :
       item.kind.replaceAll("_", " ");
@@ -162,6 +163,8 @@ function render(data) {
     : "Caller-supplied replay observations.";
   $("fingerprint").textContent = (data.config.model_version || "Legacy model") + " | SHA-256 " +
     (data.config.snapshot_sha256 || "unavailable");
+  $("period").href = "/joint-period?" + new URLSearchParams({replay:data.joint_replay,
+    day:new Date(data.state.clock_ms).toISOString().slice(0,10)});
   $("export").href = "/api/joint-report?" + new URLSearchParams({replay:data.joint_replay});
   $("export").download = "polysia-shared-" + data.joint_replay + ".json";
   if (!$("saved").querySelector('option[value="' + data.joint_replay + '"]')) {
@@ -173,7 +176,12 @@ function render(data) {
 }
 
 async function openReplay(id) {
-  render(await request("joint-report", {replay:id}, "GET"));
+  const report = await request("joint-report", {replay:id}, "GET");
+  if (report.config.mode === "joint_shadow_forward") {
+    location.replace("/joint-shadow?forward="+encodeURIComponent(id));
+    return;
+  }
+  render(report);
   $("setup").open = false;
   $("account-heading").focus();
 }
@@ -257,8 +265,47 @@ function windowLabel(window) {
   return count + " · " + dates + " UTC";
 }
 
+let replayCursor = null;
+let loadingOlder = false;
+
+function appendReplays(list) {
+  const options = list.replays.map(row => {
+    if (row.mode !== "joint_shadow_replay") throw new Error("Unrecognized replay directory entry.");
+    return new Option(Object.values(row.members).map(m => m.name).join(" + ") + " | " + row.id, row.id);
+  });
+  const next = list.next_cursor;
+  if (next !== null && (typeof next !== "string" || next === replayCursor || !options.length ||
+      !next.endsWith(":" + options.at(-1).value))) throw new Error("Invalid replay continuation.");
+  $("saved").append(...options);
+  replayCursor = next;
+  $("older").hidden = !next;
+  return options.length;
+}
+
+$("older").onclick = async () => {
+  if (loadingOlder || !replayCursor) return;
+  loadingOlder = true;
+  const older = $("older");
+  older.setAttribute("aria-disabled", "true");
+  older.textContent = "Reading older replays…";
+  try {
+    const page = await request("joint-list", {mode:"joint_shadow_replay", cursor:replayCursor}, "GET");
+    const focusSelect = document.activeElement === older;
+    const count = appendReplays(page);
+    older.textContent = "Load older replays";
+    if (focusSelect) $("saved").focus();
+    notice(count + " older replays added to Saved replays.");
+  } catch (error) {
+    older.textContent = "Retry older replays";
+    notice(error.message + " Previously loaded replays are still available.");
+  } finally {
+    older.removeAttribute("aria-disabled");
+    loadingOlder = false;
+  }
+};
+
 async function load() {
-  const [workspace, list] = await Promise.all([request("workspace", {}, "GET"), request("joint-list", {}, "GET")]);
+  const [workspace, list] = await Promise.all([request("workspace", {}, "GET"), request("joint-list", {mode:"joint_shadow_replay"}, "GET")]);
   drafts = workspace.drafts;
   if (sourceRun) {
     $("file-input").hidden = true;
@@ -294,7 +341,7 @@ async function load() {
     $("draft-help").textContent = sourceRun ? "Save two strategies following this run’s wallet in Saved workspace." : "Save two strategy drafts in Saved workspace before creating a replay.";
     $("launch").disabled = true;
   }
-  for (const r of list.replays) $("saved").add(new Option(Object.values(r.members).map(m => m.name).join(" + ") + " | " + r.id, r.id));
+  appendReplays(list);
   const id = new URLSearchParams(location.search).get("replay");
   if (id) await openReplay(id);
 }

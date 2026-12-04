@@ -3,7 +3,7 @@ import {test, expect} from "@playwright/test";
 const wallet = "0x" + "1".repeat(40);
 const initial = ["A", "B"].map((name,index)=>({
   id: "00000000-0000-4000-8000-00000000000" + index, name, address:wallet,
-  revision:1, budget_usd:"50.00", entry_usd:"5.00", preview:name
+  revision:1, budget_usd:"50.00", entry_usd:"5.00", policy_version:1, preview:name
 }));
 
 test("late save for draft A does not alter draft B",async ({page})=>{

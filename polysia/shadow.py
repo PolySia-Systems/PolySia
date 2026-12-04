@@ -21,7 +21,7 @@ def report(run_id, *, export=False, dates=None):
         cfg, state = read(db, run_id)
         cash = Decimal(state["cash"])
         reserve = Decimal(state["reserved"])
-        out = dict(run=str(run_id), config=cfg, state=state, spendable_usd=str(cash - reserve),
+        out = dict(run=str(run_id), config=cfg, state=state, spendable_usd="0" if state.get("disputes") else str(cash - reserve),
                    pending_settlement_usd=str(sum((Decimal(r["amount"]) for r in state["receivables"]), Decimal(0))),
                    valuation="Open shares are unmarked; cash changes alone are not portfolio returns.")
         out["observation_coverage"] = observation_coverage(db, run_id, cfg["source"])
@@ -76,6 +76,12 @@ def replay(run_id, events):
             and later.get("source_lot") and later.get("received_ms") == event.get("received_ms")
             and event["source_ms"] <= later["source_ms"] <= later["received_ms"]
             for later in events[index + 1:])
+        if cfg["policy"] == 3 and event.get("side") == "BUY":
+            superseded = any(
+                sale.get("side") == "SELL" and sale.get("leader") == cfg["leader"]
+                and sale.get("asset") == event.get("asset") and sale.get("received_ms") == event["received_ms"]
+                and event["source_ms"] <= sale["source_ms"] <= sale["received_ms"] for sale in events
+            )
         decision = observe(run_id, event, superseded=superseded)
         if decision == "recorded":
             recover(run_id)
@@ -91,7 +97,7 @@ def main(argv=None):
     listing = commands.add_parser("list", help="List saved Shadow runs and their current entry controls.")
     listing.add_argument("--page", action="store_true", help="Return runs with the next continuation cursor.")
     listing.add_argument("--cursor", help="Continue from an earlier directory response. Implies --page.")
-    activate = commands.add_parser("activate", help="Snapshot a saved v1 draft for one public Shadow run.")
+    activate = commands.add_parser("activate", help="Snapshot a supported saved draft for one public Shadow run.")
     activate.add_argument("draft", type=UUID)
     activate.add_argument("revision", type=int)
     activate.add_argument("--supervised", action="store_true", help="Subscribe this newly created run to the worker.")
@@ -103,8 +109,9 @@ def main(argv=None):
     start.add_argument("--leader", required=True)
     start.add_argument("--budget", type=Decimal, required=True)
     start.add_argument("--entry", type=Decimal, required=True)
-    start.add_argument("--policy", type=int, choices=(1, 2), required=True,
-                       help="1 holds through resolution, 2 follows sales from the explicitly attributed copied lot.")
+    start.add_argument("--policy", type=int, choices=(1, 2, 3), required=True,
+                       help="1 holds through resolution, 2 follows an attributed source lot, "
+                            "3 requests the remaining copied shares on a later observed sale.")
     start.add_argument("--start-ms", type=int, required=True)
     for name, summary in (
         ("replay", "Read a JSON array from stdin and process a bounded replay batch."),
@@ -143,7 +150,10 @@ def main(argv=None):
         case "supervise" | "unsupervise":
             result = subscribe(args.run, args.action == "supervise")
         case "activate":
-            result = dict(run=str(activate_draft(str(args.draft), args.revision, supervised=args.supervised)), source="public", policy=1)
+            run = activate_draft(str(args.draft), args.revision, supervised=args.supervised)
+            with connect() as db:
+                cfg, _ = read(db, run)
+            result = dict(run=str(run), source=cfg["source"], policy=cfg["policy"])
         case "start-replay":
             with connect() as db:
                 run = create(db, leader=args.leader, budget=args.budget, entry=args.entry, policy=args.policy,

@@ -9,7 +9,10 @@ const selection = JSON.parse(await readFile("../docs/api/selection-review-v1.sch
 const walletLookup = JSON.parse(await readFile("contracts/wallet-lookup-v1.schema.json", "utf8"));
 const walletPositions = JSON.parse(await readFile("contracts/wallet-position-page-v1.schema.json", "utf8"));
 const directory = JSON.parse(await readFile("contracts/run-directory-v1.schema.json", "utf8"));
-const schemas = {...components.schemas, RunDirectoryPage: directory, SelectionReview: selection, WalletLookup: walletLookup, WalletPositionPage: walletPositions};
+const savedDraft = JSON.parse(await readFile("contracts/strategy-draft-v1.schema.json", "utf8"));
+const jointForward = JSON.parse(await readFile("contracts/joint-forward-v1.schema.json", "utf8"));
+const jointPeriod = JSON.parse(await readFile("contracts/joint-period-v1.schema.json", "utf8"));
+const schemas = {...components.schemas, JointPeriodReport: jointPeriod, JointForwardReport: jointForward, SavedDraft: savedDraft, RunDirectoryPage: directory, SelectionReview: selection, WalletLookup: walletLookup, WalletPositionPage: walletPositions};
 const ajv = new Ajv2020({code:{source:true}});
 addFormats(ajv, ["date-time", "uuid"]);
 const names = {};

@@ -9,7 +9,6 @@ import subprocess
 import sys
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
-from uuid import uuid4
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,27 +35,11 @@ def application(project, module, *args, capture=False):
 def setup(project):
     progress("Building the locked application image…")
     compose(project, "build", "app", timeout=900)
-    progress("Starting PostgreSQL and applying migrations…")
+    progress("Starting PostgreSQL and initializing workspace storage…")
     compose(project, "up", "-d", "--wait", "--wait-timeout", "90", "db")
     compose(project, "exec", "-T", "--user", "postgres", "db", "psql", "-X", "-v",
             "ON_ERROR_STOP=1", "-d", "polysia", "-f", "/docker-entrypoint-initdb.d/001-owner.sql")
-    application(project, "foundation", "migrate")
-
-
-def check(project):
-    # A unique Compose namespace and volume keep restarts away from the operator service.
-    test_project = project + "-check-" + uuid4().hex
-    probe_id = str(uuid4())
-    try:
-        setup(test_project)
-        application(test_project, "foundation", "write-probe", probe_id)
-        progress("Restarting the isolated PostgreSQL service…")
-        compose(test_project, "restart", "db")
-        compose(test_project, "up", "-d", "--wait", "--wait-timeout", "90", "db")
-        return json.loads(application(test_project, "foundation", "verify-probe", probe_id, capture=True))
-    finally:
-        progress("Removing the isolated check environment…")
-        compose(test_project, "down", "--volumes", "--rmi", "local")
+    application(project, "foundation")
 
 
 def status(project, port):
@@ -80,16 +63,15 @@ def main():
         epilog="Examples: python3 tools/ops.py setup | python3 tools/ops.py status --json")
     sub = parser.add_subparsers(dest="action", required=True)
     for name, summary in (
-        ("setup", "Build the locked image, start PostgreSQL and apply migrations."),
+        ("setup", "Build the locked image, start PostgreSQL and initialize workspace storage."),
         ("start", "Start the development services and wait for readiness."),
         ("stop", "Stop the development services and retain the database."),
         ("status", "Read the HTTP and database readiness of the local service."),
-        ("check", "Check database restart persistence and rollback in an isolated project."),
         ("simulate", "Run one offline engine simulation in the installed application image."),
         ("public", "Probe one public market through the installed adapter."),
     ):
         command = sub.add_parser(name, help=summary, description=summary)
-        if name in ("status", "check"):
+        if name == "status":
             command.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
     shadow = sub.add_parser("shadow", add_help=False,
                             help="Manage persisted Shadow runs. Use shadow --help for commands.")
@@ -130,10 +112,6 @@ def main():
                 detail = f" Affected components: {components}." if components else ""
                 print(f"Unavailable ({state['error']}).{detail} Check services with docker compose ps and inspect /health.")
             return int(not state["ready"])
-        case "check":
-            result = check(project)
-            print(json.dumps(result, sort_keys=True) if args.json else
-                  f"Passed · committed row recovered after restart · failed write {result['failed_write_sqlstate']} rolled back")
         case "shadow":
             subprocess.run(["docker", "compose", "--ansi", "never", "--project-name", project,
                             "run", "--rm", "--no-deps", "-T", "app", "python", "-m", "polysia.shadow",

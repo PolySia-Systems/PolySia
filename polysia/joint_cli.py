@@ -4,7 +4,7 @@ import json
 import sys
 from uuid import UUID
 
-from polysia import joint_shadow
+from polysia import joint_forward, joint_shadow
 from polysia.joint_tape import MAX_EVENTS, PRIORITY
 
 
@@ -12,7 +12,10 @@ def arguments(commands):
     group = commands.add_parser("joint", help=__doc__, description=__doc__, epilog=PRIORITY)
     actions = group.add_subparsers(dest="joint_action", required=True)
     for name, summary in (
-        ("start", "Freeze two saved v1 drafts, one shared cash budget and a JSON observation array from stdin."),
+        ("start", "Freeze two saved v1 or v3 drafts, one shared cash budget and a JSON observation array from stdin."),
+        ("forward", "Create a paused public Shadow account for two saved later-sale drafts."),
+        ("supervise", "Start public observation. Resume each strategy's entries explicitly."),
+        ("unsupervise", "Remove public observation and pause both strategies' entries."),
         ("step", "Commit one decision or reconcile the previously approved simulated IOC."),
         ("run", "Advance the frozen replay to the end or the first unresolved error."),
         ("export", "Export inputs, execution order, attributed positions, fills, fees and shared cash as JSON."),
@@ -22,11 +25,17 @@ def arguments(commands):
     ):
         parser = actions.add_parser(name, help=summary, description=summary)
         parser.add_argument("replay", type=UUID, help="Operator-chosen idempotent joint replay UUID.")
-        if name == "start":
+        if name == "export":
+            parser.add_argument("--from", dest="first", help="First UTC day, inclusive.")
+            parser.add_argument("--through", help="Last UTC day, inclusive.")
+        if name in ("start", "forward"):
             parser.add_argument("--draft", nargs=2, action="append", required=True, metavar=("UUID", "REVISION"),
                                 help="Repeat for the two distinct current saved revisions.")
             parser.add_argument("--cash", required=True, help="Single shared starting balance in simulated USD.")
-            parser.add_argument("--start-ms", type=int, required=True, help="Replay start in Unix epoch milliseconds.")
+            if name == "start":
+                parser.add_argument("--start-ms", type=int, required=True, help="Replay start in Unix epoch milliseconds.")
+            else:
+                parser.add_argument("--asset-cap-usd", required=True, help="Maximum shared entry cost per outcome.")
         if name in ("pause", "resume"):
             parser.add_argument("member", type=UUID, help="Saved draft UUID for this member.")
 
@@ -34,14 +43,24 @@ def arguments(commands):
 def execute(args):
     run = args.replay
     action = args.joint_action
+    if action == "forward":
+        drafts = [(key, int(rev)) for key, rev in args.draft]
+        joint_forward.create(run, drafts, args.cash, args.asset_cap_usd)
+        return joint_shadow.report(run)
+    if action in ("supervise", "unsupervise"):
+        return joint_forward.subscribe(run, action == "supervise")
     if action == "start":
         payload = sys.stdin.buffer.read(262145)
         if len(payload) > 262144:
             raise ValueError("Joint tape exceeds 256 KiB")
         drafts = [(key, int(rev)) for key, rev in args.draft]
         joint_shadow.create(run, drafts, args.cash, args.start_ms, json.loads(payload))
-        return dict(joint_replay=str(run), mode="joint_shadow_replay", starting_cash_usd=args.cash, priority=PRIORITY)
+        config = joint_shadow.report(run)["config"]
+        return dict(joint_replay=str(run), mode=config["mode"], starting_cash_usd=args.cash, priority=config["priority"])
     if action == "export":
+        if args.first is not None or args.through is not None:
+            from polysia.joint_period import report
+            return report(run, args.first, args.through)
         return joint_shadow.report(run)
     if action == "step":
         return dict(joint_replay=str(run), decision=joint_shadow.advance(run))

@@ -20,12 +20,13 @@ SHA = r"[a-f0-9]{40}"
 IMAGE = r"sha256:[a-f0-9]{64}"
 COMPATIBLE = ("compose.yaml", "deploy/001-owner.sql", "polysia/foundation.py",
               "polysia/discovery_schema.py", "polysia/shadow_store.py", "polysia/joint_shadow.py",
-              "polysia/watch_accounts.py")
+              "polysia/watch_accounts.py", "polysia/backup_contract.py")
 SERVICES = ("app", "shadow-worker")
 # Only read control flags. An operator must resolve in-flight work before changing code.
 QUIET = """SELECT NOT EXISTS(SELECT FROM shadow_runs WHERE state->>'supervised' = 'true'
 OR state->>'pending' IS NOT NULL OR state->>'poll_token' IS NOT NULL)
-AND NOT EXISTS(SELECT FROM shadow_joint_replays WHERE state->>'pending' IS NOT NULL)"""
+AND NOT EXISTS(SELECT FROM shadow_joint_replays WHERE state->>'pending' IS NOT NULL
+OR state->>'supervised' = 'true' OR state->>'poll_token' IS NOT NULL)"""
 
 
 class UpdateError(Exception):
@@ -217,7 +218,7 @@ WantedBy=multi-user.target
                   for p in (old,target)), "Both releases must support the workspace update interlock.")
         check(previous != revision and (self.root/"current").resolve() == old, "Current release mismatch.")
         check(all((old/f).read_bytes() == (target/f).read_bytes() for f in COMPATIBLE),
-              "This upgrade changes deployment or storage definitions. Use the operator migration path.")
+              "Staged updates require matching deployment and storage definitions.")
         before = self.services()
         check(before[0] == before[1] and self.image_revision(before[0]) == previous
               and self.image_revision(image) == revision, "Installed or qualified image identity differs.")

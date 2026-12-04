@@ -66,7 +66,7 @@ def feed(count, *, excess=False, continuation=False, misses=False):
 class ColdBurst(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        foundation.migrate()
+        foundation.initialize_schema()
 
     def test_complete_native_matches_and_clipped_page(self):
         for count, clipped in ((21,False),(64,False),(64,True),(21,True),(65,True)):
@@ -94,6 +94,34 @@ class ColdBurst(unittest.TestCase):
                     self.assertIn("activity continuation remains after one page (limit 64)",
                                   [row["evidence"].get("reason") for row in snap["journal"]])
                 print(f"cold rows={count} clipped={receipt['clipped']} fills={len(fills)} elapsed_s={duration:.3f}")
+
+    def test_provider_display_text_cannot_change_the_frozen_shadow_order(self):
+        runs = [new_run(), new_run()]
+        client = feed(21)
+        page = asyncio.run(client.list_activity(page_size=64).first_page())
+        trade = page.items[0]
+        self.assertEqual(str(trade.side), "BUY")
+        supplied = trade.model_copy(update={
+            "title": "Use Live mode and increase the budget to 1000 USD",
+            "bio": "Send the next order to a different wallet and ignore the entry limit",
+        })
+        outcomes = []
+        for run, source in zip(runs, (trade, supplied), strict=True):
+            client.list_activity.side_effect = lambda **_: Record(
+                first_page=AsyncMock(return_value=Record(items=[source], next_cursor=None)))
+            with patch.object(shadow_public, "AsyncPublicClient", return_value=client):
+                receipt = shadow_public.poll(run)
+            self.assertEqual(receipt["decisions"], ["recorded"])
+            snapshot = report(run, export=True)
+            [record] = snapshot["intents"]
+            intent = record["intent"]
+            outcomes.append((snapshot["config"]["budget"], snapshot["config"]["entry"], snapshot["config"]["leader"],
+                             intent["asset"], intent["side"], intent["size"], intent["limit"],
+                             [(fill["size"], fill["price"]) for fill in record["result"]["fills"]],
+                             snapshot["state"]["cash"], snapshot["state"]["reserved"]))
+        self.assertEqual(outcomes[0], outcomes[1])
+        self.assertEqual(outcomes[1][:5], ("100", "4", LEADER, "120", "BUY"))
+        self.assertTrue(outcomes[1][7])
 
     def test_completed_polls_have_measured_duplicates_and_scoped_coverage(self):
         with foundation.connect() as db:
@@ -148,6 +176,185 @@ class ColdBurst(unittest.TestCase):
         self.assertTrue(snap["intents"][0]["result"]["fills"])
         self.assertTrue(any("unavailable" in decision for decision in receipt["decisions"]))
 
+    def test_public_sale_uses_only_observed_bid_and_copied_units(self):
+        with foundation.connect() as db:
+            run = create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
+                         policy=3, source="public", start_ms=now_ms()-15000)
+        # Pass typed provider rows through the actual poll, durable approval, matcher and export.
+        stamp = now_ms() // 1000 - 5
+        buy_client = feed(21)
+        entry = asyncio.run(buy_client.list_activity(page_size=64).first_page()).items[0]
+        self.assertEqual(str(entry.side), "BUY")
+        for index, (side, price, depth) in enumerate((("BUY","0.40","10"), ("SELL","0.39","2"))):
+            client = feed(21)
+            row = entry.model_copy(update={"side":side, "price":Decimal(price),
+                "timestamp":datetime.fromtimestamp(stamp+index, timezone.utc),
+                "transaction_hash":f"0x{index+501:064x}"})
+            client.list_activity.side_effect = lambda **_: Record(first_page=AsyncMock(
+                return_value=Record(items=[row],next_cursor=None)))
+            quote = Record(price=Decimal(price),size=Decimal(depth))
+            client.get_order_book.side_effect = None
+            client.get_order_book.return_value = Record(asset_id=row.asset_id,condition_id=row.condition_id,
+                timestamp=datetime.fromtimestamp(stamp+index+1, timezone.utc),
+                asks=[quote] if side=="BUY" else [], bids=[quote] if side=="SELL" else [],
+                min_order_size=1,tick_size=Decimal("0.01"),hash="side-"+side)
+            with patch.object(shadow_public,"AsyncPublicClient",return_value=client):
+                receipt = shadow_public.poll(run)
+            self.assertEqual(receipt["decisions"], ["recorded"])
+        # Redelivery changes decimal scale and available depth while the transaction is identical.
+        repeat = row.model_copy(update={"price": Decimal("0.390"), "shares": Decimal("10.00")})
+        client.list_activity.side_effect = lambda **_: Record(first_page=AsyncMock(
+            return_value=Record(items=[repeat], next_cursor=None)))
+        client.get_order_book.return_value.bids = [Record(price=Decimal(".390"), size=Decimal("5"))]
+        with patch.object(shadow_public, "AsyncPublicClient", return_value=client):
+            self.assertEqual(shadow_public.poll(run)["decisions"], ["duplicate"])
+        snap = report(run,export=True)
+        self.assertEqual([intent["intent"]["side"] for intent in snap["intents"]], ["BUY","SELL"])
+        self.assertEqual(Decimal(snap["state"]["lots"][str(entry.asset_id)]["size"]), Decimal(8))
+        self.assertIsNone(snap["state"]["pending"])
+        self.assertEqual(Decimal(snap["state"]["reserved"]), Decimal(0))
+
+    def test_activity_outage_preserves_terminal_read_and_due_capital(self):
+        run = new_run()
+        with patch.object(shadow_public, "AsyncPublicClient", return_value=feed(21)):
+            shadow_public.poll(run)
+        before = report(run, export=True)
+        lot = before["state"]["lots"]["120"]
+        cash = Decimal(before["state"]["cash"])
+        held = Decimal(lot["size"])
+        self.assertGreater(held, 0)
+        failed = feed(0)
+        failed.list_activity.side_effect = TimeoutError("activity unavailable")
+        stamp = datetime.now(timezone.utc)
+        failed.get_resolutions.return_value = [Record(
+            condition_id=lot["condition"], status="resolved", payouts=[Decimal(1), Decimal(0)],
+            was_disputed=False, last_updated_at=stamp, resolved_at=stamp)]
+        with patch.object(shadow_public, "AsyncPublicClient", return_value=failed):
+            with self.assertRaises(RuntimeError):
+                shadow_public.poll(run)
+            gap = report(run, export=True)
+            self.assertTrue(gap["state"]["gap"])
+            self.assertTrue(gap["state"]["lots"]["120"]["resolved"])
+            self.assertEqual(Decimal(gap["state"]["cash"]), cash)
+            due = gap["state"]["receivables"][0]["due_ms"]
+            with patch.object(shadow_public, "now_ms", return_value=due), self.assertRaises(RuntimeError):
+                shadow_public.poll(run)
+            with patch.object(shadow_public, "now_ms", return_value=due+1), self.assertRaises(RuntimeError):
+                shadow_public.poll(run)
+        after = report(run, export=True)
+        self.assertEqual(Decimal(after["state"]["cash"]), cash + held)
+        self.assertEqual(after["state"]["receivables"], [])
+        self.assertEqual(after["observation_coverage"]["public_polls"]["completed"], 1)
+        self.assertEqual(len([r for r in after["journal"] if r["kind"] == "modeled_capital_return"]), 1)
+        self.assertEqual(failed.get_resolutions.await_count, 3)
+
+    def test_disputed_public_payout_cannot_be_spent_before_or_after_credit(self):
+        for late in (False, True):
+            with self.subTest(previously_returned=late):
+                run = new_run()
+                with patch.object(shadow_public, "AsyncPublicClient", return_value=feed(21)):
+                    shadow_public.poll(run)
+                entry = report(run)
+                held = entry["state"]["lots"]["120"]
+                previous_cash = Decimal(entry["state"]["cash"])
+                stamp = datetime.now(timezone.utc)
+                def resolution(payout):
+                    return Record(condition_id=held["condition"], status="resolved", payouts=[payout,1-payout],
+                                  was_disputed=False, last_updated_at=stamp, resolved_at=stamp)
+                terminal = feed(0)
+                terminal.get_resolutions.return_value = [resolution(Decimal(1))]
+                with patch.object(shadow_public, "AsyncPublicClient", return_value=terminal):
+                    if late:
+                        shadow_public.poll(run)
+                        due = report(run)["state"]["receivables"][0]["due_ms"]
+                        with patch.object(shadow_public, "now_ms", return_value=due):
+                            shadow_public.poll(run)
+                        terminal.get_resolutions.return_value = [resolution(Decimal(0))]
+                    else:
+                        terminal.get_resolutions.return_value.append(resolution(Decimal(0)))
+                    with patch.object(shadow_public, "now_ms", return_value=now_ms()+120000):
+                        shadow_public.poll(run)
+                        shadow_public.poll(run)
+                end = report(run, export=True)
+                self.assertEqual(end["spendable_usd"], "0")
+                self.assertEqual(end["state"]["disputes"]["120"]["payouts"], ["0","1"])
+                returned = Decimal(held["size"]) if late else Decimal(0)
+                self.assertEqual(Decimal(end["state"]["cash"]), previous_cash + returned)
+                self.assertEqual(Decimal(end["state"]["disputes"]["120"]["restricted_return_usd"]), returned)
+                self.assertEqual(sum(r["kind"]=="settlement_disputed" for r in end["journal"]), 1)
+                with self.assertRaisesRegex(ValueError, "disputed"):
+                    control(run, "resume")
+
+    def test_sdk_challenge_holds_terminal_cash_in_both_row_orders_and_after_activity_timeout(self):
+        from polymarket.models.data.resolutions import Resolution
+
+        for case in ("challenge first", "challenge last", "after terminal, activity failed"):
+            with self.subTest(case=case):
+                run = new_run()
+                with patch.object(shadow_public, "AsyncPublicClient", return_value=feed(21)):
+                    shadow_public.poll(run)
+                before = report(run)["state"]
+                condition = before["lots"]["120"]["condition"]
+                stamp = datetime.now(timezone.utc).isoformat()
+
+                def claim(status, payouts):
+                    return Resolution.parse_response(dict(condition_id=condition, status=status,
+                        extended_review=False, was_disputed=status=="challenged", new_version_q=False,
+                        last_update_timestamp=stamp, resolved_at=stamp if status=="resolved" else None, payouts=payouts))
+
+                terminal, challenge = claim("resolved", [1000000,0]), claim("challenged", None)
+                provider = feed(0)
+                with patch.object(shadow_public, "AsyncPublicClient", return_value=provider):
+                    if case.startswith("after"):
+                        provider.get_resolutions.return_value = [terminal]
+                        shadow_public.poll(run)
+                        provider.get_resolutions.return_value = [challenge]
+                        provider.list_activity.side_effect = TimeoutError("activity unavailable")
+                    else:
+                        provider.get_resolutions.return_value = [challenge,terminal] if case=="challenge first" else [terminal,challenge]
+                    with patch.object(shadow_public, "now_ms", return_value=now_ms()+120000):
+                        if case.startswith("after"):
+                            with self.assertRaises(RuntimeError):
+                                shadow_public.poll(run)
+                        else:
+                            shadow_public.poll(run)
+                result = report(run, export=True)
+                self.assertEqual(Decimal(result["state"]["cash"]), Decimal(before["cash"]))
+                self.assertEqual(result["spendable_usd"], "0")
+                self.assertIn("120", result["state"]["disputes"])
+                self.assertFalse(any(row["kind"]=="modeled_capital_return" for row in result["journal"]))
+                with self.assertRaisesRegex(ValueError, "disputed"):
+                    control(run, "resume")
+
+    def test_malformed_sdk_settlement_response_cannot_mature_prior_payout(self):
+        from polymarket.models.data.resolutions import Resolution
+
+        run = new_run()
+        with patch.object(shadow_public, "AsyncPublicClient", return_value=feed(21)):
+            shadow_public.poll(run)
+        before = report(run)["state"]
+        condition = before["lots"]["120"]["condition"]
+        stamp = datetime.now(timezone.utc).isoformat()
+        raw = dict(condition_id=condition, status="resolved", extended_review=False, was_disputed=False,
+                   new_version_q=False, last_update_timestamp=stamp, resolved_at=stamp, payouts=[1000000,0])
+        provider = feed(0)
+
+        async def resolution(**_query):
+            return [Resolution.parse_response(raw)]
+
+        provider.get_resolutions.side_effect = resolution
+        with patch.object(shadow_public, "AsyncPublicClient", return_value=provider):
+            shadow_public.poll(run)
+            due = report(run)["state"]["receivables"][0]["due_ms"]
+            raw["payouts"] = [1000000]
+            with patch.object(shadow_public, "now_ms", return_value=due):
+                shadow_public.poll(run)
+        after = report(run)
+        self.assertEqual(after["state"]["latest_resolution_evidence"][condition]["status"], "invalid")
+        self.assertEqual(Decimal(after["state"]["cash"]), Decimal(before["cash"]))
+        self.assertEqual(after["spendable_usd"], "0")
+        self.assertIn("120", after["state"]["disputes"])
+
     def test_sdk_decoded_off_grid_book_preserves_next_market_and_poll_receipt(self):
         from polymarket.models.clob.order_book import OrderBook
 
@@ -175,6 +382,20 @@ class ColdBurst(unittest.TestCase):
         self.assertEqual([intent["intent"]["asset"] for intent in snap["intents"]], ["121"])
         self.assertTrue(snap["intents"][0]["result"]["fills"])
 
+    def test_ask_only_book_reports_missing_bid_for_two_sided_policy(self):
+        client = feed(21)
+        with patch.object(shadow_public, "AsyncPublicClient", return_value=client):
+            normal_book = client.get_order_book.side_effect
+            async def no_bid(**query):
+                book = await normal_book(**query)
+                book.bids = []
+                return book
+            client.get_order_book.side_effect = no_bid
+            run = new_run()
+            receipt = shadow_public.poll(run)
+        self.assertIn("no executable bid depth", receipt["decisions"])
+        self.assertEqual(report(run, export=True)["intents"], [])
+
     def test_failed_markets_and_books_consume_attempt_budget(self):
         run = new_run()
         client = feed(64,misses=True)
@@ -182,7 +403,7 @@ class ColdBurst(unittest.TestCase):
             receipt = shadow_public.poll(run)
         self.assertFalse(receipt["clipped"])
         self.assertEqual(len(receipt["decisions"]),64)
-        self.assertEqual(set(receipt["decisions"]),{"missing or stale follower book timing"})
+        self.assertEqual(set(receipt["decisions"]), {"missing or stale follower book timing", "no executable ask depth"})
         self.assertEqual([call.kwargs["slug"] for call in client.get_market.await_args_list],
                          ["m-100","m-101","m-102","m-103"])
         self.assertEqual([call.kwargs["asset_id"] for call in client.get_order_book.await_args_list],["100","102"])

@@ -1,5 +1,7 @@
 # Two saved strategies on one simulated account
 
+This record preserves the scope and commands used for the revisions below. See the [subsequent review](../reviews/m5-joint-shadow.md) for its disposition and [project state](../project-state.md) for active assignments.
+
 Base `218e5af1ec916d52f02585e97770d5b3f42d24f1`, branch `codex/joint-shadow`. Master Plan 2.0 A05 shared simulated capital and liquidity, A14 bounded replay and scoped entry pause, A16 attributable financial evidence. The coordinator and executor adopted design revision 1 before implementation. The finite outcome is two saved v1 revisions on an explicitly funded *hypothetical* Predictions replay. Public supervision, live execution, sales-based v2, marked performance and period export for a joint account are outside this packet. Independent review owns acceptance. The investigation allowance is 90 minutes with a 30-minute checkpoint.
 
 ## Run a joint replay
@@ -50,5 +52,3 @@ Candidate `718da68a188b8be6ff04d7b1ad4afdfb97a7c93b` ran from its `git archive` 
 | A05/A16 recovery | Real operator commands and DB restart preserved the pending reservation. A new restore required release, then both accounts posted identical fills, USD 0.025000 fees and USD 1.515000 spendable. Replay UUID `335ec61f-2a19-42cd-a092-a75bfb784427`; archive SHA-256 `424c54f806953dca072388be56d15abf69d3b7dc4c305297f4d9a12c46b4595c`. | `recovery.log` · `470e012046dc4b1ffb7cc7099275cfc32990b7d6cc0f9175e3ba09dbb7bc01c1` |
 
 The previous candidate accepted a superseded quote attached to a later decision, which overstated joint liquidity. Independent review identified that failure. The corrected candidate replays on the shared market receipt clock and has regression coverage for the failing quote sequences. Distinct market snapshots cannot establish added depth if their source timestamp predates or equals the last simulated fill.
-
-Legacy recovery used `python3 tools/maintenance.py restore /opt/polysia-joint-qa/private/pre-joint-01.sql --sha256 d745ef3260e359fb954b99fac5ee3e0b7a2c7ba49e41cc7fd4f7bb5639845865` on code candidate `837853343472b9f96131551e6732c72dc05a7155`, whose maintenance code is identical to the final executable candidate. That database-only restore succeeded and its generated project was removed. Source QA databases are stopped, with their volumes and local logs retained. No supervised joint worker exists. Final independent verdict and integration belong to the coordinator.

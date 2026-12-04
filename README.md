@@ -14,7 +14,7 @@ In **Saved workspace → Selected traders → Review rank**, compare the saved P
 
 The installed release serves its bundled frontend dependency notices at `/ui/third-party-notices.txt`.
 
-The release image builds the React and TypeScript client on Node LTS and serves its assets from Python. If Operations fails to load, open `/health` or run `python3 tools/ops.py status --json` on the host. A failed staged deployment can recover its previous verified image using the [operator recovery procedure](docs/recovery.md#apply-an-operator-staged-application-update). For a local client build, run `npm ci --ignore-scripts` followed by `npm run build` inside `frontend/`. [Product architecture](docs/architecture.md)
+The release image builds the React and TypeScript client on Node LTS and serves its assets from Python. If Operations fails to load, open `/health` or run `python3 tools/ops.py status --json` on the host. For a local client build, run `npm ci --ignore-scripts` followed by `npm run build` inside `frontend/`. [Product architecture](docs/architecture.md)
 
 ## Run the development release
 
@@ -24,12 +24,11 @@ Use the Linux x86_64 checkout on the designated host with Docker Compose and hos
 python3 tools/ops.py setup
 python3 tools/ops.py start
 python3 tools/ops.py status --json
-python3 tools/ops.py check --json
 python3 tools/ops.py simulate
 python3 tools/ops.py public
 ```
 
-The check uses an isolated Compose namespace. It confirms persistence across restart and transaction rollback. The simulation exercises an approved synthetic intent in a backtest. The public probe independently reads a market through the official SDK and installed Nautilus adapter. It requires network access. Both probes operate without a trading credential.
+The simulation exercises an approved synthetic intent in a backtest. The public probe independently reads a market through the official SDK and installed Nautilus adapter. It requires network access. Both probes operate without a trading credential.
 
 On Windows, run `.\tools\connect.ps1 -Server YOUR_HELSINKI_ALIAS` in PowerShell to keep the owner SSH tunnel connected. Leave that terminal open and use Ctrl+C to disconnect. The launcher retries transient disconnects and checks an existing local workspace. For a single SSH session, forward port 18765 with `ssh -NT -L 127.0.0.1:18765:127.0.0.1:18765 YOUR_HELSINKI_ALIAS`. Open [the local workspace](http://127.0.0.1:18765/) or [operations](http://127.0.0.1:18765/operations). Run `python3 tools/ops.py stop` on the host to stop services and retain data. For diagnosis, use `docker compose ps`, `docker compose logs --tail 60 app` and `python3 tools/ops.py --help` in the same checkout.
 
@@ -37,9 +36,11 @@ Open **Wallets** to inspect public Predictions positions and valuation. If you h
 
 The Operations screen and `python3 tools/ops.py status --json` report the installed engine and SDK versions. Builds from `git archive <commit>` also report their embedded source revision. A direct working-copy build displays an unversioned status. Use the actual image digest and trusted deployment receipt when qualifying a release.
 
-Back up and restore the installed workspace using the [operator recovery guide](docs/recovery.md).
+Build disposable deployments against a fresh database. Use the [operator guide](docs/recovery.md) for product backup, restore and supported updates.
 
 Open a saved draft and select **Start Shadow**. To sample future public activity, select **Monitor public activity** for that run. **Pause new entries** preserves simulated obligations. Inspect an outcome and its ledger through **Shadow runs** and **Download evidence**. For controlled replay and recovery, use the [Shadow operator commands](docs/tasks/m2-shadow.md). [Independent M2 review](docs/reviews/m2.md)
+
+Open **Shadow runs → Shared Shadow accounts** to follow public Predictions activity with two saved **Exit on a later observed sale** strategies. Enter their shared simulated starting cash and per-outcome limit. Creating the account saves those revisions with both strategies paused. **Enable public monitoring** starts observation. Use **Resume entries** separately for each strategy you choose. **Refresh account** shows the recorded poll, positions, recent decisions, fees and available funds. **Stop monitoring and pause entries** stops public observation. The [shared account interface evidence](docs/tasks/section-8-joint-forward-ui.md) records the qualification and scope.
 
 Open **Shadow runs**, select **Shared-account replays**, choose two saved strategy revisions, enter one shared starting balance in simulated USD and select the UTC replay start. Upload a local JSON observation file of up to 64 events (256 KiB). Use **Step once** to inspect each reservation and match, or **Run remaining tape** to advance until complete. Each saved replay has a bookmarkable URL. Reopening its page preserves controls and obligations. For the tape format and operator commands, use the [shared-cash and finite-depth replay commands](docs/tasks/m5-joint-shadow.md).
 
@@ -53,7 +54,7 @@ The same run detail offers a UTC date range report. Compare opening and closing 
 
 Open **Operations → Workspace backup → Prepare backup** through the local SSH tunnel. When the receipt appears, select **Download SQL backup** and keep the SHA-256 separately. Save both on an owner-controlled device outside the source host. The unencrypted SQL file contains private workspace settings, selections, watchlists, drafts and simulated financial history. Protect it like the workspace itself.
 
-The same archive builder is available while the website is stopped. On the installed Helsinki checkout, use `python3 tools/maintenance.py backup /private/owner-backups/workspace.sql` with the source database running and the release image built. For recovery, copy the owner-held archive to a mode-700 directory outside the checkout, set the file to mode 600 and run `python3 tools/maintenance.py restore /private/owner-backups/workspace.sql --sha256 "$RECEIPT"`. The operator command creates a new database-only project and returns its name. Inspect retained obligations before starting the restored workspace. If interrupted during preparation or download, use **Prepare backup** again. The owner browser holds one bounded archive in memory until the tab closes or a new preparation replaces it. [Backup contents and recovery drill](docs/tasks/m5-maintenance.md)
+The same archive builder is available while the website is stopped. On the installed Helsinki checkout, use `python3 tools/maintenance.py backup /private/owner-backups/workspace.sql` with the source database running and the release image built. For recovery, copy the owner-held archive to a mode-700 directory outside the checkout, set the file to mode 600 and run `python3 tools/maintenance.py restore /private/owner-backups/workspace.sql --sha256 "$RECEIPT"`. The operator command creates a new database-only project and returns its name. Inspect retained obligations before starting the restored workspace. If interrupted during preparation or download, use **Prepare backup** again. The owner browser holds one bounded archive in memory until the tab closes or a new preparation replaces it. [Backup scope and recovery](docs/recovery.md#restore-into-an-independent-installation)
 
 ## Where each fact belongs
 

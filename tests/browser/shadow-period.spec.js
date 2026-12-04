@@ -49,6 +49,15 @@ test("inspect historical positions and download the displayed UTC ledger, includ
   expect(Number((await visibleValues("Settlement cash returned"))[0].slice(1))).toBe(8);
   await page.setViewportSize({width:1366, height:900});
   await page.screenshot({path:testInfo.outputPath("period-desktop.png"), fullPage:true});
+
+  await page.route("**/api/run-export?**",async route=>{
+    const response=await route.fetch();
+    const recorded=await response.json();
+    recorded.period.closing.assets.YES01.settlement="disputed";
+    await route.fulfill({json:recorded});
+  },{times:1});
+  await button.click();
+  await expect.poll(()=>visibleValues("Settlement")).toEqual(["Awaiting return", "Settlement disputed"]);
 });
 
 test("public poll evidence keeps historical unknowns and reconciles the selected UTC window",async({page},info)=>{

@@ -75,7 +75,7 @@ function periodResults(period) {
     if (!Object.keys(state.assets).length) block.append(element("p", "No recorded outcome holdings."));
     for (const [asset, holding] of Object.entries(state.assets)) {
       const row = element("div");
-      const phase = {unresolved:"Unresolved", awaiting_return:"Awaiting return", returned:"Settled"}[holding.settlement];
+      const phase = {unresolved:"Unresolved", awaiting_return:"Awaiting return", returned:"Settled", disputed:"Settlement disputed"}[holding.settlement] || "Unrecognized settlement state";
       row.append(element("strong", asset), evidenceRows([
         ["Open shares", holding.open_units], ["Historical purchase cost", "$" + holding.purchase_cost_usd],
         ["Cumulative fees", "$" + holding.fees_usd], ["Settlement", phase], ["Receivable", "$" + holding.receivable_usd],
@@ -185,9 +185,12 @@ async function showRun(id, origin) {
     for (const [label,value] of [
       ["Input",config.source],["Entry control",state.gap ? "Observation gap" : state.paused ? "Paused" : "Enabled"],
       ["Public monitoring",config.source === "public" ? (state.supervised ? "Subscribed" : "Off") : "Replay clock"],
-      ["Run capacity",state.truncated ? "Copy result truncated · settlement monitored" : state.capacity_reached ? "Observation limit · exits and settlement only" : "Within declared limits"],
+      ["Run capacity",state.admission ? `${state.admission.entries}/${config.capacity.entry_intents} entry approvals · ${config.capacity.sales_per_outcome_per_window} sales per holding per ${config.capacity.window_ms / 60000} minutes · ${state.admission.omitted_deliveries} omitted deliveries` :
+        state.intent_limit ? "Order limit reached · settlement and due cash returns continue" : state.truncated ? "Copy result truncated · settlement monitored" : state.capacity_reached ? "Observation limit · bounded exits and settlement only" : "Within declared limits"],
+      ...(state.admission?.entry_capture_closed ? [["Entry capture closed",state.admission.entry_capture_closed]] : []),
+      ...(state.admission?.last_omission ? [["Latest omission",state.admission.last_omission.reason]] : []),
       ["Draft revision", config.draft?.revision ?? "Replay fixture"],
-      ["Exit policy",config.policy === 1 ? "Hold through resolution" : "Reduce with attributed source sales"],
+      ["Exit policy",({1:"Hold through resolution",2:"Reduce with attributed source sales",3:"Exit on a later observed sale"})[config.policy] || "Unrecognized policy"],
       ["Last public poll",config.source === "public" ? (state.last_poll_ms ? observed(state.last_poll_ms) : "Awaiting first poll") : "Replay input"],
       ["Last source observation",result.last_observation ? observed(result.last_observation.occurred_ms) + " · " + result.last_observation.evidence.action : "None observed"],
       ["Budget",config.budget],["Spendable cash",result.spendable_usd],["Reserved",state.reserved],
@@ -202,12 +205,19 @@ async function showRun(id, origin) {
     const positions = element("dl");
     for (const [asset,lot] of Object.entries(state.lots)) {
       const row = element("div");
-      const phase = lot.resolved ? "Resolved" : Number(lot.size) > 0 ? "Open" : "Closed";
+      const phase = state.disputes?.[asset] ? "Disputed · Trading and return held" : lot.resolved ? "Resolved" : Number(lot.size) > 0 ? "Open" : "Closed";
       const owed = state.receivables.filter(item => item.asset === asset).map(item => "$" + item.amount + " due " + observed(item.due_ms));
       row.append(element("dt",asset),element("dd",lot.size + " shares · " + phase + (owed.length ? " · " + owed.join(", ") : "")));
+      if (lot.future_sale_coverage_limited && Number(lot.size) > 0) {
+        row.append(element("dd","Many future-dated sale identities were omitted. Some distinct sales may also be excluded. Settlement remains available."));
+      }
       positions.append(row);
     }
     holdings.append(positions);
+    for (const [asset, dispute] of Object.entries(state.disputes || {})) {
+      holdings.append(element("p", "Payout disputed for " + asset + ". New entries are held. Previously returned: $" +
+        dispute.restricted_return_usd + ". See the evidence export for the conflicting payouts."));
+    }
     if (result.latest_decision) {
       const {kind,evidence,occurred_ms} = result.latest_decision;
       holdings.append(element("h4","Latest decision"),element("p",kind.replaceAll("_"," ") +
@@ -232,7 +242,7 @@ async function showRun(id, origin) {
           if(requestId === reading) await showRun(id);
         } catch(error) {announce(error.message);} finally {if(requestId===reading) toggle.disabled=false;}
       });
-      if (state.capacity_reached || state.intent_limit) control.disabled = true;
+      if (state.capacity_reached || state.intent_limit || Object.keys(state.disputes || {}).length) control.disabled = true;
       control.dataset.runControl = toggle.dataset.runControl = "";
       buttons.append(control,toggle);
     }
@@ -259,13 +269,6 @@ async function showRun(id, origin) {
     status.append(" ",retry);
     if(moveFocus) retry.focus();
   }
-}
-async function activateSaved(item,button) {
-  button.disabled=true;
-  try {
-    const result=await request("activate",{draft:item.id,revision:item.revision});
-    location.hash="#runs"; await showRun(result.run);
-  } catch(error) {announce(error.message);} finally {button.disabled=false;}
 }
 window.addEventListener("shadow-inspect",event=>{
   const {id,origin} = event.detail;
