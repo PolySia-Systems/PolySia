@@ -24,12 +24,11 @@ Use the Linux x86_64 checkout on the designated host with Docker Compose and hos
 python3 tools/ops.py setup
 python3 tools/ops.py start
 python3 tools/ops.py status --json
-python3 tools/ops.py check --json
 python3 tools/ops.py simulate
 python3 tools/ops.py public
 ```
 
-The check uses an isolated fixture database to verify a product write across restart and an atomic failed write. The simulation exercises an approved synthetic intent in a backtest. The public probe independently reads a market through the official SDK and installed Nautilus adapter. It requires network access. Both probes operate without a trading credential.
+The simulation exercises an approved synthetic intent in a backtest. The public probe independently reads a market through the official SDK and installed Nautilus adapter. It requires network access. Both probes operate without a trading credential.
 
 On Windows, run `.\tools\connect.ps1 -Server YOUR_HELSINKI_ALIAS` in PowerShell to keep the owner SSH tunnel connected. Leave that terminal open and use Ctrl+C to disconnect. The launcher retries transient disconnects and checks an existing local workspace. For a single SSH session, forward port 18765 with `ssh -NT -L 127.0.0.1:18765:127.0.0.1:18765 YOUR_HELSINKI_ALIAS`. Open [the local workspace](http://127.0.0.1:18765/) or [operations](http://127.0.0.1:18765/operations). Run `python3 tools/ops.py stop` on the host to stop services and retain data. For diagnosis, use `docker compose ps`, `docker compose logs --tail 60 app` and `python3 tools/ops.py --help` in the same checkout.
 
