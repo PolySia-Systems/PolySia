@@ -79,8 +79,13 @@ async def executable_book(client, row, *, allow_one_sided):
 
     if book.asset_id != row.asset_id or book.condition_id != row.condition_id or not book.timestamp:
         return None, None
-    if not allow_one_sided and not (book.asks and book.bids):
-        return None, None
+    if not allow_one_sided:
+        if not (book.asks or book.bids):
+            return None, "book has no executable two-sided depth"
+        if not book.asks:
+            return None, "no executable ask depth"
+        if not book.bids:
+            return None, "no executable bid depth"
     return public_book_values(book, received)
 
 

@@ -354,6 +354,20 @@ class ColdBurst(unittest.TestCase):
         self.assertEqual([intent["intent"]["asset"] for intent in snap["intents"]], ["121"])
         self.assertTrue(snap["intents"][0]["result"]["fills"])
 
+    def test_ask_only_book_reports_missing_bid_for_two_sided_policy(self):
+        client = feed(21)
+        with patch.object(shadow_public, "AsyncPublicClient", return_value=client):
+            normal_book = client.get_order_book.side_effect
+            async def no_bid(**query):
+                book = await normal_book(**query)
+                book.bids = []
+                return book
+            client.get_order_book.side_effect = no_bid
+            run = new_run()
+            receipt = shadow_public.poll(run)
+        self.assertIn("no executable bid depth", receipt["decisions"])
+        self.assertEqual(report(run, export=True)["intents"], [])
+
     def test_failed_markets_and_books_consume_attempt_budget(self):
         run = new_run()
         client = feed(64,misses=True)
@@ -361,7 +375,7 @@ class ColdBurst(unittest.TestCase):
             receipt = shadow_public.poll(run)
         self.assertFalse(receipt["clipped"])
         self.assertEqual(len(receipt["decisions"]),64)
-        self.assertEqual(set(receipt["decisions"]),{"missing or stale follower book timing"})
+        self.assertEqual(set(receipt["decisions"]), {"missing or stale follower book timing", "no executable ask depth"})
         self.assertEqual([call.kwargs["slug"] for call in client.get_market.await_args_list],
                          ["m-100","m-101","m-102","m-103"])
         self.assertEqual([call.kwargs["asset_id"] for call in client.get_order_book.await_args_list],["100","102"])
