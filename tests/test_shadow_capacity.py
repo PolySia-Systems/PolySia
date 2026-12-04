@@ -126,7 +126,12 @@ class PositionCapacity(unittest.TestCase):
         early = trade(16, "SELL", source=17, book=None)
         self.assertIn("outside active", observe(run, early))
         later = trade(26, "SELL")
-        self.assertIn("omitted source", observe(run, dict(early, received_ms=later["received_ms"], book=later["book"])))
+        self.assertIn("omitted future", observe(run, dict(early, received_ms=later["received_ms"], book=later["book"])))
+        corrected = trade(27, "SELL", source=15, transaction=early["transaction"], id=early["id"])
+        self.assertIn("omitted future", observe(run, corrected))
+        self.assertIn("omitted future", observe(run, dict(corrected, id="alternate-spelling")))
+        self.assertIn("omitted future", observe(run, dict(corrected, transaction="0x"+"7"*64)))
+        self.assertTrue(report(run)["state"]["gap"])
         before = report(run, export=True)
         for i in range(31, 51):
             self.assertNotEqual(observe(run, trade(i, "RESOLVE", source=i+1, payout="0", detail="x"*120_000)), "recorded")

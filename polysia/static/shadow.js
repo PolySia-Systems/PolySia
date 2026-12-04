@@ -208,6 +208,9 @@ async function showRun(id, origin) {
       const phase = state.disputes?.[asset] ? "Disputed · Trading and return held" : lot.resolved ? "Resolved" : Number(lot.size) > 0 ? "Open" : "Closed";
       const owed = state.receivables.filter(item => item.asset === asset).map(item => "$" + item.amount + " due " + observed(item.due_ms));
       row.append(element("dt",asset),element("dd",lot.size + " shares · " + phase + (owed.length ? " · " + owed.join(", ") : "")));
+      if (lot.future_sale_coverage_limited && Number(lot.size) > 0) {
+        row.append(element("dd","Many future-dated sale identities were omitted. Some distinct sales may also be excluded. Settlement remains available."));
+      }
       positions.append(row);
     }
     holdings.append(positions);

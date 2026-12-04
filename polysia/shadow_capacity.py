@@ -20,10 +20,30 @@ def sale_identity(event):
 
 
 def future_sale_slot(event):
-    # Include the claimed source time. An unrelated trade cannot inherit a
-    # global cutoff merely by arriving after a malformed far-future timestamp.
+    # Read quarantine spans from the earlier operating snapshot.
     key = f'{sale_identity(event)}/{event["source_ms"]}'.encode()
     return sha256(key).hexdigest()[:2]
+
+
+def identity_masks(event):
+    # Either the original source ID or its canonical economic alias identifies
+    # a redelivery. Mutable timestamp and executable quote appear in neither.
+    keys = [("source", event["id"])]
+    if trade := public_trade_key(event):
+        keys.append(("trade", trade))
+    for key in keys:
+        digest = sha256(json.dumps(key).encode()).digest()
+        mask = 0
+        for i in (0, 2, 4):
+            mask |= 1 << (int.from_bytes(digest[i:i+2]) % 8192)
+        yield mask
+
+
+def quarantined_future_sale(scope, event):
+    if not scope.get("future_sale_filter"):
+        return False
+    bits = int(scope["future_sale_filter"], 16)
+    return any(bits & mask == mask for mask in identity_masks(event))
 
 
 def omitted_sale(lot, event):
@@ -33,8 +53,9 @@ def omitted_sale(lot, event):
         return True
     future = lot.get("future_sale_slots")
     if future and (span := future.get(future_sale_slot(event))):
-        return span[0] <= observed <= span[1]
-    return False
+        if span[0] <= observed <= span[1]:
+            return True
+    return quarantined_future_sale(lot, event)
 
 
 def remember_omitted_sale(lot, event, max_age_ms):
@@ -42,13 +63,15 @@ def remember_omitted_sale(lot, event, max_age_ms):
     oldest = event["received_ms"] - max_age_ms
     observed = event["source_ms"]
     if observed > event["received_ms"]:
-        # A far-future claim must remain inert when redelivered. Keep fixed
-        # identity/time hash slots, independently of the ordinary recent IDs.
-        # Collisions conservatively exclude only that slot within its span.
-        future = lot.setdefault("future_sale_slots", {})
-        slot = future_sale_slot(event)
-        lower, upper = future.get(slot, (observed, observed))
-        future[slot] = [min(lower, observed) if upper >= oldest else observed, max(upper, observed)]
+        # A holding keeps this bounded membership filter until disposition.
+        # Collisions fail closed for the matching identity. No source clock
+        # value can expire another identity or advance a holding-wide floor.
+        bits = int(lot.get("future_sale_filter", "0"), 16)
+        for mask in identity_masks(event):
+            bits |= mask
+        lot["future_sale_filter"] = format(bits, "x")
+        if bits.bit_count() >= 6144:
+            lot["future_sale_coverage_limited"] = True
         return
     recent = {key: when for key, when in lot.get("omitted_sales", {}).items() if oldest <= when <= event["received_ms"]}
     if oldest <= observed:
