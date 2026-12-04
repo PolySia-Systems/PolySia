@@ -190,6 +190,8 @@ function Detail({id}:{id:string}) {
             {Object.entries(member.lots).map(([asset,lot])=><p key={asset}>{asset} · {state.disputes?.[asset] ? "Settlement disputed" : lot.returned_ms!==undefined ? "Settled" : lot.receivable_usd!==undefined ? "Awaiting return" : lot.shares+" shares"}
               {lot.receivable_usd!==undefined && lot.returned_ms===undefined && " · Receivable "+usd(lot.receivable_usd)}
               {" · Historical purchase cost "+usd(lot.cost_basis_usd)}
+              {Number(lot.shares)>0 && state.exit_declines?.[m.leader]?.[asset]?.future_sale_coverage_limited &&
+                " / Frequent future-dated receipts can cause distinct sales to be skipped. Keep monitoring for settlement."}
               {Number(lot.shares)>0 && (lot.exit_evidence_bytes ?? 0)>=65536 && " / Sale evidence storage reached its limit. Keep monitoring for settlement."}
               {Number(lot.shares)>0 && (lot.exit_evidence_bytes ?? 0)<65536 && lot.empty_bid && " / Last sale had no fill. Waiting for replenished bids."}</p>)}
             <Button variant="outline" aria-label={(member.paused ? "Resume entries for " : "Pause entries for ")+m.name}

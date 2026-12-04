@@ -13,7 +13,7 @@ from polysia import shadow_public
 from polysia.foundation import connect, required_package_version, validate_mode
 from polysia.joint_tape import SALE_PRIORITY, canonical_revisions, schedule
 from polysia.public_identity import public_trade_key, same_source_facts
-from polysia.shadow_capacity import omitted_sale, remember_omitted_sale
+from polysia.shadow_capacity import omitted_sale, quarantined_future_sale, remember_omitted_sale
 from polysia.shadow_cycle import MAX_DELAY_MS, number, resolution_conflict
 from polysia.shadow_store import ObsoletePoll, PollOwner, check_generation, now_ms, remaining_poll_ms, reserve_subscription_slots
 
@@ -315,7 +315,7 @@ def receipt_conflicts(observations, batches, declined):
     return seen, bad_sources, bad_books, issues
 
 
-def prune_declines(state, when):
+def prune_declines(cfg, state, when):
     declined = state.setdefault("exit_declines", {})
     cutoff = when - MAX_DELAY_MS
     for leader, scopes in list(declined.items()):
@@ -324,7 +324,8 @@ def prune_declines(state, when):
             future = scope.get("future_sale_slots", {})
             for slot in [slot for slot, (_, through) in future.items() if through < cutoff]:
                 del future[slot]
-            if not scope["events"] and not future and scope["floor_ms"] < cutoff:
+            protected_holding = scope.get("future_sale_filter") and holding_lots(cfg, state, leader, asset)
+            if not scope["events"] and not future and not protected_holding and scope["floor_ms"] < cutoff:
                 del scopes[asset]
         if not scopes:
             del declined[leader]
@@ -350,7 +351,7 @@ def remember_decline(cfg, state, event, when, declined):
 
 
 def ingest(run, cfg, state, batches, when):
-    declined = prune_declines(state, when)
+    declined = prune_declines(cfg, state, when)
     seen, bad_sources, bad_books, issues = receipt_conflicts(state["observations"], batches, declined)
     used = set()
     busy = {(e["leader"], e["asset"]) for i, _ in state["queue"][state["cursor"]:]
@@ -369,6 +370,11 @@ def ingest(run, cfg, state, batches, when):
             if any(key in seen for key in keys):
                 continue
             scope = declined.get(leader, {}).get(event["asset"], {})
+            if event["side"] == "SELL" and quarantined_future_sale(scope, event):
+                issues.setdefault(leader, "Sale identity may repeat an earlier future-dated receipt. Waiting for a distinct sale.")
+                state["omitted"] += 1
+                seen.update(keys)
+                continue
             if ((event["side"] == "SELL" and (event["source_ms"] <= scope.get("floor_ms", 0) or omitted_sale(scope, event)))
                     or not keep_event(run, cfg, state, event, when, leader in issues, used, busy)):
                 state["omitted"] += 1

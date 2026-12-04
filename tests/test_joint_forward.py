@@ -455,7 +455,14 @@ class Forward(unittest.TestCase):
         state = joint.report(run)["state"]
         self.assertEqual(Decimal(state["cash_usd"]), Decimal(".9702"))
         self.assertEqual(state["exit_declines"][A]["11"]["floor_ms"], 0)
-        self.assertLessEqual(len(state["exit_declines"][A]["11"]["future_sale_slots"]), 65)
+        membership = state["exit_declines"][A]["11"]["future_sale_filter"]
+        self.assertTrue(0 < len(membership) <= 2048)
+        self.clock += 10_001
+        corrected = trade(900, "SELL", A, self.clock, "8")
+        self.feed[A] = [dict(corrected, id="alternate-provider-spelling")]
+        result = forward.poll(run, gen)
+        self.assertIn("earlier future-dated receipt", result["issues"][A])
+        self.assertEqual(Decimal(joint.report(run)["state"]["cash_usd"]), Decimal(".9702"))
         self.clock = future
         self.feed[A] = []
         forward.poll(run, gen)
