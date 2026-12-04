@@ -33,4 +33,5 @@
 .period-table {width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 .period-table th,.period-table td {text-align:end;padding:.5rem .3rem;border-bottom:1px solid var(--ps-rule)}
 .period-table th:first-child {text-align:start}
+.period-table thead th {overflow-wrap:normal}
 @media(max-width:500px){.period-filters label{flex:1 1 8rem}.period-filters button{width:100%}}
