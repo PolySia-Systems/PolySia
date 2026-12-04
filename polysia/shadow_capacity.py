@@ -24,7 +24,7 @@ def remember_omitted_sale(lot, event, max_age_ms):
     oldest = event["received_ms"] - max_age_ms
     recent = {key: when for key, when in lot.get("omitted_sales", {}).items() if when >= oldest}
     observed = event["source_ms"]
-    if oldest <= observed <= event["received_ms"]:
+    if oldest <= observed:
         if len(recent) < 64 or sale_identity(event) in recent:
             recent[sale_identity(event)] = observed
         else:

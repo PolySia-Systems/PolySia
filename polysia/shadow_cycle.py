@@ -119,6 +119,16 @@ def resolution_conflict(details, payouts, outcome_index):
     return None
 
 
+def terminal_identity_issue(event, lot):
+    if (sale_policy_identity(event, public=False)
+            or (lot and (event["condition"].lower(), event["outcome_index"]) !=
+                (lot["condition"].lower(), lot["outcome_index"]))):
+        return "terminal outcome identity is missing or differs from copied holding"
+    if event.get("lifecycle", "resolved") != "resolved":
+        return "terminal lifecycle is not resolved"
+    return None
+
+
 def hold_conflicting_payouts(run_id, rows, generation, when, metadata):
     """Compare the whole receipt before any event can mature simulated capital."""
     payouts = {}
@@ -128,12 +138,14 @@ def hold_conflicting_payouts(run_id, rows, generation, when, metadata):
     if not payouts and not metadata:
         return
     with connect() as db:
-        _, state = read(db, run_id, locked=True)
+        cfg, state = read(db, run_id, locked=True)
         check_generation(state, generation)
         changed = False
         for asset, lot in state["lots"].items():
             detail = metadata.get(lot.get("condition"))
             events = payouts.get(asset, ())
+            if cfg["policy"] == 3:
+                events = [row for row in events if not terminal_identity_issue(row, lot)]
             if (not events and not detail) or asset in state.get("disputes", {}):
                 continue
             values = {number(row["payout"], maximum=D(1), places=6, zero=True) for row in events}
@@ -186,6 +198,12 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
         check_generation(state, generation)
         if cfg["source"] != source or cfg["leader"] != event["leader"]:
             raise ValueError("Input source or leader differs from run snapshot")
+        if side == "RESOLVE" and cfg["policy"] == 3:
+            issue = terminal_identity_issue(event, state["lots"].get(asset))
+            if issue:
+                if "admission" in state:
+                    return omit_delivery(db, run_id, state, event, issue)
+                return journal_skip(db, run_id, event, issue)
         existing = db.execute("SELECT event FROM shadow_observations WHERE run_id=%s AND source_id=%s",
                               (run_id, event["id"])).fetchone()
         # Archives can contain the earlier SDK spelling-dependent trade hash.
@@ -204,6 +222,10 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
             if source == "public" and side == "RESOLVE":
                 # Providers can refresh the same terminal result at a later update time.
                 keys = tuple(field for field in keys if field != "source_ms")
+                if existing[0].get("outcome_index") is None:
+                    # Previously generated SDK receipts had the selected asset and
+                    # condition but omitted the now-explicit binary index.
+                    keys = tuple(field for field in keys if field != "outcome_index")
             if not same_source_facts(existing[0], event, keys):
                 cancel_sale = False
                 if cfg["policy"] == 3 and state["pending"]:
@@ -216,7 +238,8 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
                 append(db, run_id, "conflicting_identity", when, dict(source_id=event["id"]))
                 return "conflicting observation identity; resume after review"
             lot = state["lots"].get(asset)
-            if side != "RESOLVE" or not lot or lot["resolved"] or observed > when:
+            if (side != "RESOLVE" or not lot or lot["resolved"] or observed > when or
+                    existing[0]["source_ms"] > existing[0]["received_ms"]):
                 return "duplicate"
             # Older releases could record terminal evidence without applying it.
             # Re-observe an identical payout only while this lot is unresolved.
@@ -230,8 +253,20 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
             if limit:
                 lot = state["lots"].get(asset)
                 held_sale = side == "SELL" and lot and not lot["resolved"] and D(lot["size"]) > 0
-                terminal = side == "RESOLVE" and lot and not lot["resolved"]
-                due_tick = side == "TICK" and any(item["due_ms"] <= when for item in state["receivables"])
+                terminal = side == "RESOLVE" and lot and not lot["resolved"] and observed <= when
+                due_tick = (side == "TICK" and state["floor_ms"] < observed <= when and when >= state["cursor_ms"]
+                            and any(item["due_ms"] <= when and item["asset"] not in state.get("disputes", {})
+                                    for item in state["receivables"]))
+                if terminal:
+                    booked = max(when, state["cursor_ms"])
+                    reason = decide(db, run_id, cfg, state, dict(event, received_ms=booked), False)
+                    if reason is not None:
+                        return omit_delivery(db, run_id, state, event, reason)
+                    state["cursor_ms"] = booked
+                    settle_due(db, run_id, state, booked)
+                    record_observation(db, run_id, event)
+                    save(db, run_id, state)
+                    return "recorded"
                 if held_sale:
                     # Preserve executable evidence after ordinary capture fills. Only an
                     # approval consumes this holding's renewable sale allowance.

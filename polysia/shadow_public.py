@@ -223,7 +223,7 @@ async def resolved_holdings(client, cfg, lots):
                 arrived = now_ms()
                 rows.append(dict(id="resolution:" + asset, asset=asset, leader=cfg["leader"], side="RESOLVE",
                                  source_ms=int(resolved.last_updated_at.timestamp() * 1000), received_ms=arrived, payout=str(resolved.payouts[lot["outcome_index"]]),
-                                 lifecycle=str(resolved.status), condition=resolved.condition_id,
+                                 lifecycle=str(resolved.status), condition=resolved.condition_id, outcome_index=lot["outcome_index"],
                                  provider_updated=resolved.last_updated_at.isoformat(),
                                  resolved_at=resolved.resolved_at.isoformat() if resolved.resolved_at else None))
         for condition, by_fact in claims.items():

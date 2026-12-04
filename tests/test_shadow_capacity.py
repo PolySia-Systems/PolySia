@@ -112,3 +112,32 @@ class PositionCapacity(unittest.TestCase):
         self.assertEqual(snapshot["journal"][0]["evidence"]["capacity"], old)
         self.assertNotIn("admission", snapshot["state"])
         self.assertEqual(snapshot["intents"], [])
+
+    def test_saturated_future_sale_and_invalid_terminal_receipts_cannot_move_cash(self):
+        run = self.new()
+        self.assertEqual(replay(run, [trade(1, "BUY")])["decisions"], ["recorded"])
+        wrong_market = trade(2, "RESOLVE", condition="0x"+"b"*64, payout="1")
+        self.assertIn("terminal outcome identity", observe(run, wrong_market))
+        for i in range(3, 16):
+            decision = observe(run, trade(i, "UNSUPPORTED", detail="x"*200_000))
+            if decision == "ordinary receipt byte limit":
+                break
+        self.assertEqual(decision, "ordinary receipt byte limit")
+        early = trade(16, "SELL", source=17, book=None)
+        self.assertIn("outside active", observe(run, early))
+        later = trade(26, "SELL")
+        self.assertIn("omitted source", observe(run, dict(early, received_ms=later["received_ms"], book=later["book"])))
+        before = report(run, export=True)
+        for i in range(31, 51):
+            self.assertNotEqual(observe(run, trade(i, "RESOLVE", source=i+1, payout="0", detail="x"*120_000)), "recorded")
+        self.assertIn("terminal outcome identity", observe(run, trade(52, "RESOLVE", outcome_index=1, payout="1")))
+        rejected = report(run, export=True)
+        self.assertEqual(rejected["observations"], before["observations"])
+        self.assertEqual(rejected["intents"], before["intents"])
+        self.assertEqual(rejected["state"]["cash"], before["state"]["cash"])
+        self.assertEqual(rejected["state"]["lots"]["11"]["size"], "5.00")
+        valid = trade(53, "RESOLVE", payout="1")
+        self.assertEqual(replay(run, [valid, valid, trade(115, "TICK")])["decisions"], ["recorded", "duplicate", "recorded"])
+        snap = report(run, export=True)
+        self.assertEqual(Decimal(snap["state"]["cash"]), Decimal("1002.98"))
+        self.assertEqual(sum(r["kind"] == "modeled_capital_return" for r in snap["journal"]), 1)
