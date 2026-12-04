@@ -24,12 +24,6 @@ def sale_identity(event):
     return event["id"]
 
 
-def future_sale_slot(event):
-    # Read quarantine spans from the earlier operating snapshot.
-    key = f'{sale_identity(event)}/{event["source_ms"]}'.encode()
-    return sha256(key).hexdigest()[:2]
-
-
 def identity_masks(event):
     # Either the original source ID or its canonical economic alias identifies
     # a redelivery. Mutable timestamp and executable quote appear in neither.
@@ -56,10 +50,6 @@ def omitted_sale(lot, event):
     if observed <= lot.get("omitted_sale_through_ms", 0) or (
             lot.get("omitted_sales") and sale_identity(event) in lot["omitted_sales"]):
         return True
-    future = lot.get("future_sale_slots")
-    if future and (span := future.get(future_sale_slot(event))):
-        if span[0] <= observed <= span[1]:
-            return True
     return quarantined_future_sale(lot, event)
 
 

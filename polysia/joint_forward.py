@@ -321,11 +321,8 @@ def prune_declines(cfg, state, when):
     for leader, scopes in list(declined.items()):
         for asset, scope in list(scopes.items()):
             scope["events"] = [e for e in scope["events"] if e["source_ms"] >= cutoff]
-            future = scope.get("future_sale_slots", {})
-            for slot in [slot for slot, (_, through) in future.items() if through < cutoff]:
-                del future[slot]
             protected_holding = scope.get("future_sale_filter") and holding_lots(cfg, state, leader, asset)
-            if not scope["events"] and not future and not protected_holding and scope["floor_ms"] < cutoff:
+            if not scope["events"] and not protected_holding and scope["floor_ms"] < cutoff:
                 del scopes[asset]
         if not scopes:
             del declined[leader]

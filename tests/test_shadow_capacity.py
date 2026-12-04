@@ -3,7 +3,6 @@
 import os
 import unittest
 from decimal import Decimal
-from unittest.mock import patch
 
 from polysia import foundation
 from polysia.shadow import replay, report
@@ -97,21 +96,6 @@ class PositionCapacity(unittest.TestCase):
         self.assertEqual(snap["state"]["receivables"], [])
         self.assertEqual(Decimal(snap["state"]["lots"]["11"]["size"]), 0)
         self.assertIsNone(snap["state"]["pending"])
-
-    def test_legacy_activation_receipt_remains_bounded(self):
-        old = dict(leaders=1, max_observations=512, max_intents=64, pending_orders=1)
-        with patch("polysia.shadow_store.sale_capacity", return_value=old):
-            run = self.new()
-        with foundation.connect() as db:
-            db.execute("UPDATE shadow_runs SET state=state-'admission' WHERE id=%s", (run,))
-            db.execute("INSERT INTO shadow_observations SELECT %s,'old-'||n,"
-                       """'{"side":"UNSUPPORTED"}'::jsonb FROM generate_series(1,512) n""", (run,))
-        self.assertIn("run observation limit", observe(run, trade(1, "BUY")))
-        snapshot = report(run, export=True)
-        self.assertEqual(snapshot["config"]["capacity"], old)
-        self.assertEqual(snapshot["journal"][0]["evidence"]["capacity"], old)
-        self.assertNotIn("admission", snapshot["state"])
-        self.assertEqual(snapshot["intents"], [])
 
     def test_saturated_future_sale_and_invalid_terminal_receipts_cannot_move_cash(self):
         run = self.new()

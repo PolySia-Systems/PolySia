@@ -201,13 +201,10 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
         if side == "RESOLVE" and cfg["policy"] == 3:
             issue = terminal_identity_issue(event, state["lots"].get(asset))
             if issue:
-                if "admission" in state:
-                    return omit_delivery(db, run_id, state, event, issue)
-                return journal_skip(db, run_id, event, issue)
+                return omit_delivery(db, run_id, state, event, issue)
         existing = db.execute("SELECT event FROM shadow_observations WHERE run_id=%s AND source_id=%s",
                               (run_id, event["id"])).fetchone()
-        # Archives can contain the earlier SDK spelling-dependent trade hash.
-        # Compare the original source facts within this bounded run before admitting a new effect.
+        # A provider may redeliver the same trade under a different source ID.
         trade_key = public_trade_key(event) if source == "public" and not existing else None
         if trade_key:
             candidates = db.execute("SELECT event FROM shadow_observations WHERE run_id=%s "
@@ -222,10 +219,6 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
             if source == "public" and side == "RESOLVE":
                 # Providers can refresh the same terminal result at a later update time.
                 keys = tuple(field for field in keys if field != "source_ms")
-                if existing[0].get("outcome_index") is None:
-                    # Previously generated SDK receipts had the selected asset and
-                    # condition but omitted the now-explicit binary index.
-                    keys = tuple(field for field in keys if field != "outcome_index")
             if not same_source_facts(existing[0], event, keys):
                 cancel_sale = False
                 if cfg["policy"] == 3 and state["pending"]:
@@ -237,17 +230,8 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
                 save(db, run_id, state)
                 append(db, run_id, "conflicting_identity", when, dict(source_id=event["id"]))
                 return "conflicting observation identity; resume after review"
-            lot = state["lots"].get(asset)
-            if (side != "RESOLVE" or not lot or lot["resolved"] or observed > when or
-                    existing[0]["source_ms"] > existing[0]["received_ms"]):
-                return "duplicate"
-            # Older releases could record terminal evidence without applying it.
-            # Re-observe an identical payout only while this lot is unresolved.
-            when = max(when, state["cursor_ms"])
-            reason = decide(db, run_id, cfg, state, dict(event, received_ms=when), False)
-            save(db, run_id, state)
-            return journal_skip(db, run_id, event, reason) if reason else "recorded"
-        if cfg["capacity"].get("admission") == "position-exits-v1":
+            return "duplicate"
+        if cfg["policy"] == 3:
             usage = state["admission"]
             limit = usage.get("entry_capture_closed") or ordinary_room(cfg, state, event)
             if limit:
@@ -299,8 +283,7 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
             final_resolution = side == "RESOLVE" and lot and not lot["resolved"]
             due_tick = side == "TICK" and any(item["due_ms"] <= when for item in state["receivables"])
             reduction = (side == "SELL" and lot and not lot["resolved"] and D(lot["size"]) > 0
-                         and (cfg["policy"] == 3 or
-                              (cfg["policy"] == 2 and lot["source_lot"] == event.get("source_lot"))))
+                         and cfg["policy"] == 2 and lot["source_lot"] == event.get("source_lot"))
             if reduction and state.get("tail_sales", 0) < EXIT_OBSERVATIONS:
                 state["tail_sales"] = state.get("tail_sales", 0) + 1
                 save(db, run_id, state)
@@ -322,18 +305,6 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
         reason = decide(db, run_id, cfg, state, dict(event, received_ms=when), superseded)
         save(db, run_id, state)
         return journal_skip(db, run_id, event, reason) if reason else "recorded"
-
-
-def source_entry_ms(db, run_id, asset, record):
-    if record.get("source_entry_ms") is not None:
-        return record["source_entry_ms"]
-    row = db.execute(
-        "SELECT (o.event->>'source_ms')::bigint FROM shadow_intents i JOIN shadow_observations o "
-        "ON o.run_id=i.run_id AND o.source_id=i.intent->>'source_id' "
-        "WHERE i.run_id=%s AND i.asset=%s AND i.intent->>'side'='BUY' "
-        "AND NOT(coalesce(i.result, '{}'::jsonb) ? 'suppressed') ORDER BY i.seq LIMIT 1", (run_id, asset)
-    ).fetchone()
-    return row[0] if row else None
 
 
 def executable_price(event, book, *, one_sided):
@@ -401,7 +372,7 @@ def decide(db, run_id, cfg, state, event, superseded):
     if side == "UNSUPPORTED":
         return event.get("reason", "unsupported action")
     if side in ("BUY", "RESOLVE"):
-        # Immutable source evidence also fences terminal outcomes on older snapshots.
+        # Once the outcome is terminal, a later purchase cannot reopen it.
         terminal = db.execute(
             "SELECT event FROM shadow_observations WHERE run_id=%s AND event->>'asset'=%s "
             "AND event->>'side'='RESOLVE' AND (event->>'source_ms')::bigint <= (event->>'received_ms')::bigint "
@@ -477,7 +448,7 @@ def decide(db, run_id, cfg, state, event, superseded):
     if side == "SELL" and lot and cfg["policy"] == 2 and event["source_lot"] != lot["source_lot"]:
         return "sale belongs to another source lot"
     if side == "SELL" and cfg["policy"] == 2 and lot and not lot["resolved"]:
-        anchor = source_entry_ms(db, run_id, asset, lot)
+        anchor = lot["source_entry_ms"]
         if anchor is None or event["source_ms"] <= anchor:
             return "sale precedes copied entry or source ordering is ambiguous"
         # Source disposal and executable follower liquidity are separate facts.
@@ -487,7 +458,7 @@ def decide(db, run_id, cfg, state, event, superseded):
         pending = db.execute("SELECT intent FROM shadow_intents WHERE id=%s", (state["pending"],)).fetchone()[0]
         if pending["asset"] == asset and pending["source_lot"] == event["source_lot"]:
             if pending["side"] == "BUY":
-                anchor = source_entry_ms(db, run_id, asset, pending)
+                anchor = pending["source_entry_ms"]
                 if anchor is None or event["source_ms"] < anchor:
                     return "sale predates pending source entry"
                 # An equal timestamp cannot establish that an unsent entry is safe.
@@ -539,7 +510,7 @@ def decide(db, run_id, cfg, state, event, superseded):
         reserve = D(0)
     if size < minimum:
         return "rounded size below market minimum"
-    if cfg["capacity"].get("admission") == "position-exits-v1":
+    if cfg["policy"] == 3:
         limits = cfg["capacity"]
         if side == "BUY":
             if state["admission"]["entries"] >= limits["entry_intents"]:
@@ -617,7 +588,7 @@ def recover_locked(db, run_id, cfg, state):
             raise RuntimeError("Buy exceeds reserved cash")
         cash -= gross + cost
         state["lots"][intent["asset"]] = dict(original_size=str(size), size=str(size),
-                                             source_entry_ms=source_entry_ms(db, run_id, intent["asset"], intent),
+                                             source_entry_ms=intent["source_entry_ms"],
                                              condition=intent.get("condition"), outcome_index=intent.get("outcome_index"),
                                              cost_basis_usd=str(gross + cost), resolved=False)
         if cfg["policy"] != 3:
