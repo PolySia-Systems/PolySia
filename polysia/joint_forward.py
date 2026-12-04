@@ -18,6 +18,7 @@ from polysia.shadow_store import ObsoletePoll, PollOwner, check_generation, now_
 
 OBSERVATION_LIMIT = 512
 EXIT_TAIL = 64
+HELD_EXIT_RECEIPTS = 2
 SOURCE_FACTS = ("side", "source_ms", "asset", "condition", "outcome_index", "price", "shares", "payout", "transaction")
 
 
@@ -121,15 +122,75 @@ async def read_one(leader, floor, lots):
         return [], False, now_ms(), {}, type(exc).__name__
 
 
-def keep_event(state, event):
+def replenished_bid(state, leader_members, asset, bid, depth):
+    """Allow for prior native consumption at an unchanged price in each replayed inventory."""
+    available = depth
+    for key in leader_members:
+        consumed = sum((Decimal(fill["size"]) for row in state["journal"]
+                        if row["kind"] == "matched" and row["member"] == key and
+                        row["order"]["asset"] == asset and row["order"]["side"] == "SELL"
+                        for fill in row["result"]["fills"] if Decimal(fill["price"]) == bid), Decimal(0))
+        available -= consumed
+    return available
+
+
+def keep_event(run, cfg, state, event, when, reader_issue, books_used):
     count = len(state["observations"])
     if count < OBSERVATION_LIMIT:
         return True
     state["capacity_reached"] = True
-    asset = event["asset"]
-    held = any(Decimal(m["lots"].get(asset, {}).get("shares", "0")) > 0 for m in state["members"].values())
-    return held and (event["side"] == "RESOLVE" or
-                     (event["side"] == "SELL" and count < OBSERVATION_LIMIT + EXIT_TAIL))
+    side, asset, leader = event["side"], event["asset"], event["leader"]
+    if asset in state.get("disputes", {}) or asset in state["terminal"]:
+        return False
+    lots = {key: member["lots"][asset] for key, member in state["members"].items()
+            if cfg["members"][key]["leader"] == leader and asset in member["lots"]
+            and Decimal(member["lots"][asset]["shares"]) > 0}
+    if side == "RESOLVE":
+        # Terminal data is shared across wallets. Store at most one qualified
+        # row per held asset. inspect_terminal_batch durably captures disputes.
+        held = any(Decimal(m["lots"].get(asset, {}).get("shares", "0")) > 0
+                   for m in state["members"].values())
+        return (held and event["source_ms"] <= event["received_ms"] <= when and
+                not any(e["side"] == "RESOLVE" and e["asset"] == asset and
+                        e["source_ms"] <= e["received_ms"] <= when
+                        for e in state["observations"][OBSERVATION_LIMIT:]))
+    if not lots:
+        return False
+    if (side != "SELL" or reader_issue or
+            not state["clock_ms"] <= event["received_ms"] <= when or
+            not event["source_ms"] <= event["received_ms"] or when - event["source_ms"] > MAX_DELAY_MS):
+        return False
+    book = event.get("book") or {}
+    if not book.get("hash") or when - book["source_ms"] > MAX_DELAY_MS:
+        return False
+    snapshot = (leader, asset, book["source_ms"])
+    if snapshot in books_used:
+        return False
+    # Ask the normal claim path whether any matching allocation can submit.
+    # Only the pending pointer changes on this preview. The real queue checks
+    # the current ledger and books again and durably approves each intent.
+    preview = dict(state, pending=None)
+    try:
+        number(event["shares"])
+        if not any(ledger._claim(run, cfg, preview, key, event, book, {"recorded": {"source": "public"}})
+                   == "approved" for key in lots):
+            return False
+        number(book["minimum"], places=2)
+    except (ValueError, KeyError, TypeError):
+        return False
+    if count >= OBSERVATION_LIMIT + EXIT_TAIL:
+        remaining = min(lot.get("exit_receipts_left", HELD_EXIT_RECEIPTS) for lot in lots.values())
+        held = sum(Decimal(lot["shares"]) for lot in lots.values())
+        if remaining == 0:
+            return False
+        if remaining == 1:
+            depth = Decimal(preview["pending"]["bid_before"])
+            if replenished_bid(state, lots, asset, Decimal(book["bid"]), depth) < held:
+                return False
+        for lot in lots.values():
+            lot["exit_receipts_left"] = remaining - 1
+    books_used.add(snapshot)
+    return True
 
 
 def dispute(state, asset, when, reason, evidence):
@@ -152,7 +213,10 @@ def inspect_terminal_batch(state, batches, when):
     assets = {asset for member in state["members"].values() for asset in member["lots"]}
     incoming = [e for wallet, (rows, *_rest) in batches.items() for e in rows
                 if e["leader"] == wallet and e["side"] == "RESOLVE"]
-    inspecting = assets | {e["asset"] for e in incoming}
+    # General observations can still open a lot later in this batch. Once
+    # entries are held, unrelated terminal claims cannot create new disputes.
+    inspecting = assets if state["capacity_reached"] or len(state["observations"]) >= OBSERVATION_LIMIT else (
+        assets | {e["asset"] for e in incoming})
     for asset in inspecting:
         if asset in state.get("disputes", {}):
             continue
@@ -192,68 +256,81 @@ def inspect_terminal_batch(state, batches, when):
             dispute(state, asset, when, issue, evidence)
 
 
-def ingest(cfg, state, batches):
-    seen = {}
-    trades = {}
-    for i, event in enumerate(state["observations"]):
-        seen[(event["leader"], event["id"])] = i
-        key = public_trade_key(event)
-        if key is not None:
-            trades.setdefault((event["leader"], key), i)
-    books = {}
-    def book_facts(book):
-        return tuple(Decimal(book[k]) if book.get(k) is not None else None
-                     for k in ("ask", "ask_size", "bid", "bid_size", "tick", "minimum"))
-    for i, event in enumerate(state["observations"]):
+def identities(event):
+    leader = event["leader"]
+    trade = public_trade_key(event)
+    return [(leader, event["id"]), (leader, trade)] if trade is not None else [(leader, event["id"])]
+
+
+def receipt_conflicts(observations, batches):
+    """Include omitted rows when checking source identity and shared book corrections."""
+    sources, books = {}, {}
+    bad_sources, bad_books, issues = set(), set(), {}
+    def inspect(event, incoming):
+        keys = identities(event)
+        redelivery = incoming and any(key in sources for key in keys)
+        for key in keys:
+            prior = sources.setdefault(key, event)
+            if incoming:
+                fields = (("asset", "condition", "outcome_index", "payout")
+                          if prior["side"] == event["side"] == "RESOLVE" else SOURCE_FACTS)
+                if not same_source_facts(prior, event, fields):
+                    bad_sources.add(key)
+                    issues[event["leader"]] = "conflicting observation identity"
+        # Delivery may carry a different quote. Its pending intent still
+        # requires the original snapshot in revalidated().
         book = event.get("book")
-        if book:
-            books.setdefault((event["asset"], book["source_ms"]), []).append(i)
-    issues = {}
-    for leader, (rows, clipped, received, resolutions, error) in batches.items():
-        issue = error or ("activity continuation remains" if clipped else None)
-        state["latest_resolution_evidence"][leader] = resolutions
+        if book and not redelivery:
+            key = (event["asset"], book["source_ms"])
+            values = tuple(Decimal(book[k]) if book.get(k) is not None else None
+                           for k in ("ask", "ask_size", "bid", "bid_size", "tick", "minimum"))
+            versions = books.setdefault(key, {})
+            versions.setdefault(values, set()).add(event["leader"])
+            if incoming and len(versions) > 1:
+                bad_books.add(key)
+                for wallets in versions.values():
+                    issues.update((wallet, "conflicting book at identical source time") for wallet in wallets)
+    for event in observations:
+        inspect(event, False)
+    seen = set(sources)
+    for leader, (rows, *_rest) in batches.items():
         for event in rows:
-            if event["leader"] != leader:
-                issue = "wrong source wallet"
-                continue
-            identity = (leader, event["id"])
-            previous_index = seen.get(identity)
-            trade_key = public_trade_key(event)
-            if previous_index is None and trade_key is not None:
-                previous_index = trades.get((leader, trade_key))
-            if previous_index is not None:
-                prior = state["observations"][previous_index]
-                keys = SOURCE_FACTS
-                if prior["side"] == event["side"] == "RESOLVE":
-                    keys = ("asset", "condition", "outcome_index", "payout")
-                if not same_source_facts(prior, event, keys):
-                    issue = "conflicting observation identity"
-                    if previous_index not in state["invalid_observations"]:
-                        state["invalid_observations"].append(previous_index)
-                continue
-            if not keep_event(state, event):
-                state["omitted"] += 1
-                continue
-            index = len(state["observations"])
-            seen[identity] = index
-            if trade_key is not None:
-                trades[(leader, trade_key)] = index
-            state["observations"].append(event)
-            book = event.get("book")
-            if book:
-                tied = books.setdefault((event["asset"], book["source_ms"]), [])
-                if tied and any(book_facts(state["observations"][i]["book"]) != book_facts(book) for i in tied):
-                    for i in [*tied, index]:
-                        issues[state["observations"][i]["leader"]] = "conflicting book at identical source time"
-                        if i not in state["invalid_observations"]:
-                            state["invalid_observations"].append(i)
-                tied.append(index)
-        if issue:
-            issues[leader] = issue
+            if event["leader"] == leader:
+                inspect(event, True)
+            else:
+                issues[leader] = "wrong source wallet"
+    return seen, bad_sources, bad_books, issues
+
+
+def ingest(run, cfg, state, batches, when):
+    seen, bad_sources, bad_books, issues = receipt_conflicts(state["observations"], batches)
+    used = set()
+    for leader, (rows, clipped, received, resolutions, error) in batches.items():
+        state["latest_resolution_evidence"][leader] = resolutions
         member_floors = [state["members"][k]["floor_ms"] for k, m in cfg["members"].items() if m["leader"] == leader]
         previous = max(last_reader_ms(state, leader), min(member_floors))
-        if received - previous > MAX_DELAY_MS:
-            issues.setdefault(leader, "poll interval exceeded 30 seconds")
+        if error or clipped or received - previous > MAX_DELAY_MS:
+            issues.setdefault(leader, error or ("activity continuation remains" if clipped else "poll interval exceeded 30 seconds"))
+    for leader, (rows, *_rest) in batches.items():
+        for event in rows:
+            if event["leader"] != leader:
+                continue
+            keys = identities(event)
+            if any(key in seen for key in keys):
+                continue
+            if not keep_event(run, cfg, state, event, when, leader in issues, used):
+                state["omitted"] += 1
+                continue
+            seen.update(keys)
+            state["observations"].append(event)
+    if bad_books or bad_sources:
+        invalid = set(state["invalid_observations"])
+        for index, event in enumerate(state["observations"]):
+            book = event.get("book")
+            if (any(key in bad_sources for key in identities(event)) or
+                    (book and (event["asset"], book["source_ms"]) in bad_books)):
+                invalid.add(index)
+        state["invalid_observations"] = sorted(invalid)
     for key, member in state["members"].items():
         if cfg["members"][key]["leader"] in issues:
             member.update(gap=True, paused=True)
@@ -376,7 +453,7 @@ def dispatch_queue(db, run, owner, initial, lots, batches, unread, waiting, issu
         check_generation(state, owner)
         when = now_ms()
         inspect_terminal_batch(state, batches, when)
-        issues.update(ingest(cfg, state, unread))
+        issues.update(ingest(run, cfg, state, unread, when))
         # A previous attempt's unposted intent and its queue keep their original identities.
         # Re-order only this attempt's new, still unclaimed work at the common cash boundary.
         completed = {tuple(claim) for claim in state["queue"][old_queue:state["cursor"]]}

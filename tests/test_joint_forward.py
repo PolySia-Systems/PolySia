@@ -395,6 +395,88 @@ class Forward(unittest.TestCase):
         self.clock += 10_001
         return run, gen, other
 
+    def fill_general_observation_capacity(self, run):
+        # Seed the diagnostic prefix in one transaction. Entries and all subsequent
+        # reductions use the normal polling, WAL-backed intent and native matching path.
+        with foundation.connect() as db:
+            _, _, state = joint._read(db, run, lock=True)
+            for i in range(len(state["observations"]), 512):
+                event = dict(id=f"diag-{i}", side="UNSUPPORTED", leader=A, asset="UNKNOWN",
+                             source_ms=state["clock_ms"], received_ms=state["clock_ms"])
+                state["observations"].append(event)
+                state["queue"].append([i, ""])
+                joint.record_decision(state, "unsupported activity", event, i, "", state["clock_ms"])
+            state["cursor"] = len(state["queue"])
+            joint._save(db, run, state)
+
+    def test_capacity_stale_sales_cannot_strand_other_holding(self):
+        run, gen, other = self.prepare_distinct_readers()
+        self.fill_general_observation_capacity(run)
+        before = joint.report(run)
+        self.feed[A] = [dict(trade(i, "SELL", A, self.clock, "4"), source_ms=self.clock-31_000, book=None)
+                        for i in range(100, 164)]
+        forward.poll(run, gen)
+        self.clock += 10_001
+        self.feed = {B: [dict(trade(400, "SELL", B, self.clock, "2", "22"), condition=other["condition"])]}
+        forward.poll(run, gen)
+        result = joint.report(run)
+        state = result["state"]
+        by_wallet = {cfg["leader"]: state["members"][k] for k, cfg in result["config"]["members"].items()}
+        self.assertEqual(Decimal(by_wallet[B]["lots"]["22"]["shares"]), 2)
+        self.assertEqual(Decimal(by_wallet[A]["lots"]["11"]["shares"]), 4)
+        self.assertEqual(result["config"], before["config"])
+        self.assertEqual(state["observations"][:512], before["state"]["observations"])
+        self.assertEqual(len(state["observations"]), 513)
+        self.assertEqual(state["omitted"], 64)
+        self.assertEqual(Decimal(state["cash_usd"]), Decimal(".9702"))
+        # A previously full raw tail may already exist after upgrade. Retain
+        # its receipts verbatim and use the per-holding reserve from here.
+        with foundation.connect() as db:
+            _, _, old = joint._read(db, run, lock=True)
+            for i in range(len(old["observations"]), 576):
+                stale = dict(trade(1000+i, "SELL", A, self.clock, "1"), source_ms=self.clock-31_000, book=None)
+                old["observations"].append(stale)
+                key = next(k for k, cfg in result["config"]["members"].items() if cfg["leader"] == A)
+                old["queue"].append([i, key])
+                joint.record_decision(old, "expired, incomplete or terminal public evidence", stale, i, key, self.clock)
+            old["cursor"] = len(old["queue"])
+            joint._save(db, run, old)
+
+        self.clock += 10_001
+        self.feed[B] = [dict(trade(401, "SELL", B, self.clock, "2", "22"), condition=other["condition"])]
+        forward.poll(run, gen)
+        after_nonfill = joint.report(run)["state"]
+        self.assertEqual(after_nonfill["journal"][-1]["result"]["fills"], [])
+        self.assertEqual(Decimal(after_nonfill["cash_usd"]), Decimal(".9702"))
+        self.clock += 10_001
+        self.feed[B] = [dict(trade(402, "SELL", B, self.clock, "2", "22"), condition=other["condition"])]
+        forward.poll(run, gen)
+        self.assertEqual(len(joint.report(run)["state"]["observations"]), 577)
+        self.clock += 10_001
+        self.feed[B] = [dict(trade(403, "SELL", B, self.clock, "4", "22"), condition=other["condition"])]
+        forward.poll(run, gen)
+        last = joint.report(run)["state"]
+        self.assertEqual(last["observations"][:576], old["observations"])
+        self.assertEqual(len(last["observations"]), 578)
+        self.assertEqual(Decimal(last["cash_usd"]), Decimal("1.9404"))
+        self.assertTrue(all(m["paused"] for m in last["members"].values()))
+        self.assertEqual(Decimal(last["fees_usd"]), Decimal(".0596"))
+        self.clock += 10_001
+        terminal = dict(trade(500, "SELL", A, self.clock, "2"), id="resolution:11", side="RESOLVE",
+                        source_ms=self.clock-50, payout="1", book=None)
+        self.feed = {A: [terminal]}
+        forward.poll(run, gen)
+        settled = joint.report(run)["state"]
+        self.assertIn("11", settled["terminal"])
+        self.assertEqual(len(settled["observations"]), 579)
+        self.clock += 61_000
+        self.feed = {A: [dict(terminal, payout="0", received_ms=self.clock)]}
+        forward.poll(run, gen)
+        disputed = joint.report(run)
+        self.assertEqual(Decimal(disputed["shared_spendable_usd"]), 0)
+        self.assertIn("11", disputed["state"]["disputes"])
+        self.assertFalse(any(j["kind"] == "capital_return" for j in disputed["state"]["journal"]))
+
     def test_independent_sale_commits_while_unrelated_wallet_read_is_outstanding(self):
         run, gen, _ = self.prepare_distinct_readers()
         sale = dict(trade(3, "SELL", A, self.clock, "3"), source_ms=self.clock-28_000)
