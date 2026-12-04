@@ -24,6 +24,6 @@ The independent reviewer accepted the correction for A09/A10 after reproducing t
 
 ## Owner installation
 
-The corrected protected merge `329d34db31ea916c139299f61ad3e2f579698781` matched the reviewed application and passed all 15 installed Accounts, Wallets, Overview and Operations Edge tests in 43.0 seconds on isolated Helsinki QA. The initial QA database had zero Shadow runs. Operations accepted the installation request and reported the exact target verified. Both owner services run image `sha256:e817b85d74c919d84ea8b6872268b5deea6d2172b6cc42cb6a1d1cfef9ae2c9e` in Shadow mode. The coordinator checked the private backup digest, complete logical database fingerprint, original volume, idle state and released maintenance hold.
+The historical protected merge `329d34db31ea916c139299f61ad3e2f579698781` matched the reviewed application and passed all 15 installed Accounts, Wallets, Overview and Operations Edge tests in 43.0 seconds on isolated Helsinki QA.
 
 On the owner installation a 390 px Edge viewport resolved the existing public signer to the expected Deposit Wallet, displayed the view-only result and filled the unsaved address. Focus moved to the private label. Opening the existing saved wallet showed its observed public position valuation. The browser issued only GET requests, recorded no page error and had no horizontal overflow. This used public provider evidence. No private account permission or funded action was exercised.

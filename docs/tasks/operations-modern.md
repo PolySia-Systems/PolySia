@@ -77,4 +77,4 @@ $env:POLYSIA_BROWSER_CHANNEL='msedge'
 npm test -- react-operations.spec.js workspace-design.spec.js owner-backup.spec.js
 ```
 
-The isolated app and db remain available for review. The restored database is stopped. The QA update watcher and QA worker were stopped after recovery. Private archives remain outside Git. The owner installation was untouched. Independent visual review, integrated acceptance, human usability and assistive-technology testing are outside this executor's evidence. Second-host recovery and funded reconciliation remain unverified.
+The QA update watcher and QA worker were stopped after recovery. The owner installation was untouched. Independent visual review, integrated acceptance, human usability and assistive-technology testing were outside this executor's evidence. Second-host recovery and funded reconciliation remained unverified.

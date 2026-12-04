@@ -8,7 +8,7 @@ Work only on the assigned finite outcome and in the coordinator-assigned branch/
 Use the repository's current accepted technical baseline; initial defaults are Nautilus V2, CPython 3.14 and PostgreSQL 18. Follow evidence-backed, independently reviewed changes recorded in the owning contracts and active task. Reuse upstream capabilities.
 Acknowledge the accepted task/plan revision at a safe checkpoint before continuing work affected by a change.
 Inspect actual behavior using meaningful checks, the rendered app and logs as relevant.
-Keep authority, durable intent, uncertainty and recovery controls intact. No implicit funded actions.
+Reconstruct disposable pre-production state and retire obsolete paths. Verify affected product recovery using fixtures. Protect authority, durable intent and actual financial obligations. No implicit funded actions.
 Record exact commands, candidate revision, environment, observed results and evidence limitations.
 Do not claim independent acceptance of your own implementation.
 On repeated no-progress attempts, report evidence and the smallest different next step.

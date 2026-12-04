@@ -12,7 +12,7 @@ The two-sided legacy policies and existing v3 run snapshots keep their original 
 
 ## Helsinki trials
 
-The isolated project was `polysia-s8-capacity-qa` on 19962, schema 2, CPython 3.14.10, PostgreSQL 18.7, NautilusTrader 2.0.0rc10 and polymarket-client 0.21.0. Its image was `sha256:aa8ddc02e854b81c8c3df8bc90dace98faf369e6da7e74510f420c914f5db9fa`. Every Git archive file was checked against its SHA-256 manifest before building. The process used Shadow mode with Live disabled and retained its original QA volume.
+The isolated project was `polysia-s8-capacity-qa` on 19962, schema 2, CPython 3.14.10, PostgreSQL 18.7, NautilusTrader 2.0.0rc10 and polymarket-client 0.21.0. Its image was `sha256:aa8ddc02e854b81c8c3df8bc90dace98faf369e6da7e74510f420c914f5db9fa`. Every Git archive file was checked against its SHA-256 manifest before building. The process used Shadow mode with Live disabled.
 
 From the extracted candidate directory on Helsinki:
 
@@ -34,7 +34,7 @@ python3 p-cap-recovery-d7f.py
 - Operator and legacy behavior. In Edge, the inspected new run showed its 33/64 entry usage and four-sale allowance. The old run showed its legacy limit and continuing settlement. HTTP draft preview showed the entry, sale, observation and byte limits before activation. In the baseline export the 64 intents, 993.185500 cash and measured five-share position remained unchanged.
 - Recovery. The ordinary backup contained 5,362,400 bytes and took 5.733 seconds. SHA-256 was `7587b1e0008d602238192702dd2e96ff9a1dbf478a315dabe95d314d623eb9a6`. A separate database-only restore and content comparison took 14.891 seconds. The source and restored rows matched for 23 runs/configs/financial states, 260 intents/results, 2,402 observations and 3,053 original journal records. Every restored run was paused and unsupervised. Comparison excluded the documented restoration fence fields and appended restoration receipts. The generated clone was removed after inspection.
 
-Raw build, health-related startup and test output is under `/opt/polysia-s8-capacity-qa` in the logs named for the candidate. `tail.py` and `tail.log` hold the baseline case. `p-cap-recovery-d7f.py` and `candidate-d7f-recovery.log` contain the reproducible backup, comparison and cleanup commands and results. The source QA data and both private backups remain available.
+The baseline tail case and current-schema recovery use disposable fixtures. The measured financial and storage results above describe the named candidate.
 
 The 2 MiB allowance measures ordinary source receipt bodies only. Required management history, journals, polling receipts, other runs and native results also consume storage. Measured backup headroom applies to the qualified store. It does not establish a safe universal run count, lifetime or workspace backup size. Indefinite supervision, real public forward trades, aggregate archive admission and human usability acceptance were outside this controlled test. The next gate is independent testing of the integrated build.
 

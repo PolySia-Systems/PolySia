@@ -14,7 +14,7 @@ The UI candidate `2a94a8d66ed7b349d7f23e2387a8ffedbdd6c4d0` is based on `9765768
 {"new":0,"issues":{},"readers":{"0x629c2844d5c0e36774a67fe10dcd43ca31a76c01":{"rows":0,"error":null,"clipped":false,"received_ms":1796324416381}},"received_ms":1796324416416}
 ```
 
-The account retained 25.00 USD and zero fees. The poll did not yield an eligible fill. This observation covers public reading and the UI receipt. Financial execution and deterministic policy evidence belong to their corresponding contracts. The operator then stopped monitoring. All three forward accounts in this disposable project reported monitoring off, both members paused, no pending commitment and zero reserved funds. The app and DB were stopped with volumes retained.
+The account retained 25.00 USD and zero fees. The poll did not yield an eligible fill. This observation covers public reading and the UI receipt. Financial execution and deterministic policy evidence belong to their corresponding contracts. The operator then stopped monitoring. All three forward accounts in this disposable project reported monitoring off, both members paused, no pending commitment and zero reserved funds. The app and DB were stopped.
 
 ## Reproduction
 
@@ -28,7 +28,7 @@ POLYSIA_PORT=19946 docker compose -p polysia-s8-joint-ui-qa up -d --wait app
 curl -fsS http://127.0.0.1:19946/health
 ```
 
-The database retained the same isolated project volume seeded using the test-only command below. The one-shot worker was invoked after enabling public monitoring only for the public receipt. The worker's final batch was drained before stopping monitoring.
+The isolated project used the fixture below. The one-shot worker was invoked after enabling public monitoring only for the public receipt. The worker's final batch was drained before stopping monitoring.
 
 ```sh
 POLYSIA_PORT=19946 docker compose -p polysia-s8-joint-ui-qa run --rm --no-deps -T -e POLYSIA_SHADOW_TEST_DB=1 -v "$PWD/tests:/app/tests:ro" app python -m tests.seed_joint_ui
