@@ -60,3 +60,9 @@ An independent reviewer tested the immutable Helsinki candidate in an isolated S
 | Shared posting interruption | Two eligible receipts in one poll and an interrupted posting exhausted the reserved attempts. After expiry and a fresh eight-share bid, four shares were still held with no proceeds. |
 
 The independent reviewer owns the recheck of all four cases, valid reductions, and legitimate terminal payouts and challenges on the corrected integrated revision. The posted owner release is still on schema 1.
+
+### Rechecks through ba6e7c1
+
+On `5712bbd`, two simultaneous readers reported bids of 0.10 and 0.49 for the same held asset and timestamp. One reader redelivered an earlier sale identity. The system sold the other allocation's four shares at 0.49 and credited 1.940400 USD. On the integrated `ba6e7c1` image the conflicting evidence blocked both actions. All nine independent comparisons passed, including distinct later sales after interruption, a future-clock burst, and a 4.00 USD terminal settlement after the shared 64 KiB sale allowance was fully used. Four repository single-capacity tests also passed.
+
+A separate comparison changed the reported source time on redelivery of the same sale. With ordinary observation capacity the conflicting sale retained 10 shares and 15.960000 USD. At saturation the same delivery sold all 10 shares and left 19.821000 USD. In a separate shared account it sold four shares and credited 1.940400 USD. This blocks F19/I26 for both account modes. The next comparison must suppress the changed delivery while allowing an unrelated fresh sale and one legitimate terminal return. The private evidence manifest for `ba6e7c1` has SHA-256 `e9e9d25dce7efd3b2e107381154ab5a3362c0685f4ee779826a01afa180d636a`.

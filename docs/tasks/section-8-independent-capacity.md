@@ -37,3 +37,21 @@ python3 p-cap-recovery-d7f.py
 Raw build, health-related startup and test output is under `/opt/polysia-s8-capacity-qa` in the logs named for the candidate. `tail.py` and `tail.log` hold the baseline case. `p-cap-recovery-d7f.py` and `candidate-d7f-recovery.log` contain the reproducible backup, comparison and cleanup commands and results. The source QA data and both private backups remain available.
 
 The 2 MiB allowance measures ordinary source receipt bodies only. Required management history, journals, polling receipts, other runs and native results also consume storage. Measured backup headroom applies to the qualified store. It does not establish a safe universal run count, lifetime or workspace backup size. Indefinite supervision, real public forward trades, aggregate archive admission and human usability acceptance were outside this controlled test. The next gate is independent testing of the integrated build.
+
+## Qualification after independent review
+
+The independent reviewer found that the saturated path could later match a previously future-dated sale, store a series of future terminal receipts outside the byte allowance, and settle the correct asset using another market or outcome. A subsequent review identified that a far-future timestamp could prolong the ordinary omitted-sale cutoff across identities.
+
+The corrected executable is `6d134e8f95f063bf4b1c4606bb5615bcf022e56b`, installed on the same isolated project with image `sha256:58cbb7187738c9862c501af66d56fb5daae2eb700487a2948fba2ff7b5f0b305`. The SDK resolution producer includes the selected outcome index. A terminal receipt for a held outcome must agree with the asset, condition and binary index, carry a supported payout and lifecycle, and have valid timing before it can settle. Reserved terminal storage is used for an applied resolution. A future sale omitted under saturated capture is fenced in one of 256 hash slots per holding using its source identity and timestamp. Collisions conservatively suppress sales in that slot if their source time falls in its recorded span. The ordinary freshness cutoff remains separate.
+
+The exact command on the extracted candidate was:
+
+```sh
+docker compose -p polysia-s8-capacity-qa run --rm --no-deps -T \
+  -v "$PWD/tests:/qa:ro" -e POLYSIA_SHADOW_TEST_DB=1 -e PYTHONPATH=/app:/qa \
+  app python -m unittest -v test_shadow_capacity test_shadow_sale test_shadow_burst
+```
+
+All 19 tests passed in 186.843 s. The same replay that stored 20 future terminal receipts on the deficient version stored zero on the correction. Its quoted redelivery could not sell any of the original 10.00 shares. The wrong condition could not settle them or move the 15.960000 cash. In a separate positive control, an observed sale dated one year in the future followed by 64 omitted sales did not prevent the next eligible sale. The remaining shares then settled against a matching terminal receipt and capital returned once. SDK regressions retained payout challenges both before and after modeled funds returned.
+
+The two trials are recorded in `/opt/polysia-s8-capacity-qa/deficient-d7f.log` and `recheck-6d134e8.log`; `test-6d134e8f95f063bf4b1c4606bb5615bcf022e56b.log` contains the full test output. The backup/restore timings above belong to `d7fdbef`. Independent integration and release decisions remain with the coordinator.
