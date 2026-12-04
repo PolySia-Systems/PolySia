@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from psycopg.types.json import Jsonb
 from polysia.foundation import connect, required_package_version, validate_mode
+from polysia.shadow_capacity import sale_capacity
 
 
 POLL_INTERVAL_MS = 10_000
@@ -90,11 +91,13 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None):
                   engine_version=required_package_version("nautilus-trader"),
                   sdk_version=required_package_version("polymarket-client"))
     if policy == 3:
-        config.update(model_version=2, book_model="L2_MBP",
+        config.update(model_version=2, book_model="L2_MBP", capacity=sale_capacity(),
                       exit_rule="Request the remaining copied shares on a strictly later eligible sale of this outcome.")
     state = dict(cash=str(budget), reserved="0", fees="0", lots={}, receivables=[],
                  cursor_ms=start_ms, floor_ms=start_ms, paused=False, gap=False,
                  pending=None, last_poll_ms=None, supervised=False, generation=0, last_attempt_ms=None)
+    if policy == 3:
+        state["admission"] = dict(window=0, observations=0, bytes=0, entries=0, omitted_deliveries=0)
     db.execute("INSERT INTO shadow_runs VALUES (%s,%s,%s)", (run_id, Jsonb(config), Jsonb(state)))
     append(db, run_id, "activated", start_ms, config)
     return run_id

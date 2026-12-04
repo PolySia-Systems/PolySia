@@ -8,6 +8,7 @@ from psycopg.types.json import Jsonb
 
 from polysia.foundation import connect, validate_mode
 from polysia.public_identity import public_trade_key, same_source_facts
+from polysia.shadow_capacity import ordinary_room, remember_omitted_sale, sale_identity
 from polysia.shadow_store import PollOwner, append, check_generation, now_ms, read, save
 
 D = Decimal
@@ -40,6 +41,19 @@ def timestamp(value):
 
 def journal_skip(db, run_id, event, reason):
     append(db, run_id, "skipped", event["received_ms"], dict(source_id=event["id"], reason=reason))
+    return reason
+
+
+def record_observation(db, run_id, event):
+    db.execute("INSERT INTO shadow_observations VALUES (%s,%s,%s)", (run_id, event["id"], Jsonb(event)))
+    append(db, run_id, "observed", event["received_ms"], dict(source_id=event["id"], asset=event["asset"], action=event["side"]))
+
+
+def omit_delivery(db, run_id, state, event, reason):
+    usage = state["admission"]
+    usage["omitted_deliveries"] += 1
+    usage["last_omission"] = dict(source_id=event["id"], at_ms=event["received_ms"], reason=reason)
+    save(db, run_id, state)
     return reason
 
 
@@ -210,8 +224,37 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
             reason = decide(db, run_id, cfg, state, dict(event, received_ms=when), False)
             save(db, run_id, state)
             return journal_skip(db, run_id, event, reason) if reason else "recorded"
-        count = db.execute("SELECT count(*) FROM shadow_observations WHERE run_id=%s", (run_id,)).fetchone()[0]
-        if count >= MAX_OBSERVATIONS:
+        if cfg["capacity"].get("admission") == "position-exits-v1":
+            usage = state["admission"]
+            limit = usage.get("entry_capture_closed") or ordinary_room(cfg, state, event)
+            if limit:
+                lot = state["lots"].get(asset)
+                held_sale = side == "SELL" and lot and not lot["resolved"] and D(lot["size"]) > 0
+                terminal = side == "RESOLVE" and lot and not lot["resolved"]
+                due_tick = side == "TICK" and any(item["due_ms"] <= when for item in state["receivables"])
+                if held_sale:
+                    # Preserve executable evidence after ordinary capture fills. Only an
+                    # approval consumes this holding's renewable sale allowance.
+                    if not state["floor_ms"] < observed <= when or when < state["cursor_ms"]:
+                        reason = "outside active observation window"
+                    else:
+                        settle_due(db, run_id, state, when)
+                        state["cursor_ms"] = when
+                        reason = decide(db, run_id, cfg, state, event, False)
+                    if reason is None:
+                        record_observation(db, run_id, event)
+                        save(db, run_id, state)
+                        return "recorded"
+                    remember_omitted_sale(lot, event, MAX_DELAY_MS)
+                    return omit_delivery(db, run_id, state, event, reason)
+                if not terminal and not due_tick:
+                    if not usage.get("entry_capture_closed"):
+                        cancel_unsent(db, run_id, state, limit, when)
+                        usage["entry_capture_closed"] = limit
+                        state.update(capacity_reached=True, paused=True)
+                        append(db, run_id, "observation_capacity", when, dict(reason=limit))
+                    return omit_delivery(db, run_id, state, event, limit)
+        elif db.execute("SELECT count(*) FROM shadow_observations WHERE run_id=%s", (run_id,)).fetchone()[0] >= MAX_OBSERVATIONS:
             if not state.get("capacity_reached"):
                 state.update(capacity_reached=True, paused=True)
                 append(db, run_id, "observation_capacity", when, dict(max_observations=MAX_OBSERVATIONS))
@@ -232,10 +275,11 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
                     append(db, run_id, "copy_result_truncated", when, dict(reason="exit observation limit", source_id=event["id"]))
                     save(db, run_id, state)
                 return "run observation limit; entries closed, settlement monitored"
-        db.execute("INSERT INTO shadow_observations VALUES (%s,%s,%s)", (run_id, event["id"], Jsonb(event)))
-        append(db, run_id, "observed", when, dict(source_id=event["id"], asset=asset, action=side))
+        record_observation(db, run_id, event)
         cutoff = state["floor_ms"] if side == "BUY" or cfg["policy"] == 3 else cfg["start_ms"]
         if observed > when or (side != "RESOLVE" and (observed <= cutoff or when < state["cursor_ms"])):
+            if "admission" in state:
+                save(db, run_id, state)
             return journal_skip(db, run_id, event, "outside active observation window")
         when = max(when, state["cursor_ms"])
         state["cursor_ms"] = when
@@ -382,6 +426,9 @@ def decide(db, run_id, cfg, state, event, superseded):
                 return "sale outcome identity differs from copied holding"
             if event["source_ms"] <= lot["source_entry_ms"]:
                 return "sale precedes copied entry or source ordering is ambiguous"
+            if (event["source_ms"] <= lot.get("omitted_sale_through_ms", 0)
+                    or (lot.get("omitted_sales") and sale_identity(event) in lot["omitted_sales"])):
+                return "sale at or before omitted source evidence; wait for a later eligible sale"
     if cfg["policy"] == 2 and not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,120}", str(event.get("source_lot") or "")):
         return "missing source lot attribution"
     if side == "BUY" and cfg["policy"] == 2 and not event.get("source_lot_size"):
@@ -451,8 +498,21 @@ def decide(db, run_id, cfg, state, event, superseded):
         reserve = D(0)
     if size < minimum:
         return "rounded size below market minimum"
-    count = db.execute("SELECT count(*) FROM shadow_intents WHERE run_id=%s", (run_id,)).fetchone()[0]
-    if count >= MAX_INTENTS:
+    if cfg["capacity"].get("admission") == "position-exits-v1":
+        limits = cfg["capacity"]
+        if side == "BUY":
+            if state["admission"]["entries"] >= limits["entry_intents"]:
+                state.update(intent_limit=True, paused=True)
+                return "entry approval capacity reached; existing holdings remain managed"
+            state["admission"]["entries"] += 1
+        else:
+            window = (when - cfg["start_ms"]) // limits["window_ms"]
+            if lot.get("sale_window") != window:
+                lot.update(sale_window=window, sale_approvals=0)
+            if lot["sale_approvals"] >= limits["sales_per_outcome_per_window"]:
+                return "sale capacity for this outcome and window reached; wait for a fresh sale next window"
+            lot["sale_approvals"] += 1
+    elif db.execute("SELECT count(*) FROM shadow_intents WHERE run_id=%s", (run_id,)).fetchone()[0] >= MAX_INTENTS:
         state.update(intent_limit=True, paused=True, truncated=True)
         return "intent limit reached; copy result truncated, settlement monitored"
     intent_id = str(uuid4())

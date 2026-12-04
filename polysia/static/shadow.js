@@ -185,7 +185,10 @@ async function showRun(id, origin) {
     for (const [label,value] of [
       ["Input",config.source],["Entry control",state.gap ? "Observation gap" : state.paused ? "Paused" : "Enabled"],
       ["Public monitoring",config.source === "public" ? (state.supervised ? "Subscribed" : "Off") : "Replay clock"],
-      ["Run capacity",state.truncated ? "Copy result truncated · settlement monitored" : state.capacity_reached ? "Observation limit · exits and settlement only" : "Within declared limits"],
+      ["Run capacity",state.admission ? `${state.admission.entries}/${config.capacity.entry_intents} entry approvals · ${config.capacity.sales_per_outcome_per_window} sales per holding per ${config.capacity.window_ms / 60000} minutes · ${state.admission.omitted_deliveries} omitted deliveries` :
+        state.intent_limit ? "Legacy intent limit · settlement and due cash returns continue" : state.truncated ? "Copy result truncated · settlement monitored" : state.capacity_reached ? "Observation limit · bounded exits and settlement only" : "Within declared limits"],
+      ...(state.admission?.entry_capture_closed ? [["Entry capture closed",state.admission.entry_capture_closed]] : []),
+      ...(state.admission?.last_omission ? [["Latest omission",state.admission.last_omission.reason]] : []),
       ["Draft revision", config.draft?.revision ?? "Replay fixture"],
       ["Exit policy",({1:"Hold through resolution",2:"Reduce with attributed source sales",3:"Exit on a later observed sale"})[config.policy] || "Unrecognized policy"],
       ["Last public poll",config.source === "public" ? (state.last_poll_ms ? observed(state.last_poll_ms) : "Awaiting first poll") : "Replay input"],

@@ -7,6 +7,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from polysia.foundation import connect
+from polysia.shadow_capacity import sale_capacity
 from polysia.workspace_http import WorkspaceError
 
 
@@ -107,12 +108,21 @@ def draft_definition(body):
 
 def with_preview(draft):
     policy = draft.get("policy_version", 1)
+    capacity = ""
+    if policy == 3:
+        limits = sale_capacity()
+        minutes = limits["window_ms"] // 60_000
+        capacity = (f"A new independent run supports {limits['entry_intents']} entry approvals and "
+                    f"{limits['sales_per_outcome_per_window']} sale approvals per holding per {minutes} minutes. "
+                    f"Ordinary capture allows {limits['observations_per_window']} receipts per {minutes} minutes "
+                    f"and {limits['ordinary_receipt_bytes'] // 1048576} MiB in total. The first omitted ordinary "
+                    "receipt closes entries for this run. Exits and settlement continue. ")
     return dict(draft, policy_version=policy, preview=(
         f"{draft['name']} follows {draft['address']} in Predictions. "
         f"Plan up to ${draft['entry_usd']} per first eligible buy in each outcome, "
         f"within a total simulated budget of ${draft['budget_usd']} including costs. "
         "Skip repeats and entries that cannot fit the remaining budget or market minimum. "
-        f"{EXIT_RULES[policy]} The entire allocated stake is at risk. "
+        f"{EXIT_RULES[policy]} {capacity}The entire allocated stake is at risk. "
         "Draft only. No account is attached and no run or redemption is active."
     ))
 
