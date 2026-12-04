@@ -150,6 +150,8 @@ for (const payout of ["1","0","0.000001"]) {
     expect(await readDownload()).toEqual(original);
     if (tiny) {
       await expect(page.getByText("0.00000001 USD",{exact:true}).first()).toBeVisible();
+      const verifiedUrl=await download.getAttribute("href");
+      expect(verifiedUrl).toMatch(/^blob:/);
       const member=Object.keys(original.revisions)[0];
       const deficientCases=[
         report=>{report.joint_replay=crypto.randomUUID();},
@@ -170,8 +172,12 @@ for (const payout of ["1","0","0.000001"]) {
         await receipt;
         await expect(show).toBeEnabled();
         await expect(page.getByRole("alert")).toContainText("last verified");
-        expect(await readDownload()).toEqual(original);
+        // Each rejected response must keep the same verified file available.
+        await expect(download).toHaveAttribute("href",verifiedUrl);
+        const retained=await download.evaluate(async link=>(await fetch(link.href)).json());
+        expect(retained).toEqual(original);
       }
+      expect(await readDownload()).toEqual(original);
       const future="2027-01-17";
       await page.getByLabel("Last UTC date").fill(future);
       await page.getByLabel("First UTC date").fill(future);
