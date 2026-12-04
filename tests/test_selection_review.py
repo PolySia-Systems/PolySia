@@ -36,28 +36,23 @@ def request(address, *, fields=""):
 
 
 class SelectionReview(unittest.TestCase):
-    def test_strict_scope_legacy_and_dedicated_timestamp(self):
+    def test_strict_scope_and_dedicated_timestamp(self):
         for evidence, reason in [
             (saved(source="Polymarket Gamma public profile"),"baseline_scope"),
+            (saved(standing_scope=None),"baseline_scope"),
             (saved(standing_scope={**data.PNL_RANK_SCOPE,"category":"combos"}),"baseline_scope"),
             (saved(standing_scope={**data.PNL_RANK_SCOPE,"metric":"volume_rank"}),"baseline_scope"),
             (saved(address="0x"+"7"*40),"baseline_scope"), (saved(period="year"),"baseline_scope"),
             (saved(standing_observed_at=None, observed_at=T.isoformat()),"baseline_clock"),
             (saved(standing_observed_at=(T+timedelta(seconds=1)).isoformat()),"baseline_clock"),
-            (saved(standing_stale=True),"baseline_rank"), (saved(rank=True),"baseline_rank"),
+            (saved(standing_stale=True),"baseline_rank"), (saved(standing_available=None),"baseline_rank"),
+            (saved(rank=True),"baseline_rank"),
             (saved(rank=0),"baseline_rank"), (saved(rank=None),"baseline_rank"),
         ]:
             with self.subTest(reason=reason, evidence=evidence):
                 baseline = review.saved_comparison(ADDR, T, evidence)
                 self.assertEqual((baseline["status"],baseline["reason"]),("missing_evidence",reason))
                 self.assertIsNone(baseline["rank_change"])
-        legacy = saved(stats={}, stats_observed_at=(T-timedelta(days=5)).isoformat(), volume_rank=2, stale=False)
-        for key in ("standing_scope","standing_stale","standing_available"):
-            del legacy[key]
-        old = review.saved_comparison(ADDR,T,legacy)
-        self.assertEqual(old["context"]["provenance"], "legacy_trader_contract")
-        self.assertEqual(old["baseline"]["observed_at"],legacy["standing_observed_at"])
-        self.assertEqual(review.saved_comparison(ADDR,T,dict(legacy,stale=True))["reason"],"baseline_rank")
 
     def test_later_means_later_than_save_and_standing_clock(self):
         baseline = review.saved_comparison(ADDR,T,saved(stale=True)) # Only the profile is stale.

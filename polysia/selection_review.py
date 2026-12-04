@@ -52,23 +52,16 @@ def saved_comparison(address, saved_at, evidence):
     prior = {"rank":None, "observed_at":None}
     result = dict(version=1, address=address, saved_at=saved_at.isoformat(),
                   context=None, baseline=prior, current=None, rank_change=None)
-    # From the first production selection writer, the recorded v2 trader shape
-    # maps rank to the overall Predictions pnl_rank and has a dedicated standing clock.
-    legacy = ("standing_scope" not in evidence and
-              all(key in evidence for key in ("standing_observed_at", "stats_observed_at", "volume_rank", "stats")))
     if (evidence.get("address") != address or evidence.get("source") != data.SOURCE or period not in PERIODS
-            or not (legacy or evidence.get("standing_scope") == data.PNL_RANK_SCOPE)):
+            or evidence.get("standing_scope") != data.PNL_RANK_SCOPE):
         return finish(result, "missing_evidence", "baseline_scope")
-    result["context"] = dict(data.PNL_RANK_SCOPE, source=data.SOURCE, period=period, unit="ordinal",
-                             provenance="legacy_trader_contract" if legacy else "recorded_scope")
+    result["context"] = dict(data.PNL_RANK_SCOPE, source=data.SOURCE, period=period, unit="ordinal")
     stamp = timestamp(evidence.get("standing_observed_at"))
     if not stamp or stamp > saved_at:
         return finish(result, "missing_evidence", "baseline_clock")
     prior["observed_at"] = stamp.isoformat()
-    # Legacy stale combined a standing and profile status, so do not qualify an ambiguous rank.
-    stale = evidence.get("stale") if legacy else evidence.get("standing_stale")
-    if (stale is not False or not valid_rank(evidence.get("rank"))
-            or (not legacy and evidence.get("standing_available") is not True)):
+    if (evidence.get("standing_stale") is not False or evidence.get("standing_available") is not True
+            or not valid_rank(evidence.get("rank"))):
         return finish(result, "missing_evidence", "baseline_rank")
     prior["rank"] = evidence["rank"]
     return result
