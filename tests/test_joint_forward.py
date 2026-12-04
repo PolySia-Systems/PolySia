@@ -438,6 +438,48 @@ class Forward(unittest.TestCase):
         forward.poll(run, gen)
         self.assertEqual(Decimal(joint.report(run)["state"]["cash_usd"]), Decimal("3.8808"))
 
+    def test_far_future_sales_cannot_poison_current_holding_or_reprice_on_return(self):
+        run, gen, _ = self.prepare_distinct_readers()
+        self.fill_general_observation_capacity(run)
+        future = self.clock + 365 * 86400_000
+        bad = [dict(trade(i, "SELL", A, self.clock, "8"), source_ms=future, book=None)
+               for i in range(900, 965)]
+        self.feed[A] = bad[:64]
+        forward.poll(run, gen)
+        self.clock += 10_001
+        self.feed[A] = bad[64:]
+        forward.poll(run, gen)
+        self.clock += 10_001
+        self.feed[A] = [trade(970, "SELL", A, self.clock, "2")]
+        forward.poll(run, gen)
+        state = joint.report(run)["state"]
+        self.assertEqual(Decimal(state["cash_usd"]), Decimal(".9702"))
+        self.assertEqual(state["exit_declines"][A]["11"]["floor_ms"], 0)
+        self.assertLessEqual(len(state["exit_declines"][A]["11"]["future_sale_slots"]), 65)
+        self.clock = future
+        self.feed[A] = []
+        forward.poll(run, gen)
+        self.clock += 10_001
+        self.feed[A] = [dict(trade(900, "SELL", A, self.clock, "8"), source_ms=future)]
+        forward.poll(run, gen)
+        self.assertEqual(Decimal(joint.report(run)["state"]["cash_usd"]), Decimal(".9702"))
+
+    def test_repeated_trade_current_book_conflicts_with_other_wallet_held_asset(self):
+        run, gen, _ = self.prepare_distinct_readers(shared_condition=True, shared_asset=True)
+        old = dict(trade(980, "SELL", A, self.clock, "4"), book=None)
+        self.feed[A] = [old]
+        forward.poll(run, gen)
+        self.fill_general_observation_capacity(run)
+        self.clock += 10_001
+        repeat = dict(trade(980, "SELL", A, self.clock, "4"), source_ms=old["source_ms"])
+        repeat["book"]["bid"] = "0.10"
+        self.feed = {A:[repeat], B:[trade(981, "SELL", B, self.clock, "4")]}
+        result = forward.poll(run, gen)
+        self.assertEqual(set(result["issues"]), {A,B})
+        state = joint.report(run)["state"]
+        self.assertFalse(any(j["kind"]=="matched" and j["order"]["side"]=="SELL" for j in state["journal"]))
+        self.assertNotIn(2, state["invalid_observations"])  # Original sale had no book.
+
     def test_wrong_terminal_identity_holds_credit_before_and_after_capacity(self):
         for bounded, change in ((False, {"condition":"0x"+"e"*64}), (True, {"outcome_index":1})):
             with self.subTest(bounded=bounded):

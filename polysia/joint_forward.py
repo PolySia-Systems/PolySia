@@ -13,6 +13,7 @@ from polysia import shadow_public
 from polysia.foundation import connect, required_package_version, validate_mode
 from polysia.joint_tape import SALE_PRIORITY, canonical_revisions, schedule
 from polysia.public_identity import public_trade_key, same_source_facts
+from polysia.shadow_capacity import omitted_sale, remember_omitted_sale
 from polysia.shadow_cycle import MAX_DELAY_MS, number, resolution_conflict
 from polysia.shadow_store import ObsoletePoll, PollOwner, check_generation, now_ms, remaining_poll_ms, reserve_subscription_slots
 
@@ -266,7 +267,7 @@ def identities(event):
 
 def receipt_conflicts(observations, batches, declined):
     """Include omitted rows when checking source identity and shared book corrections."""
-    sources, books = {}, {}
+    sources, books, current_books = {}, {}, {}
     bad_sources, bad_books, issues = set(), set(), {}
     def inspect(event, incoming):
         keys = identities(event)
@@ -279,19 +280,25 @@ def receipt_conflicts(observations, batches, declined):
                 if not same_source_facts(prior, event, fields):
                     bad_sources.add(key)
                     issues[event["leader"]] = "conflicting observation identity"
-        # Delivery may carry a different quote. Its pending intent still
-        # requires the original snapshot in revalidated().
         book = event.get("book")
-        if book and not redelivery:
+        if book:
             key = (event["asset"], book["source_ms"])
             values = tuple(Decimal(book[k]) if book.get(k) is not None else None
                            for k in ("ask", "ask_size", "bid", "bid_size", "tick", "minimum"))
-            versions = books.setdefault(key, {})
-            versions.setdefault(values, set()).add(event["leader"])
-            if incoming and len(versions) > 1:
-                bad_books.add(key)
-                for wallets in versions.values():
-                    issues.update((wallet, "conflicting book at identical source time") for wallet in wallets)
+            # A redelivery never changes its own frozen quote. Its current
+            # market observation still participates in cross-reader consensus.
+            snapshots = []
+            if not redelivery:
+                snapshots.append(books)
+            if incoming:
+                snapshots.append(current_books)
+            for snapshots_by_time in snapshots:
+                versions = snapshots_by_time.setdefault(key, {})
+                versions.setdefault(values, set()).add(event["leader"])
+                if incoming and len(versions) > 1:
+                    bad_books.add(key)
+                    for wallets in versions.values():
+                        issues.update((wallet, "conflicting book at identical source time") for wallet in wallets)
     for event in observations:
         inspect(event, False)
     for wallet_scopes in declined.values():
@@ -314,7 +321,10 @@ def prune_declines(state, when):
     for leader, scopes in list(declined.items()):
         for asset, scope in list(scopes.items()):
             scope["events"] = [e for e in scope["events"] if e["source_ms"] >= cutoff]
-            if not scope["events"] and scope["floor_ms"] < cutoff:
+            future = scope.get("future_sale_slots", {})
+            for slot in [slot for slot, (_, through) in future.items() if through < cutoff]:
+                del future[slot]
+            if not scope["events"] and not future and scope["floor_ms"] < cutoff:
                 del scopes[asset]
         if not scopes:
             del declined[leader]
@@ -327,6 +337,9 @@ def remember_decline(cfg, state, event, when, declined):
             or not holding_lots(cfg, state, leader, asset)):
         return
     scope = declined.setdefault(leader, {}).setdefault(asset, {"events": [], "floor_ms": 0})
+    if event["source_ms"] > min(when, event["received_ms"]):
+        remember_omitted_sale(scope, dict(event, received_ms=min(when, event["received_ms"])), MAX_DELAY_MS)
+        return
     if event["source_ms"] <= scope["floor_ms"]:
         return
     fields = (*SOURCE_FACTS, "id", "leader", "received_ms")
@@ -355,8 +368,8 @@ def ingest(run, cfg, state, batches, when):
             keys = identities(event)
             if any(key in seen for key in keys):
                 continue
-            floor = declined.get(leader, {}).get(event["asset"], {}).get("floor_ms", 0)
-            if ((event["side"] == "SELL" and event["source_ms"] <= floor)
+            scope = declined.get(leader, {}).get(event["asset"], {})
+            if ((event["side"] == "SELL" and (event["source_ms"] <= scope.get("floor_ms", 0) or omitted_sale(scope, event)))
                     or not keep_event(run, cfg, state, event, when, leader in issues, used, busy)):
                 state["omitted"] += 1
                 remember_decline(cfg, state, event, when, declined)
