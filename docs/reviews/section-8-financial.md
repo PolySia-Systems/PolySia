@@ -47,3 +47,16 @@ Independent reviewers accepted the F17 public read sharing and G22 period report
 - An omitted closing member blocked the first download. Seven inconsistent refreshes per viewport and an HTTP 503 kept the prior verified result and download available. A genuinely unknown future period reported incomplete evidence. Keyboard checks and four automated accessibility scans passed on these screens. The reviewer observed a split column heading at 390 px. The subsequent heading adjustment kept the whole word together without horizontal scrolling at 320 and 390 px. Private G22 evidence manifest SHA-256 `f3760b3bff6a6900c277d10532d7e9a686ea71a346db7b94da1a69945b82047f`.
 
 These trials cover controlled reads and simulated financial effects. The public forward report had no activity in its selected window. Owner feedback, capacity at saturation and release installation are tracked in project state.
+
+## Capacity limits at 5cc922e
+
+An independent reviewer tested the immutable Helsinki candidate in an isolated Shadow application and PostgreSQL database. The required repository check passed 124 Python and 47 Chromium tests. Financial acceptance failed on the following observations.
+
+| Journey | Observed result |
+| --- | --- |
+| Single sale redelivery | With ordinary capacity available, a future-dated sale and its redelivery left 10 shares and 15.960000 USD. With ordinary capacity exhausted, redelivery of the same identity filled all 10 shares and left 19.821000 USD. |
+| Single terminal evidence | Twenty future terminal receipts made no financial change but increased total raw observation text to 4,416,929 bytes while ordinary usage stayed at 2,005,515 bytes. A separate receipt with the held asset and a different condition and outcome incorrectly extinguished 10 shares and credited 10 USD. |
+| Shared sale redelivery | An initially unpriceable sale and its redelivery with a bid left four shares and zero cash in the ordinary-capacity control. The same sequence at saturation filled four shares at 0.4900, crediting 1.940400 USD. |
+| Shared posting interruption | Two eligible receipts in one poll and an interrupted posting exhausted the reserved attempts. After expiry and a fresh eight-share bid, four shares were still held with no proceeds. |
+
+The independent reviewer owns the recheck of all four cases, valid reductions, and legitimate terminal payouts and challenges on the corrected integrated revision. The posted owner release is still on schema 1.
