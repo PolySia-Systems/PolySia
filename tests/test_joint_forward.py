@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
-from polysia import foundation, joint_forward as forward, joint_shadow as joint
+from polysia import foundation, joint_forward as forward, joint_shadow as joint, shadow_worker
 from polysia.discovery_schema import save_draft, save_selection
 from polysia.shadow_public import fetch as sdk_fetch
 from polysia.shadow_store import ObsoletePoll, create, now_ms, subscribe
@@ -316,6 +316,45 @@ class Forward(unittest.TestCase):
         self.addCleanup(subscribe, single, False)
         with self.assertRaisesRegex(ValueError, "Two supervised"):
             forward.subscribe(run, True)
+
+    def test_scheduled_early_wakeup_reads_at_due_time_and_fences_replacement(self):
+        self.start_patch("polysia.shadow_public.now_ms", side_effect=lambda: self.clock)
+        shared, _ = self.new()
+        with foundation.connect() as db:
+            single = create(db, leader=B, budget=Decimal(10), entry=Decimal(1), policy=1,
+                            source="public", start_ms=self.clock)
+        self.addCleanup(subscribe, single, False)
+        for run, subscription, lock_key in ((shared, forward.subscribe, 7312), (single, subscribe, 7301)):
+            with self.subTest(run=run):
+                subscription(run, True)
+                self.reads.clear()
+                shadow_worker.run(cycles=1)
+                self.assertEqual(len(self.reads), 1)
+
+                def at_deadline(seconds):
+                    self.assertEqual(seconds, .003)
+                    with foundation.connect() as db:
+                        self.assertTrue(db.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s,%s))",
+                                                   (str(run), lock_key)).fetchone()[0])
+                    self.clock += 3
+
+                self.clock += 9_997
+                with patch.object(shadow_worker, "sleep", side_effect=at_deadline) as wait:
+                    shadow_worker.run(cycles=1)
+                wait.assert_called_once()
+                self.assertEqual(len(self.reads), 2)
+
+                def replace(seconds):
+                    at_deadline(seconds)
+                    subscription(run, False)
+                    subscription(run, True)
+
+                self.clock += 9_997
+                with patch.object(shadow_worker, "sleep", side_effect=replace) as wait:
+                    shadow_worker.run(cycles=1)
+                wait.assert_called_once()
+                self.assertEqual(len(self.reads), 2)
+                subscription(run, False)
 
     def test_inflight_removal_and_restore_hold(self):
         run, gen = self.new()

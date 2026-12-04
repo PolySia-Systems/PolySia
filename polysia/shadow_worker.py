@@ -9,10 +9,10 @@ import psycopg
 from polysia.foundation import MaintenanceActive, connect, validate_mode
 from polysia import joint_forward
 from polysia.shadow_public import poll
-from polysia.shadow_store import ObsoletePoll
+from polysia.shadow_store import ObsoletePoll, POLL_INTERVAL_MS
 
 
-CADENCE = 10
+CADENCE = POLL_INTERVAL_MS / 1000
 
 
 def poll_one(row):
@@ -25,6 +25,17 @@ def poll_one(row):
         # Keep independent runs eligible. A failed operation retains its durable commitments.
         result = dict(error=type(exc).__name__, next_action="inspect run status, gap and pending intent")
     return dict(run=str(run_id), **result)
+
+
+def scheduled_poll(row, deadline):
+    result = poll_one(row)
+    if result.get("deferred") == "poll cadence":
+        delay = result["retry_after_ms"] / 1000
+        if 0 < delay < deadline - monotonic():
+            # The first attempt has released its locks. Recheck the same generation at admission.
+            sleep(delay)
+            result = poll_one(row)
+    return result
 
 
 def subscriptions():
@@ -58,7 +69,7 @@ def run(cycles=1, *, serve=False):
                 rows = subscriptions()
                 for row in rows:
                     if len(active) < 2 and row[0] not in active:
-                        active[row[0]] = pool.submit(poll_one, row)
+                        active[row[0]] = pool.submit(scheduled_poll, row, started + CADENCE)
                 log(dict(subscriptions=len(rows), in_flight=len(active), polls=completed))
             except MaintenanceActive:
                 log(dict(deferred="workspace update in progress", polls=completed))

@@ -16,7 +16,7 @@ from pydantic import ValidationError
 from polysia.foundation import connect
 from polysia.public_identity import decimal_text, public_trade_key, same_source_facts
 from polysia.shadow_cycle import MAX_DELAY_MS, cancel_unsent, control, hold_conflicting_payouts, number, observe, recover, settle_due
-from polysia.shadow_store import PollOwner, append, check_generation, now_ms, read, save
+from polysia.shadow_store import PollOwner, append, check_generation, now_ms, read, remaining_poll_ms, save
 
 
 ACTIVITY_PAGE_SIZE = 64
@@ -258,9 +258,11 @@ def poll(run_id, *, generation=None):
             cfg, state = read(db, run_id, locked=True)
             check_generation(state, generation)
             if generation is not None:
-                if now_ms() - (state.get("last_attempt_ms") or 0) < 10_000:
-                    return dict(deferred="poll cadence")
-                state["last_attempt_ms"] = now_ms()
+                started = now_ms()
+                remaining = remaining_poll_ms(state, started)
+                if remaining:
+                    return dict(deferred="poll cadence", retry_after_ms=remaining)
+                state["last_attempt_ms"] = started
             if cfg["source"] != "public":
                 raise ValueError("Poll requires an activated public draft")
             generation = PollOwner(generation, str(uuid4()))

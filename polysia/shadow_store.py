@@ -10,8 +10,16 @@ from psycopg.types.json import Jsonb
 from polysia.foundation import connect, required_package_version, validate_mode
 
 
+POLL_INTERVAL_MS = 10_000
+
+
 def now_ms():
     return time_ns() // 1_000_000
+
+
+def remaining_poll_ms(state, started):
+    previous = state.get("last_attempt_ms")
+    return 0 if previous is None else max(0, previous + POLL_INTERVAL_MS - started)
 
 
 def migrate(db):

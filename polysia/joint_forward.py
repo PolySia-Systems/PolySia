@@ -13,7 +13,7 @@ from polysia.foundation import connect, required_package_version, validate_mode
 from polysia.joint_tape import SALE_PRIORITY, canonical_revisions, schedule
 from polysia.public_identity import public_trade_key, same_source_facts
 from polysia.shadow_cycle import MAX_DELAY_MS, number, resolution_conflict
-from polysia.shadow_store import ObsoletePoll, PollOwner, check_generation, now_ms, reserve_subscription_slots
+from polysia.shadow_store import ObsoletePoll, PollOwner, check_generation, now_ms, remaining_poll_ms, reserve_subscription_slots
 
 
 OBSERVATION_LIMIT = 512
@@ -489,8 +489,9 @@ def poll(run, generation):
                 raise ObsoletePoll("Joint observation is disabled or restored")
             check_generation(state, generation)
             started = now_ms()
-            if started - (state["last_attempt_ms"] or 0) < 10_000:
-                return dict(deferred="poll cadence")
+            remaining = remaining_poll_ms(state, started)
+            if remaining:
+                return dict(deferred="poll cadence", retry_after_ms=remaining)
             owner = PollOwner(generation, str(uuid4()))
             state.update(poll_token=owner.token, last_attempt_ms=started)
             ledger._save(db, run, state)
