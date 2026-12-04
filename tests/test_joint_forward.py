@@ -409,6 +409,58 @@ class Forward(unittest.TestCase):
             state["cursor"] = len(state["queue"])
             joint._save(db, run, state)
 
+    def test_declined_sale_cannot_reprice_and_overflow_fences_only_its_holding(self):
+        run, gen, other = self.prepare_distinct_readers()
+        self.fill_general_observation_capacity(run)
+        no_book = dict(trade(700, "SELL", A, self.clock, "4"), book=None)
+        self.feed = {A: [no_book]}
+        forward.poll(run, gen)
+        self.clock += 10_001
+        updated = trade(700, "SELL", A, self.clock, "4")
+        updated["source_ms"] = no_book["source_ms"]
+        self.feed[A] = [updated, *[dict(trade(i, "SELL", A, self.clock, "4"), book=None)
+                                  for i in range(701, 764)]]
+        forward.poll(run, gen)
+        state = joint.report(run)["state"]
+        self.assertEqual(len(state["observations"]), 512)
+        self.assertEqual(len(state["exit_declines"][A]["11"]["events"]), 64)
+        self.clock += 10_001
+        self.feed = {A: [dict(trade(764, "SELL", A, self.clock, "4"), book=None), updated],
+                     B: [dict(trade(765, "SELL", B, self.clock, "4", "22"), condition=other["condition"])]}
+        forward.poll(run, gen)
+        state = joint.report(run)["state"]
+        self.assertEqual(state["exit_declines"][A]["11"]["floor_ms"], no_book["source_ms"])
+        self.assertEqual(len(state["observations"]), 513)
+        self.assertEqual(Decimal(state["cash_usd"]), Decimal("1.9404"))
+
+        self.clock += 10_001
+        self.feed = {A: [trade(766, "SELL", A, self.clock, "4")]}
+        forward.poll(run, gen)
+        self.assertEqual(Decimal(joint.report(run)["state"]["cash_usd"]), Decimal("3.8808"))
+
+    def test_wrong_terminal_identity_holds_credit_before_and_after_capacity(self):
+        for bounded, change in ((False, {"condition":"0x"+"e"*64}), (True, {"outcome_index":1})):
+            with self.subTest(bounded=bounded):
+                run, gen, _ = self.prepare_distinct_readers()
+                try:
+                    if bounded:
+                        self.fill_general_observation_capacity(run)
+                    wrong = dict(trade(800, "SELL", A, self.clock, "2"), id="resolution:11", side="RESOLVE",
+                                 payout="1", book=None)
+                    wrong.update(change)
+                    self.feed[A] = [wrong]
+                    forward.poll(run, gen)
+                    self.feed = {}
+                    self.clock += 61_000
+                    forward.poll(run, gen)
+                    snap = joint.report(run)
+                    self.assertIn("11", snap["state"]["disputes"])
+                    self.assertNotIn("11", snap["state"]["terminal"])
+                    self.assertEqual(Decimal(snap["shared_spendable_usd"]), 0)
+                    self.assertFalse(any(j["kind"]=="capital_return" for j in snap["state"]["journal"]))
+                finally:
+                    forward.subscribe(run, False)
+
     def test_capacity_stale_sales_cannot_strand_other_holding(self):
         run, gen, other = self.prepare_distinct_readers()
         self.fill_general_observation_capacity(run)
@@ -443,7 +495,18 @@ class Forward(unittest.TestCase):
             joint._save(db, run, old)
 
         self.clock += 10_001
-        self.feed[B] = [dict(trade(401, "SELL", B, self.clock, "2", "22"), condition=other["condition"])]
+        first = dict(trade(401, "SELL", B, self.clock, "2", "22"), condition=other["condition"])
+        second = dict(trade(404, "SELL", B, self.clock, "4", "22"), condition=other["condition"])
+        second["book"]["source_ms"] += 1
+        self.feed[B] = [first, second]
+        with patch.object(joint, "_match_pending", side_effect=RuntimeError("controlled restart")):
+            with self.assertRaisesRegex(RuntimeError, "controlled restart"):
+                forward.poll(run, gen)
+        interrupted = joint.report(run)["state"]
+        self.assertEqual(interrupted["pending"]["source_id"], first["id"])
+        self.assertEqual(len(interrupted["observations"]), 577)
+        self.clock += 10_001
+        self.feed[B] = [dict(first, received_ms=self.clock)]
         forward.poll(run, gen)
         after_nonfill = joint.report(run)["state"]
         self.assertEqual(after_nonfill["journal"][-1]["result"]["fills"], [])
@@ -453,14 +516,21 @@ class Forward(unittest.TestCase):
         forward.poll(run, gen)
         self.assertEqual(len(joint.report(run)["state"]["observations"]), 577)
         self.clock += 10_001
-        self.feed[B] = [dict(trade(403, "SELL", B, self.clock, "4", "22"), condition=other["condition"])]
+        replenished = dict(trade(403, "SELL", B, self.clock, "1", "22"), condition=other["condition"])
+        replenished["book"]["bid"] = "0.50"
+        self.feed[B] = [replenished]
+        forward.poll(run, gen)
+        smaller = joint.report(run)["state"]
+        self.assertEqual([Decimal(f["size"]) for f in smaller["journal"][-1]["result"]["fills"]], [1])
+        self.clock += 10_001
+        self.feed[B] = [dict(trade(405, "SELL", B, self.clock, "4", "22"), condition=other["condition"])]
         forward.poll(run, gen)
         last = joint.report(run)["state"]
         self.assertEqual(last["observations"][:576], old["observations"])
-        self.assertEqual(len(last["observations"]), 578)
-        self.assertEqual(Decimal(last["cash_usd"]), Decimal("1.9404"))
+        self.assertEqual(len(last["observations"]), 579)
+        self.assertEqual(Decimal(last["cash_usd"]), Decimal("1.9503"))
         self.assertTrue(all(m["paused"] for m in last["members"].values()))
-        self.assertEqual(Decimal(last["fees_usd"]), Decimal(".0596"))
+        self.assertEqual(Decimal(last["fees_usd"]), Decimal(".0597"))
         self.clock += 10_001
         terminal = dict(trade(500, "SELL", A, self.clock, "2"), id="resolution:11", side="RESOLVE",
                         source_ms=self.clock-50, payout="1", book=None)
@@ -468,7 +538,7 @@ class Forward(unittest.TestCase):
         forward.poll(run, gen)
         settled = joint.report(run)["state"]
         self.assertIn("11", settled["terminal"])
-        self.assertEqual(len(settled["observations"]), 579)
+        self.assertEqual(len(settled["observations"]), 580)
         self.clock += 61_000
         self.feed = {A: [dict(terminal, payout="0", received_ms=self.clock)]}
         forward.poll(run, gen)

@@ -190,8 +190,8 @@ function Detail({id}:{id:string}) {
             {Object.entries(member.lots).map(([asset,lot])=><p key={asset}>{asset} · {state.disputes?.[asset] ? "Settlement disputed" : lot.returned_ms!==undefined ? "Settled" : lot.receivable_usd!==undefined ? "Awaiting return" : lot.shares+" shares"}
               {lot.receivable_usd!==undefined && lot.returned_ms===undefined && " · Receivable "+usd(lot.receivable_usd)}
               {" · Historical purchase cost "+usd(lot.cost_basis_usd)}
-              {Number(lot.shares)>0 && lot.exit_receipts_left===1 && " / One sale receipt remains. Waiting for fresh bid depth to cover the remaining shares after prior fills."}
-              {Number(lot.shares)>0 && lot.exit_receipts_left===0 && " / Sale receipt limit reached. Keep monitoring for settlement."}</p>)}
+              {Number(lot.shares)>0 && (lot.exit_evidence_bytes ?? 0)>=65536 && " / Sale evidence storage reached its limit. Keep monitoring for settlement."}
+              {Number(lot.shares)>0 && (lot.exit_evidence_bytes ?? 0)<65536 && lot.empty_bid && " / Last sale had no fill. Waiting for replenished bids."}</p>)}
             <Button variant="outline" aria-label={(member.paused ? "Resume entries for " : "Pause entries for ")+m.name}
               disabled={disabled || state.restore_hold || !state.supervised || (member.paused && (state.capacity_reached || Boolean(Object.keys(state.disputes || {}).length)))}
               onClick={()=>void change(member.paused ? "resume" : "pause",key)}>{member.paused ? "Resume entries" : "Pause entries"}</Button>
@@ -202,8 +202,8 @@ function Detail({id}:{id:string}) {
       <details className="forward-panel forward-details"><summary>Account limits and valuation</summary>
         <p>Started {utc(report.request.start_ms)} with {usd(report.request.starting_cash_usd)}.
           {" "}{report.config.reader_slots} public reader {report.config.reader_slots===1 ? "slot" : "slots"} required when monitoring is enabled.</p>
-        <p>After 512 observations, entries close. Up to 64 further receipts are shared. Each held wallet and outcome then has two sale receipts.
-          The last requires enough replenished bid depth to cover the remaining shares. Settlement checks continue while monitoring is enabled.</p>
+        <p>After 512 observations, entries close. Up to 64 further receipts are shared. Each held wallet and outcome can then process one sale at a time.
+          New attempts close when an allocation has retained 64 KiB of further sale evidence for that outcome. Settlement checks continue while monitoring is enabled.</p>
         <p>{report.config.valuation} {report.config.fee_model}. {report.config.settlement_model}</p>
       </details>
     </>}
