@@ -23,7 +23,7 @@ FIRST, SECOND = "2026-08-01", "2026-08-02"
 class JointCalendar(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        foundation.migrate()
+        foundation.initialize_schema()
 
     def setUp(self):
         self.drafts = []

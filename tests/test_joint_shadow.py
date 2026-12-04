@@ -31,7 +31,7 @@ def observation(source="entry", leader=A, received=100, **changes):
 class JointReplay(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        foundation.migrate()
+        foundation.initialize_schema()
 
     def drafts(self, leaders=(A, A), cap="20.00", policies=(1, 1)):
         ids = sorted([str(uuid4()), str(uuid4())])

@@ -103,7 +103,7 @@ class SelectionReview(unittest.TestCase):
         store.save_selection(saved(address=address))
         store.save_selection(saved(address=address, period="all", rank=99))
         draft = store.save_draft(store.draft_definition(dict(id=str(uuid4()), revision=0, address=address,
-                               name="Selection qualification", budget_usd="50", entry_usd="5")))
+                               name="Selection qualification", budget_usd="50", entry_usd="5", policy_version=1)))
         run = activate_draft(draft["id"], 1)
         before = store.workspace()
         account = report(run, export=True)

@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from polysia import discovery_web, workspace_api
-from polysia.foundation import migrate, status
+from polysia.foundation import initialize_schema, status
 
 
 OPERATIONS_SHELL = Path(__file__).with_name("operations_app.html")
@@ -90,7 +90,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    migrate()
+    initialize_schema()
     with ThreadingHTTPServer(("0.0.0.0", 8000), Handler) as server:
         print("PolySia development HTTP service listening on port 8000. Check /health for readiness.", flush=True)
         server.serve_forever()

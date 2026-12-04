@@ -39,7 +39,7 @@ def event(name, side="BUY", asset="YES01", offset=1000, **changes):
 class ShadowCycle(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        foundation.migrate()
+        foundation.initialize_schema()
 
     def run_id(self, policy=2):
         with foundation.connect() as db:
@@ -101,7 +101,7 @@ class ShadowCycle(unittest.TestCase):
         from polysia.discovery_schema import save_draft, save_selection
         save_selection(dict(address=LEADER, name="Shadow qualification"))
         draft = dict(id=str(uuid4()), revision=0, address=LEADER, name="Activation race",
-                     budget_usd="20.00", entry_usd="10.00")
+                     budget_usd="20.00", entry_usd="10.00", policy_version=1)
         save_draft(draft)
         with ThreadPoolExecutor(4) as pool:
             runs = list(pool.map(lambda _: activate_draft(draft["id"], 1), range(4)))

@@ -16,7 +16,7 @@ from test_shadow_sale import LEADER, START, trade
 class PositionCapacity(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        foundation.migrate()
+        foundation.initialize_schema()
 
     def new(self):
         with foundation.connect() as db:

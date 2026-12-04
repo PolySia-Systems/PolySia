@@ -28,14 +28,11 @@ def archive():
                               "AND pg_try_advisory_xact_lock_shared(81074001)").fetchone()[0]:
                 raise BackupBusy("Another backup or schema change is in progress. Try again shortly.")
             db.execute(CHECK)
-            optional = [row[0] for row in db.execute(
-                "SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace "
-                "AND relname IN ('watched_wallets','shadow_joint_replays') ORDER BY relname")]
             snapshot = db.execute("SELECT pg_export_snapshot()").fetchone()[0]
             args = ["prlimit", f"--fsize={MAX_BYTES}", "--", "/opt/pgclient/pg_dump",
                     "--dbname=polysia", "--no-owner", "--no-privileges", "--strict-names",
                     "--lock-wait-timeout=5s", "--snapshot", snapshot]
-            args.extend("--table=public." + name for name in (*TABLES, *optional))
+            args.extend("--table=public." + name for name in TABLES)
             output.write(HEADER)
             output.flush()
             subprocess.run(args, stdout=output, stderr=subprocess.DEVNULL, check=True, timeout=90,

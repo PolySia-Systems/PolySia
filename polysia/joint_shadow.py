@@ -24,8 +24,8 @@ def snapshot_digest(request, config):
     return sha256(wire).hexdigest()
 
 
-def migrate(db):
-    db.execute("""CREATE TABLE IF NOT EXISTS shadow_joint_replays (
+def create_schema(db):
+    db.execute("""CREATE TABLE shadow_joint_replays (
         id uuid PRIMARY KEY, request jsonb NOT NULL, config jsonb NOT NULL, state jsonb NOT NULL
     )""")
 

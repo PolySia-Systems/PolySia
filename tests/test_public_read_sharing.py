@@ -134,7 +134,7 @@ class InFlightLifecycle(unittest.IsolatedAsyncioTestCase):
 @unittest.skipUnless(os.getenv("POLYSIA_SHADOW_TEST_DB") == "1", "requires isolated PostgreSQL and native matcher")
 class IndependentFinancialDecisions(unittest.TestCase):
     def test_each_run_fills_its_own_budget_from_shared_public_input(self):
-        foundation.migrate()
+        foundation.initialize_schema()
         start = now_ms() - 5000
         with foundation.connect() as db:
             runs = [create(db, leader=LEADER, budget=Decimal("10"), entry=Decimal(cap), policy=3,

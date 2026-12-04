@@ -17,7 +17,7 @@ for name in ("Amber", "Violet"):
         exists = db.execute("SELECT 1 FROM discovery_drafts WHERE id=%s", (key,)).fetchone()
     if not exists:
         save_draft(dict(id=key, revision=0, address=leader, name=name + " test strategy",
-                        budget_usd="10", entry_usd="2.02"))
+                        budget_usd="10", entry_usd="2.02", policy_version=1))
 
 for name in ("Amber", "Violet"):
     key = str(uuid5(NAMESPACE_URL, "polysia:joint-forward-ui:" + name))

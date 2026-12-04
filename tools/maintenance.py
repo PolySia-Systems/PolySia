@@ -33,19 +33,13 @@ INSERT INTO public.shadow_journal(run_id, kind, occurred_ms, evidence)
 SELECT id, 'restored_paused', (extract(epoch FROM statement_timestamp()) * 1000)::bigint,
        jsonb_build_object('generation', state->'generation', 'pending', state->'pending')
 FROM fenced;
-DO $joint$
-BEGIN
-    IF to_regclass('public.shadow_joint_replays') IS NOT NULL THEN
-        UPDATE public.shadow_joint_replays SET state = state || '{"restore_hold":true}'::jsonb ||
-          CASE WHEN config->>'mode' = 'joint_shadow_forward' THEN jsonb_build_object(
-            'supervised', false, 'poll_token', NULL::text, 'last_attempt_ms', NULL::bigint,
-            'generation', (state->>'generation')::bigint + 1,
-            'members', (SELECT jsonb_object_agg(key, value || '{"paused":true,"gap":true}'::jsonb)
-                        FROM jsonb_each(state->'members')))
-          ELSE '{}'::jsonb END;
-    END IF;
-END
-$joint$;
+UPDATE public.shadow_joint_replays SET state = state || '{"restore_hold":true}'::jsonb ||
+  CASE WHEN config->>'mode' = 'joint_shadow_forward' THEN jsonb_build_object(
+    'supervised', false, 'poll_token', NULL::text, 'last_attempt_ms', NULL::bigint,
+    'generation', (state->>'generation')::bigint + 1,
+    'members', (SELECT jsonb_object_agg(key, value || '{"paused":true,"gap":true}'::jsonb)
+                FROM jsonb_each(state->'members')))
+  ELSE '{}'::jsonb END;
 """
 
 
@@ -108,7 +102,7 @@ def backup(project, path):
     return dict(backup=str(path), sha256=checksum, bytes=size, source=project)
 
 
-def restore(path, expected, *, before_create=None):
+def restore(path, expected):
     path = private_path(path)
     if not re.fullmatch(r"[a-fA-F0-9]{64}", expected):
         raise ValueError("Supply the SHA-256 from the original backup receipt.")
@@ -122,8 +116,6 @@ def restore(path, expected, *, before_create=None):
             raise ValueError("Backup integrity check failed. Retrieve the verified owner copy and original receipt.")
         stream.seek(0)
         project = "polysia-r-" + uuid4().hex[:30]
-        if before_create is not None:
-            before_create(project)
         progress(f"Creating isolated database {project}. Application and worker stay stopped.")
         try:
             compose(project, "up", "-d", "--wait", "--wait-timeout", "90", "--no-deps", "db",

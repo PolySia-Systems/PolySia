@@ -49,7 +49,7 @@ import sys
 leader,*keys=sys.argv[1:]
 save_selection(dict(address=leader,name="Joint recovery fixture"))
 for key in keys:
-    save_draft(dict(id=key,revision=0,address=leader,name="Joint recovery fixture",budget_usd="20",entry_usd="2.02"))
+    save_draft(dict(id=key,revision=0,address=leader,name="Joint recovery fixture",budget_usd="20",entry_usd="2.02",policy_version=1))
 """
     command("docker", "compose", "run", "--rm", "--no-deps", "-T", "app",
             "python", "-c", seeder, LEADER, *DRAFTS)

@@ -22,7 +22,7 @@ ADDRESS = "0x" + "1" * 40
 
 def draft():
     return {"id": str(uuid4()), "revision": 0, "name": "First strategy", "address": ADDRESS,
-            "budget_usd": "75", "entry_usd": "5.25"}
+            "budget_usd": "75", "entry_usd": "5.25", "policy_version": 1}
 
 
 class DiscoveryTests(unittest.TestCase):
@@ -50,6 +50,10 @@ class DiscoveryTests(unittest.TestCase):
                 self.assertEqual(self.request("POST", "/api/preview", json.dumps(body).encode())[0], 400)
 
     def test_versioned_exit_policy_changes_preview_and_rejects_unknown_rules(self):
+        missing_policy = draft()
+        del missing_policy["policy_version"]
+        for path in ("/api/preview", "/api/draft"):
+            self.assertEqual(self.request("POST", path, json.dumps(missing_policy).encode())[0], 400)
         for version in (2, 4, "3", True, 3.0):
             body = dict(draft(), policy_version=version)
             with self.subTest(version=version):
@@ -117,8 +121,7 @@ class PostgresTests(unittest.TestCase):
         self.addCleanup(self.drop, schema)
         with patch.object(store, "connect", scoped):
             with scoped() as db:
-                store.migrate(db)
-                store.migrate(db)
+                store.create_schema(db)
             body = store.draft_definition(draft())
             with self.assertRaises(WorkspaceError):
                 store.save_draft(body)
@@ -151,9 +154,9 @@ class PostgresTests(unittest.TestCase):
 
             exit_draft = store.save_draft(dict(body, revision=2, policy_version=3))
             self.assertEqual(exit_draft["policy_version"], 3)
-            with self.assertRaises(WorkspaceError) as old_client:
-                store.save_draft(dict(body, revision=3))
-            self.assertEqual(old_client.exception.status, 409)
+            with self.assertRaises(WorkspaceError) as stale_revision:
+                store.save_draft(dict(body, revision=2))
+            self.assertEqual(stale_revision.exception.status, 409)
             self.assertEqual(store.workspace()["drafts"][0]["policy_version"], 3)
             duplicate = store.save_draft(dict(body, id=str(uuid4()), revision=0, policy_version=3))
             self.assertNotEqual(duplicate["id"], exit_draft["id"])

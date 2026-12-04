@@ -1,7 +1,7 @@
 {
   "$schema":"https://json-schema.org/draft/2020-12/schema",
-  "description":"A persisted Predictions copy draft. Older v1 records may omit policy_version.",
-  "type":"object","required":["id","revision","address","name","budget_usd","entry_usd","preview"],
+  "description":"A persisted Predictions copy draft.",
+  "type":"object","required":["id","revision","address","name","budget_usd","entry_usd","policy_version","preview"],
   "properties":{
     "id":{"type":"string","format":"uuid"},
     "revision":{"type":"integer","minimum":1},

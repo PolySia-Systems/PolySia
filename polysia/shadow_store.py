@@ -23,34 +23,34 @@ def remaining_poll_ms(state, started):
     return 0 if previous is None else max(0, previous + POLL_INTERVAL_MS - started)
 
 
-def migrate(db):
+def create_schema(db):
     db.execute("""
-        CREATE TABLE IF NOT EXISTS shadow_runs (
+        CREATE TABLE shadow_runs (
             id uuid PRIMARY KEY, config jsonb NOT NULL, state jsonb NOT NULL
         )
     """)
     db.execute("""
-        CREATE TABLE IF NOT EXISTS shadow_journal (
+        CREATE TABLE shadow_journal (
             seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
             run_id uuid NOT NULL REFERENCES shadow_runs, kind text NOT NULL,
             occurred_ms bigint NOT NULL, evidence jsonb NOT NULL
         )
     """)
-    db.execute("CREATE INDEX IF NOT EXISTS shadow_journal_run ON shadow_journal(run_id, seq)")
+    db.execute("CREATE INDEX shadow_journal_run ON shadow_journal(run_id, seq)")
     db.execute("""
-        CREATE TABLE IF NOT EXISTS shadow_observations (
+        CREATE TABLE shadow_observations (
             run_id uuid NOT NULL REFERENCES shadow_runs, source_id text NOT NULL,
             event jsonb NOT NULL, PRIMARY KEY (run_id, source_id)
         )
     """)
     db.execute("""
-        CREATE TABLE IF NOT EXISTS shadow_intents (
+        CREATE TABLE shadow_intents (
             id uuid PRIMARY KEY, run_id uuid NOT NULL REFERENCES shadow_runs,
             seq bigint GENERATED ALWAYS AS IDENTITY, asset text NOT NULL,
             intent jsonb NOT NULL, result jsonb
         )
     """)
-    db.execute("CREATE INDEX IF NOT EXISTS shadow_intents_run ON shadow_intents(run_id, asset, seq)")
+    db.execute("CREATE INDEX shadow_intents_run ON shadow_intents(run_id, asset, seq)")
 
 
 def append(db, run_id, kind, when, details):

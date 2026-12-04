@@ -192,7 +192,7 @@ async function budgetCheck() {
         if (revision !== budgetRevision) return;
         await request("draft",{id:requestId,revision:0,address:wallet.address,
           name:(display(wallet).slice(0,55) + " · budget check"),budget_usd:info.budget,
-          entry_usd:info.entry_usd},true);
+          entry_usd:info.entry_usd,policy_version:1},true);
         if (revision === budgetRevision) location.assign("/#saved");
       } catch (error) { if (revision === budgetRevision) {area.append(node("p",error.message)); save.disabled = false;} }
     }, "primary");

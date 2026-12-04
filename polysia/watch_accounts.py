@@ -18,9 +18,9 @@ OVERVIEW_LIMIT = 4
 _overview_capacity = BoundedSemaphore(1)
 
 
-def migrate(db):
+def create_schema(db):
     db.execute("""
-        CREATE TABLE IF NOT EXISTS watched_wallets (
+        CREATE TABLE watched_wallets (
             id uuid PRIMARY KEY,
             address text UNIQUE NOT NULL CHECK (address ~ '^0x[0-9a-f]{40}$'),
             label text NOT NULL CHECK (length(label) BETWEEN 1 AND 60)

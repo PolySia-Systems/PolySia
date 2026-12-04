@@ -31,7 +31,7 @@ def trade(i, side, *, source=None, asset="11", liquidity="10", shares="0.01", **
 class LaterSale(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        foundation.migrate()
+        foundation.initialize_schema()
 
     def new(self, source="replay", policy=3):
         with foundation.connect() as db:

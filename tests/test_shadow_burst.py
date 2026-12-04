@@ -66,7 +66,7 @@ def feed(count, *, excess=False, continuation=False, misses=False):
 class ColdBurst(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        foundation.migrate()
+        foundation.initialize_schema()
 
     def test_complete_native_matches_and_clipped_page(self):
         for count, clipped in ((21,False),(64,False),(64,True),(21,True),(65,True)):

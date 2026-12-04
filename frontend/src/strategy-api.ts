@@ -1,7 +1,7 @@
 import {isOperationError,isSavedDraft} from "./generated/validate.cjs";
 import type {SavedDraft} from "./generated/types";
 
-export type Definition = Pick<SavedDraft,"id"|"revision"|"address"|"name"|"budget_usd"|"entry_usd"> & {policy_version:1|3};
+export type Definition = Pick<SavedDraft,"id"|"revision"|"address"|"name"|"budget_usd"|"entry_usd"|"policy_version">;
 
 async function post(path:string,body:object,signal?:AbortSignal):Promise<unknown> {
   const timeout=AbortSignal.timeout(25000);
@@ -15,7 +15,7 @@ async function post(path:string,body:object,signal?:AbortSignal):Promise<unknown
 
 export function readDraft(item:unknown):Definition {
   if (!isSavedDraft(item)) throw new Error("This saved draft has an unsupported or incomplete definition. Reload the workspace to verify it.");
-  const {id,revision,address,name,budget_usd,entry_usd,policy_version=1}=item;
+  const {id,revision,address,name,budget_usd,entry_usd,policy_version}=item;
   return {id,revision,address,name,budget_usd,entry_usd,policy_version};
 }
 
@@ -36,7 +36,7 @@ export async function saveDraft(draft:Definition) {
   const result=await post("draft",draft);
   if (!isSavedDraft(result) || result.id!==draft.id || result.revision!==draft.revision+1 ||
       result.address!==draft.address || result.name!==draft.name.trim() ||
-      (result.policy_version ?? 1)!==draft.policy_version ||
+      result.policy_version!==draft.policy_version ||
       decimalText(result.budget_usd)!==decimalText(draft.budget_usd) ||
       decimalText(result.entry_usd)!==decimalText(draft.entry_usd))
     throw new Error("Could not verify the saved revision. Reopen Saved workspace to check it before retrying.");
