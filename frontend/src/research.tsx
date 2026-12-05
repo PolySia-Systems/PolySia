@@ -3,7 +3,8 @@ import {useInfiniteQuery,useQueries,useQuery,useQueryClient} from "@tanstack/rea
 import {ArrowLeft,ArrowRight,Bookmark,Check,Copy,ExternalLink,GitCompareArrows,ListFilter,Search} from "lucide-react";
 import {Button} from "./components/ui/button";
 import {Navigation} from "./navigation";
-import {addressName,addressPattern,amount,board,detail,families,localTime,periods,saveSelection,search,standingQuery,workspaceQuery,type Scope,type Preferences} from "./research-api";
+import {addressName,addressPattern,amount,board,detail,families,localTime,periods,saveSelection,search,topic,topics,standingQuery,workspaceQuery,type Scope,type Preferences} from "./research-api";
+import {BudgetCheck,BookmarkEditor,DisplaySettings} from "./research-decisions";
 import {BoardTable} from "./research-table";
 import {StrategyBuilder,openBuilder} from "./strategy-builder";
 import type {ResearchDetail,ResearchStanding,ResearchWorkspace} from "./generated/types";
@@ -13,11 +14,13 @@ const panels={history:"PnL history",positions:"Open positions",activity:"Activit
 const initial=new URLSearchParams(location.search);
 const readScope=(period:Scope["period"]):Scope=>({
   family:initial.get("family")==="combos" ? "combos" : initial.get("family")==="perps" ? "perps" : "predictions",
+  ...(!["combos","perps"].includes(initial.get("family")??"") && {category:topic(initial.get("category"))}),
   period:Object.hasOwn(periods,initial.get("period")??"") ? initial.get("period") as Scope["period"] : period,
   sort:initial.get("sort")==="volume" ? "volume" : "pnl"
 });
 function link(path:string,scope:Scope,selected:string[],extra:Record<string,string>={}) {
   const values=new URLSearchParams({...scope,...extra});
+  if(scope.family!=="predictions") values.delete("category");
   if(selected.length) values.set("compare",selected.join(","));
   return path+"?"+values;
 }
@@ -49,7 +52,7 @@ function ProfileSearch({scope,selected}:{scope:Scope;selected:string[]}) {
     {q.hasNextPage && <Button variant="outline" onClick={()=>void q.fetchNextPage()}>More profiles</Button>}</div>}</section>;
 }
 type Shared={scope:Scope;selected:string[];toggle:(address:string)=>void;zone:string};
-function Discovery({scope,selected,toggle,zone}:Shared) {
+function Discovery({scope,selected,toggle,zone,workspace,launch}:Shared&{workspace:Work;launch:Launch}) {
   const pages=useInfiniteQuery({queryKey:["research-board",scope],initialPageParam:null as string|null,
     queryFn:({signal,pageParam})=>board(scope,pageParam,signal),getNextPageParam:last=>last.next_cursor});
   const first=pages.data?.pages[0],last=pages.data?.pages.at(-1);
@@ -58,8 +61,10 @@ function Discovery({scope,selected,toggle,zone}:Shared) {
   function filter(change:Partial<Scope>) {location.href=link("/",{...scope,...change},change.family || change.period ? [] : selected,initial.has("q") ? {q:initial.get("q")!} : {})}
   return <><header className="research-heading"><div><h1>Trader discovery</h1><p>Explore public performance and compare the evidence behind each trader.</p></div></header>
     <ProfileSearch scope={scope} selected={selected}/>
+    {scope.family==="predictions" && workspace && <BudgetCheck workspace={workspace} selected={selected} scope={scope} launch={launch}/>}
     <div className="research-layout"><section className="research-panel"><header className="panel-title"><h2>Public rankings</h2>{first && <span>{rows.length} loaded</span>}</header>
       <div className="board-filters"><ListFilter aria-hidden="true"/><label>Instrument<select value={scope.family} onChange={e=>filter({family:e.target.value as Scope["family"],sort:"pnl"})}>{Object.entries(families).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
+      {scope.family==="predictions" && <label>Topic<select value={scope.category??"overall"} onChange={e=>filter({category:topic(e.target.value)})}>{Object.entries(topics).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>}
       <label>Period<select value={scope.period} onChange={e=>filter({period:e.target.value as Scope["period"]})}>{Object.entries(periods).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
       <label>Rank by<select value={scope.sort} onChange={e=>filter({sort:e.target.value as Scope["sort"]})}><option value="pnl">PnL</option>{scope.family!=="combos" && <option value="volume">Volume</option>}</select></label></div>
       {first && <BoardTable rows={rows} definitions={first.definitions} selected={selected} change={toggle} href={href}/>}
@@ -97,13 +102,14 @@ function DetailPanel({family,address,zone}:{family:Scope["family"];address:strin
       <Stamp data={page} zone={zone}/>{q.hasNextPage && <Button variant="outline" disabled={q.isFetching} onClick={()=>void q.fetchNextPage()}>More records</Button>}</div>}</section>;
 }
 type Work=ResearchWorkspace|undefined;
-type Launch=(origin:HTMLButtonElement,trader:{address:string;name:string},item?:ResearchWorkspace["drafts"][number],mode?:"edit"|"duplicate",preferences?:Preferences)=>void;
+export type Launch=(origin:HTMLButtonElement,trader:{address:string;name:string},item?:ResearchWorkspace["drafts"][number],mode?:"edit"|"duplicate",preferences?:Preferences)=>void;
 function Profile({scope,selected,toggle,zone,workspace,launch}:{workspace:Work;launch:Launch}&Shared) {
   const address=initial.get("address")?.toLowerCase()??"";
   const q=useQuery(standingQuery(scope,address)),s=q.data,r=s?.rows[0];
   const client=useQueryClient();
   const [pending,setPending]=useState(false),[message,setMessage]=useState("");
-  const saved=workspace?.selections.some(i=>i.visible && i.address===address && i.family===scope.family);
+  const bookmark=workspace?.selections.find(i=>i.address===address && i.family===scope.family);
+  const saved=bookmark?.visible;
   const drafts=workspace?.drafts.filter(i=>i.address===address)??[];
   async function save(s:ResearchStanding) {
     setPending(true);setMessage("");
@@ -111,30 +117,32 @@ function Profile({scope,selected,toggle,zone,workspace,launch}:{workspace:Work;l
     catch(problem){await client.invalidateQueries({queryKey:workspaceQuery.queryKey});setMessage(problem instanceof Error ? problem.message+" Check Saved workspace before retrying." : "Check Saved workspace before retrying.")}
     finally {setPending(false)}
   }
-  const name=addressName(r??{address,name:""});
+  const name=addressName(r??{address,name:bookmark?.name??""});
   const fromSaved=initial.get("from")==="saved";
   return <><a className="back-link" href={fromSaved ? "/saved" : link("/",scope,selected,initial.has("q")?{q:initial.get("q")!}:{})}><ArrowLeft/>{fromSaved ? "Back to saved workspace" : "Back to discovery"}</a>
     {!addressPattern.test(address) ? <p role="alert">This profile needs a valid public wallet address.</p> : <><header className="research-heading"><div><h1>{name}</h1><p>{families[scope.family]} trader · {periods[scope.period]} standing</p></div></header>
     <div className="identity-line"><code>{address}</code><Button aria-label="Copy wallet address" variant="ghost" onClick={()=>void navigator.clipboard.writeText(address).then(()=>setMessage("Wallet address copied.")).catch(()=>setMessage("Select the displayed address to copy it."))}><Copy/></Button>
     <a href={"https://polymarket.com/profile/"+address} rel="noreferrer" target="_blank">Public profile <ExternalLink/></a></div>
     <Notice error={q.error} retry={()=>void q.refetch()}/>{q.isLoading && <p className="loading-state" role="status">Reading the public standing…</p>}
+    {bookmark && <BookmarkEditor item={bookmark} zone={zone}/>}
     {s && <><dl className="metric-strip"><div><dt>Official PnL rank</dt><dd>{r?.rank ? "#"+r.rank : "Unranked"}</dd></div><div><dt>PnL · {s.definitions.pnl.unit}</dt><dd className={r?.pnl?.startsWith("-") ? "loss" : "gain"}>{amount(r?.pnl)}</dd></div><div><dt>Volume · {s.definitions.volume.unit}</dt><dd>{amount(r?.volume)}</dd></div></dl>
     <p className="coverage">{s.coverage}</p><Stamp data={s} zone={zone}/><div className="research-actions">
-      {!saved && <Button disabled={pending || !s.observation_id || !workspace} onClick={()=>void save(s)}><Bookmark/>{pending?"Saving…":"Save trader"}</Button>}
+      {!bookmark && <Button disabled={pending || !s.observation_id || !workspace} onClick={()=>void save(s)}><Bookmark/>{pending?"Saving…":"Save trader"}</Button>}
       {saved && <a className="saved-link" href="/saved"><Check/>Saved workspace</a>}
       {saved && scope.family==="predictions" && (drafts.length>1 ? <a href="/saved">View {drafts.length} drafts</a> : <Button onClick={e=>launch(e.currentTarget,{address,name},drafts[0])}>{drafts.length ? "Edit draft" : "Open Strategy Builder"}<ArrowRight/></Button>)}
       <Button variant="outline" disabled={!selected.includes(address) && selected.length>=3} onClick={()=>toggle(address)}><GitCompareArrows/>{selected.includes(address)?"Remove from comparison":"Add to comparison"}</Button></div></>}
+      {s && <Button variant="link" disabled={q.isFetching} onClick={()=>void q.refetch()}>Refresh standing</Button>}
       <p role="status">{message}</p><div className="research-layout"><DetailPanel family={scope.family} address={address} zone={zone}/><Comparison scope={scope} selected={selected} toggle={toggle} zone={zone}/></div></>}</>;
 }
 function Saved({workspace,launch}:{workspace:Work;launch:Launch}) {
   return <><header className="research-heading"><div><h1>Saved workspace</h1><p>Revisit a trader or continue a saved strategy revision.</p></div></header>
-    {workspace && <div className="saved-layout"><section className="research-panel"><div className="panel-title"><h2>Saved traders</h2><span>{workspace.selections.filter(s=>s.visible).length}</span></div>
-    {workspace.selections.filter(s=>s.visible).map(s=><article className="saved-row" key={s.family+s.address}><div><a href={link("/trader",{family:s.family,period:s.evidence.period,sort:"pnl"},[],{address:s.address,from:"saved"})}>{s.label||addressName(s)}</a><small>{families[s.family]} · {s.address}</small>{s.note && <p>{s.note}</p>}</div>
+    {workspace && <div className="saved-layout"><DisplaySettings workspace={workspace}/><section className="research-panel"><div className="panel-title"><h2>Saved traders</h2><span>{workspace.selections.filter(s=>s.visible).length}</span></div>
+    {workspace.selections.filter(s=>s.visible).map(s=><article className="saved-row" key={s.family+s.address}><div><a href={link("/trader",{family:s.family,period:s.evidence.period,sort:"pnl",category:topic(s.evidence.category)},[],{address:s.address,from:"saved"})}>{s.label||addressName(s)}</a><small>{families[s.family]} · {s.address}</small>{s.note && <p>{s.note}</p>}</div>
     {s.family==="predictions" && <div className="research-actions"><a href={"/selection-review?address="+s.address}>Review saved rank</a>{!workspace.drafts.some(d=>d.address===s.address) && <Button variant="outline" onClick={e=>launch(e.currentTarget,s)}>Build draft</Button>}</div>}</article>)}
     {!workspace.selections.some(s=>s.visible) && <p className="panel-copy">Save a public trader from their profile. <a href="/">Discover traders</a></p>}</section>
     <section className="research-panel"><div className="panel-title"><h2>Strategy drafts</h2><span>{workspace.drafts.length}</span></div>
     {workspace.drafts.map(d=><article className="saved-row" key={d.id}><div><strong>{d.name}</strong><small>Revision {d.revision} · {d.budget_usd} USD budget · {d.entry_usd} USD per entry</small></div>
-    <div className="research-actions">{(["edit","duplicate"] as const).map(mode=><Button variant="outline" key={mode} onClick={e=>launch(e.currentTarget,workspace.selections.find(s=>s.address===d.address)??{address:d.address,name:d.address},d,mode)}>{mode==="edit"?"Edit":"Duplicate"}</Button>)}</div></article>)}
+    <div className="research-actions">{(["edit","duplicate"] as const).map(mode=><Button variant="outline" key={mode} onClick={e=>launch(e.currentTarget,workspace.selections.find(s=>s.family==="predictions" && s.address===d.address)??{address:d.address,name:d.address},d,mode)}>{mode==="edit"?"Edit":"Duplicate"}</Button>)}</div></article>)}
     {!workspace.drafts.length && <p className="panel-copy">Open Strategy Builder from a saved Predictions trader to create a draft.</p>}</section></div>}</>;
 }
 export function Research() {
@@ -156,6 +164,6 @@ export function Research() {
   const shared={scope,selected,toggle,zone:workspace?.preferences.time_zone??"UTC"};
   return <><Navigation area={saved?"saved":"discovery"}/><main id="content" className="frame research" tabIndex={-1}>
     <Notice error={ws.error} retry={()=>void ws.refetch()}/>
-    {saved ? <Saved workspace={workspace} launch={launch}/> : profile ? <Profile {...shared} workspace={workspace} launch={launch}/> : <Discovery {...shared}/>}
+    {saved ? <Saved workspace={workspace} launch={launch}/> : profile ? <Profile {...shared} workspace={workspace} launch={launch}/> : <Discovery {...shared} workspace={workspace} launch={launch}/>}
     <p role="status">{notice}</p><StrategyBuilder/></main></>;
 }

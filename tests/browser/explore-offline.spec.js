@@ -27,9 +27,17 @@ async function fixture(page,appearance) {
     if(api==="workspace") return route.fulfill({json:workspace});
     if(api==="settings"){const b=route.request().postDataJSON();Object.assign(workspace.preferences,b.preferences);workspace.revision++;return route.fulfill({json:{period:workspace.period,revision:workspace.revision,preferences:workspace.preferences}})}
     if(api==="explore-board" && state.fail) return route.fulfill({status:503,json:{error:"Rankings are temporarily unavailable."}});
-    if(api==="explore-board") return route.fulfill({json:{...general,rows,next_cursor:null,stale:state.partial}});
-    if(api==="explore-wallet") return route.fulfill({json:{...general,address,rows:rows.filter(r=>r.address===address),observation_id:"a".repeat(64),stale:state.partial}});
+    if(api==="explore-board") return route.fulfill({json:{...general,category:url.searchParams.get("category")??"overall",rows,next_cursor:null,stale:state.partial}});
+    if(api==="explore-wallet") return route.fulfill({json:{...general,category:url.searchParams.get("category")??"overall",address,rows:rows.filter(r=>r.address===address),observation_id:"a".repeat(64),stale:state.partial}});
     if(api==="explore-detail"){const panel=url.searchParams.get("panel");return route.fulfill({json:{...stamp,source:"Synthetic PnL series",family:"predictions",address,panel,rows:panel==="history" ? ["82.11","90.50","73.27",null,"85.22","102.64","96.00"].map((value,i)=>({label:"Public PnL",at:"2026-11-"+(20+i)+"T12:00:00Z",value,unit:"USDC",market:null,action:null})):[],coverage:"Daily observations · USDC",reason:null,next_cursor:null}})}
+    if(api==="research-shortlist") {
+      const {addresses,budget_usd,entry_usd,policy}=route.request().postDataJSON();state.writes.push(api);
+      return route.fulfill({json:{budget_usd,entry_usd,policy,universe:"Only the explicitly selected Predictions wallets.",considered:addresses.length,eligible:0,excluded:0,unknown:addresses.length,results:addresses.map(address=>({address,status:"insufficient_evidence",reason:"The sampled quote has expired.",sample:null}))}});
+    }
+    if(api==="selection-edit") {
+      const b=route.request().postDataJSON();const s=workspace.selections.find(s=>s.address===b.address && s.family===b.family);Object.assign(s,b,{revision:b.revision+1});
+      return route.fulfill({json:{address:s.address,family:s.family,name:s.name,visible:s.visible,revision:s.revision}});
+    }
     if(api==="selection"){const b=route.request().postDataJSON();state.writes.push(api);const r=rows.find(v=>v.address===b.address);const saved={address:r.address,name:r.name,revision:1,visible:true,family:"predictions"};workspace.selections.push({...saved,label:"",note:"",evidence:{...stamp,...r,period:"week"},saved_at:stamp.observed_at});return route.fulfill({json:saved})}
     if(api==="preview") return route.fulfill({json:{preview:"Fixture policy preview. Total simulated budget 17.23 USD, per-entry allowance 3.27 USD."}});
     if(api==="draft"){const b=route.request().postDataJSON();state.writes.push(api);const d={...b,revision:1,preview:"Fixture preview"};workspace.drafts.push(d);return route.fulfill({json:d})}
@@ -70,4 +78,31 @@ test("failed ranking recovers; retained scope and appearance survive direct navi
   await page.getByLabel("Appearance").selectOption("light");await expect(page.locator("html")).toHaveAttribute("data-theme","light");
   await page.reload();await expect(page.locator("html")).toHaveAttribute("data-theme","light");
   expect(state.writes).toEqual([]);
+});
+
+test("an uncertain shortlist carries entered amounts and policy to a deliberate draft",async({page})=>{
+  const state=await fixture(page,"light");await page.goto(base+"/");
+  await page.getByText("Check a simulation budget",{exact:true}).click();
+  await page.getByLabel("Total simulation budget (USD)").fill("8.75");
+  await page.getByLabel("Per-entry allowance (USD)").fill("2.14");
+  await page.getByLabel("Holding preference").selectOption("hold_to_resolution");
+  await page.getByRole("checkbox",{name:"Compare North Quay"}).check();
+  await page.getByRole("button",{name:"Check selected traders"}).click();
+  await expect(page.getByRole("heading",{name:"Insufficient evidence"})).toBeVisible();
+  await expect(page.getByText("The sampled quote has expired.")).toBeVisible();
+  await page.getByRole("button",{name:"Save trader and open same-budget Builder"}).click();
+  await expect(page.getByLabel("Budget (USD)",{exact:true})).toHaveValue("8.75");
+  await expect(page.getByLabel("Per entry (USD)")).toHaveValue("2.14");
+  await expect(page.getByLabel("Exit rule")).toHaveValue("hold_to_resolution");
+  expect(state.writes).toEqual(["research-shortlist","selection"]);
+  await page.getByRole("button",{name:"Save draft",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Start Shadow"})).toBeEnabled();
+  await page.goto(base+"/saved");await page.getByRole("link",{name:"North Quay",exact:true}).click();
+  await page.getByText("Saved observation and notes",{exact:true}).click();
+  await page.getByLabel("Bookmark label").fill("My research");
+  await page.getByLabel("Research notes").fill("Review after the next public observation.");
+  await page.getByRole("button",{name:"Save notes"}).click();
+  await expect(page.getByText("Bookmark saved.",{exact:true})).toBeVisible();
+  await page.getByRole("link",{name:"Back to saved workspace"}).click();
+  await expect(page.getByRole("link",{name:"My research",exact:true})).toBeVisible();
 });
