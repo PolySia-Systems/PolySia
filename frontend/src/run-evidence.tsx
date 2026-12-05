@@ -36,11 +36,18 @@ export function Coverage({coverage}:{coverage:IndependentRun["observation_covera
 
 function Statement({period:p}:{period:IndependentPeriod["period"]}) {
   const f=p.activity;
+  const decisions=p.decision_summary;
   const labels={unresolved:"Unresolved",awaiting_return:"Awaiting return",returned:"Settled",disputed:"Settlement disputed"};
   return <section><h4>{p.first_utc} through {p.last_utc} UTC</h4>
     <p>Exported {p.exported_at_utc} · Journal through #{p.journal_through_seq ?? "unknown"}</p><p>{p.basis}</p>
     {p.evidence_issue && <p>Incomplete history ({p.evidence_issue.kind}). {p.evidence_issue.message}</p>}
     {p.cash_receipts.missing>0 && <p>Cash receipts unavailable for {p.cash_receipts.missing} recorded matches.</p>}
+    {decisions && <section><h5>Follower result and decisions</h5>
+      <Ledger rows={[["Simulated follower result",decisions.follower_result_usd===null ? "Unavailable" : dollars(decisions.follower_result_usd)],
+        ["Orders with fills",decisions.filled_orders],["Orders without fills",decisions.unfilled_orders]]}/>
+      <p>{decisions.result_basis}</p>
+      {decisions.skipped.length>0 && <><h5>Skipped decisions</h5><ul>{decisions.skipped.map(item=>
+        <li key={item.reason}>{item.reason} · {item.count}</li>)}</ul></>}</section>}
     {f && <><h5>Activity during the period</h5><Ledger rows={[["Capital allocated",dollars(f.allocated_usd)],
       ["Buy notional",dollars(f.buy_gross_usd)],["Sale proceeds before fees",dollars(f.sale_gross_usd)],
       ["Fees paid",dollars(f.fees_usd)],["Settlement cash returned",dollars(f.returned_usd)],["Net cash change",dollars(f.cash_usd)]]}/></>}
