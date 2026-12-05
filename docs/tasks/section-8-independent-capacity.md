@@ -8,7 +8,7 @@ An omitted future-dated sale is recognized by its stable source ID or canonical 
 
 ## Measured effects
 
-On `d7fdbef` the 65th sale approval sold one of five shares after 33 buys and 31 sells. Subsequent native nonfills consumed their bounded attempts and a later window sold the remaining four shares. Another holding retained its own sale allowance. The sustained run ended with 102 approvals, 99 fills, 936.357000 USD cash and no reservation. A separate 515-receipt trial retained both positions' management and one capital return after ordinary capture closed.
+On `d7fdbef` the 65th total approval (the 32nd sale) sold one of five shares after 33 buys and 31 sells. Subsequent native nonfills consumed their bounded attempts and a later window sold the remaining four shares. Another holding retained its own sale allowance. The sustained run ended with 102 approvals, 99 fills, 936.357000 USD cash and no reservation. A separate 515-receipt trial retained both positions' management and one capital return after ordinary capture closed.
 
 On `2e0ae5a` an independent reviewer exercised changed-time sales, changed provider IDs, fresh partial sales and terminal returns in both account modes. On the clean schema-3 fixture, the supported product backup contained synthetic positions, a reservation and receivables. The [financial review](../reviews/section-8-financial.md#capacity-and-identity-on-2e0ae5a) and [current delivery state](../project-state.md#2-current-task) record the scope verified at each revision.
 

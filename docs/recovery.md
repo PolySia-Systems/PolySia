@@ -16,7 +16,7 @@ The snapshot includes workspace settings, selections, strategy drafts, watched w
 
 ## Restore into an independent installation
 
-Recover owner SSH access and the matching trusted checkout separately. Install Docker Compose as described in the README. Copy your archive into an owner-only directory outside the checkout and give the file mode 600. Recover the original digest from your protected receipt. Use only a trusted archive you created. A digest checks integrity, while the origin of the receipt establishes trust.
+Recover owner SSH access and the matching trusted checkout separately. Use a supported Linux host with Docker Compose. Copy your archive into an owner-only directory outside the checkout and give the file mode 600. Recover the original digest from your protected receipt. Use only a trusted archive you created. A digest checks integrity, while the origin of the receipt establishes trust.
 
 ```sh
 python3 tools/maintenance.py restore "$HOME/polysia-backups/workspace-001.dump" --sha256 "$ORIGINAL_SHA256"

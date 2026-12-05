@@ -184,8 +184,8 @@ Use current repository contracts and pinned source, not a moving example from an
 
 | Gate | Disposition |
 | --- | --- |
-| F19/I26 · exact financial behavior | Independent acceptance on `2e0ae5a`. Retest affected boundaries on the integrated clean candidate. [Single and shared comparisons](../reviews/section-8-financial.md#capacity-and-identity-on-2e0ae5a) |
-| G · installed interaction | Use the qualified builder, shared forward and UTC report evidence in [project state](../project-state.md#2-current-task). The remaining renderer replacements and owner usability observation retain their Q01/A10 gates. |
-| H/J · reconstruction and final delivery | Run the [operator and recovery checks](../recovery.md) against the current fixtures and clean installation. Final exact-artifact review, required CI, protected integration and installed handoff are due. |
-| J31 · residue and cold continuation | Use the [F01–F23 dispositions](project-hygiene.md). The coordinator records environment cleanup and final installation in [project state](../project-state.md). |
-| Live | Funded authority and Live qualification remain separate. |
+| F19/I26 · exact financial behavior | Independent review accepted single and shared sale identity, reduction and settlement on `2e0ae5a` and repeated the affected cases on clean schema 3. A native regression on the exact protected image passed before deployment. [Financial evidence](../reviews/section-8-financial.md#clean-installation-and-current-product-recovery) |
+| G · installed interaction | The laptop browser opened Operations, Saved workspace, Shadow runs and shared forward at 390 and 1366 px on the final installation. Builder mutation and reporting have separate fixture-based browser evidence. Human usability feedback remains open. [Scope and limits](../project-state.md#2-current-task) |
+| H/J · reconstruction and delivery | Protected merge `36dd9c4` passed required CI and is installed on a new database. Independent Edge acceptance covered the compatible staged update. A disposable two-run recovery fixture preserved holdings, reservations, receivables and pending work with supervision fenced. [Installation and recovery](../project-state.md#2-current-task) |
+| J31 · residue and cold continuation | The retired environments and experimental continuity paths were removed. The [F01–F23 ledger](project-hygiene.md) records retained consumers, removals and measured resource recovery. |
+| Public observations and Live | No naturally eligible forward entry and later exit occurred in the sampled windows. The verified lifecycle uses controlled native fixtures. Private account consent and scoped funded authority remain open under M3/M4. |
