@@ -39,6 +39,26 @@ class SharedHistory(unittest.TestCase):
     def period(self, source):
         return joint_period.period_report("account", *source, "2026-08-02","2026-08-02", DAY+200)["period"]
 
+    def test_fill_total_must_fit_the_approved_quantity(self):
+        for approved, sizes, status in (
+            ("1", ("4",), "incomplete"),
+            ("3", ("2", "2"), "incomplete"),
+            ("4", ("2", "2"), "reconciled"),
+            ("5", ("2", "2"), "reconciled"),
+        ):
+            with self.subTest(approved=approved, fills=sizes):
+                source = saved_account()
+                approval, match, _ = source[2]["journal"]
+                approval["size"] = match["order"]["size"] = approved
+                match["result"]["fills"] = [{"price": ".5", "size": size} for size in sizes]
+                result = self.period(source)
+                self.assertEqual(result["status"], status, result["limitations"])
+                if status == "incomplete":
+                    self.assertIsNone(result["closing"])
+                    self.assertIn("Filled quantity exceeds approved quantity", result["limitations"][-1])
+                else:
+                    self.assertEqual(result["closing"]["members"]["first"]["assets"]["held"]["open_units"], "4")
+
     def test_uninvolved_member_keeps_own_budget_and_zero_exposure_on_account_hold(self):
         source = saved_account()
         good = self.period(source)

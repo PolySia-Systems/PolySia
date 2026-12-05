@@ -450,6 +450,18 @@ class ShadowCycle(unittest.TestCase):
         self.assertEqual(historical["cash_receipts"], {"compared":0, "missing":2})
         self.assertEqual(historical["closing"], period["closing"])
 
+    def test_period_rejects_a_match_above_its_approved_quantity(self):
+        run = self.run_id()
+        replay(run, [event("buy")])
+        dates = ("2027-01-15",) * 2
+        self.assertIsNone(report(run, export=True, dates=dates)["period"]["evidence_issue"])
+        with foundation.connect() as db:
+            db.execute("UPDATE shadow_journal SET evidence=jsonb_set(evidence,'{size}',to_jsonb('1'::text)) "
+                       "WHERE run_id=%s AND kind='approved'", (run,))
+        period = report(run, export=True, dates=dates)["period"]
+        self.assertEqual(period["evidence_issue"]["kind"], "matched")
+        self.assertIsNone(period["closing"])
+
     def test_persistence_fault_rollback_and_concurrent_redelivery(self):
         run = self.run_id()
         buy = event("buy")

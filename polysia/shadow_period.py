@@ -77,17 +77,21 @@ class Ledger:
             self.allocated += number(entry["budget"])
         elif kind == "approved":
             identity = entry["id"]
-            if self.pending or entry["side"] not in ("BUY", "SELL") or not entry["asset"]:
+            approved_units = number(entry["size"])
+            if self.pending or entry["side"] not in ("BUY", "SELL") or not entry["asset"] or approved_units <= 0:
                 raise ValueError("Invalid approval")
-            self.pending[identity] = (entry["asset"], entry["side"], number(entry["reserve"]))
+            self.pending[identity] = (entry["asset"], entry["side"], number(entry["reserve"]), approved_units)
         elif kind in ("unsent_entry_suppressed", "unsent_sale_suppressed"):
             del self.pending[entry["intent_id"]]
         elif kind == "matched":
-            asset, side, reserve = self.pending.pop(entry["intent_id"])
+            identity = entry["intent_id"]
+            asset, side, reserve, approved_units = self.pending[identity]
             fills = entry["result"]["fills"]
             if not isinstance(fills, list):
                 raise ValueError("Missing fills")
             units = sum((number(fill["size"]) for fill in fills), Decimal(0))
+            if units > approved_units:
+                raise ValueError("Filled quantity exceeds approved quantity")
             gross = sum((number(fill["size"]) * number(fill["price"]) for fill in fills), Decimal(0))
             fee = number(entry["fee_usd"])
             if gross != number(entry["gross_usd"]):
@@ -106,6 +110,7 @@ class Ledger:
                 holding.units -= units
             self.fees += fee
             holding.fees += fee
+            del self.pending[identity]
         elif kind == "modeled_resolution":
             holding = self.holdings[entry["asset"]]
             amount = number(entry["value"])
@@ -132,7 +137,7 @@ class Ledger:
 
     def snapshot(self):
         cash = self.cash
-        reserved = sum((amount for _, _, amount in self.pending.values()), Decimal(0))
+        reserved = sum((amount for _, _, amount, _ in self.pending.values()), Decimal(0))
         receivable = sum((h.receivable for h in self.holdings.values()), Decimal(0))
         return dict(cash_usd=period_amount(cash), reserved_usd=period_amount(reserved), spendable_usd="0" if self.disputes else period_amount(cash - reserved),
                     receivable_usd=period_amount(receivable), pending_intents=len(self.pending),

@@ -62,19 +62,19 @@ class SharedJournal:
             identity, reserve = row["intent_id"], row["reserve_usd"]
             if (not isinstance(identity, str) or not identity or identity in self.approvals
                     or row["asset"] != event["asset"] or row["side"] != event["side"]
-                    or row["side"] not in ("BUY", "SELL") or number(row["size"]) <= ZERO
+                    or row["side"] not in ("BUY", "SELL")
                     or (number(reserve) <= ZERO if row["side"] == "BUY" else number(reserve) != ZERO)):
                 raise ValueError("Invalid shared order approval")
             self.approvals[identity] = row
-            member.post(kind, dict(id=identity, reserve=reserve, side=row["side"], asset=row["asset"]))
+            member.post(kind, dict(id=identity, reserve=reserve, side=row["side"], asset=row["asset"], size=row["size"]))
             if number(reserve) > min(self.cash(), member.cash):
                 raise ValueError("Reservation exceeds shared cash or the strategy allocation")
         elif kind == "matched" or kind in SUPPRESSED:
             order = row["order"]
             approval = self.approvals[order["id"]]
+            disposition = (order["asset"], order["side"], number(row["reserve_usd"]), number(order["size"]))
             if (member is None or row["source_id"] != approval["source_id"] or member_id != approval["member"]
-                    or number(order["size"]) != number(approval["size"])
-                    or member.pending.get(order["id"]) != (order["asset"], order["side"], number(row["reserve_usd"]))):
+                    or member.pending.get(order["id"]) != disposition):
                 raise ValueError("Disposition does not match the attributed approved intent")
             if kind in SUPPRESSED:
                 member.post("unsent_entry_suppressed", dict(intent_id=order["id"]))
@@ -115,8 +115,8 @@ class SharedJournal:
             allocations[key] = dict(available_usd=saved["cash_usd"], **{k:saved[k] for k in (
                 "reserved_usd", "receivable_usd", "pending_intents", "assets", *FLOWS)})
             allocations[key]["commitments"] = {identity:dict(asset=asset, side=side,
-                requested_units=period_amount(number(self.approvals[identity]["size"])), reserved_usd=period_amount(reserve))
-                for identity,(asset,side,reserve) in member.pending.items()}
+                requested_units=period_amount(units), reserved_usd=period_amount(reserve))
+                for identity,(asset,side,reserve,units) in member.pending.items()}
             for field in totals:
                 totals[field] += Decimal(saved[field])
             pending += saved["pending_intents"]
@@ -148,10 +148,9 @@ class SharedJournal:
             if pending and pending["member"] == key:
                 order = pending["order"]
                 approval = self.approvals[order["id"]]
-                if (approval["source_id"] != pending["source_id"] or approval["member"] != key
-                        or number(approval["size"]) != number(order["size"])):
+                if approval["source_id"] != pending["source_id"] or approval["member"] != key:
                     raise ValueError("Outstanding approval disagrees with the saved order")
-                expected[order["id"]] = (order["asset"], order["side"], number(pending["reserve_usd"]))
+                expected[order["id"]] = (order["asset"], order["side"], number(pending["reserve_usd"]), number(order["size"]))
             if member.pending != expected:
                 raise ValueError("Outstanding approval disagrees with the saved reservation")
 
