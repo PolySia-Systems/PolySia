@@ -98,5 +98,23 @@
     "scope": "Operate and craft-floor instructions",
     "observed_at": "2026-12-03",
     "evidence": "The inspected local instruction hash and version are recorded in this entry. The optional executable launcher and hooks are outside this evidence."
+  },
+  {
+    "name": "@vitejs/plugin-react",
+    "version": "6.3.1",
+    "source": "https://github.com/vitejs/vite-plugin-react",
+    "license": "MIT",
+    "lockfile": "frontend/package-lock.json",
+    "installer": "npm ci --ignore-scripts",
+    "evidence": "Vite's loopback QA dev route preserved a typed input across a heading edit observed in 341 ms. Production serves the compiled bundle."
+  },
+  {
+    "name": "oxlint",
+    "version": "1.96.0",
+    "source": "https://github.com/oxc-project/oxc",
+    "license": "MIT",
+    "lockfile": "frontend/package-lock.json",
+    "installer": "npm ci --ignore-scripts",
+    "evidence": "The React rules detect invalid hook calls and stale closure dependencies. The release frontend build runs the focused hook check."
   }
 ]
