@@ -139,7 +139,7 @@ class ResearchPersistence(unittest.TestCase):
             with scoped() as db:
                 db.execute("DELETE FROM discovery_observations WHERE kind='budget'")
             latest=store.capture(dict(evidence,rank=10,observed_at=now.isoformat()),"standing")
-            self.assertEqual(store.save_observation(arg),receipt)
+            self.assertEqual(store.save_observation(arg),attachment)
             store.save_observation(dict(arg,observation_id=latest))
             draft=store.save_draft(store.draft_definition(dict(id=str(uuid4()),revision=0,name="My simulation",
                                     address=WALLET,budget_usd="25",entry_usd="5",policy="hold_to_resolution")))
