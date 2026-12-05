@@ -7,7 +7,9 @@
     "node": "26.14.x"
   },
   "scripts": {
-    "build": "node scripts/contracts.mjs && tsc --noEmit && vite build && node scripts/notices.mjs"
+    "build": "node scripts/contracts.mjs && tsc --noEmit && vite build && node scripts/notices.mjs",
+    "lint:hooks": "oxlint -A all --react-plugin -D react/rules-of-hooks -D react/exhaustive-deps src --ignore-pattern **/generated/**",
+    "dev": "node scripts/contracts.mjs && node scripts/dev.mjs"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
@@ -26,9 +28,11 @@
     "@tailwindcss/vite": "4.3.5",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
     "json-schema-to-typescript": "16.0.0",
+    "oxlint": "1.96.0",
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2",
     "vite": "8.4.1"

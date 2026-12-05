@@ -25,7 +25,7 @@ function initialDraft({trader,item,mode,preferences}:Handoff):Definition {
     budget_usd:preferences.budget_usd,entry_usd:preferences.entry_usd,policy:preferences.policy};
 }
 
-async function startRun(draft:Definition,current:()=>boolean,origin:HTMLElement) {
+async function startRun(draft:Definition,current:()=>boolean) {
   const id=await activateDraft(draft);
   if (!current()) return;
   location.assign("/runs?run="+encodeURIComponent(id));
@@ -47,7 +47,7 @@ export function StrategyBuilder() {
         const draft=initialDraft(handoff);
         if (handoff.mode==="activate") {
           handoff.origin.disabled=true;
-          void startRun(draft,()=>generation.current===atOpen,handoff.origin)
+          void startRun(draft,()=>generation.current===atOpen)
             .catch(error=>{if (generation.current===atOpen) handoff.announce(message(error))})
             .finally(()=>{handoff.origin.disabled=false});
         } else setSession({handoff,draft,generation:atOpen});
@@ -55,7 +55,7 @@ export function StrategyBuilder() {
     }
     window.addEventListener("strategy-open",open);
     window.addEventListener("hashchange",clear);
-    return ()=>{++generation.current;window.removeEventListener("strategy-open",open);window.removeEventListener("hashchange",clear)};
+    return ()=>{clear();window.removeEventListener("strategy-open",open);window.removeEventListener("hashchange",clear)};
   },[]);
   if (!session) return null;
   function close() {
@@ -102,7 +102,7 @@ function Editor({session,current,close}:{session:Session;current:()=>boolean;clo
     if (!reviewed || activeWrite.current || (action==="activate" && !unchanged)) return;
     activeWrite.current=true;setBusy(action);setWriteError("");handoff.announce("");
     try {
-      if (action==="activate") await startRun(draft,current,origin);
+      if (action==="activate") await startRun(draft,current);
       else {
         const receipt=await saveDraft(draft);
         if (current()) {setSaved(receipt);setDraft(receipt)}

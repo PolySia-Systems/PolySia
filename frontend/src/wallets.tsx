@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState, type FormEvent} from "react";
+import {useEffect, useEffectEvent, useRef, useState, type FormEvent} from "react";
 import {useQuery, useQueryClient} from "@tanstack/react-query";
 import {Eye, RefreshCw} from "lucide-react";
 import {Navigation} from "./navigation";
@@ -113,16 +113,18 @@ export function Wallets() {
       if (version === listRead.current) setListError(message(error));
     }
   }
+  const loadInitial=useEffectEvent(()=>{void load(true)});
+  const cancelList=useEffectEvent(()=>{++listRead.current});
   useEffect(()=>{
-    void load(true);
+    loadInitial();
     function returning(event:PageTransitionEvent) {
       if (event.persisted) {
         choose(null);
-        void load(true);
+        loadInitial();
       }
     }
     window.addEventListener("pageshow",returning);
-    return ()=>{listRead.current++;window.removeEventListener("pageshow",returning)};
+    return ()=>{cancelList();window.removeEventListener("pageshow",returning)};
   },[]);
   function forget(id:string) {
     listRead.current++;
