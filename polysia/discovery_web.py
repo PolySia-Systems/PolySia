@@ -7,7 +7,6 @@ from pathlib import Path
 STATIC = Path(__file__).with_name("static")
 ASSETS = {
     "/assets/appearance.js": ("appearance.js", "text/javascript; charset=utf-8"),
-    "/assets/tokens.css": ("tokens.css", "text/css; charset=utf-8"),
     "/assets/dm-sans.woff2": ("dm-sans.woff2", "font/woff2"),
     "/assets/mark.svg": ("mark.svg", "image/svg+xml"),
 }

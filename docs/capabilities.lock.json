@@ -1,18 +1,5 @@
 [
   {
-    "name": "Pico CSS",
-    "version": "2.1.1",
-    "source": "https://www.npmjs.com/package/@picocss/pico",
-    "path": "polysia/static/pico.min.css",
-    "content_sha256": "fbc9a63fc9fc9f72d12fd7fc9806e11fa9f77ae4f9cad146b27003a1119ba3db",
-    "license": "MIT",
-    "notice": "polysia/static/pico-license.txt",
-    "installer": "Vendored npm release artifact",
-    "hooks": [],
-    "auto_update": false,
-    "evidence": "Previously exercised on the installed discovery journey. See A01 and Q01 in docs/acceptance.md."
-  },
-  {
     "name": "DM Sans",
     "version": "5.3.0",
     "source": "https://www.npmjs.com/package/@fontsource-variable/dm-sans",

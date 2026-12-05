@@ -10,11 +10,13 @@ For a simple Persian owner guide, read [START_HERE_FA.md](START_HERE_FA.md).
 2. Read the current task and evidence in [project state](docs/project-state.md).
 3. Develop locally and validate the identified revision on the authorized Helsinki host.
 
-In **Saved workspace → Selected traders → Review rank**, compare the saved Predictions standing with the latest comparable public read. The page shows the provider window, UTC capture times, and the reason a comparison is available or missing. Refreshing this page leaves strategies and runs unchanged. [Rank comparison contract](docs/api/selection-review.md)
+Explore the three public families in **Discovery**, open a trader profile, inspect the history and add up to three traders to a comparison. Choose **Save trader** to keep its observed standing. For a saved Predictions trader, **Open Strategy Builder** opens the draft editor.
+
+In **Saved workspace → Saved traders → Review saved rank**, compare the saved Predictions standing with the latest comparable public read. The page shows the provider window, UTC capture times, and the reason a comparison is available or missing. Refreshing this page leaves strategies and runs unchanged. [Rank comparison contract](docs/api/selection-review.md)
 
 The installed release serves its bundled frontend dependency notices at `/ui/third-party-notices.txt`.
 
-The release image builds the React and TypeScript client on Node LTS and serves its assets from Python. If Operations fails to load, open `/health` or run `python3 tools/ops.py status --json` on the host. For a local client build, run `npm ci --ignore-scripts` followed by `npm run build` inside `frontend/`. [Product architecture](docs/architecture.md)
+The release image builds one React and TypeScript workspace with the locked Node LTS toolchain. Python serves the generated assets for Discovery, saved research, independent Shadow, shared Replay, Wallets and Operations. If Operations fails to load, open `/health` or run `python3 tools/ops.py status --json` on the host. For a local client build, run `npm ci --ignore-scripts` followed by `npm run build` inside `frontend/`. [Product architecture](docs/architecture.md)
 
 ## Run the development release
 
