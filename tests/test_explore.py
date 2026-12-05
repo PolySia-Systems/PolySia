@@ -49,4 +49,3 @@ class ExploreTests(TestCase):
         self.assertEqual(row["pnl"], "0")
         with self.assertRaises(ValueError):
             explore.perps_row(dict(account=wallet, rank=1, pnl="NaN", notional="0"))
-

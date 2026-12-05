@@ -65,9 +65,9 @@ def public_detail(family, address, panel, cursor, perps_get):
                 query = client.list_activity(user=address, sort_direction="DESC", page_size=data.PAGE_SIZE)
                 coverage = "Wallet activity on this page, including non-trade events and Combos."
         elif family == "combos":
-            statuses = ["OPEN","PARTIAL","REDEEMABLE"] if panel == "positions" else ["RESOLVED_PARTIAL","RESOLVED_WIN","RESOLVED_LOSS"]
+            statuses = ["OPEN","PARTIAL"] if panel == "positions" else ["RESOLVED_PARTIAL","RESOLVED_WIN","RESOLVED_LOSS"]
             query = client.list_combo_positions(user=address, status=statuses, page_size=data.PAGE_SIZE)
-            coverage = "Combo outcome rows in the selected lifecycle states. Values are shares remaining."
+            coverage = "Combo outcomes in " + ", ".join(statuses) + ". Values are shares remaining."
         else:
             query = client.list_positions(user=address,status="CLOSED",page_size=data.PAGE_SIZE)
             coverage = "Closed outcome rows on this page. Values are realized position PnL."

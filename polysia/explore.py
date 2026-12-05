@@ -10,13 +10,14 @@ import json
 import re
 from urllib.parse import urlencode
 
-from polymarket.errors import RateLimitError, RequestRejectedError, TransportError, UnexpectedResponseError
+from polymarket.errors import RateLimitError, TransportError, UnexpectedResponseError
 from polymarket.models.data.activity import TradeActivity
 
 from polysia import discovery_data as data, discovery_schema as store
 from polysia.strategy_policy import EXIT_POLICIES
 from polysia.shadow_cycle import MAX_DELAY_MS, executable_price, fee, fixed_entry
 from polysia.shadow_public import executable_book
+from polysia.public_identity import public_trade_key
 from polysia.discovery_detail import public_detail
 from polysia.workspace_http import WorkspaceError
 
@@ -164,8 +165,12 @@ def market_sample(address,policy):
         buy = next((p for p in page.items if isinstance(p,TradeActivity) and p.side=="BUY"),None)
         if buy is None:
             return dict(sample,reason="No supported binary buy in the ten most recent wallet activity rows.")
-        sample.update(market=buy.title,trade_at=buy.timestamp.isoformat(),price=format(buy.price,"f"),
-                      condition=buy.condition_id,asset=str(buy.asset_id),outcome=buy.outcome,outcome_index=buy.outcome_index)
+        trade = dict(transaction=str(buy.transaction_hash),side=str(buy.side),asset=str(buy.asset_id),
+                     shares=format(buy.shares,"f"),price=format(buy.price,"f"))
+        if not public_trade_key(trade):
+            return dict(sample,reason="The participant buy lacks a supported source identity.")
+        sample.update(trade,market=buy.title,trade_at=buy.timestamp.isoformat(),
+                      condition=buy.condition_id,outcome=buy.outcome,outcome_index=buy.outcome_index)
         book,issue = await executable_book(client,buy,allow_one_sided=policy=="exit_on_later_sale")
         if not book or not book.get("ask") or not book.get("ask_size"):
             return dict(sample,reason=issue or "The sampled buy has no matching open market with executable ask depth.")
@@ -182,7 +187,8 @@ def evaluate_sample(sample,entry,policy,now):
         return "insufficient_evidence", sample.get("reason") or "A cached quote cannot establish a current match."
     book = sample["book"]
     trade_ms = int(datetime.fromisoformat(sample["trade_at"]).timestamp()*1000)
-    if not 0 <= now-trade_ms <= MAX_DELAY_MS or not 0 <= now-book["received_ms"] <= MAX_DELAY_MS:
+    if (not 0 <= now-trade_ms <= MAX_DELAY_MS or not 0 <= now-book["source_ms"] <= MAX_DELAY_MS
+            or not 0 <= now-book["received_ms"] <= MAX_DELAY_MS):
         return "insufficient_evidence","The trade or quote is outside the 30-second Shadow decision window."
     limit,reason = executable_price(dict(side="BUY",received_ms=now,source_ms=trade_ms,price=sample["price"]),
                                     book,one_sided=policy=="exit_on_later_sale")
@@ -277,4 +283,3 @@ def dispatch(name,query):
     coverage = "Top 1,000 accounts are browseable. Address lookup may reach beyond that ceiling." if family=="perps" else "One official ranking page. The total population is unknown."
     return dict(scope,rows=rows,next_cursor=page.get("next_cursor"),provider_at=page.get("provider_at"),total=page.get("total"),
                 coverage=coverage,**{k:page[k] for k in ("source","observed_at","stale")})
-

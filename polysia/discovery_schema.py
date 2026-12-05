@@ -217,12 +217,18 @@ def save_observation(body):
         raise WorkspaceError(400, "Select a verified standing from this research workspace.")
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(724321,5)")
+        # An interrupted save can be retried after a newer standing or expiration.
+        saved = db.execute("SELECT address,family,name,revision,visible FROM discovery_selections "
+                           "WHERE family=%s AND address=%s AND evidence->>'observation_id'=%s "
+                           "AND evidence->>'period'=%s", (family,address,digest,period)).fetchone()
+        if saved:
+            return selection_receipt(saved)
         latest = db.execute("SELECT id,evidence FROM discovery_observations WHERE family=%s AND address=%s "
                             "AND kind='standing' AND period=%s AND observed_at BETWEEN now()-interval '10 minutes' "
                             "AND now() ORDER BY observed_at DESC,id DESC LIMIT 1",(family,address,period)).fetchone()
         if not latest or latest[0] != digest:
             raise WorkspaceError(409, "This standing changed or expired. Refresh and review it before saving.")
-        return insert_selection(db, latest[1])
+        return insert_selection(db, dict(latest[1],observation_id=digest))
 
 
 def edit_selection(body):
