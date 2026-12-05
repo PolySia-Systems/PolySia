@@ -142,9 +142,9 @@ class PostgresTests(unittest.TestCase):
             with ThreadPoolExecutor(max_workers=2) as pool:
                 self.assertEqual(sorted(task.result() for task in [pool.submit(save_once), pool.submit(save_once)]),
                                  [2, 409])
-            self.assertEqual(store.save_settings("day", 0), {"period": "day", "revision": 1})
+            self.assertEqual(store.update_settings({"period":"day", "revision":0}), {"period": "day", "revision": 1, "preferences":store.DEFAULT_PREFERENCES})
             with self.assertRaises(WorkspaceError):
-                store.save_settings("all", 0)
+                store.update_settings({"period":"all","revision":0})
             workspace = store.workspace()
             self.assertEqual(workspace["period"], "day")
             self.assertEqual([s["evidence"] for s in workspace["selections"]], [first])

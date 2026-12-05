@@ -1,7 +1,10 @@
 """Read-only public boards, profile search and a bounded beginner evidence check."""
 
 from datetime import UTC, datetime
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+
+import psycopg
 from http.client import HTTPSConnection, HTTPException
 import json
 import re
@@ -12,21 +15,23 @@ from polymarket.models.data.activity import TradeActivity
 
 from polysia import discovery_data as data, discovery_schema as store
 from polysia.strategy_policy import EXIT_POLICIES
-from polysia.shadow_cycle import fee
+from polysia.shadow_cycle import MAX_DELAY_MS, executable_price, fee, fixed_entry
+from polysia.shadow_public import executable_book
+from polysia.discovery_detail import public_detail
 from polysia.workspace_http import WorkspaceError
 
-ROUTES = dict.fromkeys(("explore-board", "explore-wallet", "explore-search", "explore-sample"), "GET")
+ROUTES = dict.fromkeys(("explore-board", "explore-wallet", "explore-search", "explore-detail"), "GET")
 FAMILIES = {"predictions": "overall", "combos": "combos", "perps": None}
 PERPS = "Polymarket Perps leaderboard v1"
 GAMMA = "Polymarket Gamma public profile search"
 SAMPLE = "Polymarket Predictions Data API v2 and CLOB order book"
 
 
-def perps_get(params):
+def perps_get(params, *, path="leaderboard"):
     # The pinned SDK has no Perps leaderboard method. Only this public GET is supported.
     connection = HTTPSConnection("api.perpetuals.polymarket.com", timeout=5)
     try:
-        connection.request("GET", "/v1/info/leaderboard?" + urlencode(params))
+        connection.request("GET", "/v1/info/" + path + "?" + urlencode(params))
         response = connection.getresponse()
         if response.status == 429:
             raise RateLimitError("Perps rate limit")
@@ -34,8 +39,8 @@ def perps_get(params):
             raise TransportError("Perps service unavailable")
         if response.status != 200:
             raise UnexpectedResponseError("Public Perps query rejected")
-        body = response.read(65537)
-        if len(body) > 65536:
+        body = response.read(1048577)
+        if len(body) > 1048576:
             raise UnexpectedResponseError("Oversized Perps response")
         return json.loads(body)
     except (OSError, HTTPException) as error:
@@ -59,19 +64,21 @@ def perps_row(raw, *, standing=False):
     return dict(address=wallet, name=wallet, rank=rank, pnl=raw["pnl"], volume=raw["notional"])
 
 
-def perps(period, cursor=None, address=None):
+def perps(period, cursor=None, address=None, sort="pnl"):
     if cursor is not None and not re.fullmatch(r"[1-9][0-9]{0,2}", cursor):
         raise WorkspaceError(400, "Invalid Perps page offset.")
+    prefix = ("perps",period,address,sort)
+    data.continuation(prefix,cursor)
     offset = int(cursor or 0)
     limit = min(data.PAGE_SIZE, 1000 - offset)
 
     async def fetch(client):
-        params = dict(window=period, sort_by="pnl", offset=offset, limit=1 if address else limit)
+        params = dict(window=period, sort_by="pnl" if sort=="pnl" else "notional", offset=offset, limit=1 if address else limit)
         if address:
             params["address"] = address
         raw = perps_get(params)
         try:
-            if raw["window"] != period or raw["sort_by"] != "pnl" or type(raw["total"]) != int or raw["total"] < 0:
+            if raw["window"] != period or raw["sort_by"] != params["sort_by"] or type(raw["total"]) != int or raw["total"] < 0:
                 raise ValueError("Perps scope mismatch")
             if type(raw["timestamp"]) != int or not isinstance(raw["entries"], list) or len(raw["entries"]) > limit:
                 raise ValueError("Invalid Perps snapshot")
@@ -89,118 +96,185 @@ def perps(period, cursor=None, address=None):
         return dict(rows=rows, provider_at=updated, total=raw["total"],
                     next_cursor=str(following) if not address and rows and following < min(1000, raw["total"]) else None)
 
-    return data.public_read(("perps", period, cursor, address), fetch, source=PERPS, provider="perps")
+    return data.public_read((*prefix,cursor), fetch, source=PERPS, provider="perps")
 
 
 def standing(family, period, address):
     if family == "perps":
         return perps(period, address=address)
 
+    if family == "predictions":
+        result = data.pnl_standing(address,period)
+        rows = [dict(address=address,name=result["name"] or address,rank=result["rank"],
+                     pnl=result["pnl"],volume=result["volume"])] if result["available"] else []
+        return {key:result[key] for key in ("source","observed_at","stale")} | {"rows":rows}
+
     async def fetch(client):
         row = await client.get_trader_leaderboard_standing(user=address, category=FAMILIES[family], window=period)
         if row and row.wallet.lower() != address:
             raise UnexpectedResponseError("Standing belongs to another wallet")
         rows = [dict(address=address, rank=row.pnl_rank, name=row.user_name or address,
-                     pnl=str(row.pnl), volume=str(row.volume))] if row else []
+                     pnl=format(row.pnl,"f"), volume=None)] if row else []
         return dict(rows=rows)
 
     return data.public_read(("explore-standing", family, period, address), fetch)
 
 
 def profile_search(term, cursor):
+    prefix = ("profile-search",term)
+    data.continuation(prefix,cursor)
     async def fetch(client):
         query = client.search(q=term, search_profiles=True, search_tags=False, page_size=data.PAGE_SIZE)
         page = await (query.from_cursor(cursor) if cursor else query).first_page()
         profiles = [dict(address=p.wallet.lower(), name=p.name or p.pseudonym or p.wallet)
                     for group in page.items for p in group.profiles if p.wallet]
-        return dict(profiles=profiles, next_cursor=page.next_cursor, depth_limited=page.limit_reached)
+        return dict(profiles=profiles, next_cursor=data.page_cursor(page,cursor), depth_limited=page.limit_reached)
 
     return data.public_read(("profile-search", term, cursor), fetch, source=GAMMA, provider="gamma")
 
 
-def market_sample(address):
-    async def fetch(client):
-        page = await client.list_activity(user=address, sort_direction="DESC", page_size=10).first_page()
-        if any(row.wallet.lower() != address for row in page.items):
-            raise UnexpectedResponseError("Activity includes another participant")
-        result = dict(sample_size=len(page.items), more=bool(page.next_cursor), book=None)
-        buy = next((row for row in page.items if isinstance(row, TradeActivity) and row.side == "BUY"), None)
-        if buy is None:
-            return dict(result, reason="No Predictions buy appeared in the sampled wallet activity.")
-        result.update(market=buy.title, trade_at=buy.timestamp.isoformat())
-        market = await client.get_market(slug=buy.slug)
-        if (str(market.version) != "v2" or market.condition_id != buy.condition_id or market.state.closed is not False
-                or market.state.accepting_orders is not True or buy.outcome_index not in (0, 1)
-                or (market.outcomes.yes, market.outcomes.no)[buy.outcome_index].position_id != buy.asset_id):
-            return dict(result, reason="The sampled buy has no matching open binary Predictions market.")
-        try:
-            book = await client.get_order_book(asset_id=buy.asset_id)
-        except RequestRejectedError as error:
-            if error.status != 404:
-                raise
-            return dict(result, reason="The provider has no current order book for the sampled buy.")
-        if book.asset_id != buy.asset_id or book.condition_id != buy.condition_id:
-            raise UnexpectedResponseError("Book identity mismatch")
-        if not book.timestamp or not book.asks or not book.bids or not book.min_order_size:
-            return dict(result, reason="The book lacks a two-sided quote, timestamp or minimum size.")
-        ask = min(book.asks, key=lambda level: level.price)
-        minimum = book.min_order_size
-        if not (0 < max(level.price for level in book.bids) < ask.price < 1 and minimum > 0 and ask.size > 0):
-            return dict(result, reason="The sampled book has no usable spread or minimum depth.")
-        gross = ask.price * minimum
-        return dict(result, book=dict(ask=str(ask.price), depth=str(ask.size), minimum=str(minimum),
-                                      at=book.timestamp.isoformat(), minimum_cost=str(gross + fee(gross))))
-
-    return data.public_read(("market-sample", address), fetch, source=SAMPLE, provider="market-sample")
-
-
-def dispatch(name, query):
-    fields = {
-        "explore-board": {"family", "period", "cursor"}, "explore-wallet": {"family", "period", "address"},
-        "explore-search": {"term", "cursor"}, "explore-sample": {"address", "budget", "policy"},
-    }
-    if set(query) - fields[name]:
-        raise WorkspaceError(400, "This discovery query contains unsupported fields.")
-    cursor = query.get("cursor")
-    if cursor is not None and not (1 <= len(cursor) <= 4096 and cursor.isascii() and cursor.isprintable()):
-        raise WorkspaceError(400, "Invalid continuation. Reload the first page.")
-    if name == "explore-search":
-        term = query.get("term", "").strip()
-        if not 2 <= len(term) <= 80 or not term.isprintable():
-            raise WorkspaceError(400, "Enter between 2 and 80 printable characters for a profile search.")
-        return profile_search(term, cursor)
-    if name == "explore-sample":
-        address = store.address_value(query.get("address"))
-        budget = store.money(query.get("budget"), "budget")
-        policy = query.get("policy")
-        if policy not in EXIT_POLICIES:
-            raise WorkspaceError(400, "Choose a supported Predictions exit policy.")
-        sample = market_sample(address)
-        entry = min(Decimal(budget), Decimal("5.00"))
-        book = sample["book"]
-        reason = sample.get("reason", "")
-        outcome = "Insufficient evidence"
-        if sample["stale"]:
-            reason = "The provider is unavailable. The cached sample cannot establish current liquidity."
-        elif book:
-            age = (datetime.now(UTC) - datetime.fromisoformat(book["at"])).total_seconds()
-            if not 0 <= age <= 30:
-                reason = "The book is outside the 30-second Shadow freshness limit."
-            elif Decimal(book["minimum_cost"]) > entry:
-                reason = "The minimum order including the assumed Shadow fee exceeds the research draft’s per-entry cap at the observed ask."
-                outcome = "No match for this sampled buy"
-            elif Decimal(book["depth"]) < Decimal(book["minimum"]):
-                reason = "The observed ask depth is below the market minimum."
-                outcome = "No match for this sampled buy"
-            else:
-                reason = "This quoted minimum fits the budget. A single observed book cannot establish future depth, copy delay or performance."
-        return dict(sample, outcome=outcome, reason=reason, budget=budget, entry_usd=f"{entry:.2f}", policy=policy)
-    family = query.get("family")
-    period = store.period_value(query.get("period", "week"))
-    if family not in FAMILIES:
-        raise WorkspaceError(400, "Choose Predictions, Perps or Combos.")
-    if name == "explore-wallet":
-        return standing(family, period, store.address_value(query.get("address")))
+def metric_definitions(family,period):
     if family == "perps":
-        return perps(period, cursor)
-    return data.leaderboard(period, cursor, category=FAMILIES[family])
+        unit, basis = "USD", "Realized PnL after trading fees and including funding. Excludes unrealized gains."
+        volume_unit, volume = "USD notional", "Perps traded notional for this account and calendar window."
+    else:
+        unit = "USDC"
+        basis = ("Lifetime realized PnL." if period=="all" else "Marked equity change net of flows in the provider window.")
+        basis += " Includes Combos." if family == "predictions" else " Combos category only."
+        volume_unit, volume = ("shares","Wallet share volume over the same provider window.") if family=="predictions" else (
+            "unavailable","The Combos category publishes PnL only.")
+    return dict(pnl=dict(id=f"{family}.pnl.{period}.v1",unit=unit,meaning=basis),
+                volume=dict(id=f"{family}.volume.{period}.v1",unit=volume_unit,meaning=volume))
+
+
+def capture_if_available(evidence, kind):
+    try:
+        return store.capture(evidence,kind)
+    except (psycopg.Error,OSError):
+        # Financial writes have a separate owner. The public receipt remains viewable.
+        return None
+
+
+def market_sample(address,policy):
+    async def fetch(client):
+        page = await client.list_activity(user=address,sort_direction="DESC",page_size=10).first_page()
+        if len(page.items)>10 or any(row.wallet.lower()!=address for row in page.items):
+            raise UnexpectedResponseError("Activity includes another participant or exceeds the requested page.")
+        sample = dict(sample_size=len(page.items),more=bool(page.next_cursor or page.limit_reached),book=None)
+        buy = next((p for p in page.items if isinstance(p,TradeActivity) and p.side=="BUY"),None)
+        if buy is None:
+            return dict(sample,reason="No supported binary buy in the ten most recent wallet activity rows.")
+        sample.update(market=buy.title,trade_at=buy.timestamp.isoformat(),price=format(buy.price,"f"),
+                      condition=buy.condition_id,asset=str(buy.asset_id),outcome=buy.outcome,outcome_index=buy.outcome_index)
+        book,issue = await executable_book(client,buy,allow_one_sided=policy=="exit_on_later_sale")
+        if not book or not book.get("ask") or not book.get("ask_size"):
+            return dict(sample,reason=issue or "The sampled buy has no matching open market with executable ask depth.")
+        gross = Decimal(book["ask"])*Decimal(book["minimum"])
+        sample["book"] = dict(book,depth=book["ask_size"],at=datetime.fromtimestamp(book["source_ms"]/1000,UTC).isoformat(),
+                              minimum_cost=format(gross+fee(gross),"f"))
+        return sample
+
+    return data.public_read(("market-sample",address,policy),fetch,source=SAMPLE,provider="market-sample")
+
+
+def evaluate_sample(sample,entry,policy,now):
+    if sample["stale"] or not sample["book"]:
+        return "insufficient_evidence", sample.get("reason") or "A cached quote cannot establish a current match."
+    book = sample["book"]
+    trade_ms = int(datetime.fromisoformat(sample["trade_at"]).timestamp()*1000)
+    if not 0 <= now-trade_ms <= MAX_DELAY_MS or not 0 <= now-book["received_ms"] <= MAX_DELAY_MS:
+        return "insufficient_evidence","The trade or quote is outside the 30-second Shadow decision window."
+    limit,reason = executable_price(dict(side="BUY",received_ms=now,source_ms=trade_ms,price=sample["price"]),
+                                    book,one_sided=policy=="exit_on_later_sale")
+    if reason:
+        return ("no_match" if reason=="price exceeds zero adverse deviation from leader" else "insufficient_evidence"),reason
+    size,reserve = fixed_entry(Decimal(entry),limit)
+    if size < Decimal(book["minimum"]):
+        return "no_match","The rounded fixed entry including the assumed Shadow fee is below the market minimum."
+    if Decimal(book["depth"]) < Decimal(book["minimum"]):
+        return "no_match","Observed ask depth is below the minimum order size."
+    return "observed_fit", (f"The observed minimum fits the entry allowance. At {limit} the policy requests {size} shares "
+                            f"with {reserve} USD reserved including assumed fees. Available ask depth is {book['depth']} shares. "
+                            "This single observation cannot establish a fill, later exit or future performance.")
+
+
+def shortlist(body):
+    if set(body)!={"addresses","budget_usd","entry_usd","policy"}:
+        raise WorkspaceError(400,"Supply the explicit research list, exact budget, entry allowance and holding policy.")
+    addresses = body["addresses"]
+    if not isinstance(addresses,list) or not 1<=len(addresses)<=3:
+        raise WorkspaceError(400,"Choose one to three Predictions wallets for this comparison.")
+    addresses = [store.address_value(a) for a in addresses]
+    if len(set(addresses))!=len(addresses):
+        raise WorkspaceError(400,"A wallet occurs more than once in this comparison.")
+    budget = store.money(body["budget_usd"],"budget")
+    entry = store.money(body["entry_usd"],"per-entry allowance")
+    policy = body["policy"]
+    if policy not in EXIT_POLICIES or Decimal(entry)>Decimal(budget):
+        raise WorkspaceError(400,"Choose a supported holding policy and an entry within the stated budget.")
+
+    def check(address):
+        try:
+            sample = market_sample(address,policy)
+        except WorkspaceError as error:
+            return dict(address=address,status="insufficient_evidence",reason=str(error),sample=None)
+        now = int(datetime.now(UTC).timestamp()*1000)
+        status,reason = evaluate_sample(sample,entry,policy,now)
+        captured = capture_if_available(dict(sample, family="predictions",address=address,policy=policy,
+                                            budget_usd=budget,entry_usd=entry,status=status,reason=reason,
+                                            definition="shadow-fixed-entry.v1"),"budget")
+        if not captured:
+            status,reason = "insufficient_evidence","The sampled decision could not be recorded. Retry after workspace recovery."
+        return dict(address=address,status=status,reason=reason,sample=sample)
+
+    with ThreadPoolExecutor(max_workers=len(addresses)) as pool:
+        results = list(pool.map(check,addresses))
+    return dict(budget_usd=budget,entry_usd=entry,policy=policy,considered=len(results),
+                universe="Only the explicitly selected Predictions wallets, in selection order. Other wallets were not assessed.",
+                eligible=sum(r["status"]=="observed_fit" for r in results),excluded=sum(r["status"]=="no_match" for r in results),
+                unknown=sum(r["status"]=="insufficient_evidence" for r in results),results=results)
+
+
+def dispatch(name,query):
+    fields = {"explore-board":{"family","period","sort","cursor"}, "explore-wallet":{"family","period","address"},
+              "explore-search":{"term","cursor"}, "explore-detail":{"family","address","panel","cursor"}}
+    if set(query)-fields[name]:
+        raise WorkspaceError(400,"This discovery query contains unsupported fields.")
+    cursor = query.get("cursor")
+    if cursor is not None and not (1<=len(cursor)<=4096 and cursor.isascii() and cursor.isprintable()):
+        raise WorkspaceError(400,"Invalid continuation. Reload the first page.")
+    if name=="explore-search":
+        term = query.get("term","").strip()
+        if not 2<=len(term)<=80 or not term.isprintable():
+            raise WorkspaceError(400,"Enter between 2 and 80 printable characters for a profile search.")
+        return profile_search(term,cursor)
+    family = query.get("family")
+    if family not in FAMILIES:
+        raise WorkspaceError(400,"Choose Predictions, Perps or Combos.")
+    if name=="explore-detail":
+        return public_detail(family,store.address_value(query.get("address")),query.get("panel"),cursor,perps_get)
+    period = store.period_value(query.get("period","week"))
+    sort = query.get("sort","pnl")
+    if sort not in ("pnl","volume") or (family=="combos" and sort!="pnl"):
+        raise WorkspaceError(400,"The requested ranking metric is unavailable for this family.")
+    scope = dict(family=family,period=period,sort=sort,definitions=metric_definitions(family,period))
+    if name=="explore-wallet":
+        address = store.address_value(query.get("address"))
+        page = standing(family,period,address)
+        row = page["rows"][0] if page["rows"] else dict(address=address,name=address,rank=None,pnl=None,volume=None)
+        evidence = dict(scope,**row,source=page["source"],observed_at=page["observed_at"],provider_at=page.get("provider_at"),
+                        stale=page["stale"],standing_available=bool(page["rows"]),standing_stale=page["stale"],
+                        standing_observed_at=page["observed_at"],standing_scope=dict(family=family,category=FAMILIES[family],metric="pnl_rank"))
+        token = None if page["stale"] else capture_if_available(evidence,"standing")
+        coverage = "Official wallet standing." if page["rows"] else "No standing returned for this wallet and period."
+        if token is None:
+            coverage += " Saving requires a fresh recorded observation."
+        return dict(scope,rows=page["rows"],source=page["source"],observed_at=page["observed_at"],stale=page["stale"],
+                    address=address,observation_id=token,coverage=coverage,provider_at=page.get("provider_at"),total=page.get("total"))
+    page = (perps(period,cursor,sort=sort) if family=="perps"
+            else data.leaderboard(period,cursor,category=FAMILIES[family],sort=sort))
+    rows = [dict(row,volume=None) for row in page["rows"]] if family=="combos" else page["rows"]
+    coverage = "Top 1,000 accounts are browseable. Address lookup may reach beyond that ceiling." if family=="perps" else "One official ranking page. The total population is unknown."
+    return dict(scope,rows=rows,next_cursor=page.get("next_cursor"),provider_at=page.get("provider_at"),total=page.get("total"),
+                coverage=coverage,**{k:page[k] for k in ("source","observed_at","stale")})
+

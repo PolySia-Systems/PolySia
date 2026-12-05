@@ -12,7 +12,7 @@ from polysia.workspace_http import WorkspaceError, unique_pairs
 
 
 ROUTES = {"selection-review": "GET", "leaderboard": "GET", "trader": "GET", "workspace": "GET", "selection": "POST",
-          "draft": "POST", "preview": "POST", "settings": "POST"}
+          "research-shortlist":"POST", "selection-edit":"POST", "draft": "POST", "preview": "POST", "settings": "POST"}
 
 
 WATCH_ROUTES = {"resolve-wallet":"GET", "watched":"GET", "watch-view":"GET", "watch-positions":"GET",
@@ -87,10 +87,12 @@ def _dispatch(handler, method, name):
             draft = store.draft_definition(body)
             return store.save_draft(draft) if name == "draft" else {"preview": store.with_preview(draft)["preview"]}
         if name == "selection":
-            _fields(body, ("address", "period"), ("address", "period"))
-            return store.save_selection(data.trader(store.address_value(body["address"]), store.period_value(body["period"])))
-        _fields(body, ("period", "revision"), ("period", "revision"))
-        return store.save_settings(store.period_value(body["period"]), store.revision_value(body["revision"]))
+            return store.save_observation(body)
+        if name == "selection-edit":
+            return store.edit_selection(body)
+        if name == "research-shortlist":
+            return explore.shortlist(body)
+        return store.update_settings(body)
     if name in joint_workspace.ROUTES:
         return joint_workspace.dispatch(name, query)
     if name == "resolve-wallet":

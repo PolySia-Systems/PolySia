@@ -106,7 +106,7 @@ def review(address):
     # Re-saving a wallet never replaces its first selection evidence (ON CONFLICT DO NOTHING).
     with connect() as db:
         db.execute("SET TRANSACTION READ ONLY")
-        row = db.execute("SELECT saved_at,evidence FROM discovery_selections WHERE address=%s", (address,)).fetchone()
+        row = db.execute("SELECT saved_at,evidence FROM discovery_selections WHERE family='predictions' AND address=%s", (address,)).fetchone()
     if not row:
         raise WorkspaceError(404, "This trader has no saved selection.")
     result = saved_comparison(address, *row)
