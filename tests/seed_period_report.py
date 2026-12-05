@@ -13,7 +13,7 @@ if __name__ == "__main__":
     if os.environ.get("POLYSIA_SHADOW_TEST_DB") != "1":
         raise SystemExit("Set POLYSIA_SHADOW_TEST_DB=1 for the isolated fixture database.")
     with foundation.connect() as db:
-        run = create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"), policy='proportional_source_lot',
+        run = create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"), policy="exit_on_later_sale",
                      source="replay", start_ms=START + 1, draft={"name":"UTC period fixture", "revision":1})
     replay(run, [event("buy"), event("sell", "SELL", offset=86_401_000, shares="30"),
                  event("resolution", "RESOLVE", offset=2 * 86_400_000 + 1000, payout="1"),

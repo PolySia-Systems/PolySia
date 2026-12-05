@@ -20,8 +20,7 @@ function validDay(day:string) {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0,10)===day;
 }
 
-// A legacy booking can leave individual boundary facts unknown. A reconciled
-// projection must carry a value for every reported financial fact.
+// Reconciled projections require a value for every reported financial fact.
 function hasUnknownFact(value:unknown):boolean {
   return value===null || (typeof value==="object" && Object.values(value).some(hasUnknownFact));
 }
@@ -40,10 +39,9 @@ function verifyPeriod(report:JointPeriodReport,previous:JointPeriodReport|null) 
   const start=Date.parse(period.from+"T00:00:00Z");
   const stop=Date.parse(period.through+"T00:00:00Z")+86400000;
   const invalidDecision=period.decisions.some((row,index)=>
-    row.earliest_ms>row.latest_ms || row.latest_ms>period.as_of_ms ||
-    row.latest_ms<start || row.earliest_ms>=stop ||
-    row.occurred_ms!==(row.earliest_ms===row.latest_ms ? row.earliest_ms : null) ||
-    (index>0 && row.sequence<=period.decisions[index-1].sequence));
+    row.occurred_ms>period.as_of_ms || row.occurred_ms<start || row.occurred_ms>=stop ||
+    (index>0 && (row.sequence<=period.decisions[index-1].sequence ||
+      row.occurred_ms<period.decisions[index-1].occurred_ms)));
   if (invalidDecision || period.end_exclusive_ms!==stop ||
       (period.status==="reconciled" && (period.as_of_ms<start || !report.policy.snapshot_sha256 || projections.some(hasUnknownFact))) ||
       (period.status==="incomplete" && !period.limitations.length))

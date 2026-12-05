@@ -7,7 +7,7 @@ from typing import NamedTuple
 from uuid import UUID, uuid4
 
 from psycopg.types.json import Jsonb
-from polysia.strategy_policy import EXIT_ON_LATER_SALE, HOLD_TO_RESOLUTION
+from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES
 from polysia.foundation import connect, required_package_version, validate_mode
 from polysia.shadow_capacity import sale_capacity
 
@@ -73,10 +73,10 @@ def read(db, run_id, *, locked=False):
 
 def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None):
     validate_mode()
-    if not re.fullmatch(r"0x[0-9a-f]{40}", leader) or policy not in (HOLD_TO_RESOLUTION, 'proportional_source_lot', EXIT_ON_LATER_SALE):
+    if not re.fullmatch(r"0x[0-9a-f]{40}", leader) or policy not in EXIT_POLICIES:
         raise ValueError("A single wallet and a supported policy are required")
-    if source not in ("public", "replay") or (source == "public" and policy == 'proportional_source_lot'):
-        raise ValueError("Public runs support saved v1 and v3 drafts; v2 copied-lot reductions require replay inputs")
+    if source not in ("public", "replay"):
+        raise ValueError("Choose public observation or a recorded replay")
     if not all(n.is_finite() and 0 < n <= Decimal("1000000") and n == n.quantize(Decimal(".01"))
                for n in (entry, budget)) or entry > budget:
         raise ValueError("Require 0.01 <= fixed entry <= budget <= 1000000 USD")
@@ -88,11 +88,11 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None):
                   capacity=dict(leaders=1, max_observations=512, max_intents=64, pending_orders=1),
                   adverse_deviation="zero versus leader fill price", slippage="IOC limit at executable top of book",
                   latency_limit_ms=30000, allocation="independent simulated USD, unleveraged",
-                  risk="entire allocated stake at risk", model_version=1,
+                  risk="entire allocated stake at risk", book_model="L1_MBP",
                   engine_version=required_package_version("nautilus-trader"),
                   sdk_version=required_package_version("polymarket-client"))
     if policy == EXIT_ON_LATER_SALE:
-        config.update(model_version=2, book_model="L2_MBP", capacity=sale_capacity(),
+        config.update(book_model="L2_MBP", capacity=sale_capacity(),
                       exit_rule="Request the remaining copied shares on a strictly later eligible sale of this outcome.")
     state = dict(cash=str(budget), reserved="0", fees="0", lots={}, receivables=[],
                  cursor_ms=start_ms, floor_ms=start_ms, paused=False, gap=False,

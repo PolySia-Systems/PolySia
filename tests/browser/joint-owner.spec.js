@@ -158,7 +158,7 @@ for (const payout of ["1","0","0.000001"]) {
         ...["opening","closing","activity"].map(boundary=>report=>{delete report.period[boundary].members[member];}),
         report=>{report.revisions[crypto.randomUUID()]=report.revisions[member];delete report.revisions[member];},
         report=>{report.revisions[member]++;},
-        report=>{report.period.decisions[0].latest_ms=0;},
+        report=>{report.period.decisions[0].occurred_ms=0;},
         report=>{report.period.closing=null;},
         report=>{report.period.closing.members[member].reserved_usd=null;},
         report=>{delete report.period.closing.members[member].commitments;},

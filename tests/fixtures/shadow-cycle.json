@@ -8,8 +8,6 @@
     "received_ms": 1800000001000,
     "price": "0.40",
     "shares": "100",
-    "source_lot": "YES01-lot",
-    "source_lot_size": "100",
     "book": {
       "bid": "0.39",
       "ask": "0.40",
@@ -30,8 +28,6 @@
     "received_ms": 1800000002000,
     "price": "0.39",
     "shares": "30",
-    "source_lot": "YES01-lot",
-    "source_lot_size": "100",
     "book": {
       "bid": "0.39",
       "ask": "0.40",
@@ -52,8 +48,6 @@
     "received_ms": 1800000003000,
     "price": "0.39",
     "shares": "70",
-    "source_lot": "YES01-lot",
-    "source_lot_size": "100",
     "book": {
       "bid": "0.39",
       "ask": "0.40",
@@ -74,8 +68,6 @@
     "received_ms": 1800000004000,
     "price": "0.40",
     "shares": "100",
-    "source_lot": "NO02-lot",
-    "source_lot_size": "100",
     "book": {
       "bid": "0.39",
       "ask": "0.40",

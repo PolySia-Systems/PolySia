@@ -24,7 +24,7 @@ BEGIN
           WHERE (config->>'mode' IN ('joint_shadow_replay','joint_shadow_forward')) IS DISTINCT FROM true
              OR (config->>'mode' = 'joint_shadow_forward' AND (
                   config->>'source' IS DISTINCT FROM 'public'
-                  OR config->>'model_version' IS DISTINCT FROM 'joint-forward-book-1'
+                  OR config->>'evidence_model' IS DISTINCT FROM 'observed_book_depth'
                   OR jsonb_typeof(state->'members') IS DISTINCT FROM 'object'))
              OR jsonb_typeof(state) IS DISTINCT FROM 'object')
     THEN RAISE EXCEPTION 'Unsupported workspace storage or execution mode';

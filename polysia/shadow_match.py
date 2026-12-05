@@ -20,7 +20,7 @@ def quantity(value):
     return Quantity.from_decimal_dp(Decimal(value), 2)
 
 
-class ShadowOrders(Strategy):
+class QuoteOrders(Strategy):
     def __new__(cls, instrument, orders):
         return super().__new__(cls)
 
@@ -52,7 +52,7 @@ class ShadowOrders(Strategy):
         self.submit_order(order)
 
 
-class DepthOrders(ShadowOrders):
+class DepthOrders(QuoteOrders):
     def on_start(self):
         self.subscribe_book_deltas(self.instrument.id, BookType.L2_MBP)
 
@@ -75,8 +75,8 @@ def match_history(intents, budget):
     """Match one outcome. Historical fills must still agree before accounting for new ones."""
     if not intents or len({i["asset"] for i in intents}) != 1:
         raise ValueError("Match one native outcome at a time")
-    models = {i.get("book_model", "quote") for i in intents}
-    if len(models) != 1 or models - {"quote", "L2_MBP"}:
+    models = {i.get("book_model") for i in intents}
+    if len(models) != 1 or models - {"L1_MBP", "L2_MBP"}:
         raise ValueError("Incompatible matching model in immutable intent history")
     depth = models == {"L2_MBP"}
     symbol = Symbol(intents[0]["asset"])
@@ -100,7 +100,7 @@ def match_history(intents, budget):
                          book_type=BookType.L2_MBP if depth else BookType.L1_MBP,
                          liquidity_consumption=True)
         engine.add_instrument(instrument)
-        strategy = DepthOrders if depth else ShadowOrders
+        strategy = DepthOrders if depth else QuoteOrders
         engine.add_strategy(strategy(instrument, intents))
         ticks = []
         previous_ns = 0

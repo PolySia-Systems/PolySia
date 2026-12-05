@@ -291,11 +291,11 @@ class JointReplay(unittest.TestCase):
         other = joint.create(uuid4(), revs[::-1], "4.04", START, [ev, ev])
         self.assertEqual(base["config"]["snapshot_sha256"], joint.report(other)["config"]["snapshot_sha256"])
         with foundation.connect() as db:
-            db.execute("UPDATE shadow_shared_accounts SET config=config - 'model_version' WHERE id=%s", (run,))
+            db.execute("UPDATE shadow_shared_accounts SET config=config - 'evidence_model' WHERE id=%s", (run,))
             db.execute("UPDATE shadow_shared_accounts SET request=jsonb_set(request,'{starting_cash_usd}',"
                        "to_jsonb('40.00'::text)) WHERE id=%s", (other,))
         self.assertFalse(joint.report(run)["finished"])
-        with self.assertRaisesRegex(ValueError, "Unsupported joint replay model"):
+        with self.assertRaisesRegex(ValueError, "Unsupported shared account evidence model"):
             joint.advance(run)
         with self.assertRaisesRegex(ValueError, "snapshot digest"):
             joint.control(other, "release")

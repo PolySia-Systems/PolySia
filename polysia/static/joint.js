@@ -161,7 +161,7 @@ function render(data) {
   $("source-origin").textContent = input
     ? sourceLabel(input.source) + " · Run " + input.run + " · " + windowLabel(input) + ". " + coverageLabel(input.coverage)
     : "Caller-supplied replay observations.";
-  $("fingerprint").textContent = (data.config.model_version || "Legacy model") + " | SHA-256 " +
+  $("fingerprint").textContent = data.config.evidence_model + " | SHA-256 " +
     (data.config.snapshot_sha256 || "unavailable");
   $("period").href = "/joint-period?" + new URLSearchParams({replay:data.shared_account_id,
     day:new Date(data.state.clock_ms).toISOString().slice(0,10)});

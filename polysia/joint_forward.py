@@ -45,7 +45,7 @@ def create(run, drafts, cash, asset_cap):
             raise ValueError("Choose two later-sale drafts with fixed entries within the shared outcome limit.")
         start = now_ms()
         request["start_ms"] = start
-        config = dict(mode="joint_shadow_forward", model_version=ledger.FORWARD_MODEL_VERSION, source="public",
+        config = dict(mode="joint_shadow_forward", evidence_model=ledger.DEPTH_EVIDENCE, source="public",
                       members=members, priority=SALE_PRIORITY, engine=f"NautilusTrader {required_package_version('nautilus-trader')}",
                       reader_slots=len({m["leader"] for m in members.values()}),
                       fee_model="Assumed 1% of gross, rounded up to 0.000001 simulated USD",
@@ -66,7 +66,7 @@ def create(run, drafts, cash, asset_cap):
 def discard_pending(state, reason):
     intent = state["pending"]
     state["journal"].append(dict(intent, kind="unsent_" + intent["order"]["side"].lower() + "_suppressed",
-                                 reason=reason, booked_ms=now_ms()))
+                                 reason=reason, financial_effect="cancel", booked_ms=now_ms()))
     state.update(pending=None, cursor=state["cursor"] + 1)
 
 
@@ -205,7 +205,7 @@ def dispute(state, asset, when, reason, evidence):
                     if j["kind"] == "capital_return" and j["asset"] == asset), Decimal(0))
     record = dict(reason=reason, received_ms=when, evidence=evidence, restricted_return_usd=str(returned))
     disputes[asset] = record
-    state["journal"].append(dict(record, kind="settlement_disputed", asset=asset, booked_ms=when))
+    state["journal"].append(dict(record, kind="settlement_disputed", financial_effect="dispute", member=None, asset=asset, booked_ms=when))
     for member in state["members"].values():
         if asset in member["lots"]:
             member["lots"][asset]["settlement_disputed"] = True

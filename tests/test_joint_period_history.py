@@ -1,4 +1,4 @@
-"""Compatibility and deficient-record checks requiring only the frozen saved account."""
+"""Shared journal projection and deficient-record checks for a frozen account."""
 
 import unittest
 from copy import deepcopy
@@ -13,7 +13,7 @@ DAY = 1785628800000  # 2026-08-02 00:00 UTC
 def saved_account():
     members = {key:dict(name=key,budget_usd="10",revision=1) for key in ("first","second")}
     request = dict(revisions={k:1 for k in members}, start_ms=DAY, starting_cash_usd="5.00")
-    config = dict(mode="joint_shadow_forward", members=members)
+    config = dict(mode="joint_shadow_forward", source="public", evidence_model=joint_shadow.DEPTH_EVIDENCE, members=members)
     config["snapshot_sha256"] = joint_shadow.snapshot_digest(request,config)
     event = dict(id="observed",side="BUY",asset="held",received_ms=DAY+1)
     reservation = dict(id="original",asset="held",side="BUY",size="4")
@@ -22,11 +22,15 @@ def saved_account():
     state["members"]["first"].update(available_usd="7.98", fees_usd=".02",lots={"held":{
         "shares":"4", "cost_basis_usd":"2.02", "settlement_disputed":True}})
     state["journal"] = [
-        dict(kind="approved",member="first",source_id="observed",received_ms=DAY+1,event_index=0),
+        dict(kind="approved",member="first",source_id="observed",received_ms=DAY+1,event_index=0,
+             booked_ms=DAY+1,financial_effect="reserve",intent_id="original",asset="held",side="BUY",
+             size="4",reserve_usd="2.02"),
         dict(kind="matched",member="first",source_id="observed",received_ms=DAY+1,reserve_usd="2.02",
+             financial_effect="match",booked_ms=DAY+1,
              cash_before_usd="5",cash_after_usd="2.98",gross_usd="2",fee_usd=".02",order=reservation,
              result={"fills":[{"price":".5","size":"4"}]}),
-        dict(kind="settlement_disputed",asset="held",restricted_return_usd="0",received_ms=DAY+2),
+        dict(kind="settlement_disputed",asset="held",member=None,restricted_return_usd="0",
+             received_ms=DAY+2,booked_ms=DAY+2,financial_effect="dispute"),
     ]
     return request, config, state
 
@@ -56,29 +60,32 @@ class SharedHistory(unittest.TestCase):
             broken[2]["members"]["second"][field] = "11"
             self.assertIsNone(self.period(broken)["closing"])
 
-    def test_event_reference_does_not_certify_an_unknown_legacy_posting(self):
+    def test_event_reference_does_not_certify_an_unknown_financial_effect(self):
         source = saved_account()
-        row = dict(kind="missing or stale follower book timing",received_ms=DAY+3,member="second",event_index=0,source_id="observed")
+        row = dict(kind="missing or stale follower book timing",received_ms=DAY+3,member="second",event_index=0,source_id="observed",
+                   booked_ms=DAY+3,financial_effect="none")
         source[2]["journal"].append(row)
         self.assertEqual(self.period(source)["status"],"reconciled")
-        row["kind"] = "previously undocumented balance correction"
+        row.update(kind="provider balance correction", financial_effect="credit")
         result = self.period(source)
         self.assertEqual(result["status"],"incomplete")
         self.assertIsNone(result["closing"])
         self.assertIn("Unsupported financial journal entry",result["limitations"][-1])
 
-    def test_exact_fractional_receivable_and_return_from_legacy_rows(self):
+    def test_exact_fractional_receivable_and_return(self):
         request, config, state = saved_account()
         member = state["members"]["first"]
         order = state["journal"][1]["order"]
         order["size"] = "0.01"
+        state["journal"][0].update(size="0.01", reserve_usd="2.02")
         state["journal"][1].update(gross_usd="0.005", fee_usd="0.00005", cash_after_usd="4.99495",
                                    result={"fills":[{"price":"0.5","size":"0.01"}]})
         state["journal"].pop()  # No dispute in this history.
         state["disputes"] = {}
         event = dict(id="outcome", asset="held", side="RESOLVE", payout="0.000001", received_ms=DAY+2)
         state["observations"].append(event)
-        state["journal"].append(dict(kind="modeled resolution", source_id="outcome", event_index=1, received_ms=DAY+2))
+        state["journal"].append(dict(kind="modeled resolution", source_id="outcome", member=None, event_index=1,
+                                     received_ms=DAY+2, booked_ms=DAY+2, financial_effect="resolve"))
         state.update(cash_usd="4.99495", fees_usd="0.00005", terminal={"held":{"payout":"0.000001"}})
         lot = dict(shares="0", cost_basis_usd="0.00505", receivable_usd="1E-8",
                    settlement_shares="0.01", payout=event["payout"])
@@ -88,7 +95,7 @@ class SharedHistory(unittest.TestCase):
         self.assertEqual(first["status"],"reconciled",first["limitations"])
         self.assertEqual(first["closing"]["receivable_usd"],"0.00000001")
         state["journal"].append(dict(kind="capital_return", member="first", asset="held", returned_usd="1E-8",
-                                     received_ms=DAY+3))
+                                     received_ms=DAY+3, booked_ms=DAY+3, financial_effect="return"))
         state["cash_usd"] = "4.99495001"
         member["available_usd"] = "9.99495001"
         lot.update(receivable_usd="0", returned_ms=DAY+3)

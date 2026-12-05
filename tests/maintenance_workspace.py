@@ -32,7 +32,7 @@ def seed():
     activate_draft(draft["id"], 1, supervised=True)
     with connect() as db:
         run = create(db, leader=leader, budget=Decimal("50.00"), entry=Decimal("10.00"),
-                     policy='proportional_source_lot', source="replay", start_ms=1_800_000_000_000)
+                     policy="hold_to_resolution", source="replay", start_ms=1_800_000_000_000)
     replay(run, [events[0], events[3], events[4]])
     # Commit an approved intent without running its simulation. Its reservation must survive restore.
     pending = dict(events[0], id="pending", asset="NEW03", source_ms=1_800_000_005_900,

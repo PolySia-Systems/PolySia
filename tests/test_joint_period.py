@@ -36,7 +36,7 @@ class JointCalendar(unittest.TestCase):
         self.run_id = uuid4()
 
     def export(self, first, last):
-        return joint_workspace.dispatch("joint-period", {"replay":str(self.run_id),"from":first,"through":last})
+        return joint_workspace.dispatch("joint-period", {"shared_account_id":str(self.run_id),"from":first,"through":last})
 
     def test_replay_boundary_pending_cancellation_resolution_and_checked_attribution(self):
         start = MIDNIGHT-30000
@@ -85,7 +85,7 @@ class JointCalendar(unittest.TestCase):
         with self.assertRaises(WorkspaceError):
             self.export(SECOND,FIRST)
 
-    def test_forward_restart_booking_dispute_and_legacy_unknown_boundary(self):
+    def test_forward_restart_booking_dispute_and_deficient_journal(self):
         clock = MIDNIGHT-15500
         source = trade(1,"BUY",A,MIDNIGHT-500,"4")
         step = "buy"
@@ -127,19 +127,16 @@ class JointCalendar(unittest.TestCase):
         self.assertEqual([r["occurred_ms"] for r in current["decisions"] if r["kind"]=="matched"],[MIDNIGHT+9501])
         snapshot = joint.report(self.run_id)
         req, cfg, state = (snapshot[k] for k in ("request","config","state"))
+        for field in ("booked_ms", "financial_effect", "intent_id", "reserve_usd", "asset", "side", "member", "size"):
+            with self.subTest(field=field):
+                deficient = deepcopy(state)
+                approval = next(row for row in deficient["journal"] if row["kind"] == "approved")
+                del approval[field]
+                result = joint_period.period_report(self.run_id,req,cfg,deficient,FIRST,FIRST,clock)["period"]
+                self.assertEqual(result["status"],"incomplete")
+                self.assertIsNone(result["closing"])
+                self.assertIsNone(result["activity"])
         old = deepcopy(state)
-        for row in old["journal"]:
-            if row["kind"] in ("matched","approved"):
-                for field in ("booked_ms","financial_effect","intent_id","reserve_usd","asset","side"):
-                    if field == "reserve_usd" and row["kind"] == "matched":
-                        continue
-                    row.pop(field,None)
-        uncertain = joint_period.period_report(self.run_id,req,cfg,old,FIRST,FIRST,clock)["period"]
-        self.assertEqual(uncertain["status"],"incomplete")
-        self.assertIsNone(uncertain["closing"]["cash_usd"])
-        self.assertIsNone(uncertain["closing"]["pending_intents"])
-        self.assertEqual(D(uncertain["closing"]["members"][self.drafts[1][0]]["available_usd"]),10)
-        self.assertTrue(any(r["occurred_ms"] is None for r in uncertain["decisions"]))
         old["cash_usd"] = "900"
         broken = joint_period.period_report(self.run_id,req,cfg,old,FIRST,SECOND,clock)["period"]
         self.assertEqual(broken["status"],"incomplete")

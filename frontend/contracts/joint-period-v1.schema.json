@@ -371,19 +371,6 @@
                 ]
               },
               "occurred_ms": {
-                "anyOf": [
-                  {
-                    "$ref": "#/$defs/PeriodTimestamp"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "earliest_ms": {
-                "$ref": "#/$defs/PeriodTimestamp"
-              },
-              "latest_ms": {
                 "$ref": "#/$defs/PeriodTimestamp"
               },
               "evidence": {
@@ -423,8 +410,6 @@
               "kind",
               "member",
               "occurred_ms",
-              "earliest_ms",
-              "latest_ms",
               "evidence",
               "observation",
               "asset",
@@ -476,7 +461,7 @@
           ],
           "minLength": 1
         },
-        "model_version": {
+        "evidence_model": {
           "type": [
             "string",
             "null"
@@ -508,7 +493,7 @@
       },
       "required": [
         "engine",
-        "model_version",
+        "evidence_model",
         "fee_model",
         "settlement_model",
         "snapshot_sha256"

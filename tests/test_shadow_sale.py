@@ -82,7 +82,7 @@ class LaterSale(unittest.TestCase):
         snap = report(run, export=True)
         self.assertEqual([Decimal(i["intent"]["size"]) for i in snap["intents"]],
                          [Decimal("24.75"), Decimal(10), Decimal(8)])
-        self.assertTrue(all(i["intent"]["source_qty"] is None for i in snap["intents"]))
+        self.assertTrue(all("source_qty" not in i["intent"] for i in snap["intents"]))
         self.assertEqual(Decimal(snap["state"]["cash"]), Decimal("22.8905"))
         self.assertEqual(Decimal(snap["state"]["fees"]), Decimal(".0595"))
         self.assertEqual(snap["state"]["lots"]["11"]["size"], "0")
@@ -116,7 +116,7 @@ class LaterSale(unittest.TestCase):
         self.assertEqual(Decimal(snap["state"]["cash"]), 20)
         self.assertGreater(Decimal(snap["state"]["reserved"]), 0)
 
-    def test_superseded_increase_and_legacy_policy(self):
+    def test_superseded_increase_and_hold_policy(self):
         for sell_first in (True, False):
             run = self.new()
             buy, sale = trade(1, "BUY"), trade(2, "SELL", source=1)
@@ -128,8 +128,6 @@ class LaterSale(unittest.TestCase):
         observe(run, trade(2, "SELL", source=1))
         self.assertEqual(recover(run), "idle")
         self.assertEqual(Decimal(report(run)["state"]["cash"]), 20)
-        for version in ("hold_to_resolution", "proportional_source_lot"):
-            run = self.new(policy=version)
-            entry = trade(1, "BUY", source_lot="lot", source_lot_size="10")
-            self.assertNotEqual(observe(run, entry), "recorded")
-            self.assertEqual(report(run, export=True)["intents"], [])
+        hold = self.new(policy="hold_to_resolution")
+        self.assertNotEqual(observe(hold, trade(1, "BUY")), "recorded")
+        self.assertEqual(report(hold, export=True)["intents"], [])
