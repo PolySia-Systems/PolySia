@@ -471,6 +471,19 @@ class ShadowCycle(unittest.TestCase):
         self.assertEqual(results.count("idle"), 1)
         self.assertEqual(Decimal(report(run)["state"]["cash"]), Decimal("15.96"))
 
+    def test_missing_book_model_preserves_unmatched_reservation(self):
+        run = self.run_id()
+        self.assertEqual(observe(run, event("approve")), "recorded")
+        with foundation.connect() as db:
+            db.execute("UPDATE shadow_intents SET intent=intent-'book_model' WHERE run_id=%s", (run,))
+        with self.assertRaisesRegex(ValueError, "Incompatible matching model"):
+            recover(run)
+        snapshot = report(run, export=True)
+        self.assertEqual(Decimal(snapshot["state"]["cash"]), 20)
+        self.assertEqual(Decimal(snapshot["state"]["reserved"]), Decimal("9.999"))
+        self.assertIsNone(snapshot["intents"][0]["result"])
+        self.assertFalse(snapshot["state"]["lots"])
+
     def test_cutoffs_pause_gaps_and_unsent_supersession(self):
         run = self.run_id(policy="exit_on_later_sale")
         self.assertIn("outside", observe(run, event("old", offset=-100)))

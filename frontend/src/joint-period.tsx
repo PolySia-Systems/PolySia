@@ -44,7 +44,7 @@ function verifyPeriod(report:JointPeriodReport,previous:JointPeriodReport|null) 
       row.occurred_ms<period.decisions[index-1].occurred_ms)));
   if (invalidDecision || period.end_exclusive_ms!==stop ||
       (period.status==="reconciled" && (period.as_of_ms<start || !report.policy.snapshot_sha256 || projections.some(hasUnknownFact))) ||
-      (period.status==="incomplete" && !period.limitations.length))
+      (period.status==="incomplete" && (!period.limitations.length || projections.some(row=>row!==null))))
     throw new Error("The period status and its available financial evidence disagree.");
 }
 
@@ -113,7 +113,7 @@ function Result({data}:{data:JointPeriodReport}) {
     <h2>Strategy allocations</h2><div className="forward-columns equal">
       {Object.entries(data.member_names).map(([id,name])=><Member key={id} id={id} name={name} period={period}/>)}
     </div><p>{period.time_basis}</p>
-    {download && <a href={download} download={"shared-"+data.shared_account_id+"-"+period.from+"-"+period.through+".json"}>Download this period report</a>}
+    {period.status==="reconciled" && download && <a href={download} download={"shared-"+data.shared_account_id+"-"+period.from+"-"+period.through+".json"}>Download this period report</a>}
   </div>;
 }
 

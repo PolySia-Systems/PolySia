@@ -201,6 +201,8 @@ def period_report(run, request, cfg, state, first, last, captured_ms):
             closing = before_activation
         previous = activation
         for seq, row in enumerate(state["journal"], 1):
+            if type(row["received_ms"]) is not int or row["received_ms"] <= 0:
+                raise ValueError("Invalid journal receipt time")
             booked = row["booked_ms"]
             if type(booked) is not int or not previous <= booked <= as_of:
                 raise ValueError("Journal clock contradicts the saved account chronology")
@@ -225,7 +227,7 @@ def period_report(run, request, cfg, state, first, last, captured_ms):
         period["opening"], period["closing"] = opening, closing
         period["activity"] = activity(opening, closing)
     except (ValueError, KeyError, TypeError, ArithmeticError, IndexError, AttributeError) as exc:
-        period.update(status="incomplete", opening=None, closing=None, activity=None)
+        period.update(status="incomplete", opening=None, closing=None, activity=None, decisions=[])
         notes.append(f"Could not reconcile the saved shared journal: {exc}")
     return result
 
