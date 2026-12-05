@@ -11,3 +11,5 @@ Use the chart-column mark and DM Sans across the private research workspace. The
 - DM Sans variable Latin comes from `@fontsource-variable/dm-sans` 5.3.0 and ships with its [SIL Open Font License](../../polysia/static/dm-sans-license.txt). The mark and board are original PolySia assets. The release includes the notices for its bundled frontend dependencies at `/ui/third-party-notices.txt`.
 
 UI/UX Pro Max's focus and loading-control guidance and Impeccable’s Operate guidance inform keyboard behavior and hierarchy. Test the actual installed pages and inspect their captures against the owner decisions. Record automated checks, independent critique and human feedback separately.
+
+Operator commands use the semantic labels and terminal-native colors in `tools/ops.py`. Use `present` only for confirmed human results or actual milestones and `progress` for plain maintenance stderr. Keep provider text, paths and opaque receipts out of styled summaries. Preserve existing machine-mode defaults and exit codes. Exercise changes with `python3 -m unittest discover -s tools/tests -v` and an actual terminal before qualification.
