@@ -13,7 +13,8 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from polysia import foundation, joint_forward as forward, joint_shadow as joint, shadow_worker
-from polysia.discovery_schema import save_draft, save_selection
+from tests.research_fixture import save_selection
+from polysia.discovery_schema import save_draft
 from polysia.shadow_public import fetch as sdk_fetch
 from polysia.shadow_store import ObsoletePoll, create, now_ms, subscribe
 from polysia.shadow_worker import cycle

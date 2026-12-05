@@ -202,11 +202,6 @@ def insert_selection(db, evidence):
     return selection_receipt(row)
 
 
-def save_selection(evidence):
-    with connect() as db:
-        return insert_selection(db, evidence)
-
-
 def save_observation(body):
     address = address_value(body.get("address"))
     family = body.get("family")

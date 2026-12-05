@@ -12,7 +12,8 @@ from uuid import uuid4
 import psycopg
 
 from polysia import foundation, joint_shadow as joint
-from polysia.discovery_schema import save_draft, save_selection
+from tests.research_fixture import save_selection
+from polysia.discovery_schema import save_draft
 
 START = 1_800_000_000_000
 A = "0x" + "1" * 40

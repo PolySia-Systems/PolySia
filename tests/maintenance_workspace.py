@@ -8,7 +8,8 @@ import sys
 from pathlib import Path
 from uuid import uuid4
 
-from polysia.discovery_schema import save_draft, save_selection, save_settings, workspace
+from tests.research_fixture import save_selection
+from polysia.discovery_schema import save_draft, update_settings, workspace
 from polysia.foundation import connect, validate_mode
 from polysia.watch_accounts import list_wallets, save_wallet
 from polysia.shadow import replay, report
@@ -25,7 +26,7 @@ def seed():
     events = json.loads((Path(__file__).parent / "fixtures/shadow-cycle.json").read_text())
     leader = events[0]["leader"]
     save_wallet({"address":leader, "label":"Recovery watch"})
-    save_settings("month", 0)
+    update_settings(dict(period="month",revision=0))
     save_selection({"address": leader, "name": "Recovery fixture"})
     draft = save_draft(dict(id=str(uuid4()), revision=0, address=leader, name="Recovery drill",
                             budget_usd="50.00", entry_usd="10.00", policy='hold_to_resolution'))

@@ -98,7 +98,8 @@ class ShadowCycle(unittest.TestCase):
                         run_page({"cursor":cursor})
 
     def test_concurrent_activation_keeps_one_run_and_respects_removed_subscription(self):
-        from polysia.discovery_schema import save_draft, save_selection
+        from tests.research_fixture import save_selection
+        from polysia.discovery_schema import save_draft
         save_selection(dict(address=LEADER, name="Shadow qualification"))
         draft = dict(id=str(uuid4()), revision=0, address=LEADER, name="Activation race",
                      budget_usd="20.00", entry_usd="10.00", policy='hold_to_resolution')

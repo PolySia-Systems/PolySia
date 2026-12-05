@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from email.message import Message
 import json
 import os
+from tests.research_fixture import save_selection
 import unittest
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -95,8 +96,8 @@ class SelectionReview(unittest.TestCase):
         from polysia.shadow import report
         from polysia.shadow_store import activate_draft
         address = "0x" + uuid4().hex + "00abcdef"
-        store.save_selection(saved(address=address))
-        store.save_selection(saved(address=address, period="all", rank=99))
+        save_selection(saved(address=address))
+        save_selection(saved(address=address, period="all", rank=99))
         draft = store.save_draft(store.draft_definition(dict(id=str(uuid4()), revision=0, address=address,
                                name="Selection qualification", budget_usd="50", entry_usd="5", policy='hold_to_resolution')))
         run = activate_draft(draft["id"], 1)
