@@ -94,4 +94,3 @@ export function RunPeriod({id,day}:{id:string;day:string}) {
     <p role="status">{status}</p>{data && <>{url && <a href={url} download={"polysia-shadow-"+id+"-"+data.period.first_utc+"-"+data.period.last_utc+".json"}>Download this period report</a>}
       <Statement period={data.period}/></>}</details>;
 }
-

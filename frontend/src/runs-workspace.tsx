@@ -110,4 +110,3 @@ export function RunsWorkspace() {
         <section id="run-evidence" className="forward-panel"><h2>Run evidence</h2><p>Select a saved run to inspect its evidence and controls.</p></section>}
     </div></main></>;
 }
-

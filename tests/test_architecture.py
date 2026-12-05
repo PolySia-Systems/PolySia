@@ -74,4 +74,3 @@ class Architecture(unittest.TestCase):
             "shadow_cycle -> extra_adapter -> web",
             "other_route:1 introduces a second submission path",
         ])
-

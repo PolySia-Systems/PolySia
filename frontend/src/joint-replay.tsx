@@ -174,4 +174,3 @@ export function JointReplay() {
           <ReplayEvidence r={report} blocked={busy || blocked} control={(a,m)=>void act(()=>mutate(a,m))}/></> :
           <p>Open a saved replay or create one to inspect the shared account.</p>}</section></div></main></>;
 }
-

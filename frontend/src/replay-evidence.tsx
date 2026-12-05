@@ -49,4 +49,3 @@ export function ReplayEvidence({r,blocked,control}:{r:Report;blocked:boolean;con
     <a href={"/joint-period?"+new URLSearchParams({replay:r.shared_account_id,day:utc(s.clock_ms).slice(0,10)})}>View UTC period report</a> ·{" "}
     <a href={"/api/joint-report?shared_account_id="+r.shared_account_id} download={"polysia-shared-"+r.shared_account_id+".json"}>Download full replay evidence</a></>;
 }
-
