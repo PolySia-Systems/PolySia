@@ -29,6 +29,8 @@ jobs:
           python3 tools/ops.py setup
           python3 tools/ops.py start
           python3 tools/ops.py status --json
+      - name: Check host operator commands
+        run: python3 -m unittest discover -s tools/tests -v
       - name: Discover and run deterministic Python tests
         run: |
           docker compose --project-name polysia-ci stop shadow-worker

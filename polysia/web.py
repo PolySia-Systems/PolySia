@@ -5,23 +5,35 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from polysia import discovery_web, workspace_api
+from polysia import diagnostics, discovery_web, workspace_api
 from polysia.foundation import initialize_schema, status
 
 
 OPERATIONS_SHELL = Path(__file__).with_name("operations_app.html")
 WORKSPACE_SHELL = Path(__file__).with_name("workspace_app.html")
+PAGES = {
+    "/": ("Discovery", "research"), "/trader": ("Trader profile", "research"),
+    "/saved": ("Saved workspace", "research"), "/runs": ("Shadow runs", "run-directory"),
+    "/selection-review": ("Saved rank review", "selection-review"), "/accounts": ("Wallets", "wallets"),
+    "/joint-period": ("Shared account period report", "joint-period"),
+    "/joint-shadow": ("Shared-account replays", "joint-replay"),
+}
 
 
 def entry_tags():
     entries = discovery_web.WORKSPACE_ENTRIES
-    return (f'<link rel="stylesheet" href="{entries["css"]}">'
+    return ('<script src="/assets/appearance.js"></script>'
+            f'<link rel="stylesheet" href="{entries["css"]}">'
             f'<script type="module" src="{entries["js"]}"></script>')
 
 
 class Handler(BaseHTTPRequestHandler):
     def reply(self, status_code: int, content_type: str, body: bytes, *, cache_control="no-store"):
+        diagnostics.http_result(status_code)
         self.send_response(status_code)
+        reference = diagnostics.reference()
+        if reference:
+            self.send_header("X-PolySia-Reference", reference)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache_control)
@@ -30,8 +42,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def log_request(self, code="-", size="-"):
-        # Record HTTP results without URLs, query strings, cookies or payloads.
-        self.log_message("%s %s", self.command, code)
+        # Scoped diagnostics records the result without exporting request paths or peer addresses.
+        pass
+
+    def log_error(self, format, *args):
+        diagnostics.http_result(400)
 
     def do_GET(self):
         self.dispatch("GET")
@@ -41,12 +56,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self, method):
         path = urlsplit(self.path).path
-        forward = path == "/joint-shadow" and "forward" in parse_qs(urlsplit(self.path).query, keep_blank_values=True)
-        if method == "GET" and (path in ("/selection-review", "/accounts", "/joint-period") or forward):
-            title, mount = ("Wallets", "wallets") if path == "/accounts" else ("Saved rank review", "selection-review")
-            if path == "/joint-period":
-                title, mount = "Shared account period report", "joint-period"
-            elif forward:
+        with diagnostics.operation("request", diagnostics.http_scope(path)):
+            self.route(method, path)
+
+    def route(self, method, path):
+        if method == "GET" and path in PAGES:
+            title, mount = PAGES[path]
+            if path == "/joint-shadow" and "forward" in parse_qs(urlsplit(self.path).query, keep_blank_values=True):
                 title, mount = "Shared Shadow accounts", "joint-forward"
             shell = discovery_web.read_asset(WORKSPACE_SHELL)
             if not shell or discovery_web.missing_entry_assets():
@@ -78,6 +94,7 @@ class Handler(BaseHTTPRequestHandler):
         missing = missing_entries + missing_shells + discovery_web.missing_discovery_assets()
         if missing and state["ready"]:
             state.update(ready=False, error="frontend_incomplete", components=missing)
+        state["diagnostic"] = diagnostics.health_observation(state)
         code = 200 if state["ready"] else 503
         if path == "/health":
             return self.reply(code, "application/json", json.dumps(state).encode())

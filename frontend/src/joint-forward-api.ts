@@ -17,21 +17,21 @@ export async function api(path:string,body?:object,signal?:AbortSignal):Promise<
   return data;
 }
 
-export async function drafts(signal:AbortSignal):Promise<SavedDraft[]> {
+export async function drafts(signal:AbortSignal, eitherPolicy=false):Promise<SavedDraft[]> {
   const data=await api("workspace",undefined,signal);
   if (!object(data) || !Array.isArray(data.drafts) || !data.drafts.every(isSavedDraft))
     throw new Error("Could not verify the saved strategy revisions.");
-  return data.drafts.filter(d=>d.policy==="exit_on_later_sale");
+  return eitherPolicy ? data.drafts : data.drafts.filter(d=>d.policy==="exit_on_later_sale");
 }
-export async function directory(cursor:string|null,signal:AbortSignal) {
-  const params=new URLSearchParams({mode:forwardMode});
+export async function directory(cursor:string|null,signal:AbortSignal,mode=forwardMode) {
+  const params=new URLSearchParams({mode});
   if (cursor) params.set("cursor",cursor);
   const data=await api("joint-list?"+params,undefined,signal);
   if (!object(data) || !Array.isArray(data.accounts)) throw new Error("Could not verify the shared account directory.");
   const accounts:{id:string;names:string[]}[]=[];
   for (const row of data.accounts) {
     if (!object(row)) throw new Error("Invalid account directory entry.");
-    if (row.mode!==forwardMode) throw new Error("The shared directory returned another account type.");
+    if (row.mode!==mode) throw new Error("The shared directory returned another account type.");
     if (!isAccountId(row.id) || !object(row.members)) throw new Error("Could not verify a saved account.");
     const names=Object.values(row.members).map(m=>{
       if (!object(m) || typeof m.name!=="string") throw new Error("Missing strategy name in the directory.");

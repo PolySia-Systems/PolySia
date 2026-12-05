@@ -1,0 +1,301 @@
+{
+  "type": "object",
+  "properties": {
+    "shared_account_id": {"type": "string", "format": "uuid"},
+    "version": {"type": "string"},
+    "finished": {"type": "boolean"},
+    "shared_spendable_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+    "reserved_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+    "request": {
+      "type": "object",
+      "properties": {
+        "starting_cash_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+        "recorded": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "digest": {"type": "string"},
+                "count": {"type": "integer", "minimum": 0},
+                "first_ms": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 8640000000000000
+                },
+                "last_ms": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 8640000000000000
+                },
+                "run": {"type": "string", "format": "uuid"},
+                "source": {
+                  "enum": [
+                    "public",
+                    "replay"
+                  ]
+                },
+                "leader": {"type": "string"},
+                "coverage": {
+                  "type": "object",
+                  "properties": {
+                    "observations": {"type": "integer", "minimum": 0},
+                    "exclusions": {"type": "integer", "minimum": 0},
+                    "gaps_or_conflicts": {"type": "integer", "minimum": 0},
+                    "scope": {"type": "string"},
+                    "clock": {"type": "string"}
+                  },
+                  "required": [
+                    "observations",
+                    "exclusions",
+                    "gaps_or_conflicts",
+                    "scope",
+                    "clock"
+                  ]
+                }
+              },
+              "required": [
+                "digest",
+                "count",
+                "first_ms",
+                "last_ms",
+                "run",
+                "source",
+                "leader",
+                "coverage"
+              ]
+            },
+            {"type": "null"}
+          ]
+        }
+      },
+      "required": [
+        "starting_cash_usd"
+      ]
+    },
+    "config": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "const": "joint_shadow_replay"
+        },
+        "schedule": {
+          "type": "array",
+          "items": {}
+        },
+        "members": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "name": {"type": "string"},
+              "leader": {"type": "string"},
+              "revision": {"type": "integer", "minimum": 0},
+              "budget_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+              "entry_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+              "policy": {
+                "enum": [
+                  "hold_to_resolution",
+                  "exit_on_later_sale"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "leader",
+              "revision",
+              "budget_usd",
+              "entry_usd",
+              "policy"
+            ]
+          }
+        },
+        "priority": {"type": "string"},
+        "fee_model": {"type": "string"},
+        "valuation": {"type": "string"},
+        "evidence_model": {"type": "string"},
+        "snapshot_sha256": {"type": "string"}
+      },
+      "required": [
+        "mode",
+        "schedule",
+        "members",
+        "priority",
+        "fee_model",
+        "valuation",
+        "evidence_model",
+        "snapshot_sha256"
+      ]
+    },
+    "state": {
+      "type": "object",
+      "properties": {
+        "restore_hold": {"type": "boolean"},
+        "cursor": {"type": "integer", "minimum": 0},
+        "clock_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8640000000000000
+        },
+        "cash_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+        "fees_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+        "pending": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "member": {"type": "string", "format": "uuid"},
+                "order": {
+                  "type": "object",
+                  "properties": {
+                    "side": {
+                      "enum": [
+                        "BUY",
+                        "SELL"
+                      ]
+                    },
+                    "size": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                    "limit": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"}
+                  },
+                  "required": [
+                    "side",
+                    "size",
+                    "limit"
+                  ]
+                }
+              },
+              "required": [
+                "member",
+                "order"
+              ]
+            },
+            {"type": "null"}
+          ]
+        },
+        "members": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "paused": {"type": "boolean"},
+              "available_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+              "fees_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+              "lots": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "shares": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                    "cost_basis_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                    "returned_ms": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 8640000000000000
+                    },
+                    "payout": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                    "receivable_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"}
+                  },
+                  "required": [
+                    "shares",
+                    "cost_basis_usd"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "paused",
+              "available_usd",
+              "fees_usd",
+              "lots"
+            ]
+          }
+        },
+        "journal": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {"type": "string"},
+              "member": {
+                "anyOf": [
+                  {"type": "string"},
+                  {"type": "null"}
+                ]
+              },
+              "source_id": {"type": "string"},
+              "result": {
+                "type": "object",
+                "properties": {
+                  "fills": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "size": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                        "price": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"}
+                      },
+                      "required": [
+                        "size",
+                        "price"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "fills"
+                ]
+              },
+              "order": {
+                "type": "object",
+                "properties": {
+                  "side": {
+                    "enum": [
+                      "BUY",
+                      "SELL"
+                    ]
+                  },
+                  "size": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                  "limit": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"}
+                },
+                "required": [
+                  "side",
+                  "size",
+                  "limit"
+                ]
+              },
+              "fee_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+              "cash_after_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+              "returned_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+              "bid_after": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+              "ask_after": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+              "asset": {"type": "string"}
+            },
+            "required": [
+              "kind"
+            ]
+          }
+        }
+      },
+      "required": [
+        "restore_hold",
+        "cursor",
+        "clock_ms",
+        "cash_usd",
+        "fees_usd",
+        "pending",
+        "members",
+        "journal"
+      ]
+    }
+  },
+  "required": [
+    "shared_account_id",
+    "version",
+    "finished",
+    "shared_spendable_usd",
+    "reserved_usd",
+    "request",
+    "config",
+    "state"
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

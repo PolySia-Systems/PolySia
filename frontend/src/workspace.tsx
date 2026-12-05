@@ -7,14 +7,17 @@ import {startupHealth} from "./api";
 import {StrategyBuilder} from "./strategy-builder";
 import {JointPeriod} from "./joint-period";
 import {JointForward} from "./joint-forward";
-import {RunDirectory} from "./run-directory";
+import {RunsWorkspace} from "./runs-workspace";
+import {JointReplay} from "./joint-replay";
 import {Wallets} from "./wallets";
 import "./style.css";
 
-const element = document.getElementById("research") ?? document.getElementById("operations") ?? document.getElementById("selection-review") ?? document.getElementById("wallets") ?? document.getElementById("run-directory");
+const element = document.querySelector<HTMLElement>("#research,#operations,#selection-review,#wallets,#run-directory,#joint-replay");
 const client = new QueryClient({defaultOptions:{queries:{retry:false, refetchOnWindowFocus:false}}});
 if (element) {
-  const page = element.id === "research" ? <Research/> : element.id === "operations" ? <Operations state={startupHealth()}/> : element.id === "wallets" ? <Wallets/> : element.id === "run-directory" ? <RunDirectory/> : <SelectionReview/>;
+  const pages = {research:<Research/>,wallets:<Wallets/>,"run-directory":<RunsWorkspace/>,
+    "joint-replay":<JointReplay/>,"selection-review":<SelectionReview/>};
+  const page = element.id==="operations" ? <Operations state={startupHealth()}/> : pages[element.id as keyof typeof pages];
   createRoot(element).render(<QueryClientProvider client={client}>{page}</QueryClientProvider>);
 }
 

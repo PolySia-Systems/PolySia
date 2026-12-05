@@ -17,6 +17,12 @@ const jointForward = JSON.parse(await readFile("contracts/joint-forward-v1.schem
 const jointPeriod = JSON.parse(await readFile("contracts/joint-period-v1.schema.json", "utf8"));
 const research = JSON.parse(await readFile("contracts/research.openapi.json", "utf8"));
 const schemas = {...components.schemas, ...research.components.schemas, JointPeriodReport: jointPeriod, JointForwardReport: jointForward, SavedDraft: savedDraft, RunDirectoryPage: directory, SelectionReview: selection, WalletLookup: walletLookup, WalletPositionPage: walletPositions};
+for (const [type, name] of Object.entries({
+  IndependentRun: "independent-run", IndependentPeriod: "independent-period",
+  JointReplayReport: "joint-replay", RecordedSource: "recorded-source",
+})) {
+  schemas[type] = JSON.parse(await readFile("contracts/" + name + ".schema.json", "utf8"));
+}
 const ajv = new Ajv2020({code:{source:true}});
 addFormats(ajv, ["date-time", "uuid"]);
 const names = {};

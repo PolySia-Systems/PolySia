@@ -1,0 +1,79 @@
+{
+  "type": "object",
+  "properties": {
+    "run": {"type": "string", "format": "uuid"},
+    "leader": {"type": "string"},
+    "source": {
+      "enum": [
+        "public",
+        "replay"
+      ]
+    },
+    "gaps": {"type": "integer", "minimum": 0},
+    "excluded": {"type": "integer", "minimum": 0},
+    "windows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "digest": {"type": "string"},
+          "count": {"type": "integer", "minimum": 0},
+          "first_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8640000000000000
+          },
+          "last_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8640000000000000
+          },
+          "run": {"type": "string", "format": "uuid"},
+          "source": {
+            "enum": [
+              "public",
+              "replay"
+            ]
+          },
+          "leader": {"type": "string"},
+          "coverage": {
+            "type": "object",
+            "properties": {
+              "observations": {"type": "integer", "minimum": 0},
+              "exclusions": {"type": "integer", "minimum": 0},
+              "gaps_or_conflicts": {"type": "integer", "minimum": 0},
+              "scope": {"type": "string"},
+              "clock": {"type": "string"}
+            },
+            "required": [
+              "observations",
+              "exclusions",
+              "gaps_or_conflicts",
+              "scope",
+              "clock"
+            ]
+          }
+        },
+        "required": [
+          "digest",
+          "count",
+          "first_ms",
+          "last_ms",
+          "run",
+          "source",
+          "leader",
+          "coverage"
+        ]
+      }
+    }
+  },
+  "required": [
+    "run",
+    "leader",
+    "source",
+    "gaps",
+    "excluded",
+    "windows"
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}
