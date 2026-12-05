@@ -104,3 +104,16 @@ test("reviewed diagnostics omit extra fields and remain selectable without a cli
   await expect(release.getByText("Select and copy the diagnostic text.")).toBeVisible();
   expect(await text.evaluate(el => el.selectionEnd - el.selectionStart)).toBe((await text.inputValue()).length);
 });
+
+test("an invalid optional diagnostic retains the release error and a selectable partial report", async ({page}) => {
+  await page.route("**/api/release-status", route => route.fulfill({status: 503, json: {
+    error: "Release readback unavailable.", diagnostic: {reference: "private-fixture"}
+  }}));
+  await page.goto("/operations");
+  const release = page.getByRole("region", {name: "Software update"});
+  await expect(release.getByText(/Release readback unavailable/)).toBeVisible();
+  await release.getByText("Review diagnostics").click();
+  await expect(release.getByRole("textbox")).toHaveValue(/Diagnostic detail unavailable/);
+  await expect(release.getByRole("textbox")).not.toHaveValue(/private-fixture/);
+  await expect(page.getByRole("button", {name:"Prepare backup"})).toBeEnabled();
+});

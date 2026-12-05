@@ -31,10 +31,10 @@ export function Diagnostics({diagnostic, state, release, environment}: {
     }
   }
 
-  return <details onToggle={() => setFeedback("")}>
-    <summary>Review diagnostics</summary>
-    <textarea aria-label="Diagnostic text" ref={box} readOnly rows={7}
-      value={lines} style={{width: "100%", boxSizing: "border-box"}}/>
+  return <details className="p-3" onToggle={() => setFeedback("")}>
+    <summary className="min-h-11 cursor-pointer py-2">Review diagnostics</summary>
+    <textarea aria-label="Diagnostic text" ref={box} readOnly rows={7} className="mb-2 w-full rounded-md border p-2 text-sm"
+      value={lines}/>
     <Button variant="outline" onClick={copy}>Copy diagnostics</Button>
     <p role="status">{feedback}</p>
   </details>;

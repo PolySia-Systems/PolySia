@@ -1,9 +1,15 @@
-import {isHealth, isReleaseNotice, isOperationError} from "./generated/validate.cjs";
+import {isDiagnostic, isHealth, isReleaseNotice, isOperationError} from "./generated/validate.cjs";
 import type {Diagnostic, RequestRelease} from "./generated/types";
+
+function usableDiagnostic(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || !("diagnostic" in value) || isDiagnostic(value.diagnostic)) return value;
+  const {diagnostic: _unavailable, ...core} = value;
+  return core;
+}
 
 export function startupHealth() {
   const node = document.getElementById("initial-health");
-  const value: unknown = JSON.parse(node?.textContent || "null");
+  const value = usableDiagnostic(JSON.parse(node?.textContent || "null"));
   if (!isHealth(value)) throw new Error("Unrecognized runtime information.");
   return value;
 }
@@ -13,7 +19,7 @@ export class OperationsError extends Error {
 }
 
 async function problem(response: Response) {
-  const body: unknown = await response.json().catch(() => null);
+  const body = usableDiagnostic(await response.json().catch(() => null));
   return isOperationError(body) ? new OperationsError(body.error, body.diagnostic)
     : new OperationsError("Workspace returned HTTP " + response.status + ".");
 }
