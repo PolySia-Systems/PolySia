@@ -1,5 +1,5 @@
 import {isHealth, isReleaseNotice, isOperationError} from "./generated/validate.cjs";
-import type {RequestRelease} from "./generated/types";
+import type {Diagnostic, RequestRelease} from "./generated/types";
 
 export function startupHealth() {
   const node = document.getElementById("initial-health");
@@ -8,9 +8,14 @@ export function startupHealth() {
   return value;
 }
 
+export class OperationsError extends Error {
+  constructor(message: string, readonly diagnostic?: Diagnostic) { super(message); }
+}
+
 async function problem(response: Response) {
   const body: unknown = await response.json().catch(() => null);
-  return new Error(isOperationError(body) ? body.error : "Workspace returned HTTP " + response.status + ".");
+  return isOperationError(body) ? new OperationsError(body.error, body.diagnostic)
+    : new OperationsError("Workspace returned HTTP " + response.status + ".");
 }
 
 export async function releaseStatus(id?: string, signal?: AbortSignal) {

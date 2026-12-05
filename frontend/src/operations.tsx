@@ -2,7 +2,8 @@ import {useEffect, useRef, useState} from "react";
 import {useQuery, useQueryClient} from "@tanstack/react-query";
 import {Archive, ArrowDownToLine, Boxes, CircleAlert, CircleCheck, Layers3, RotateCw, Server} from "lucide-react";
 import {Button} from "./components/ui/button";
-import {prepareBackup, releaseStatus, startupHealth} from "./api";
+import {Diagnostics} from "./operations-diagnostics";
+import {OperationsError, prepareBackup, releaseStatus, startupHealth} from "./api";
 import {Navigation} from "./navigation";
 
 const phases: Record<string, string> = {
@@ -20,6 +21,7 @@ const phases: Record<string, string> = {
 
 function Backup() {
   const [receipt, setReceipt] = useState<Awaited<ReturnType<typeof prepareBackup>>>();
+  const [errorDetail, setErrorDetail] = useState<OperationsError>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const lock = useRef(false);
@@ -29,12 +31,14 @@ function Backup() {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
+    setErrorDetail(undefined);
     setMessage("Preparing a consistent database snapshot…");
     try {
       const result = await prepareBackup();
       setReceipt(result);
       setMessage("Ready to save · " + result.size.toLocaleString() + " bytes");
     } catch (error) {
+      setErrorDetail(error instanceof OperationsError ? error : new OperationsError("Backup receipt unavailable."));
       const detail = error instanceof Error ? error.message : "Backup interrupted.";
       setMessage(detail + (receipt ? " Your previous backup is still available." : "") + " You can retry here.");
     } finally {
@@ -50,6 +54,7 @@ function Backup() {
       <Archive aria-hidden="true"/>{busy ? "Preparing backup…" : "Prepare backup"}
     </Button>
     <p role="status" id="backup-status">{message}</p>
+    {errorDetail && <Diagnostics diagnostic={errorDetail.diagnostic} state="Backup receipt unavailable"/>}
     {receipt && <div className="receipt" id="backup-receipt">
       <a id="backup-file" href={receipt.url} download={"polysia-" + receipt.checksum + ".sql"}>
         <ArrowDownToLine aria-hidden="true"/>Download SQL backup
@@ -115,6 +120,8 @@ function Release() {
       <Button id="update-refresh" variant="outline" disabled={applying} onClick={() => void query.refetch()}>
         <RotateCw aria-hidden="true"/>Refresh update status
       </Button>
+      {failure && <Diagnostics diagnostic={query.error instanceof OperationsError ? query.error.diagnostic : undefined}
+        state="Release status unconfirmed"/>}
       {failure && <a className="diagnostic-link" href="/api/release-status">Read release diagnostics</a>}
     </div>
   </section>;
@@ -154,6 +161,8 @@ export function Operations({state}: {state: ReturnType<typeof startupHealth>}) {
           <dl>{runtime.map(([label, value]) => <div key={String(label)}><dt>{label}</dt><dd>{value ?? "Unavailable"}</dd></div>)}
             <div className="build-id"><dt>Source revision</dt><dd><code>{state.release.source_revision || "Unversioned working copy"}</code></dd></div>
           </dl>
+          <Diagnostics diagnostic={state.diagnostic} state={state.ready ? "Workspace ready at page load" : "Readiness check failed"}
+            release={state.release.source_revision} environment={state.environment === "polysia-dev" ? "Owner workspace" : "Shadow workspace"}/>
         </section>
       </div>
     </main></>;

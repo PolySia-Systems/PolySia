@@ -83,3 +83,24 @@ test("service diagnostics and retry remain available if the packaged workspace c
   await expect(page.getByRole("button", {name: "Prepare backup"})).toBeEnabled();
   expect(writes).toEqual([]);
 });
+
+test("reviewed diagnostics omit extra fields and remain selectable without a clipboard", async ({page}) => {
+  const ref = "c".repeat(32);
+  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", {value: undefined}));
+  await page.route("**/api/release-status", route => route.fulfill({status: 503, json: {
+    error: "Local release status unavailable.", private_note: "private-fixture",
+    diagnostic: {scope: "release-status", reason: "database_unavailable", reference: ref,
+      observed_at: "2026-12-01T10:00:00Z", next_action: "Read back the current installation.",
+      internal: "private-fixture"},
+  }}));
+  await page.goto("/operations");
+  const release = page.getByRole("region", {name: "Software update"});
+  await release.getByText("Review diagnostics").click();
+  const text = release.getByRole("textbox", {name: "Diagnostic text"});
+  await expect(text).toHaveValue(new RegExp(ref));
+  await expect(text).not.toHaveValue(/private-fixture/);
+  await release.getByRole("button", {name: "Copy diagnostics"}).click();
+  await expect(text).toBeFocused();
+  await expect(release.getByText("Select and copy the diagnostic text.")).toBeVisible();
+  expect(await text.evaluate(el => el.selectionEnd - el.selectionStart)).toBe((await text.inputValue()).length);
+});

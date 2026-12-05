@@ -4,7 +4,10 @@ import addFormats from "ajv-formats";
 import standalone from "ajv/dist/standalone/index.js";
 import {compile} from "json-schema-to-typescript";
 
-const {components} = JSON.parse(await readFile("contracts/operations.openapi.json", "utf8"));
+const openapi = JSON.parse(await readFile("contracts/operations.openapi.json", "utf8"));
+// Compile standalone schemas with their local OpenAPI component references resolved.
+const components = JSON.parse(JSON.stringify(openapi.components, (_key, value) =>
+  value?.$ref?.startsWith("#/components/schemas/") ? openapi.components.schemas[value.$ref.split("/").pop()] : value));
 const selection = JSON.parse(await readFile("../docs/api/selection-review-v1.schema.json", "utf8"));
 const walletLookup = JSON.parse(await readFile("contracts/wallet-lookup-v1.schema.json", "utf8"));
 const walletPositions = JSON.parse(await readFile("contracts/wallet-position-page-v1.schema.json", "utf8"));
