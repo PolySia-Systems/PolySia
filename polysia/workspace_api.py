@@ -7,7 +7,7 @@ from urllib.parse import parse_qsl, urlsplit
 import psycopg
 
 from polysia import discovery_data as data, discovery_schema as store
-from polysia import explore, joint_workspace, release_request, selection_review, shadow_workspace, watch_accounts
+from polysia import diagnostics, explore, joint_workspace, release_request, selection_review, shadow_workspace, watch_accounts
 from polysia.workspace_http import WorkspaceError, unique_pairs
 
 
@@ -131,8 +131,9 @@ def handle(handler, method, path):
         result = _dispatch(handler, method, path[5:])
         status = 200
     except WorkspaceError as error:
-        result, status = {"error": str(error)}, error.status
+        result, status = {"error": str(error), "diagnostic": diagnostics.failure(error.status,error.reason)}, error.status
     except psycopg.Error:
-        result, status = {"error": "Workspace storage is unavailable. Check Operations and try again."}, 503
+        result, status = {"error": "Workspace storage is unavailable. Check Operations and try again.",
+                          "diagnostic": diagnostics.failure(503,"database_unavailable")}, 503
     handler.reply(status, "application/json; charset=utf-8", json.dumps(result, allow_nan=False).encode())
     return True

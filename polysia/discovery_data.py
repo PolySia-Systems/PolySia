@@ -11,6 +11,7 @@ from polymarket import AsyncPublicClient
 from polymarket.errors import PolymarketError, RateLimitError, RequestRejectedError, UnexpectedResponseError, UserInputError
 from pydantic import ValidationError
 
+from polysia import diagnostics
 from polysia.workspace_http import WorkspaceError
 
 
@@ -55,6 +56,11 @@ def discard_rejected_continuation(prefix, cursor):
 
 
 def public_read(key, operation, *, source=SOURCE, provider="data"):
+    with diagnostics.operation("provider", "public_read") as observation:
+        return _shared_read(key, operation, source, provider, observation)
+
+
+def _shared_read(key, operation, source, provider, observation):
     # Call sites own their normalization, so only matching operations may share a receipt.
     flight_key = (key, operation.__code__)
     with _lock:
@@ -62,12 +68,14 @@ def public_read(key, operation, *, source=SOURCE, provider="data"):
         if deferred is None:
             current = _flights[flight_key] = Future()
     if deferred is not None:
+        observation.result("coalesced")
         try:
             return deferred.result(timeout=14)
         except TimeoutError:
+            observation.result("timeout")
             raise WorkspaceError(503, "This public read is still in progress. Retry shortly.")
     try:
-        result = _read(key, operation, source, provider)
+        result = _read(key, operation, source, provider, observation)
         current.set_result(result)
         return result
     except BaseException as error:
@@ -78,13 +86,15 @@ def public_read(key, operation, *, source=SOURCE, provider="data"):
             del _flights[flight_key]
 
 
-def _read(key, operation, source, provider):
-    def stale_or_error():
+def _read(key, operation, source, provider, observation):
+    def stale_or_error(reason="provider_unavailable"):
+        observation.result(reason)
         # Caller holds the lock. A later definitive failure may have removed the entry.
         current = _cache.get(key)
         if current and monotonic() - current[0] <= MAX_STALE_SECONDS:
+            observation.result("stale")
             return dict(current[1], stale=True)
-        raise WorkspaceError(503, "Public data is temporarily unavailable. Please try again shortly.")
+        raise WorkspaceError(503, "Public data is temporarily unavailable. Please try again shortly.", reason)
 
     token = object()
     with _lock:
@@ -92,9 +102,12 @@ def _read(key, operation, source, provider):
         if cached:
             _cache.move_to_end(key)
             if monotonic() - cached[0] < FRESH_SECONDS:
+                observation.result("cache_hit")
                 return cached[1]
-        if monotonic() < _retry_after.get(provider, 0) or not _capacity.acquire(blocking=False):
-            return stale_or_error()
+        if monotonic() < _retry_after.get(provider, 0):
+            return stale_or_error("rate_limited")
+        if not _capacity.acquire(blocking=False):
+            return stale_or_error("capacity")
         _latest_read[key] = token
 
     def invalidate():
@@ -120,8 +133,9 @@ def _read(key, operation, source, provider):
     except RateLimitError as error:
         with _lock:
             _retry_after[provider] = max(_retry_after.get(provider, 0), monotonic() + (error.retry_after or 30))
-            return stale_or_error()
+            return stale_or_error("rate_limited")
     except UserInputError:
+        observation.result("rejected")
         if key[0] in ("board","profile-search","detail") and key[-1]:
             discard_rejected_continuation(key[:-1], key[-1])
         invalidate()
@@ -130,7 +144,8 @@ def _read(key, operation, source, provider):
         if error.status == 400 and key[0] in ("board","profile-search","detail") and key[-1]:
             discard_rejected_continuation(key[:-1], key[-1])
             invalidate()
-            raise WorkspaceError(409, "This leaderboard cursor has expired or changed. Reload the first page.")
+            observation.result("rejected")
+            raise WorkspaceError(409, "This cursor expired or changed. Reload the first page.")
         with _lock:
             return stale_or_error()
     except WorkspaceError as error:
@@ -138,11 +153,12 @@ def _read(key, operation, source, provider):
             invalidate()
         raise
     except (UnexpectedResponseError, ValidationError) as error:
+        observation.result("incompatible_response")
         invalidate()
         raise WorkspaceError(502, "The provider response is incompatible with the expected public data contract.") from error
-    except (TimeoutError, PolymarketError):
+    except (TimeoutError, PolymarketError) as error:
         with _lock:
-            return stale_or_error()
+            return stale_or_error("timeout" if isinstance(error,TimeoutError) else "provider_unavailable")
     finally:
         with _lock:
             if _latest_read.get(key) is token:
