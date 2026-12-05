@@ -24,6 +24,7 @@ _retry_after = {}
 _latest_read = {}
 _flights = {}
 SOURCE = "Polymarket Predictions Data API v2"
+PREDICTION_CATEGORIES = ("overall", "sports", "esports")
 PNL_RANK_SCOPE = {"family":"predictions", "category":"overall", "metric":"pnl_rank"}
 
 
@@ -184,26 +185,33 @@ def leaderboard(period, cursor=None, *, category="overall", sort="pnl"):
     return public_read((*prefix,cursor), fetch)
 
 
-def pnl_standing(address, period):
+def pnl_standing(address, period, category="overall"):
     async def standing(client):
-        row = await client.get_trader_leaderboard_standing(user=address, category=PNL_RANK_SCOPE["category"], window=period)
+        row = await client.get_trader_leaderboard_standing(user=address, category=category, window=period)
         if row and row.wallet.lower() != address:
             raise UnexpectedResponseError("Returned standing belongs to another wallet.")
         return {"available": row is not None, "rank": row.pnl_rank if row else None,
                 "volume_rank": row.volume_rank if row else None, "pnl": format(row.pnl,"f") if row else None,
                 "volume": format(row.volume,"f") if row else None, "name": row.user_name if row else None}
 
-    return public_read(("standing", address, period), standing)
+    return public_read(("standing", address, period, category), standing)
 
 
-def trader(address, period):
+def profile_stats(address):
     async def profile(client):
         row = await client.get_user_stats(user=address)
+        if row and row.wallet.lower() != address:
+            raise UnexpectedResponseError("Returned statistics belong to another wallet.")
         return {"available": row is not None, "markets_traded": row.traded_market_count if row else None,
+                "biggest_win": format(row.biggest_win,"f") if row else None,
                 "profile_wallet": row.wallet.lower() if row else None,
                 "trade_count_as_of": row.all_time_pnl.timestamp.isoformat() if row and row.all_time_pnl else None,
                 "trade_count": row.all_time_pnl.trade_count if row and row.all_time_pnl else None}
 
+    return public_read(("profile", address), profile)
+
+
+def trader(address, period):
     failures = 0
     try:
         board = pnl_standing(address, period)
@@ -213,7 +221,7 @@ def trader(address, period):
         board = {}
         failures += 1
     try:
-        stats = public_read(("profile", address), profile)
+        stats = profile_stats(address)
     except WorkspaceError as error:
         if error.status != 503:
             raise

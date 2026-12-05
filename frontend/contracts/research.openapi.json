@@ -182,6 +182,20 @@
               "type": "string"
             },
             "required": false
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "overall",
+                "sports",
+                "esports",
+                "combos"
+              ]
+            }
           }
         ]
       }
@@ -352,6 +366,20 @@
               "pattern": "^0x[0-9a-f]{40}$"
             },
             "required": true
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "overall",
+                "sports",
+                "esports",
+                "combos"
+              ]
+            }
           }
         ]
       }
@@ -518,7 +546,8 @@
                 "activity",
                 "positions",
                 "closed",
-                "history"
+                "history",
+                "statistics"
               ]
             },
             "required": true
@@ -1021,6 +1050,12 @@
                   "observation_id": {
                     "type": "string",
                     "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "category": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -1693,6 +1728,12 @@
           },
           "coverage": {
             "type": "string"
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -1867,6 +1908,12 @@
           },
           "coverage": {
             "type": "string"
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -1917,7 +1964,8 @@
               "activity",
               "positions",
               "closed",
-              "history"
+              "history",
+              "statistics"
             ]
           },
           "rows": {

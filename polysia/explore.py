@@ -100,12 +100,12 @@ def perps(period, cursor=None, address=None, sort="pnl"):
     return data.public_read((*prefix,cursor), fetch, source=PERPS, provider="perps")
 
 
-def standing(family, period, address):
+def standing(family, period, address, category=None):
     if family == "perps":
         return perps(period, address=address)
 
     if family == "predictions":
-        result = data.pnl_standing(address,period)
+        result = data.pnl_standing(address,period,category or "overall")
         rows = [dict(address=address,name=result["name"] or address,rank=result["rank"],
                      pnl=result["pnl"],volume=result["volume"])] if result["available"] else []
         return {key:result[key] for key in ("source","observed_at","stale")} | {"rows":rows}
@@ -134,7 +134,7 @@ def profile_search(term, cursor):
     return data.public_read(("profile-search", term, cursor), fetch, source=GAMMA, provider="gamma")
 
 
-def metric_definitions(family,period):
+def metric_definitions(family,period,category):
     if family == "perps":
         unit, basis = "USD", "Realized PnL after trading fees and including funding. Excludes unrealized gains."
         volume_unit, volume = "USD notional", "Perps traded notional for this account and calendar window."
@@ -144,8 +144,12 @@ def metric_definitions(family,period):
         basis += " Includes Combos." if family == "predictions" else " Combos category only."
         volume_unit, volume = ("shares","Wallet share volume over the same provider window.") if family=="predictions" else (
             "unavailable","The Combos category publishes PnL only.")
-    return dict(pnl=dict(id=f"{family}.pnl.{period}.v1",unit=unit,meaning=basis),
-                volume=dict(id=f"{family}.volume.{period}.v1",unit=volume_unit,meaning=volume))
+    if family == "predictions" and category != "overall":
+        basis = basis.replace(" Includes Combos.", f" Provider topic: {category}.")
+        volume += f" Provider topic: {category}."
+    identity = family + ("." + category if category else "")
+    return dict(pnl=dict(id=f"{identity}.pnl.{period}.v1",unit=unit,meaning=basis),
+                volume=dict(id=f"{identity}.volume.{period}.v1",unit=volume_unit,meaning=volume))
 
 
 def capture_if_available(evidence, kind):
@@ -242,7 +246,7 @@ def shortlist(body):
 
 
 def dispatch(name,query):
-    fields = {"explore-board":{"family","period","sort","cursor"}, "explore-wallet":{"family","period","address"},
+    fields = {"explore-board":{"family","period","sort","cursor","category"}, "explore-wallet":{"family","period","address","category"},
               "explore-search":{"term","cursor"}, "explore-detail":{"family","address","panel","cursor"}}
     if set(query)-fields[name]:
         raise WorkspaceError(400,"This discovery query contains unsupported fields.")
@@ -263,14 +267,18 @@ def dispatch(name,query):
     sort = query.get("sort","pnl")
     if sort not in ("pnl","volume") or (family=="combos" and sort!="pnl"):
         raise WorkspaceError(400,"The requested ranking metric is unavailable for this family.")
-    scope = dict(family=family,period=period,sort=sort,definitions=metric_definitions(family,period))
+    category = query.get("category", FAMILIES[family])
+    if (family == "predictions" and category not in data.PREDICTION_CATEGORIES
+            or family != "predictions" and category != FAMILIES[family]):
+        raise WorkspaceError(400,"Choose a supported provider category for this instrument.")
+    scope = dict(family=family,category=category,period=period,sort=sort,definitions=metric_definitions(family,period,category))
     if name=="explore-wallet":
         address = store.address_value(query.get("address"))
-        page = standing(family,period,address)
+        page = standing(family,period,address,category)
         row = page["rows"][0] if page["rows"] else dict(address=address,name=address,rank=None,pnl=None,volume=None)
         evidence = dict(scope,**row,source=page["source"],observed_at=page["observed_at"],provider_at=page.get("provider_at"),
                         stale=page["stale"],standing_available=bool(page["rows"]),standing_stale=page["stale"],
-                        standing_observed_at=page["observed_at"],standing_scope=dict(family=family,category=FAMILIES[family],metric="pnl_rank"))
+                        standing_observed_at=page["observed_at"],standing_scope=dict(family=family,category=category,metric="pnl_rank"))
         token = None if page["stale"] else capture_if_available(evidence,"standing")
         coverage = "Official wallet standing." if page["rows"] else "No standing returned for this wallet and period."
         if token is None:
@@ -278,7 +286,7 @@ def dispatch(name,query):
         return dict(scope,rows=page["rows"],source=page["source"],observed_at=page["observed_at"],stale=page["stale"],
                     address=address,observation_id=token,coverage=coverage,provider_at=page.get("provider_at"),total=page.get("total"))
     page = (perps(period,cursor,sort=sort) if family=="perps"
-            else data.leaderboard(period,cursor,category=FAMILIES[family],sort=sort))
+            else data.leaderboard(period,cursor,category=category,sort=sort))
     rows = [dict(row,volume=None) for row in page["rows"]] if family=="combos" else page["rows"]
     coverage = "Top 1,000 accounts are browseable. Address lookup may reach beyond that ceiling." if family=="perps" else "One official ranking page. The total population is unknown."
     return dict(scope,rows=rows,next_cursor=page.get("next_cursor"),provider_at=page.get("provider_at"),total=page.get("total"),

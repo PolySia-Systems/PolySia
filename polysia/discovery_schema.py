@@ -212,20 +212,26 @@ def save_observation(body):
     family = body.get("family")
     period = period_value(body.get("period"))
     digest = body.get("observation_id")
-    if set(body) != {"address","family","period","observation_id"} or family not in FAMILIES or not (
+    if set(body) - {"address","family","period","observation_id","category"} or family not in FAMILIES or not (
             isinstance(digest,str) and re.fullmatch(r"[a-f0-9]{64}",digest)):
         raise WorkspaceError(400, "Select a verified standing from this research workspace.")
+    default_category = {"predictions":"overall","combos":"combos","perps":None}[family]
+    category = body.get("category", default_category)
+    if category is not None and (not isinstance(category,str) or len(category)>32):
+        raise WorkspaceError(400, "Invalid observation category.")
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(724321,5)")
         # An interrupted save can be retried after a newer standing or expiration.
         saved = db.execute("SELECT address,family,name,revision,visible FROM discovery_selections "
                            "WHERE family=%s AND address=%s AND evidence->>'observation_id'=%s "
-                           "AND evidence->>'period'=%s", (family,address,digest,period)).fetchone()
+                           "AND evidence->>'period'=%s AND coalesce(evidence->>'category',%s) IS NOT DISTINCT FROM %s",
+                           (family,address,digest,period,default_category,category)).fetchone()
         if saved:
             return selection_receipt(saved)
         latest = db.execute("SELECT id,evidence FROM discovery_observations WHERE family=%s AND address=%s "
-                            "AND kind='standing' AND period=%s AND observed_at BETWEEN now()-interval '10 minutes' "
-                            "AND now() ORDER BY observed_at DESC,id DESC LIMIT 1",(family,address,period)).fetchone()
+                            "AND kind='standing' AND period=%s AND coalesce(evidence->>'category',%s) IS NOT DISTINCT FROM %s "
+                            "AND observed_at BETWEEN now()-interval '10 minutes' "
+                            "AND now() ORDER BY observed_at DESC,id DESC LIMIT 1",(family,address,period,default_category,category)).fetchone()
         if not latest or latest[0] != digest:
             raise WorkspaceError(409, "This standing changed or expired. Refresh and review it before saving.")
         return insert_selection(db, dict(latest[1],observation_id=digest))

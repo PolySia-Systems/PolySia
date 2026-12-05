@@ -28,10 +28,24 @@ def detail_row(label, value=None, unit=None, at=None, market=None, action=None):
 
 
 def public_detail(family, address, panel, cursor, perps_get):
-    if panel not in ("activity","positions","closed","history"):
+    if panel not in ("activity","positions","closed","history","statistics"):
         raise WorkspaceError(400, "Choose an activity, positions, closed positions or history panel.")
     scope = dict(family=family, address=address, panel=panel)
     prefix = ("detail",family,address,panel)
+    if panel == "statistics":
+        if cursor:
+            raise WorkspaceError(400,"Wallet statistics are a single observation.")
+        if family != "predictions":
+            raise WorkspaceError(400,"Lifetime profile statistics do not separate these instrument families.")
+        stats = data.profile_stats(address)
+        at = stats.get("trade_count_as_of")
+        rows = [] if not stats["available"] else [
+            detail_row("Markets traded",stats["markets_traded"],"markets"),
+            detail_row("Lifetime trades",stats["trade_count"],"trades",datetime.fromisoformat(at) if at else None),
+            detail_row("Largest reported win",stats["biggest_win"],"USDC")]
+        return dict(scope,rows=rows,next_cursor=None,coverage="Lifetime public wallet statistics including Combos.",
+                    reason=None if rows else "No public wallet statistics returned.",
+                    **{k:stats[k] for k in ("source","observed_at","stale")})
     if family == "predictions" and panel == "positions":
         page = position_page({"id": "public-profile", "address":address}, cursor)
         rows = [detail_row(item["title"], item["shares"], "shares", market=item["outcome"], action=item["status"])

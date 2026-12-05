@@ -52,10 +52,12 @@ def saved_comparison(address, saved_at, evidence):
     prior = {"rank":None, "observed_at":None}
     result = dict(version=1, address=address, saved_at=saved_at.isoformat(),
                   context=None, baseline=prior, current=None, rank_change=None)
-    if (evidence.get("address") != address or evidence.get("source") != data.SOURCE or period not in PERIODS
-            or evidence.get("standing_scope") != data.PNL_RANK_SCOPE):
+    scope = evidence.get("standing_scope")
+    if (not isinstance(scope,dict) or scope.get("category") not in data.PREDICTION_CATEGORIES
+            or evidence.get("address") != address or evidence.get("source") != data.SOURCE or period not in PERIODS
+            or scope != dict(data.PNL_RANK_SCOPE,category=scope["category"])):
         return finish(result, "missing_evidence", "baseline_scope")
-    result["context"] = dict(data.PNL_RANK_SCOPE, source=data.SOURCE, period=period, unit="ordinal")
+    result["context"] = dict(scope, source=data.SOURCE, period=period, unit="ordinal")
     stamp = timestamp(evidence.get("standing_observed_at"))
     if not stamp or stamp > saved_at:
         return finish(result, "missing_evidence", "baseline_clock")
@@ -113,7 +115,7 @@ def review(address):
     if "status" in result:
         return result
     try:
-        current = data.pnl_standing(address, result["context"]["period"])
+        current = data.pnl_standing(address, result["context"]["period"], result["context"]["category"])
     except WorkspaceError as error:
         return finish(result, "missing_evidence", "current_unavailable" if error.status == 503 else "current_contract")
     return compare(result, current)

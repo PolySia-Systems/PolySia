@@ -110,6 +110,6 @@ class SelectionReview(unittest.TestCase):
                 self.assertEqual(status,200)
                 self.assertEqual(result["reason"],expected)
                 self.assertEqual(result["baseline"]["rank"],12)
-                sdk.assert_called_once_with(address,"week")
+                sdk.assert_called_once_with(address,"week","overall")
         self.assertEqual(before,store.workspace())
         self.assertEqual(account,report(run,export=True))

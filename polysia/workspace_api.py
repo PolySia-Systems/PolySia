@@ -66,7 +66,7 @@ def _dispatch(handler, method, name):
     if len(handler.path) > 8192:
         raise WorkspaceError(414, "The query is too long.")
     try:
-        query = unique_pairs(parse_qsl(urlsplit(handler.path).query, keep_blank_values=True, max_num_fields=4))
+        query = unique_pairs(parse_qsl(urlsplit(handler.path).query, keep_blank_values=True, max_num_fields=5))
     except ValueError:
         raise WorkspaceError(400, "The query is invalid.")
     if method == "POST":
