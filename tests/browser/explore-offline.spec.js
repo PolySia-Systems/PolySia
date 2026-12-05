@@ -54,6 +54,7 @@ test("isolated UI keeps scope, wallet and exact budget through an outage", async
   await page.locator("#search-results button").click();
   await expect(page.locator("#evidence")).toContainText("Unranked");
   await page.getByLabel("Simulation budget (USD)").fill("3.27");
+  await page.getByLabel("Holding preference").selectOption("exit_on_later_sale");
   await page.getByRole("button",{name:"Check budget"}).click();
   await expect(page.locator("#fit")).toContainText("$3.27");
   await page.screenshot({path:testInfo.outputPath("offline-desktop.png"),fullPage:true});
@@ -63,5 +64,5 @@ test("isolated UI keeps scope, wallet and exact budget through an outage", async
   await page.getByRole("button",{name:"Save same-budget draft"}).click();
   await expect(page).toHaveURL(base + "/#saved");
   expect(selected).toMatchObject({address:wallets[1],period:"week"});
-  expect(saved).toMatchObject({address:wallets[1],budget_usd:"3.27",entry_usd:"3.27"});
+  expect(saved).toMatchObject({address:wallets[1],budget_usd:"3.27",entry_usd:"3.27",policy:"exit_on_later_sale"});
 });

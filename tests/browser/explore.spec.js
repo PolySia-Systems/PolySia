@@ -52,6 +52,7 @@ test("public cross-instrument research and same-budget Predictions draft", {tag:
   await draft.getByRole("button",{name:"Edit"}).click();
   await expect(page.getByLabel("Budget (USD)",{exact:true})).toHaveValue("3.27");
   await expect(page.getByLabel("Per entry (USD)")).toHaveValue("3.27");
-  await expect(page.locator("#preview")).toContainText("Hold eligible positions through resolution");
+  await expect(page.getByLabel("Exit rule")).toHaveValue("exit_on_later_sale");
+  await expect(page.locator("#preview")).toContainText("On a strictly later, fresh sale");
   expect(pageErrors).toEqual([]);
 });
