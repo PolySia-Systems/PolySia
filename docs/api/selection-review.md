@@ -8,7 +8,7 @@ A comparable observation has the same canonical wallet, Predictions Data API v2 
 
 A changed rank carries a direction and number of places and invites inspection of the saved selection. The result describes two observed standings; it cannot establish a personal reason for saving, sustained performance or copy suitability. A null PnL rank in a returned standing and an absent standing at the lookup boundary have distinct reason codes. Both lack a numerical comparison. Same-response cache hits are healthy waiting. A partial saved detail with fresh rank and a missing profile can still be comparable. A standing without the required scope or observation time cannot establish a rank change.
 
-See the [independent acceptance and installed evidence](../reviews/m5-selection-review.md).
+See the [scoped acceptance evidence](../acceptance.md#requirement-map).
 
 The first save for an address wins. Later saves, reads and reviews preserve the original selection, draft revisions and run configuration. To qualify the route in an isolated installation, run `python -m unittest -v tests.test_selection_review` with `POLYSIA_TEST_DATABASE=1` and the test directory mounted as in the repository's discovery checks.
 

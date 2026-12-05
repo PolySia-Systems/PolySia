@@ -12,7 +12,7 @@ python3 tools/maintenance.py backup "$HOME/polysia-backups/workspace-001.dump" -
 
 The command writes a new owner-only file and prints one JSON receipt with its SHA-256, byte count and source project. Keep the receipt and matching application revision in protected owner records. The format is a PostgreSQL plain SQL logical dump under a versioned header. Transfer product backups over protected SSH to owner-controlled encrypted storage independent of the host and verify the copied file against the original receipt.
 
-The snapshot includes workspace settings, selections, strategy drafts, watched wallets, Shadow run state, intents, results, observations, journal, replays and database sequences. It excludes OS accounts, SSH keys, Docker configuration, provider credentials and PostgreSQL roles. Treat the archive as sensitive, including names and associated public wallet addresses. The command accepts the supported schema and Shadow mode, caps the file at 256 MiB and refuses to replace an existing filename.
+The snapshot includes workspace settings, selections, strategy drafts, watched wallets, Shadow run state, intents, results, observations, journal, shared accounts and database sequences. It excludes OS accounts, SSH keys, Docker configuration, provider credentials and PostgreSQL roles. Treat the archive as sensitive, including names and associated public wallet addresses. The command accepts the supported schema and Shadow mode, caps the file at 256 MiB and refuses to replace an existing filename.
 
 ## Restore into an independent installation
 
@@ -38,7 +38,7 @@ Inspect the selections and drafts through the protected tunnel described in the 
 
 On a checksum error, retrieve the verified copy. A rejected import rolls back and the CLI removes its generated target. If a host interruption leaves a generated target visible, verify its project identity, keep it stopped and retry in a new project from the verified copy.
 
-The operator commands cover logical recovery for the supported stored schema. A host replacement also requires protected access recovery, the application release and the independent archive. The owner can download a compatible archive from Operations. Application updates and reconciliation of actual venue obligations have separate acceptance criteria.
+The operator commands cover logical recovery for the supported stored schema. Compare the archive schema against the [current storage identity](../polysia/storage_schema.py). Recover protected data with its matching trusted release. Reconstruct verified disposable state directly from the current schema. A host replacement also requires protected access recovery, the application release and the independent archive. The owner can download a compatible archive from Operations. Application updates and reconciliation of actual venue obligations have separate acceptance criteria.
 
 ## Apply an operator-staged application update
 
