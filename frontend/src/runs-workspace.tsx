@@ -8,7 +8,7 @@ import {RunDirectory} from "./run-directory";
 
 function capacity({config,state}:IndependentRun) {
   const a=state.admission;
-  if (a) return a.entries+"/"+config.capacity.entry_intents+" entry approvals · "+
+  if (a && config.capacity.entry_intents!==undefined && config.capacity.sales_per_outcome_per_window!==undefined && config.capacity.window_ms!==undefined) return a.entries+"/"+config.capacity.entry_intents+" entry approvals · "+
     config.capacity.sales_per_outcome_per_window+" sales per holding per "+config.capacity.window_ms/60000+
     " minutes · "+a.omitted_deliveries+" omitted deliveries";
   if (state.intent_limit) return "Order limit reached · settlement and due cash returns continue";

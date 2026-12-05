@@ -13,7 +13,7 @@ test("launch, retry, reopen and control two saved revisions on one Shadow accoun
   await page.getByRole("link",{name:"Shared-account replays"}).click();
   await expect(page.getByRole("link",{name:"PolySia home"})).toHaveAttribute("href","/");
   await expect(page.getByRole("link",{name:"Discovery"})).toHaveAttribute("href","/");
-  await expect(page.getByRole("link",{name:"Shadow runs"})).toHaveAttribute("aria-current","page");
+  await expect(page.getByRole("link",{name:"Shadow runs",exact:true})).toHaveAttribute("aria-current","page");
   const first = page.getByLabel("First strategy");
   const second = page.getByLabel("Second strategy");
   const amber = first.locator("option").filter({hasText:"Amber test strategy"});

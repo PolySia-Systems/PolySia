@@ -16,10 +16,7 @@
                 "name": {"type": "string"},
                 "revision": {"type": "integer", "minimum": 0}
               },
-              "required": [
-                "name",
-                "revision"
-              ]
+              "required": ["name"]
             },
             {"type": "null"}
           ]
@@ -52,12 +49,7 @@
             "entry_intents": {"type": "integer", "minimum": 0},
             "sales_per_outcome_per_window": {"type": "integer", "minimum": 0},
             "window_ms": {"type": "integer", "minimum": 0}
-          },
-          "required": [
-            "entry_intents",
-            "sales_per_outcome_per_window",
-            "window_ms"
-          ]
+          }
         }
       },
       "required": [
