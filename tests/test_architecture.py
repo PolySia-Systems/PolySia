@@ -15,10 +15,12 @@ def imported_names(tree):
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             yield from (alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            if node.module == "polysia":
+        elif isinstance(node, ast.ImportFrom):
+            if node.level == 1 and node.module:
+                yield "polysia." + node.module
+            elif (node.level == 1 and node.module is None) or node.module == "polysia":
                 yield from ("polysia." + alias.name for alias in node.names)
-            else:
+            elif node.module:
                 yield node.module
 
 
@@ -74,3 +76,8 @@ class Architecture(unittest.TestCase):
             "shadow_cycle -> extra_adapter -> web",
             "other_route:1 introduces a second submission path",
         ])
+
+    def test_relative_imports_preserve_the_same_financial_boundary(self):
+        imports = {"shadow_worker": "from . import adapter",
+                   "adapter": "from .explore import board"}
+        self.assertEqual(violations(imports), ["shadow_worker -> adapter -> explore"])
