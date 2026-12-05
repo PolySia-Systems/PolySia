@@ -30,7 +30,7 @@ def public_trade_key(event):
 def same_source_facts(previous, event, keys):
     for field in keys:
         left, right = previous.get(field), event.get(field)
-        if field in ("price", "shares", "payout", "source_lot_size"):
+        if field in ("price", "shares", "payout"):
             left, right = decimal_text(left), decimal_text(right)
         elif field in ("transaction", "condition") and isinstance(left, str) and isinstance(right, str):
             left, right = left.lower(), right.lower()

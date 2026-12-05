@@ -41,7 +41,7 @@ test("saved selection leads to a sale-exit revision, independent copy and Shadow
   await page.getByLabel("Draft name").fill(name);
   await page.getByLabel("Budget (USD)").fill("84.50");
   await page.getByLabel("Per entry (USD)").fill("4.25");
-  await page.getByLabel("Exit rule").selectOption("3");
+  await page.getByLabel("Exit rule").selectOption("exit_on_later_sale");
   const preview=page.locator("#preview");
   await expect(preview).toContainText("Partial fills");
   await expect(preview).toContainText("$84.50");
@@ -51,18 +51,18 @@ test("saved selection leads to a sale-exit revision, independent copy and Shadow
   await page.goto("/#saved");
   const saved=page.locator("#draft-list .list-item").filter({hasText:new RegExp("^"+name+"\\s*Budget")});
   await saved.getByRole("button",{name:"Duplicate"}).click();
-  await expect(page.getByLabel("Exit rule")).toHaveValue("3");
+  await expect(page.getByLabel("Exit rule")).toHaveValue("exit_on_later_sale");
   await expect(page.getByLabel("Draft name")).toHaveValue(name+" copy");
-  await page.getByLabel("Exit rule").selectOption("1");
+  await page.getByLabel("Exit rule").selectOption("hold_to_resolution");
   await save.click();
   await expect(page.locator("#feedback")).toContainText("Draft saved.");
   const workspace=await (await request.get("/api/workspace")).json();
   const original=workspace.drafts.find(d=>d.name===name);
   const copy=workspace.drafts.find(d=>d.name===name+" copy");
-  expect([original.policy_version,copy.policy_version]).toEqual([3,1]);
+  expect([original.policy,copy.policy]).toEqual(["exit_on_later_sale","hold_to_resolution"]);
   expect(original.id).not.toBe(copy.id);
   await saved.getByRole("button",{name:"Edit"}).click();
-  await expect(page.getByLabel("Exit rule")).toHaveValue("3");
+  await expect(page.getByLabel("Exit rule")).toHaveValue("exit_on_later_sale");
   await expect(preview).toContainText("Partial fills");
   for (const width of [1366,390]) {
     await page.setViewportSize({width,height:900});
@@ -74,7 +74,7 @@ test("saved selection leads to a sale-exit revision, independent copy and Shadow
   await expect(page.locator("#run-evidence h3")).toHaveText(name);
   await expect(page.locator("#run-evidence")).toContainText("Exit on a later observed sale");
   const evidence=await (await request.get(await page.getByRole("link",{name:"Download evidence"}).getAttribute("href"))).json();
-  expect(evidence.config).toMatchObject({budget:"84.50",entry:"4.25",policy:3,draft:{id:original.id,revision:1}});
+  expect(evidence.config).toMatchObject({budget:"84.50",entry:"4.25",policy:"exit_on_later_sale",draft:{id:original.id,revision:1}});
   expect(evidence.state.supervised).toBe(false);
   await info.attach("saved-run-reconciliation",{body:JSON.stringify({name,original:original.id,copy:copy.id,
     revision:original.revision,policy:evidence.config.policy,supervised:evidence.state.supervised,run:evidence.run}),
@@ -83,21 +83,21 @@ test("saved selection leads to a sale-exit revision, independent copy and Shadow
 test("an unsupported saved policy and a mismatched save receipt cannot start Shadow",async ({page})=>{
   const address="0x"+"7".repeat(40);
   const draft={id:"10000000-0000-4000-8000-000000000077",revision:1,address,name:"Original",
-    budget_usd:"50.00",entry_usd:"5.00",policy_version:7,preview:"Original rules"};
+    budget_usd:"50.00",entry_usd:"5.00",policy:7,preview:"Original rules"};
   const activations=[];
   await page.route("**/api/workspace",r=>r.fulfill({json:{period:"week",revision:1,selections:[{address,name:"Trader"}],drafts:[draft]}}));
   await page.route("**/api/preview",r=>r.fulfill({json:{preview:"Sale exit rules"}}));
-  await page.route("**/api/draft",r=>r.fulfill({json:{...r.request().postDataJSON(),revision:1,policy_version:1,preview:"Hold"}}));
+  await page.route("**/api/draft",r=>r.fulfill({json:{...r.request().postDataJSON(),revision:1,policy:"hold_to_resolution",preview:"Hold"}}));
   await page.route("**/api/activate",r=>{activations.push(r.request().postDataJSON());return r.fulfill({json:{}})});
   await page.goto("/#saved");
   await page.getByRole("button",{name:"Start Shadow"}).click();
   await expect(page.locator("#feedback")).toContainText("unsupported or incomplete");
   await page.getByRole("button",{name:"New draft"}).click();
-  await page.getByLabel("Exit rule").selectOption("3");
+  await page.getByLabel("Exit rule").selectOption("exit_on_later_sale");
   await page.getByRole("button",{name:"Save draft",exact:true}).click();
   await expect(page.getByRole("alert")).toContainText("Could not verify the saved revision.");
   await expect(page.locator("#editor").getByRole("button",{name:"Start Shadow"})).toHaveCount(0);
-  await expect(page.getByLabel("Exit rule")).toHaveValue("3");
+  await expect(page.getByLabel("Exit rule")).toHaveValue("exit_on_later_sale");
   await page.getByRole("button",{name:"Refresh saved workspace"}).click();
   await expect(page.locator("#feedback")).toContainText("Saved workspace refreshed.");
   expect(activations).toEqual([]);

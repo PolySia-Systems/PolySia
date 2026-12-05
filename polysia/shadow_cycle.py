@@ -6,6 +6,7 @@ import re
 
 from psycopg.types.json import Jsonb
 
+from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.foundation import connect, validate_mode
 from polysia.public_identity import public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, ordinary_room, quarantined_future_sale, remember_omitted_sale
@@ -17,7 +18,6 @@ MICRO = D("0.000001")
 MAX_DELAY_MS = 30_000
 MAX_INTENTS = 64
 MAX_OBSERVATIONS = 512
-EXIT_OBSERVATIONS = 64
 
 
 def fee(notional):
@@ -144,7 +144,7 @@ def hold_conflicting_payouts(run_id, rows, generation, when, metadata):
         for asset, lot in state["lots"].items():
             detail = metadata.get(lot.get("condition"))
             events = payouts.get(asset, ())
-            if cfg["policy"] == 3:
+            if cfg["policy"] == EXIT_ON_LATER_SALE:
                 events = [row for row in events if not terminal_identity_issue(row, lot)]
             if (not events and not detail) or asset in state.get("disputes", {}):
                 continue
@@ -198,7 +198,7 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
         check_generation(state, generation)
         if cfg["source"] != source or cfg["leader"] != event["leader"]:
             raise ValueError("Input source or leader differs from run snapshot")
-        if side == "RESOLVE" and cfg["policy"] == 3:
+        if side == "RESOLVE" and cfg["policy"] == EXIT_ON_LATER_SALE:
             issue = terminal_identity_issue(event, state["lots"].get(asset))
             if issue:
                 return omit_delivery(db, run_id, state, event, issue)
@@ -213,15 +213,15 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
             existing = next((row for row in candidates if public_trade_key(row[0]) == trade_key), None)
         if existing:
             # Delivery time and a later book can differ on an overlap. Source facts must agree.
-            keys = ("source_ms", "asset", "side", "price", "shares", "payout", "leader", "source_lot", "source_lot_size")
-            if cfg["policy"] == 3:
+            keys = ("source_ms", "asset", "side", "price", "shares", "payout", "leader")
+            if cfg["policy"] == EXIT_ON_LATER_SALE:
                 keys += ("condition", "outcome_index", "transaction")
             if source == "public" and side == "RESOLVE":
                 # Providers can refresh the same terminal result at a later update time.
                 keys = tuple(field for field in keys if field != "source_ms")
             if not same_source_facts(existing[0], event, keys):
                 cancel_sale = False
-                if cfg["policy"] == 3 and state["pending"]:
+                if cfg["policy"] == EXIT_ON_LATER_SALE and state["pending"]:
                     pending_source = db.execute("SELECT intent->>'source_id' FROM shadow_intents WHERE id=%s",
                                                 (state["pending"],)).fetchone()[0]
                     cancel_sale = pending_source == existing[0]["id"]
@@ -231,7 +231,7 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
                 append(db, run_id, "conflicting_identity", when, dict(source_id=event["id"]))
                 return "conflicting observation identity; resume after review"
             return "duplicate"
-        if cfg["policy"] == 3:
+        if cfg["policy"] == EXIT_ON_LATER_SALE:
             usage = state["admission"]
             limit = usage.get("entry_capture_closed") or ordinary_room(cfg, state, event)
             if limit:
@@ -282,19 +282,10 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
             lot = state["lots"].get(asset)
             final_resolution = side == "RESOLVE" and lot and not lot["resolved"]
             due_tick = side == "TICK" and any(item["due_ms"] <= when for item in state["receivables"])
-            reduction = (side == "SELL" and lot and not lot["resolved"] and D(lot["size"]) > 0
-                         and cfg["policy"] == 2 and lot["source_lot"] == event.get("source_lot"))
-            if reduction and state.get("tail_sales", 0) < EXIT_OBSERVATIONS:
-                state["tail_sales"] = state.get("tail_sales", 0) + 1
-                save(db, run_id, state)
-            elif not final_resolution and not due_tick:
-                if reduction and not state.get("truncated"):
-                    state["truncated"] = True
-                    append(db, run_id, "copy_result_truncated", when, dict(reason="exit observation limit", source_id=event["id"]))
-                    save(db, run_id, state)
+            if not final_resolution and not due_tick:
                 return "run observation limit; entries closed, settlement monitored"
         record_observation(db, run_id, event)
-        cutoff = state["floor_ms"] if side == "BUY" or cfg["policy"] == 3 else cfg["start_ms"]
+        cutoff = state["floor_ms"] if side == "BUY" or cfg["policy"] == EXIT_ON_LATER_SALE else cfg["start_ms"]
         if observed > when or (side != "RESOLVE" and (observed <= cutoff or when < state["cursor_ms"])):
             if "admission" in state:
                 save(db, run_id, state)
@@ -388,7 +379,7 @@ def decide(db, run_id, cfg, state, event, superseded):
         if state["pending"]:
             pending = db.execute("SELECT intent FROM shadow_intents WHERE id=%s", (state["pending"],)).fetchone()[0]
             if pending["asset"] == asset:
-                cancel_unsent(db, run_id, state, "terminal resolution", when, include_sale=cfg["policy"] == 3)
+                cancel_unsent(db, run_id, state, "terminal resolution", when, include_sale=cfg["policy"] == EXIT_ON_LATER_SALE)
                 if state["pending"]:
                     recover_locked(db, run_id, cfg, state)
                 lot = state["lots"].get(asset)
@@ -408,7 +399,7 @@ def decide(db, run_id, cfg, state, event, superseded):
         return None
     if event.get("unsupported"):
         return event["unsupported"]
-    sale_trigger = cfg["policy"] == 3
+    sale_trigger = cfg["policy"] == EXIT_ON_LATER_SALE
     if sale_trigger:
         identity_issue = sale_policy_identity(event, public=cfg["source"] == "public")
         if identity_issue:
@@ -441,30 +432,6 @@ def decide(db, run_id, cfg, state, event, superseded):
                 return "sale identity may repeat omitted future evidence; coverage gap, wait for a distinct sale"
             if omitted_sale(lot, event):
                 return "sale at or before omitted source evidence; wait for a later eligible sale"
-    if cfg["policy"] == 2 and not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,120}", str(event.get("source_lot") or "")):
-        return "missing source lot attribution"
-    if side == "BUY" and cfg["policy"] == 2 and not event.get("source_lot_size"):
-        return "missing total size of attributed source lot"
-    if side == "SELL" and lot and cfg["policy"] == 2 and event["source_lot"] != lot["source_lot"]:
-        return "sale belongs to another source lot"
-    if side == "SELL" and cfg["policy"] == 2 and lot and not lot["resolved"]:
-        anchor = lot["source_entry_ms"]
-        if anchor is None or event["source_ms"] <= anchor:
-            return "sale precedes copied entry or source ordering is ambiguous"
-        # Source disposal and executable follower liquidity are separate facts.
-        quantity = number(event["shares"])
-        lot["source_sold"] = str(min(D(lot["source_qty"]), D(lot["source_sold"]) + quantity))
-    if side == "SELL" and cfg["policy"] == 2 and state["pending"]:
-        pending = db.execute("SELECT intent FROM shadow_intents WHERE id=%s", (state["pending"],)).fetchone()[0]
-        if pending["asset"] == asset and pending["source_lot"] == event["source_lot"]:
-            if pending["side"] == "BUY":
-                anchor = pending["source_entry_ms"]
-                if anchor is None or event["source_ms"] < anchor:
-                    return "sale predates pending source entry"
-                # An equal timestamp cannot establish that an unsent entry is safe.
-                cancel_unsent(db, run_id, state, "subsequent or concurrent leader sale", when)
-        if state["pending"] and pending["side"] == "SELL":
-            recover_locked(db, run_id, cfg, state)
     if when - event["source_ms"] > MAX_DELAY_MS:
         return "leader observation exceeded 30-second delay"
     if state["pending"]:
@@ -476,7 +443,7 @@ def decide(db, run_id, cfg, state, event, superseded):
             return "first entry already attempted for outcome"
         if D(cfg["entry"]) > D(state["cash"]):
             return "fixed entry exceeds remaining spendable cash"
-    elif cfg["policy"] not in (2, 3) or not lot or D(lot["size"]) == 0:
+    elif not sale_trigger or not lot or D(lot["size"]) == 0:
         return "policy holds through resolution or has no copied exposure"
 
     book = event.get("book")
@@ -486,31 +453,19 @@ def decide(db, run_id, cfg, state, event, superseded):
     if reason:
         return reason
     minimum = number(book["minimum"], places=2)
-    leader_qty = number(event["shares"])
-    denominator = leader_qty
-    if cfg["policy"] == 2 and side == "BUY":
-        denominator = number(event["source_lot_size"])
-        if denominator < leader_qty:
-            return "source fragment exceeds attributed source lot"
     if db.execute("SELECT 1 FROM shadow_intents WHERE run_id=%s AND asset=%s "
                   "AND intent->'book'->>'source_ms'=%s AND NOT(coalesce(result, '{}'::jsonb) ? 'suppressed')",
                   (run_id, asset, str(book["source_ms"]))).fetchone():
         return "snapshot already allocated; wait for fresh follower liquidity"
     if side == "BUY":
         size, reserve = fixed_entry(D(cfg["entry"]), limit)
-    elif sale_trigger:
+    else:
         size = D(lot["size"])
         reserve = D(0)
-    else:
-        # The v2 denominator is the source lot recorded at first entry. Never infer
-        # whole-wallet inventory, or compound percentages against a shrinking position.
-        target = (D(lot["original_size"]) * D(lot["source_sold"]) / D(lot["source_qty"])).quantize(CENT, rounding=ROUND_DOWN)
-        sold = D(lot["original_size"]) - D(lot["size"])
-        size = min(D(lot["size"]), max(D(0), target - sold))
-        reserve = D(0)
+
     if size < minimum:
         return "rounded size below market minimum"
-    if cfg["policy"] == 3:
+    if cfg["policy"] == EXIT_ON_LATER_SALE:
         limits = cfg["capacity"]
         if side == "BUY":
             if state["admission"]["entries"] >= limits["entry_intents"]:
@@ -529,10 +484,9 @@ def decide(db, run_id, cfg, state, event, superseded):
         return "intent limit reached; copy result truncated, settlement monitored"
     intent_id = str(uuid4())
     intent = dict(id=intent_id, side=side, asset=asset, size=str(size), limit=str(limit), book=book,
-                  reserve=str(reserve), source_id=event["id"], source_entry_ms=event["source_ms"], source_lot=event.get("source_lot"), source_qty=str(denominator), received_ms=when,
+                  reserve=str(reserve), source_id=event["id"], source_entry_ms=event["source_ms"],
+                  received_ms=when, book_model=cfg["book_model"],
                   condition=event.get("condition"), outcome_index=event.get("outcome_index"))
-    if sale_trigger:
-        intent.update(book_model=cfg["book_model"], source_lot=None, source_qty=None)
     db.execute("INSERT INTO shadow_intents(id,run_id,asset,intent) VALUES (%s,%s,%s,%s)",
                (intent_id, run_id, asset, Jsonb(intent)))
     state.update(pending=intent_id, reserved=str(reserve))
@@ -546,7 +500,7 @@ def recover(run_id, *, generation=None):
     with connect() as db:
         cfg, state = read(db, run_id, locked=True)
         check_generation(state, generation)
-        if cfg["source"] == "public" and cfg["policy"] == 3 and state["pending"] and not isinstance(generation, PollOwner):
+        if cfg["source"] == "public" and cfg["policy"] == EXIT_ON_LATER_SALE and state["pending"] and not isinstance(generation, PollOwner):
             side = db.execute("SELECT intent->>'side' FROM shadow_intents WHERE id=%s",
                               (state["pending"],)).fetchone()[0]
             if side == "BUY":
@@ -566,9 +520,9 @@ def recover_locked(db, run_id, cfg, state):
     if cfg["source"] == "public":
         checked = now_ms()
         oldest = intent["received_ms"]
-        if cfg["policy"] == 3:
+        if cfg["policy"] == EXIT_ON_LATER_SALE:
             oldest = min(intent["source_entry_ms"], intent["book"]["source_ms"], oldest)
-        if (intent["side"] == "BUY" or cfg["policy"] == 3) and checked - oldest > MAX_DELAY_MS:
+        if (intent["side"] == "BUY" or cfg["policy"] == EXIT_ON_LATER_SALE) and checked - oldest > MAX_DELAY_MS:
             cancel_unsent(db, run_id, state, "expired follower book before matching", checked, include_sale=True)
             save(db, run_id, state)
             return "expired"
@@ -591,9 +545,6 @@ def recover_locked(db, run_id, cfg, state):
                                              source_entry_ms=intent["source_entry_ms"],
                                              condition=intent.get("condition"), outcome_index=intent.get("outcome_index"),
                                              cost_basis_usd=str(gross + cost), resolved=False)
-        if cfg["policy"] != 3:
-            state["lots"][intent["asset"]].update(source_qty=intent["source_qty"], source_sold="0",
-                                                 source_lot=intent["source_lot"])
     else:
         lot = state["lots"][intent["asset"]]
         if size > D(lot["size"]):

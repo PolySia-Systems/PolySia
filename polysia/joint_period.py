@@ -9,37 +9,16 @@ from polysia.shadow_period import Ledger, bounds, number, period_amount
 
 FLOWS = ("buy_gross_usd", "sale_gross_usd", "fees_usd", "returned_usd")
 SUPPRESSED = {"unsent_entry_suppressed", "unsent_buy_suppressed", "unsent_sell_suppressed"}
-# Pre-booking-schema decisions used their operator-facing reason as the only discriminator.
-# A new/unknown reason cannot be classified from its event index or final cash alone.
-LEGACY_NON_POSTINGS = {
-    "already resolved", "settlement clock", "outside replay window", "v1 holds through resolution",
-    "unsupported source evidence", "paused or outside entry window", "no unresolved copied exposure",
-    "sale precedes copied entry or source ordering is ambiguous", "sale outcome identity differs from copied holding",
-    "resolved or already attempted outcome", "a later or concurrent sale supersedes this entry",
-    "leader observation exceeded 30-second delay", "new snapshot predates or coincides with prior simulated consumption",
-    "snapshot already allocated; wait for fresh follower liquidity", "shared ask depth exhausted", "shared bid depth exhausted",
-    "fixed entry exceeds remaining strategy budget or shared cash", "fixed entry exceeds shared outcome exposure limit",
-    "rounded IOC below market minimum", "missing or invalid trade outcome identity", "missing or invalid public trade identity",
-    "missing or stale follower book timing", "incomplete follower book level", "invalid spread or price increment",
-    "book has no executable two-sided depth", "no executable ask depth", "no executable bid depth",
-    "price exceeds zero adverse deviation from leader", "settlement disputed; shared entries and affected outcome held",
-    "conflicting public evidence", "future source evidence", "invalid or conflicting terminal evidence; inspect the shared holding",
-    "unsupported action", "receipt predates committed shared decisions", "expired, incomplete or terminal public evidence",
-    "trade no longer verified by this public observation poll", "invalid or missing public execution evidence",
+FINANCIAL_EFFECTS = {
+    "activation": "activate",
+    "approved": "reserve",
+    "matched": "match",
+    "modeled resolution": "resolve",
+    "capital_return": "return",
+    "settlement_disputed": "dispute",
+    **dict.fromkeys(SUPPRESSED, "cancel"),
 }
 ZERO = Decimal(0)
-
-
-def nonposting(row, event):
-    if not event:
-        return False
-    if "financial_effect" in row:
-        return row["financial_effect"] == "none"
-    kind = row["kind"]
-    if kind in LEGACY_NON_POSTINGS:
-        return True
-    return (event["side"] == "UNSUPPORTED" and kind == event.get("reason")
-            and kind.startswith("unsupported participant activity "))
 
 
 class SharedJournal:
@@ -50,10 +29,7 @@ class SharedJournal:
         self.starting_cash = ZERO
         self.members = {key: Ledger() for key in config["members"]}
         self.terminal = {}
-        # Older approvals saved the intent details on the disposition or the outstanding reservation.
-        self.intents = {(row["member"], row["source_id"]):row for row in [*state["journal"], state["pending"]]
-                        if row and row.get("order")}
-        self.orders = {row["order"]["id"]:row["order"] for row in self.intents.values()}
+        self.approvals = {}
 
     def event(self, row):
         if "event_index" not in row:
@@ -71,7 +47,10 @@ class SharedJournal:
 
     def apply(self, row, event):
         kind = row["kind"]
-        member_id = row.get("member")
+        effect = row["financial_effect"]
+        if effect != FINANCIAL_EFFECTS.get(kind, "none"):
+            raise ValueError("Unsupported financial journal entry")
+        member_id = row["member"]
         member = self.members[member_id] if member_id is not None else None
         if kind == "activation":
             self.starting_cash = number(self.request["starting_cash_usd"])
@@ -80,17 +59,22 @@ class SharedJournal:
         elif kind == "approved":
             if any(m.pending for m in self.members.values()) or member is None or not event:
                 raise ValueError("Reservation overlaps another intent or lacks attribution")
-            if row.get("intent_id"):
-                identity, reserve = row["intent_id"], row["reserve_usd"]
-            else:
-                saved = self.intents[(member_id,row["source_id"])]
-                identity, reserve = saved["order"]["id"], saved["reserve_usd"]
-            member.post(kind, dict(id=identity, reserve=reserve, side=event["side"], asset=event["asset"]))
+            identity, reserve = row["intent_id"], row["reserve_usd"]
+            if (not isinstance(identity, str) or not identity or identity in self.approvals
+                    or row["asset"] != event["asset"] or row["side"] != event["side"]
+                    or row["side"] not in ("BUY", "SELL")
+                    or (number(reserve) <= ZERO if row["side"] == "BUY" else number(reserve) != ZERO)):
+                raise ValueError("Invalid shared order approval")
+            self.approvals[identity] = row
+            member.post(kind, dict(id=identity, reserve=reserve, side=row["side"], asset=row["asset"], size=row["size"]))
             if number(reserve) > min(self.cash(), member.cash):
                 raise ValueError("Reservation exceeds shared cash or the strategy allocation")
         elif kind == "matched" or kind in SUPPRESSED:
             order = row["order"]
-            if member is None or member.pending.get(order["id"]) != (order["asset"],order["side"],number(row["reserve_usd"])):
+            approval = self.approvals[order["id"]]
+            disposition = (order["asset"], order["side"], number(row["reserve_usd"]), number(order["size"]))
+            if (member is None or row["source_id"] != approval["source_id"] or member_id != approval["member"]
+                    or member.pending.get(order["id"]) != disposition):
                 raise ValueError("Disposition does not match the attributed approved intent")
             if kind in SUPPRESSED:
                 member.post("unsent_entry_suppressed", dict(intent_id=order["id"]))
@@ -119,7 +103,7 @@ class SharedJournal:
                 raise ValueError("Disputed capital does not match the attributed returns")
             for account in self.members.values():
                 account.post(kind, row)
-        elif not nonposting(row, event):
+        elif event is None:
             raise ValueError("Unsupported financial journal entry")
 
     def snapshot(self):
@@ -131,8 +115,8 @@ class SharedJournal:
             allocations[key] = dict(available_usd=saved["cash_usd"], **{k:saved[k] for k in (
                 "reserved_usd", "receivable_usd", "pending_intents", "assets", *FLOWS)})
             allocations[key]["commitments"] = {identity:dict(asset=asset, side=side,
-                requested_units=period_amount(number(self.orders[identity]["size"])), reserved_usd=period_amount(reserve))
-                for identity,(asset,side,reserve) in member.pending.items()}
+                requested_units=period_amount(units), reserved_usd=period_amount(reserve))
+                for identity,(asset,side,reserve,units) in member.pending.items()}
             for field in totals:
                 totals[field] += Decimal(saved[field])
             pending += saved["pending_intents"]
@@ -160,53 +144,21 @@ class SharedJournal:
                             holding.returned != number(lot["settlement_shares"])*number(lot["payout"]))):
                     raise ValueError("Attributed holding disagrees with the saved lot")
             pending = state["pending"]
-            expected = {} if not pending or pending["member"] != key else {
-                pending["order"]["id"]:(pending["order"]["asset"],pending["order"]["side"],number(pending["reserve_usd"]))}
+            expected = {}
+            if pending and pending["member"] == key:
+                order = pending["order"]
+                approval = self.approvals[order["id"]]
+                if approval["source_id"] != pending["source_id"] or approval["member"] != key:
+                    raise ValueError("Outstanding approval disagrees with the saved order")
+                expected[order["id"]] = (order["asset"], order["side"], number(pending["reserve_usd"]), number(order["size"]))
             if member.pending != expected:
                 raise ValueError("Outstanding approval disagrees with the saved reservation")
-
-
-def common(left, right):
-    """Keep the values identical at every possible posting prefix of a historical boundary."""
-    if isinstance(left, dict) and isinstance(right, dict):
-        return {key:common(left.get(key), right.get(key)) for key in left.keys() | right.keys()}
-    if isinstance(left,str) and isinstance(right,str) and left != right:
-        try:
-            if Decimal(left) == Decimal(right):
-                return left
-        except ArithmeticError:
-            pass
-    return left if left == right else None
 
 
 def activity(opening, closing):
     def delta(a, b):
         return {k:period_amount(Decimal(b[k])-Decimal(a[k])) if a[k] is not None and b[k] is not None else None for k in FLOWS}
     return dict(delta(opening, closing), members={k:delta(a, closing["members"][k]) for k,a in opening["members"].items()})
-
-
-def time_ranges(rows, start, as_of, forward):
-    # Source receipt gives a lower bound for legacy forward actions. A subsequent dated
-    # booking or this frozen read bounds them above. Never date a recovery at its original quote.
-    ranges = []
-    lower = start
-    for row in rows:
-        stamp = row.get("booked_ms")
-        if stamp is None and not forward:
-            stamp = max(lower, row["received_ms"])
-        floor = stamp if stamp is not None else row["received_ms"]
-        if type(floor) is not int or (stamp is not None and (floor < lower or floor > as_of)):
-            raise ValueError("Journal clock contradicts the saved account chronology")
-        lower = max(lower, floor)
-        ranges.append([lower, stamp])
-    upper = as_of
-    for interval in reversed(ranges):
-        if interval[1] is not None:
-            upper = interval[1]
-        interval[1] = upper
-        if interval[0] > upper:
-            raise ValueError("Journal time bounds contradict the recorded posting order")
-    return ranges
 
 
 def period_report(run, request, cfg, state, first, last, captured_ms):
@@ -218,9 +170,9 @@ def period_report(run, request, cfg, state, first, last, captured_ms):
               "time_basis":"Forward journal booking time in UTC" if forward else "Simulated replay clock in UTC",
               "status":"reconciled", "limitations":notes, "opening":None, "closing":None,
               "activity":None, "decisions":[], "valuation":"Shares are unmarked. Purchase cost includes buy fees."}
-    result = dict(joint_replay=str(run), version=joint_shadow.state_version(state), mode=cfg["mode"],
+    result = dict(shared_account_id=str(run), version=joint_shadow.state_version(state), mode=cfg["mode"],
                   member_names={key:m["name"] for key,m in cfg["members"].items()}, period=period,
-                  policy={k:cfg.get(k) for k in ("engine","model_version","fee_model","settlement_model","snapshot_sha256")},
+                  policy={k:cfg.get(k) for k in ("engine","evidence_model","fee_model","settlement_model","snapshot_sha256")},
                   revisions=request["revisions"])
     if start > as_of:
         period["status"] = "incomplete"
@@ -239,47 +191,42 @@ def period_report(run, request, cfg, state, first, last, captured_ms):
             raise ValueError("Strategy allocations disagree with the frozen revisions")
         ledger = SharedJournal(request, cfg, state)
         activation = request["start_ms"]
-        rows = [dict(kind="activation", booked_ms=activation, received_ms=activation), *state["journal"]]
-        intervals = time_ranges(rows, activation, as_of, forward)
-        boundaries = (start, min(stop, as_of+1))
-        projected = [None, None]
-        ambiguous = False
-        for seq in range(len(rows)+1):
-            # Sequence is authoritative even when multiple actions share a millisecond.
-            earliest = intervals[seq-1][0] if seq else -1
-            latest_next = intervals[seq][1] if seq < len(rows) else as_of+1
-            for i, boundary in enumerate(boundaries):
-                if earliest < boundary <= latest_next:
-                    snap = ledger.snapshot()
-                    if projected[i] is None:
-                        projected[i] = snap
-                    else:
-                        ambiguous = True
-                        projected[i] = common(projected[i], snap)
-            if seq == len(rows):
-                break
-            row = rows[seq]
+        before_activation = ledger.snapshot()
+        ledger.apply(dict(kind="activation", financial_effect="activate", member=None), None)
+        opening = closing = None
+        if start <= activation:
+            opening = before_activation
+        if stop <= activation:
+            closing = before_activation
+        previous = activation
+        for seq, row in enumerate(state["journal"], 1):
+            if type(row["received_ms"]) is not int or row["received_ms"] <= 0:
+                raise ValueError("Invalid journal receipt time")
+            booked = row["booked_ms"]
+            if type(booked) is not int or not previous <= booked <= as_of:
+                raise ValueError("Journal clock contradicts the saved account chronology")
+            previous = booked
+            if opening is None and booked >= start:
+                opening = ledger.snapshot()
+            if closing is None and booked >= stop:
+                closing = ledger.snapshot()
             event = ledger.event(row)
-            low, high = intervals[seq]
-            if high >= start and low < stop:
+            if start <= booked < stop:
                 order = row.get("order", {})
-                saved = ledger.intents.get((row.get("member"),row.get("source_id")), {}) if row["kind"] == "approved" else {}
-                period["decisions"].append(dict(sequence=seq, kind=row["kind"], member=row.get("member"),
+                period["decisions"].append(dict(sequence=seq, kind=row["kind"], member=row["member"],
                     asset=row.get("asset") or order.get("asset") or (event or {}).get("asset"),
-                    source_id=row.get("source_id"), occurred_ms=low if low == high else None,
-                    earliest_ms=low, latest_ms=high, intent_id=row.get("intent_id") or order.get("id") or saved.get("order",{}).get("id"),
-                    evidence=row, observation=event))
+                    source_id=row.get("source_id"), occurred_ms=booked,
+                    intent_id=row.get("intent_id") or order.get("id"), evidence=row, observation=event))
             ledger.apply(row, event)
         ledger.check_current(state)
-        period["opening"], period["closing"] = projected
-        period["activity"] = activity(*projected)
-        if ambiguous:
-            period["status"] = "incomplete"
-            notes.append("A legacy forward record lacks its booking time. Boundary values that vary across possible postings are unknown.")
-        elif any(row["occurred_ms"] is None for row in period["decisions"]):
-            notes.append("Legacy forward decisions have bounded booking times. The recorded bounds place them within this period.")
+        if opening is None:
+            opening = ledger.snapshot()
+        if closing is None:
+            closing = ledger.snapshot()
+        period["opening"], period["closing"] = opening, closing
+        period["activity"] = activity(opening, closing)
     except (ValueError, KeyError, TypeError, ArithmeticError, IndexError, AttributeError) as exc:
-        period.update(status="incomplete", opening=None, closing=None, activity=None)
+        period.update(status="incomplete", opening=None, closing=None, activity=None, decisions=[])
         notes.append(f"Could not reconcile the saved shared journal: {exc}")
     return result
 
@@ -289,7 +236,7 @@ def report(run, first, last):
     bounds(first, last)
     with connect() as db:
         row = db.execute("SELECT request,config,state,floor(extract(epoch FROM statement_timestamp())*1000)::bigint "
-                         "FROM shadow_joint_replays WHERE id=%s", (run,)).fetchone()
+                         "FROM shadow_shared_accounts WHERE id=%s", (run,)).fetchone()
     if row is None:
         raise ValueError("Shared account not found")
     request, config, state, captured = row

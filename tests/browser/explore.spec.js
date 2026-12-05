@@ -39,11 +39,7 @@ test("public cross-instrument research and same-budget Predictions draft", {tag:
   await family.selectOption("predictions");
   await expect(rows.first()).toBeVisible({timeout:30000});
   await page.getByLabel("Simulation budget (USD)").fill("3.27");
-  await page.getByLabel("Holding preference").selectOption("exit");
-  await page.getByRole("button",{name:"Check budget"}).click();
-  await expect(page.locator("#fit")).toContainText("No policy match");
-  await expect(page.locator("#fit")).toContainText("$3.27");
-  await page.getByLabel("Holding preference").selectOption("hold");
+  await page.getByLabel("Holding preference").selectOption("exit_on_later_sale");
   await page.getByRole("button",{name:"Check budget"}).click();
   await expect(page.locator("#fit")).toContainText("wallet activities inspected",{timeout:30000});
   await expect(page.locator("#fit")).toContainText("$3.27");
@@ -56,6 +52,7 @@ test("public cross-instrument research and same-budget Predictions draft", {tag:
   await draft.getByRole("button",{name:"Edit"}).click();
   await expect(page.getByLabel("Budget (USD)",{exact:true})).toHaveValue("3.27");
   await expect(page.getByLabel("Per entry (USD)")).toHaveValue("3.27");
-  await expect(page.locator("#preview")).toContainText("Hold eligible positions through resolution");
+  await expect(page.getByLabel("Exit rule")).toHaveValue("exit_on_later_sale");
+  await expect(page.locator("#preview")).toContainText("On a strictly later, fresh sale");
   expect(pageErrors).toEqual([]);
 });

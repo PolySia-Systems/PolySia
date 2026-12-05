@@ -2,7 +2,7 @@ import {test,expect} from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
 test("create, reconcile and explicitly control two revisioned strategies on one forward account",async ({page,request},info)=>{
-  const choices=(await (await request.get("/api/workspace")).json()).drafts.filter(d=>d.policy_version===3);
+  const choices=(await (await request.get("/api/workspace")).json()).drafts.filter(d=>d.policy==="exit_on_later_sale");
   expect(choices.length,"Seed two saved later-sale drafts in the disposable browser project").toBeGreaterThanOrEqual(2);
   const [a,b]=choices;
   await page.goto("/#runs");
@@ -23,9 +23,9 @@ test("create, reconcile and explicitly control two revisioned strategies on one 
   await create.click();
   await expect(page.getByRole("alert")).toContainText("same settings");
   await create.click();
-  await expect(page).toHaveURL(new RegExp("forward="+sent.replay));
+  await expect(page).toHaveURL(new RegExp("forward="+sent.shared_account_id));
   await expect(page.getByRole("heading",{name:"Public monitoring off"})).toBeVisible();
-  expect((await (await request.get("/api/joint-list")).json()).replays.filter(r=>r.id===sent.replay)).toHaveLength(1);
+  expect((await (await request.get("/api/joint-list")).json()).accounts.filter(r=>r.id===sent.shared_account_id)).toHaveLength(1);
   const resume=page.getByRole("button",{name:"Resume entries for "+a.name});
   const stop=page.getByRole("button",{name:"Stop monitoring and pause entries"});
   await expect(resume).toBeDisabled();
@@ -62,14 +62,14 @@ test("create, reconcile and explicitly control two revisioned strategies on one 
   const response=page.waitForResponse(r=>r.url().includes("/api/joint-period?"));
   await page.getByRole("button",{name:"Show period report"}).press("Enter");
   const period=await (await response).json();
-  expect(period.joint_replay).toBe(sent.replay);
+  expect(period.shared_account_id).toBe(sent.shared_account_id);
   expect(period.mode).toBe("joint_shadow_forward");
   expect(Number(period.period.closing.cash_usd)).toBe(25);
   await expect(page.getByRole("heading",{name:"Account balances"})).toBeVisible();
   await page.getByRole("link",{name:"Back to shared account"}).click();
   await page.getByRole("link",{name:"All shared accounts"}).click();
   await expect(page.getByRole("link",{name:a.name+" + "+b.name}).or(page.getByRole("link",{name:b.name+" + "+a.name})).first()).toBeVisible();
-  await info.attach("shared-account",{body:JSON.stringify({id:sent.replay,revisions:sent.drafts,starting:stopped.request.starting_cash_usd,
+  await info.attach("shared-account",{body:JSON.stringify({id:sent.shared_account_id,revisions:sent.drafts,starting:stopped.request.starting_cash_usd,
     limit:stopped.request.asset_cap_usd,cash:stopped.state.cash_usd,supervised:stopped.state.supervised,polls:stopped.state.poll_count}),
     contentType:"application/json"});
 });

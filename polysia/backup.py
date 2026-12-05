@@ -10,7 +10,8 @@ import tempfile
 
 import psycopg
 
-from polysia.backup_contract import CHECK, HEADER, MAX_BYTES, TABLES
+from polysia.backup_contract import CHECK, HEADER, MAX_BYTES
+from polysia.storage_schema import TABLES
 from polysia.foundation import connect, validate_mode
 
 

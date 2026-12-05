@@ -183,7 +183,7 @@ async function budgetCheck() {
     if (info.book) area.append(node("p","Book " + time(info.book.at) + " · Ask " + info.book.ask + " · " + info.book.depth +
       " shares at ask · Minimum " + info.book.minimum + " shares · $" + info.book.minimum_cost + " including the 1% assumed Shadow fee.", "hint"));
     if (info.source) area.append(node("p",stamp(info),"hint"));
-    if (policy !== "hold") return;
+    if (info.policy !== policy) throw new Error("The budget check returned a different exit policy.");
     area.append(node("p","A research draft keeps this wallet and total budget. Per-entry cap is $" + info.entry_usd + ". Review the draft before starting Shadow.", "hint"));
     const save = button("Save same-budget draft", async () => {
       save.disabled = true;
@@ -192,7 +192,7 @@ async function budgetCheck() {
         if (revision !== budgetRevision) return;
         await request("draft",{id:requestId,revision:0,address:wallet.address,
           name:(display(wallet).slice(0,55) + " · budget check"),budget_usd:info.budget,
-          entry_usd:info.entry_usd,policy_version:1},true);
+          entry_usd:info.entry_usd,policy},true);
         if (revision === budgetRevision) location.assign("/#saved");
       } catch (error) { if (revision === budgetRevision) {area.append(node("p",error.message)); save.disabled = false;} }
     }, "primary");

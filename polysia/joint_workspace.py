@@ -1,4 +1,4 @@
-"""Private owner HTTP adapter for the existing finite two-strategy Shadow replay."""
+"""Private owner HTTP adapter for the two-strategy shared Shadow account."""
 
 import json
 from concurrent.futures import ProcessPoolExecutor
@@ -63,10 +63,10 @@ def listing(fields):
     where = " WHERE " + " AND ".join(conditions) if conditions else ""
     with connect() as db:
         rows = db.execute("SELECT id,config->'members',(request->>'start_ms')::bigint,config->>'mode' "
-                          "FROM shadow_joint_replays" + where + " ORDER BY (request->>'start_ms')::bigint DESC,id ASC LIMIT %s",
+                          "FROM shadow_shared_accounts" + where + " ORDER BY (request->>'start_ms')::bigint DESC,id ASC LIMIT %s",
                           [*args, RUN_PAGE_SIZE + 1]).fetchall()
     page = [dict(id=str(key), members=members, start_ms=start, mode=mode) for key, members, start, mode in rows[:RUN_PAGE_SIZE]]
-    return {"replays":page, "next_cursor":f"{page[-1]['start_ms']}:{page[-1]['id']}" if len(rows) > RUN_PAGE_SIZE else None}
+    return {"accounts":page, "next_cursor":f"{page[-1]['start_ms']}:{page[-1]['id']}" if len(rows) > RUN_PAGE_SIZE else None}
 
 
 def dispatch(name, fields):
@@ -78,9 +78,9 @@ def dispatch(name, fields):
                 raise ValueError("Choose one recorded source run")
             from polysia.joint_source import preview
             return preview(UUID(str(fields["run"])))
-        run = UUID(str(fields["replay"]))
+        run = UUID(str(fields["shared_account_id"]))
         if name == "joint-period":
-            if set(fields) != {"replay","from","through"}:
+            if set(fields) != {"shared_account_id","from","through"}:
                 raise WorkspaceError(400, "Choose one shared account and both UTC dates.")
             from polysia.joint_period import report
             from polysia.shadow_period import bounds
@@ -90,14 +90,14 @@ def dispatch(name, fields):
                 raise WorkspaceError(400, str(exc)) from exc
             return report(run, fields["from"], fields["through"])
         if name == "joint-forward-start":
-            if set(fields) != {"replay", "drafts", "cash", "asset_cap_usd"}:
+            if set(fields) != {"shared_account_id", "drafts", "cash", "asset_cap_usd"}:
                 raise ValueError("Supply the saved revisions, shared cash and per-outcome limit.")
             joint_forward.create(run, fields["drafts"], fields["cash"], fields["asset_cap_usd"])
         elif name == "joint-start":
             if not isinstance(fields.get("drafts"), list) or not all(isinstance(d, list) and len(d) == 2
                                                                       for d in fields["drafts"]):
                 raise ValueError("Select two saved draft revisions")
-            common = {"replay","drafts","cash"}
+            common = {"shared_account_id","drafts","cash"}
             if set(fields) == common | {"source","window"}:
                 joint_shadow.create(run, fields["drafts"], fields["cash"], None, None,
                                     recorded=(UUID(str(fields["source"])), fields["window"]))
@@ -110,15 +110,15 @@ def dispatch(name, fields):
             else:
                 raise ValueError("Choose one observation source and two saved drafts")
         elif name == "joint-report":
-            if set(fields) != {"replay"}:
-                raise ValueError("Select one joint replay")
+            if set(fields) != {"shared_account_id"}:
+                raise ValueError("Select one shared account")
         else:
             member_action = name in ("joint-pause", "joint-resume")
-            required = {"replay","version","member"} if member_action else {"replay","version"}
+            required = {"shared_account_id","version","member"} if member_action else {"shared_account_id","version"}
             if name == "joint-step" and fields.get("compact") is True:
                 required.add("compact")
             if set(fields) != required or not isinstance(fields["version"], str):
-                raise ValueError("Refresh the joint replay before changing its state")
+                raise ValueError("Refresh the shared account before changing its state")
             if name in ("joint-supervise", "joint-unsupervise"):
                 joint_forward.subscribe(run, name == "joint-supervise", expected=fields["version"])
             elif name == "joint-step":
@@ -129,7 +129,7 @@ def dispatch(name, fields):
         result = joint_shadow.report(run)
         result["version"] = joint_shadow.state_version(result["state"])
         if fields.get("compact") is True:
-            return {k:result[k] for k in ("joint_replay","version","finished")}
+            return {k:result[k] for k in ("shared_account_id","version","finished")}
         return result
     except (ValueError, KeyError, TypeError, RecursionError, ArithmeticError, RuntimeError) as error:
-        raise WorkspaceError(409, f"Joint replay could not proceed. {error}") from error
+        raise WorkspaceError(409, f"Shared account could not proceed. {error}") from error

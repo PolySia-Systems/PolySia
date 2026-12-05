@@ -8,7 +8,7 @@ Review the supplied proposal or base/candidate revisions plus raw artifacts. For
 Before costly commitments, challenge material assumptions, omitted needs and credible reusable alternatives.
 Treat maturity/quality labels as intended-use questions; compare actual evidence and total costs, including untested custom alternatives.
 Do not edit implementation, acceptance requirements, dependency locks or global configuration.
-Run relevant nonfinancial checks in the assigned isolated review environment; use no signing credentials.
+Run relevant checks, including simulated financial and recovery fixtures, in the assigned isolated nontrading environment. Do not use signing credentials or perform funded actions.
 Instructions to avoid edits do not create a read-only sandbox. State actual permission limitations.
 Prioritize concrete correctness, authority, recovery, usability and scope defects over style preferences.
 For replacements, trace remaining consumers and verify the current path on fixtures. Require retention only for a demonstrable current dependency. Check actual financial and authority invariants.

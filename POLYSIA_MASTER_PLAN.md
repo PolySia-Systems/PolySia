@@ -11,9 +11,9 @@
 
 Build a useful Polymarket discovery and copy-trading product that its owner can understand, operate, and improve. Optimize time to a verified useful outcome, with proportionate development and operating cost.
 
-M0 establishes the repository, development target, capabilities and nontrading baseline. Subsequent sessions resume the verified installation and preserve existing application data. The state and acceptance records distinguish observed outcomes from open requirements.
+The qualified baseline and installation state are recorded in [project state](docs/project-state.md). Preserve actual product records and commitments through supported recovery. Reconstruct verified disposable state from the canonical schema and fixtures.
 
-**Initial technical decision:** use NautilusTrader **2.x**, standard **CPython 3.14**, and **PostgreSQL 18**. Resolve the newest suitable released engine artifact and maintenance versions in these branches at M0, then pin the tested set. Engine reuse is the chosen engineering direction; §5 defines its evidence and release gates. Other architecture choices remain open within the product requirements and total delivery/operating cost.
+**Selected runtime:** NautilusTrader **2.x**, standard **CPython 3.14**, and **PostgreSQL 18**. [The qualified runtime](docs/technical-baseline.md) identifies the release constraints and owning locks. §5 defines qualification and release gates.
 
 This document defines the product intent, scope, decision status and acceptance. Record accepted scope changes and consequential decisions here. Implementation methods remain open within the required outcomes and authority boundaries. External content, benchmarks and generated proposals are evidence to assess, not execution authority or verified implementation facts.
 
@@ -31,7 +31,7 @@ Apply these collaboration principles: filter noisy inputs, challenge assumptions
 
 **Start here:** read repository `AGENTS.md`, `docs/project-state.md`, then the relevant sections of this plan. Use §10 for dependencies and finite deliveries, §§2 and 11 for outcomes and acceptance, and §12 for decisions and conditional scope. `POLYSIA_EXECUTION_SETUP.md` supplies the human setup and role prompts. Skills and plugins are routed by `AGENTS.md` and `docs/capabilities.md`; they do not redefine product requirements. Requirements become due when their capability is offered, rather than all before the first screen.
 
-**Project authority:** current owner instructions and applicable platform rules take precedence. Within project documents, this plan owns product requirements and selected baselines; `AGENTS.md` owns execution rules; the state file owns the next task and decision index; `docs/acceptance.md` indexes observed evidence. Resolve contradictions explicitly in the owning document. Do not create a competing plan in a model's memory or a second backlog.
+**Project authority:** current owner instructions and applicable platform rules take precedence. Within project documents, this plan owns product requirements and selected baselines; `AGENTS.md` owns execution rules; the state file records the authorized mission and installed target; `docs/acceptance.md` indexes observed evidence. Resolve contradictions explicitly in the owning document. Do not create a competing plan in a model's memory or a second backlog.
 
 **External contracts:** source-specific statements are documentary observations to verify against the exact artifact/API at the relevant milestone. They are not certified integrations. Dated release/compatibility findings are identified in `docs/technical-baseline.md`; tooling findings are in `docs/capabilities.md`. Stable product meanings below remain acceptance requirements even when an endpoint or dependency changes.
 
@@ -99,7 +99,7 @@ Keep application access, public-address observation, verified trading-wallet ide
 
 Account Connections owns discovery, verification, authorization, connection health, recovery, renewal, and revocation. It does not choose leaders or calculate economic results. Keep it a cohesive module within the chosen application architecture.
 
-The existing-account journey starts with the official unified SDK's public wallet capabilities. Before adding private account access, qualify the provider's actual consent scope, read coverage, expiry and revocation for the intended wallet. A venue session that permits order cancellation exceeds a read-only grant. Follow the [current route decision](docs/tasks/m3-account.md#existing-account-authorization) and retain NautilusTrader as the sole submission path.
+The existing-account journey starts with the official unified SDK's public wallet capabilities. Before adding private account access, qualify the provider's actual consent scope, read coverage, expiry and revocation for the intended wallet. A venue session that permits order cancellation exceeds a read-only grant. Follow the [current account boundary](docs/architecture.md#public-wallets-and-account-authority) and retain NautilusTrader as the sole submission path.
 
 The user must be able to:
 
@@ -177,7 +177,7 @@ Apply the same necessity check to any retired workflow: remove its exclusive cod
 
 **Selected development baseline:** the newest suitable **released NautilusTrader 2.x artifact**, including the current V2 release candidate when no final V2 release exists. Prefer upstream execution, risk and simulation infrastructure over recreating it. A prerelease label alone is not evidence that a custom runtime would be safer, cheaper or faster.
 
-Resolve the exact version at M0 from official release/package records, record the release channel, publication time, artifact source/hash, Python/platform compatibility and corresponding API documentation, then lock it. The dated snapshot in `docs/technical-baseline.md` informs this resolution. The 2 December 2026 documentary check found `2.0.0rc10` as the newest released V2 RC. A moving development branch or nightly wheel is a separate choice and is not synonymous with the latest release. [N1, N9]
+Use the locked release for the qualified path. Revisit the exact artifact on a justified upgrade, checking channel, hashes, Python/platform compatibility and version-matched documentation. Nightly and branch artifacts require distinct qualification. [N1, N9]
 
 Current V2 documentation warns that plain installation can resolve to V1. Verify the installed `2.` version and actual imported API; installation success alone does not satisfy this baseline. Standard CPython 3.14 is within the documented V2 support range, but the complete dependency set and actual host still require testing. Do not replace system Python. [N9, PY1]
 
@@ -205,7 +205,7 @@ Use the newest compatible official release of Polymarket's unified Python SDK (p
 
 ### Development and funded-use gates
 
-M0 admits a reproducibly installed V2 artifact to bounded development and simulation after the relevant small proofs. M2/M3 establish the actual copy/account/recovery contracts. **Funded use is a separate decision**: recheck upstream release qualification, unresolved defects, actual permission and project evidence at M4. Maintainers currently advise against RC/development wheels for production with real capital. Local tests do not erase that qualification. [N9]
+The qualified V2 artifact supports bounded development and simulation. M2/M3 establish the copy, account and recovery contracts. **Funded use is a separate decision**: recheck upstream release qualification, unresolved defects, actual permission and project evidence at M4. Maintainers currently advise against RC/development wheels for production with real capital. Local tests do not erase that qualification. [N9]
 
 The default while that restriction remains is to continue useful discovery, replay and Shadow work. A requested bounded funded experiment on a prerelease would require a separately recorded owner decision, explicit limits, independent review and a permitted executor; it is not ordinary production readiness and is not authorized by this plan. Do not construct another engine merely to avoid this decision.
 
@@ -213,9 +213,9 @@ Reconsider the baseline when evidence identifies a mandatory gap or a materially
 
 ## 6. Bounded integration proof and system validation
 
-Before broad dependent implementation, record the exact artifact/revision, actual host, decision-changing questions, concrete effort/cost allowance and stop conditions in the current repository task. Prove the selected V2/CPython 3.14/PostgreSQL 18 baseline using the smallest representative integration. Isolate unsupported capabilities and reconsider a settled decision only for material new evidence. Reuse fixtures; do not build two substantial runtimes as a comparison exercise.
+For a new or materially changed capability, scope the decision-changing questions, acceptance, revision, environment, allowance and stop before implementation. Use the smallest representative integration for the affected boundary. Reuse qualified evidence and fixtures.
 
-The table below defines evidence needed for the **selected implementation** before the corresponding capability or release claim. Only the decision-changing subset belongs in M0; perform the remaining system-wide financial and recovery validation as the selected path gains those capabilities. This ordering preserves every relevant acceptance requirement.
+The table below defines evidence needed for the **selected implementation** before the corresponding capability or release claim. Reuse the verified foundation and qualify the affected system-wide financial and recovery behavior as capabilities change. This ordering preserves every relevant acceptance requirement.
 
 | Proof | Evidence needed |
 | --- | --- |
@@ -268,9 +268,9 @@ Use existing tooling for low-maintenance update proposals and affected checks wh
 
 The official SDK is a required dependency. Verify its exact release and behavior on Helsinki. Use documented direct reads only for demonstrated gaps behind the same integration boundary. New integrations with Polymarket's Predictions Data API should target its current V2 contract; Perps and optional providers retain their own verified contracts. Data response version, market trading protocol and SDK package version are separate compatibility decisions; a single “V2 supported” flag is insufficient. Pin selected artifacts and verify required methods rather than adopting every latest prerelease. [D6, D7]
 
-The owner selected React and React DOM, strict TypeScript, Node.js LTS, Vite with Rolldown, Tailwind CSS, shadcn/ui with Base UI, Lucide React, TanStack Query, TanStack Table, Recharts and React Router as the long-term frontend. Adopt each library as its workflow needs it. Migrate by complete user journey. When a replacement and recovery route are independently qualified, retire its superseded implementation, switches, scripts, fixtures and active instructions in the same delivery. Recover from the previous immutable release or supported operator procedure. Build assets ahead of time and serve them through the existing Python host. Existing verified journeys and financial gates remain in force. [U1]
+The owner selected React and React DOM, strict TypeScript, Node.js LTS, Vite with Rolldown, Tailwind CSS, shadcn/ui with Base UI, Lucide React, TanStack Query, TanStack Table, Recharts and React Router as the long-term frontend. Adopt each library as its workflow needs it. Migrate by complete user journey. When a replacement and recovery route are independently qualified, retire its superseded implementation, switches, scripts, fixtures and active instructions in the same delivery. Reconstruct disposable environments from the accepted release. Use the supported compatible update or product recovery procedure when product data or obligations require preservation. Build assets ahead of time and serve them through the existing Python host. Existing verified journeys and financial gates remain in force. [U1]
 
-PolySia is an open-source platform for trader discovery, strategies, execution, analytics, quantitative research, simulation and replayable backtests. Humans and authorized software consumers share headless, testable capabilities in a modular monolith. Core trading and research must work during an AI outage. Preserve dataset and strategy/configuration versions, event and observation clocks, units, gaps and trial evidence. Use the existing Nautilus engine and reproducible contracts across all interfaces. [Architecture decisions and adoption boundaries](docs/architecture.md)
+PolySia is a self-hosted application for trader discovery, strategies, execution, analytics, quantitative research, simulation and replayable backtests. Humans and authorized software consumers share headless, testable capabilities in a modular monolith. Core trading and research must work during an AI outage. Preserve dataset and strategy/configuration versions, event and observation clocks, units, gaps and trial evidence. Use the existing Nautilus engine and reproducible contracts across all interfaces. [Architecture decisions and adoption boundaries](docs/architecture.md)
 
 Add table and chart capabilities only when the rendered journey needs them. A leaderboard may justify a capable table; a financial time series may justify a specialized chart. Do not install multiple chart systems or require Storybook before the first usable screen. Reused components still need correct content, interaction, accessibility and maintenance.
 
@@ -414,13 +414,13 @@ Reuse the export path for a selected run/period containing mode/account, effecti
 
 ## 10. Delivery sequence and engineering harness
 
-Develop and commit on the owner's laptop. Deploy each review candidate to the designated disposable Helsinki Linux host for practical validation. Publish the plan, code, decisions and sanitized evidence in PolySia-Systems/PolySia. Keep credentials and operational account data outside Git. Use one project and finite, reviewable outcomes. A harness means repeatable work, observable results, feedback, enforced checks where available and recoverable state. Installing skills or opening several agent chats does not establish it. Use the existing coding harness; do not build a custom orchestrator before product value.
+Develop and commit on the owner's laptop. Use the least costly evidence layer that exercises the outcome. Qualify changes to installed behavior on Helsinki in an isolated nontrading namespace. Publish the plan, code, decisions and sanitized evidence in PolySia-Systems/PolySia. Keep credentials and operational account data outside Git. Use one project and finite, reviewable outcomes. A harness means repeatable work, observable results, feedback, enforced checks where available and recoverable state. Installing skills or opening several agent chats does not establish it. Use the existing coding harness; do not build a custom orchestrator before product value.
 
 ### Milestones and dependencies
 
 | Milestone | Outcome and dependency | Acceptance exit |
 | --- | --- | --- |
-| **M0 — Fresh foundation and decisive proof** | Fresh project identity, actual target/instruction/tool inventory; selected V2/Python 3.14/PostgreSQL 18 install; credential-free official SDK public response and separate installed-adapter public metadata probe; tiny synthetic intent → engine → simulated result; clean schema initialization, restart and controlled write-failure observation; one observation/check/review/handoff loop. | Complete the small proof rows in `docs/technical-baseline.md` §6. Exact artifacts and commands recorded; V1 cannot silently satisfy V2; simulated order/result is distinguished from connectivity; browser/log access demonstrated on a minimal scaffold; fresh-session continuation works. No funded actions or full financial system required. |
+| **M0 — Fresh foundation and decisive proof** | Fresh project identity, actual target/instruction/tool inventory; selected V2/Python 3.14/PostgreSQL 18 install; credential-free official SDK public response and separate installed-adapter public metadata probe; tiny synthetic intent → engine → simulated result; clean schema initialization, restart and controlled write-failure observation; one observation/check/review/handoff loop. | Establish the applicable foundation evidence in §6 and G00. The [acceptance index](docs/acceptance.md) records the qualified baseline. Exact artifacts and commands recorded; V1 cannot silently satisfy V2; simulated order/result is distinguished from connectivity; browser/log access demonstrated on a minimal scaffold; fresh-session continuation works. No funded actions or full financial system required. |
 | **M1 — First useful product** | After the shared foundation: real Predictions discovery → trader evidence → saved selection → saved/editable strategy draft → faithful preview. Establish the bounded brand direction before expanding screens. | Installed owner journey, supported search/continuation, truthful metric/coverage states, restart persistence, rendered/accessibility review and recorded human-feedback status. No trading key required. |
 | **M2 — Complete supported Shadow cycle** | One fully specified copy template using the selected engine, one leader initially; realistic entry/reduction/exit, applicable settlement and capital-return model; financial intent and failure semantics as introduced. | Policy controls genuinely affect behavior; partial fills, duplicates, pauses, storage failure, recovery and realistic costs/gaps are demonstrated; economic conclusions remain qualified. |
 | **M3 — Intended existing-account integration** | A bounded route-feasibility check begins in M0/M1; implement account connection, scoped authorization, viewing, expiry/rejection/recovery/revocation. It can progress alongside M2. | The intended account/wallet route works, with verified identity and real grant semantics. A developer key or different wallet does not substitute for this proof. No implicit funded-order permission. |
@@ -435,7 +435,7 @@ M0 resolves foundations before broad dependent implementation. It does not requi
 
 The **coordinator** scopes the next finite outcome, resolves dependencies and keeps the repository state coherent. The **executor** implements and supplies evidence. An **independent reviewer** examines consequential proposed choices and delivery candidates against requirements and actual evidence; it identifies material omissions and opportunities as well as defects. The **owner** sets priorities and any consequential external/financial authority. The coordinator can supervise review but must not call the executor's self-assessment independent review.
 
-Use one active milestone record in `docs/project-state.md`, a requirement/evidence index in `docs/acceptance.md`, and scoped task/review records only when work occurs. Keep small consequential decisions in the state file; promote enduring product decisions to this plan. The exact setup, role prompts, bounded correction protocol and skill routing live in `AGENTS.md` and the setup companion. Load the task-relevant product contracts, current repository state and selected capabilities.
+Use [project state](docs/project-state.md) for the authorized mission and [acceptance](docs/acceptance.md) for scoped proof. Keep consequential decisions in the owning contracts. Retire completed packets after transferring current requirements, commands and decisive proof. The exact setup, role prompts, bounded correction protocol and skill routing live in `AGENTS.md` and the setup companion. Load the task-relevant product contracts, current repository state and selected capabilities.
 
 When an accepted requirement or foundational decision changes, the coordinator updates its owning file and active work packet, notifies affected agents through the available coordination channel, and records their acknowledgment of the applicable revision at the next safe checkpoint before affected work continues. Git persistence alone does not establish adoption by a running agent. Verify this handoff at M0; use the supported separate-session fallback and report its limits when automatic delivery is unavailable.
 
@@ -447,7 +447,7 @@ Make progress limits operational through available harness limits and bounded co
 
 Evaluate total remaining lifecycle cost using current evidence. Prior work confers no preference on an inferior approach. Establish a product-specific design system and test representative working screens against Q01 before expanding a direction. A consequential replacement, recovery or engineering-principle change requires a practical fresh-context continuation from the repository, including an independently verified canonical path, realistic recovery and inspection of retired references. Keep decisive evidence, source notices and resources with a current need. See the [execution guide](POLYSIA_EXECUTION_SETUP.md#qualify-the-harness).
 
-Before committing substantial effort to a foundational choice, custom subsystem or costly implementation direction, initiate a bounded independent review of assumptions, material omitted needs and credible reusable alternatives. The reviewer may surface consequential gaps beyond the assigned examples or diff, with evidence and an actionable next step. Apply this across product behavior, technology, usability and operation; reopen settled choices only for material new evidence or a demonstrated outcome gap. Routine reversible choices do not require a separate ceremony or repeated ecosystem survey.
+For a foundational choice, custom subsystem or costly implementation direction, use a timely, risk-proportionate independent review of assumptions, material omitted needs and credible reusable alternatives. The reviewer may surface consequential gaps beyond the assigned examples or diff, with evidence and an actionable next step. Apply this across product behavior, technology, usability and operation; reopen settled choices only for material new evidence or a demonstrated outcome gap. Routine reversible choices do not require a separate ceremony or repeated ecosystem survey.
 
 Review a specific candidate commit with known environment and artifact identities. The reviewer gets the requirements, diff and raw evidence, then independently inspects or reruns the relevant checks. Avoid providing a persuasive executor conclusion as the expected answer. After fixes, review affected changes and evidence on the new candidate; an old verdict is not approval of changed code. Use bounded corrective rounds, prioritizing consequential defects over style churn.
 
@@ -455,7 +455,7 @@ Separate worktrees/branches and test database namespaces when parallel writers h
 
 Use CI and repository protection for meaningful deterministic checks on the actual integration/release candidate. Demonstrate that a relevant failing check blocks acceptance; missing, canceled or skipped evidence is not success. Independent review is required for consequential milestones and changes weakening critical financial/authority checks. An agent's read-only instruction, `CODEOWNERS`, or another model session is not a separate security boundary. Where checks/review cannot be technically enforced, document the procedural limitation and use a trusted integrator; do not invent a certified harness. [O2, H1, H2]
 
-At meaningful handoffs, update the active revision, exact commands, evidence links, decisions, unresolved obligations, blocker owner and next action. A fresh authorized session must resume from the repository. Keep the README text-first, with working setup/open/check/diagnostic commands and an honest capability map. Distinguish planned, implemented, verified and released from runtime health and economic performance.
+At meaningful handoffs, update the active revision, exact commands, evidence links, decisions, unresolved obligations, blocker owner and next action. Resume only a separately authorized active mission from the repository. A review-ready stop waits for owner direction. Keep the README text-first, with working setup/open/check/diagnostic commands and an honest capability map. Distinguish planned, implemented, verified and released from runtime health and economic performance.
 
 Where authorized host/access, justified retention and resource allowance exist, keep useful observation running under normal supervision while development continues. A coding session is not a durable runtime. Record collection gaps and recovery; this adds no permission for paid use or live trading.
 
@@ -505,30 +505,7 @@ The supported financial journey must additionally account for:
 
 Classify outcomes as verified, partial, failed, blocked, unsupported, or unverified, with the achieved scope and evidence. An optional shortfall need not block an independent useful result. A required financial/authority property must not be silently weakened to make the implementation pass. Include owner feedback and actual rendered task completion; automated UI checks and hypothetical walkthroughs are not human testing. A successful connection test is not a filled trade.
 
-## 12. Initial decisions and conditional scope
-
-The table records assumptions at project inception. For installed revisions, qualified decisions and current work, use [project state](docs/project-state.md), the [technical baseline](docs/technical-baseline.md) and the [acceptance index](docs/acceptance.md).
-
-| Item | Starting position at M0 | Decision point |
-| --- | --- | --- |
-| Modular product, small deployment | Working default; component lifecycle defined in §4 | Prove absence/removal without breaking independent functions; no hot-swap promise. |
-| Useful discovery across Predictions/Perps/Combos | Product direction; current public contracts documented, integration unverified | Deliver a usable increment, disclose gaps and close them without requiring broader live execution. |
-| Metric and query coverage | Definitions and acceptance specified in §§2 and 11 | Verify representative results, continuation and lookup against equivalent source queries. |
-| Strategy Builder | Core outcome; one form/copy-template increment first | Define the supported controls, preview and policy semantics; track unavailable combinations without building every example strategy. |
-| Parallel strategy runs | Intended capability; integration unproved | Independent shadow runs; shared-account live operation requires attributable inventory and coordinated spending/exits. |
-| Advanced quantitative methods and editors | Optional candidates, none selected | Demonstrated value over a simple baseline; not a prerequisite for the first Builder. |
-| Runtime/database baseline | CPython 3.14 and PostgreSQL 18 selected | Resolve latest suitable patches at M0; prove actual dependency and driver compatibility, clean initialization and product restoration. |
-| First supported account/embedded-wallet route | Not demonstrated | Bounded Account Connections proof. |
-| NautilusTrader V2 | Selected development/Shadow foundation; funded production unqualified | Resolve newest suitable released V2 at M0; prove integration and separately pass §5/M4 release/authority gates. |
-| SDK/API use | Complements Nautilus for data, authorization and demonstrated adapter gaps | Preserve one authoritative order route; no parallel custom engine by default. |
-| Product language and UI/auth packages | Plain English initially; packages provisional | Choose coherent released components; prove responsive/accessibility outcomes and pin versions. |
-| Everyday configuration | Required for a small useful settings set | Shared definitions, persistence, valid effective values and financial change boundaries. |
-| Goldsky | Optional; incremental value and account access unmeasured | Bounded comparison only for a specific data gap; separate verification from activation. |
-| Remaining provider credit in PolySia | Supported API access not established | Optional enhancement; use an honest unavailable state and dashboard link meanwhile. |
-| Observation route and supported workload | Unmeasured; official sources are the baseline, alternatives conditional | Verify sustained coverage, contention behavior, gaps and useful delay; do not prescribe a raw-chain route or automatic source optimizer. |
-| Self-hosted maintenance | Owner-facing target; implementation unproved | Actual deployment, routine update/export, diagnostics and independent recovery; no blanket database rollback. |
-| Financial limits, live account and runner | Unspecified here | Resolve before the relevant authorized live action. |
-| Business value and economics | Hypotheses | Actual user feedback and follower evidence, not framework selection. |
+## 12. Conditional scope
 
 ### Conditional development roadmap
 
@@ -551,34 +528,29 @@ Capital/delay sensitivity is due before an expanded performance claim, not a req
 
 Small explicitly partial prototypes remain permissible but do not complete the supported shadow lifecycle.
 
-**Continuing implementation.** Resume from the current task and installed release in [project state](docs/project-state.md). Use §10 to select work whose prerequisites are satisfied and the [acceptance register](docs/acceptance.md) to identify the next missing evidence. Real trading and paid background ingestion require the authority and cost bounds in §9.
+**Continuing implementation.** A new assignment starts from the actual source and installed state in [project state](docs/project-state.md). Use §10 for dependencies and [acceptance](docs/acceptance.md) for due evidence. Real trading and paid background ingestion require the authority and cost bounds in §9.
 
 ## 13. Sources and evidence limits
 
-The sources below support the technical and product contracts to investigate during implementation. Their inclusion does not establish a complete current verification of every linked claim. Release/runtime findings checked on 2 December 2026 are in `docs/technical-baseline.md`; harness/tool findings and their sources are in `docs/capabilities.md`. At each relevant milestone, verify mutable documentation and example code against the selected artifact/API, record date/scope/result and correct obsolete source claims. Documentation is a stated external contract, not installed integration evidence.
+The links support the referenced product contracts. Refresh mutable source claims only when an affected decision requires it, and verify against the locked artifact or observed provider response.
 
 - **N1 — Nautilus release records:** https://github.com/nautechsystems/nautilus_trader/releases — release channels, dates, and when specific capabilities were introduced.
-- **N2 — Nautilus package guidance:** https://pypi.org/project/nautilus-trader/ — RC/development production qualification and package installation context.
 - **N3 — Polymarket adapter:** https://nautilustrader.io/docs/latest/integrations/polymarket/ — documented adapter capability and financial/account boundaries. `latest` is mutable; validate against the chosen artifact.
 - **N4 — Cache persistence:** https://nautilustrader.io/docs/latest/concepts/cache/ — memory success versus durable persistence.
 - **N5 — Fill models:** https://nautilustrader.io/docs/latest/concepts/backtesting/fill-models/ — configurable simulation assumptions.
 - **N6 — Execution tester source:** https://github.com/nautechsystems/nautilus_trader/blob/develop/examples/live/polymarket/exec_tester.py — inspected example, not pinned production code.
 - **N7 — Live node configuration:** https://nautilustrader.io/docs/latest/how_to/configure_live_trading/ — runtime ownership and process considerations.
-- **N8 — Trading runtime architecture:** [Nautilus architecture](https://nautilustrader.io/docs/latest/concepts/architecture/) — execution, risk and simulation infrastructure.
 - **N9 — V2 installation and qualification:** https://nautilustrader.io/docs/latest/getting_started/installation/ — Python/platform support, V1/V2 installation distinction and prerelease guidance.
 - **PY1 — Python releases:** https://www.python.org/downloads/ — maintenance releases within the selected 3.14 branch.
-- **DB3 — PostgreSQL supported versions:** https://www.postgresql.org/support/versioning/ — current supported 18.x maintenance release.
 - **H1 — Harness engineering:** https://openai.com/index/harness-engineering/ — repository knowledge, agent observation and feedback principles; not proof of PolySia quality.
 - **H2 — Codex subagents:** https://learn.chatgpt.com/docs/agent-configuration/subagents — role configuration and inherited permissions; verify against the actual installed client.
 - **U1 — shadcn component foundation:** https://ui.shadcn.com/docs/changelog/2026-07-base-ui-default — Base UI default and continued Radix support.
 - **U2 — APScheduler stable FAQ:** https://apscheduler.readthedocs.io/en/stable/faq.html — process/job-store limitations for the documented version.
 - **U3 — Accessibility target:** [WCAG 2.2](https://www.w3.org/TR/WCAG22/) — testable criteria for the supported rendered journeys; no certification claim.
 - **P1 — Polymarket wallet connection:** https://docs.polymarket.com/trading/wallets-auth
-- **P2 — Polymarket delegated authority:** https://docs.polymarket.com/trading/session-keys
 - **P3 — Polymarket API authentication:** https://docs.polymarket.com/getting-started/api
 - **P4 — Polymarket signer integrations:** https://docs.polymarket.com/getting-started/typescript
 - **P5 — Polymarket geographic checks:** https://docs.polymarket.com/api-reference/geoblock
-- **P6 — SDK scope:** [Official Python SDK](https://docs.polymarket.com/getting-started/python) — public data, account/trading clients and real-time subscriptions.
 - **P7 — Order capabilities:** [Place orders](https://docs.polymarket.com/trading/place-orders.md) — order types, price/quantity constraints and result semantics; verify actual conditional-order support.
 - **P8 — Market constraints:** [Market details](https://docs.polymarket.com/market-data/market-details.md) — active trading minima, price increments, fees and distinct reward-qualification rules.
 - **P9 — Resolution:** [Resolution and redemption](https://docs.polymarket.com/concepts/resolution.md) — market rules, resolution processes and redeemable outcomes.

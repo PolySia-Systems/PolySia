@@ -20,7 +20,7 @@ class PositionCapacity(unittest.TestCase):
     def new(self):
         with foundation.connect() as db:
             return create(db, leader=LEADER, budget=Decimal("1000"), entry=Decimal("2.02"),
-                          policy=3, source="replay", start_ms=START)
+                          policy='exit_on_later_sale', source="replay", start_ms=START)
 
     def test_sustained_entries_and_reserved_native_exit_recovery(self):
         run = self.new()

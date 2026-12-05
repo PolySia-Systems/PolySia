@@ -67,8 +67,6 @@ def main():
         ("start", "Start the development services and wait for readiness."),
         ("stop", "Stop the development services and retain the database."),
         ("status", "Read the HTTP and database readiness of the local service."),
-        ("simulate", "Run one offline engine simulation in the installed application image."),
-        ("public", "Probe one public market through the installed adapter."),
     ):
         command = sub.add_parser(name, help=summary, description=summary)
         if name == "status":
@@ -117,8 +115,6 @@ def main():
                             "run", "--rm", "--no-deps", "-T", "app", "python", "-m", "polysia.shadow",
                             *args.arguments], cwd=ROOT, check=True,
                            timeout=None if args.arguments[:2] == ["worker", "--serve"] else 900)
-        case "simulate" | "public":
-            print(application(project, "engine_probe", args.action, capture=True), end="")
     return 0
 
 

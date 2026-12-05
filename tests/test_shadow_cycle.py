@@ -29,7 +29,7 @@ def event(name, side="BUY", asset="YES01", offset=1000, **changes):
     when = START + offset
     result = dict(id=name, leader=LEADER, asset=asset, side=side, source_ms=when - 100,
                   received_ms=when, price="0.40" if side == "BUY" else "0.39",
-                  shares="100", source_lot="first-execution", source_lot_size="100",
+                  shares="100", condition="0x" + "2" * 64, outcome_index=int(asset == "NO02"),
                   book=dict(bid="0.39", ask="0.40", bid_size="2", ask_size="10",
                             tick="0.01", minimum="1", source_ms=when - 50, received_ms=when))
     return dict(result, **changes)
@@ -41,7 +41,7 @@ class ShadowCycle(unittest.TestCase):
     def setUpClass(cls):
         foundation.initialize_schema()
 
-    def run_id(self, policy=2):
+    def run_id(self, policy="hold_to_resolution"):
         with foundation.connect() as db:
             return create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
                           policy=policy, source="replay", start_ms=START)
@@ -74,7 +74,7 @@ class ShadowCycle(unittest.TestCase):
             db.execute("CREATE TEMP TABLE shadow_journal (LIKE public.shadow_journal INCLUDING ALL)")
             with db.transaction():
                 keys = [create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
-                               policy=1, source="replay", start_ms=START) for _ in range(55)]
+                               policy='hold_to_resolution', source="replay", start_ms=START) for _ in range(55)]
             db.commit()
 
             @contextmanager
@@ -89,7 +89,7 @@ class ShadowCycle(unittest.TestCase):
                 self.assertEqual(first["next_cursor"], f"{START}:{expected[49]}")
                 with db.transaction():
                     create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
-                           policy=1, source="replay", start_ms=START + 1)
+                           policy='hold_to_resolution', source="replay", start_ms=START + 1)
                 second = run_page({"cursor":first["next_cursor"]})
                 self.assertEqual([row["id"] for row in second["runs"]], expected[50:])
                 self.assertIsNone(second["next_cursor"])
@@ -101,7 +101,7 @@ class ShadowCycle(unittest.TestCase):
         from polysia.discovery_schema import save_draft, save_selection
         save_selection(dict(address=LEADER, name="Shadow qualification"))
         draft = dict(id=str(uuid4()), revision=0, address=LEADER, name="Activation race",
-                     budget_usd="20.00", entry_usd="10.00", policy_version=1)
+                     budget_usd="20.00", entry_usd="10.00", policy='hold_to_resolution')
         save_draft(draft)
         with ThreadPoolExecutor(4) as pool:
             runs = list(pool.map(lambda _: activate_draft(draft["id"], 1), range(4)))
@@ -124,7 +124,7 @@ class ShadowCycle(unittest.TestCase):
         for digit in "234":
             with foundation.connect() as db:
                 runs.append(create(db, leader="0x" + digit * 40, budget=Decimal("20"), entry=Decimal("10"),
-                                   policy=1, source="public", start_ms=now_ms()))
+                                   policy='hold_to_resolution', source="public", start_ms=now_ms()))
         slow, fast = sorted(runs[:2])
         slow_leader = report(slow)["config"]["leader"]
         slow_started, release = Event(), Event()
@@ -171,7 +171,7 @@ class ShadowCycle(unittest.TestCase):
         from polysia.shadow_public import poll
         with foundation.connect() as db:
             run = create(db, leader=LEADER, budget=Decimal("25"), entry=Decimal("4.04"),
-                         policy=1, source="public", start_ms=now_ms())
+                         policy='hold_to_resolution', source="public", start_ms=now_ms())
         with patch("polysia.shadow_public.fetch", return_value=([], False, now_ms(), {})):
             self.assertEqual(poll(run)["observed"], 0)
         self.assertIsNone(report(run)["state"]["poll_token"])
@@ -189,7 +189,7 @@ class ShadowCycle(unittest.TestCase):
             for slot in range(2):
                 with foundation.connect() as db:
                     run = create(db, leader=LEADER, budget=Decimal("25"), entry=Decimal("4.04"),
-                                 policy=1, source="replay", start_ms=START)
+                                 policy='hold_to_resolution', source="replay", start_ms=START)
                 self.assertEqual(observe(run, event(f"entry-{slot}"), source="replay"), "recorded")
                 run_ids.append(run)
             ready = Barrier(2)
@@ -205,16 +205,14 @@ class ShadowCycle(unittest.TestCase):
                 self.assertIsNone(state["pending"])
                 self.assertEqual(recover(run), "idle")
 
-    def test_partial_match_reduction_exit_and_fee_reconciliation(self):
-        run = self.run_id()
+    def test_partial_match_exit_and_fee_reconciliation(self):
+        run = self.run_id(policy="exit_on_later_sale")
         buy = event("buy")
         self.assertEqual(observe(run, buy), "recorded")
         self.assertEqual(Decimal(report(run)["state"]["reserved"]), Decimal("9.999"))
         self.assertEqual(len(recover(run)["fills"]), 1)
         self.assertEqual(observe(run, buy), "duplicate")
         self.assertEqual(observe(run, event("repeat", offset=1200)), "first entry already attempted for outcome")
-        self.assertIn("another source lot", observe(run, event("foreign", "SELL", offset=1400, source_lot="other")))
-        self.assertIn("missing", observe(run, event("unattributed", "SELL", offset=1500, source_lot=None)))
         sell = event("reduce", "SELL", offset=2000, shares="30")
         replay(run, [sell])
         self.assertEqual(Decimal(report(run)["state"]["lots"]["YES01"]["size"]), 8)
@@ -228,24 +226,8 @@ class ShadowCycle(unittest.TestCase):
         self.assertEqual([o["result"]["status"] for o in export["intents"]], ["CANCELED", "CANCELED", "FILLED"])
         self.assertEqual(recover(run), "idle")
 
-    def test_attributed_sales_survive_adverse_price_and_pending_match(self):
-        for blocked in ("adverse", "pending"):
-            with self.subTest(blocked=blocked):
-                run = self.run_id()
-                replay(run, [event("buy")])
-                first = event("first", "SELL", offset=2000, shares="30")
-                if blocked == "adverse":
-                    first["price"] = "0.45"
-                observe(run, first)
-                last = event("last", "SELL", offset=3000, shares="70")
-                last["book"]["bid_size"] = "20"
-                replay(run, [last, last])
-                lot = report(run)["state"]["lots"]["YES01"]
-                self.assertEqual(Decimal(lot["source_sold"]), 100)
-                self.assertEqual(Decimal(lot["size"]), 0)
-
     def test_resolution_before_entry_fences_later_fills_and_payout(self):
-        run = self.run_id(policy=1)
+        run = self.run_id(policy='hold_to_resolution')
         terminal = event("terminal", "RESOLVE", offset=2000, payout="1")
         self.assertIn("no unresolved", observe(run, terminal))
         self.assertIn("terminal", observe(run, event("late-buy", offset=3000)))
@@ -256,29 +238,8 @@ class ShadowCycle(unittest.TestCase):
         self.assertEqual(Decimal(snap["spendable_usd"]), 20)
         self.assertEqual(Decimal(snap["pending_settlement_usd"]), 0)
 
-    def test_before_entry_sale_and_capacity_tail(self):
-        run = self.run_id()
-        replay(run, [event("buy")])
-        early = event("older", "SELL", offset=2000, source_ms=START + 800, shares="20")
-        self.assertIn("precedes", observe(run, early))
-        next_sale = event("eligible", "SELL", offset=3000, shares="10")
-        replay(run, [next_sale])
-        self.assertEqual(Decimal(report(run)["state"]["lots"]["YES01"]["size"]), 9)
-        # Exercise the actual 512 event limit without opening 509 connections.
-        with foundation.connect() as db:
-            db.execute("INSERT INTO shadow_observations SELECT %s,'unsupported-'||n,"
-                       """'{"side":"UNSUPPORTED"}'::jsonb FROM generate_series(1,509) n""", (run,))
-        exit_sale = event("exit", "SELL", offset=4000, shares="90")
-        exit_sale["book"]["bid_size"] = "20"
-        replay(run, [exit_sale])
-        state = report(run)["state"]
-        self.assertEqual(Decimal(state["lots"]["YES01"]["size"]), 0)
-        self.assertTrue(state["capacity_reached"] and state["paused"])
-        with self.assertRaisesRegex(ValueError, "finished admitting"):
-            control(run, "resume")
-
     def test_gap_between_terminal_evidence_and_application(self):
-        run = self.run_id(policy=1)
+        run = self.run_id(policy='hold_to_resolution')
         replay(run, [event("buy")])
         control(run, "gap", START + 3000)
         terminal = event("terminal", "RESOLVE", offset=2000, payout="1")
@@ -291,7 +252,7 @@ class ShadowCycle(unittest.TestCase):
         self.assertEqual(sum(r["kind"] == "modeled_capital_return" for r in snapshot["journal"]), 1)
 
     def test_resolution_hold_zero_and_deferred_cash(self):
-        run = self.run_id(policy=1)
+        run = self.run_id(policy='hold_to_resolution')
         replay(run, [event("buy1"), event("buy2", asset="NO02", offset=1500)])
         self.assertIn("holds", observe(run, event("sale", "SELL", offset=1800)))
         replay(run, [event("resolution1", "RESOLVE", offset=2000, payout="1"),
@@ -305,8 +266,8 @@ class ShadowCycle(unittest.TestCase):
         self.assertEqual(Decimal(snap["pending_settlement_usd"]), 0)
         self.assertEqual(sum(r["kind"] == "modeled_capital_return" for r in snap["journal"]), 2)
 
-    def test_fragments_same_budget_and_copied_lot_denominator(self):
-        full, fragments = self.run_id(), self.run_id()
+    def test_split_source_entries_keep_one_fixed_budget(self):
+        full, fragments = (self.run_id(policy="exit_on_later_sale") for _ in range(2))
         replay(full, [event("whole"), event("sell30", "SELL", offset=2000, shares="30")])
         replay(fragments, [event("first-fragment", shares="20"), event("rest", offset=1500, shares="80"),
                            event("sell30", "SELL", offset=2000, shares="30")])
@@ -368,7 +329,7 @@ class ShadowCycle(unittest.TestCase):
         self.assertIn("restate", restated["basis"])
 
     def test_period_costs_sales_pending_zero_payout_and_eventual_return(self):
-        run = self.run_id()
+        run = self.run_id(policy="exit_on_later_sale")
         replay(run, [event("buy"), event("buy-no", asset="NO02", offset=1200)])
         replay(run, [event("sale", "SELL", offset=86_401_000, shares="30")])
         replay(run, [event("yes-resolves", "RESOLVE", offset=2 * 86_400_000 + 1000, payout="1"),
@@ -489,6 +450,18 @@ class ShadowCycle(unittest.TestCase):
         self.assertEqual(historical["cash_receipts"], {"compared":0, "missing":2})
         self.assertEqual(historical["closing"], period["closing"])
 
+    def test_period_rejects_a_match_above_its_approved_quantity(self):
+        run = self.run_id()
+        replay(run, [event("buy")])
+        dates = ("2027-01-15",) * 2
+        self.assertIsNone(report(run, export=True, dates=dates)["period"]["evidence_issue"])
+        with foundation.connect() as db:
+            db.execute("UPDATE shadow_journal SET evidence=jsonb_set(evidence,'{size}',to_jsonb('1'::text)) "
+                       "WHERE run_id=%s AND kind='approved'", (run,))
+        period = report(run, export=True, dates=dates)["period"]
+        self.assertEqual(period["evidence_issue"]["kind"], "matched")
+        self.assertIsNone(period["closing"])
+
     def test_persistence_fault_rollback_and_concurrent_redelivery(self):
         run = self.run_id()
         buy = event("buy")
@@ -510,8 +483,21 @@ class ShadowCycle(unittest.TestCase):
         self.assertEqual(results.count("idle"), 1)
         self.assertEqual(Decimal(report(run)["state"]["cash"]), Decimal("15.96"))
 
-    def test_cutoffs_pause_gaps_and_unsent_supersession(self):
+    def test_missing_book_model_preserves_unmatched_reservation(self):
         run = self.run_id()
+        self.assertEqual(observe(run, event("approve")), "recorded")
+        with foundation.connect() as db:
+            db.execute("UPDATE shadow_intents SET intent=intent-'book_model' WHERE run_id=%s", (run,))
+        with self.assertRaisesRegex(ValueError, "Incompatible matching model"):
+            recover(run)
+        snapshot = report(run, export=True)
+        self.assertEqual(Decimal(snapshot["state"]["cash"]), 20)
+        self.assertEqual(Decimal(snapshot["state"]["reserved"]), Decimal("9.999"))
+        self.assertIsNone(snapshot["intents"][0]["result"])
+        self.assertFalse(snapshot["state"]["lots"])
+
+    def test_cutoffs_pause_gaps_and_unsent_supersession(self):
+        run = self.run_id(policy="exit_on_later_sale")
         self.assertIn("outside", observe(run, event("old", offset=-100)))
         observe(run, event("buy"))
         control(run, "pause", START + 1100)

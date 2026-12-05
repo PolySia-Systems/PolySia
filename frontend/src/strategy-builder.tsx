@@ -17,7 +17,7 @@ function initialDraft({trader,item,mode}:Handoff):Definition {
   }
   if (!/^0x[0-9a-f]{40}$/.test(trader.address) || mode!=="edit") throw new Error("Select a saved Predictions trader to open the builder.");
   return {id:crypto.randomUUID(),revision:0,address:trader.address,name:(trader.name || "Trader").slice(0,74)+" draft",
-    budget_usd:"100.00",entry_usd:"5.00",policy_version:1};
+    budget_usd:"100.00",entry_usd:"5.00",policy:"hold_to_resolution"};
 }
 
 async function startRun(draft:Definition,current:()=>boolean,origin:HTMLElement) {
@@ -123,9 +123,9 @@ function Editor({session,current,close}:{session:Session;current:()=>boolean;clo
         value={draft.budget_usd} disabled={!!busy} onChange={event=>update({budget_usd:event.target.value})}/></label>
       <label>Per entry (USD)<input id="entry" required min="0.01" step="0.01" type="number" inputMode="decimal"
         value={draft.entry_usd} disabled={!!busy} onChange={event=>update({entry_usd:event.target.value})}/></label></div>
-      <label>Exit rule<select value={draft.policy_version} disabled={!!busy}
-        onChange={event=>update({policy_version:event.target.value==="3" ? 3 : 1})}>
-        <option value="1">Hold through resolution</option><option value="3">Exit on a later observed sale</option></select></label>
+      <label>Exit rule<select value={draft.policy} disabled={!!busy}
+        onChange={event=>update({policy:event.target.value==="exit_on_later_sale" ? "exit_on_later_sale" : "hold_to_resolution"})}>
+        <option value="hold_to_resolution">Hold through resolution</option><option value="exit_on_later_sale">Exit on a later observed sale</option></select></label>
     </form>
     <section className="builder-review" aria-labelledby="preview-title"><h3 id="preview-title">Strategy preview</h3>
       <div id="preview" aria-live="polite">

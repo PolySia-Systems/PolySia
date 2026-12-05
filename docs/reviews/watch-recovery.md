@@ -1,9 +1,0 @@
-# Public watch and logical recovery
-
-**Verdict** ACCEPT for A09/A10 public-wallet bookmarks and Q02/A12/A17 logical Shadow recovery at `67fe0add32f27cd8a830fefe54d44fed500beacd`. The independent reviewer used a clean snapshot, isolated resources and synthetic or unrelated public data. Host permissions were shared. No signing credentials were involved.
-
-**Wallets.** The installed browser journey created, renamed, reloaded and removed a view-only bookmark. Public portfolio value, open positions, source timestamps and unverified ownership were visible. A controlled total or partial outage preserved the corresponding last successful observation. A prior wallet's delayed response and a delayed successful save preserved the newer selection. After an acknowledged deletion and injected list outage, remaining bookmarks stayed usable with an explicit stale timestamp and retry. The final three browser checks passed in 14.8 seconds and the reviewer separately reproduced the delayed and failed operations.
-
-**Recovery.** At `da3eee59c19bc197ca0c23522cb239501e2e298c` the reviewer restored a synthetic watched wallet and verified that restore initially started only the database. Restart comparisons retained two runs, three intents, 9.999000 USD reserved, 4.00 USD pending settlement and ten open shares. A worker cycle found zero subscriptions. Wrong digest and a valid-digest SQL failure were rejected. The failed target left zero containers and volumes. [Current operator guide](../recovery.md)
-
-A private watch bookmark confers no ownership, signing or spending authority. Intended-account authentication, grant/expiry/revocation, software upgrade, physical replacement-host recovery and funded obligations remain open. No owner identifiers or private archive contents are needed to reproduce this review.

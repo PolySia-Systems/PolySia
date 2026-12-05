@@ -42,15 +42,15 @@ test("launch, retry, reopen and control two saved revisions on one Shadow accoun
   await launch.click();
   await expect(page.getByRole("status")).toContainText("retrying");
   await launch.click();
-  const replay = startPayload.replay;
+  const replay = startPayload.shared_account_id;
   await expect(page).toHaveURL(new RegExp(replay));
-  const matches = (await (await request.get("/api/joint-list")).json()).replays.filter(r => r.id === replay);
+  const matches = (await (await request.get("/api/joint-list")).json()).accounts.filter(r => r.id === replay);
   expect(matches).toHaveLength(1);
-  const before = await (await request.get("/api/joint-report?replay=" + replay)).json();
+  const before = await (await request.get("/api/joint-report?shared_account_id=" + replay)).json();
   await page.getByRole("button",{name:"Step once"}).click();
   await expect(page.locator("#phase")).toContainText("Pending BUY");
   const stale = await request.post("/api/joint-step",{headers:{Origin:new URL(page.url()).origin},
-    data:{replay,version:before.version}});
+    data:{shared_account_id:replay,version:before.version}});
   expect(stale.status()).toBe(409);
   await page.getByRole("button",{name:"Pause entries for " + earliest + " test strategy"}).click();
   await expect(page.locator("#history")).toContainText("Unsubmitted entry suppressed");
@@ -60,7 +60,7 @@ test("launch, retry, reopen and control two saved revisions on one Shadow accoun
   await page.getByRole("button",{name:"Run remaining tape"}).click();
   await expect(page.locator("#phase")).toContainText("Replay finished", {timeout:45000});
   await expect(page.locator("#history")).toContainText("4.00 shares at $0.5");
-  const evidence = await (await request.get("/api/joint-report?replay=" + replay)).json();
+  const evidence = await (await request.get("/api/joint-report?shared_account_id=" + replay)).json();
   expect(Number(evidence.shared_spendable_usd)).toBe(2.02);
   expect(Number(evidence.reserved_usd)).toBe(0);
   expect(Number(evidence.state.fees_usd)).toBe(.02);
@@ -96,7 +96,7 @@ test("launch, retry, reopen and control two saved revisions on one Shadow accoun
   await expect(page.locator("#phase")).toContainText("Replay finished", {timeout:45000});
   await expect(page.locator("#history")).toContainText("1.00 shares at $0.5");
   await expect(page.locator("#history")).toContainText("4.00 shares at $0.5");
-  const shared = await (await request.get("/api/joint-report?replay=" + await page.locator("#identity").textContent())).json();
+  const shared = await (await request.get("/api/joint-report?shared_account_id=" + await page.locator("#identity").textContent())).json();
   expect(Number(shared.shared_spendable_usd)).toBe(1.515);
   expect(Number(shared.state.fees_usd)).toBe(.025);
   await page.screenshot({path:testInfo.outputPath("joint-shared-depth.png"),fullPage:true});
@@ -116,7 +116,7 @@ for (const payout of ["1","0","0.000001"]) {
     const resolution = {id:"resolved", leader, asset:"YES01", side:"RESOLVE",
       source_ms:anchor + 1500, received_ms:anchor + 2000, payout};
     const clock = {...resolution, id:"returned", side:"TICK", received_ms:anchor + 63000};
-    const response = await request.post("/api/joint-start", {headers, data:{replay, cash:"4.04", start_ms:anchor,
+    const response = await request.post("/api/joint-start", {headers, data:{shared_account_id:replay, cash:"4.04", start_ms:anchor,
       drafts:drafts.map(d=>[d.id,d.revision]), tape:JSON.stringify([entry,resolution,clock])}});
     expect(response.ok()).toBeTruthy();
     await page.goto("/joint-shadow?replay=" + replay);
@@ -135,7 +135,7 @@ for (const payout of ["1","0","0.000001"]) {
     const read=page.waitForResponse(r=>r.url().includes("/api/joint-period?"));
     await show.press("Enter");
     const original=await (await read).json();
-    expect(original.joint_replay).toBe(replay);
+    expect(original.shared_account_id).toBe(replay);
     expect(original.period.status).toBe("reconciled");
     if (tiny) expect(original.period.activity.returned_usd).toBe("0.00000001");
     else expect(Number(original.period.activity.returned_usd)).toBe(payout==="1" ? 5 : 0);
@@ -154,11 +154,11 @@ for (const payout of ["1","0","0.000001"]) {
       expect(verifiedUrl).toMatch(/^blob:/);
       const member=Object.keys(original.revisions)[0];
       const deficientCases=[
-        report=>{report.joint_replay=crypto.randomUUID();},
+        report=>{report.shared_account_id=crypto.randomUUID();},
         ...["opening","closing","activity"].map(boundary=>report=>{delete report.period[boundary].members[member];}),
         report=>{report.revisions[crypto.randomUUID()]=report.revisions[member];delete report.revisions[member];},
         report=>{report.revisions[member]++;},
-        report=>{report.period.decisions[0].latest_ms=0;},
+        report=>{report.period.decisions[0].occurred_ms=0;},
         report=>{report.period.closing=null;},
         report=>{report.period.closing.members[member].reserved_usd=null;},
         report=>{delete report.period.closing.members[member].commitments;},

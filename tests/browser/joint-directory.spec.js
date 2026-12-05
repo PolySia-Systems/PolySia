@@ -12,10 +12,10 @@ for (const forward of [true,false]) {
     await page.route("**/api/joint-list?*",async route=>{
       const params=new URL(route.request().url()).searchParams;
       expect(params.get("mode")).toBe(mode);
-      if (!params.has("cursor")) return route.fulfill({json:{replays:[row(recent,"Recent")],next_cursor:cursor}});
+      if (!params.has("cursor")) return route.fulfill({json:{accounts:[row(recent,"Recent")],next_cursor:cursor}});
       expect(params.get("cursor")).toBe(cursor);
       if (++attempts===1) return route.fulfill({status:503,json:{error:"Directory is temporarily unavailable."}});
-      return route.fulfill({json:{replays:[row(older,"Earlier")],next_cursor:null}});
+      return route.fulfill({json:{accounts:[row(older,"Earlier")],next_cursor:null}});
     });
     await page.goto(forward ? "/joint-shadow?forward" : "/joint-shadow");
     const control=page.getByRole("button",{name:forward ? "Load older accounts" : "Load older replays"});

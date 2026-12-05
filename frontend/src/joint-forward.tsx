@@ -177,7 +177,7 @@ function Detail({id}:{id:string}) {
             {state.supervised ? "Stop monitoring and pause entries" : "Enable public monitoring"}</Button>}
           <a href={"/joint-period?"+new URLSearchParams({forward:id,
             day:new Date(state.last_poll_ms ?? report.request.start_ms).toISOString().slice(0,10)})}>View UTC period report</a>
-          <a download={"shared-shadow-"+id+".json"} href={"/api/joint-report?"+new URLSearchParams({replay:id})}>Download account evidence</a></div>
+          <a download={"shared-shadow-"+id+".json"} href={"/api/joint-report?"+new URLSearchParams({shared_account_id:id})}>Download account evidence</a></div>
       </section>
       <h2 className="forward-section-title">Strategy allocations</h2><div className="forward-columns equal">
         {Object.entries(report.config.members).map(([key,m])=>{

@@ -190,7 +190,7 @@ async function showRun(id, origin) {
       ...(state.admission?.entry_capture_closed ? [["Entry capture closed",state.admission.entry_capture_closed]] : []),
       ...(state.admission?.last_omission ? [["Latest omission",state.admission.last_omission.reason]] : []),
       ["Draft revision", config.draft?.revision ?? "Replay fixture"],
-      ["Exit policy",({1:"Hold through resolution",2:"Reduce with attributed source sales",3:"Exit on a later observed sale"})[config.policy] || "Unrecognized policy"],
+      ["Exit policy",({hold_to_resolution:"Hold through resolution",exit_on_later_sale:"Exit on a later observed sale"})[config.policy] || "Unrecognized policy"],
       ["Last public poll",config.source === "public" ? (state.last_poll_ms ? observed(state.last_poll_ms) : "Awaiting first poll") : "Replay input"],
       ["Last source observation",result.last_observation ? observed(result.last_observation.occurred_ms) + " · " + result.last_observation.evidence.action : "None observed"],
       ["Budget",config.budget],["Spendable cash",result.spendable_usd],["Reserved",state.reserved],

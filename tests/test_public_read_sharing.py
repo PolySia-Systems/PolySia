@@ -137,7 +137,7 @@ class IndependentFinancialDecisions(unittest.TestCase):
         foundation.initialize_schema()
         start = now_ms() - 5000
         with foundation.connect() as db:
-            runs = [create(db, leader=LEADER, budget=Decimal("10"), entry=Decimal(cap), policy=3,
+            runs = [create(db, leader=LEADER, budget=Decimal("10"), entry=Decimal(cap), policy='exit_on_later_sale',
                            source="public", start_ms=start) for cap in ("2.02", "4.04")]
         with overlapping_buys() as (activity, market, book), ThreadPoolExecutor(2) as pool:
             first = list(pool.map(shadow_public.poll, runs))

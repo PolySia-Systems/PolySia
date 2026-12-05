@@ -33,12 +33,12 @@ class JointReplay(unittest.TestCase):
     def setUpClass(cls):
         foundation.initialize_schema()
 
-    def drafts(self, leaders=(A, A), cap="20.00", policies=(1, 1)):
+    def drafts(self, leaders=(A, A), cap="20.00", policies=("hold_to_resolution", "hold_to_resolution")):
         ids = sorted([str(uuid4()), str(uuid4())])
         for key, leader, policy in zip(ids, leaders, policies, strict=True):
             save_selection(dict(address=leader, name="Joint Shadow fixture"))
             save_draft(dict(id=key, revision=0, address=leader, name="Joint fixture",
-                            budget_usd=cap, entry_usd="2.02", policy_version=policy))
+                            budget_usd=cap, entry_usd="2.02", policy=policy))
         return [(key, 1) for key in ids]
 
     def test_directory_paginates_each_mode_before_applying_the_limit(self):
@@ -47,31 +47,31 @@ class JointReplay(unittest.TestCase):
 
         forward, replay = "joint_shadow_forward", "joint_shadow_replay"
         with foundation.connect() as db:
-            db.execute("CREATE TEMP TABLE shadow_joint_replays (LIKE public.shadow_joint_replays INCLUDING ALL)")
+            db.execute("CREATE TEMP TABLE shadow_shared_accounts (LIKE public.shadow_shared_accounts INCLUDING ALL)")
 
             def insert(mode, start):
                 key = uuid4()
-                db.execute("INSERT INTO shadow_joint_replays VALUES (%s,%s,%s,'{}')",
+                db.execute("INSERT INTO shadow_shared_accounts VALUES (%s,%s,%s,'{}')",
                            (key, Jsonb({"start_ms":start}), Jsonb({"mode":mode, "members":{}})))
                 return str(key)
 
             groups = {mode:sorted(insert(mode, start) for _ in range(51))
                       for mode, start in ((forward, START), (replay, START+1))}
             with patch("polysia.joint_workspace.connect", return_value=nullcontext(db)):
-                self.assertEqual([r["id"] for r in listing({})["replays"]], groups[replay][:50])
+                self.assertEqual([r["id"] for r in listing({})["accounts"]], groups[replay][:50])
                 for mode, keys in groups.items():
                     first = listing({"mode":mode})
-                    self.assertEqual([r["id"] for r in first["replays"]], keys[:50])
+                    self.assertEqual([r["id"] for r in first["accounts"]], keys[:50])
                     insert(mode, START+2)
                     last = listing({"mode":mode, "cursor":first["next_cursor"]})
-                    self.assertEqual([r["id"] for r in last["replays"]], keys[50:])
+                    self.assertEqual([r["id"] for r in last["accounts"]], keys[50:])
                     self.assertIsNone(last["next_cursor"])
                 for fields in ({"mode":"wrong"}, {"cursor":""}, {"cursor":f"{2**63}:{keys[0]}"}, {"offset":"50"}):
                     with self.subTest(fields=fields), self.assertRaises(ValueError):
                         listing(fields)
 
     def test_later_sale_claims_share_finite_bids_and_exact_attributed_inventory(self):
-        drafts = self.drafts(policies=(3, 3))
+        drafts = self.drafts(policies=("exit_on_later_sale", "exit_on_later_sale"))
         condition = {"condition": "0x" + "3" * 64, "outcome_index": 1}
         entry = observation(**condition)
         del entry["book"]["bid"], entry["book"]["bid_size"]
@@ -117,7 +117,7 @@ class JointReplay(unittest.TestCase):
         self.assertIn("missing or invalid trade outcome identity", reasons)
 
     def test_mixed_versions_preserve_hold_and_gate_superseded_increase(self):
-        drafts = self.drafts(policies=(1, 3))
+        drafts = self.drafts(policies=("hold_to_resolution", "exit_on_later_sale"))
         condition = {"condition": "0x" + "3" * 64, "outcome_index": 0}
         buy = observation(**condition)
         sell = observation("simultaneous", side="SELL", price="0.49", **condition)
@@ -130,7 +130,7 @@ class JointReplay(unittest.TestCase):
         from polysia import joint_source, shadow_cycle, shadow_store
         with foundation.connect() as db:
             source = shadow_store.create(db, leader=A, budget=D("20"), entry=D("2"), source="replay",
-                                         policy=1, start_ms=START)
+                                         policy='hold_to_resolution', start_ms=START)
         entry = observation("no-book", book=None)
         shadow_cycle.observe(source, entry, source="replay")
         origin, = joint_source.preview(source)["windows"]
@@ -291,11 +291,11 @@ class JointReplay(unittest.TestCase):
         other = joint.create(uuid4(), revs[::-1], "4.04", START, [ev, ev])
         self.assertEqual(base["config"]["snapshot_sha256"], joint.report(other)["config"]["snapshot_sha256"])
         with foundation.connect() as db:
-            db.execute("UPDATE shadow_joint_replays SET config=config - 'model_version' WHERE id=%s", (run,))
-            db.execute("UPDATE shadow_joint_replays SET request=jsonb_set(request,'{starting_cash_usd}',"
+            db.execute("UPDATE shadow_shared_accounts SET config=config - 'evidence_model' WHERE id=%s", (run,))
+            db.execute("UPDATE shadow_shared_accounts SET request=jsonb_set(request,'{starting_cash_usd}',"
                        "to_jsonb('40.00'::text)) WHERE id=%s", (other,))
         self.assertFalse(joint.report(run)["finished"])
-        with self.assertRaisesRegex(ValueError, "Unsupported joint replay model"):
+        with self.assertRaisesRegex(ValueError, "Unsupported shared account evidence model"):
             joint.advance(run)
         with self.assertRaisesRegex(ValueError, "snapshot digest"):
             joint.control(other, "release")

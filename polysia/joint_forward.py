@@ -8,6 +8,7 @@ from uuid import uuid4
 from psycopg.types.json import Jsonb
 
 from polysia import joint_shadow as ledger
+from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.joint_coverage import retain_receipt
 from polysia import shadow_public
 from polysia.foundation import connect, required_package_version, validate_mode
@@ -33,18 +34,18 @@ def create(run, drafts, cash, asset_cap):
     cap = number(asset_cap, maximum=budget, places=2)
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,7311))", (str(run),))
-        existing = db.execute("SELECT request,config FROM shadow_joint_replays WHERE id=%s", (run,)).fetchone()
+        existing = db.execute("SELECT request,config FROM shadow_shared_accounts WHERE id=%s", (run,)).fetchone()
         request = dict(revisions=revisions, starting_cash_usd=f"{budget:.2f}", asset_cap_usd=f"{cap:.2f}")
         if existing:
             if existing[1]["mode"] != "joint_shadow_forward" or any(existing[0].get(k) != v for k,v in request.items()):
                 raise ValueError("This run ID already belongs to a different configuration")
             return run
         members = ledger.load_members(db, revisions)
-        if any(m["policy_version"] != 3 or Decimal(m["entry_usd"]) > cap for m in members.values()):
+        if any(m["policy"] != EXIT_ON_LATER_SALE or Decimal(m["entry_usd"]) > cap for m in members.values()):
             raise ValueError("Choose two later-sale drafts with fixed entries within the shared outcome limit.")
         start = now_ms()
         request["start_ms"] = start
-        config = dict(mode="joint_shadow_forward", model_version=ledger.FORWARD_MODEL_VERSION, source="public",
+        config = dict(mode="joint_shadow_forward", evidence_model=ledger.DEPTH_EVIDENCE, source="public",
                       members=members, priority=SALE_PRIORITY, engine=f"NautilusTrader {required_package_version('nautilus-trader')}",
                       reader_slots=len({m["leader"] for m in members.values()}),
                       fee_model="Assumed 1% of gross, rounded up to 0.000001 simulated USD",
@@ -57,7 +58,7 @@ def create(run, drafts, cash, asset_cap):
         state.update(supervised=False, generation=0, remaining_bids={}, observations=[], queue=[], receipts=[],
                      last_poll_ms=None, last_attempt_ms=None, poll_token=None, poll_count=0, capacity_reached=False,
                      omitted=0, invalid_observations=[], latest_resolution_evidence={})
-        db.execute("INSERT INTO shadow_joint_replays VALUES (%s,%s,%s,%s)",
+        db.execute("INSERT INTO shadow_shared_accounts VALUES (%s,%s,%s,%s)",
                    (run, Jsonb(request), Jsonb(config), Jsonb(state)))
     return run
 
@@ -65,7 +66,7 @@ def create(run, drafts, cash, asset_cap):
 def discard_pending(state, reason):
     intent = state["pending"]
     state["journal"].append(dict(intent, kind="unsent_" + intent["order"]["side"].lower() + "_suppressed",
-                                 reason=reason, booked_ms=now_ms()))
+                                 reason=reason, financial_effect="cancel", booked_ms=now_ms()))
     state.update(pending=None, cursor=state["cursor"] + 1)
 
 
@@ -118,7 +119,7 @@ def last_reader_ms(state, leader):
 
 async def read_one(leader, floor, lots):
     try:
-        rows, clipped, received, resolutions = await shadow_public.fetch(dict(leader=leader, policy=3), floor, lots)
+        rows, clipped, received, resolutions = await shadow_public.fetch(dict(leader=leader, policy=EXIT_ON_LATER_SALE), floor, lots)
         return rows, clipped, received, resolutions, None
     except shadow_public.ActivityUnavailable as exc:
         return exc.rows, False, exc.received, exc.resolutions, str(exc)
@@ -204,7 +205,7 @@ def dispute(state, asset, when, reason, evidence):
                     if j["kind"] == "capital_return" and j["asset"] == asset), Decimal(0))
     record = dict(reason=reason, received_ms=when, evidence=evidence, restricted_return_usd=str(returned))
     disputes[asset] = record
-    state["journal"].append(dict(record, kind="settlement_disputed", asset=asset, booked_ms=when))
+    state["journal"].append(dict(record, kind="settlement_disputed", financial_effect="dispute", member=None, asset=asset, booked_ms=when))
     for member in state["members"].values():
         if asset in member["lots"]:
             member["lots"][asset]["settlement_disputed"] = True
@@ -658,5 +659,5 @@ def poll(run, generation):
             return asyncio.run(poll_readers(run, owner, cfg, state))
         finally:
             with connect() as db:
-                db.execute("UPDATE shadow_joint_replays SET state=jsonb_set(state,'{poll_token}','null'::jsonb) "
+                db.execute("UPDATE shadow_shared_accounts SET state=jsonb_set(state,'{poll_token}','null'::jsonb) "
                            "WHERE id=%s AND state->>'poll_token'=%s", (run, owner.token))

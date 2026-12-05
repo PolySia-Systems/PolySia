@@ -20,8 +20,7 @@ function validDay(day:string) {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0,10)===day;
 }
 
-// A legacy booking can leave individual boundary facts unknown. A reconciled
-// projection must carry a value for every reported financial fact.
+// Reconciled projections require a value for every reported financial fact.
 function hasUnknownFact(value:unknown):boolean {
   return value===null || (typeof value==="object" && Object.values(value).some(hasUnknownFact));
 }
@@ -40,13 +39,12 @@ function verifyPeriod(report:JointPeriodReport,previous:JointPeriodReport|null) 
   const start=Date.parse(period.from+"T00:00:00Z");
   const stop=Date.parse(period.through+"T00:00:00Z")+86400000;
   const invalidDecision=period.decisions.some((row,index)=>
-    row.earliest_ms>row.latest_ms || row.latest_ms>period.as_of_ms ||
-    row.latest_ms<start || row.earliest_ms>=stop ||
-    row.occurred_ms!==(row.earliest_ms===row.latest_ms ? row.earliest_ms : null) ||
-    (index>0 && row.sequence<=period.decisions[index-1].sequence));
+    row.occurred_ms>period.as_of_ms || row.occurred_ms<start || row.occurred_ms>=stop ||
+    (index>0 && (row.sequence<=period.decisions[index-1].sequence ||
+      row.occurred_ms<period.decisions[index-1].occurred_ms)));
   if (invalidDecision || period.end_exclusive_ms!==stop ||
       (period.status==="reconciled" && (period.as_of_ms<start || !report.policy.snapshot_sha256 || projections.some(hasUnknownFact))) ||
-      (period.status==="incomplete" && !period.limitations.length))
+      (period.status==="incomplete" && (!period.limitations.length || projections.some(row=>row!==null))))
     throw new Error("The period status and its available financial evidence disagree.");
 }
 
@@ -95,6 +93,7 @@ function Member({id,name,period}:{id:string;name:string;period:Period}) {
 function Result({data}:{data:JointPeriodReport}) {
   const {period}=data;
   const [download,setDownload]=useState("");
+  const exportable=period.status==="reconciled" || period.as_of_ms<Date.parse(period.from+"T00:00:00Z");
   useEffect(()=>{
     const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
     setDownload(url);
@@ -115,7 +114,7 @@ function Result({data}:{data:JointPeriodReport}) {
     <h2>Strategy allocations</h2><div className="forward-columns equal">
       {Object.entries(data.member_names).map(([id,name])=><Member key={id} id={id} name={name} period={period}/>)}
     </div><p>{period.time_basis}</p>
-    {download && <a href={download} download={"shared-"+data.joint_replay+"-"+period.from+"-"+period.through+".json"}>Download this period report</a>}
+    {exportable && download && <a href={download} download={"shared-"+data.shared_account_id+"-"+period.from+"-"+period.through+".json"}>Download this period report</a>}
   </div>;
 }
 
@@ -130,9 +129,9 @@ export function JointPeriod() {
   const [inputError,setInputError]=useState("");
   const account=isAccountId(id) && !(params.has("replay") && forward);
   const read=useMutation({mutationFn:async (dates:{from:string;through:string})=>{
-    const params=new URLSearchParams({replay:id,...dates});
+    const params=new URLSearchParams({shared_account_id:id,...dates});
     const result=await api("joint-period?"+params);
-    if (!isJointPeriodReport(result) || result.joint_replay!==id || result.period.from!==dates.from ||
+    if (!isJointPeriodReport(result) || result.shared_account_id!==id || result.period.from!==dates.from ||
         result.period.through!==dates.through || result.mode!==(forward ? "joint_shadow_forward" : "joint_shadow_replay"))
       throw new Error("Could not verify the account and dates in the period report.");
     verifyPeriod(result,shown);

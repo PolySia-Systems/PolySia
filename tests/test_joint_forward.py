@@ -64,7 +64,7 @@ class Forward(unittest.TestCase):
             save_selection(dict(name="Joint forward QA", address=wallet))
             key = str(uuid4())
             save_draft(dict(id=key, revision=0, address=wallet, name="Forward QA", budget_usd="20",
-                            entry_usd="2.02", policy_version=3))
+                            entry_usd="2.02", policy='exit_on_later_sale'))
             drafts.append((key,1))
         run = forward.create(uuid4(), drafts, "4.04", cap)
         self.assertEqual(forward.create(run, drafts, "4.04", cap), run)
@@ -293,7 +293,7 @@ class Forward(unittest.TestCase):
     def test_distinct_readers_scoped_failure_and_shared_workspace_capacity(self):
         run, gen = self.new((A,B))
         with foundation.connect() as db:
-            single = create(db, leader=A, budget=Decimal(10), entry=Decimal(1), policy=1, source="public",
+            single = create(db, leader=A, budget=Decimal(10), entry=Decimal(1), policy='hold_to_resolution', source="public",
                             start_ms=self.clock)
         with self.assertRaisesRegex(ValueError, "Two supervised"):
             subscribe(single, True)
@@ -321,7 +321,7 @@ class Forward(unittest.TestCase):
         self.start_patch("polysia.shadow_public.now_ms", side_effect=lambda: self.clock)
         shared, _ = self.new()
         with foundation.connect() as db:
-            single = create(db, leader=B, budget=Decimal(10), entry=Decimal(1), policy=1,
+            single = create(db, leader=B, budget=Decimal(10), entry=Decimal(1), policy='hold_to_resolution',
                             source="public", start_ms=self.clock)
         self.addCleanup(subscribe, single, False)
         for run, subscription, lock_key in ((shared, forward.subscribe, 7312), (single, subscribe, 7301)):
@@ -373,7 +373,7 @@ class Forward(unittest.TestCase):
                 active.result(5)
         self.assertFalse(joint.report(run)["state"]["observations"])
         with foundation.connect() as db:
-            db.execute("UPDATE shadow_joint_replays SET state=jsonb_set(state,'{restore_hold}','true') WHERE id=%s",(run,))
+            db.execute("UPDATE shadow_shared_accounts SET state=jsonb_set(state,'{restore_hold}','true') WHERE id=%s",(run,))
         with self.assertRaisesRegex(ValueError, "restore hold"):
             forward.subscribe(run,True)
         joint.control(run, "release")

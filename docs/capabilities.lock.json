@@ -10,7 +10,7 @@
     "installer": "Vendored npm release artifact",
     "hooks": [],
     "auto_update": false,
-    "evidence": "docs/reviews/m1.md"
+    "evidence": "Previously exercised on the installed discovery journey. See A01 and Q01 in docs/acceptance.md."
   },
   {
     "name": "DM Sans",
@@ -23,7 +23,7 @@
     "installer": "Vendored npm release artifact",
     "hooks": [],
     "auto_update": false,
-    "evidence": "docs/reviews/m1.md"
+    "evidence": "Previously exercised on the installed discovery journey. See A01 and Q01 in docs/acceptance.md."
   },
   {
     "name": "Playwright Test",
@@ -32,7 +32,7 @@
     "installer": "npm ci --ignore-scripts",
     "lockfile": "tests/browser/package-lock.json",
     "license": "Apache-2.0",
-    "evidence": "docs/reviews/m1.md",
+    "evidence": "Previously exercised on the installed discovery journey. See A01 and Q01 in docs/acceptance.md.",
     "runtime": "Chrome channel on laptop; Chromium headless shell in CI"
   },
   {
@@ -81,7 +81,7 @@
     },
     "auto_update": "Managed by Codex. Reverify after update.",
     "observed_at": "2026-12-03",
-    "evidence": "Manifest version and Git revision matched the inspected laptop package. The selected Git and debugging instructions were loaded during runtime hygiene work."
+    "evidence": "Manifest version and Git revision matched the inspected laptop package. Selected Git and debugging instructions were previously exercised. Incremental implementation was loaded during preparation."
   },
   {
     "name": "UI/UX Pro Max",
@@ -95,7 +95,7 @@
     "status": "verified-for-scope",
     "scope": "Local UX guideline search and instruction use",
     "observed_at": "2026-12-03",
-    "evidence": "The instruction hash matches docs/reviews/react-operations.md. Local scripts/search.py with query 'keyboard focus async actions' and domain ux returned Loading Buttons and Focus States."
+    "evidence": "The inspected local instruction hash is recorded in this entry. Local scripts/search.py with query 'keyboard focus async actions' and domain ux returned Loading Buttons and Focus States."
   },
   {
     "name": "Impeccable",
@@ -110,6 +110,6 @@
     "status": "verified-for-scope",
     "scope": "Operate and craft-floor instructions",
     "observed_at": "2026-12-03",
-    "evidence": "The installed instruction hash and version match docs/reviews/react-operations.md. The optional executable launcher and hooks are outside this evidence."
+    "evidence": "The inspected local instruction hash and version are recorded in this entry. The optional executable launcher and hooks are outside this evidence."
   }
 ]

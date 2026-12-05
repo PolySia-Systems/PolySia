@@ -21,15 +21,15 @@ export async function drafts(signal:AbortSignal):Promise<SavedDraft[]> {
   const data=await api("workspace",undefined,signal);
   if (!object(data) || !Array.isArray(data.drafts) || !data.drafts.every(isSavedDraft))
     throw new Error("Could not verify the saved strategy revisions.");
-  return data.drafts.filter(d=>d.policy_version===3);
+  return data.drafts.filter(d=>d.policy==="exit_on_later_sale");
 }
 export async function directory(cursor:string|null,signal:AbortSignal) {
   const params=new URLSearchParams({mode:forwardMode});
   if (cursor) params.set("cursor",cursor);
   const data=await api("joint-list?"+params,undefined,signal);
-  if (!object(data) || !Array.isArray(data.replays)) throw new Error("Could not verify the shared account directory.");
+  if (!object(data) || !Array.isArray(data.accounts)) throw new Error("Could not verify the shared account directory.");
   const accounts:{id:string;names:string[]}[]=[];
-  for (const row of data.replays) {
+  for (const row of data.accounts) {
     if (!object(row)) throw new Error("Invalid account directory entry.");
     if (row.mode!==forwardMode) throw new Error("The shared directory returned another account type.");
     if (!isAccountId(row.id) || !object(row.members)) throw new Error("Could not verify a saved account.");
@@ -47,7 +47,7 @@ export async function directory(cursor:string|null,signal:AbortSignal) {
   return {accounts,next};
 }
 function verify(data:unknown,id:string):JointForwardReport {
-  if (!isJointForwardReport(data) || data.joint_replay!==id) throw new Error("The shared account receipt is incomplete or belongs to another account.");
+  if (!isJointForwardReport(data) || data.shared_account_id!==id) throw new Error("The shared account receipt is incomplete or belongs to another account.");
   const members=Object.keys(data.config.members);
   if (members.length!==2 || Object.keys(data.state.members).length!==2 ||
       members.some(key=>!isAccountId(key) || !Object.hasOwn(data.state.members,key)) ||
@@ -64,11 +64,11 @@ function verify(data:unknown,id:string):JointForwardReport {
 }
 export async function readAccount(id:string,signal:AbortSignal) {
   if (!isAccountId(id)) throw new Error("Select an account with a valid identifier.");
-  return verify(await api("joint-report?"+new URLSearchParams({replay:id}),undefined,signal),id);
+  return verify(await api("joint-report?"+new URLSearchParams({shared_account_id:id}),undefined,signal),id);
 }
 export type CreateInput={drafts:[string,number][];cash:string;asset_cap_usd:string};
 export async function createAccount(id:string,input:CreateInput) {
-  const report=verify(await api("joint-forward-start",{replay:id,...input}),id);
+  const report=verify(await api("joint-forward-start",{shared_account_id:id,...input}),id);
   if (!input.drafts.every(([key,revision])=>report.config.members[key]?.revision===revision) ||
       decimalText(report.request.starting_cash_usd)!==decimalText(input.cash) ||
       decimalText(report.request.asset_cap_usd)!==decimalText(input.asset_cap_usd))
@@ -77,5 +77,5 @@ export async function createAccount(id:string,input:CreateInput) {
 }
 export type Control="supervise"|"unsupervise"|"pause"|"resume"|"release";
 export async function control(report:JointForwardReport,action:Control,member?:string) {
-  return verify(await api("joint-"+action,{replay:report.joint_replay,version:report.version,...(member ? {member} : {})}),report.joint_replay);
+  return verify(await api("joint-"+action,{shared_account_id:report.shared_account_id,version:report.version,...(member ? {member} : {})}),report.shared_account_id);
 }

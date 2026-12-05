@@ -11,49 +11,7 @@ import sys
 
 import psycopg
 
-from polysia.backup_contract import SCHEMA_VERSION, STRATEGY_CONSTRAINT
-
-# Match the columns used by installed workspace queries. Readiness inspects
-# PostgreSQL's catalog only, without scanning any workspace or financial rows.
-REQUIRED_COLUMNS = {
-    "schema_migrations": dict(version="integer"),
-    "discovery_selections": dict(address="text", name="text", evidence="jsonb",
-                                 saved_at="timestamp with time zone"),
-    "discovery_drafts": dict(id="uuid", revision="integer", address="text", name="text",
-                             budget_usd="numeric(10,2)", entry_usd="numeric(10,2)",
-                             policy_version="integer", updated_at="timestamp with time zone"),
-    "discovery_settings": dict(singleton="boolean", period="text", revision="integer"),
-    "watched_wallets": dict(id="uuid", address="text", label="text"),
-    "shadow_runs": dict(id="uuid", config="jsonb", state="jsonb"),
-    "shadow_journal": dict(seq="bigint", run_id="uuid", kind="text", occurred_ms="bigint", evidence="jsonb"),
-    "shadow_observations": dict(run_id="uuid", source_id="text", event="jsonb"),
-    "shadow_intents": dict(id="uuid", run_id="uuid", seq="bigint", asset="text", intent="jsonb", result="jsonb"),
-    "shadow_joint_replays": dict(id="uuid", request="jsonb", config="jsonb", state="jsonb"),
-}
-
-
-# Keys used by workspace upserts, single-row lookups, replay ordering and deduplication.
-REQUIRED_KEYS = {
-    ("schema_migrations", ("version",)),
-    ("discovery_selections", ("address",)),
-    ("discovery_drafts", ("id",)),
-    ("discovery_settings", ("singleton",)),
-    ("watched_wallets", ("id",)),
-    ("watched_wallets", ("address",)),
-    ("shadow_runs", ("id",)),
-    ("shadow_journal", ("seq",)),
-    ("shadow_observations", ("run_id", "source_id")),
-    ("shadow_intents", ("id",)),
-    ("shadow_joint_replays", ("id",)),
-}
-
-CONFLICT_KEYS = {
-    ("discovery_selections", ("address",)),
-    ("discovery_drafts", ("id",)),
-    ("discovery_settings", ("singleton",)),
-    ("watched_wallets", ("address",)),
-}
-
+from polysia.storage_schema import CONFLICT_KEYS, REQUIRED_COLUMNS, REQUIRED_KEYS, SCHEMA_VERSION, STRATEGY_CONSTRAINT
 
 def validate_mode():
     if (os.getenv("POLYSIA_EXECUTION_MODE", "shadow") != "shadow"
@@ -106,16 +64,16 @@ def initialize_schema():
     validate_mode()
     with database() as db:
         db.execute("SELECT pg_advisory_xact_lock(81074001)")
-        if db.execute("SELECT to_regclass('public.schema_migrations')").fetchone()[0]:
-            versions = [row[0] for row in db.execute("SELECT version FROM public.schema_migrations")]
+        if db.execute("SELECT to_regclass('public.schema_metadata')").fetchone()[0]:
+            versions = [row[0] for row in db.execute("SELECT revision FROM public.schema_metadata")]
             if versions != [SCHEMA_VERSION]:
                 raise RuntimeError("Unsupported workspace schema. Initialize a fresh database for this release.")
             return
         discovery_schema.create_schema(db)
         shadow_store.create_schema(db)
         joint_shadow.create_schema(db)
-        db.execute("CREATE TABLE schema_migrations (version integer PRIMARY KEY)")
-        db.execute("INSERT INTO schema_migrations VALUES (%s)", (SCHEMA_VERSION,))
+        db.execute("CREATE TABLE schema_metadata (revision integer PRIMARY KEY)")
+        db.execute("INSERT INTO schema_metadata VALUES (%s)", (SCHEMA_VERSION,))
 
 
 @cache
@@ -199,9 +157,9 @@ def status():
             if incompatible:
                 return dict(state, ready=False, error="schema_incompatible", components=sorted(incompatible))
             versions, has_settings = db.execute("""
-                SELECT array_agg(version ORDER BY version),
+                SELECT array_agg(revision ORDER BY revision),
                        EXISTS (SELECT FROM public.discovery_settings WHERE singleton)
-                FROM public.schema_migrations
+                FROM public.schema_metadata
             """).fetchone()
             state["schema"] = versions[-1] if versions else None
             if versions != [SCHEMA_VERSION]:

@@ -1,0 +1,55 @@
+"""Identity and catalog requirements for directly initialized workspace storage."""
+
+from polysia.strategy_policy import EXIT_POLICIES
+
+SCHEMA_VERSION = 4
+
+STRATEGY_CONSTRAINT = f"""
+EXISTS (SELECT FROM pg_constraint
+        WHERE conrelid='public.discovery_drafts'::regclass
+          AND conname='discovery_drafts_policy_check' AND convalidated
+          AND pg_get_expr(conbin,conrelid)=$policy$(policy = ANY (ARRAY[{", ".join(repr(p) + "::text" for p in EXIT_POLICIES)}]))$policy$)
+"""
+
+# Match the columns used by installed workspace queries. Readiness inspects
+# PostgreSQL's catalog only, without scanning any workspace or financial rows.
+REQUIRED_COLUMNS = {
+    "schema_metadata": dict(revision="integer"),
+    "discovery_selections": dict(address="text", name="text", evidence="jsonb",
+                                 saved_at="timestamp with time zone"),
+    "discovery_drafts": dict(id="uuid", revision="integer", address="text", name="text",
+                             budget_usd="numeric(10,2)", entry_usd="numeric(10,2)",
+                             policy="text", updated_at="timestamp with time zone"),
+    "discovery_settings": dict(singleton="boolean", period="text", revision="integer"),
+    "watched_wallets": dict(id="uuid", address="text", label="text"),
+    "shadow_runs": dict(id="uuid", config="jsonb", state="jsonb"),
+    "shadow_journal": dict(seq="bigint", run_id="uuid", kind="text", occurred_ms="bigint", evidence="jsonb"),
+    "shadow_observations": dict(run_id="uuid", source_id="text", event="jsonb"),
+    "shadow_intents": dict(id="uuid", run_id="uuid", seq="bigint", asset="text", intent="jsonb", result="jsonb"),
+    "shadow_shared_accounts": dict(id="uuid", request="jsonb", config="jsonb", state="jsonb"),
+}
+
+
+# Keys used by workspace upserts, single-row lookups, replay ordering and deduplication.
+REQUIRED_KEYS = {
+    ("schema_metadata", ("revision",)),
+    ("discovery_selections", ("address",)),
+    ("discovery_drafts", ("id",)),
+    ("discovery_settings", ("singleton",)),
+    ("watched_wallets", ("id",)),
+    ("watched_wallets", ("address",)),
+    ("shadow_runs", ("id",)),
+    ("shadow_journal", ("seq",)),
+    ("shadow_observations", ("run_id", "source_id")),
+    ("shadow_intents", ("id",)),
+    ("shadow_shared_accounts", ("id",)),
+}
+
+CONFLICT_KEYS = {
+    ("discovery_selections", ("address",)),
+    ("discovery_drafts", ("id",)),
+    ("discovery_settings", ("singleton",)),
+    ("watched_wallets", ("address",)),
+}
+
+TABLES = tuple(sorted(REQUIRED_COLUMNS))

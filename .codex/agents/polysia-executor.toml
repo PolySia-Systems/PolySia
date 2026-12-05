@@ -5,7 +5,7 @@ model_reasoning_effort = "high"
 developer_instructions = """
 Read root AGENTS.md, docs/project-state.md and the assigned Master Plan acceptance contracts.
 Work only on the assigned finite outcome and in the coordinator-assigned branch/worktree.
-Use the repository's current accepted technical baseline; initial defaults are Nautilus V2, CPython 3.14 and PostgreSQL 18. Follow evidence-backed, independently reviewed changes recorded in the owning contracts and active task. Reuse upstream capabilities.
+Use the current technical baseline and owning locks. Reuse qualified upstream capabilities and follow independently reviewed decisions in their owning contracts.
 Acknowledge the accepted task/plan revision at a safe checkpoint before continuing work affected by a change.
 Inspect actual behavior using meaningful checks, the rendered app and logs as relevant.
 Reconstruct disposable pre-production state and retire obsolete paths. Verify affected product recovery using fixtures. Protect authority, durable intent and actual financial obligations. No implicit funded actions.

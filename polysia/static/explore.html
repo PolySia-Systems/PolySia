@@ -31,7 +31,7 @@
     <section class="panel stack" aria-labelledby="inspect-title"><h2 id="inspect-title" tabindex="-1">Trader evidence</h2><div id="evidence" aria-live="polite">Choose a trader from the rankings or search results.</div></section>
     <section class="panel stack"><h2>Check a budget</h2><p class="hint">Start with the highest-ranked wallet on the first overall Predictions page, or inspect a different wallet there.</p>
       <form id="budget-form"><label>Simulation budget (USD)<input id="budget" required type="number" step=".01" min=".01" max="1000000" placeholder="25.00"></label>
-      <label>Holding preference<select id="policy"><option value="hold">Hold through resolution</option><option value="exit">Require an earlier exit</option></select></label>
+      <label>Holding preference<select id="policy"><option value="hold_to_resolution">Hold through resolution</option><option value="exit_on_later_sale">Exit on a later observed sale</option></select></label>
       <button type="submit">Check budget</button></form><div id="fit" role="status"></div>
     </section>
   </aside></div>

@@ -1,26 +1,15 @@
-"""Current workspace storage and owner archive format."""
+"""Owner archive format and restore validation."""
 
-SCHEMA_VERSION = 3
-TABLES = (
-    "discovery_drafts", "discovery_selections", "discovery_settings", "schema_migrations",
-    "shadow_intents", "shadow_joint_replays", "shadow_journal", "shadow_observations", "shadow_runs",
-    "watched_wallets",
-)
+from polysia.storage_schema import SCHEMA_VERSION, STRATEGY_CONSTRAINT, TABLES
+
 MAX_BYTES = 256 * 1024 * 1024
 HEADER = b"-- PolySia Shadow workspace backup v1\n"
-
-STRATEGY_CONSTRAINT = """
-EXISTS (SELECT FROM pg_constraint
-        WHERE conrelid='public.discovery_drafts'::regclass
-          AND conname='discovery_drafts_policy_version_check' AND convalidated
-          AND pg_get_expr(conbin,conrelid)='(policy_version = ANY (ARRAY[1, 3]))')
-"""
 
 CHECK = f"""
 DO $guard$
 BEGIN
     IF current_setting('server_version_num')::integer / 10000 <> 18
-       OR (SELECT array_agg(version) FROM public.schema_migrations)
+       OR (SELECT array_agg(revision) FROM public.schema_metadata)
            IS DISTINCT FROM ARRAY[{SCHEMA_VERSION}]
        OR (SELECT array_agg(n.nspname || '.' || c.relname ORDER BY n.nspname, c.relname)
            FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -31,11 +20,11 @@ BEGIN
        OR EXISTS (SELECT FROM public.shadow_runs WHERE config->>'mode' IS DISTINCT FROM 'shadow'
           OR (config->>'source' IN ('public','replay')) IS DISTINCT FROM true
           OR jsonb_typeof(state) IS DISTINCT FROM 'object')
-       OR EXISTS (SELECT FROM public.shadow_joint_replays
+       OR EXISTS (SELECT FROM public.shadow_shared_accounts
           WHERE (config->>'mode' IN ('joint_shadow_replay','joint_shadow_forward')) IS DISTINCT FROM true
              OR (config->>'mode' = 'joint_shadow_forward' AND (
                   config->>'source' IS DISTINCT FROM 'public'
-                  OR config->>'model_version' IS DISTINCT FROM 'joint-forward-book-1'
+                  OR config->>'evidence_model' IS DISTINCT FROM 'observed_book_depth'
                   OR jsonb_typeof(state->'members') IS DISTINCT FROM 'object'))
              OR jsonb_typeof(state) IS DISTINCT FROM 'object')
     THEN RAISE EXCEPTION 'Unsupported workspace storage or execution mode';
