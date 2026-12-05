@@ -287,6 +287,11 @@ class ShadowCycle(unittest.TestCase):
         replay(run, [res, clock])
         purchase = report(run, export=True, dates=(day.isoformat(),day.isoformat()))
         settlement = report(run, export=True, dates=(tomorrow.isoformat(),tomorrow.isoformat()))
+        self.assertEqual(purchase["period"]["decision_summary"]["filled_orders"],1)
+        self.assertIsNone(purchase["period"]["decision_summary"]["follower_result_usd"])
+        self.assertIsNone(settlement["period"]["decision_summary"]["follower_result_usd"])
+        complete=report(run,export=True,dates=(day.isoformat(),tomorrow.isoformat()))["period"]
+        self.assertEqual(Decimal(complete["decision_summary"]["follower_result_usd"]),Decimal("5.96"))
         self.assertEqual(len(purchase["intents"]), 1)
         self.assertFalse(settlement["intents"])
         self.assertEqual(Decimal(purchase["period"]["closing_cash_usd"]), Decimal("15.96"))
@@ -414,6 +419,8 @@ class ShadowCycle(unittest.TestCase):
                        "WHERE run_id=%s AND kind='matched'", (run,))
         day = ("2027-01-15",) * 2
         zero = report(run, export=True, dates=day)["period"]
+        self.assertEqual(zero["decision_summary"]["unfilled_orders"],1)
+        self.assertEqual(Decimal(zero["decision_summary"]["follower_result_usd"]),0)
         self.assertEqual(Decimal(zero["closing_cash_usd"]), 20)
         self.assertEqual(Decimal(zero["closing"]["assets"]["YES01"]["open_units"]), 0)
         self.assertEqual(zero["closing"]["pending_intents"], 0)
@@ -422,6 +429,7 @@ class ShadowCycle(unittest.TestCase):
         unknown = report(run, export=True, dates=day)["period"]
         self.assertEqual(unknown["evidence_issue"]["kind"], "activated")
         self.assertIsNone(unknown["closing_cash_usd"])
+        self.assertIsNone(unknown["decision_summary"]["follower_result_usd"])
 
     def test_period_validates_booked_cash_even_when_match_recovery_is_backdated(self):
         run = self.run_id()

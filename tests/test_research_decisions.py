@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from threading import Event
 from types import SimpleNamespace
 import os
@@ -143,6 +144,12 @@ class ResearchPersistence(unittest.TestCase):
             store.save_observation(dict(arg,observation_id=latest))
             draft=store.save_draft(store.draft_definition(dict(id=str(uuid4()),revision=0,name="My simulation",
                                     address=WALLET,budget_usd="25",entry_usd="5",policy="hold_to_resolution")))
+            with scoped() as db:
+                linked=shadow_store.create(db,leader=WALLET,budget=Decimal("25"),entry=Decimal("5"),policy="hold_to_resolution",
+                                           source="public",start_ms=NOW,draft=dict(id=draft["id"],revision=1,name=draft["name"]))
+            links=store.workspace()["linked_runs"]
+            self.assertEqual(links,[dict(run_id=str(linked),draft_id=draft["id"],draft_revision=1,address=WALLET,
+                                         name=draft["name"],source="public",start_ms=NOW)])
             edit=dict(address=WALLET,family="predictions",revision=attachment["revision"],label="My label",note="Observe for one week.",visible=False)
             store.edit_selection(edit)
             with self.assertRaises(WorkspaceError):
