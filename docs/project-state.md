@@ -1,9 +1,9 @@
 # PolySia — current project state
 
 **Plan:** 2.0 — Greenfield Final
-**Updated:** 2026-12-04
+**Updated:** 2026-12-05
 **Installed product:** Shadow release on Helsinki with public three-family discovery, saved drafts, watch-only accounts, single-strategy simulated copying, two-strategy shared replay, UTC holdings/settlement reports and operator backup/recovery. The wider M3/M5 scope and funded M4 remain open.
-**Current stage:** Section 8 Shadow delivery installed. Wider product validation and funded permissions retain the gates below.
+**Current stage:** Section 8 Shadow delivery installed. The owner's stop point is the verified Runbook 1 and hygiene handoff. Runbook 2 and later product gates have no active assignment.
 
 This is the active state entry point. Keep current decisions, actionable facts and links here; move completed task details to their task records without removing evidence.
 
@@ -29,7 +29,7 @@ Record nonsecret identity and access references only. Secret values, database co
 
 ## 2. Current task
 
-**Section 8 handoff.** The independently reviewed prediction-market Shadow lifecycle is installed on Helsinki. The [Runbook 1 handoff](tasks/section-8.md#runbook-1-handoff) records verified behavior and open product gates. The implementation and cleanup were integrated through [PR 40](https://github.com/PolySia-Systems/PolySia/pull/40). Required CI passed on the candidate and the protected merge.
+**Section 8 handoff.** The independently reviewed Predictions Shadow lifecycle is installed on Helsinki. The [Runbook 1 handoff](tasks/section-8.md#runbook-1-handoff) records verified behavior and open product gates. The implementation and cleanup were integrated through [PR 40](https://github.com/PolySia-Systems/PolySia/pull/40). Required CI passed on the candidate and the protected merge.
 
 **Product recovery.** On clean schema-3 candidate `88be378`, the Helsinki operator backed up a synthetic two-run workspace and restored it to a fresh database. The 22,209-byte archive retained 10.00 shares, 44.344000 USD cash, 9.999000 USD reserved and 4.00 USD receivable. The restore fenced supervision, preserved the pending intent and rejected a wrong digest. The source matched its pre-restore snapshot. Both disposable databases and the archive were removed after verification.
 
@@ -53,7 +53,9 @@ The original Hygiene Sol assignment stopped at quota and transferred to a succes
 
 The pinned [activity model](https://github.com/Polymarket/py-sdk/blob/b93b8ab4ffcd0de28228f40fe1430309ab74e987/src/polymarket/models/data/activity.py) provides a trade and wallet identity, without a prior holding, order identifier, lot identifier or execution index. The installed policy uses one fixed-cost entry per outcome followed by a request to exit the remaining copied shares on a strictly later, independently eligible sale in that outcome. Fills depend on actual fresh bid depth, constraints and remaining follower inventory. Split or repeated trades must never multiply the entry cap or permit overselling. Same-second ambiguity, unresolved identity, incomplete required evidence and missing executable sides have explicit no-entry/no-execution cases. The installed exit-on-sale template passed independent controlled native lifecycle tests. The sampled public windows did not supply an eligible entry and subsequent exit.
 
-**M3 access** The [account decision](tasks/m3-account.md#existing-account-authorization) records real public Deposit Wallet observations and independent review of private access options. The former optional key-based observer was removed. Private order access and revocation remain unverified. Complete historical corrections, sustained monitoring and funded M4 remain open.
+**M3 access** The [account decision](tasks/m3-account.md#existing-account-authorization) records real public Deposit Wallet observations and independent review of private access options. The former optional key-based observer was removed. Private order access and revocation remain unverified. Funded M4 requires the owner's scoped authorization and engine qualification.
+
+**Later product gates.** If the owner resumes the Master Plan, the financial executor and independent reviewer own historical correction reconciliation against an attributable amended source record. The runtime executor owns a sustained two-wallet public observation with coverage, elapsed time and closing obligations recorded. Current evidence covers the controlled correction and bounded windows above. Public discovery covers Predictions, Perps and Combos. Deeper Perps or Combos simulation and execution require a demonstrated product need and provider support, followed by family-specific accounting and recovery qualification under Master Plan E6. The coordinator owns that decision.
 
 **Installed owner revision.** Protected merge `36dd9c4d87dd0ddaa6cda1495621b43fbc9bde2a` has the same source tree as reviewed PR head `c77cc80`. The exact merge image passed a fresh-database PostgreSQL/native test before installation. The app and worker on Helsinki both use `sha256:57646bd737e67d740354e4ac6d36ef8e6aaaf5d2b32b3e202baea298574d9796`. The owner endpoint reported schema 3, Shadow and Live disabled. The new database contained zero watched wallets, drafts, runs, shared accounts and intents. The update watcher and timer were active. Edge reached Operations, Saved workspace, Shadow runs and Shared Shadow accounts over the laptop SSH tunnel on port 18765. At both 390 and 1366 px, the four views fit the viewport without horizontal scrolling and produced zero page errors. Protected-merge CI passed 128 Python and 47 Chromium tests. [Operations](http://127.0.0.1:18765/operations) · [Required CI](https://github.com/PolySia-Systems/PolySia/actions/runs/47301584264)
 
