@@ -5,6 +5,17 @@
     "period": {
       "type": "object",
       "properties": {
+        "decision_summary": {
+          "type": "object",
+          "properties": {
+            "filled_orders": {"type": "integer", "minimum": 0},
+            "unfilled_orders": {"type": "integer", "minimum": 0},
+            "skipped": {"type":"array","items":{"type":"object","properties":{"reason":{"type":"string"},"count":{"type":"integer","minimum":1}},"required":["reason","count"]}},
+            "follower_result_usd": {"type":["string","null"]},
+            "result_basis": {"type":"string"}
+          },
+          "required": ["filled_orders","unfilled_orders","skipped","follower_result_usd","result_basis"]
+        },
         "first_utc": {"type": "string"},
         "last_utc": {"type": "string"},
         "exported_at_utc": {"type": "string"},

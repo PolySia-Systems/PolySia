@@ -1573,6 +1573,168 @@
           }
         }
       }
+    },
+    "/api/selection-budget": {
+      "post": {
+        "operationId": "selectionBudget",
+        "description": "Attach the chosen private workspace budget observation to its Predictions selection using the current revision. First and most recent choices survive cache eviction. Repeating the same receipt is idempotent. Verify via workspace after interruption.",
+        "responses": {
+          "200": {
+            "description": "Current result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchSelectionReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid fields or scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Use the private loopback workspace and same origin for mutations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown resource",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Expired observation, cursor, or conflicting revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Provider contract mismatch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "address": {
+                    "type": "string",
+                    "pattern": "^0x[0-9a-f]{40}$"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "observation_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "address",
+                  "revision",
+                  "observation_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2171,6 +2333,13 @@
                     "stale"
                   ],
                   "additionalProperties": true
+                },
+                "observation_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[a-f0-9]{64}$"
                 }
               },
               "required": [
@@ -2348,6 +2517,136 @@
                 "saved_at": {
                   "type": "string",
                   "format": "date-time"
+                },
+                "budget_review": {
+                  "type": "object",
+                  "properties": {
+                    "observation_id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "budget_usd": {
+                      "type": "string"
+                    },
+                    "entry_usd": {
+                      "type": "string"
+                    },
+                    "policy": {
+                      "type": "string",
+                      "enum": [
+                        "hold_to_resolution",
+                        "exit_on_later_sale"
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "observed_fit",
+                        "no_match",
+                        "insufficient_evidence"
+                      ]
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "observed_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "market": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "minimum_cost": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "observation_id",
+                    "budget_usd",
+                    "entry_usd",
+                    "policy",
+                    "status",
+                    "reason",
+                    "observed_at",
+                    "source",
+                    "market",
+                    "minimum_cost"
+                  ],
+                  "additionalProperties": false
+                },
+                "first_budget_review": {
+                  "type": "object",
+                  "properties": {
+                    "observation_id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "budget_usd": {
+                      "type": "string"
+                    },
+                    "entry_usd": {
+                      "type": "string"
+                    },
+                    "policy": {
+                      "type": "string",
+                      "enum": [
+                        "hold_to_resolution",
+                        "exit_on_later_sale"
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "observed_fit",
+                        "no_match",
+                        "insufficient_evidence"
+                      ]
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "observed_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "market": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "minimum_cost": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "observation_id",
+                    "budget_usd",
+                    "entry_usd",
+                    "policy",
+                    "status",
+                    "reason",
+                    "observed_at",
+                    "source",
+                    "market",
+                    "minimum_cost"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -2410,6 +2709,53 @@
                 "entry_usd",
                 "policy",
                 "preview"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "linked_runs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "run_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "draft_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "draft_revision": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "address": {
+                  "type": "string",
+                  "pattern": "^0x[0-9a-f]{40}$"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "source": {
+                  "enum": [
+                    "public",
+                    "replay"
+                  ]
+                },
+                "start_ms": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "run_id",
+                "draft_id",
+                "draft_revision",
+                "address",
+                "name",
+                "source",
+                "start_ms"
               ],
               "additionalProperties": false
             }
