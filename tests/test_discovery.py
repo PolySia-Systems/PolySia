@@ -5,6 +5,7 @@ from email.message import Message
 from io import BytesIO
 import json
 import os
+from tests.research_fixture import save_selection
 import unittest
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -122,12 +123,14 @@ class PostgresTests(unittest.TestCase):
         with patch.object(store, "connect", scoped):
             with scoped() as db:
                 store.create_schema(db)
+                from polysia import shadow_store
+                shadow_store.create_schema(db)
             body = store.draft_definition(draft())
             with self.assertRaises(WorkspaceError):
                 store.save_draft(body)
             first = {"name": "Public observation", "address": ADDRESS, "period": "week", "rank": 4}
-            store.save_selection(first)
-            store.save_selection(dict(first, rank=7))
+            save_selection(first)
+            save_selection(dict(first, rank=7))
             saved = store.save_draft(body)
             with self.assertRaises(WorkspaceError):
                 store.save_draft(body)
@@ -142,12 +145,12 @@ class PostgresTests(unittest.TestCase):
             with ThreadPoolExecutor(max_workers=2) as pool:
                 self.assertEqual(sorted(task.result() for task in [pool.submit(save_once), pool.submit(save_once)]),
                                  [2, 409])
-            self.assertEqual(store.save_settings("day", 0), {"period": "day", "revision": 1})
+            self.assertEqual(store.update_settings({"period":"day", "revision":0}), {"period": "day", "revision": 1, "preferences":store.DEFAULT_PREFERENCES})
             with self.assertRaises(WorkspaceError):
-                store.save_settings("all", 0)
+                store.update_settings({"period":"all","revision":0})
             workspace = store.workspace()
             self.assertEqual(workspace["period"], "day")
-            self.assertEqual([s["evidence"] for s in workspace["selections"]], [first])
+            self.assertEqual([{k:s["evidence"][k] for k in first} for s in workspace["selections"]], [first])
             self.assertEqual(len(workspace["drafts"]), 1)
             self.assertIn("$50.00", workspace["drafts"][0]["preview"])
             self.assertEqual(workspace["drafts"][0]["revision"], 2)

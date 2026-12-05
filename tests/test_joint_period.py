@@ -10,7 +10,8 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from polysia import foundation, joint_cli, joint_forward as forward, joint_period, joint_shadow as joint, joint_workspace
-from polysia.discovery_schema import save_draft, save_selection
+from tests.research_fixture import save_selection
+from polysia.discovery_schema import save_draft
 from polysia.workspace_http import WorkspaceError
 from tests.test_joint_forward import A, B, trade
 

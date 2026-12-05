@@ -7,7 +7,7 @@ from time import monotonic, sleep
 import psycopg
 
 from polysia.foundation import MaintenanceActive, connect, validate_mode
-from polysia import joint_forward
+from polysia import diagnostics, joint_forward
 from polysia.shadow_public import poll
 from polysia.shadow_store import ObsoletePoll, POLL_INTERVAL_MS
 
@@ -17,14 +17,19 @@ CADENCE = POLL_INTERVAL_MS / 1000
 
 def poll_one(row):
     run_id, generation, shared = row
-    try:
-        result = joint_forward.poll(run_id, generation) if shared else poll(run_id, generation=generation)
-    except ObsoletePoll:
-        result = dict(deferred="subscription or worker ownership changed")
-    except (RuntimeError, ValueError, psycopg.Error) as exc:
-        # Keep independent runs eligible. A failed operation retains its durable commitments.
-        result = dict(error=type(exc).__name__, next_action="inspect run status, gap and pending intent")
-    return dict(run=str(run_id), **result)
+    with diagnostics.operation("worker", "shadow_poll") as sample:
+        try:
+            result = joint_forward.poll(run_id, generation) if shared else poll(run_id, generation=generation)
+        except ObsoletePoll:
+            result = dict(deferred="subscription or worker ownership changed")
+        except (RuntimeError, ValueError, psycopg.Error) as exc:
+            # Keep independent runs eligible. A failed operation retains its durable commitments.
+            result = dict(error=type(exc).__name__, next_action="inspect run status, gap and pending intent")
+        if result.get("deferred"):
+            sample.result("deferred")
+        elif result.get("error"):
+            sample.result("failed")
+        return dict(run=str(run_id), **result)
 
 
 def scheduled_poll(row, deadline):

@@ -138,7 +138,7 @@ export function JointPeriod() {
     return result;
   },onSuccess:setShown,retry:false});
   return <><Navigation area="shadow"/><main id="content" className="frame forward-workspace">
-    <a href={account ? "/joint-shadow?"+new URLSearchParams({[forward ? "forward" : "replay"]:id}) : "/#runs"}>
+    <a href={account ? "/joint-shadow?"+new URLSearchParams({[forward ? "forward" : "replay"]:id}) : "/runs"}>
       {account ? "Back to shared "+(forward ? "account" : "replay") : "Back to Shadow runs"}</a>
     <h1>Shared account period report</h1>
     {!account ? <p role="alert">Open a saved shared account or replay to choose a reporting period.</p> : <>

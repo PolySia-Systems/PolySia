@@ -1,4 +1,4 @@
-import {useEffect,useLayoutEffect,useRef,useState} from "react";
+import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
 import {useInfiniteQuery,useQuery,useQueryClient} from "@tanstack/react-query";
 import {Button} from "./components/ui/button";
 import {Navigation} from "./navigation";
@@ -20,7 +20,7 @@ function creationKey(input:CreateInput) {
 function Setup() {
   const list=useInfiniteQuery({queryKey:["forward-directory"],initialPageParam:null as string|null,
     queryFn:({signal,pageParam})=>directory(pageParam,signal),getNextPageParam:page=>page.next});
-  const accounts=list.data?.pages.flatMap(page=>page.accounts) || [];
+  const accounts=useMemo(()=>list.data?.pages.flatMap(page=>page.accounts) || [],[list.data]);
   const focusAfterLoad=useRef<{offset:number;trigger:HTMLButtonElement}|null>(null);
   useLayoutEffect(()=>{
     const target=focusAfterLoad.current;
@@ -79,7 +79,7 @@ function Setup() {
         </div>
         {options.isLoading && <p role="status">Reading saved drafts…</p>}
         {options.isError && <p role="alert">{errorText(options.error)} <Button type="button" variant="outline" onClick={()=>void options.refetch()}>Retry drafts</Button></p>}
-        {options.data && choices.length<2 && <p>Save two eligible strategy drafts to create an account. <a href="/#saved">Open saved workspace</a></p>}
+        {options.data && choices.length<2 && <p>Save two eligible strategy drafts to create an account. <a href="/saved">Open saved workspace</a></p>}
         {error && <p role="alert" className="forward-warning">{error}</p>}
         <Button type="submit" disabled={busy || options.isError || choices.length<2}>{busy ? "Creating account…" : "Create Shadow account"}</Button>
       </form>

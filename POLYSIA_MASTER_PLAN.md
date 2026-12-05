@@ -304,6 +304,8 @@ The architecture should give exactly one active executor authority for each acco
 
 If the selected integration uses order heartbeats, coordinate their lifecycle at the API-key scope. The current contract arms key-wide timeout cancellation on the first accepted heartbeat, has no disarm call and provides best-effort cancellation. It is not a harmless diagnostic. Transfer responsibility or verify intended cancellations during shutdown, and reconcile before resuming; closing a client does not remove that obligation. [P10]
 
+For Runbook 02 the owner selected a shared Light and Dark design with a persistent System preference. Inspect the same retained research-to-Builder workflow at narrow and desktop widths in both appearances against the supplied composition reference. Obtain independent rendered acceptance before extending that design to the remaining research surfaces.
+
 ### Optional data providers: value, connection and consumption
 
 Keep **Trading Accounts** and **Data Providers** distinct. Reuse familiar connection/status controls without conflating financial authority with data access or building a generic integration platform.

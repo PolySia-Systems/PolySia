@@ -9,11 +9,11 @@ const buy = {id:"buy", leader, asset:"YES01", side:"BUY", source_ms:anchor + 500
 const file = content => ({name:"recorded.json", mimeType:"application/json", buffer:Buffer.from(content)});
 
 test("launch, retry, reopen and control two saved revisions on one Shadow account", async ({page,request},testInfo) => {
-  await page.goto("/#runs");
+  await page.goto("/runs");
   await page.getByRole("link",{name:"Shared-account replays"}).click();
   await expect(page.getByRole("link",{name:"PolySia home"})).toHaveAttribute("href","/");
-  await expect(page.getByRole("link",{name:"Explore"})).toHaveAttribute("href","/explore");
-  await expect(page.getByRole("link",{name:"Shadow runs"})).toHaveAttribute("aria-current","location");
+  await expect(page.getByRole("link",{name:"Discovery"})).toHaveAttribute("href","/");
+  await expect(page.getByRole("link",{name:"Shadow runs",exact:true})).toHaveAttribute("aria-current","page");
   const first = page.getByLabel("First strategy");
   const second = page.getByLabel("Second strategy");
   const amber = first.locator("option").filter({hasText:"Amber test strategy"});
@@ -33,6 +33,8 @@ test("launch, retry, reopen and control two saved revisions on one Shadow accoun
   await expect(page.getByRole("status")).toContainText("could not proceed");
   await page.getByLabel("Observation file").setInputFiles(file(JSON.stringify([buy])));
   let startPayload;
+  let submissions=0;
+  page.on("request",r=>{if (new URL(r.url()).pathname==="/api/joint-start") submissions++;});
   await page.route("**/api/joint-start",async route => {
     startPayload = route.request().postDataJSON();
     const committed = await route.fetch();
@@ -41,9 +43,16 @@ test("launch, retry, reopen and control two saved revisions on one Shadow accoun
   },{times:1});
   await launch.click();
   await expect(page.getByRole("status")).toContainText("retrying");
+  await page.route("**/api/joint-report?*",route=>route.fulfill({
+    status:503,json:{error:"Saved evidence is temporarily unavailable."}
+  }),{times:1});
+  await launch.click();
+  await expect(page.getByRole("status")).toContainText("Saved evidence is temporarily unavailable.");
+  expect(submissions).toBe(1);
   await launch.click();
   const replay = startPayload.shared_account_id;
   await expect(page).toHaveURL(new RegExp(replay));
+  expect(submissions).toBe(1);
   const matches = (await (await request.get("/api/joint-list")).json()).accounts.filter(r => r.id === replay);
   expect(matches).toHaveLength(1);
   const before = await (await request.get("/api/joint-report?shared_account_id=" + replay)).json();
@@ -66,7 +75,7 @@ test("launch, retry, reopen and control two saved revisions on one Shadow accoun
   expect(Number(evidence.state.fees_usd)).toBe(.02);
   for (const width of [320,390]) {
     await page.setViewportSize({width,height:844});
-    const layout = await page.locator(".mast").evaluate(mast => {
+    const layout = await page.locator(".workspace-rail").evaluate(mast => {
       const header = mast.getBoundingClientRect();
       return {
         fitsPage:document.documentElement.scrollWidth <= innerWidth,
@@ -123,7 +132,9 @@ for (const payout of ["1","0","0.000001"]) {
     await page.getByRole("button",{name:"Run remaining tape"}).click();
     await expect(page.locator("#phase")).toContainText("Replay finished",{timeout:45000});
     const members = page.locator("#members");
-    if (!tiny) {
+    if (tiny) {
+      await expect(members).toContainText("Settled YES01: $0.00000001 returned to shared cash");
+    } else {
       const firstReturn=payout==="1" ? "4" : "0";
       await expect(members).toContainText("Settled YES01: $" + firstReturn + " returned to shared cash");
       await expect(members).toContainText("Historical purchase cost $2.02");

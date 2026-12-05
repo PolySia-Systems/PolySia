@@ -19,20 +19,22 @@ while ($true) {
             $state = Invoke-RestMethod -Uri "http://127.0.0.1:$port/health" -TimeoutSec 5
             if ($state.application -eq 'polysia' -and $state.environment -eq 'polysia-dev' -and
                     $state.mode -eq 'shadow' -and $state.live_enabled -eq $false) {
-                Write-Output "The workspace is already reachable at http://127.0.0.1:$port/"
+                Write-Output "OK  The workspace is already reachable at http://127.0.0.1:$port/"
                 exit 0
             }
         } catch { }
-        throw "Local port $port is already in use. Inspect the existing connection."
+        throw "Failed  Local port $port is already in use. Inspect the existing connection."
     }
 
     $started = [DateTime]::UtcNow
-    Write-Output "Connecting the owner workspace at http://127.0.0.1:$port/. Press Ctrl+C to disconnect."
+    Write-Output "Running  Connecting the owner workspace at http://127.0.0.1:$port/. Press Ctrl+C to disconnect."
     & $ssh -NT -o BatchMode=yes -o ConnectTimeout=10 -o ExitOnForwardFailure=yes `
         -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -L $forward $Server
     if ($LASTEXITCODE -eq 0) { exit 0 }
     if (([DateTime]::UtcNow - $started).TotalSeconds -ge 60) { $retry = 0 }
     $retry++
-    if ($retry -gt 6) { throw "SSH could not maintain the tunnel. Check SSH access and the network, then reconnect." }
-    Start-Sleep -Seconds ([Math]::Min(30, [Math]::Pow(2, $retry)))
+    if ($retry -gt 6) { throw "Failed  SSH could not maintain the tunnel. Check SSH access and the network, then reconnect." }
+    $delay = [Math]::Min(30, [Math]::Pow(2, $retry))
+    Write-Output "Warning  Tunnel disconnected. Reconnecting in $delay seconds."
+    Start-Sleep -Seconds $delay
 }

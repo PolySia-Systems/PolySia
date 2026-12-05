@@ -1,27 +1,30 @@
 import {createRoot} from "react-dom/client";
 import {QueryClient, QueryClientProvider} from "@tanstack/react-query";
+import {Research} from "./research";
 import {Operations} from "./operations";
 import {SelectionReview} from "./selection-review";
 import {startupHealth} from "./api";
-import {StrategyBuilder} from "./strategy-builder";
 import {JointPeriod} from "./joint-period";
 import {JointForward} from "./joint-forward";
-import {RunDirectory} from "./run-directory";
+import {RunsWorkspace} from "./runs-workspace";
+import {JointReplay} from "./joint-replay";
 import {Wallets} from "./wallets";
 import "./style.css";
 
-const element = document.getElementById("operations") ?? document.getElementById("selection-review") ?? document.getElementById("wallets") ?? document.getElementById("run-directory");
-const client = new QueryClient({defaultOptions:{queries:{retry:false, refetchOnWindowFocus:false}}});
-if (element) {
-  const page = element.id === "operations" ? <Operations state={startupHealth()}/> : element.id === "wallets" ? <Wallets/> : element.id === "run-directory" ? <RunDirectory/> : <SelectionReview/>;
-  createRoot(element).render(<QueryClientProvider client={client}>{page}</QueryClientProvider>);
+const pages = {
+  research: Research,
+  operations: () => <Operations state={startupHealth()}/>,
+  wallets: Wallets,
+  "run-directory": RunsWorkspace,
+  "selection-review": SelectionReview,
+  "joint-period": JointPeriod,
+  "joint-forward": JointForward,
+  "joint-replay": JointReplay,
+};
+
+const mount = document.querySelector<HTMLElement>(Object.keys(pages).map(id => "#"+id).join(","));
+if (mount) {
+  const Page = pages[mount.id as keyof typeof pages];
+  const client = new QueryClient({defaultOptions:{queries:{retry:false, refetchOnWindowFocus:false}}});
+  createRoot(mount).render(<QueryClientProvider client={client}><Page/></QueryClientProvider>);
 }
-
-const period = document.getElementById("joint-period");
-if (period) createRoot(period).render(<QueryClientProvider client={client}><JointPeriod/></QueryClientProvider>);
-
-const joint = document.getElementById("joint-forward");
-if (joint) createRoot(joint).render(<QueryClientProvider client={client}><JointForward/></QueryClientProvider>);
-
-const builder = document.getElementById("strategy-builder");
-if (builder) createRoot(builder).render(<QueryClientProvider client={client}><StrategyBuilder/></QueryClientProvider>);

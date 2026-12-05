@@ -19,8 +19,8 @@ test("recover an older directory page and return to the selected evidence by key
     return route.fulfill({json:{runs:[older], next_cursor:null}});
   });
   await page.setViewportSize({width:390, height:844});
-  await page.goto("/#runs");
-  const directory = page.locator("#run-directory");
+  await page.goto("/runs");
+  const directory = page.getByRole("region",{name:"Run directory"});
   const inspect = directory.getByRole("button",{name:"Inspect"});
   await inspect.press("Enter");
   const heading = page.locator("#run-evidence h3");
@@ -55,7 +55,7 @@ test("retain verified control states and recover a failed same-run refresh", asy
   await page.route("**/api/run?run="+a.id,route=>fail
     ? route.fulfill({status:503,json:{error:"Limited test outage"}})
     : route.fulfill({json:{...detail,state:{...detail.state,gap:false,paused:true}}}));
-  await page.goto("/#runs");
+  await page.goto("/runs");
   const inspect = id=>page.locator('[data-run="'+id+'"]').getByRole("button",{name:"Inspect"});
   const row = page.locator('[data-run="'+a.id+'"]');
   await inspect(a.id).click();

@@ -12,7 +12,7 @@ test("the installed Operations view identifies the build, readiness and executio
     const revision = health.release.source_revision;
     if (revision !== null) expect(revision).toMatch(/^[a-f0-9]{40}$/);
     await expect(page.locator(".build-id code")).toHaveText(revision ?? "Unversioned working copy");
-    const geometry=await page.locator(".mast").evaluate(mast=>{
+    const geometry=await page.locator(".workspace-rail").evaluate(mast=>{
       const bounds=mast.getBoundingClientRect();
       return [...mast.querySelectorAll("a")].every(link=>{
         const box=link.getBoundingClientRect();
@@ -82,4 +82,38 @@ test("service diagnostics and retry remain available if the packaged workspace c
   await page.getByRole("link", {name: "Retry Operations"}).click();
   await expect(page.getByRole("button", {name: "Prepare backup"})).toBeEnabled();
   expect(writes).toEqual([]);
+});
+
+test("reviewed diagnostics omit extra fields and remain selectable without a clipboard", async ({page}) => {
+  const ref = "c".repeat(32);
+  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", {value: undefined}));
+  await page.route("**/api/release-status", route => route.fulfill({status: 503, json: {
+    error: "Local release status unavailable.", private_note: "private-fixture",
+    diagnostic: {scope: "release-status", reason: "database_unavailable", reference: ref,
+      observed_at: "2026-12-01T10:00:00Z", next_action: "Read back the current installation.",
+      internal: "private-fixture"},
+  }}));
+  await page.goto("/operations");
+  const release = page.getByRole("region", {name: "Software update"});
+  await release.getByText("Review diagnostics").click();
+  const text = release.getByRole("textbox", {name: "Diagnostic text"});
+  await expect(text).toHaveValue(new RegExp(ref));
+  await expect(text).not.toHaveValue(/private-fixture/);
+  await release.getByRole("button", {name: "Copy diagnostics"}).click();
+  await expect(text).toBeFocused();
+  await expect(release.getByText("Select and copy the diagnostic text.")).toBeVisible();
+  expect(await text.evaluate(el => el.selectionEnd - el.selectionStart)).toBe((await text.inputValue()).length);
+});
+
+test("an invalid optional diagnostic retains the release error and a selectable partial report", async ({page}) => {
+  await page.route("**/api/release-status", route => route.fulfill({status: 503, json: {
+    error: "Release readback unavailable.", diagnostic: {reference: "private-fixture"}
+  }}));
+  await page.goto("/operations");
+  const release = page.getByRole("region", {name: "Software update"});
+  await expect(release.getByText(/Release readback unavailable/)).toBeVisible();
+  await release.getByText("Review diagnostics").click();
+  await expect(release.getByRole("textbox")).toHaveValue(/Diagnostic detail unavailable/);
+  await expect(release.getByRole("textbox")).not.toHaveValue(/private-fixture/);
+  await expect(page.getByRole("button", {name:"Prepare backup"})).toBeEnabled();
 });

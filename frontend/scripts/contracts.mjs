@@ -4,7 +4,10 @@ import addFormats from "ajv-formats";
 import standalone from "ajv/dist/standalone/index.js";
 import {compile} from "json-schema-to-typescript";
 
-const {components} = JSON.parse(await readFile("contracts/operations.openapi.json", "utf8"));
+const openapi = JSON.parse(await readFile("contracts/operations.openapi.json", "utf8"));
+// Compile standalone schemas with their local OpenAPI component references resolved.
+const components = JSON.parse(JSON.stringify(openapi.components, (_key, value) =>
+  value?.$ref?.startsWith("#/components/schemas/") ? openapi.components.schemas[value.$ref.split("/").pop()] : value));
 const selection = JSON.parse(await readFile("../docs/api/selection-review-v1.schema.json", "utf8"));
 const walletLookup = JSON.parse(await readFile("contracts/wallet-lookup-v1.schema.json", "utf8"));
 const walletPositions = JSON.parse(await readFile("contracts/wallet-position-page-v1.schema.json", "utf8"));
@@ -12,7 +15,14 @@ const directory = JSON.parse(await readFile("contracts/run-directory-v1.schema.j
 const savedDraft = JSON.parse(await readFile("contracts/strategy-draft-v1.schema.json", "utf8"));
 const jointForward = JSON.parse(await readFile("contracts/joint-forward-v1.schema.json", "utf8"));
 const jointPeriod = JSON.parse(await readFile("contracts/joint-period-v1.schema.json", "utf8"));
-const schemas = {...components.schemas, JointPeriodReport: jointPeriod, JointForwardReport: jointForward, SavedDraft: savedDraft, RunDirectoryPage: directory, SelectionReview: selection, WalletLookup: walletLookup, WalletPositionPage: walletPositions};
+const research = JSON.parse(await readFile("contracts/research.openapi.json", "utf8"));
+const schemas = {...components.schemas, ...research.components.schemas, JointPeriodReport: jointPeriod, JointForwardReport: jointForward, SavedDraft: savedDraft, RunDirectoryPage: directory, SelectionReview: selection, WalletLookup: walletLookup, WalletPositionPage: walletPositions};
+for (const [type, name] of Object.entries({
+  IndependentRun: "independent-run", IndependentPeriod: "independent-period",
+  JointReplayReport: "joint-replay", RecordedSource: "recorded-source",
+})) {
+  schemas[type] = JSON.parse(await readFile("contracts/" + name + ".schema.json", "utf8"));
+}
 const ajv = new Ajv2020({code:{source:true}});
 addFormats(ajv, ["date-time", "uuid"]);
 const names = {};

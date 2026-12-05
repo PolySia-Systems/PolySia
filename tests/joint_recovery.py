@@ -44,14 +44,15 @@ def cli(action, *args, **kwargs):
 
 
 def run():
-    seeder = """from polysia.discovery_schema import save_selection,save_draft
+    seeder = """from tests.research_fixture import save_selection
+from polysia.discovery_schema import save_draft
 import sys
 leader,*keys=sys.argv[1:]
 save_selection(dict(address=leader,name="Joint recovery fixture"))
 for key in keys:
     save_draft(dict(id=key,revision=0,address=leader,name="Joint recovery fixture",budget_usd="20",entry_usd="2.02",policy='hold_to_resolution'))
 """
-    command("docker", "compose", "run", "--rm", "--no-deps", "-T", "app",
+    command("docker", "compose", "run", "--rm", "--no-deps", "-T", "-v", f"{ROOT / 'tests'}:/app/tests:ro", "app",
             "python", "-c", seeder, LEADER, *DRAFTS)
     tape = json.loads((ROOT / "tests/fixtures/shadow-cycle.json").read_text())[:1]
     tape[0].update(price="0.50")

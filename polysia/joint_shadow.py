@@ -105,11 +105,15 @@ def create(run, drafts, cash, start_ms, events, *, recorded=None):
     return run
 
 
+class SharedAccountMissing(ValueError):
+    """The requested simulated account has no committed row."""
+
+
 def _read(db, run, lock=False):
     row = db.execute("SELECT request,config,state FROM shadow_shared_accounts WHERE id=%s"
                      + (" FOR UPDATE" if lock else ""), (run,)).fetchone()
     if not row:
-        raise ValueError("Joint replay not found")
+        raise SharedAccountMissing("Joint replay not found")
     if lock:
         request, config, _ = row
         if config.get("evidence_model") not in (QUOTE_EVIDENCE, DEPTH_EVIDENCE):

@@ -4,7 +4,8 @@ import os
 from decimal import Decimal
 from uuid import NAMESPACE_URL, uuid5
 
-from polysia.discovery_schema import save_draft, save_selection
+from tests.research_fixture import save_selection
+from polysia.discovery_schema import save_draft
 from polysia.foundation import connect
 
 if os.environ.get("POLYSIA_SHADOW_TEST_DB") != "1":

@@ -20,9 +20,8 @@ async function readPage(cursor:Cursor,signal:AbortSignal) {
   return value;
 }
 
-export function RunDirectory() {
+export function RunDirectory({onInspect}:{onInspect:(id:string)=>void}) {
   const client = useQueryClient();
-  const [active,setActive] = useState(()=>location.hash==="#runs");
   const [target,setTarget] = useState(first);
   const [listing,setListing] = useState<Listing|null>(null);
   const [error,setError] = useState("");
@@ -32,19 +31,16 @@ export function RunDirectory() {
   const heading = useRef<HTMLHeadingElement>(null);
   const initiator = useRef<HTMLButtonElement|null>(null);
   useEffect(()=>{
-    const visibility = ()=>setActive(location.hash==="#runs");
     const inspectedRun = (event:Event)=>{
       const state = (event as CustomEvent<RunState>).detail;
       duringRead.current?.set(state.id,state);
       setListing(current=>current && {...current,page:{...current.page,
         runs:current.page.runs.map(run=>run.id===state.id ? {...run,...state} : run)}});
     };
-    window.addEventListener("hashchange",visibility);
     window.addEventListener("shadow-run-inspected",inspectedRun);
-    return ()=>{window.removeEventListener("hashchange",visibility);window.removeEventListener("shadow-run-inspected",inspectedRun)};
+    return ()=>window.removeEventListener("shadow-run-inspected",inspectedRun);
   },[]);
   useEffect(()=>{
-    if (!active) return;
     let current = true;
     const changes = new Map<string,RunState>();
     duringRead.current = changes;
@@ -59,7 +55,7 @@ export function RunDirectory() {
       if (current) setError(problem instanceof Error ? problem.message : "The directory read was interrupted.");
     }).finally(()=>{if (current) {duringRead.current=null;setPending(false)}});
     return ()=>{current=false;duringRead.current=null;void client.cancelQueries({queryKey:key,exact:true})};
-  },[active,client,target]);
+  },[client,target]);
   useLayoutEffect(()=>{
     if (pending || error || !listing || !initiator.current) return;
     const origin = initiator.current;
@@ -94,9 +90,7 @@ export function RunDirectory() {
         <div><strong>{run.name}</strong>
           <span className="subline">{run.source} · {run.gap ? "Observation gap" : run.paused ? "Entries paused" : "Entries enabled"}</span>
           <small className="subline"><time dateTime={date}>{date.slice(0,19).replace("T"," ")} UTC</time> · <abbr title={run.id}>{run.id.slice(0,8)}</abbr></small></div>
-        <button id={"inspect-"+run.id} className="secondary outline" type="button" onClick={e=>{
-          window.dispatchEvent(new CustomEvent("shadow-inspect",{detail:{id:run.id,origin:e.currentTarget}}));
-        }}>Inspect</button>
+        <button id={"inspect-"+run.id} className="secondary outline" type="button" onClick={()=>onInspect(run.id)}>Inspect</button>
       </div>;
     })}</div>
   </>;

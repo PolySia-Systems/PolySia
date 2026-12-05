@@ -7,12 +7,12 @@ from urllib.parse import parse_qsl, urlsplit
 import psycopg
 
 from polysia import discovery_data as data, discovery_schema as store
-from polysia import explore, joint_workspace, release_request, selection_review, shadow_workspace, watch_accounts
+from polysia import diagnostics, explore, joint_workspace, release_request, selection_review, shadow_workspace, watch_accounts
 from polysia.workspace_http import WorkspaceError, unique_pairs
 
 
 ROUTES = {"selection-review": "GET", "leaderboard": "GET", "trader": "GET", "workspace": "GET", "selection": "POST",
-          "draft": "POST", "preview": "POST", "settings": "POST"}
+          "research-shortlist":"POST", "selection-edit":"POST", "selection-budget":"POST", "draft": "POST", "preview": "POST", "settings": "POST"}
 
 
 WATCH_ROUTES = {"resolve-wallet":"GET", "watched":"GET", "watch-view":"GET", "watch-positions":"GET",
@@ -66,7 +66,7 @@ def _dispatch(handler, method, name):
     if len(handler.path) > 8192:
         raise WorkspaceError(414, "The query is too long.")
     try:
-        query = unique_pairs(parse_qsl(urlsplit(handler.path).query, keep_blank_values=True, max_num_fields=4))
+        query = unique_pairs(parse_qsl(urlsplit(handler.path).query, keep_blank_values=True, max_num_fields=5))
     except ValueError:
         raise WorkspaceError(400, "The query is invalid.")
     if method == "POST":
@@ -87,10 +87,14 @@ def _dispatch(handler, method, name):
             draft = store.draft_definition(body)
             return store.save_draft(draft) if name == "draft" else {"preview": store.with_preview(draft)["preview"]}
         if name == "selection":
-            _fields(body, ("address", "period"), ("address", "period"))
-            return store.save_selection(data.trader(store.address_value(body["address"]), store.period_value(body["period"])))
-        _fields(body, ("period", "revision"), ("period", "revision"))
-        return store.save_settings(store.period_value(body["period"]), store.revision_value(body["revision"]))
+            return store.save_observation(body)
+        if name == "selection-budget":
+            return store.save_budget_review(body)
+        if name == "selection-edit":
+            return store.edit_selection(body)
+        if name == "research-shortlist":
+            return explore.shortlist(body)
+        return store.update_settings(body)
     if name in joint_workspace.ROUTES:
         return joint_workspace.dispatch(name, query)
     if name == "resolve-wallet":
@@ -129,8 +133,9 @@ def handle(handler, method, path):
         result = _dispatch(handler, method, path[5:])
         status = 200
     except WorkspaceError as error:
-        result, status = {"error": str(error)}, error.status
+        result, status = {"error": str(error), "diagnostic": diagnostics.failure(error.status,error.reason)}, error.status
     except psycopg.Error:
-        result, status = {"error": "Workspace storage is unavailable. Check Operations and try again."}, 503
+        result, status = {"error": "Workspace storage is unavailable. Check Operations and try again.",
+                          "diagnostic": diagnostics.failure(503,"database_unavailable")}, 503
     handler.reply(status, "application/json; charset=utf-8", json.dumps(result, allow_nan=False).encode())
     return True

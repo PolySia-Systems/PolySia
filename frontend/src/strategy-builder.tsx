@@ -3,13 +3,18 @@ import {useQueryClient} from "@tanstack/react-query";
 import {activateDraft,previewDraft,readDraft,saveDraft,type Definition} from "./strategy-api";
 
 type Handoff = {
+  preferences:Pick<Definition,"budget_usd"|"entry_usd"|"policy">;
   trader:{address:string;name?:string};origin:HTMLButtonElement;item?:unknown;
   mode:"edit"|"duplicate"|"activate";refresh:()=>Promise<boolean>;announce:(message:string)=>void;
 };
 type Session = {handoff:Handoff;draft:Definition;generation:number};
 const message=(problem:unknown)=>problem instanceof Error ? problem.message : "The request was interrupted.";
 
-function initialDraft({trader,item,mode}:Handoff):Definition {
+export function openBuilder(handoff:Handoff) {
+  window.dispatchEvent(new CustomEvent("strategy-open",{detail:handoff,cancelable:true}));
+}
+
+function initialDraft({trader,item,mode,preferences}:Handoff):Definition {
   if (item!==undefined) {
     const saved=readDraft(item);
     if (saved.address!==trader.address) throw new Error("The draft and selected trader differ. Reload the workspace to verify them.");
@@ -17,14 +22,13 @@ function initialDraft({trader,item,mode}:Handoff):Definition {
   }
   if (!/^0x[0-9a-f]{40}$/.test(trader.address) || mode!=="edit") throw new Error("Select a saved Predictions trader to open the builder.");
   return {id:crypto.randomUUID(),revision:0,address:trader.address,name:(trader.name || "Trader").slice(0,74)+" draft",
-    budget_usd:"100.00",entry_usd:"5.00",policy:"hold_to_resolution"};
+    budget_usd:preferences.budget_usd,entry_usd:preferences.entry_usd,policy:preferences.policy};
 }
 
-async function startRun(draft:Definition,current:()=>boolean,origin:HTMLElement) {
+async function startRun(draft:Definition,current:()=>boolean) {
   const id=await activateDraft(draft);
   if (!current()) return;
-  location.hash="#runs";
-  window.dispatchEvent(new CustomEvent("shadow-inspect",{detail:{id,origin}}));
+  location.assign("/runs?run="+encodeURIComponent(id));
 }
 
 export function StrategyBuilder() {
@@ -42,7 +46,7 @@ export function StrategyBuilder() {
         const draft=initialDraft(handoff);
         if (handoff.mode==="activate") {
           handoff.origin.disabled=true;
-          void startRun(draft,()=>generation.current===atOpen,handoff.origin)
+          void startRun(draft,()=>generation.current===atOpen)
             .catch(error=>{if (generation.current===atOpen) handoff.announce(message(error))})
             .finally(()=>{handoff.origin.disabled=false});
         } else setSession({handoff,draft,generation:atOpen});
@@ -50,7 +54,7 @@ export function StrategyBuilder() {
     }
     window.addEventListener("strategy-open",open);
     window.addEventListener("hashchange",clear);
-    return ()=>{++generation.current;window.removeEventListener("strategy-open",open);window.removeEventListener("hashchange",clear)};
+    return ()=>{clear();window.removeEventListener("strategy-open",open);window.removeEventListener("hashchange",clear)};
   },[]);
   if (!session) return null;
   function close() {
@@ -97,7 +101,7 @@ function Editor({session,current,close}:{session:Session;current:()=>boolean;clo
     if (!reviewed || activeWrite.current || (action==="activate" && !unchanged)) return;
     activeWrite.current=true;setBusy(action);setWriteError("");handoff.announce("");
     try {
-      if (action==="activate") await startRun(draft,current,origin);
+      if (action==="activate") await startRun(draft,current);
       else {
         const receipt=await saveDraft(draft);
         if (current()) {setSaved(receipt);setDraft(receipt)}

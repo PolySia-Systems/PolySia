@@ -131,7 +131,7 @@
           "const": "predictions"
         },
         "category": {
-          "const": "overall"
+          "enum": ["overall", "sports", "esports"]
         },
         "metric": {
           "const": "pnl_rank"

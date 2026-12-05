@@ -2,7 +2,7 @@ import {test, expect} from "@playwright/test";
 
 test("reuse saved observations in two drafts without preparing a file", async ({page, request}) => {
   await page.setViewportSize({width:390, height:844});
-  await page.goto("/#runs");
+  await page.goto("/runs");
   const sourceRow = page.locator("#runs-list .list-item").filter({hasText:"Stored observation fixture"});
   await sourceRow.getByRole("button", {name:"Inspect"}).click();
   await page.getByRole("link", {name:"Use these observations in a shared replay"}).click();

@@ -5,7 +5,7 @@ RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY docs/api/selection-review-v1.schema.json /docs/api/selection-review-v1.schema.json
 COPY polysia/static/tokens.css /polysia/static/tokens.css
 COPY frontend/ ./
-RUN npm run build
+RUN npm run lint:hooks && npm run build
 
 FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
 FROM postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 AS pgclient

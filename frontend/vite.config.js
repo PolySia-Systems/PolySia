@@ -9,7 +9,7 @@ export default defineConfig({
     license: {fileName: "third-party-notices.md"},
     rolldownOptions: {
       input: "src/workspace.tsx",
-      output: {entryFileNames: "workspace-[hash].js", assetFileNames: "workspace-[hash][extname]"},
+      output: {entryFileNames: "workspace-[hash].js", chunkFileNames:"chunk-[hash].js", assetFileNames: "workspace-[hash][extname]"},
     },
     cssCodeSplit: false,
   },

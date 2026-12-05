@@ -1,0 +1,292 @@
+{
+  "type": "object",
+  "properties": {
+    "run": {"type": "string", "format": "uuid"},
+    "period": {
+      "type": "object",
+      "properties": {
+        "decision_summary": {
+          "type": "object",
+          "properties": {
+            "filled_orders": {"type": "integer", "minimum": 0},
+            "unfilled_orders": {"type": "integer", "minimum": 0},
+            "skipped": {"type":"array","items":{"type":"object","properties":{"reason":{"type":"string"},"count":{"type":"integer","minimum":1}},"required":["reason","count"]}},
+            "follower_result_usd": {"type":["string","null"],"pattern":"^-?\\d+(\\.\\d+)?$"},
+            "result_basis": {"type":"string"}
+          },
+          "required": ["filled_orders","unfilled_orders","skipped","follower_result_usd","result_basis"]
+        },
+        "first_utc": {"type": "string"},
+        "last_utc": {"type": "string"},
+        "exported_at_utc": {"type": "string"},
+        "journal_through_seq": {
+          "anyOf": [
+            {"type": "integer", "minimum": 0},
+            {"type": "null"}
+          ]
+        },
+        "basis": {"type": "string"},
+        "evidence_issue": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "seq": {
+                  "anyOf": [
+                    {"type": "integer", "minimum": 0},
+                    {"type": "null"}
+                  ]
+                },
+                "kind": {"type": "string"},
+                "message": {"type": "string"}
+              },
+              "required": [
+                "seq",
+                "kind",
+                "message"
+              ]
+            },
+            {"type": "null"}
+          ]
+        },
+        "cash_receipts": {
+          "type": "object",
+          "properties": {
+            "missing": {"type": "integer", "minimum": 0}
+          },
+          "required": [
+            "missing"
+          ]
+        },
+        "opening": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "cash_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                "reserved_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                "spendable_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                "receivable_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                "pending_intents": {"type": "integer", "minimum": 0},
+                "assets": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                      "open_units": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                      "purchase_cost_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                      "fees_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                      "receivable_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                      "returned_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                      "settlement": {
+                        "enum": [
+                          "unresolved",
+                          "awaiting_return",
+                          "returned",
+                          "disputed"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "open_units",
+                      "purchase_cost_usd",
+                      "fees_usd",
+                      "receivable_usd",
+                      "returned_usd",
+                      "settlement"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "cash_usd",
+                "reserved_usd",
+                "spendable_usd",
+                "receivable_usd",
+                "pending_intents",
+                "assets"
+              ]
+            },
+            {"type": "null"}
+          ]
+        },
+        "closing": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "cash_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                "reserved_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                "spendable_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                "receivable_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                "pending_intents": {"type": "integer", "minimum": 0},
+                "assets": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                      "open_units": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                      "purchase_cost_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                      "fees_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                      "receivable_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                      "returned_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                      "settlement": {
+                        "enum": [
+                          "unresolved",
+                          "awaiting_return",
+                          "returned",
+                          "disputed"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "open_units",
+                      "purchase_cost_usd",
+                      "fees_usd",
+                      "receivable_usd",
+                      "returned_usd",
+                      "settlement"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "cash_usd",
+                "reserved_usd",
+                "spendable_usd",
+                "receivable_usd",
+                "pending_intents",
+                "assets"
+              ]
+            },
+            {"type": "null"}
+          ]
+        },
+        "activity": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "allocated_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                "buy_gross_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                "sale_gross_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                "fees_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                "returned_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
+                "cash_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"}
+              },
+              "required": [
+                "allocated_usd",
+                "buy_gross_usd",
+                "sale_gross_usd",
+                "fees_usd",
+                "returned_usd",
+                "cash_usd"
+              ]
+            },
+            {"type": "null"}
+          ]
+        },
+        "observation_coverage": {
+          "type": "object",
+          "properties": {
+            "source": {
+              "enum": [
+                "public",
+                "replay"
+              ]
+            },
+            "recorded_observations": {"type": "integer", "minimum": 0},
+            "gap_declarations": {"type": "integer", "minimum": 0},
+            "public_polls": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "provider": {"type": "string"},
+                    "time_basis": {"type": "string"},
+                    "completed": {"type": "integer", "minimum": 0},
+                    "first_receipt_ms": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 8640000000000000
+                        },
+                        {"type": "null"}
+                      ]
+                    },
+                    "last_receipt_ms": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 8640000000000000
+                        },
+                        {"type": "null"}
+                      ]
+                    },
+                    "page_receipts": {"type": "integer", "minimum": 0},
+                    "incomplete_pages": {
+                      "anyOf": [
+                        {"type": "integer", "minimum": 0},
+                        {"type": "null"}
+                      ]
+                    },
+                    "duplicate_receipts": {"type": "integer", "minimum": 0},
+                    "duplicate_deliveries": {
+                      "anyOf": [
+                        {"type": "integer", "minimum": 0},
+                        {"type": "null"}
+                      ]
+                    },
+                    "deferred_attempts": {"type": "null"}
+                  },
+                  "required": [
+                    "provider",
+                    "time_basis",
+                    "completed",
+                    "first_receipt_ms",
+                    "last_receipt_ms",
+                    "page_receipts",
+                    "incomplete_pages",
+                    "duplicate_receipts",
+                    "duplicate_deliveries",
+                    "deferred_attempts"
+                  ]
+                },
+                {"type": "null"}
+              ]
+            }
+          },
+          "required": [
+            "source",
+            "recorded_observations",
+            "gap_declarations",
+            "public_polls"
+          ]
+        },
+        "corrections": {"type": "string"}
+      },
+      "required": [
+        "decision_summary",
+        "first_utc",
+        "last_utc",
+        "exported_at_utc",
+        "journal_through_seq",
+        "basis",
+        "evidence_issue",
+        "cash_receipts",
+        "opening",
+        "closing",
+        "activity",
+        "observation_coverage",
+        "corrections"
+      ]
+    }
+  },
+  "required": [
+    "run",
+    "period"
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

@@ -4,9 +4,10 @@
 class WorkspaceError(Exception):
     """A safe message and HTTP status for a workspace request that cannot complete."""
 
-    def __init__(self, status, message):
+    def __init__(self, status, message, reason=None):
         super().__init__(message)
         self.status = status
+        self.reason = reason
 
 
 def unique_pairs(pairs):

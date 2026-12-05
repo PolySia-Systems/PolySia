@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState} from "react";
 import type {WalletPositionPage} from "./generated/types";
-import {acceptsPage, source, walletApi, WalletError, type Wallet} from "./wallet-api";
+import {acceptsPage, source, type Wallet} from "./wallet-api";
+import {workspaceJson, WorkspaceRequestError} from "./workspace-request";
 import {Button} from "./components/ui/button";
 
 type Destination = {index:number; cursor:string|null};
@@ -25,16 +26,16 @@ export function Positions({wallet,first,disabled,onRemoved}:{wallet:Wallet;first
     try {
       const params = new URLSearchParams({id:wallet.id});
       if (target.cursor) params.set("cursor",target.cursor);
-      const result = await walletApi<unknown>("watch-positions?"+params,{signal:request.signal});
+      const result = await workspaceJson<unknown>("watch-positions?"+params,{signal:request.signal});
       if (request.signal.aborted) return;
       const path = [...history.slice(0,target.index),target.cursor];
       if (!acceptsPage(result,wallet,target.cursor) || (result.next_cursor && path.includes(result.next_cursor)))
-        throw new WalletError("Invalid position page.",502);
+        throw new WorkspaceRequestError("Invalid position page.",502);
       setHistory(path); setPage(result); setRetry(null); setRestart(false); setNotice("");
     } catch (error) {
       if (request.signal.aborted) return;
-      if (error instanceof WalletError && error.status === 404) {onRemoved();return;}
-      const invalid = error instanceof WalletError && [400,409,502].includes(error.status);
+      if (error instanceof WorkspaceRequestError && error.status === 404) {onRemoved();return;}
+      const invalid = error instanceof WorkspaceRequestError && [400,409,502].includes(error.status);
       setRestart(invalid); setRetry(target);
       setNotice((invalid ? "The requested page could not be verified. Start again from page 1." :
         "Position page "+(target.index+1)+" could not be read. You can retry.")+" Showing the earlier observation for page "+(index+1)+".");

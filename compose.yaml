@@ -20,6 +20,11 @@ services:
       retries: 30
   app:
     image: ${COMPOSE_PROJECT_NAME}-app
+    logging: &bounded_logs
+      driver: json-file
+      options:
+        max-size: "2m"
+        max-file: "2"
     build: .
     depends_on:
       db:
@@ -54,11 +59,7 @@ services:
     volumes:
       - socket:/var/run/postgresql:ro
       - update-state:/run/polysia-update/state:ro
-    logging:
-      driver: json-file
-      options:
-        max-size: "2m"
-        max-file: "2"
+    logging: *bounded_logs
 volumes:
   socket:
   database:

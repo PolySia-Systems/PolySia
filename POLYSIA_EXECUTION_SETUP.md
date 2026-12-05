@@ -16,7 +16,28 @@ Split work into independent packets and run them in parallel within the current 
 
 Use two bounded correction rounds by default. Change method or record new evidence and budget for an extension. Stop routine polish when it no longer improves the outcome. On any consequential foundation change, obtain acknowledgment of the owning revision before affected work continues.
 
-In `tests/browser`, Playwright discovers all `*.spec.js`. The required Repository check runs `npm test -- --grep-invert @public-provider` after seeding its isolated database. Only cases that need current public provider data use the `@public-provider` tag. For either suite, set `POLYSIA_TEST_URL` to the candidate in a disposable nontrading namespace. Run the tagged suite there with `npm test -- --grep @public-provider`. These browser journeys can create or remove bookmarks, drafts and Shadow runs. The runner checks the application identity before running tests. It recognizes `polysia-ci` and projects with a separate `qa` name segment. For another disposable project, set `POLYSIA_TEST_PROJECT` to its exact name. The owner and generated recovery installations are always rejected. With no application or network available, `npm run test:offline` exercises the self-contained Explore fixture using local assets and an intercepted origin.
+In `tests/browser`, Playwright discovers all `*.spec.js`. The required Repository check runs `npm test -- --grep-invert @public-provider` after seeding its isolated database. Only cases that need current public provider data use the `@public-provider` tag. For either suite, set `POLYSIA_TEST_URL` to the candidate in a disposable nontrading namespace. Run the tagged suite there with `npm test -- --grep @public-provider`. These browser journeys can create or remove bookmarks, drafts and Shadow runs. The runner checks the application identity before running tests. It recognizes `polysia-ci` and projects with a separate `qa` name segment. For another disposable project, set `POLYSIA_TEST_PROJECT` to its exact name. The owner and generated recovery installations are always rejected. For offline UI checks, first build the candidate with the locked dependencies in `frontend/`, then run `npm run test:offline` in `tests/browser/`. Playwright renders the production bundle at an intercepted local origin using controlled research responses. Live development and rendering guidance belongs with the [design system](docs/design/identity.md).
+
+## Edit and test the workspace
+
+From the repository root, use the Node and npm versions in `frontend/package.json`. These commands build the generated validators and production bundle and exercise the offline research fixture.
+
+```sh
+npm --prefix frontend ci --ignore-scripts
+npm --prefix frontend run lint:hooks
+npm --prefix frontend run build
+npm --prefix tests/browser ci --ignore-scripts
+(cd tests/browser && npx --no-install playwright install chromium --only-shell)
+npm --prefix tests/browser run test:offline
+```
+
+For Fast Refresh, start or forward the loopback HTTP port of a disposable Shadow QA installation. In the example, the service at port 18767 must identify itself as `polysia-ui-qa` in `/health`. Substitute the actual QA project name and port. The dev server verifies its identity before proxying workspace reads and writes.
+
+```sh
+POLYSIA_TEST_PROJECT=polysia-ui-qa POLYSIA_TEST_URL=http://127.0.0.1:18767 npm --prefix frontend run dev
+```
+
+Open the loopback URL printed by Vite (default port 5173). Edit a mounted component under `frontend/src/` or the shared tokens under `polysia/static/tokens.css`. Check the live page and its browser console. Rebuild and run the offline suite before accepting a visual change. The installed qualification uses the immutable production bundle. The [design system](docs/design/identity.md) owns appearance and reference captures.
 
 ## Qualify the harness
 

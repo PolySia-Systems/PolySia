@@ -29,6 +29,8 @@ jobs:
           python3 tools/ops.py setup
           python3 tools/ops.py start
           python3 tools/ops.py status --json
+      - name: Check host operator commands
+        run: python3 -m unittest discover -s tools/tests -v
       - name: Discover and run deterministic Python tests
         run: |
           docker compose --project-name polysia-ci stop shadow-worker
@@ -52,6 +54,8 @@ jobs:
         env:
           POLYSIA_TEST_URL: http://127.0.0.1:18765
         run: |
+          mkdir -p ../../frontend/dist
+          docker compose --project-directory ../.. --project-name polysia-ci cp app:/app/polysia/ui/. ../../frontend/dist/
           npm ci --ignore-scripts --no-audit
           npx --no-install playwright install --with-deps chromium --only-shell
           node --test verify-target.test.js

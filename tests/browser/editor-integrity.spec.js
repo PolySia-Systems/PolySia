@@ -1,5 +1,6 @@
 import {test, expect} from "@playwright/test";
 
+import {preferences,boardPage} from "./research-fixtures.js";
 const wallet = "0x" + "1".repeat(40);
 const initial = ["A", "B"].map((name,index)=>({
   id: "00000000-0000-4000-8000-00000000000" + index, name, address:wallet,
@@ -14,7 +15,7 @@ test("late save for draft A does not alter draft B",async ({page})=>{
   await page.route("**/api/**",async route=>{
     const op=new URL(route.request().url()).pathname;
     let payload;
-    if(op==="/api/workspace") payload={revision:0,period:"week",selections:[],drafts:initial};
+    if(op==="/api/workspace") payload={preferences,revision:0,period:"week",selections:[],drafts:initial};
     else if(op==="/api/leaderboard") payload={rows:[],next_cursor:null};
     else if(op==="/api/preview") payload={preview:route.request().postDataJSON().name};
     else if(op==="/api/draft") {
@@ -24,8 +25,8 @@ test("late save for draft A does not alter draft B",async ({page})=>{
     }
     await route.fulfill({json:payload});
   });
-  await page.goto("/#saved");
-  const edits=page.locator("#draft-list").getByRole("button",{name:"Edit"});
+  await page.goto("/saved");
+  const edits=page.getByRole("button",{name:"Edit"});
   await edits.nth(0).click();
   await page.getByRole("button",{name:"Save draft",exact:true}).click();
   await started;
@@ -40,28 +41,28 @@ test("late save for draft A does not alter draft B",async ({page})=>{
 
 test("expired cursor can return to page one without changing the period",async ({page})=>{
   let firstPages=0;
-  await page.route("**/api/workspace",route=>route.fulfill({json:{period:"month",revision:1,selections:[],drafts:[]}}));
-  await page.route("**/api/leaderboard?*",async route=>{
+  await page.route("**/api/workspace",route=>route.fulfill({json:{preferences,period:"month",revision:1,selections:[],drafts:[]}}));
+  await page.route("**/api/explore-board?*",async route=>{
     const params=new URL(route.request().url()).searchParams;
     if(params.get("cursor")) return route.fulfill({status:409,json:{error:"Cursor expired."}});
     firstPages++;
-    await route.fulfill({json:{period:params.get("period"),rows:[{address:wallet,name:"Sample",rank:1,pnl:"2",volume:"4"}],next_cursor:"expired"}});
+    await route.fulfill({json:boardPage(params.get("period"),[{address:wallet,name:"Sample",rank:1,pnl:"2",volume:"4"}],"expired")});
   });
   await page.goto("/");
   await page.setViewportSize({width:375,height:812});
-  const targets = [page.getByRole("button",{name:"Sample"}), page.getByLabel("Period"),
-    page.locator("#discovery > .intro a"), page.getByRole("button",{name:"Load more traders"})];
+  const targets = [page.getByRole("link",{name:/^Sample/}), page.getByLabel("Period"),
+    page.getByRole("link",{name:"Saved workspace",exact:true}), page.getByRole("button",{name:"Load more"})];
   for (const target of targets) {
     await expect(target).toBeVisible();
     const box = await target.boundingBox();
     expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
   }
   await page.setViewportSize({width:320,height:780});
-  const header = await page.locator(".board .panel-head").boundingBox();
+  const header = await page.locator(".board-filters").boundingBox();
   const period = await page.getByLabel("Period").boundingBox();
   expect(period.x).toBeGreaterThanOrEqual(header.x);
   expect(period.x + period.width).toBeLessThanOrEqual(header.x + header.width);
-  await page.getByRole("button",{name:"Load more traders"}).click();
+  await page.getByRole("button",{name:"Load more"}).click();
   await page.getByRole("button",{name:"Reload first page"}).click();
   await expect.poll(()=>firstPages).toBe(2);
   await expect(page.getByRole("combobox",{name:"Period",exact:true})).toHaveValue("month");

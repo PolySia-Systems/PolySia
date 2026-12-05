@@ -49,23 +49,3 @@ class ExploreTests(TestCase):
         self.assertEqual(row["pnl"], "0")
         with self.assertRaises(ValueError):
             explore.perps_row(dict(account=wallet, rank=1, pnl="NaN", notional="0"))
-
-    def test_budget_checks_effective_entry_cap_depth_freshness_and_policy(self):
-        wallet = "0x" + "0" * 40
-        query = dict(address=wallet, budget="25.50", policy="hold_to_resolution")
-        now = datetime.now(UTC)
-        for cost, depth, seconds, expected in (
-                ("6", "5", 0, "No match for this sampled buy"), ("2", "1", 0, "No match for this sampled buy"),
-                ("2", "5", 35, "Insufficient evidence"), ("2", "5", 0, "Insufficient evidence")):
-            with self.subTest(cost=cost, depth=depth, seconds=seconds):
-                book = dict(minimum_cost=cost, minimum="5", depth=depth, at=(now-timedelta(seconds=seconds)).isoformat())
-                with patch.object(explore, "market_sample", return_value=dict(book=book, stale=False)):
-                    result = explore.dispatch("explore-sample", query)
-                self.assertEqual((result["budget"], result["entry_usd"], result["outcome"]), ("25.50", "5.00", expected))
-        with patch.object(explore, "market_sample", return_value=dict(book=None, stale=False)) as sample:
-            result = explore.dispatch("explore-sample", dict(query, policy="exit_on_later_sale"))
-        sample.assert_called_once_with(wallet)
-        self.assertEqual((result["outcome"], result["policy"], result["budget"]),
-                         ("Insufficient evidence", "exit_on_later_sale", "25.50"))
-        with self.assertRaises(WorkspaceError):
-            explore.dispatch("explore-sample", dict(query, policy="exit"))

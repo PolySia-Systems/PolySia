@@ -1,32 +1,70 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PolySia · Workspace identity</title>
-<link rel="stylesheet" href="../../polysia/static/tokens.css">
-<style>
-@font-face{font-family:"DM Sans";src:url(../../polysia/static/dm-sans.woff2);font-weight:100 1000}
-*{box-sizing:border-box}body{margin:0;color:var(--ps-ink);background:var(--ps-canvas);font:1rem/1.5 var(--ps-font)}
-main{width:min(60rem,calc(100% - 2.5rem));margin:clamp(2rem,6vw,4rem) auto}
-header{display:flex;align-items:center;gap:.8rem}header img{width:3.25rem}
-h1,h2,p{margin:0}h1{font-size:clamp(2.6rem,6vw,4rem);line-height:1.1;letter-spacing:-.04em}
-h2{font-size:1.35rem;letter-spacing:-.025em}section{margin:2rem 0}
-p,small,dt{color:var(--ps-subtle)}a{color:var(--ps-iris);text-underline-offset:.2em}
-ul,dl{padding:0;margin:.65rem 0}ul{list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(7rem,1fr));gap:.75rem}
-i{display:block;height:1.4rem;background:var(--swatch);border-radius:.25rem}
-article{background:var(--ps-paper);padding:clamp(1rem,3vw,2rem);border:1px solid var(--ps-rule);border-radius:.75rem}
-dl>div{display:flex;align-items:baseline;justify-content:space-between;gap:1rem;padding:.6rem 0;border-bottom:1px solid var(--ps-rule)}
-dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}strong{font-variant-numeric:tabular-nums;font-size:clamp(1.7rem,4vw,2.4rem);letter-spacing:-.035em}
-</style></head>
-<body><main><header><img src="../../polysia/static/mark.svg" alt=""><h1>PolySia</h1></header>
-<section><h2>Workspace palette</h2><ul>
-<li><i style="--swatch:var(--ps-plum)"></i>Workspace</li><li><i style="--swatch:var(--ps-ink)"></i>Text</li>
-<li><i style="--swatch:var(--ps-iris)"></i>Action</li><li><i style="--swatch:var(--ps-subtle)"></i>Secondary</li>
-<li><i style="--swatch:var(--ps-success)"></i>Ready</li><li><i style="--swatch:var(--ps-caution)"></i>Attention</li></ul></section>
-<article><h2>Reported position value</h2><p>Two watched public wallets</p>
-<p><strong>12,450.2500</strong> USDC</p>
-<dl><div><dt>First observation</dt><dd>4,200.1000 USDC</dd></div>
-<div><dt>Second observation</dt><dd>8,250.1500 USDC</dd></div></dl>
-<p>Example valuation in USDC.</p>
-<small>Synthetic values for typography and alignment.</small></article>
-<section><h2>Working references</h2>
-<p><a href="evidence/operations-modern-desktop.png">Desktop Operations</a> · <a href="evidence/operations-modern-mobile.png">Mobile Operations</a> · <a href="identity.md">Identity, type and asset sources</a></p></section>
-</main></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PolySia workspace identity</title>
+  <link rel="stylesheet" href="../../polysia/static/tokens.css">
+  <style>
+    @font-face { font-family:"DM Sans"; src:url(../../polysia/static/dm-sans.woff2); font-weight:100 1000 }
+    * { box-sizing:border-box }
+    body { margin:0; background:var(--ps-canvas); color:var(--ps-ink); font:1rem/1.5 var(--ps-font) }
+    main { width:min(73rem,calc(100% - 2rem)); margin:clamp(1rem,5vw,4rem) auto }
+    header, .appearance, .wordmark { display:flex; flex-wrap:wrap; align-items:center; gap:.65rem }
+    header { justify-content:space-between; border-bottom:1px solid var(--ps-rule); padding-bottom:1.2rem }
+    h1,h2,p,figure { margin:0 }
+    h1 { font-size:clamp(1.7rem,5vw,2.4rem); letter-spacing:-.04em }
+    h2 { font-size:1.3rem; letter-spacing:-.025em; margin-bottom:.65rem }
+    section { margin:1.75rem 0 }
+    .appearance, figcaption, footer { font-size:.875rem; color:var(--ps-subtle) }
+    select { font:inherit; min-height:var(--ps-control-height); padding:0 .6rem; color:var(--ps-ink); background:var(--ps-surface); border:1px solid var(--ps-input); border-radius:var(--ps-radius) }
+    a { color:var(--ps-iris); text-underline-offset:.2em }
+    :focus-visible { outline:3px solid var(--ps-ring); outline-offset:3px }
+    ul { list-style:none; padding:0; margin:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(7.5rem,1fr)); gap:.65rem }
+    li { padding:.6rem; border:1px solid var(--ps-rule); border-radius:var(--ps-radius); background:var(--ps-surface) }
+    li i { display:block; height:.85rem; margin-bottom:.35rem; background:var(--swatch); border-radius:.2rem }
+    .screens { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,1fr); align-items:start; gap:1rem }
+    figure img { display:block; width:100%; height:auto; border:1px solid var(--ps-rule); border-radius:var(--ps-radius) }
+    figcaption { margin-top:.4rem }
+    @media(max-width:40rem) { .screens { grid-template-columns:1fr } figure:nth-child(2) { width:min(100%,23.5rem) } }
+  </style>
+</head>
+<body><main>
+  <header>
+    <div class="wordmark"><img src="../../polysia/static/mark.svg" width="36" height="36" alt=""><h1>PolySia</h1></div>
+    <label class="appearance">Board appearance
+      <select id="theme"><option value="system">System</option><option value="dark">Dark</option><option value="light">Light</option></select>
+    </label>
+  </header>
+  <section><h2>Workspace palette</h2>
+    <ul>
+      <li><i style="--swatch:var(--ps-sidebar)"></i>Navigation</li>
+      <li><i style="--swatch:var(--ps-ink)"></i>Text</li>
+      <li><i style="--swatch:var(--ps-iris)"></i>Action</li>
+      <li><i style="--swatch:var(--ps-ring)"></i>Focus</li>
+      <li><i style="--swatch:var(--ps-gain)"></i>Gain</li>
+      <li><i style="--swatch:var(--ps-loss)"></i>Loss</li>
+      <li><i style="--swatch:var(--ps-caution)"></i>Caution</li>
+    </ul>
+  </section>
+  <section><h2>Discovery reference</h2>
+    <div class="screens">
+      <figure><a href="evidence/discovery-dark-desktop.png"><img src="evidence/discovery-dark-desktop.png" width="1440" height="900" alt="Dark desktop Discovery with scoped rankings, metric definitions and comparison"></a><figcaption>Dark · 1440 × 900</figcaption></figure>
+      <figure><a href="evidence/discovery-light-phone.png"><img src="evidence/discovery-light-phone.png" width="375" height="812" alt="Light phone Discovery with wrapped navigation and a horizontally scrollable ranking table"></a><figcaption>Light · 375 × 812</figcaption></figure>
+    </div>
+  </section>
+  <footer>Approved early composition with controlled data on the installed research screen.
+    <a href="direction-dark.png">Owner’s Dark direction</a> · <a href="identity.md">Identity, evidence and asset sources</a>
+  </footer>
+</main>
+<script>
+  const appearance = document.querySelector("#theme");
+  const system = matchMedia("(prefers-color-scheme: dark)");
+  function apply() {
+    document.documentElement.dataset.theme = appearance.value === "system" ? (system.matches ? "dark" : "light") : appearance.value;
+  }
+  appearance.addEventListener("change", apply);
+  system.addEventListener("change", apply);
+  apply();
+</script>
+</body></html>

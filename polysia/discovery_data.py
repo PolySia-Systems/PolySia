@@ -2,6 +2,7 @@
 
 import asyncio
 from collections import OrderedDict
+from concurrent.futures import Future
 from datetime import UTC, datetime
 from threading import BoundedSemaphore, Lock
 from time import monotonic
@@ -10,6 +11,7 @@ from polymarket import AsyncPublicClient
 from polymarket.errors import PolymarketError, RateLimitError, RequestRejectedError, UnexpectedResponseError, UserInputError
 from pydantic import ValidationError
 
+from polysia import diagnostics
 from polysia.workspace_http import WorkspaceError
 
 
@@ -21,7 +23,9 @@ _lock = Lock()
 _capacity = BoundedSemaphore(4)
 _retry_after = {}
 _latest_read = {}
+_flights = {}
 SOURCE = "Polymarket Predictions Data API v2"
+PREDICTION_CATEGORIES = ("overall", "sports", "esports")
 PNL_RANK_SCOPE = {"family":"predictions", "category":"overall", "metric":"pnl_rank"}
 
 
@@ -52,12 +56,45 @@ def discard_rejected_continuation(prefix, cursor):
 
 
 def public_read(key, operation, *, source=SOURCE, provider="data"):
-    def stale_or_error():
+    with diagnostics.operation("provider", "public_read") as observation:
+        return _shared_read(key, operation, source, provider, observation)
+
+
+def _shared_read(key, operation, source, provider, observation):
+    # Call sites own their normalization, so only matching operations may share a receipt.
+    flight_key = (key, operation.__code__)
+    with _lock:
+        deferred = _flights.get(flight_key)
+        if deferred is None:
+            current = _flights[flight_key] = Future()
+    if deferred is not None:
+        observation.result("coalesced")
+        try:
+            return deferred.result(timeout=14)
+        except TimeoutError:
+            observation.result("timeout")
+            raise WorkspaceError(503, "This public read is still in progress. Retry shortly.")
+    try:
+        result = _read(key, operation, source, provider, observation)
+        current.set_result(result)
+        return result
+    except BaseException as error:
+        current.set_exception(error)
+        raise
+    finally:
+        with _lock:
+            del _flights[flight_key]
+
+
+def _read(key, operation, source, provider, observation):
+    def stale_or_error(reason="provider_unavailable"):
+        observation.result(reason)
         # Caller holds the lock. A later definitive failure may have removed the entry.
         current = _cache.get(key)
         if current and monotonic() - current[0] <= MAX_STALE_SECONDS:
+            observation.result("stale")
             return dict(current[1], stale=True)
-        raise WorkspaceError(503, "Public data is temporarily unavailable. Please try again shortly.")
+        raise WorkspaceError(503, "Public data is temporarily unavailable. Please try again shortly.", reason)
 
     token = object()
     with _lock:
@@ -65,9 +102,12 @@ def public_read(key, operation, *, source=SOURCE, provider="data"):
         if cached:
             _cache.move_to_end(key)
             if monotonic() - cached[0] < FRESH_SECONDS:
+                observation.result("cache_hit")
                 return cached[1]
-        if monotonic() < _retry_after.get(provider, 0) or not _capacity.acquire(blocking=False):
-            return stale_or_error()
+        if monotonic() < _retry_after.get(provider, 0):
+            return stale_or_error("rate_limited")
+        if not _capacity.acquire(blocking=False):
+            return stale_or_error("capacity")
         _latest_read[key] = token
 
     def invalidate():
@@ -93,14 +133,19 @@ def public_read(key, operation, *, source=SOURCE, provider="data"):
     except RateLimitError as error:
         with _lock:
             _retry_after[provider] = max(_retry_after.get(provider, 0), monotonic() + (error.retry_after or 30))
-            return stale_or_error()
+            return stale_or_error("rate_limited")
     except UserInputError:
+        observation.result("rejected")
+        if key[0] in ("board","profile-search","detail") and key[-1]:
+            discard_rejected_continuation(key[:-1], key[-1])
         invalidate()
         raise WorkspaceError(400, "The continuation cursor is invalid for this query. Reload the first page.")
     except RequestRejectedError as error:
-        if error.status == 400 and key[0] == "board" and key[-1]:
+        if error.status == 400 and key[0] in ("board","profile-search","detail") and key[-1]:
+            discard_rejected_continuation(key[:-1], key[-1])
             invalidate()
-            raise WorkspaceError(409, "This leaderboard cursor has expired or changed. Reload the first page.")
+            observation.result("rejected")
+            raise WorkspaceError(409, "This cursor expired or changed. Reload the first page.")
         with _lock:
             return stale_or_error()
     except WorkspaceError as error:
@@ -108,11 +153,12 @@ def public_read(key, operation, *, source=SOURCE, provider="data"):
             invalidate()
         raise
     except (UnexpectedResponseError, ValidationError) as error:
+        observation.result("incompatible_response")
         invalidate()
         raise WorkspaceError(502, "The provider response is incompatible with the expected public data contract.") from error
-    except (TimeoutError, PolymarketError):
+    except (TimeoutError, PolymarketError) as error:
         with _lock:
-            return stale_or_error()
+            return stale_or_error("timeout" if isinstance(error,TimeoutError) else "provider_unavailable")
     finally:
         with _lock:
             if _latest_read.get(key) is token:
@@ -120,45 +166,68 @@ def public_read(key, operation, *, source=SOURCE, provider="data"):
         _capacity.release()
 
 
-def leaderboard(period, cursor=None, *, category="overall"):
+def continuation(prefix, cursor):
+    if cursor is not None and not issued_continuation(prefix,cursor):
+        raise WorkspaceError(409, "This continuation expired or belongs to another query. Reload the first page.")
+
+
+def page_cursor(page, cursor):
+    following = page.next_cursor
+    if following and (not page.items or page.limit_reached or following == cursor or len(following)>4096):
+        raise UnexpectedResponseError("Provider continuation made no progress.")
+    return following
+
+
+def leaderboard(period, cursor=None, *, category="overall", sort="pnl"):
+    prefix = ("board",category,period,sort)
+    continuation(prefix,cursor)
     # https://docs.polymarket.com/api-reference/boards/get-the-trader-leaderboard
     async def fetch(client):
         query = client.list_trader_leaderboard(
-            category=category, window=period, sort_by="PNL", page_size=PAGE_SIZE
+            category=category, window=period, sort_by=sort.upper(), page_size=PAGE_SIZE
         )
         if cursor:
             query = query.from_cursor(cursor)
         page = await query.first_page()
+        if len(page.items)>PAGE_SIZE or len({row.wallet.lower() for row in page.items}) != len(page.items):
+            raise UnexpectedResponseError("Leaderboard contains duplicate or excess wallets.")
         return {
-            "period": period, "next_cursor": page.next_cursor,
+            "period": period, "next_cursor": page_cursor(page,cursor),
             "rows": [{"address": row.wallet.lower(), "name": row.user_name or row.wallet,
-                      "rank": row.rank, "pnl": str(row.pnl), "volume": str(row.volume)}
+                      "rank": row.rank, "pnl": format(row.pnl,"f"), "volume": format(row.volume,"f")}
                      for row in page.items],
         }
 
-    return public_read(("board", category, period, cursor), fetch)
+    return public_read((*prefix,cursor), fetch)
 
 
-def pnl_standing(address, period):
+def pnl_standing(address, period, category="overall"):
     async def standing(client):
-        row = await client.get_trader_leaderboard_standing(user=address, category=PNL_RANK_SCOPE["category"], window=period)
+        row = await client.get_trader_leaderboard_standing(user=address, category=category, window=period)
         if row and row.wallet.lower() != address:
             raise UnexpectedResponseError("Returned standing belongs to another wallet.")
         return {"available": row is not None, "rank": row.pnl_rank if row else None,
-                "volume_rank": row.volume_rank if row else None, "pnl": str(row.pnl) if row else None,
-                "volume": str(row.volume) if row else None, "name": row.user_name if row else None}
+                "volume_rank": row.volume_rank if row else None, "pnl": format(row.pnl,"f") if row else None,
+                "volume": format(row.volume,"f") if row else None, "name": row.user_name if row else None}
 
-    return public_read(("standing", address, period), standing)
+    return public_read(("standing", address, period, category), standing)
 
 
-def trader(address, period):
+def profile_stats(address):
     async def profile(client):
         row = await client.get_user_stats(user=address)
+        if row and row.wallet.lower() != address:
+            raise UnexpectedResponseError("Returned statistics belong to another wallet.")
         return {"available": row is not None, "markets_traded": row.traded_market_count if row else None,
+                "biggest_win": format(row.biggest_win,"f") if row else None,
                 "profile_wallet": row.wallet.lower() if row else None,
                 "trade_count_as_of": row.all_time_pnl.timestamp.isoformat() if row and row.all_time_pnl else None,
                 "trade_count": row.all_time_pnl.trade_count if row and row.all_time_pnl else None}
 
+    return public_read(("profile", address), profile)
+
+
+def trader(address, period):
     failures = 0
     try:
         board = pnl_standing(address, period)
@@ -168,7 +237,7 @@ def trader(address, period):
         board = {}
         failures += 1
     try:
-        stats = public_read(("profile", address), profile)
+        stats = profile_stats(address)
     except WorkspaceError as error:
         if error.status != 503:
             raise
