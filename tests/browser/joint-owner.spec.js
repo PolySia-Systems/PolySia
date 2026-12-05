@@ -123,7 +123,9 @@ for (const payout of ["1","0","0.000001"]) {
     await page.getByRole("button",{name:"Run remaining tape"}).click();
     await expect(page.locator("#phase")).toContainText("Replay finished",{timeout:45000});
     const members = page.locator("#members");
-    if (!tiny) {
+    if (tiny) {
+      await expect(members).toContainText("Settled YES01: $0.00000001 returned to shared cash");
+    } else {
       const firstReturn=payout==="1" ? "4" : "0";
       await expect(members).toContainText("Settled YES01: $" + firstReturn + " returned to shared cash");
       await expect(members).toContainText("Historical purchase cost $2.02");

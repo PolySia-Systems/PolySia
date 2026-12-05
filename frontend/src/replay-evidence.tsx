@@ -1,7 +1,17 @@
 import type {JointReplayReport as Report} from "./generated/types";
 import {Ledger,utc} from "./run-evidence";
 
-export const usd=(v:string|undefined)=>v===undefined ? "Unknown" : "$"+v.replace(/(\.\d*?[1-9])0+$|\.0+$/,"$1");
+// The replay journal stores Python Decimal strings. Expand small payouts without rounding.
+function plainDecimal(value:string) {
+  const [mantissa,exponent]=value.split("E-");
+  if (exponent===undefined) return mantissa;
+  const [whole,fraction=""]=mantissa.replace(/^-/,"").split(".");
+  const digits=whole+fraction;
+  const point=whole.length-Number(exponent);
+  const expanded=point<=0 ? "0."+"0".repeat(-point)+digits : digits.slice(0,point)+"."+digits.slice(point);
+  return (mantissa.startsWith("-") ? "-" : "")+expanded;
+}
+export const usd=(v:string|undefined)=>v===undefined ? "Unknown" : "$"+plainDecimal(v).replace(/(\.\d*?[1-9])0+$|\.0+$/,"$1");
 export const windowText=(w:{count:number;first_ms:number;last_ms:number})=>
   w.count+(w.count===1 ? " observation · " : " observations · ")+utc(w.first_ms)+(w.last_ms!==w.first_ms ? " – "+utc(w.last_ms) : "");
 export const sourceLabel=(s:string)=>s==="public" ? "Recorded public observations" : "Recorded replay inputs";
