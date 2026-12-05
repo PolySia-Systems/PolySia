@@ -35,3 +35,9 @@
 .period-table th:first-child {text-align:start}
 .period-table thead th {overflow-wrap:normal}
 @media(max-width:500px){.period-filters label{flex:1 1 8rem}.period-filters button{width:100%}}
+
+@media(min-width:761px){.forward-columns.evidence-layout{grid-template-columns:minmax(0,0.8fr) minmax(0,1.3fr)}}
+.evidence-layout .run-actions{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center}
+.evidence-layout fieldset{border:0;min-width:0;padding:0}
+.evidence-layout fieldset legend{font-weight:600;margin-block:.6rem}
+.evidence-layout dd,.evidence-layout .wallet{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}

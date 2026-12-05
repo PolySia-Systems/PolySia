@@ -5,7 +5,7 @@ test("create, reconcile and explicitly control two revisioned strategies on one 
   const choices=(await (await request.get("/api/workspace")).json()).drafts.filter(d=>d.policy==="exit_on_later_sale");
   expect(choices.length,"Seed two saved later-sale drafts in the disposable browser project").toBeGreaterThanOrEqual(2);
   const [a,b]=choices;
-  await page.goto("/#runs");
+  await page.goto("/runs");
   await page.getByRole("link",{name:"Shared Shadow accounts",exact:true}).click();
   await page.getByLabel("First strategy").selectOption(a.id);
   await page.getByLabel("Second strategy").selectOption(b.id);

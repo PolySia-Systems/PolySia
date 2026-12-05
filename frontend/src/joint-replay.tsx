@@ -133,9 +133,9 @@ export function JointReplay() {
     if (result.isFetchNextPageError) setMessage("Previously loaded replays are still available.");
     else {setMessage("Older replays added to Saved replays.");saved.current?.focus();}
   }
-  return <><Navigation area="shadow"/><main id="content" className="frame forward-main"><h1>Shared-account replays</h1>
+  return <><Navigation area="shadow"/><main id="content" className="frame forward-workspace"><h1>Shared-account replays</h1>
     <p>Replay two saved strategies against one simulated USD balance and the same finite market depth.</p>
-    <p id="feedback" role="status">{message}</p><div className="forward-columns">
+    <p id="feedback" role="status">{message}</p><div className="forward-columns evidence-layout">
     <aside className="forward-panel"><h2>Open a replay</h2>
       <form onSubmit={e=>{e.preventDefault();void act(async()=>{show(await read(selected));setSetupOpen(false);heading.current?.focus();})}}>
         <label>Saved replays<select ref={saved} required value={selected} onChange={e=>setSelected(e.target.value)} disabled={busy}>

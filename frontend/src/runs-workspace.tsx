@@ -103,9 +103,9 @@ export function RunsWorkspace() {
     const pop=()=>setId(new URLSearchParams(location.search).get("run") || "");
     window.addEventListener("popstate",pop);return ()=>window.removeEventListener("popstate",pop);
   },[]);
-  return <><Navigation area="shadow"/><main id="content" className="frame forward-main"><h1>Shadow runs</h1>
+  return <><Navigation area="shadow"/><main id="content" className="frame forward-workspace"><h1>Shadow runs</h1>
     <p><a href="/joint-shadow?forward">Shared Shadow accounts</a> · <a href="/joint-shadow">Shared-account replays</a></p>
-    <div className="forward-columns"><section className="forward-panel" aria-label="Run directory"><RunDirectory onInspect={inspect}/></section>
+    <div className="forward-columns evidence-layout"><section className="forward-panel" aria-label="Run directory"><RunDirectory onInspect={inspect}/></section>
       {id ? <RunDetail key={id} id={id} revision={revision} onInspect={()=>setRevision(n=>n+1)}/> :
         <section id="run-evidence" className="forward-panel"><h2>Run evidence</h2><p>Select a saved run to inspect its evidence and controls.</p></section>}
     </div></main></>;

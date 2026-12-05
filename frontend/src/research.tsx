@@ -55,7 +55,7 @@ function Discovery({scope,selected,toggle,zone}:Shared) {
   const first=pages.data?.pages[0],last=pages.data?.pages.at(-1);
   const rows=useMemo(()=>[...new Map(pages.data?.pages.flatMap(p=>p.rows.map(r=>[r.address,r] as const))).values()],[pages.data]);
   const href=useCallback((address:string)=>link("/trader",scope,selected,{address,...initial.has("q") && {q:initial.get("q")!}}),[scope,selected]);
-  function filter(change:Partial<Scope>) {location.href=link("/",{...scope,...change},[],initial.has("q") ? {q:initial.get("q")!} : {})}
+  function filter(change:Partial<Scope>) {location.href=link("/",{...scope,...change},change.family || change.period ? [] : selected,initial.has("q") ? {q:initial.get("q")!} : {})}
   return <><header className="research-heading"><div><h1>Trader discovery</h1><p>Explore public performance and compare the evidence behind each trader.</p></div></header>
     <ProfileSearch scope={scope} selected={selected}/>
     <div className="research-layout"><section className="research-panel"><header className="panel-title"><h2>Public rankings</h2>{first && <span>{rows.length} loaded</span>}</header>
@@ -112,7 +112,8 @@ function Profile({scope,selected,toggle,zone,workspace,launch}:{workspace:Work;l
     finally {setPending(false)}
   }
   const name=addressName(r??{address,name:""});
-  return <><a className="back-link" href={link("/",scope,selected,initial.has("q")?{q:initial.get("q")!}:{})}><ArrowLeft/>Back to discovery</a>
+  const fromSaved=initial.get("from")==="saved";
+  return <><a className="back-link" href={fromSaved ? "/saved" : link("/",scope,selected,initial.has("q")?{q:initial.get("q")!}:{})}><ArrowLeft/>{fromSaved ? "Back to saved workspace" : "Back to discovery"}</a>
     {!addressPattern.test(address) ? <p role="alert">This profile needs a valid public wallet address.</p> : <><header className="research-heading"><div><h1>{name}</h1><p>{families[scope.family]} trader · {periods[scope.period]} standing</p></div></header>
     <div className="identity-line"><code>{address}</code><Button aria-label="Copy wallet address" variant="ghost" onClick={()=>void navigator.clipboard.writeText(address).then(()=>setMessage("Wallet address copied.")).catch(()=>setMessage("Select the displayed address to copy it."))}><Copy/></Button>
     <a href={"https://polymarket.com/profile/"+address} rel="noreferrer" target="_blank">Public profile <ExternalLink/></a></div>
@@ -128,7 +129,7 @@ function Profile({scope,selected,toggle,zone,workspace,launch}:{workspace:Work;l
 function Saved({workspace,launch}:{workspace:Work;launch:Launch}) {
   return <><header className="research-heading"><div><h1>Saved workspace</h1><p>Revisit a trader or continue a saved strategy revision.</p></div></header>
     {workspace && <div className="saved-layout"><section className="research-panel"><div className="panel-title"><h2>Saved traders</h2><span>{workspace.selections.filter(s=>s.visible).length}</span></div>
-    {workspace.selections.filter(s=>s.visible).map(s=><article className="saved-row" key={s.family+s.address}><div><a href={link("/trader",{family:s.family,period:s.evidence.period,sort:"pnl"},[],{address:s.address})}>{s.label||addressName(s)}</a><small>{families[s.family]} · {s.address}</small>{s.note && <p>{s.note}</p>}</div>
+    {workspace.selections.filter(s=>s.visible).map(s=><article className="saved-row" key={s.family+s.address}><div><a href={link("/trader",{family:s.family,period:s.evidence.period,sort:"pnl"},[],{address:s.address,from:"saved"})}>{s.label||addressName(s)}</a><small>{families[s.family]} · {s.address}</small>{s.note && <p>{s.note}</p>}</div>
     {s.family==="predictions" && <div className="research-actions"><a href={"/selection-review?address="+s.address}>Review saved rank</a>{!workspace.drafts.some(d=>d.address===s.address) && <Button variant="outline" onClick={e=>launch(e.currentTarget,s)}>Build draft</Button>}</div>}</article>)}
     {!workspace.selections.some(s=>s.visible) && <p className="panel-copy">Save a public trader from their profile. <a href="/">Discover traders</a></p>}</section>
     <section className="research-panel"><div className="panel-title"><h2>Strategy drafts</h2><span>{workspace.drafts.length}</span></div>

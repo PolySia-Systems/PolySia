@@ -3,7 +3,7 @@ import {readFile,readdir} from "node:fs/promises";
 import path from "node:path";
 const base="http://127.0.0.1:14732",root=path.resolve(import.meta.dirname,"../..");
 const names=["North Quay","River Ledger","Cedar Research","Westlake Market Observer","Meridian","Field Notes","Public Market Desk","Harbour Line"];
-const rows=names.map((name,i)=>({name,address:"0x"+(i+1).toString(16).repeat(40),rank:i===2 ? 2 : i+1,pnl:["18392.20","9745.51","9532.00","3199.85","825.14","0.00","-192.68","-439.07"][i],volume:["83001.00","52134.08","99102.05","17501.06","9328.25","307.45","8178.83","2290.00"][i]}));
+const rows=names.map((name,i)=>({name,address:"0x"+(i+1).toString(16).repeat(40),rank:i===2 ? 2 : i+1,pnl:["18392.20","9745.51","9532.00","3199.85","825.14","0.00","-192.68","-0.75"][i],volume:["83001.00","52134.08","99102.05","17501.06","9328.25","307.45","8178.83","2290.00"][i]}));
 const stamp={observed_at:"2026-12-01T10:42:00Z",source:"Synthetic public board",stale:false};
 const definitions={pnl:{id:"period-net",unit:"USDC",meaning:"Change in marked equity after net flows over the selected period."},volume:{id:"shares",unit:"shares",meaning:"Reported trading volume across the selected board."}};
 const general={...stamp,family:"predictions",period:"week",sort:"pnl",definitions,provider_at:null,total:null,coverage:"Overall includes Combos. Shadow follows eligible binary Predictions buys."};
@@ -42,6 +42,7 @@ for(const theme of ["dark","light"]) for(const [screen,width,height] of [["wide"
     const errors=[];page.on("pageerror",e=>errors.push(e.message));
     const started=Date.now();await page.goto(base+"/");await expect(page.getByRole("checkbox")).toHaveCount(8);
     await expect(page.locator("html")).toHaveAttribute("data-theme",theme);
+    await expect(page.getByRole("row").filter({hasText:"Harbour Line"})).toContainText("-0.75");
     const dimensions=await page.evaluate(()=>({body:document.documentElement.scrollWidth,viewport:innerWidth}));
     expect(dimensions.body).toBeLessThanOrEqual(dimensions.viewport);
     console.log("fixture first ranking",theme,screen,Date.now()-started,"ms");

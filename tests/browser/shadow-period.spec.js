@@ -3,7 +3,7 @@ import {readFile} from "node:fs/promises";
 
 test("inspect historical positions and download the displayed UTC ledger, including after a retry", async ({page}, testInfo) => {
   await page.setViewportSize({width:390, height:844});
-  await page.goto("/#runs");
+  await page.goto("/runs");
   await page.locator("#runs-list .list-item").filter({hasText:"UTC period fixture"}).first()
     .getByRole("button", {name:"Inspect"}).click();
   await page.locator("summary").filter({hasText:"UTC date range"}).click();
@@ -63,7 +63,7 @@ test("inspect historical positions and download the displayed UTC ledger, includ
 test("public poll evidence keeps historical unknowns and reconciles the selected UTC window",async({page},info)=>{
   const writes=[];
   page.on("request",r=>{if(r.method()==="POST") writes.push(r.url())});
-  await page.goto("/#runs");
+  await page.goto("/runs");
   await page.locator("#runs-list .list-item").filter({hasText:"Coverage receipt fixture"}).first()
     .getByRole("button",{name:"Inspect"}).press("Enter");
   const block=page.locator("#run-evidence > .observation-coverage");
