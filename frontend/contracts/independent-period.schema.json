@@ -11,7 +11,7 @@
             "filled_orders": {"type": "integer", "minimum": 0},
             "unfilled_orders": {"type": "integer", "minimum": 0},
             "skipped": {"type":"array","items":{"type":"object","properties":{"reason":{"type":"string"},"count":{"type":"integer","minimum":1}},"required":["reason","count"]}},
-            "follower_result_usd": {"type":["string","null"]},
+            "follower_result_usd": {"type":["string","null"],"pattern":"^-?\\d+(\\.\\d+)?$"},
             "result_basis": {"type":"string"}
           },
           "required": ["filled_orders","unfilled_orders","skipped","follower_result_usd","result_basis"]
@@ -268,6 +268,7 @@
         "corrections": {"type": "string"}
       },
       "required": [
+        "decision_summary",
         "first_utc",
         "last_utc",
         "exported_at_utc",

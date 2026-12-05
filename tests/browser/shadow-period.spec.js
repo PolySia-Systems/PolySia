@@ -37,6 +37,18 @@ test("inspect historical positions and download the displayed UTC ledger, includ
   expect(await page.locator("body").evaluate(node=>node.scrollWidth)).toBeLessThanOrEqual(390);
   await page.screenshot({path:testInfo.outputPath("period-mobile.png"), fullPage:true});
 
+  for (const corrupt of [
+    value=>{delete value.period.decision_summary;},
+    value=>{value.period.decision_summary.follower_result_usd="unknown";}
+  ]) {
+    const incomplete=structuredClone(payload);
+    corrupt(incomplete);
+    await page.route("**/api/run-export?**",route=>route.fulfill({json:incomplete}),{times:1});
+    await button.click();
+    await expect(panel.getByRole("status")).toContainText("does not match");
+    await expect(link).toHaveAttribute("href",previous);
+  }
+
   await setDay("2027-01-19");
   await page.route("**/api/run-export?**", route => route.fulfill({status:503, json:{error:"Archive temporarily unavailable."}}), {times:1});
   await button.click();

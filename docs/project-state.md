@@ -21,7 +21,7 @@ The development workspace and isolated QA use existing public-read and nontradin
 ## Supported journeys
 
 - Public Predictions, Perps and Combos discovery, public wallet lookup and watch, saved trader and strategy revisions, checked preview, independent Shadow, shared Forward and Replay, UTC finance reports and owner maintenance.
-- The Runbook 02 candidate serves Discovery, trader profiles, comparisons, Saved, Strategy Builder, Operations, Wallets, independent runs and shared Forward/Replay through the same bundled workspace. Semantic colors and typography come from `polysia/static/tokens.css`. The public static asset routes serve the mark, font and font license.
+- The Runbook 02 candidate serves Discovery, trader profiles, comparisons, Saved, Strategy Builder, Operations, Wallets, independent runs and shared Forward/Replay through the same bundled workspace. Semantic colors and typography come from `polysia/static/tokens.css`. The public static asset routes serve the appearance script, mark and font. The distribution retains the font license.
 - Workspace storage is created directly at the identity in [storage schema](../polysia/storage_schema.py). Consult [architecture](architecture.md#shadow-execution-and-reporting) for exit policies, evidence and attribution. Recovery/compatible update remain product workflows. Test/restored environments start in nontrading mode. Current preparation grants no paid ingestion, signing or funded authority.
 
 ## Measured scope and open gates
