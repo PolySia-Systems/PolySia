@@ -1,4 +1,5 @@
 import {test, expect} from "@playwright/test";
+import {preferences,bookmark,boardPage} from "./research-fixtures.js";
 import AxeBuilder from "@axe-core/playwright";
 
 const address = "0x" + "1".repeat(40);
@@ -18,11 +19,11 @@ test("a saved trader opens its rank receipts and survives a failed refresh", asy
   let payload=evidence, fail=false;
   const mutations=[];
   page.on("request",req=>{if(req.method()==="POST") mutations.push(new URL(req.url()).pathname);});
-  await page.route("**/api/workspace",r=>r.fulfill({json:{period:"week",revision:1,selections:[{name:"Sample trader",address}],drafts:[]}}));
+  await page.route("**/api/workspace",r=>r.fulfill({json:{period:"week",revision:1,preferences,selections:[bookmark(address,"Sample trader")],drafts:[]}}));
   await page.route("**/api/selection-review?**",r=>fail
     ? r.fulfill({status:503,json:{error:"Offline"}}) : r.fulfill({json:payload}));
-  await page.goto("/#saved");
-  const link=page.getByRole("link",{name:"Review rank for Sample trader"});
+  await page.goto("/saved");
+  const link=page.getByRole("link",{name:"Review saved rank"});
   await expect(link).toHaveAttribute("href",url);
   await link.focus();await link.press("Enter");
   await expect(page.getByRole("heading",{name:"Rank changed",exact:true})).toBeVisible();
@@ -51,7 +52,7 @@ test("a saved trader opens its rank receipts and survives a failed refresh", asy
   await expect(page.getByText("3 places closer to first")).toHaveCount(0);
   await expect(page.getByRole("heading",{name:"Latest read"}).locator("..")).toContainText("Unavailable");
   await page.goBack();
-  await expect(page.getByRole("link",{name:"Review rank for Sample trader"})).toBeVisible();
+  await expect(page.getByRole("link",{name:"Review saved rank"})).toBeVisible();
   expect(mutations).toEqual([]);
 });
 
@@ -120,20 +121,20 @@ test("an offline refresh preserves the comparison until a confirmed removal", as
 test("opening a saved workspace defers leaderboard reads until Discovery is visible", async ({ page }) => {
   const reads = [];
   await page.route("**/api/workspace", route => route.fulfill({ json: {
-    period: "month", revision: 1, selections: [], drafts: [],
+    preferences,period: "month", revision: 1, selections: [], drafts: [],
   } }));
-  await page.route("**/api/leaderboard?**", route => {
+  await page.route("**/api/explore-board?**", route => {
     reads.push(new URL(route.request().url()).searchParams.get("period"));
-    return route.fulfill({ json: { rows: [] } });
+    return route.fulfill({ json: boardPage("month",[]) });
   });
-  await page.goto("/#saved");
-  await expect(page.getByText("Your saved strategy drafts will appear here.")).toBeVisible();
+  await page.goto("/saved");
+  await expect(page.getByText("Open Strategy Builder from a saved Predictions trader to create a draft.")).toBeVisible();
   expect(reads).toEqual([]);
   await page.getByRole("link", { name: "Discovery", exact: true }).click();
-  await expect(page.getByText("No traders returned for this period.")).toBeVisible();
+  await expect(page.getByText("No ranked traders returned for this scope. Search for a public profile above.")).toBeVisible();
   expect(reads).toEqual(["month"]);
   await page.getByRole("link", { name: "Saved workspace", exact: true }).click();
   await page.getByRole("link", { name: "Discovery", exact: true }).click();
-  await expect(page.getByText("No traders returned for this period.")).toBeVisible();
-  expect(reads).toEqual(["month"]);
+  await expect(page.getByText("No ranked traders returned for this scope. Search for a public profile above.")).toBeVisible();
+  expect(reads).toEqual(["month","month"]);
 });

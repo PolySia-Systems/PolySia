@@ -50,7 +50,7 @@ function Evidence({review}:{review:Review}) {
     </section>
     <dl className="rank-source">
       <div><dt>Source</dt><dd>{review.context?.source ?? "Unverified"}</dd></div>
-      <div><dt>Ranking</dt><dd>{review.context ? periods[review.context.period] + " · Overall PnL" : "Scope unavailable"}</dd></div>
+      <div><dt>Ranking</dt><dd>{review.context ? periods[review.context.period] + " · "+review.context.category[0].toUpperCase()+review.context.category.slice(1)+" PnL" : "Scope unavailable"}</dd></div>
       <div><dt>Selection saved</dt><dd><Time value={review.saved_at}/></dd></div>
     </dl>
   </>;

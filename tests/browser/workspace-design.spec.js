@@ -1,6 +1,6 @@
 import {test, expect} from "@playwright/test";
 
-const destinations = ["Discovery", "Explore", "Saved workspace", "Shadow runs", "Wallets"];
+const destinations = ["Discovery", "Saved workspace", "Shadow runs", "Wallets", "Operations"];
 
 test("workspace destinations, keyboard entry and operator controls survive narrow layouts", async ({page}) => {
   for (const width of [320, 390, 768, 1366]) {
@@ -24,7 +24,7 @@ test("workspace destinations, keyboard entry and operator controls survive narro
     expect(Math.min(...layout.targetHeights)).toBeGreaterThanOrEqual(44);
   }
   const header = page.getByRole("banner");
-  for (const name of ["Explore", "Wallets", "Saved workspace", "Shadow runs", "Discovery", "Operations"]) {
+  for (const name of ["Wallets", "Saved workspace", "Shadow runs", "Discovery", "Operations"]) {
     await header.getByRole("link", {name, exact: true}).click();
     await expect(header.getByRole("link", {name, exact: true})).toHaveAttribute("aria-current", "page");
     await expect(header.getByRole("navigation").getByRole("link")).toHaveText(destinations);

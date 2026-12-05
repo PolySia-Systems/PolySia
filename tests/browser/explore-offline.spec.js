@@ -106,3 +106,15 @@ test("an uncertain shortlist carries entered amounts and policy to a deliberate 
   await page.getByRole("link",{name:"Back to saved workspace"}).click();
   await expect(page.getByRole("link",{name:"My research",exact:true})).toBeVisible();
 });
+
+test("unavailable chart chunk preserves exact values and save",async({page})=>{
+  const state=await fixture(page,"dark");
+  await page.route("**/ui/chunk-*.js",route=>route.abort("failed"));
+  await page.goto(base+"/trader?address="+rows[0].address);
+  await expect(page.getByText("Chart unavailable.",{exact:false})).toBeVisible();
+  await page.getByText("Exact observations (7)").click();
+  await expect(page.getByRole("cell",{name:"82.11 USDC",exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Save trader",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Open Strategy Builder"})).toBeVisible();
+  expect(state.writes).toEqual(["selection"]);
+});

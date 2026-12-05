@@ -1,4 +1,4 @@
-import {lazy,Suspense,useCallback,useMemo,useState} from "react";
+import {Component,type ReactNode,lazy,Suspense,useCallback,useMemo,useState} from "react";
 import {useInfiniteQuery,useQueries,useQuery,useQueryClient} from "@tanstack/react-query";
 import {ArrowLeft,ArrowRight,Bookmark,Check,Copy,ExternalLink,GitCompareArrows,ListFilter,Search} from "lucide-react";
 import {Button} from "./components/ui/button";
@@ -10,6 +10,13 @@ import {StrategyBuilder,openBuilder} from "./strategy-builder";
 import type {ResearchDetail,ResearchStanding,ResearchWorkspace} from "./generated/types";
 import "./research.css";
 const HistoryChart=lazy(()=>import("./research-chart"));
+class ChartBoundary extends Component<{children:ReactNode},{failed:boolean}> {
+  state={failed:false};
+  static getDerivedStateFromError() {return {failed:true}}
+  render() {
+    return this.state.failed ? <p role="status">Chart unavailable. Open Exact observations below for the reported values, or <a href={location.href}>reload the profile</a>.</p> : this.props.children;
+  }
+}
 const panels={history:"PnL history",positions:"Open positions",activity:"Activity",closed:"Closed positions",statistics:"Wallet statistics"};
 const initial=new URLSearchParams(location.search);
 const readScope=(period:Scope["period"]):Scope=>({
@@ -52,8 +59,8 @@ function ProfileSearch({scope,selected}:{scope:Scope;selected:string[]}) {
     {q.hasNextPage && <Button variant="outline" onClick={()=>void q.fetchNextPage()}>More profiles</Button>}</div>}</section>;
 }
 type Shared={scope:Scope;selected:string[];toggle:(address:string)=>void;zone:string};
-function Discovery({scope,selected,toggle,zone,workspace,launch}:Shared&{workspace:Work;launch:Launch}) {
-  const pages=useInfiniteQuery({queryKey:["research-board",scope],initialPageParam:null as string|null,
+function Discovery({scope,selected,toggle,zone,workspace,launch,ready}:Shared&{workspace:Work;launch:Launch;ready:boolean}) {
+  const pages=useInfiniteQuery({queryKey:["research-board",scope],enabled:ready,initialPageParam:null as string|null,
     queryFn:({signal,pageParam})=>board(scope,pageParam,signal),getNextPageParam:last=>last.next_cursor});
   const first=pages.data?.pages[0],last=pages.data?.pages.at(-1);
   const rows=useMemo(()=>[...new Map(pages.data?.pages.flatMap(p=>p.rows.map(r=>[r.address,r] as const))).values()],[pages.data]);
@@ -70,7 +77,9 @@ function Discovery({scope,selected,toggle,zone,workspace,launch}:Shared&{workspa
       {first && <BoardTable rows={rows} definitions={first.definitions} selected={selected} change={toggle} href={href}/>}
       {pages.isLoading && <p className="loading-state" role="status">Loading public rankings…</p>}
       {first && !rows.length && <p className="panel-copy">No ranked traders returned for this scope. Search for a public profile above.</p>}
-      <Notice error={pages.error} retry={()=>void (pages.isFetchNextPageError?pages.fetchNextPage():pages.refetch())}/>
+      {pages.isFetchNextPageError && pages.error && "status" in pages.error && [400,409].includes(Number(pages.error.status)) ?
+        <div className="research-error" role="alert">{pages.error.message} <Button variant="outline" onClick={()=>void pages.refetch()}>Reload first page</Button></div> :
+        <Notice error={pages.error} retry={()=>void (pages.isFetchNextPageError?pages.fetchNextPage():pages.refetch())}/>}
       {first && <footer className="table-foot"><Stamp data={first} zone={zone}/>{pages.hasNextPage && <Button variant="outline" disabled={pages.isFetching} onClick={()=>void pages.fetchNextPage()}>Load more</Button>}</footer>}
       {last && (last.stale || pages.isError) && <p className="panel-copy" role="status">Showing the last available rows for this scope.</p>}</section>
       <aside className="research-side"><Comparison scope={scope} selected={selected} toggle={toggle} zone={zone}/>
@@ -96,7 +105,7 @@ function DetailPanel({family,address,zone}:{family:Scope["family"];address:strin
     <div className="detail-tabs" aria-label="Evidence type">{Object.entries(panels).map(([v,l])=><button type="button" key={v} aria-pressed={v===panel} onClick={()=>setPanel(v as typeof panel)}>{l}</button>)}</div>
     <Notice error={q.error} retry={()=>void (q.isFetchNextPageError?q.fetchNextPage():q.refetch())}/>{q.isLoading && <p className="loading-state" role="status">Reading {panels[panel].toLowerCase()}…</p>}
     {page && <div className="detail-content"><p>{page.coverage}</p>{page.reason && <p>{page.reason}</p>}
-      {panel==="history" && <Suspense fallback={<p>Loading chart…</p>}><HistoryChart rows={rows} zone={zone}/></Suspense>}
+      {panel==="history" && <ChartBoundary><Suspense fallback={<p>Loading chart…</p>}><HistoryChart rows={rows} zone={zone}/></Suspense></ChartBoundary>}
       {!rows.length && !page.reason && <p>No observations returned for this panel.</p>}
       {!!rows.length && <details open={panel!=="history"} key={panel}><summary>{panel==="history" ? "Exact observations" : "Reported records"} ({rows.length})</summary><div className="scroll-table"><table><thead><tr><th>Market or measure</th><th>Value</th><th>Time</th></tr></thead><tbody>{rows.map((r,i)=><tr key={i}><td>{r.label}{r.market && r.market!==r.label && <small>{r.market}</small>}{r.action && <small>{r.action}</small>}</td><td>{amount(r.value)} {r.unit}</td><td>{r.at ? localTime(r.at,zone) : "Unavailable"}</td></tr>)}</tbody></table></div></details>}
       <Stamp data={page} zone={zone}/>{q.hasNextPage && <Button variant="outline" disabled={q.isFetching} onClick={()=>void q.fetchNextPage()}>More records</Button>}</div>}</section>;
@@ -164,6 +173,6 @@ export function Research() {
   const shared={scope,selected,toggle,zone:workspace?.preferences.time_zone??"UTC"};
   return <><Navigation area={saved?"saved":"discovery"}/><main id="content" className="frame research" tabIndex={-1}>
     <Notice error={ws.error} retry={()=>void ws.refetch()}/>
-    {saved ? <Saved workspace={workspace} launch={launch}/> : profile ? <Profile {...shared} workspace={workspace} launch={launch}/> : <Discovery {...shared} workspace={workspace} launch={launch}/>}
-    <p role="status">{notice}</p><StrategyBuilder/></main></>;
+    {saved ? <Saved workspace={workspace} launch={launch}/> : profile ? <Profile {...shared} workspace={workspace} launch={launch}/> : <Discovery {...shared} workspace={workspace} launch={launch} ready={initial.has("period") || !ws.isLoading}/>}
+    <p role="status" id="feedback">{notice}</p><StrategyBuilder/></main></>;
 }

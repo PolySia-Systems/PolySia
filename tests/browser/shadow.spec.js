@@ -1,19 +1,21 @@
+import {beginDraft} from "./research-fixtures.js";
 import {test, expect} from "@playwright/test";
 
 test("saved revision opens one Shadow run with matching controls and export", {tag:"@public-provider"}, async ({page}) => {
   const name = "Shadow QA " + Date.now();
   await page.goto("/");
-  await page.locator("#board-rows .trader").first().click({timeout:30000});
-  await page.getByRole("button",{name:"Save trader & build draft"}).click();
+  await page.locator(".leader-table .trader-link").first().click({timeout:30000});
+  await beginDraft(page);
   await page.getByLabel("Draft name").fill(name);
   await page.getByLabel("Budget (USD)").fill("52.75");
   await page.getByLabel("Per entry (USD)").fill("3.25");
   await page.getByRole("button",{name:"Save draft",exact:true}).click();
   await expect(page.locator("#feedback")).toContainText("Draft saved.");
   const activate = async () => {
-    await page.getByRole("link",{name:"Saved workspace"}).click();
-    await page.locator("#draft-list .list-item").filter({hasText:name})
-      .getByRole("button",{name:"Start Shadow"}).click();
+    await page.goto("/saved");
+    await page.getByRole("article").filter({hasText:name})
+      .getByRole("button",{name:"Edit",exact:true}).click();
+    await page.getByRole("button",{name:"Start Shadow"}).click();
     await expect(page.locator("#run-evidence h3")).toHaveText(name);
     return page.getByRole("link",{name:"Download evidence"}).getAttribute("href");
   };

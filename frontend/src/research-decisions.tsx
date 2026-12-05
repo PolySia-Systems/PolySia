@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {useQueryClient} from "@tanstack/react-query";
 import {Bookmark,SlidersHorizontal} from "lucide-react";
 import {Button} from "./components/ui/button";
-import {addressName,amount,checkBudget,editBookmark,localTime,saveSelection,setPreferences,standingQuery,workspaceQuery,type Budget,type Scope} from "./research-api";
+import {amount,checkBudget,editBookmark,localTime,saveSelection,setPreferences,standingQuery,workspaceQuery,type Budget,type Scope} from "./research-api";
 import type {ResearchShortlist,ResearchWorkspace} from "./generated/types";
 import type {Launch} from "./research";
 const outcomes={observed_fit:"Observed fit",no_match:"No match",insufficient_evidence:"Insufficient evidence"};
