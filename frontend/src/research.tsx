@@ -9,7 +9,7 @@ import {StrategyBuilder,openBuilder} from "./strategy-builder";
 import type {ResearchDetail,ResearchStanding,ResearchWorkspace} from "./generated/types";
 import "./research.css";
 const HistoryChart=lazy(()=>import("./research-chart"));
-const panels={history:"PnL history",positions:"Open positions",activity:"Activity",closed:"Closed positions"};
+const panels={history:"PnL history",positions:"Open positions",activity:"Activity",closed:"Closed positions",statistics:"Wallet statistics"};
 const initial=new URLSearchParams(location.search);
 const readScope=(period:Scope["period"]):Scope=>({
   family:initial.get("family")==="combos" ? "combos" : initial.get("family")==="perps" ? "perps" : "predictions",
