@@ -5,8 +5,13 @@ requires-python = "==3.14.10"
 dependencies = [
     "nautilus-trader==2.0.0rc10",
     "polymarket-client==0.21.0",
+    "opentelemetry-sdk==1.46.1",
+    "structlog==26.1.0",
     "psycopg[binary]==3.3.9",
 ]
+
+[dependency-groups]
+operator = ["rich==15.0.0"]
 
 [tool.uv]
 package = false

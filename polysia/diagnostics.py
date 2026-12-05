@@ -1,0 +1,231 @@
+"""Local request/worker diagnostics. Domain results and durable receipts own correctness."""
+
+from contextlib import contextmanager, ExitStack
+from contextvars import ContextVar
+from datetime import UTC, datetime
+from pathlib import Path
+from queue import Full, Queue
+import re
+import sys
+from threading import Lock, Thread
+from time import monotonic
+from uuid import uuid4
+
+import structlog
+from opentelemetry import trace
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+
+
+def _release():
+    try:
+        value = Path(__file__).with_name("release.txt").read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        return None
+    return value if re.fullmatch(r"[a-f0-9]{40}", value) else None
+
+
+RELEASE = _release()
+RESOURCE = Resource({"service.name": "polysia", "service.version": RELEASE or "working-copy"})
+SCOPES = frozenset(("leaderboard", "trader", "research", "selection", "settings", "draft", "preview",
+                    "release-request", "release-status", "operations", "backup", "health", "workspace",
+                    "public_read", "shadow_poll", "asset", "other"))
+ACTIONS = {
+    "ok": "No action required.",
+    "rate_limited": "Wait for the provider retry window before refreshing.",
+    "timeout": "Refresh the affected read after the provider responds.",
+    "provider_unavailable": "Check the public source and refresh the affected read later.",
+    "incompatible_response": "Check the provider contract before using this evidence.",
+    "rejected": "Review the request and its scope.",
+    "deferred": "Read the current state before continuing.",
+    "capacity": "Allow in-flight work to finish before refreshing.",
+    "cache_hit": "Check the observation time for this result.",
+    "coalesced": "Check the observation time for this result.",
+    "stale": "Refresh the same scope before relying on this observation.",
+    "app_unavailable": "Check the application service and its local logs.",
+    "database_unavailable": "Check the database service and read back durable state.",
+    "frontend_incomplete": "Check the locked build and its installed assets.",
+    "schema_missing": "Check the installed schema and release in Operations.",
+    "schema_incompatible": "Check the installed schema and release in Operations.",
+    "schema_uninitialized": "Check the installed schema and release in Operations.",
+    "schema_mismatch": "Check the installed schema and release in Operations.",
+    "runtime_package_missing": "Check the installed release and rebuild its locked image.",
+    "failed": "Inspect the affected service and read back its current state.",
+}
+_current = ContextVar("polysia_operation", default=None)
+_queue = Queue(maxsize=128)
+_lock = Lock()
+_writer = None
+_degraded = False
+_logger = structlog.wrap_logger(
+    structlog.PrintLogger(file=sys.stderr), processors=[structlog.processors.JSONRenderer()]
+)
+
+
+def _deliver():
+    global _degraded
+    while True:
+        event = _queue.get()
+        try:
+            _logger.info("operation", **event)
+        except Exception:
+            _degraded = True
+        finally:
+            _queue.task_done()
+
+
+def _enqueue(event):
+    global _writer, _degraded
+    try:
+        with _lock:
+            if _writer is None:
+                _writer = Thread(target=_deliver, name="polysia-diagnostics", daemon=True)
+                _writer.start()
+            _queue.put_nowait(event)
+    except (Full, RuntimeError):
+        _degraded = True
+
+
+def instruments(traces, metrics):
+    meter = metrics.get_meter("polysia.operations")
+    return (traces.get_tracer("polysia.operations"),
+            meter.create_counter("polysia.operation.count", unit="{operation}"),
+            meter.create_histogram("polysia.operation.duration", unit="s"))
+
+
+try:
+    _signals = instruments(TracerProvider(resource=RESOURCE, shutdown_on_exit=False),
+                           MeterProvider(resource=RESOURCE, shutdown_on_exit=False))
+except Exception:
+    # Optional SDK configuration (e.g. an unavailable sampler) cannot prevent startup.
+    _signals = None
+    _degraded = True
+
+
+def http_scope(path):
+    clean = path.partition("?")[0]
+    if clean.startswith(("/static/", "/ui/")):
+        return "asset"
+    if clean == "/operations/backup":
+        return "backup"
+    if clean.startswith("/api/explore"):
+        return "research"
+    name = clean.removeprefix("/api/") if clean.startswith("/api/") else clean.removeprefix("/")
+    return name if name in SCOPES else "other"
+
+
+class Observation:
+    def __init__(self, kind, scope, ref):
+        self.kind = kind
+        self.scope = scope
+        self.reference = ref
+        self.reason = "ok"
+
+    def result(self, reason):
+        self.reason = reason if reason in ACTIONS else "failed"
+
+
+def reference():
+    current = _current.get()
+    return current.reference if current else None
+
+
+def _now():
+    return datetime.now(UTC).isoformat(timespec="milliseconds")
+
+
+def _diagnostic(reason):
+    current = _current.get()
+    data = {"reason": reason, "scope": current.scope if current else "other",
+            "observed_at": _now(), "next_action": ACTIONS[reason]}
+    if current:
+        data["reference"] = current.reference
+    if RELEASE:
+        data["release"] = RELEASE
+    if _degraded:
+        data["telemetry"] = "degraded"
+    return data
+
+
+def _http_reason(status):
+    if status < 400:
+        return "ok"
+    return {408: "timeout", 429: "rate_limited", 502: "incompatible_response",
+            503: "app_unavailable", 504: "timeout"}.get(status, "rejected" if status < 500 else "failed")
+
+
+def http_result(status):
+    current = _current.get()
+    if current and current.reason == "ok":
+        current.result(_http_reason(status))
+
+
+def failure(status, reason=None):
+    reason = reason if reason in ACTIONS else _http_reason(status)
+    current = _current.get()
+    if current:
+        current.result(reason)
+    return _diagnostic(reason)
+
+
+def health_observation(state):
+    reason = "ok" if state["ready"] else state.get("error")
+    if reason not in ACTIONS:
+        reason = "failed"
+    current = _current.get()
+    if current:
+        current.result(reason)
+    return dict(_diagnostic(reason), scope="health")
+
+
+@contextmanager
+def operation(kind, scope):
+    """Only finite labels cross this boundary. Raw inputs and exception messages stay out."""
+    global _degraded
+    kind = kind if kind in ("request", "provider", "worker") else "other"
+    sample = Observation(kind, scope if scope in SCOPES else "other",
+                         (reference() if kind == "provider" else None) or uuid4().hex)
+    token = _current.set(sample)
+    started = monotonic()
+    stack = ExitStack()
+    span = None
+    ids = {}
+    try:
+        if _signals:
+            try:
+                span = stack.enter_context(_signals[0].start_as_current_span(
+                    kind + "." + sample.scope, record_exception=False, set_status_on_exception=False))
+                context = span.get_span_context()
+                if context.is_valid:
+                    ids = dict(trace_id=trace.format_trace_id(context.trace_id),
+                               span_id=trace.format_span_id(context.span_id))
+            except Exception:
+                _degraded = True
+        try:
+            yield sample
+        except BaseException:
+            if sample.reason == "ok":
+                sample.result("failed")
+            raise
+    finally:
+        _current.reset(token)
+        elapsed = monotonic() - started
+        labels = dict(kind=kind, scope=sample.scope, reason=sample.reason)
+        try:
+            if span:
+                span.set_attributes(labels)
+            if _signals:
+                _signals[1].add(1, labels)
+                _signals[2].record(elapsed, labels)
+        except Exception:
+            _degraded = True
+        try:
+            stack.close()
+        except Exception:
+            _degraded = True
+        # Frequent successful readiness probes provide no actionable local log.
+        if sample.scope != "health" or sample.reason != "ok":
+            _enqueue(dict(labels, observed_at=_now(), reference=sample.reference,
+                          release=RELEASE, elapsed_ms=round(elapsed * 1000, 3), **ids))
+
