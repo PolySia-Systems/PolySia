@@ -29,7 +29,6 @@ async function startRun(draft:Definition,current:()=>boolean) {
   const id=await activateDraft(draft);
   if (!current()) return;
   location.assign("/runs?run="+encodeURIComponent(id));
-
 }
 
 export function StrategyBuilder() {
