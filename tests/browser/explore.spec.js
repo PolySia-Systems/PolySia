@@ -3,8 +3,8 @@ import {test, expect} from "@playwright/test";
 test("public cross-instrument research and bounded same-budget assessment",{tag:"@public-provider"},async({page},info)=>{
   const errors=[];page.on("pageerror",error=>errors.push(error.message));
   await page.goto("/");
-  const family=page.getByLabel("Instrument",{exact:true}),rows=page.locator(".leader-table tbody tr");
-  await page.getByLabel("Period",{exact:true}).selectOption("month");
+  const family=page.getByRole("combobox",{name:"Instrument",exact:true}),rows=page.locator(".leader-table tbody tr");
+  await page.getByRole("combobox",{name:"Period",exact:true}).selectOption("month");
   await rows.first().getByRole("checkbox").check({timeout:30000});await rows.nth(1).getByRole("checkbox").check();
   await expect(page.locator(".comparison-row")).toHaveCount(2);
   await expect(page.locator(".compare-panel")).toContainText("Month");

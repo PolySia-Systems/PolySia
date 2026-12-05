@@ -4,7 +4,7 @@ import {ArrowLeft,ArrowRight,Bookmark,Check,Copy,ExternalLink,GitCompareArrows,L
 import {Button} from "./components/ui/button";
 import {Navigation} from "./navigation";
 import {addressName,addressPattern,amount,board,detail,families,localTime,periods,saveSelection,search,topic,topics,standingQuery,workspaceQuery,type Scope,type Preferences} from "./research-api";
-import {BudgetCheck,BookmarkEditor,DisplaySettings} from "./research-decisions";
+import {BudgetCheck,BookmarkEditor,DisplaySettings,LinkedPeriods} from "./research-decisions";
 import {BoardTable} from "./research-table";
 import {StrategyBuilder,openBuilder} from "./strategy-builder";
 import type {ResearchDetail,ResearchStanding,ResearchWorkspace} from "./generated/types";
@@ -149,6 +149,8 @@ function Saved({workspace,launch}:{workspace:Work;launch:Launch}) {
     {workspace.selections.filter(s=>s.visible).map(s=><article className="saved-row" key={s.family+s.address}><div><a href={link("/trader",{family:s.family,period:s.evidence.period,sort:"pnl",category:topic(s.evidence.category)},[],{address:s.address,from:"saved"})}>{s.label||addressName(s)}</a><small>{families[s.family]} · {s.address}</small>{s.note && <p>{s.note}</p>}</div>
     {s.family==="predictions" && <div className="research-actions"><a href={"/selection-review?address="+s.address}>Review saved rank</a>{!workspace.drafts.some(d=>d.address===s.address) && <Button variant="outline" onClick={e=>launch(e.currentTarget,s)}>Build draft</Button>}</div>}</article>)}
     {!workspace.selections.some(s=>s.visible) && <p className="panel-copy">Save a public trader from their profile. <a href="/">Discover traders</a></p>}</section>
+    {workspace.selections.some(s=>!s.visible) && <details className="budget-check"><summary>Hidden bookmarks</summary>{workspace.selections.filter(s=>!s.visible).map(s=><div key={s.family+s.address}><a href={link("/trader",{family:s.family,period:s.evidence.period,sort:"pnl",category:topic(s.evidence.category)},[],{address:s.address,from:"saved"})}>{s.label||addressName(s)} · {families[s.family]}</a></div>)}</details>}
+    <LinkedPeriods runs={workspace.linked_runs??[]}/>
     <section className="research-panel"><div className="panel-title"><h2>Strategy drafts</h2><span>{workspace.drafts.length}</span></div>
     {workspace.drafts.map(d=><article className="saved-row" key={d.id}><div><strong>{d.name}</strong><small>Revision {d.revision} · {d.budget_usd} USD budget · {d.entry_usd} USD per entry</small></div>
     <div className="research-actions">{(["edit","duplicate"] as const).map(mode=><Button variant="outline" key={mode} onClick={e=>launch(e.currentTarget,workspace.selections.find(s=>s.family==="predictions" && s.address===d.address)??{address:d.address,name:d.address},d,mode)}>{mode==="edit"?"Edit":"Duplicate"}</Button>)}</div></article>)}

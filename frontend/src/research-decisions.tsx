@@ -1,8 +1,10 @@
 import {useEffect,useRef,useState} from "react";
 import {useQueryClient} from "@tanstack/react-query";
 import {Bookmark,SlidersHorizontal} from "lucide-react";
+import {RunPeriod} from "./run-evidence";
+import {isResearchSelectionReceipt} from "./generated/validate.cjs";
 import {Button} from "./components/ui/button";
-import {amount,checkBudget,editBookmark,localTime,saveSelection,setPreferences,standingQuery,workspaceQuery,type Budget,type Scope} from "./research-api";
+import {checked,amount,checkBudget,editBookmark,localTime,saveSelection,setPreferences,standingQuery,workspaceQuery,type Budget,type Scope} from "./research-api";
 import type {ResearchShortlist,ResearchWorkspace} from "./generated/types";
 import type {Launch} from "./research";
 const outcomes={observed_fit:"Observed fit",no_match:"No match",insufficient_evidence:"Insufficient evidence"};
@@ -36,7 +38,12 @@ export function BudgetCheck({workspace,selected,scope,launch}:{workspace:Researc
       if(!reading.observation_id || reading.stale)throw new Error("A fresh standing is needed. Open the profile and refresh the evidence.");
       const prior=workspace.selections.find(s=>s.family===scope.family && s.address===address);
       if(prior && !prior.visible)throw new Error("This bookmark is hidden. Restore it from the trader profile before building.");
-      if(!prior)await saveSelection(reading);
+      const saved=prior??await saveSelection(reading);
+      const observation=result.results.find(r=>r.address===address)?.observation_id;
+      if(observation){
+        const receipt=await checked("selection-budget",isResearchSelectionReceipt,{body:{address,revision:saved.revision,observation_id:observation}});
+        if(receipt.address!==address || receipt.family!=="predictions" || !receipt.visible)throw new Error("Could not verify the saved budget assessment. Reopen this trader to check.");
+      }
       await client.invalidateQueries({queryKey:workspaceQuery.queryKey});
       launch(origin,{address,name:reading.rows[0]?.name||address},undefined,"edit",{...workspace.preferences,budget_usd:result.budget_usd,entry_usd:result.entry_usd,policy:result.policy});
     } catch(error){setNotice(explain(error));void client.invalidateQueries({queryKey:workspaceQuery.queryKey})}finally{setBusy("")}
@@ -54,6 +61,7 @@ export function BudgetCheck({workspace,selected,scope,launch}:{workspace:Researc
       <p>{result.considered} assessed · {result.eligible} observed fit · {result.excluded} excluded · {result.unknown} unknown. {result.universe}</p>
       <p>{amount(result.budget_usd)} USD total · {amount(result.entry_usd)} USD per entry, including assumed costs.</p>
       {result.results.map(item=><article key={item.address} className="decision-row"><strong>{outcomes[item.status]}</strong><code>{item.address}</code><p>{item.reason}</p>
+        {!item.observation_id && <p>No recorded budget observation is available to attach. A same-budget draft is exploratory.</p>}
         {item.sample && <p>{item.sample.sample_size} activity records inspected{item.sample.more ? " · more available" : ""} · {localTime(item.sample.observed_at,workspace.preferences.time_zone)}
         {item.sample.book && <> · Minimum {amount(item.sample.book.minimum)} shares · Estimated cost {amount(item.sample.book.minimum_cost)} USD · Ask depth {amount(item.sample.book.depth)} shares</>}</p>}
         {workspace.drafts.some(d=>d.address===item.address) ? <a href="/saved">Review existing drafts</a> : <Button variant="outline" disabled={!!busy} onClick={e=>void build(item.address,e.currentTarget)}>Save trader and open same-budget Builder</Button>}</article>)}</section>}
@@ -69,6 +77,9 @@ export function BookmarkEditor({item,zone}:{item:ResearchWorkspace["selections"]
   }
   return <details className="budget-check"><summary><Bookmark aria-hidden="true"/>{item.visible?"Saved observation and notes":"Hidden bookmark"}</summary>
     <p>First saved {localTime(item.saved_at,zone)} · {item.evidence.source}. {item.evidence.period} PnL rank {item.evidence.rank??"unranked"}, observed {localTime(item.evidence.observed_at,zone)}.</p>
+    {[...(item.first_budget_review && item.first_budget_review.observation_id!==item.budget_review?.observation_id ? [{title:"First budget assessment",review:item.first_budget_review}] : []),...(item.budget_review?[{title:"Last saved budget assessment",review:item.budget_review}]:[])].map(({title,review})=><section key={title}><h3>{title}</h3>
+      <p>{outcomes[review.status]} · {amount(review.budget_usd)} USD total · {amount(review.entry_usd)} USD per entry · {review.policy==="hold_to_resolution"?"Hold through resolution":"Exit on a later observed sale"}.</p>
+      <p>{review.reason}</p><p>{review.source} · {localTime(review.observed_at,zone)}{review.market && " · "+review.market}{review.minimum_cost!==null && " · Estimated minimum "+amount(review.minimum_cost)+" USD"}</p></section>)}
     <form onSubmit={e=>{e.preventDefault();void save(true)}}><label>Bookmark label<input value={label} maxLength={80} onChange={e=>setLabel(e.target.value)}/></label>
     <label>Research notes<textarea rows={2} maxLength={1000} value={note} onChange={e=>setNote(e.target.value)}/></label><div className="research-actions"><Button disabled={busy} type="submit">{item.visible?"Save notes":"Restore bookmark"}</Button>
     {item.visible && <Button variant="outline" type="button" disabled={busy} onClick={()=>void save(false)}>Hide bookmark</Button>}</div></form>{message && <p role="status">{message}</p>}
@@ -82,4 +93,15 @@ export function DisplaySettings({workspace}:{workspace:ResearchWorkspace}) {
     <form onSubmit={e=>{e.preventDefault();void save()}}><label>Research display time zone<input required maxLength={100} value={zone} onChange={e=>setZone(e.target.value)}/></label>
     <p>Use an IANA zone such as UTC or Asia/Tehran. Financial reports keep their UTC periods.</p><Button type="submit" disabled={busy}>Save time zone</Button></form>
     {message && <p role="status">{message}</p>}</details>;
+}
+
+
+export function LinkedPeriods({runs}:{runs:NonNullable<ResearchWorkspace["linked_runs"]>}) {
+  const [id,setId]=useState("");
+  const run=runs.find(r=>r.run_id===id);
+  if(!runs.length)return null;
+  return <section className="research-panel"><div className="panel-title"><h2>Review a strategy run</h2></div>
+    <div className="detail-content"><label>Saved run<select value={id} onChange={e=>setId(e.target.value)}>
+      <option value="">Choose a run</option>{runs.map(r=><option key={r.run_id} value={r.run_id}>{r.name} · Revision {r.draft_revision} · {r.source==="public"?"Forward Shadow":"Recorded Replay"} · {r.run_id.slice(0,8)}</option>)}</select></label>
+    {run && <><p>Started {localTime(new Date(run.start_ms).toISOString())} · {run.address}</p><a href={"/runs?run="+run.run_id}>Open this run</a><RunPeriod key={run.run_id} id={run.run_id} day={new Date(run.start_ms).toISOString().slice(0,10)}/></>}</div></section>;
 }
