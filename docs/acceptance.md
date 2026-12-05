@@ -5,7 +5,7 @@ Results below apply to the scope exercised at each recorded revision.
 
 The Master Plan owns the full criteria. This file maps them to milestones and observed evidence; do not copy all requirements into another competing specification. A milestone can verify a declared supported subset while broader scope remains open.
 
-The [Section 8 evidence by delivery stage](project-state.md#2-current-task) identifies qualified candidates, observed public forward windows, controlled simulation, outstanding independent checks and owner installation.
+The [Section 8 evidence by delivery stage](project-state.md#2-current-task) identifies qualified candidates, observed public forward windows, controlled simulation, independent reviews and the actual owner installation. The [Runbook 1 handoff](tasks/section-8.md#runbook-1-handoff) records the scope of Shadow delivery and the remaining product gates.
 
 ## 1. Requirement map
 
