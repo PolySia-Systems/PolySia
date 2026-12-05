@@ -29,6 +29,8 @@
 | A18 | Execution continuity | M0 and every meaningful handoff | partial | Repository-based continuation observed at the prior baseline. Fresh independent continuation for this candidate is pending. |
 | A19 | Trusted acceptance and input boundaries | M0 harness; financial effect boundary before M4 | partial | Provider text remained outside authority in controlled checks; protected GitHub check and owner scope. Private consent and funded action remain separate gates. |
 
+On 5 December 2026 GitHub reported secret scanning and push protection enabled for this public repository. The Dependabot alerts query returned zero open alerts. The dependency-graph SBOM endpoint returned HTTP 404. The protected branch required the Repository check.
+
 ## Runbook 02 research, strategy and interface qualification
 
 | Scope | Observation | Reproduction or receipt |
@@ -64,7 +66,7 @@ On December 5, 2026 from 10:39:27 to 10:40:44 UTC, isolated Helsinki project `po
 
 Each window completed two polls and recorded 21 deliveries per poll. The second poll recognized all 21 duplicates. Every window produced exactly one native simulated fill, zero pending intents, zero reserved balance and zero declared coverage gaps. Research peaked at three concurrent upstream calls in each loaded window. The cold baseline poll exceeded the 10-second target. Six polls on a shared host do not establish a sustained cadence or a causal speedup. The fixture measures backend interaction and controlled failure; natural provider timing, longer sustained loads and human browsing remain separate evidence.
 
-The executor retained the timed driver `contention.py`, HTTP/worker receipts `contention-receipts.jsonl` (SHA-256 `dbdeab26a733d93d6927b01643c5e50f93a95edbf021534b6f6dae460074380e`) and correlated local logs privately in `runtime-data/rb02-evidence/` of the operations worktree. Run the driver inside the candidate image with the matching repository tests mounted at `/app/tests`, a fresh workspace database and update-state mount as above. The command delegates to `shadow_worker.cycle`, `tests.test_shadow_burst.feed(21)` and the real research HTTP routes. The test container, database, temporary files and disposable volumes were retired.
+The executor retained the timed driver `contention.py`, HTTP/worker receipts `contention-receipts.jsonl` (SHA-256 `dbdeab26a733d93d6927b01643c5e50f93a95edbf021534b6f6dae460074380e`) and correlated local logs in the private owner-held `PolySia-review-evidence/rb02-operations/` directory. Run the driver inside the candidate image with the matching repository tests mounted at `/app/tests`, a fresh workspace database and update-state mount as above. The command delegates to `shadow_worker.cycle`, `tests.test_shadow_burst.feed(21)` and the real research HTTP routes. The test container, database, temporary files and disposable volumes were retired.
 
 ## Evidence
 
