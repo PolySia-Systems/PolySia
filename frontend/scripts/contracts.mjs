@@ -15,7 +15,8 @@ const directory = JSON.parse(await readFile("contracts/run-directory-v1.schema.j
 const savedDraft = JSON.parse(await readFile("contracts/strategy-draft-v1.schema.json", "utf8"));
 const jointForward = JSON.parse(await readFile("contracts/joint-forward-v1.schema.json", "utf8"));
 const jointPeriod = JSON.parse(await readFile("contracts/joint-period-v1.schema.json", "utf8"));
-const schemas = {...components.schemas, JointPeriodReport: jointPeriod, JointForwardReport: jointForward, SavedDraft: savedDraft, RunDirectoryPage: directory, SelectionReview: selection, WalletLookup: walletLookup, WalletPositionPage: walletPositions};
+const research = JSON.parse(await readFile("contracts/research.openapi.json", "utf8"));
+const schemas = {...components.schemas, ...research.components.schemas, JointPeriodReport: jointPeriod, JointForwardReport: jointForward, SavedDraft: savedDraft, RunDirectoryPage: directory, SelectionReview: selection, WalletLookup: walletLookup, WalletPositionPage: walletPositions};
 const ajv = new Ajv2020({code:{source:true}});
 addFormats(ajv, ["date-time", "uuid"]);
 const names = {};

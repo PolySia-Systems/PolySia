@@ -79,7 +79,7 @@ function Setup() {
         </div>
         {options.isLoading && <p role="status">Reading saved drafts…</p>}
         {options.isError && <p role="alert">{errorText(options.error)} <Button type="button" variant="outline" onClick={()=>void options.refetch()}>Retry drafts</Button></p>}
-        {options.data && choices.length<2 && <p>Save two eligible strategy drafts to create an account. <a href="/#saved">Open saved workspace</a></p>}
+        {options.data && choices.length<2 && <p>Save two eligible strategy drafts to create an account. <a href="/saved">Open saved workspace</a></p>}
         {error && <p role="alert" className="forward-warning">{error}</p>}
         <Button type="submit" disabled={busy || options.isError || choices.length<2}>{busy ? "Creating account…" : "Create Shadow account"}</Button>
       </form>

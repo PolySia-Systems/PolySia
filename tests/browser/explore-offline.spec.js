@@ -1,68 +1,72 @@
 import {test, expect} from "@playwright/test";
-import {readFile} from "node:fs/promises";
+import {readFile,readdir} from "node:fs/promises";
 import path from "node:path";
-
-// Isolated interaction regression. Zero-valued records deliberately exercise valid zero,
-// an absent rank, and the budget handoff. This is separate from the real-source journey.
-test("isolated UI keeps scope, wallet and exact budget through an outage", async ({page}, testInfo) => {
-  const base = "http://127.0.0.1:19812";
-  const assets = path.resolve(import.meta.dirname, "../../polysia/static");
-  const wallets = ["0x" + "1".repeat(40), "0x" + "2".repeat(40)];
-  const rows = wallets.map((address,i) => ({address, name:address, pnl:"0", volume:"0", rank:i+1}));
-  const observed_at = "2026-01-01T00:00:00Z";
-  const board = {rows, source:"Test source", observed_at, next_cursor:"second", stale:false};
-  let offline = true, saved, selected;
-  await page.route(base + "/**", async route => {
-    const url = new URL(route.request().url()), resource = url.pathname;
-    if (resource === "/explore" || resource.startsWith("/assets/")) {
-      const file = resource === "/explore" ? "explore.html" : path.basename(resource);
-      const types = {html:"text/html",js:"text/javascript",css:"text/css",woff2:"font/woff2",svg:"image/svg+xml"};
-      return route.fulfill({body:await readFile(path.join(assets,file)),contentType:types[file.split(".").at(-1)]});
+const base="http://127.0.0.1:14732",root=path.resolve(import.meta.dirname,"../..");
+const names=["North Quay","River Ledger","Cedar Research","Westlake Market Observer","Meridian","Field Notes","Public Market Desk","Harbour Line"];
+const rows=names.map((name,i)=>({name,address:"0x"+(i+1).toString(16).repeat(40),rank:i===2 ? 2 : i+1,pnl:["18392.20","9745.51","9532.00","3199.85","825.14","0.00","-192.68","-439.07"][i],volume:["83001.00","52134.08","99102.05","17501.06","9328.25","307.45","8178.83","2290.00"][i]}));
+const stamp={observed_at:"2026-12-01T10:42:00Z",source:"Synthetic public board",stale:false};
+const definitions={pnl:{id:"period-net",unit:"USDC",meaning:"Change in marked equity after net flows over the selected period."},volume:{id:"shares",unit:"shares",meaning:"Reported trading volume across the selected board."}};
+const general={...stamp,family:"predictions",period:"week",sort:"pnl",definitions,provider_at:null,total:null,coverage:"Overall includes Combos. Shadow follows eligible binary Predictions buys."};
+async function fixture(page,appearance) {
+  const dist=path.join(root,"frontend/dist"),assets=await readdir(dist);
+  const css=assets.find(v=>/^workspace-.*\.css$/.test(v)),entry=assets.find(v=>/^workspace-.*\.js$/.test(v));
+  const workspace={revision:1,period:"week",preferences:{appearance,budget_usd:"17.23",entry_usd:"3.27",policy:"exit_on_later_sale",time_zone:"UTC"},selections:[],drafts:[]};
+  const state={fail:false,partial:false,writes:[]};
+  await page.route("**/*",async route=>{
+    const url=new URL(route.request().url()),p=url.pathname;
+    if(url.origin!==base) throw new Error("Uncontrolled request "+url.origin);
+    if(["/","/trader","/saved"].includes(p)) {
+      const template=await readFile(path.join(root,"polysia/workspace_app.html"),"utf8");
+      return route.fulfill({contentType:"text/html",body:template.replaceAll("{{MOUNT}}","research").replaceAll("{{TITLE}}","Research").replace("{{ASSETS}}",'<script src="/assets/appearance.js"></script><link rel="stylesheet" href="/ui/'+css+'"><script type="module" src="/ui/'+entry+'"></script>')});
     }
-    const name = resource.split("/").at(-1);
-    if (name === "explore-board" && offline) return route.fulfill({status:503,json:{error:"Test source is temporarily unavailable."}});
-    if (name === "explore-board") return route.fulfill({json:url.searchParams.has("cursor") ? {...board, next_cursor:null} : board});
-    if (name === "explore-search") return route.fulfill({json:{profiles:[rows[1]],source:"Test profiles", observed_at}});
-    if (name === "explore-wallet") return route.fulfill({json:{...board,rows:[{...rows[1],rank:null}]}});
-    if (name === "explore-sample") return route.fulfill({json:{outcome:"Insufficient evidence", reason:"Test sample has no eligible buy.",
-      budget:url.searchParams.get("budget"),entry_usd:"3.27",policy:url.searchParams.get("policy"),sample_size:0,source:"Test sample",observed_at}});
-    if (name === "selection") { selected = route.request().postDataJSON(); return route.fulfill({json:{}}); }
-    if (name === "draft") { saved = route.request().postDataJSON(); return route.fulfill({json:{}}); }
-    return route.fulfill({contentType:"text/html",body:"<title>Test destination</title>"});
+    if(p.startsWith("/ui/") || p.startsWith("/assets/")){
+      const name=path.basename(p), dir=p.startsWith("/ui/")?dist:path.join(root,"polysia/static");
+      return route.fulfill({body:await readFile(path.join(dir,name)),contentType:({js:"text/javascript",svg:"image/svg+xml",woff2:"font/woff2",css:"text/css"})[name.split(".").at(-1)]});
+    }
+    const api=p.slice(5), address=url.searchParams.get("address")??rows[0].address;
+    if(api==="workspace") return route.fulfill({json:workspace});
+    if(api==="settings"){const b=route.request().postDataJSON();Object.assign(workspace.preferences,b.preferences);workspace.revision++;return route.fulfill({json:{period:workspace.period,revision:workspace.revision,preferences:workspace.preferences}})}
+    if(api==="explore-board" && state.fail) return route.fulfill({status:503,json:{error:"Rankings are temporarily unavailable."}});
+    if(api==="explore-board") return route.fulfill({json:{...general,rows,next_cursor:null,stale:state.partial}});
+    if(api==="explore-wallet") return route.fulfill({json:{...general,address,rows:rows.filter(r=>r.address===address),observation_id:"a".repeat(64),stale:state.partial}});
+    if(api==="explore-detail"){const panel=url.searchParams.get("panel");return route.fulfill({json:{...stamp,source:"Synthetic PnL series",family:"predictions",address,panel,rows:panel==="history" ? ["82.11","90.50","73.27",null,"85.22","102.64","96.00"].map((value,i)=>({label:"Public PnL",at:"2026-11-"+(20+i)+"T12:00:00Z",value,unit:"USDC",market:null,action:null})):[],coverage:"Daily observations · USDC",reason:null,next_cursor:null}})}
+    if(api==="selection"){const b=route.request().postDataJSON();state.writes.push(api);const r=rows.find(v=>v.address===b.address);const saved={address:r.address,name:r.name,revision:1,visible:true,family:"predictions"};workspace.selections.push({...saved,label:"",note:"",evidence:{...stamp,...r,period:"week"},saved_at:stamp.observed_at});return route.fulfill({json:saved})}
+    if(api==="preview") return route.fulfill({json:{preview:"Fixture policy preview. Total simulated budget 17.23 USD, per-entry allowance 3.27 USD."}});
+    if(api==="draft"){const b=route.request().postDataJSON();state.writes.push(api);const d={...b,revision:1,preview:"Fixture preview"};workspace.drafts.push(d);return route.fulfill({json:d})}
+    throw new Error("Unhandled fixture request "+api);
+  });return state;
+}
+for(const theme of ["dark","light"]) for(const [screen,width,height] of [["wide",1440,900],["narrow",375,812]]) {
+  test("reference "+theme+" "+screen+" research to exact Builder",async({page},info)=>{
+    await page.setViewportSize({width,height});const state=await fixture(page,theme);
+    const errors=[];page.on("pageerror",e=>errors.push(e.message));
+    const started=Date.now();await page.goto(base+"/");await expect(page.getByRole("checkbox")).toHaveCount(8);
+    await expect(page.locator("html")).toHaveAttribute("data-theme",theme);
+    const dimensions=await page.evaluate(()=>({body:document.documentElement.scrollWidth,viewport:innerWidth}));
+    expect(dimensions.body).toBeLessThanOrEqual(dimensions.viewport);
+    console.log("fixture first ranking",theme,screen,Date.now()-started,"ms");
+    await page.screenshot({path:info.outputPath("discovery.png"),fullPage:true});
+    await page.getByRole("checkbox",{name:"Compare North Quay"}).check();
+    await page.getByRole("link",{name:/^North Quay 0x/}).click();
+    await expect(page.getByRole("heading",{name:"North Quay",exact:true})).toBeVisible();
+    await expect(page.locator(".recharts-surface").first()).toBeVisible();
+    await page.screenshot({path:info.outputPath("profile.png"),fullPage:true});
+    await page.getByRole("button",{name:"Save trader",exact:true}).click();
+    await page.getByRole("button",{name:"Open Strategy Builder"}).click();
+    await expect(page.getByLabel("Budget (USD)",{exact:true})).toHaveValue("17.23");
+    await expect(page.getByLabel("Per entry (USD)")).toHaveValue("3.27");await expect(page.getByLabel("Exit rule")).toHaveValue("exit_on_later_sale");
+    await page.getByRole("button",{name:"Save draft",exact:true}).click();
+    await expect(page.getByRole("button",{name:"Start Shadow"})).toBeEnabled();
+    expect(state.writes).toEqual(["selection","draft"]);expect(errors).toEqual([]);
   });
-  await page.goto(base + "/explore");
-  await expect(page.getByRole("status").filter({hasText:"temporarily unavailable"})).toBeVisible();
-  offline = false;
-  await page.getByRole("button",{name:"Reload board"}).click();
-  await page.locator("#rankings input").first().check();
-  await expect(page.locator("#compare")).toContainText("0 USDC");
-  const source = await page.locator("#source").innerText();
-  offline=true;
-  await page.getByRole("button",{name:"Next page"}).click();
-  await page.getByRole("button",{name:"Retry next page"}).click();
-  await expect(page.locator("#rankings tr")).toHaveCount(2);
-  await expect(page.locator("#compare article")).toHaveCount(1);
-  await expect(page.locator("#source")).toHaveText(source);
-  offline=false;
-  await page.getByRole("button",{name:"Retry next page"}).click();
-  await expect(page.locator("#next")).toBeHidden();
-  await page.getByRole("combobox",{name:"Instrument"}).selectOption("perps");
-  await expect(page.locator("#compare article")).toHaveCount(0);
-  await page.getByRole("combobox",{name:"Instrument"}).selectOption("predictions");
-  await page.getByLabel("Profile name or wallet address").fill("test");
-  await page.getByRole("button",{name:"Search",exact:true}).click();
-  await page.locator("#search-results button").click();
-  await expect(page.locator("#evidence")).toContainText("Unranked");
-  await page.getByLabel("Simulation budget (USD)").fill("3.27");
-  await page.getByLabel("Holding preference").selectOption("exit_on_later_sale");
-  await page.getByRole("button",{name:"Check budget"}).click();
-  await expect(page.locator("#fit")).toContainText("$3.27");
-  await page.screenshot({path:testInfo.outputPath("offline-desktop.png"),fullPage:true});
-  await page.setViewportSize({width:375,height:812});
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({path:testInfo.outputPath("offline-narrow.png"),fullPage:true});
-  await page.getByRole("button",{name:"Save same-budget draft"}).click();
-  await expect(page).toHaveURL(base + "/#saved");
-  expect(selected).toMatchObject({address:wallets[1],period:"week"});
-  expect(saved).toMatchObject({address:wallets[1],budget_usd:"3.27",entry_usd:"3.27",policy:"exit_on_later_sale"});
+}
+test("failed ranking recovers; retained scope and appearance survive direct navigation",async({page})=>{
+  const state=await fixture(page,"system");state.fail=true;
+  await page.emulateMedia({colorScheme:"dark"});await page.goto(base+"/");
+  await expect(page.getByRole("alert")).toContainText("temporarily unavailable");
+  state.fail=false;state.partial=true;await page.getByRole("button",{name:"Retry",exact:true}).click();
+  await expect(page.getByText("Cached evidence ·",{exact:true})).toBeVisible();
+  await page.getByLabel("Appearance").selectOption("light");await expect(page.locator("html")).toHaveAttribute("data-theme","light");
+  await page.reload();await expect(page.locator("html")).toHaveAttribute("data-theme","light");
+  expect(state.writes).toEqual([]);
 });

@@ -1,16 +1,40 @@
-const routes = [["Discovery","/"],["Explore","/explore"],["Saved workspace","/#saved"],["Shadow runs","/#runs"],["Wallets","/accounts"]];
+import {useEffect, useState} from "react";
+import {useQuery, useQueryClient} from "@tanstack/react-query";
+import {Activity, Bookmark, Compass, LayoutPanelLeft, MonitorCog, Wallet} from "lucide-react";
+import {workspaceQuery, setPreferences} from "./research-api";
 
-export function Navigation({area}:{area:"operations" | "saved" | "wallets" | "shadow"}) {
-  return <>
-    <a className="skip" href="#content">{area === "operations" ? "Skip to operations" : area === "wallets" ? "Skip to wallets" : area === "shadow" ? "Skip to shared account" : "Skip to rank review"}</a>
-    <header className="mast"><div className="frame bar">
-      <a className="brand" href="/" aria-label="PolySia home">
-        <img src="/assets/mark.svg" alt="" width="34" height="34"/>PolySia
-      </a>
-      <nav aria-label="Workspace">{routes.map(([label,href])=>
-        <a key={href} href={href} aria-current={(area === "saved" && href === "/#saved") || (area === "shadow" && href === "/#runs") ? "location" : area === "wallets" && href === "/accounts" ? "page" : undefined}>{label}</a>
-      )}</nav>
-      <a className="ops" href="/operations" aria-current={area === "operations" ? "page" : undefined}>Operations</a>
-    </div></header>
-  </>;
+const routes = [
+  {area:"discovery",label:"Discovery",href:"/",icon:Compass},
+  {area:"saved",label:"Saved workspace",href:"/saved",icon:Bookmark},
+  {area:"shadow",label:"Shadow runs",href:"/runs",icon:Activity},
+  {area:"wallets",label:"Wallets",href:"/accounts",icon:Wallet},
+  {area:"operations",label:"Operations",href:"/operations",icon:MonitorCog},
+] as const;
+export type Area = typeof routes[number]["area"];
+export function Navigation({area}:{area:Area}) {
+  const client=useQueryClient();
+  const workspace=useQuery(workspaceQuery);
+  const preference=workspace.data?.preferences.appearance;
+  const [busy,setBusy]=useState(false), [error,setError]=useState("");
+  useEffect(()=>{
+    if (preference) window.dispatchEvent(new CustomEvent("workspace-appearance",{detail:preference}));
+  },[preference]);
+  async function change(choice:string) {
+    if (!workspace.data || busy) return;
+    setBusy(true);setError("");
+    try {
+      await setPreferences(workspace.data,{appearance:choice});
+      await client.invalidateQueries({queryKey:workspaceQuery.queryKey});
+    } catch (problem) {setError(problem instanceof Error ? problem.message : "Could not save appearance.");void workspace.refetch()}
+    finally {setBusy(false)}
+  }
+  return <><a className="skip" href="#content">Skip to {area==="shadow" ? "Shadow runs" : area}</a>
+    <header className="workspace-rail">
+      <a className="workspace-brand" href="/" aria-label="PolySia home"><img src="/assets/mark.svg" width="32" height="32" alt=""/>PolySia</a>
+      <nav aria-label="Workspace">{routes.map(({href,label,icon:Icon,area:key})=><a key={key} href={href} aria-current={area===key ? "page" : undefined}><Icon aria-hidden="true"/>{label}</a>)}</nav>
+      <div className="appearance"><label htmlFor="workspace-appearance"><LayoutPanelLeft aria-hidden="true"/>Appearance</label>
+      <select id="workspace-appearance" value={preference ?? document.documentElement.dataset.appearance ?? "system"} disabled={busy || !workspace.data} onChange={e=>void change(e.target.value)}>
+      <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
+      {error && <span role="alert">{error}</span>}</div>
+    </header></>;
 }
