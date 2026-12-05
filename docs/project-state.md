@@ -2,9 +2,11 @@
 
 **Integrated release:** `2db3f5e7edffba51bccf368391fc9720e9365ef5` on protected `main`. Its source tree matches candidate `e9a1e048ea650f861c264ce2f045c8c2b9a60478`, including the independently accepted R4 correction. The required Repository check passed on the candidate and the merge. [Preparation PR](https://github.com/PolySia-Systems/PolySia/pull/43) · [Protected-merge CI](https://github.com/PolySia-Systems/PolySia/actions/runs/47502887294)
 
-**Mission:** The prepared release is integrated and installed with the owner's authorization. Historical laptop files have a classified disposition pending the owner's cleanup decision. Further product work, including Runbook 02, requires a new owner assignment.
+**Mission:** Preparation is closed. The approved release is integrated and installed. Further product work, including Runbook 02, requires a new owner assignment.
 
 **Helsinki:** The owner workspace runs as `polysia-dev` on Ubuntu 26.04 x86_64. App and worker both use `sha256:cd63c6958ba312fa42b4c49811c5f1c60c7dd940f82bdeb6b44a750be456c8ed` built from the integrated release. Readiness reports PostgreSQL 18, schema 4, Shadow and Live disabled. The clean workspace contained zero selections, drafts, watched wallets, runs, shared accounts and intents at cutover. The updater path and timer are active. SSH and the separate `3x-ui` container remained available. [Owner Operations](http://127.0.0.1:18765/operations) · [Operator guide](../README.md#run-the-development-release) · [Recovery](recovery.md)
+
+**Laptop evidence:** The authorized cleanup removed 116 obsolete files and five empty directories. Nine independent evidence files remain outside the checkout in the owner-held `PolySia-worktrees/s8-financial-evidence-8e24bda` directory. The retained files were verified against the original SHA-256 manifest.
 
 ## Supported journeys
 
@@ -18,7 +20,6 @@ Prior controlled qualification admitted 16 due polls in each of two eight-round,
 
 | Gate | Owner, trigger and next action |
 | --- | --- |
-| Historical laptop evidence | The owner received the disposition for 116 obsolete files and nine retained evidence files. The obsolete files remain pending the owner's deletion decision. |
 | Human usability | Owner feedback on a supported installed workflow when the owner can try it. Automated browser evidence is recorded separately. |
 | Natural forward, broader coverage and correction | When assigned, exercise a sustained bounded public window and record eligibility, omissions, elapsed time and closing obligations. Verify historical reconciliation against an attributable amended source record when one is available. |
 | Private account and funded gate | Engineering needs a provider-supported narrow grant for the intended wallet before asking for owner consent. Funded use waits for the applicable system and engine qualification and explicitly scoped owner authority. |
