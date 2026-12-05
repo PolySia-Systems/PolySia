@@ -6,7 +6,8 @@ import {Button} from "./components/ui/button";
 import {WalletLookup} from "./wallet-lookup";
 import {WalletList} from "./wallet-overview";
 import {Positions} from "./wallet-positions";
-import {message, readReport, source, walletApi, WalletError, type PublicReport, type Wallet} from "./wallet-api";
+import {message, readReport, source, type PublicReport, type Wallet} from "./wallet-api";
+import {workspaceJson, WorkspaceRequestError} from "./workspace-request";
 import {isSavedWallet, isWalletDirectory, isWalletRemoval} from "./generated/validate.cjs";
 import "./wallets.css";
 
@@ -29,7 +30,7 @@ function WalletDetails({wallet,onRemoved,onRemove,removing}:{wallet:Wallet;onRem
     const last = client.getQueryState<PublicReport>(key);
     return readReport(wallet,last?.status === "success" ? last.data : undefined,signal);
   }});
-  const missing = query.error instanceof WalletError && query.error.status === 404;
+  const missing = query.error instanceof WorkspaceRequestError && query.error.status === 404;
   useEffect(()=>{if (missing) onRemoved(wallet.id)},[missing,wallet.id,onRemoved]);
   const report = query.isError ? null : query.data;
   const notice = query.isError ? message(query.error) : query.isFetching ? "Reading the public portfolio…" : report?.notice;
@@ -98,8 +99,8 @@ export function Wallets() {
   async function load(auto=false) {
     const version = ++listRead.current;
     try {
-      const result = await walletApi<unknown>("watched");
-      if (!isWalletDirectory(result)) throw new WalletError("The saved wallet list could not be verified.",502);
+      const result = await workspaceJson<unknown>("watched");
+      if (!isWalletDirectory(result)) throw new WorkspaceRequestError("The saved wallet list could not be verified.",502);
       if (version !== listRead.current) return;
       apply(result.wallets);setListError("");observed.current = new Date().toISOString();
       if (auto && !selectedRef.current) {
@@ -131,8 +132,8 @@ export function Wallets() {
   async function remove(wallet:Wallet) {
     setRemoving(true);setFeedback("");
     try {
-      const receipt = await walletApi<unknown>("unwatch",{body:{id:wallet.id}});
-      if (!isWalletRemoval(receipt)) throw new WalletError("Check the wallet list to confirm removal.",502);
+      const receipt = await workspaceJson<unknown>("unwatch",{body:{id:wallet.id}});
+      if (!isWalletRemoval(receipt)) throw new WorkspaceRequestError("Check the wallet list to confirm removal.",502);
       forget(wallet.id);setFeedback("Wallet removed from your local watch list.");
     } catch (error) {setFeedback(message(error))}
     finally {setRemoving(false)}
@@ -142,9 +143,9 @@ export function Wallets() {
     const atSubmit = choices.current;
     setSaving(true);setFeedback("");
     try {
-      const saved = await walletApi<unknown>("watch",{body:{address,label}});
+      const saved = await workspaceJson<unknown>("watch",{body:{address,label}});
       if (!isSavedWallet(saved) || saved.address !== address.toLowerCase() || saved.label !== label.trim())
-        throw new WalletError("Check the wallet list to confirm the saved bookmark.",502);
+        throw new WorkspaceRequestError("Check the wallet list to confirm the saved bookmark.",502);
       ++listRead.current;apply([...known.current.filter(w=>w.id !== saved.id),saved]);
       await load();
       setAddress("");setLabel("");if (formPanel.current) formPanel.current.open=false;

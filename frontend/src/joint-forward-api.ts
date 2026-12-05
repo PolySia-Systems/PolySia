@@ -1,6 +1,6 @@
 import {decimalText} from "./strategy-api";
-import {WalletError} from "./wallet-api";
-import {isJointForwardReport,isOperationError,isSavedDraft} from "./generated/validate.cjs";
+import {workspaceJson} from "./workspace-request";
+import {isJointForwardReport,isSavedDraft} from "./generated/validate.cjs";
 import type {JointForwardReport,SavedDraft} from "./generated/types";
 
 export const forwardMode="joint_shadow_forward";
@@ -10,12 +10,7 @@ export const isAccountId=(id:unknown):id is string=>typeof id==="string" && uuid
 function object(v:unknown):v is Record<string,unknown> {return v!==null && typeof v==="object" && !Array.isArray(v)}
 
 export async function api(path:string,body?:object,signal?:AbortSignal):Promise<unknown> {
-  const timeout=AbortSignal.timeout(25000);
-  const response=await fetch("/api/"+path,{cache:"no-store",signal:signal ? AbortSignal.any([signal,timeout]) : timeout,
-    ...(body ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)} : {})});
-  const data:unknown=await response.json().catch(()=>null);
-  if (!response.ok) throw new WalletError(isOperationError(data) ? data.error : "The workspace returned HTTP "+response.status+".",response.status);
-  return data;
+  return workspaceJson(path,{body,signal,timeoutMs:25000});
 }
 
 export async function drafts(signal:AbortSignal, eitherPolicy=false):Promise<SavedDraft[]> {

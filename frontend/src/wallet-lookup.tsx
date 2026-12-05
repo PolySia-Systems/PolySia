@@ -2,7 +2,8 @@ import {useEffect, useRef, useState} from "react";
 import {useMutation} from "@tanstack/react-query";
 import {Button} from "./components/ui/button";
 import type {WalletLookup as Observation} from "./generated/types";
-import {temporary, walletApi, WalletError} from "./wallet-api";
+import {temporary} from "./wallet-api";
+import {workspaceJson, WorkspaceRequestError} from "./workspace-request";
 import {isWalletLookup} from "./generated/validate.cjs";
 
 class LookupFailure extends Error {
@@ -12,9 +13,9 @@ class LookupFailure extends Error {
 async function lookup({address,signal}:{address:string;signal:AbortSignal}):Promise<Observation> {
   let value:unknown;
   try {
-    value = await walletApi("resolve-wallet?"+new URLSearchParams({address}),{signal});
+    value = await workspaceJson("resolve-wallet?"+new URLSearchParams({address}),{signal});
   } catch (error) {
-    if (!(error instanceof WalletError)) throw error;
+    if (!(error instanceof WorkspaceRequestError)) throw error;
     const retry = temporary(error);
     throw new LookupFailure(retry ? "The public profile service is temporarily unavailable."
       : error.status === 404 ? "No public trading wallet was found for this address."

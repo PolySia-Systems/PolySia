@@ -4,7 +4,7 @@ import {api,directory,drafts,isAccountId} from "./joint-forward-api";
 import {isJointReplayReport,isRecordedSource} from "./generated/validate.cjs";
 import type {JointReplayReport as Report} from "./generated/types";
 import {Navigation} from "./navigation";
-import {WalletError} from "./wallet-api";
+import {WorkspaceRequestError} from "./workspace-request";
 import {decimalText} from "./strategy-api";
 import {ReplayEvidence,windowText,sourceLabel} from "./replay-evidence";
 
@@ -103,7 +103,7 @@ export function JointReplay() {
       // Reusing the same id and body is safe under the server's frozen-input comparison.
       try {r=await read(key.id);}
       catch (error) {
-        if (!(error instanceof WalletError) || error.status!==404) throw error;
+        if (!(error instanceof WorkspaceRequestError) || error.status!==404) throw error;
         r=verified(await api("joint-start",{shared_account_id:key.id,...input}),key.id);
       }
     } else r=verified(await api("joint-start",{shared_account_id:key.id,...input}),key.id);

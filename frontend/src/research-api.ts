@@ -2,7 +2,7 @@ import {queryOptions} from "@tanstack/react-query";
 import type {ResearchBoard,ResearchDetail,ResearchStanding,ResearchWorkspace} from "./generated/types";
 import {isResearchShortlist,isResearchBoard,isResearchDetail,isResearchStanding,isResearchWorkspace,isResearchProfileSearch,isResearchSettings,isResearchSelectionReceipt} from "./generated/validate.cjs";
 import {decimalText} from "./strategy-api";
-import {walletApi} from "./wallet-api";
+import {workspaceJson} from "./workspace-request";
 
 export type Scope=Pick<ResearchBoard,"family"|"period"|"sort">&{category?:"overall"|"sports"|"esports"};
 export const topics={overall:"Overall",sports:"Sports",esports:"Esports"} as const;
@@ -23,7 +23,7 @@ export function amount(value:string|null|undefined) {
 }
 export function localTime(iso:string,zone="UTC") {return new Intl.DateTimeFormat("en-GB",{dateStyle:"medium",timeStyle:"short",timeZone:zone}).format(new Date(iso))+" "+zone}
 export async function checked<T>(path:string,guard:(v:unknown)=>v is T,options:{body?:unknown;signal?:AbortSignal}={}) {
-  const value=await walletApi<unknown>(path,options);
+  const value=await workspaceJson<unknown>(path,options);
   if (!guard(value)) throw new Error("The workspace response is incomplete. Refresh to check it again.");
   return value;
 }

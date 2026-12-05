@@ -1,16 +1,11 @@
-import {isOperationError,isSavedDraft} from "./generated/validate.cjs";
+import {workspaceJson} from "./workspace-request";
+import {isSavedDraft} from "./generated/validate.cjs";
 import type {SavedDraft} from "./generated/types";
 
 export type Definition = Pick<SavedDraft,"id"|"revision"|"address"|"name"|"budget_usd"|"entry_usd"|"policy">;
 
 async function post(path:string,body:object,signal?:AbortSignal):Promise<unknown> {
-  const timeout=AbortSignal.timeout(25000);
-  const response=await fetch("/api/"+path,{method:"POST",cache:"no-store",
-    headers:{"Content-Type":"application/json"},body:JSON.stringify(body),
-    signal:signal ? AbortSignal.any([signal,timeout]) : timeout});
-  const result:unknown=await response.json().catch(()=>null);
-  if (!response.ok) throw new Error(isOperationError(result) ? result.error : "The workspace could not complete this request.");
-  return result;
+  return workspaceJson(path,{body,signal,timeoutMs:25000});
 }
 
 export function readDraft(item:unknown):Definition {

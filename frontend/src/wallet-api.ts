@@ -1,3 +1,4 @@
+import {WorkspaceRequestError,workspaceJson} from "./workspace-request";
 import type {WalletPositionPage, SavedWallet, WalletOverview, WalletPortfolio} from "./generated/types";
 import {isWalletPositionPage, isWalletPortfolio} from "./generated/validate.cjs";
 
@@ -6,27 +7,11 @@ type Unavailable = {unavailable:true; temporary?:boolean};
 export type PublicReport = {portfolio:WalletPortfolio | null; positions:WalletPositionPage | null; notice:string};
 export type Overview = WalletOverview;
 
-export class WalletError extends Error {
-  constructor(message:string,readonly status:number){super(message)}
-}
-
 export function temporary(error:unknown) {
-  return !(error instanceof WalletError) || [408,429,500,503,504].includes(error.status);
+  return !(error instanceof WorkspaceRequestError) || [408,429,500,503,504].includes(error.status);
 }
 export function message(error:unknown) {
   return error instanceof Error ? error.message : "The request was interrupted.";
-}
-
-export async function walletApi<T>(path:string, options:{body?:unknown;signal?:AbortSignal} = {}):Promise<T> {
-  const timeout = AbortSignal.timeout(32000);
-  const response = await fetch("/api/"+path,{
-    cache:"no-store", signal:options.signal ? AbortSignal.any([options.signal,timeout]) : timeout,
-    ...(options.body === undefined ? {} : {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(options.body)}),
-  });
-  const result = await response.json().catch(()=>null);
-  if (!response.ok) throw new WalletError(typeof result?.error === "string" ? result.error : "Request failed.",response.status);
-  if (result === null) throw new WalletError("The public data could not be verified.",502);
-  return result;
 }
 
 export function acceptsPage(page:unknown, wallet:Wallet, cursor:string|null):page is WalletPositionPage {
@@ -49,10 +34,10 @@ function unavailable(part:unknown):part is Unavailable {
 
 export async function readReport(wallet:Wallet, previous:PublicReport|undefined, signal:AbortSignal):Promise<PublicReport> {
   try {
-    const data = await walletApi<Wallet & {positions:unknown;portfolio:unknown}>(
+    const data = await workspaceJson<Wallet & {positions:unknown;portfolio:unknown}>(
       "watch-view?"+new URLSearchParams({id:wallet.id}),{signal});
     if (data.id !== wallet.id || data.address !== wallet.address)
-      throw new WalletError("The returned wallet differs from the selection.",502);
+      throw new WorkspaceRequestError("The returned wallet differs from the selection.",502);
     const positions = acceptsPage(data.positions,wallet,null) ? data.positions : null;
     const portfolio = isWalletPortfolio(data.portfolio) && Number.isFinite(Date.parse(data.portfolio.observed_at)) ? data.portfolio : null;
     return {

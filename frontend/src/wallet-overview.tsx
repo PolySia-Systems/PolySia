@@ -1,7 +1,8 @@
 import {useEffect, useRef, useState} from "react";
 import {isWalletOverview} from "./generated/validate.cjs";
 import {Button} from "./components/ui/button";
-import {message, temporary, walletApi, WalletError, type Overview, type Wallet} from "./wallet-api";
+import {message, temporary, type Overview, type Wallet} from "./wallet-api";
+import {workspaceJson, WorkspaceRequestError} from "./workspace-request";
 
 function stamp(value:string) {
   return new Date(value).toISOString().replace("T"," ").replace(/\.\d{3}Z$/," UTC");
@@ -33,14 +34,14 @@ export function WalletList({wallets,selected,onSelect,onMembers,listError}:{wall
     const start = Date.now();
     const groupControl = document.activeElement;
     try {
-      const result = await walletApi<unknown>("watched?overview=1"+(page>1?"&page="+page:""),{signal:controller.signal});
+      const result = await workspaceJson<unknown>("watched?overview=1"+(page>1?"&page="+page:""),{signal:controller.signal});
       if (controller.signal.aborted) return;
       if (!isWalletOverview(result) || result.page > result.pages || result.wallet_count !== result.wallets.length
           || result.fresh_count !== result.wallets.filter(row=>row.status==="fresh").length
           || result.complete !== (result.wallet_count>0 && result.fresh_count===result.wallet_count)
           || (result.subtotal_usdc === null) !== (result.fresh_count === 0)
           || ![result.read_at,result.oldest_observed_at,result.newest_observed_at,...result.wallets.map(w=>w.observed_at)]
-            .every(value=>value == null || Number.isFinite(Date.parse(value)))) throw new WalletError("The returned valuation could not be verified.",502);
+            .every(value=>value == null || Number.isFinite(Date.parse(value)))) throw new WorkspaceRequestError("The returned valuation could not be verified.",502);
       const old = new Map(overview?.wallets.map(row=>[row.id,row]));
       result.wallets = result.wallets.map(row=>{
         const last = old.get(row.id);
