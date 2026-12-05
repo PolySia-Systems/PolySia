@@ -39,4 +39,3 @@ export function Diagnostics({diagnostic, state, release, environment}: {
     <p role="status">{feedback}</p>
   </details>;
 }
-

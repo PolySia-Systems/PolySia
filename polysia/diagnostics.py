@@ -228,4 +228,3 @@ def operation(kind, scope):
         if sample.scope != "health" or sample.reason != "ok":
             _enqueue(dict(labels, observed_at=_now(), reference=sample.reference,
                           release=RELEASE, elapsed_ms=round(elapsed * 1000, 3), **ids))
-

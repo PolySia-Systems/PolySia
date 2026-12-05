@@ -100,4 +100,3 @@ class OperatorContract(unittest.TestCase):
             ops.main()
         self.assertEqual(result.exception.code, 2)
         command.assert_not_called()
-

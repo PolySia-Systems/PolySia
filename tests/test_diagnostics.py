@@ -78,3 +78,28 @@ class DiagnosticContract(unittest.TestCase):
                     raise ValueError("domain failure")
         self.assertIsNone(d.reference())
 
+    def test_blocked_sink_drops_events_without_delaying_process_exit(self):
+        # The child's writer is deliberately stuck; core work and shutdown must finish.
+        program = """
+from threading import Event
+from polysia import diagnostics as d
+first_write = Event()
+blocked = Event()
+class Sink:
+    def info(self, *args, **kwargs):
+        first_write.set()
+        blocked.wait()
+d._logger = Sink()
+with d.operation("worker", "shadow_poll"):
+    pass
+assert first_write.wait(2)
+for i in range(d._queue.maxsize + 8):
+    with d.operation("provider", "public_read"):
+        pass
+assert d._queue.full()
+print(d.health_observation({"ready":True})["telemetry"])
+"""
+        out = subprocess.run([sys.executable, "-c", program], check=True, text=True,
+                             capture_output=True, timeout=8)
+        self.assertEqual(out.stdout.strip(), "degraded")
+        self.assertEqual(out.stderr, "")
