@@ -1,4 +1,5 @@
 import {decimalText} from "./strategy-api";
+import {WalletError} from "./wallet-api";
 import {isJointForwardReport,isOperationError,isSavedDraft} from "./generated/validate.cjs";
 import type {JointForwardReport,SavedDraft} from "./generated/types";
 
@@ -13,7 +14,7 @@ export async function api(path:string,body?:object,signal?:AbortSignal):Promise<
   const response=await fetch("/api/"+path,{cache:"no-store",signal:signal ? AbortSignal.any([signal,timeout]) : timeout,
     ...(body ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)} : {})});
   const data:unknown=await response.json().catch(()=>null);
-  if (!response.ok) throw new Error(isOperationError(data) ? data.error : "The workspace returned HTTP "+response.status+".");
+  if (!response.ok) throw new WalletError(isOperationError(data) ? data.error : "The workspace returned HTTP "+response.status+".",response.status);
   return data;
 }
 

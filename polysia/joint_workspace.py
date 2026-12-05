@@ -131,5 +131,7 @@ def dispatch(name, fields):
         if fields.get("compact") is True:
             return {k:result[k] for k in ("shared_account_id","version","finished")}
         return result
+    except joint_shadow.SharedAccountMissing as error:
+        raise WorkspaceError(404, "The selected shared account was not found.") from error
     except (ValueError, KeyError, TypeError, RecursionError, ArithmeticError, RuntimeError) as error:
         raise WorkspaceError(409, f"Shared account could not proceed. {error}") from error

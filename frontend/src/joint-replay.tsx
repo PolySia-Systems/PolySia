@@ -4,6 +4,8 @@ import {api,directory,drafts,isAccountId} from "./joint-forward-api";
 import {isJointReplayReport,isRecordedSource} from "./generated/validate.cjs";
 import type {JointReplayReport as Report} from "./generated/types";
 import {Navigation} from "./navigation";
+import {WalletError} from "./wallet-api";
+import {decimalText} from "./strategy-api";
 import {ReplayEvidence,windowText,sourceLabel} from "./replay-evidence";
 
 const replayMode="joint_shadow_replay";
@@ -100,9 +102,13 @@ export function JointReplay() {
       // The saved identity is read back before retrying a post whose outcome is unknown.
       // Reusing the same id and body is safe under the server's frozen-input comparison.
       try {r=await read(key.id);}
-      catch {r=verified(await api("joint-start",{shared_account_id:key.id,...input}),key.id);}
+      catch (error) {
+        if (!(error instanceof WalletError) || error.status!==404) throw error;
+        r=verified(await api("joint-start",{shared_account_id:key.id,...input}),key.id);
+      }
     } else r=verified(await api("joint-start",{shared_account_id:key.id,...input}),key.id);
     if (r.config.members[a.id]?.revision!==a.revision || r.config.members[b.id]?.revision!==b.revision ||
+        decimalText(r.request.starting_cash_usd)!==decimalText(input.cash) ||
         r.request.recorded?.digest!==(source ? chosen?.digest : undefined))
       throw new Error("The returned replay does not contain the selected revisions and observation source.");
     sessionStorage.removeItem(submissionKey);show(r);setSetupOpen(false);
