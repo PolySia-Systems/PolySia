@@ -58,13 +58,13 @@ class JointReplay(unittest.TestCase):
             groups = {mode:sorted(insert(mode, start) for _ in range(51))
                       for mode, start in ((forward, START), (replay, START+1))}
             with patch("polysia.joint_workspace.connect", return_value=nullcontext(db)):
-                self.assertEqual([r["id"] for r in listing({})["replays"]], groups[replay][:50])
+                self.assertEqual([r["id"] for r in listing({})["accounts"]], groups[replay][:50])
                 for mode, keys in groups.items():
                     first = listing({"mode":mode})
-                    self.assertEqual([r["id"] for r in first["replays"]], keys[:50])
+                    self.assertEqual([r["id"] for r in first["accounts"]], keys[:50])
                     insert(mode, START+2)
                     last = listing({"mode":mode, "cursor":first["next_cursor"]})
-                    self.assertEqual([r["id"] for r in last["replays"]], keys[50:])
+                    self.assertEqual([r["id"] for r in last["accounts"]], keys[50:])
                     self.assertIsNone(last["next_cursor"])
                 for fields in ({"mode":"wrong"}, {"cursor":""}, {"cursor":f"{2**63}:{keys[0]}"}, {"offset":"50"}):
                     with self.subTest(fields=fields), self.assertRaises(ValueError):

@@ -472,7 +472,7 @@ class ShadowCycle(unittest.TestCase):
         self.assertEqual(Decimal(report(run)["state"]["cash"]), Decimal("15.96"))
 
     def test_cutoffs_pause_gaps_and_unsent_supersession(self):
-        run = self.run_id()
+        run = self.run_id(policy="exit_on_later_sale")
         self.assertIn("outside", observe(run, event("old", offset=-100)))
         observe(run, event("buy"))
         control(run, "pause", START + 1100)
