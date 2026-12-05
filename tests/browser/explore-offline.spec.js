@@ -2,8 +2,8 @@ import {test, expect} from "@playwright/test";
 import {readFile,readdir} from "node:fs/promises";
 import path from "node:path";
 const base="http://127.0.0.1:14732",root=path.resolve(import.meta.dirname,"../..");
-const names=["North Quay","River Ledger","Cedar Research","Westlake Market Observer","Meridian","Field Notes","Public Market Desk","Harbour Line"];
-const rows=names.map((name,i)=>({name,address:"0x"+(i+1).toString(16).repeat(40),rank:i===2 ? 2 : i+1,pnl:["18392.20","9745.51","9532.00","3199.85","825.14","0.00","-192.68","-0.75"][i],volume:["83001.00","52134.08","99102.05","17501.06","9328.25","307.45","8178.83","2290.00"][i]}));
+const names=["North Quay","River Ledger","CoffeeDespiser","Westlake Market Observer","Meridian","Field Notes","Public Market Desk","Harbour Line"];
+const rows=names.map((name,i)=>({name,address:"0x"+(i+1).toString(16).repeat(40),rank:i===2 ? 2 : i+1,pnl:["18392.20","9745.51","1974378.4921179006","3199.85","825.14","0.00","-192.68","-0.75"][i],volume:["83001.00","52134.08","259193.07188199993","17501.06","9328.25","307.45","8178.83","2290.00"][i]}));
 const stamp={observed_at:"2026-12-01T10:42:00Z",source:"Synthetic public board",stale:false};
 const definitions={pnl:{id:"period-net",unit:"USDC",meaning:"Change in marked equity after net flows over the selected period."},volume:{id:"shares",unit:"shares",meaning:"Reported trading volume across the selected board."}};
 const general={...stamp,family:"predictions",period:"week",sort:"pnl",definitions,provider_at:null,total:null,coverage:"Overall includes Combos. Shadow follows eligible binary Predictions buys."};
@@ -60,6 +60,7 @@ for(const theme of ["dark","light"]) for(const [screen,width,height] of [["wide"
     await expect(page.getByRole("heading",{name:"North Quay",exact:true})).toBeVisible();
     await expect(page.locator(".recharts-surface").first()).toBeVisible();
     await page.screenshot({path:info.outputPath("profile.png"),fullPage:true});
+    await expect(page.locator(".metric-strip")).toHaveScreenshot("standing-"+theme+"-"+screen+".png",{animations:"disabled",maxDiffPixelRatio:0.008});
     await page.getByRole("button",{name:"Save trader",exact:true}).click();
     await page.getByRole("button",{name:"Open Strategy Builder"}).click();
     await expect(page.getByLabel("Budget (USD)",{exact:true})).toHaveValue("17.23");
@@ -72,7 +73,9 @@ for(const theme of ["dark","light"]) for(const [screen,width,height] of [["wide"
 test("failed ranking recovers; retained scope and appearance survive direct navigation",async({page})=>{
   const state=await fixture(page,"system");state.fail=true;
   await page.emulateMedia({colorScheme:"dark"});await page.goto(base+"/");
-  await expect(page.getByRole("alert")).toContainText("temporarily unavailable");
+  const notice=page.getByRole("alert");
+  await expect(notice).toContainText("temporarily unavailable");
+  await expect(notice).toHaveScreenshot("ranking-unavailable-dark.png",{animations:"disabled",maxDiffPixelRatio:0.008});
   state.fail=false;state.partial=true;await page.getByRole("button",{name:"Retry",exact:true}).click();
   await expect(page.getByText("Cached evidence ·",{exact:true})).toBeVisible();
   await page.getByLabel("Appearance").selectOption("light");await expect(page.locator("html")).toHaveAttribute("data-theme","light");
@@ -118,3 +121,26 @@ test("unavailable chart chunk preserves exact values and save",async({page})=>{
   await expect(page.getByRole("button",{name:"Open Strategy Builder"})).toBeVisible();
   expect(state.writes).toEqual(["selection"]);
 });
+
+for (const theme of ["light", "dark"]) for (const width of [320, 390]) {
+  test("ranking identity stays legible at "+width+" in "+theme, async ({page}) => {
+    await page.setViewportSize({width, height: 844});
+    await fixture(page, theme);
+    await page.goto(base+"/");
+    const link = page.getByRole("link", {name: /^CoffeeDespiser 0x/});
+    await expect(link).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const dimensions = await link.evaluate(anchor => {
+      const lines = node => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return new Set(Array.from(range.getClientRects(), rect => rect.top)).size;
+      };
+      return {name: lines(anchor.firstChild), address: lines(anchor.querySelector("small")),
+        pageWidth: document.documentElement.scrollWidth};
+    });
+    expect(dimensions).toEqual({name: 1, address: 1, pageWidth: width});
+    await page.getByRole("checkbox", {name: "Compare CoffeeDespiser"}).check();
+    await expect(page.getByRole("checkbox", {name: "Compare CoffeeDespiser"})).toBeChecked();
+  });
+}
