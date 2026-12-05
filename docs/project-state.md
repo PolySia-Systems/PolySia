@@ -1,10 +1,10 @@
 # PolySia current state
 
-**Protected base:** `4ea9175bce3f94a6e31f1b4d282ed9b7cc0b02f9` on `main`. GitHub Actions enforces the Repository check for protected integration, including administrators. Independent review is an owner-controlled gate.
+**Integrated release:** `2db3f5e7edffba51bccf368391fc9720e9365ef5` on protected `main`. Its source tree matches candidate `e9a1e048ea650f861c264ce2f045c8c2b9a60478`, including the independently accepted R4 correction. The required Repository check passed on the candidate and the merge. [Preparation PR](https://github.com/PolySia-Systems/PolySia/pull/43) · [Protected-merge CI](https://github.com/PolySia-Systems/PolySia/actions/runs/47502887294)
 
-**Mission:** Clean foundation and harness, limited to a tested PR for STOP 1. The preparation branch and its PR identify the exact candidate. Wait at STOP 1 for the owner's fresh independent review. Integration, final owner installation and Runbook 02 require separate owner direction.
+**Mission:** The prepared release is integrated and installed with the owner's authorization. Historical laptop files have a classified disposition pending the owner's cleanup decision. Further product work, including Runbook 02, requires a new owner assignment.
 
-**Helsinki:** The restored Ubuntu 26.04 x86_64 host is reachable through the existing SSH alias. Docker and Compose were observed operational. The separate `3x-ui` container reported running and its loopback endpoint returned HTTP 200. No owner PolySia release is installed. Qualify through a disposable project and loopback port per the [operator guide](../README.md#run-the-development-release). The [recovery guide](recovery.md) owns installation and recovery procedures. Keep administrative access and unrelated services intact.
+**Helsinki:** The owner workspace runs as `polysia-dev` on Ubuntu 26.04 x86_64. App and worker both use `sha256:cd63c6958ba312fa42b4c49811c5f1c60c7dd940f82bdeb6b44a750be456c8ed` built from the integrated release. Readiness reports PostgreSQL 18, schema 4, Shadow and Live disabled. The clean workspace contained zero selections, drafts, watched wallets, runs, shared accounts and intents at cutover. The updater path and timer are active. SSH and the separate `3x-ui` container remained available. [Owner Operations](http://127.0.0.1:18765/operations) · [Operator guide](../README.md#run-the-development-release) · [Recovery](recovery.md)
 
 ## Supported journeys
 
@@ -18,7 +18,7 @@ Prior controlled qualification admitted 16 due polls in each of two eight-round,
 
 | Gate | Owner, trigger and next action |
 | --- | --- |
-| Preparation review and final delivery | The owner assigns a fresh independent review of the exact PR. If accepted, wait for separate integration and installation authority, then record actual revision, image, mode and owner route. |
+| Historical laptop evidence | The owner received the disposition for 116 obsolete files and nine retained evidence files. The obsolete files remain pending the owner's deletion decision. |
 | Human usability | Owner feedback on a supported installed workflow when the owner can try it. Automated browser evidence is recorded separately. |
 | Natural forward, broader coverage and correction | When assigned, exercise a sustained bounded public window and record eligibility, omissions, elapsed time and closing obligations. Verify historical reconciliation against an attributable amended source record when one is available. |
 | Private account and funded gate | Engineering needs a provider-supported narrow grant for the intended wallet before asking for owner consent. Funded use waits for the applicable system and engine qualification and explicitly scoped owner authority. |
