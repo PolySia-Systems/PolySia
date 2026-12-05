@@ -54,6 +54,8 @@ jobs:
         env:
           POLYSIA_TEST_URL: http://127.0.0.1:18765
         run: |
+          mkdir -p ../../frontend/dist
+          docker compose --project-directory ../.. --project-name polysia-ci cp app:/app/polysia/ui/. ../../frontend/dist/
           npm ci --ignore-scripts --no-audit
           npx --no-install playwright install --with-deps chromium --only-shell
           node --test verify-target.test.js
