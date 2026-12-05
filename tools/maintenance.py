@@ -33,7 +33,7 @@ INSERT INTO public.shadow_journal(run_id, kind, occurred_ms, evidence)
 SELECT id, 'restored_paused', (extract(epoch FROM statement_timestamp()) * 1000)::bigint,
        jsonb_build_object('generation', state->'generation', 'pending', state->'pending')
 FROM fenced;
-UPDATE public.shadow_joint_replays SET state = state || '{"restore_hold":true}'::jsonb ||
+UPDATE public.shadow_shared_accounts SET state = state || '{"restore_hold":true}'::jsonb ||
   CASE WHEN config->>'mode' = 'joint_shadow_forward' THEN jsonb_build_object(
     'supervised', false, 'poll_token', NULL::text, 'last_attempt_ms', NULL::bigint,
     'generation', (state->>'generation')::bigint + 1,

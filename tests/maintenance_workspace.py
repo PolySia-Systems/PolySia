@@ -28,11 +28,11 @@ def seed():
     save_settings("month", 0)
     save_selection({"address": leader, "name": "Recovery fixture"})
     draft = save_draft(dict(id=str(uuid4()), revision=0, address=leader, name="Recovery drill",
-                            budget_usd="50.00", entry_usd="10.00", policy_version=1))
+                            budget_usd="50.00", entry_usd="10.00", policy='hold_to_resolution'))
     activate_draft(draft["id"], 1, supervised=True)
     with connect() as db:
         run = create(db, leader=leader, budget=Decimal("50.00"), entry=Decimal("10.00"),
-                     policy=2, source="replay", start_ms=1_800_000_000_000)
+                     policy='proportional_source_lot', source="replay", start_ms=1_800_000_000_000)
     replay(run, [events[0], events[3], events[4]])
     # Commit an approved intent without running its simulation. Its reservation must survive restore.
     pending = dict(events[0], id="pending", asset="NEW03", source_ms=1_800_000_005_900,

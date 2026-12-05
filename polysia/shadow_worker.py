@@ -43,7 +43,7 @@ def subscriptions():
     with connect() as db:
         return db.execute("SELECT id,(state->>'generation')::integer,false FROM shadow_runs "
                           "WHERE state->>'supervised'='true' UNION ALL "
-                          "SELECT id,(state->>'generation')::integer,true FROM shadow_joint_replays "
+                          "SELECT id,(state->>'generation')::integer,true FROM shadow_shared_accounts "
                           "WHERE config->>'mode'='joint_shadow_forward' AND state->>'supervised'='true' "
                           "AND state->>'restore_hold'='false' ORDER BY id LIMIT 2").fetchall()
 

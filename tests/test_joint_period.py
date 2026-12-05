@@ -31,7 +31,7 @@ class JointCalendar(unittest.TestCase):
             key = str(uuid4())
             save_selection(dict(name="UTC calendar",address=wallet))
             save_draft(dict(id=key, revision=0, address=wallet, name="Calendar strategy",
-                            budget_usd="10",entry_usd="2.02",policy_version=3))
+                            budget_usd="10",entry_usd="2.02",policy='exit_on_later_sale'))
             self.drafts.append((key,1))
         self.run_id = uuid4()
 

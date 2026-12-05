@@ -11,6 +11,7 @@ from polymarket.errors import RateLimitError, RequestRejectedError, TransportErr
 from polymarket.models.data.activity import TradeActivity
 
 from polysia import discovery_data as data, discovery_schema as store
+from polysia.strategy_policy import EXIT_POLICIES
 from polysia.shadow_cycle import fee
 from polysia.workspace_http import WorkspaceError
 
@@ -172,10 +173,8 @@ def dispatch(name, query):
         address = store.address_value(query.get("address"))
         budget = store.money(query.get("budget"), "budget")
         policy = query.get("policy")
-        if policy not in ("hold", "exit"):
-            raise WorkspaceError(400, "Choose a holding preference.")
-        if policy == "exit":
-            return dict(outcome="No policy match", budget=budget, reason="Public Shadow drafts support holding through resolution. An early-exit requirement excludes that policy.", policy=policy)
+        if policy not in EXIT_POLICIES:
+            raise WorkspaceError(400, "Choose a supported Predictions exit policy.")
         sample = market_sample(address)
         entry = min(Decimal(budget), Decimal("5.00"))
         book = sample["book"]

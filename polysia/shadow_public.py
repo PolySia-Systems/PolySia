@@ -13,6 +13,7 @@ from polymarket.errors import UnexpectedResponseError
 from polymarket.models.data.activity import TradeActivity
 from pydantic import ValidationError
 
+from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.foundation import connect
 from polysia.public_identity import decimal_text, public_trade_key, same_source_facts
 from polysia.shadow_cycle import MAX_DELAY_MS, cancel_unsent, control, hold_conflicting_payouts, number, observe, recover, settle_due
@@ -136,7 +137,7 @@ async def activity_rows(client, cfg, floor_ms, lots):
     if len(page.items) > ACTIVITY_PAGE_SIZE:
         raise ValueError("Activity response exceeds the requested page size")
     rows = []
-    sale_policy = cfg["policy"] == 3
+    sale_policy = cfg["policy"] == EXIT_ON_LATER_SALE
     waiting = []
     for row in reversed(page.items):
         if row.wallet.lower() != cfg["leader"]:
@@ -322,7 +323,7 @@ def reconcile_interrupted(run_id, generation, rows, done):
 
 
 def poll_owned(guard, run_id, generation, cfg, state):
-    if state["pending"] and cfg["policy"] != 3:
+    if state["pending"] and cfg["policy"] != EXIT_ON_LATER_SALE:
         recover(run_id, generation=generation)
         cfg, state = read(guard, run_id)
         check_generation(state, generation)
@@ -352,11 +353,11 @@ def poll_owned(guard, run_id, generation, cfg, state):
     if clipped:
         control(run_id, "gap", generation=generation,
                 reason=f"activity continuation remains after one page (limit {ACTIVITY_PAGE_SIZE})")
-    if state["pending"] and cfg["policy"] == 3:
+    if state["pending"] and cfg["policy"] == EXIT_ON_LATER_SALE:
         reconcile_interrupted(run_id, generation, rows, done)
     outcomes = []
     for event in sorted(rows, key=lambda row: row["side"] != "RESOLVE"):
-        stop_entry = cfg["policy"] == 3 and event["side"] == "BUY" and increase_superseded(event, rows)
+        stop_entry = cfg["policy"] == EXIT_ON_LATER_SALE and event["side"] == "BUY" and increase_superseded(event, rows)
         decision = observe(run_id, event, source="public", generation=generation, superseded=stop_entry)
         if decision == "recorded":
             recover(run_id, generation=generation)

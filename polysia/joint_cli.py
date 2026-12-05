@@ -12,7 +12,7 @@ def arguments(commands):
     group = commands.add_parser("joint", help=__doc__, description=__doc__, epilog=PRIORITY)
     actions = group.add_subparsers(dest="joint_action", required=True)
     for name, summary in (
-        ("start", "Freeze two saved v1 or v3 drafts, one shared cash budget and a JSON observation array from stdin."),
+        ("start", "Freeze two saved Predictions drafts, one shared cash budget and a JSON observation array from stdin."),
         ("forward", "Create a paused public Shadow account for two saved later-sale drafts."),
         ("supervise", "Start public observation. Resume each strategy's entries explicitly."),
         ("unsupervise", "Remove public observation and pause both strategies' entries."),
@@ -21,10 +21,10 @@ def arguments(commands):
         ("export", "Export inputs, execution order, attributed positions, fills, fees and shared cash as JSON."),
         ("pause", "Pause one member's entries and suppress its unsent BUY."),
         ("resume", "Resume one paused member from the current replay clock."),
-        ("release", "Allow explicit progression of an inspected, restored joint replay."),
+        ("release", "Allow explicit progression of an inspected, restored shared account."),
     ):
         parser = actions.add_parser(name, help=summary, description=summary)
-        parser.add_argument("replay", type=UUID, help="Operator-chosen idempotent joint replay UUID.")
+        parser.add_argument("shared_account_id", type=UUID, help="Operator-chosen idempotent shared account UUID.")
         if name == "export":
             parser.add_argument("--from", dest="first", help="First UTC day, inclusive.")
             parser.add_argument("--through", help="Last UTC day, inclusive.")
@@ -41,7 +41,7 @@ def arguments(commands):
 
 
 def execute(args):
-    run = args.replay
+    run = args.shared_account_id
     action = args.joint_action
     if action == "forward":
         drafts = [(key, int(rev)) for key, rev in args.draft]
@@ -56,14 +56,14 @@ def execute(args):
         drafts = [(key, int(rev)) for key, rev in args.draft]
         joint_shadow.create(run, drafts, args.cash, args.start_ms, json.loads(payload))
         config = joint_shadow.report(run)["config"]
-        return dict(joint_replay=str(run), mode=config["mode"], starting_cash_usd=args.cash, priority=config["priority"])
+        return dict(shared_account_id=str(run), mode=config["mode"], starting_cash_usd=args.cash, priority=config["priority"])
     if action == "export":
         if args.first is not None or args.through is not None:
             from polysia.joint_period import report
             return report(run, args.first, args.through)
         return joint_shadow.report(run)
     if action == "step":
-        return dict(joint_replay=str(run), decision=joint_shadow.advance(run))
+        return dict(shared_account_id=str(run), decision=joint_shadow.advance(run))
     if action == "run":
         for _ in range(MAX_EVENTS * 4 + 1):
             if joint_shadow.advance(run) == "finished":

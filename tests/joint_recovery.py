@@ -49,7 +49,7 @@ import sys
 leader,*keys=sys.argv[1:]
 save_selection(dict(address=leader,name="Joint recovery fixture"))
 for key in keys:
-    save_draft(dict(id=key,revision=0,address=leader,name="Joint recovery fixture",budget_usd="20",entry_usd="2.02",policy_version=1))
+    save_draft(dict(id=key,revision=0,address=leader,name="Joint recovery fixture",budget_usd="20",entry_usd="2.02",policy='hold_to_resolution'))
 """
     command("docker", "compose", "run", "--rm", "--no-deps", "-T", "app",
             "python", "-c", seeder, LEADER, *DRAFTS)
@@ -90,7 +90,7 @@ for key in keys:
             assert recovered["state"].pop("last_released_cursor") == pending["state"]["cursor"]
             assert source == recovered
             assert len([j for j in source["state"]["journal"] if j["kind"] == "matched"]) == 2
-            print(json.dumps(dict(joint_replay=REPLAY, pending_survived_restart=True,
+            print(json.dumps(dict(shared_account_id=REPLAY, pending_survived_restart=True,
                                   restored_interlock=True, recovered_equals_source=True,
                                   spent_fees=source["state"]["fees_usd"], spendable=source["shared_spendable_usd"],
                                   archive_sha256=receipt["sha256"]), sort_keys=True))

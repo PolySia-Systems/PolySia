@@ -25,7 +25,7 @@ test("isolated UI keeps scope, wallet and exact budget through an outage", async
     if (name === "explore-search") return route.fulfill({json:{profiles:[rows[1]],source:"Test profiles", observed_at}});
     if (name === "explore-wallet") return route.fulfill({json:{...board,rows:[{...rows[1],rank:null}]}});
     if (name === "explore-sample") return route.fulfill({json:{outcome:"Insufficient evidence", reason:"Test sample has no eligible buy.",
-      budget:url.searchParams.get("budget"),entry_usd:"3.27",policy:"hold",sample_size:0,source:"Test sample",observed_at}});
+      budget:url.searchParams.get("budget"),entry_usd:"3.27",policy:url.searchParams.get("policy"),sample_size:0,source:"Test sample",observed_at}});
     if (name === "selection") { selected = route.request().postDataJSON(); return route.fulfill({json:{}}); }
     if (name === "draft") { saved = route.request().postDataJSON(); return route.fulfill({json:{}}); }
     return route.fulfill({contentType:"text/html",body:"<title>Test destination</title>"});

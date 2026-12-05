@@ -8,6 +8,7 @@ from uuid import UUID
 
 import psycopg
 
+from polysia.strategy_policy import EXIT_ON_LATER_SALE, HOLD_TO_RESOLUTION
 from polysia.foundation import connect, validate_mode
 from polysia.shadow_coverage import observation_coverage
 from polysia.shadow_cycle import control, observe, recover, timestamp
@@ -70,13 +71,13 @@ def replay(run_id, events):
         raise ValueError("JSON replay is only available to replay runs")
     decisions = []
     for index, event in enumerate(events):
-        superseded = cfg["policy"] == 2 and any(
+        superseded = cfg["policy"] == 'proportional_source_lot' and any(
             later.get("side") == "SELL" and later.get("asset") == event.get("asset")
             and later.get("leader") == cfg["leader"] and later.get("source_lot") == event.get("source_lot")
             and later.get("source_lot") and later.get("received_ms") == event.get("received_ms")
             and event["source_ms"] <= later["source_ms"] <= later["received_ms"]
             for later in events[index + 1:])
-        if cfg["policy"] == 3 and event.get("side") == "BUY":
+        if cfg["policy"] == EXIT_ON_LATER_SALE and event.get("side") == "BUY":
             superseded = any(
                 sale.get("side") == "SELL" and sale.get("leader") == cfg["leader"]
                 and sale.get("asset") == event.get("asset") and sale.get("received_ms") == event["received_ms"]
@@ -109,9 +110,9 @@ def main(argv=None):
     start.add_argument("--leader", required=True)
     start.add_argument("--budget", type=Decimal, required=True)
     start.add_argument("--entry", type=Decimal, required=True)
-    start.add_argument("--policy", type=int, choices=(1, 2, 3), required=True,
-                       help="1 holds through resolution, 2 follows an attributed source lot, "
-                            "3 requests the remaining copied shares on a later observed sale.")
+    start.add_argument("--policy", choices=(HOLD_TO_RESOLUTION, 'proportional_source_lot', EXIT_ON_LATER_SALE), required=True,
+                       help="Hold through resolution, follow an attributed source lot, "
+                            "or request the remaining copied shares on a later observed sale.")
     start.add_argument("--start-ms", type=int, required=True)
     for name, summary in (
         ("replay", "Read a JSON array from stdin and process a bounded replay batch."),

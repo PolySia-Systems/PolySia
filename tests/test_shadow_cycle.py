@@ -41,7 +41,7 @@ class ShadowCycle(unittest.TestCase):
     def setUpClass(cls):
         foundation.initialize_schema()
 
-    def run_id(self, policy=2):
+    def run_id(self, policy='proportional_source_lot'):
         with foundation.connect() as db:
             return create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
                           policy=policy, source="replay", start_ms=START)
@@ -74,7 +74,7 @@ class ShadowCycle(unittest.TestCase):
             db.execute("CREATE TEMP TABLE shadow_journal (LIKE public.shadow_journal INCLUDING ALL)")
             with db.transaction():
                 keys = [create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
-                               policy=1, source="replay", start_ms=START) for _ in range(55)]
+                               policy='hold_to_resolution', source="replay", start_ms=START) for _ in range(55)]
             db.commit()
 
             @contextmanager
@@ -89,7 +89,7 @@ class ShadowCycle(unittest.TestCase):
                 self.assertEqual(first["next_cursor"], f"{START}:{expected[49]}")
                 with db.transaction():
                     create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
-                           policy=1, source="replay", start_ms=START + 1)
+                           policy='hold_to_resolution', source="replay", start_ms=START + 1)
                 second = run_page({"cursor":first["next_cursor"]})
                 self.assertEqual([row["id"] for row in second["runs"]], expected[50:])
                 self.assertIsNone(second["next_cursor"])
@@ -101,7 +101,7 @@ class ShadowCycle(unittest.TestCase):
         from polysia.discovery_schema import save_draft, save_selection
         save_selection(dict(address=LEADER, name="Shadow qualification"))
         draft = dict(id=str(uuid4()), revision=0, address=LEADER, name="Activation race",
-                     budget_usd="20.00", entry_usd="10.00", policy_version=1)
+                     budget_usd="20.00", entry_usd="10.00", policy='hold_to_resolution')
         save_draft(draft)
         with ThreadPoolExecutor(4) as pool:
             runs = list(pool.map(lambda _: activate_draft(draft["id"], 1), range(4)))
@@ -124,7 +124,7 @@ class ShadowCycle(unittest.TestCase):
         for digit in "234":
             with foundation.connect() as db:
                 runs.append(create(db, leader="0x" + digit * 40, budget=Decimal("20"), entry=Decimal("10"),
-                                   policy=1, source="public", start_ms=now_ms()))
+                                   policy='hold_to_resolution', source="public", start_ms=now_ms()))
         slow, fast = sorted(runs[:2])
         slow_leader = report(slow)["config"]["leader"]
         slow_started, release = Event(), Event()
@@ -171,7 +171,7 @@ class ShadowCycle(unittest.TestCase):
         from polysia.shadow_public import poll
         with foundation.connect() as db:
             run = create(db, leader=LEADER, budget=Decimal("25"), entry=Decimal("4.04"),
-                         policy=1, source="public", start_ms=now_ms())
+                         policy='hold_to_resolution', source="public", start_ms=now_ms())
         with patch("polysia.shadow_public.fetch", return_value=([], False, now_ms(), {})):
             self.assertEqual(poll(run)["observed"], 0)
         self.assertIsNone(report(run)["state"]["poll_token"])
@@ -189,7 +189,7 @@ class ShadowCycle(unittest.TestCase):
             for slot in range(2):
                 with foundation.connect() as db:
                     run = create(db, leader=LEADER, budget=Decimal("25"), entry=Decimal("4.04"),
-                                 policy=1, source="replay", start_ms=START)
+                                 policy='hold_to_resolution', source="replay", start_ms=START)
                 self.assertEqual(observe(run, event(f"entry-{slot}"), source="replay"), "recorded")
                 run_ids.append(run)
             ready = Barrier(2)
@@ -245,7 +245,7 @@ class ShadowCycle(unittest.TestCase):
                 self.assertEqual(Decimal(lot["size"]), 0)
 
     def test_resolution_before_entry_fences_later_fills_and_payout(self):
-        run = self.run_id(policy=1)
+        run = self.run_id(policy='hold_to_resolution')
         terminal = event("terminal", "RESOLVE", offset=2000, payout="1")
         self.assertIn("no unresolved", observe(run, terminal))
         self.assertIn("terminal", observe(run, event("late-buy", offset=3000)))
@@ -278,7 +278,7 @@ class ShadowCycle(unittest.TestCase):
             control(run, "resume")
 
     def test_gap_between_terminal_evidence_and_application(self):
-        run = self.run_id(policy=1)
+        run = self.run_id(policy='hold_to_resolution')
         replay(run, [event("buy")])
         control(run, "gap", START + 3000)
         terminal = event("terminal", "RESOLVE", offset=2000, payout="1")
@@ -291,7 +291,7 @@ class ShadowCycle(unittest.TestCase):
         self.assertEqual(sum(r["kind"] == "modeled_capital_return" for r in snapshot["journal"]), 1)
 
     def test_resolution_hold_zero_and_deferred_cash(self):
-        run = self.run_id(policy=1)
+        run = self.run_id(policy='hold_to_resolution')
         replay(run, [event("buy1"), event("buy2", asset="NO02", offset=1500)])
         self.assertIn("holds", observe(run, event("sale", "SELL", offset=1800)))
         replay(run, [event("resolution1", "RESOLVE", offset=2000, payout="1"),

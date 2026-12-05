@@ -115,7 +115,7 @@ function Result({data}:{data:JointPeriodReport}) {
     <h2>Strategy allocations</h2><div className="forward-columns equal">
       {Object.entries(data.member_names).map(([id,name])=><Member key={id} id={id} name={name} period={period}/>)}
     </div><p>{period.time_basis}</p>
-    {download && <a href={download} download={"shared-"+data.joint_replay+"-"+period.from+"-"+period.through+".json"}>Download this period report</a>}
+    {download && <a href={download} download={"shared-"+data.shared_account_id+"-"+period.from+"-"+period.through+".json"}>Download this period report</a>}
   </div>;
 }
 
@@ -130,9 +130,9 @@ export function JointPeriod() {
   const [inputError,setInputError]=useState("");
   const account=isAccountId(id) && !(params.has("replay") && forward);
   const read=useMutation({mutationFn:async (dates:{from:string;through:string})=>{
-    const params=new URLSearchParams({replay:id,...dates});
+    const params=new URLSearchParams({shared_account_id:id,...dates});
     const result=await api("joint-period?"+params);
-    if (!isJointPeriodReport(result) || result.joint_replay!==id || result.period.from!==dates.from ||
+    if (!isJointPeriodReport(result) || result.shared_account_id!==id || result.period.from!==dates.from ||
         result.period.through!==dates.through || result.mode!==(forward ? "joint_shadow_forward" : "joint_shadow_replay"))
       throw new Error("Could not verify the account and dates in the period report.");
     verifyPeriod(result,shown);

@@ -45,7 +45,7 @@ async function action(work) {
     let message = error.message;
     if (current) {
       try {
-        render(await request("joint-report", {replay:current.joint_replay}, "GET"));
+        render(await request("joint-report", {shared_account_id:current.shared_account_id}, "GET"));
         message += " The latest saved evidence is shown.";
       } catch {
         message += " Showing the last loaded evidence. Refresh before retrying.";
@@ -89,7 +89,7 @@ function memberCard(data, id) {
   button.disabled = busy || data.finished || data.state.restore_hold;
   button.onclick = () => action(async () => {
     render(await request(state.paused ? "joint-resume" : "joint-pause",
-      {replay:data.joint_replay, version:data.version, member:id}));
+      {shared_account_id:data.shared_account_id, version:data.version, member:id}));
     notice(member.name + (state.paused ? " resumed." : " paused. Its unsubmitted entry was suppressed if present."));
   });
   const heading = document.createElement("header");
@@ -106,7 +106,7 @@ function memberCard(data, id) {
     row.append(element("dt", label), element("dd", dollars(value)));
     amounts.append(row);
   }
-  card.append(heading, amounts, element("p", member.policy_version === 3 ? "Exit on a later observed sale" : "Hold through resolution"));
+  card.append(heading, amounts, element("p", member.policy === "exit_on_later_sale" ? "Exit on a later observed sale" : "Hold through resolution"));
   for (const [asset, lot] of Object.entries(state.lots)) {
     let description;
     if (lot.returned_ms !== undefined) {
@@ -130,7 +130,7 @@ function render(data) {
   current = data;
   $("detail").hidden = false;
   $("empty").hidden = true;
-  $("identity").textContent = data.joint_replay;
+  $("identity").textContent = data.shared_account_id;
   const pending = data.state.pending;
   const mode = data.state.restore_hold ? "Restored replay held" : data.finished ? "Replay finished" : "Replay in progress";
   $("phase").textContent = mode + " | Decision " + data.state.cursor + " of " + data.config.schedule.length +
@@ -163,20 +163,20 @@ function render(data) {
     : "Caller-supplied replay observations.";
   $("fingerprint").textContent = (data.config.model_version || "Legacy model") + " | SHA-256 " +
     (data.config.snapshot_sha256 || "unavailable");
-  $("period").href = "/joint-period?" + new URLSearchParams({replay:data.joint_replay,
+  $("period").href = "/joint-period?" + new URLSearchParams({replay:data.shared_account_id,
     day:new Date(data.state.clock_ms).toISOString().slice(0,10)});
-  $("export").href = "/api/joint-report?" + new URLSearchParams({replay:data.joint_replay});
-  $("export").download = "polysia-shared-" + data.joint_replay + ".json";
-  if (!$("saved").querySelector('option[value="' + data.joint_replay + '"]')) {
-    $("saved").add(new Option(Object.values(data.config.members).map(m => m.name).join(" + ") + " | " + data.joint_replay,
-      data.joint_replay));
+  $("export").href = "/api/joint-report?" + new URLSearchParams({shared_account_id:data.shared_account_id});
+  $("export").download = "polysia-shared-" + data.shared_account_id + ".json";
+  if (!$("saved").querySelector('option[value="' + data.shared_account_id + '"]')) {
+    $("saved").add(new Option(Object.values(data.config.members).map(m => m.name).join(" + ") + " | " + data.shared_account_id,
+      data.shared_account_id));
   }
-  $("saved").value = data.joint_replay;
-  history.replaceState(null, "", "/joint-shadow?replay=" + data.joint_replay);
+  $("saved").value = data.shared_account_id;
+  history.replaceState(null, "", "/joint-shadow?replay=" + data.shared_account_id);
 }
 
 async function openReplay(id) {
-  const report = await request("joint-report", {replay:id}, "GET");
+  const report = await request("joint-report", {shared_account_id:id}, "GET");
   if (report.config.mode === "joint_shadow_forward") {
     location.replace("/joint-shadow?forward="+encodeURIComponent(id));
     return;
@@ -210,7 +210,7 @@ $("create").onsubmit = event => {
     const previous = launchKey || JSON.parse(sessionStorage.getItem("polysia-joint-submission") || "null");
     launchKey = previous?.input === inputKey ? previous : {input:inputKey, id:crypto.randomUUID()};
     sessionStorage.setItem("polysia-joint-submission", JSON.stringify(launchKey));
-    const saved = await request("joint-start", {replay:launchKey.id, ...payload});
+    const saved = await request("joint-start", {shared_account_id:launchKey.id, ...payload});
     launchKey = null;
     sessionStorage.removeItem("polysia-joint-submission");
     render(saved);
@@ -219,14 +219,14 @@ $("create").onsubmit = event => {
     notice(saved.finished ? "Opened the completed replay." : "Shared account saved. Step once to inspect its next decision.");
   });
 };
-$("refresh").onclick = () => action(async () => { await openReplay(current.joint_replay); notice("Evidence refreshed."); });
+$("refresh").onclick = () => action(async () => { await openReplay(current.shared_account_id); notice("Evidence refreshed."); });
 $("release").onclick = () => action(async () => {
-  render(await request("joint-release", {replay:current.joint_replay, version:current.version}));
+  render(await request("joint-release", {shared_account_id:current.shared_account_id, version:current.version}));
   notice("Restored replay released. Member entry pauses are preserved.");
 });
 async function advance(all) {
   if (!all) {
-    render(await request("joint-step", {replay:current.joint_replay, version:current.version}));
+    render(await request("joint-step", {shared_account_id:current.shared_account_id, version:current.version}));
     notice("Processed one step.");
     return;
   }
@@ -237,10 +237,10 @@ async function advance(all) {
   $("stop").disabled = false;
   try {
     do {
-      latest = await request("joint-step", {replay:latest.joint_replay, version:latest.version, compact:true});
+      latest = await request("joint-step", {shared_account_id:latest.shared_account_id, version:latest.version, compact:true});
       notice("Processed " + (++count) + " steps. You can stop after the current step.");
     } while (!latest.finished && !stopPlayback && count < 257);
-    await openReplay(latest.joint_replay);
+    await openReplay(latest.shared_account_id);
     notice(current.finished ? "Replay finished." : "Playback stopped. Confirmed steps are saved.");
   } finally { $("stop").hidden = true; }
 }
@@ -269,7 +269,7 @@ let replayCursor = null;
 let loadingOlder = false;
 
 function appendReplays(list) {
-  const options = list.replays.map(row => {
+  const options = list.accounts.map(row => {
     if (row.mode !== "joint_shadow_replay") throw new Error("Unrecognized replay directory entry.");
     return new Option(Object.values(row.members).map(m => m.name).join(" + ") + " | " + row.id, row.id);
   });

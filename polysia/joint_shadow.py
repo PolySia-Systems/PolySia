@@ -8,6 +8,7 @@ from uuid import uuid5
 from psycopg.types.json import Jsonb
 
 from polysia import joint_coverage
+from polysia.strategy_policy import EXIT_ON_LATER_SALE, HOLD_TO_RESOLUTION
 from polysia.foundation import connect, required_package_version, validate_mode
 from polysia.joint_tape import PRIORITY, SALE_PRIORITY, canonical_request, current_book, schedule
 from polysia.shadow_cycle import MAX_DELAY_MS, executable_price, fee, fixed_entry, number, sale_policy_identity
@@ -25,7 +26,7 @@ def snapshot_digest(request, config):
 
 
 def create_schema(db):
-    db.execute("""CREATE TABLE shadow_joint_replays (
+    db.execute("""CREATE TABLE shadow_shared_accounts (
         id uuid PRIMARY KEY, request jsonb NOT NULL, config jsonb NOT NULL, state jsonb NOT NULL
     )""")
 
@@ -33,12 +34,12 @@ def create_schema(db):
 def load_members(db, revisions):
     members = {}
     for key, revision in sorted(revisions.items()):
-        row = db.execute("SELECT revision,address,name,budget_usd,entry_usd,policy_version "
+        row = db.execute("SELECT revision,address,name,budget_usd,entry_usd,policy "
                          "FROM discovery_drafts WHERE id=%s FOR SHARE", (key,)).fetchone()
         if not row or row[0] != revision or row[5] not in (1, 3):
             raise ValueError("Missing, revised or unsupported draft. Choose a current v1 or v3 revision.")
         members[key] = dict(revision=revision, leader=row[1], name=row[2], budget_usd=str(row[3]),
-                            entry_usd=str(row[4]), policy_version=row[5])
+                            entry_usd=str(row[4]), policy=row[5])
     return members
 
 
@@ -53,7 +54,7 @@ def create(run, drafts, cash, start_ms, events, *, recorded=None):
     validate_mode()
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,7311))", (str(run),))
-        existing = db.execute("SELECT request FROM shadow_joint_replays WHERE id=%s", (run,)).fetchone()
+        existing = db.execute("SELECT request FROM shadow_shared_accounts WHERE id=%s", (run,)).fetchone()
         if recorded:
             from polysia.joint_source import windows
             source, digest = recorded
@@ -82,10 +83,10 @@ def create(run, drafts, cash, start_ms, events, *, recorded=None):
         members = load_members(db, request["revisions"])
         if recorded and any(member["leader"] != origin["leader"] for member in members.values()):
             raise ValueError("Choose two drafts following the recorded wallet.")
-        sale_model = any(m["policy_version"] == 3 for m in members.values())
+        sale_model = any(m["policy"] == EXIT_ON_LATER_SALE for m in members.values())
         if sale_model:
             for event in request["events"]:
-                if event["side"] == "SELL" and any(m["policy_version"] == 3 and m["leader"] == event["leader"]
+                if event["side"] == "SELL" and any(m["policy"] == EXIT_ON_LATER_SALE and m["leader"] == event["leader"]
                                                    for m in members.values()):
                     number(event.get("price"), maximum=D(1))
                     number(event.get("shares"))
@@ -99,13 +100,13 @@ def create(run, drafts, cash, start_ms, events, *, recorded=None):
         state = initial_state(start_ms, request["starting_cash_usd"], members)
         if sale_model:
             state["remaining_bids"] = {}
-        db.execute("INSERT INTO shadow_joint_replays VALUES (%s,%s,%s,%s)",
+        db.execute("INSERT INTO shadow_shared_accounts VALUES (%s,%s,%s,%s)",
                    (run, Jsonb(request), Jsonb(config), Jsonb(state)))
     return run
 
 
 def _read(db, run, lock=False):
-    row = db.execute("SELECT request,config,state FROM shadow_joint_replays WHERE id=%s"
+    row = db.execute("SELECT request,config,state FROM shadow_shared_accounts WHERE id=%s"
                      + (" FOR UPDATE" if lock else ""), (run,)).fetchone()
     if not row:
         raise ValueError("Joint replay not found")
@@ -128,7 +129,7 @@ def check_view(state, expected):
 
 
 def _save(db, run, state):
-    db.execute("UPDATE shadow_joint_replays SET state=%s WHERE id=%s", (Jsonb(state), run))
+    db.execute("UPDATE shadow_shared_accounts SET state=%s WHERE id=%s", (Jsonb(state), run))
 
 
 def report(run):
@@ -137,7 +138,7 @@ def report(run):
         request, config, state = _read(db, run)
     reserve = D(state["pending"]["reserve_usd"]) if state["pending"] else D(0)
     finished = config["mode"] == "joint_shadow_replay" and state["cursor"] == len(config["schedule"]) and not state["pending"]
-    result = dict(joint_replay=str(run), request=request, config=config, state=state,
+    result = dict(shared_account_id=str(run), request=request, config=config, state=state,
                 reserved_usd=str(reserve), shared_spendable_usd="0" if state.get("disputes") else str(D(state["cash_usd"]) - reserve),
                 finished=finished)
     if config["mode"] == "joint_shadow_forward":
@@ -193,15 +194,15 @@ def _resolve(state, event):
 
 
 def _claim(run, cfg, state, member_id, event, book, request):
-    policy = cfg["members"][member_id]["policy_version"]
+    policy = cfg["members"][member_id]["policy"]
     sale = event["side"] == "SELL"
-    if sale and policy == 1:
+    if sale and policy == HOLD_TO_RESOLUTION:
         return "v1 holds through resolution"
     member = state["members"][member_id]
     asset, when = event["asset"], event["received_ms"]
     if event.get("unsupported"):
         return "unsupported source evidence"
-    if policy == 3:
+    if policy == EXIT_ON_LATER_SALE:
         identity_issue = sale_policy_identity(event, public=request.get("recorded", {}).get("source") == "public")
         if identity_issue:
             return identity_issue
@@ -217,7 +218,7 @@ def _claim(run, cfg, state, member_id, event, book, request):
             return "sale outcome identity differs from copied holding"
     elif asset in state["terminal"] or lot:
         return "resolved or already attempted outcome"
-    elif policy == 3 and any(
+    elif policy == EXIT_ON_LATER_SALE and any(
         e["side"] == "SELL" and e["asset"] == asset and e["leader"] == event["leader"]
         and event["source_ms"] <= e["source_ms"] <= e["received_ms"] <= when
         for e in request["events"]
@@ -225,7 +226,7 @@ def _claim(run, cfg, state, member_id, event, book, request):
         return "a later or concurrent sale supersedes this entry"
     if when - event["source_ms"] > MAX_DELAY_MS:
         return "leader observation exceeded 30-second delay"
-    limit, reason = executable_price(event, book, one_sided=policy == 3)
+    limit, reason = executable_price(event, book, one_sided=policy == EXIT_ON_LATER_SALE)
     if reason:
         return reason
     field = "bid" if sale else "ask"
@@ -233,7 +234,7 @@ def _claim(run, cfg, state, member_id, event, book, request):
     last = state["last_fills"].get(asset)
     if last and key != last.get(field + "_key") and book["source_ms"] <= last["decision_ms"]:
         return "new snapshot predates or coincides with prior simulated consumption"
-    if policy == 3 and any(j["kind"] == "matched" and j["member"] == member_id
+    if policy == EXIT_ON_LATER_SALE and any(j["kind"] == "matched" and j["member"] == member_id
                            and j["order"]["asset"] == asset and j["order"]["book"]["source_ms"] == book["source_ms"]
                            for j in state["journal"]):
         return "snapshot already allocated; wait for fresh follower liquidity"
@@ -264,7 +265,7 @@ def _claim(run, cfg, state, member_id, event, book, request):
                    reserve_usd=str(reserve), cash_before_usd=state["cash_usd"], order=order)
     pending[field + "_key"] = key
     pending[field + "_before"] = depth
-    if policy == 3:
+    if policy == EXIT_ON_LATER_SALE:
         order["book_model"] = "L2_MBP"
         pending.update(source_ms=event["source_ms"], condition=event.get("condition"),
                        outcome_index=event.get("outcome_index"))

@@ -33,7 +33,7 @@ class LaterSale(unittest.TestCase):
     def setUpClass(cls):
         foundation.initialize_schema()
 
-    def new(self, source="replay", policy=3):
+    def new(self, source="replay", policy='exit_on_later_sale'):
         with foundation.connect() as db:
             return create(db, leader=LEADER, budget=Decimal(20), entry=Decimal(10),
                           policy=policy, source=source, start_ms=START)
@@ -128,7 +128,7 @@ class LaterSale(unittest.TestCase):
         observe(run, trade(2, "SELL", source=1))
         self.assertEqual(recover(run), "idle")
         self.assertEqual(Decimal(report(run)["state"]["cash"]), 20)
-        for version in (1, 2):
+        for version in ("hold_to_resolution", "proportional_source_lot"):
             run = self.new(policy=version)
             entry = trade(1, "BUY", source_lot="lot", source_lot_size="10")
             self.assertNotEqual(observe(run, entry), "recorded")

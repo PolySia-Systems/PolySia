@@ -22,7 +22,7 @@ ADDRESS = "0x" + "1" * 40
 
 def draft():
     return {"id": str(uuid4()), "revision": 0, "name": "First strategy", "address": ADDRESS,
-            "budget_usd": "75", "entry_usd": "5.25", "policy_version": 1}
+            "budget_usd": "75", "entry_usd": "5.25", "policy": 'hold_to_resolution'}
 
 
 class DiscoveryTests(unittest.TestCase):
@@ -49,16 +49,16 @@ class DiscoveryTests(unittest.TestCase):
                 body["entry_usd"] = entry
                 self.assertEqual(self.request("POST", "/api/preview", json.dumps(body).encode())[0], 400)
 
-    def test_versioned_exit_policy_changes_preview_and_rejects_unknown_rules(self):
+    def test_semantic_exit_policy_changes_preview_and_rejects_unknown_rules(self):
         missing_policy = draft()
-        del missing_policy["policy_version"]
+        del missing_policy["policy"]
         for path in ("/api/preview", "/api/draft"):
             self.assertEqual(self.request("POST", path, json.dumps(missing_policy).encode())[0], 400)
         for version in (2, 4, "3", True, 3.0):
-            body = dict(draft(), policy_version=version)
+            body = dict(draft(), policy=version)
             with self.subTest(version=version):
                 self.assertEqual(self.request("POST", "/api/preview", json.dumps(body).encode())[0], 400)
-        status, response = self.request("POST", "/api/preview", json.dumps(dict(draft(), policy_version=3)).encode())
+        status, response = self.request("POST", "/api/preview", json.dumps(dict(draft(), policy='exit_on_later_sale')).encode())
         self.assertEqual(status, 200)
         self.assertIn("strictly later, fresh sale", response["preview"])
         self.assertIn("Partial fills", response["preview"])
@@ -152,13 +152,13 @@ class PostgresTests(unittest.TestCase):
             self.assertIn("$50.00", workspace["drafts"][0]["preview"])
             self.assertEqual(workspace["drafts"][0]["revision"], 2)
 
-            exit_draft = store.save_draft(dict(body, revision=2, policy_version=3))
-            self.assertEqual(exit_draft["policy_version"], 3)
+            exit_draft = store.save_draft(dict(body, revision=2, policy='exit_on_later_sale'))
+            self.assertEqual(exit_draft["policy"], 'exit_on_later_sale')
             with self.assertRaises(WorkspaceError) as stale_revision:
                 store.save_draft(dict(body, revision=2))
             self.assertEqual(stale_revision.exception.status, 409)
-            self.assertEqual(store.workspace()["drafts"][0]["policy_version"], 3)
-            duplicate = store.save_draft(dict(body, id=str(uuid4()), revision=0, policy_version=3))
+            self.assertEqual(store.workspace()["drafts"][0]["policy"], 'exit_on_later_sale')
+            duplicate = store.save_draft(dict(body, id=str(uuid4()), revision=0, policy='exit_on_later_sale'))
             self.assertNotEqual(duplicate["id"], exit_draft["id"])
             self.assertEqual(duplicate["revision"], 1)
 

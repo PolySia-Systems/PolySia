@@ -4,6 +4,7 @@ from decimal import Decimal
 import re
 from uuid import UUID
 
+from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.shadow_cycle import number, timestamp
 
 MAX_EVENTS = 64
@@ -80,7 +81,7 @@ def current_book(events, asset, when):
 
 def schedule(request, members):
     claims = []
-    sale_model = any(m["policy_version"] == 3 for m in members.values())
+    sale_model = any(m["policy"] == EXIT_ON_LATER_SALE for m in members.values())
     for index, event in enumerate(request["events"]):
         if event["leader"] not in {m["leader"] for m in members.values()}:
             raise ValueError("Replay observation leader is outside the saved drafts")

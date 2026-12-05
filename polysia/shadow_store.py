@@ -7,6 +7,7 @@ from typing import NamedTuple
 from uuid import UUID, uuid4
 
 from psycopg.types.json import Jsonb
+from polysia.strategy_policy import EXIT_ON_LATER_SALE, HOLD_TO_RESOLUTION
 from polysia.foundation import connect, required_package_version, validate_mode
 from polysia.shadow_capacity import sale_capacity
 
@@ -72,9 +73,9 @@ def read(db, run_id, *, locked=False):
 
 def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None):
     validate_mode()
-    if not re.fullmatch(r"0x[0-9a-f]{40}", leader) or policy not in (1, 2, 3):
+    if not re.fullmatch(r"0x[0-9a-f]{40}", leader) or policy not in (HOLD_TO_RESOLUTION, 'proportional_source_lot', EXIT_ON_LATER_SALE):
         raise ValueError("A single wallet and a supported policy are required")
-    if source not in ("public", "replay") or (source == "public" and policy == 2):
+    if source not in ("public", "replay") or (source == "public" and policy == 'proportional_source_lot'):
         raise ValueError("Public runs support saved v1 and v3 drafts; v2 copied-lot reductions require replay inputs")
     if not all(n.is_finite() and 0 < n <= Decimal("1000000") and n == n.quantize(Decimal(".01"))
                for n in (entry, budget)) or entry > budget:
@@ -90,13 +91,13 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None):
                   risk="entire allocated stake at risk", model_version=1,
                   engine_version=required_package_version("nautilus-trader"),
                   sdk_version=required_package_version("polymarket-client"))
-    if policy == 3:
+    if policy == EXIT_ON_LATER_SALE:
         config.update(model_version=2, book_model="L2_MBP", capacity=sale_capacity(),
                       exit_rule="Request the remaining copied shares on a strictly later eligible sale of this outcome.")
     state = dict(cash=str(budget), reserved="0", fees="0", lots={}, receivables=[],
                  cursor_ms=start_ms, floor_ms=start_ms, paused=False, gap=False,
                  pending=None, last_poll_ms=None, supervised=False, generation=0, last_attempt_ms=None)
-    if policy == 3:
+    if policy == EXIT_ON_LATER_SALE:
         state["admission"] = dict(window=0, observations=0, bytes=0, entries=0, omitted_deliveries=0)
     db.execute("INSERT INTO shadow_runs VALUES (%s,%s,%s)", (run_id, Jsonb(config), Jsonb(state)))
     append(db, run_id, "activated", start_ms, config)
@@ -125,7 +126,7 @@ def reserve_subscription_slots(db, requested):
     """Caller holds the workspace subscription advisory lock."""
     used = db.execute(
         "SELECT (SELECT count(*) FROM shadow_runs WHERE state->>'supervised'='true') + "
-        "coalesce((SELECT sum((config->>'reader_slots')::int) FROM shadow_joint_replays "
+        "coalesce((SELECT sum((config->>'reader_slots')::int) FROM shadow_shared_accounts "
         "WHERE state->>'supervised'='true' AND config->>'mode'='joint_shadow_forward'), 0)"
     ).fetchone()[0]
     if used + requested > 2:
@@ -165,7 +166,7 @@ def activate_draft(draft_id, revision, *, supervised=False):
     draft_id = str(UUID(str(draft_id)))
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,7302))", (draft_id,))
-        row = db.execute("SELECT revision,address,budget_usd,entry_usd,policy_version,name "
+        row = db.execute("SELECT revision,address,budget_usd,entry_usd,policy,name "
                          "FROM discovery_drafts WHERE id=%s FOR SHARE", (draft_id,)).fetchone()
         if not row or row[0] != revision:
             raise ValueError("Draft missing or revised; reload its preview before activation")

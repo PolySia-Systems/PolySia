@@ -21,7 +21,7 @@ LEADER = "0x" + "1" * 40
 
 def new_run():
     with foundation.connect() as db:
-        return create(db, leader=LEADER, budget=Decimal("100"), entry=Decimal("4"), policy=1,
+        return create(db, leader=LEADER, budget=Decimal("100"), entry=Decimal("4"), policy='hold_to_resolution',
                       source="public", start_ms=now_ms()-5000)
 
 
@@ -125,7 +125,7 @@ class ColdBurst(unittest.TestCase):
 
     def test_completed_polls_have_measured_duplicates_and_scoped_coverage(self):
         with foundation.connect() as db:
-            run = create(db, leader=LEADER, budget=Decimal("100"), entry=Decimal("4"), policy=1,
+            run = create(db, leader=LEADER, budget=Decimal("100"), entry=Decimal("4"), policy='hold_to_resolution',
                          source="public", start_ms=1_577_836_799_000)
         control(run, "resume")
         client = feed(2, continuation=True)
@@ -179,7 +179,7 @@ class ColdBurst(unittest.TestCase):
     def test_public_sale_uses_only_observed_bid_and_copied_units(self):
         with foundation.connect() as db:
             run = create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
-                         policy=3, source="public", start_ms=now_ms()-15000)
+                         policy='exit_on_later_sale', source="public", start_ms=now_ms()-15000)
         # Pass typed provider rows through the actual poll, durable approval, matcher and export.
         stamp = now_ms() // 1000 - 5
         buy_client = feed(21)

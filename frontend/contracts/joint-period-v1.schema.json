@@ -262,7 +262,7 @@
   },
   "type": "object",
   "properties": {
-    "joint_replay": {
+    "shared_account_id": {
       "type": "string",
       "format": "uuid"
     },
@@ -516,7 +516,7 @@
     }
   },
   "required": [
-    "joint_replay",
+    "shared_account_id",
     "mode",
     "member_names",
     "version",

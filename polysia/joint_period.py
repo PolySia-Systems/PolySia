@@ -218,7 +218,7 @@ def period_report(run, request, cfg, state, first, last, captured_ms):
               "time_basis":"Forward journal booking time in UTC" if forward else "Simulated replay clock in UTC",
               "status":"reconciled", "limitations":notes, "opening":None, "closing":None,
               "activity":None, "decisions":[], "valuation":"Shares are unmarked. Purchase cost includes buy fees."}
-    result = dict(joint_replay=str(run), version=joint_shadow.state_version(state), mode=cfg["mode"],
+    result = dict(shared_account_id=str(run), version=joint_shadow.state_version(state), mode=cfg["mode"],
                   member_names={key:m["name"] for key,m in cfg["members"].items()}, period=period,
                   policy={k:cfg.get(k) for k in ("engine","model_version","fee_model","settlement_model","snapshot_sha256")},
                   revisions=request["revisions"])
@@ -289,7 +289,7 @@ def report(run, first, last):
     bounds(first, last)
     with connect() as db:
         row = db.execute("SELECT request,config,state,floor(extract(epoch FROM statement_timestamp())*1000)::bigint "
-                         "FROM shadow_joint_replays WHERE id=%s", (run,)).fetchone()
+                         "FROM shadow_shared_accounts WHERE id=%s", (run,)).fetchone()
     if row is None:
         raise ValueError("Shared account not found")
     request, config, state, captured = row

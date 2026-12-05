@@ -13,7 +13,7 @@ if __name__ == "__main__":
     if os.environ.get("POLYSIA_SHADOW_TEST_DB") != "1":
         raise SystemExit("Set POLYSIA_SHADOW_TEST_DB=1 for the isolated fixture database.")
     with foundation.connect() as db:
-        run = create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"), policy=2,
+        run = create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"), policy='proportional_source_lot',
                      source="replay", start_ms=START + 1, draft={"name":"UTC period fixture", "revision":1})
     replay(run, [event("buy"), event("sell", "SELL", offset=86_401_000, shares="30"),
                  event("resolution", "RESOLVE", offset=2 * 86_400_000 + 1000, payout="1"),
@@ -22,7 +22,7 @@ if __name__ == "__main__":
 
     # Two generations of public receipts, with overlapping inputs and a bounded activity page.
     with foundation.connect() as db:
-        public = create(db, leader=LEADER, budget=Decimal("25"), entry=Decimal("4"), policy=1,
+        public = create(db, leader=LEADER, budget=Decimal("25"), entry=Decimal("4"), policy='hold_to_resolution',
                         source="public", start_ms=START, draft={"name":"Coverage receipt fixture", "revision":1})
         append(db, public, "public_poll", START+1000, dict(count=2, clipped=False, floor_ms=START))
         append(db, public, "gap", START+9000, dict(reason="activity continuation remains after one page (limit 64)"))
