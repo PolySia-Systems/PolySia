@@ -51,7 +51,7 @@ test("saved selection leads to a sale-exit revision, independent copy and Shadow
   await page.goto("/#saved");
   const saved=page.locator("#draft-list .list-item").filter({hasText:new RegExp("^"+name+"\\s*Budget")});
   await saved.getByRole("button",{name:"Duplicate"}).click();
-  await expect(page.getByLabel("Exit rule")).toHaveValue("3");
+  await expect(page.getByLabel("Exit rule")).toHaveValue("exit_on_later_sale");
   await expect(page.getByLabel("Draft name")).toHaveValue(name+" copy");
   await page.getByLabel("Exit rule").selectOption("hold_to_resolution");
   await save.click();
@@ -62,7 +62,7 @@ test("saved selection leads to a sale-exit revision, independent copy and Shadow
   expect([original.policy,copy.policy]).toEqual(["exit_on_later_sale","hold_to_resolution"]);
   expect(original.id).not.toBe(copy.id);
   await saved.getByRole("button",{name:"Edit"}).click();
-  await expect(page.getByLabel("Exit rule")).toHaveValue("3");
+  await expect(page.getByLabel("Exit rule")).toHaveValue("exit_on_later_sale");
   await expect(preview).toContainText("Partial fills");
   for (const width of [1366,390]) {
     await page.setViewportSize({width,height:900});
@@ -97,7 +97,7 @@ test("an unsupported saved policy and a mismatched save receipt cannot start Sha
   await page.getByRole("button",{name:"Save draft",exact:true}).click();
   await expect(page.getByRole("alert")).toContainText("Could not verify the saved revision.");
   await expect(page.locator("#editor").getByRole("button",{name:"Start Shadow"})).toHaveCount(0);
-  await expect(page.getByLabel("Exit rule")).toHaveValue("3");
+  await expect(page.getByLabel("Exit rule")).toHaveValue("exit_on_later_sale");
   await page.getByRole("button",{name:"Refresh saved workspace"}).click();
   await expect(page.locator("#feedback")).toContainText("Saved workspace refreshed.");
   expect(activations).toEqual([]);

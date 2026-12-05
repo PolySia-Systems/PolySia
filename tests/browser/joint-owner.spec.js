@@ -42,7 +42,7 @@ test("launch, retry, reopen and control two saved revisions on one Shadow accoun
   await launch.click();
   await expect(page.getByRole("status")).toContainText("retrying");
   await launch.click();
-  const replay = startPayload.replay;
+  const replay = startPayload.shared_account_id;
   await expect(page).toHaveURL(new RegExp(replay));
   const matches = (await (await request.get("/api/joint-list")).json()).accounts.filter(r => r.id === replay);
   expect(matches).toHaveLength(1);

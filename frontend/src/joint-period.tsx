@@ -93,6 +93,7 @@ function Member({id,name,period}:{id:string;name:string;period:Period}) {
 function Result({data}:{data:JointPeriodReport}) {
   const {period}=data;
   const [download,setDownload]=useState("");
+  const exportable=period.status==="reconciled" || period.as_of_ms<Date.parse(period.from+"T00:00:00Z");
   useEffect(()=>{
     const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
     setDownload(url);
@@ -113,7 +114,7 @@ function Result({data}:{data:JointPeriodReport}) {
     <h2>Strategy allocations</h2><div className="forward-columns equal">
       {Object.entries(data.member_names).map(([id,name])=><Member key={id} id={id} name={name} period={period}/>)}
     </div><p>{period.time_basis}</p>
-    {period.status==="reconciled" && download && <a href={download} download={"shared-"+data.shared_account_id+"-"+period.from+"-"+period.through+".json"}>Download this period report</a>}
+    {exportable && download && <a href={download} download={"shared-"+data.shared_account_id+"-"+period.from+"-"+period.through+".json"}>Download this period report</a>}
   </div>;
 }
 
