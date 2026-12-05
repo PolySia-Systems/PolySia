@@ -12,6 +12,7 @@ from uuid import uuid4
 from psycopg import sql
 
 from polysia import discovery_data as data, discovery_schema as store, explore
+from polysia import shadow_store
 from polysia.foundation import connect
 from polysia.workspace_http import WorkspaceError
 
@@ -106,6 +107,7 @@ class ResearchPersistence(unittest.TestCase):
         with patch.object(store,"connect",scoped):
             with scoped() as db:
                 store.create_schema(db)
+                shadow_store.create_schema(db)
             now=datetime.now(UTC)
             evidence=dict(address=WALLET,family="predictions",name="Same display",period="week",rank=7,
                           source=data.SOURCE,pnl="10",volume="0",observed_at=(now-timedelta(seconds=4)).isoformat(),stale=False)
@@ -121,12 +123,27 @@ class ResearchPersistence(unittest.TestCase):
             arg["observation_id"]=newer
             receipt=store.save_observation(arg)
             self.assertEqual(store.save_observation(arg),receipt)
+            budget=dict(family="predictions",address=WALLET,policy="hold_to_resolution",budget_usd="50.00",
+                        entry_usd="2.50",status="insufficient_evidence",reason="No fresh book.",source="fixture",
+                        observed_at=now.isoformat(),book=None)
+            first_budget=store.capture(budget,"budget")
+            attach=dict(address=WALLET,revision=1,observation_id=first_budget)
+            with self.assertRaises(WorkspaceError):
+                store.save_budget_review(dict(attach,observation_id=newer))
+            attachment=store.save_budget_review(attach)
+            self.assertEqual(store.save_budget_review(attach),attachment)
+            second_budget=store.capture(dict(budget,entry_usd="5.00"),"budget")
+            with self.assertRaises(WorkspaceError):
+                store.save_budget_review(dict(attach,observation_id=second_budget))
+            attachment=store.save_budget_review(dict(attach,revision=attachment["revision"],observation_id=second_budget))
+            with scoped() as db:
+                db.execute("DELETE FROM discovery_observations WHERE kind='budget'")
             latest=store.capture(dict(evidence,rank=10,observed_at=now.isoformat()),"standing")
             self.assertEqual(store.save_observation(arg),receipt)
             store.save_observation(dict(arg,observation_id=latest))
             draft=store.save_draft(store.draft_definition(dict(id=str(uuid4()),revision=0,name="My simulation",
                                     address=WALLET,budget_usd="25",entry_usd="5",policy="hold_to_resolution")))
-            edit=dict(address=WALLET,family="predictions",revision=1,label="My label",note="Observe for one week.",visible=False)
+            edit=dict(address=WALLET,family="predictions",revision=attachment["revision"],label="My label",note="Observe for one week.",visible=False)
             store.edit_selection(edit)
             with self.assertRaises(WorkspaceError):
                 store.edit_selection(dict(edit,visible=True))
@@ -142,6 +159,14 @@ class ResearchPersistence(unittest.TestCase):
             state=store.workspace()
             saved=next(row for row in state["selections"] if row["family"]=="predictions")
             self.assertEqual((saved["evidence"]["rank"],saved["label"],saved["visible"]),(8,"My label",False))
+            self.assertEqual(saved["first_budget_review"]["entry_usd"],"2.50")
+            self.assertEqual(saved["budget_review"]["entry_usd"],"5.00")
+            combo=next(row for row in state["selections"] if row["family"]=="combos")
+            self.assertNotIn("budget_review",combo)
+            hidden=store.edit_selection(dict(edit,revision=combo["revision"],family="combos"))
+            store.edit_selection(dict(edit,revision=hidden["revision"],family="combos",visible=True))
+            self.assertFalse(next(x for x in store.workspace()["selections"] if x["family"]=="predictions")["visible"])
+            self.assertTrue(next(x for x in store.workspace()["selections"] if x["family"]=="combos")["visible"])
             self.assertEqual(len(state["selections"]),2)
             self.assertEqual(state["preferences"]|{},dict(store.DEFAULT_PREFERENCES,time_zone="Asia/Tehran",appearance="dark",budget_usd="100.00"))
             self.assertEqual(state["drafts"],[draft])

@@ -12,7 +12,7 @@ from polysia.workspace_http import WorkspaceError, unique_pairs
 
 
 ROUTES = {"selection-review": "GET", "leaderboard": "GET", "trader": "GET", "workspace": "GET", "selection": "POST",
-          "research-shortlist":"POST", "selection-edit":"POST", "draft": "POST", "preview": "POST", "settings": "POST"}
+          "research-shortlist":"POST", "selection-edit":"POST", "selection-budget":"POST", "draft": "POST", "preview": "POST", "settings": "POST"}
 
 
 WATCH_ROUTES = {"resolve-wallet":"GET", "watched":"GET", "watch-view":"GET", "watch-positions":"GET",
@@ -88,6 +88,8 @@ def _dispatch(handler, method, name):
             return store.save_draft(draft) if name == "draft" else {"preview": store.with_preview(draft)["preview"]}
         if name == "selection":
             return store.save_observation(body)
+        if name == "selection-budget":
+            return store.save_budget_review(body)
         if name == "selection-edit":
             return store.edit_selection(body)
         if name == "research-shortlist":

@@ -227,7 +227,7 @@ def shortlist(body):
         try:
             sample = market_sample(address,policy)
         except WorkspaceError as error:
-            return dict(address=address,status="insufficient_evidence",reason=str(error),sample=None)
+            return dict(address=address,status="insufficient_evidence",reason=str(error),sample=None,observation_id=None)
         now = int(datetime.now(UTC).timestamp()*1000)
         status,reason = evaluate_sample(sample,entry,policy,now)
         captured = capture_if_available(dict(sample, family="predictions",address=address,policy=policy,
@@ -235,7 +235,7 @@ def shortlist(body):
                                             definition="shadow-fixed-entry.v1"),"budget")
         if not captured:
             status,reason = "insufficient_evidence","The sampled decision could not be recorded. Retry after workspace recovery."
-        return dict(address=address,status=status,reason=reason,sample=sample)
+        return dict(address=address,status=status,reason=reason,sample=sample,observation_id=captured)
 
     with ThreadPoolExecutor(max_workers=len(addresses)) as pool:
         results = list(pool.map(check,addresses))

@@ -158,7 +158,16 @@ def saved_selections(db):
     fields = ("family","address","name","evidence","saved_at","revision","label","note","visible")
     rows = db.execute("SELECT family,address,name,evidence,saved_at,revision,label,note,visible "
                       "FROM discovery_selections ORDER BY saved_at DESC,address,family")
-    return [dict(dict(zip(fields, row, strict=True)), saved_at=row[4].isoformat()) for row in rows]
+    result = []
+    for row in rows:
+        item = dict(zip(fields,row,strict=True))
+        item["saved_at"] = item["saved_at"].isoformat()
+        # Keep the original standing separate from the deliberate budget choices in this receipt.
+        for key in ("first_budget_review","budget_review"):
+            if key in item["evidence"]:
+                item[key] = item["evidence"].pop(key)
+        result.append(item)
+    return result
 
 
 def workspace():
@@ -170,7 +179,17 @@ def workspace():
             "SELECT id::text,revision,address,name,budget_usd::text,entry_usd::text,policy "
             "FROM discovery_drafts ORDER BY updated_at DESC,id"
         )]
-        return dict(period=period, revision=revision, preferences=prefs, selections=saved_selections(db), drafts=drafts)
+        linked_runs = [dict(zip(("run_id","draft_id","draft_revision","address","name","source","start_ms"),r,strict=True))
+                       for r in db.execute("""
+            SELECT r.id::text, d.id::text, (r.config->'draft'->>'revision')::integer,
+                   r.config->>'leader', r.config->'draft'->>'name', r.config->>'source',
+                   (r.config->>'start_ms')::bigint
+            FROM shadow_runs r JOIN discovery_drafts d ON r.config->'draft'->>'id'=d.id::text
+            WHERE r.config->>'mode'='shadow' AND r.config->>'source' IN ('public','replay')
+            ORDER BY (r.config->>'start_ms')::bigint DESC, r.id
+        """)]
+        return dict(period=period, revision=revision, preferences=prefs, selections=saved_selections(db),
+                    drafts=drafts,linked_runs=linked_runs)
 
 
 def capture(evidence, kind):
@@ -230,6 +249,39 @@ def save_observation(body):
         if not latest or latest[0] != digest:
             raise WorkspaceError(409, "This standing changed or expired. Refresh and review it before saving.")
         return insert_selection(db, dict(latest[1],observation_id=digest))
+
+
+def save_budget_review(body):
+    address = address_value(body.get("address"))
+    revision = revision_value(body.get("revision"))
+    token = body.get("observation_id")
+    if set(body) != {"address","revision","observation_id"} or not (
+            isinstance(token,str) and re.fullmatch(r"[a-f0-9]{64}",token)):
+        raise WorkspaceError(400,"Choose one recorded budget decision for this saved Predictions wallet.")
+    with connect() as db:
+        row = db.execute("SELECT address,family,name,revision,visible,evidence FROM discovery_selections "
+                         "WHERE family='predictions' AND address=%s FOR UPDATE",(address,)).fetchone()
+        if not row:
+            raise WorkspaceError(404,"Save this Predictions trader before attaching a budget decision.")
+        evidence = row[-1]
+        if evidence.get("budget_review",{}).get("observation_id") == token:
+            return selection_receipt(row[:-1])
+        if row[3] != revision:
+            raise WorkspaceError(409,"The saved selection changed. Read the current decision before updating.")
+        recorded = db.execute("SELECT evidence FROM discovery_observations WHERE id=%s AND kind='budget' "
+                              "AND family='predictions' AND address=%s",(token,address)).fetchone()
+        if not recorded:
+            raise WorkspaceError(409,"The budget receipt expired or belongs to another wallet. Run the check again.")
+        original = recorded[0]
+        decision = {key:original[key] for key in ("budget_usd","entry_usd","policy","status","reason","observed_at","source")}
+        decision.update(observation_id=token,market=original.get("market"),
+                        minimum_cost=(original.get("book") or {}).get("minimum_cost"))
+        evidence.setdefault("first_budget_review",decision)
+        evidence["budget_review"] = decision
+        updated = db.execute("UPDATE discovery_selections SET evidence=%s, revision=revision+1 "
+                             "WHERE family='predictions' AND address=%s RETURNING address,family,name,revision,visible",
+                             (Jsonb(evidence),address)).fetchone()
+        return selection_receipt(updated)
 
 
 def edit_selection(body):

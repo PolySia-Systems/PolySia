@@ -123,6 +123,8 @@ class PostgresTests(unittest.TestCase):
         with patch.object(store, "connect", scoped):
             with scoped() as db:
                 store.create_schema(db)
+                from polysia import shadow_store
+                shadow_store.create_schema(db)
             body = store.draft_definition(draft())
             with self.assertRaises(WorkspaceError):
                 store.save_draft(body)

@@ -139,7 +139,7 @@ class Ledger:
         cash = self.cash
         reserved = sum((amount for _, _, amount, _ in self.pending.values()), Decimal(0))
         receivable = sum((h.receivable for h in self.holdings.values()), Decimal(0))
-        return dict(cash_usd=period_amount(cash), reserved_usd=period_amount(reserved), spendable_usd="0" if self.disputes else period_amount(cash - reserved),
+        return dict(disputed=bool(self.disputes), cash_usd=period_amount(cash), reserved_usd=period_amount(reserved), spendable_usd="0" if self.disputes else period_amount(cash - reserved),
                     receivable_usd=period_amount(receivable), pending_intents=len(self.pending),
                     allocated_usd=period_amount(self.allocated), buy_gross_usd=period_amount(self.buys),
                     sale_gross_usd=period_amount(self.sales), fees_usd=period_amount(self.fees), returned_usd=period_amount(self.returned),
@@ -175,6 +175,35 @@ def check_cash_receipts(rows, stop):
         if recorded != booked.cash:
             issues[seq] = "The posted cash receipt disagrees with cash reconstructed in journal posting order."
     return issues, dict(compared=checked, missing=missing)
+
+
+def interval_decisions(db, run_id, start, stop, opening, closing, flows, checks, activated_ms):
+    groups = db.execute("""
+        SELECT kind,
+               CASE WHEN kind='skipped' THEN COALESCE(evidence->>'reason','Reason unavailable')
+                    WHEN jsonb_typeof(evidence->'result'->'fills')='array'
+                    THEN CASE WHEN jsonb_array_length(evidence->'result'->'fills')>0 THEN 'filled' ELSE 'unfilled' END
+               END AS reason, count(*)
+        FROM shadow_journal WHERE run_id=%s AND occurred_ms >= %s AND occurred_ms < %s
+          AND kind IN ('matched','skipped')
+        GROUP BY 1,2 ORDER BY count(*) DESC,2
+    """,(run_id,start,stop)).fetchall()
+    counts = {reason:count for kind,reason,count in groups if kind=="matched"}
+    skips = [dict(reason=reason,count=count) for kind,reason,count in groups if kind=="skipped"]
+    net = None
+    if activated_ms >= stop:
+        basis = "The run had not started during this UTC interval."
+    elif not flows or checks["missing"] or None in counts:
+        basis = "The period journal or its expected cash receipts are incomplete."
+    elif any(boundary["pending_intents"] or Decimal(boundary["receivable_usd"]) or boundary["disputed"]
+             or any(Decimal(asset["open_units"]) for asset in boundary["assets"].values())
+             for boundary in (opening,closing)):
+        basis = "Unmarked holdings, unsettled proceeds, a dispute or a pending intent prevent a complete interval result."
+    else:
+        net = period_amount(Decimal(flows["cash_usd"]) - Decimal(flows["allocated_usd"]))
+        basis = "Recorded simulated cash change after fees, excluding allocated capital. Both boundaries are clear."
+    return dict(filled_orders=counts.get("filled",0),unfilled_orders=counts.get("unfilled",0),skipped=skips,
+                follower_result_usd=net,result_basis=basis)
 
 
 def period_evidence(db, run_id, first, last, *, activated_ms):
@@ -218,7 +247,8 @@ def period_evidence(db, run_id, first, last, *, activated_ms):
         key: period_amount(Decimal(closing[key]) - Decimal(opening[key]))
         for key in ("allocated_usd", "buy_gross_usd", "sale_gross_usd", "fees_usd", "returned_usd", "cash_usd")
     }
-    return dict(first_utc=first, last_utc=last, start_ms=start, end_exclusive_ms=stop,
+    decisions = interval_decisions(db,run_id,start,stop,opening,closing,flows,checks,activated_ms)
+    return dict(first_utc=first, last_utc=last, start_ms=start, end_exclusive_ms=stop,decision_summary=decisions,
                 opening=opening, closing=closing, activity=flows, evidence_issue=issue, cash_receipts=checks,
                 opening_cash_usd=opening["cash_usd"] if opening else None,
                 closing_cash_usd=closing["cash_usd"] if closing else None,
