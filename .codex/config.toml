@@ -8,4 +8,4 @@ model_reasoning_effort = "xhigh"
 [agents]
 enabled = true
 default_subagent_model = "gpt-6.2-sol"
-default_subagent_reasoning_effort = "xhigh"
+default_subagent_reasoning_effort = "high"

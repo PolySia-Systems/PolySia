@@ -100,7 +100,8 @@ The same archive builder is available while the website is stopped. On the insta
 | [docs/technical-baseline.md](docs/technical-baseline.md) | Qualified runtime, compatibility and source limitations |
 | [docs/capabilities.md](docs/capabilities.md) | Task-specific skill/tool choices, provenance and installation proof |
 | [.codex/config.toml](.codex/config.toml) | Project model preferences and support-agent routing |
-| [.codex/agents/polysia-executor.toml](.codex/agents/polysia-executor.toml) | Executor role definition |
+| [.codex/agents/polysia-routine-executor.toml](.codex/agents/polysia-routine-executor.toml) | Routine executor role (Sol xhigh) |
+| [.codex/agents/polysia-executor.toml](.codex/agents/polysia-executor.toml) | Complex/core executor role (Astra high) |
 | [.codex/agents/polysia-reviewer.toml](.codex/agents/polysia-reviewer.toml) | Reviewer role definition; instructions alone are not a security sandbox |
 
 Third-party skill bodies are not included. Install reviewed, pinned, stage-relevant skills through the supported route; repo-local skill assets normally belong in `.agents/skills/`. Record proven installations in the existing capability lock manifest. Do not install a whole overlapping ecosystem just to complete a checklist.

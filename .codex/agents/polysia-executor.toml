@@ -1,5 +1,5 @@
 name = "polysia_executor"
-description = "Implement one bounded PolySia work packet and produce a reproducible candidate with raw acceptance evidence."
+description = "Implement a complex, consequential or high-risk PolySia work packet (including protected financial, authority, recovery, security and shared architectural boundaries); produce reproducible acceptance evidence."
 model = "gpt-6.2-astra"
 model_reasoning_effort = "high"
 developer_instructions = """
