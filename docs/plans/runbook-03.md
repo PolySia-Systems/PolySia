@@ -1,8 +1,8 @@
 # PolySia | Runbook 03 — Account Integration, Live Qualification & Final Product Delivery
 
-**Revision:** 1.1 — Final consolidated plan after external-proposal challenge and executor walkthrough, 2026-12-05  
-**Status:** READY FOR OWNER ASSIGNMENT ONLY AFTER RB02 ACCEPTANCE AND ADOPTION. No automatic execution or financial authority. Independent execution review remains due at the specified gates.  
-**Scope:** One coordinated mission covering M3, M4 and the remaining main-product obligations of M5.  
+**Revision:** 1.1 — Final consolidated plan after external-proposal challenge and executor walkthrough, 2026-12-05\
+**Status:** READY FOR OWNER ASSIGNMENT ONLY AFTER RB02 ACCEPTANCE AND ADOPTION. No automatic execution or financial authority. Independent execution review remains due at the specified gates.\
+**Scope:** One coordinated mission covering M3, M4 and the remaining main-product obligations of M5.\
 **Authority:** This document does not grant private access, signing, paid consumption, funded execution, or permission to interrupt Runbook 02.
 
 ## 1. Mission, authority and completion

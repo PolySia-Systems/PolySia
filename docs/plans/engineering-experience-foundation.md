@@ -1,7 +1,7 @@
 # PolySia | Engineering & Experience Foundation
 
-**Final planning revision: 1.6 · Engineering and experience assignment · 6 December 2026 (Asia/Tehran)**  
-**Sequence:** Complete Runbook 02 v1.7 → execute this assignment → accept and install its qualified result → separately assign Runbook 03 v1.1.  
+**Final planning revision: 1.6 · Engineering and experience assignment · 6 December 2026 (Asia/Tehran)**\
+**Sequence:** Complete Runbook 02 v1.7 → execute this assignment → accept and install its qualified result → separately assign Runbook 03 v1.1.\
 **Readiness:** One integrated replacement for the supplied v1.5 and earlier planning texts, incorporating the opening problem-to-execution principles, binding Owner Directive and subsequent experience, content and capability requirements. Author review and the independent proposal verdict apply to the exact delivered file identity and accompany delivery. Adopt those accepted bytes for an explicitly authorized assignment; do not execute competing versions. Planning acceptance establishes no installed-product result or execution authority.
 
 ## Assignment
