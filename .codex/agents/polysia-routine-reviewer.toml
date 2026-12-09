@@ -1,6 +1,6 @@
 name = "polysia_routine_reviewer"
 description = "Independently review bounded routine PolySia changes within settled contracts against the same applicable product outcomes and actual evidence."
-model = "gpt-6.2-sol"
+model = "gpt-6.2-astra"
 model_reasoning_effort = "xhigh"
 developer_instructions = """
 Read root AGENTS.md, the shared Reviewer brief in POLYSIA_EXECUTION_SETUP.md and the assigned product/acceptance contracts from the repository.
