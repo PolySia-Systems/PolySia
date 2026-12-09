@@ -1,8 +1,8 @@
 # PolySia | Redundancy, Efficiency & Native Leverage
 
-**Status:** Proposed execution annex to Engineering & Experience Foundation 1.6; storage is not activation.  
-**Repository:** [PolySia-Systems/PolySia](https://github.com/PolySia-Systems/PolySia)  
-**Evidence baseline:** [`1988e9ce47d514271d1456760e9bf3aa1827f841`](https://github.com/PolySia-Systems/PolySia/commit/1988e9ce47d514271d1456760e9bf3aa1827f841), rechecked 9 December 2026.  
+**Status:** Proposed execution annex to Engineering & Experience Foundation 1.6; storage is not activation.\
+**Repository:** [PolySia-Systems/PolySia](https://github.com/PolySia-Systems/PolySia)\
+**Evidence baseline:** [`1988e9ce47d514271d1456760e9bf3aa1827f841`](https://github.com/PolySia-Systems/PolySia/commit/1988e9ce47d514271d1456760e9bf3aa1827f841), rechecked 9 December 2026.\
 **Sequence:** Close Runbook 02 truthfully -> adopt the authorized Foundation -> independently qualify its outcome -> separately authorize Runbook 03.
 
 ## 1. Problem, objective and required result
