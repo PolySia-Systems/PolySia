@@ -13,6 +13,11 @@ test("workspace destinations, keyboard entry and operator controls survive narro
     await expect(page.getByRole("link", {name: "Skip to operations"})).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("main")).toBeFocused();
+    const grafana = page.getByRole("link", {name: "Open Grafana in a new tab"});
+    if (await grafana.count()) {
+      await page.keyboard.press("Tab");
+      await expect(grafana).toBeFocused();
+    }
     await page.keyboard.press("Tab");
     await expect(page.getByRole("button", {name: "Prepare backup"})).toBeFocused();
     const layout = await workspace.evaluate(nav => ({
