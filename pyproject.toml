@@ -12,7 +12,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-test = ["hypothesis==6.170.39"]
+test = ["hypothesis==6.170.40"]
 operator = ["rich==15.0.0"]
 
 [tool.uv]
