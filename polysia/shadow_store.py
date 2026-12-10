@@ -63,11 +63,15 @@ def save(db, run_id, state):
     db.execute("UPDATE shadow_runs SET state=%s WHERE id=%s", (Jsonb(state), run_id))
 
 
+class ShadowRunNotFound(ValueError):
+    """The requested independent run is absent from the workspace."""
+
+
 def read(db, run_id, *, locked=False):
     row = db.execute("SELECT config,state FROM shadow_runs WHERE id=%s" + (" FOR UPDATE" if locked else ""),
                      (run_id,)).fetchone()
     if not row:
-        raise ValueError("Shadow run not found")
+        raise ShadowRunNotFound("Shadow run not found")
     return row
 
 

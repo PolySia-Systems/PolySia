@@ -28,9 +28,19 @@ def read_page(cursor=None):
         args = [started, started, key]
     with connect() as db:
         db.execute("SET TRANSACTION READ ONLY")
-        rows = db.execute("SELECT id,config,state FROM shadow_runs " + after +
-                          " ORDER BY (config->>'start_ms')::bigint DESC,id ASC LIMIT %s",
-                          [*args, RUN_PAGE_SIZE + 1]).fetchall()
+        rows = db.execute("""
+            SELECT page.id, to_jsonb(cfg), to_jsonb(status)
+            FROM (
+                SELECT id, config, state, (config->>'start_ms')::bigint AS started
+                FROM shadow_runs """ + after + """
+                ORDER BY started DESC, id LIMIT %s
+            ) AS page
+            CROSS JOIN LATERAL jsonb_to_record(page.config)
+                AS cfg(source text, leader text, policy text, start_ms bigint, draft jsonb)
+            CROSS JOIN LATERAL jsonb_to_record(page.state)
+                AS status(paused boolean, gap boolean, last_poll_ms bigint, pending jsonb, supervised boolean)
+            ORDER BY page.started DESC, page.id
+        """, [*args, RUN_PAGE_SIZE + 1]).fetchall()
     page = rows[:RUN_PAGE_SIZE]
     next_cursor = None
     if len(rows) > RUN_PAGE_SIZE:

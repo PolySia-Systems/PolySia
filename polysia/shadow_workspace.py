@@ -5,7 +5,7 @@ from uuid import UUID
 from polysia.shadow import report
 from polysia.shadow_cycle import control
 from polysia.shadow_directory import read_page
-from polysia.shadow_store import activate_draft, subscribe
+from polysia.shadow_store import ShadowRunNotFound, activate_draft, subscribe
 from polysia.workspace_http import WorkspaceError
 
 ROUTES = {"runs": "GET", "run": "GET", "run-export": "GET", "activate": "POST",
@@ -58,14 +58,19 @@ def dispatch(name, fields):
     elif set(fields) != {"run"}:
         raise WorkspaceError(400,"One Shadow run identifier is required.")
     run = identifier(fields["run"])
+    if name in ("supervise", "unsupervise"):
+        try:
+            subscribe(run, name == "supervise")
+            return report(run)
+        except ShadowRunNotFound as exc:
+            raise WorkspaceError(404, str(exc)) from exc
+        except ValueError as exc:
+            raise WorkspaceError(409, str(exc)) from exc
     try:
         result = report(run, export=name == "run-export", dates=dates)
     except ValueError as exc:
         raise WorkspaceError(404, str(exc)) from exc
     try:
-        if name in ("supervise", "unsupervise"):
-            subscribe(run, name == "supervise")
-            return report(run)
         if name in ("pause","resume"):
             if result["config"]["source"] != "public":
                 raise WorkspaceError(409,"Use the explicit replay clock in the operator command for replay runs.")

@@ -47,10 +47,9 @@ def quarantined_future_sale(scope, event):
 
 def omitted_sale(lot, event):
     observed = event["source_ms"]
-    if observed <= lot.get("omitted_sale_through_ms", 0) or (
-            lot.get("omitted_sales") and sale_identity(event) in lot["omitted_sales"]):
-        return True
-    return quarantined_future_sale(lot, event)
+    return observed <= lot.get("omitted_sale_through_ms", 0) or (
+        bool(lot.get("omitted_sales")) and sale_identity(event) in lot["omitted_sales"]
+    )
 
 
 def remember_omitted_sale(lot, event, max_age_ms):
@@ -70,8 +69,9 @@ def remember_omitted_sale(lot, event, max_age_ms):
         return
     recent = {key: when for key, when in lot.get("omitted_sales", {}).items() if oldest <= when <= event["received_ms"]}
     if oldest <= observed:
-        if len(recent) < 64 or sale_identity(event) in recent:
-            recent[sale_identity(event)] = observed
+        identity = sale_identity(event)
+        if len(recent) < 64 or identity in recent:
+            recent[identity] = observed
         else:
             # At a full page of still-actionable omissions, fail closed for this
             # holding through their latest source time. Other holdings keep their slots.

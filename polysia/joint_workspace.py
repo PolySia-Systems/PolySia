@@ -26,9 +26,9 @@ def step(run, version):
     # request constructs its next engine on a different thread. Reuse one spawned
     # process with one main thread. The durable SQL fence still owns each posting.
     global match_pool
-    current = joint_shadow.report(run)
-    joint_shadow.check_view(current["state"], version)
-    if not current["state"]["pending"]:
+    state, _ = joint_shadow.replay_progress(run)
+    joint_shadow.check_view(state, version)
+    if not state["pending"]:
         joint_shadow.advance(run, expected=version)
         return
     if not MATCH_SLOT.acquire(blocking=False):
@@ -126,10 +126,11 @@ def dispatch(name, fields):
             else:
                 joint_shadow.control(run, name.removeprefix("joint-"), fields.get("member"),
                                      expected=fields["version"])
+        if fields.get("compact") is True:
+            state, finished = joint_shadow.replay_progress(run)
+            return dict(shared_account_id=str(run), version=joint_shadow.state_version(state), finished=finished)
         result = joint_shadow.report(run)
         result["version"] = joint_shadow.state_version(result["state"])
-        if fields.get("compact") is True:
-            return {k:result[k] for k in ("shared_account_id","version","finished")}
         return result
     except joint_shadow.SharedAccountMissing as error:
         raise WorkspaceError(404, "The selected shared account was not found.") from error
