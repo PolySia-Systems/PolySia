@@ -136,21 +136,6 @@ def _save(db, run, state):
     db.execute("UPDATE shadow_shared_accounts SET state=%s WHERE id=%s", (Jsonb(state), run))
 
 
-def replay_progress(run):
-    """Read the fenced view and completion state without transferring the replay tape."""
-    validate_mode()
-    with connect() as db:
-        row = db.execute("""
-            SELECT state, CASE WHEN config->>'mode' = 'joint_shadow_replay'
-                               THEN jsonb_array_length(config->'schedule') END
-            FROM shadow_shared_accounts WHERE id=%s
-        """, (run,)).fetchone()
-    if row is None:
-        raise SharedAccountMissing("Joint replay not found")
-    state, steps = row
-    return state, steps is not None and state["cursor"] == steps and not state["pending"]
-
-
 def report(run):
     validate_mode()
     with connect() as db:

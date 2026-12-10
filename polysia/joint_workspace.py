@@ -8,7 +8,7 @@ from threading import BoundedSemaphore
 from uuid import UUID
 
 from polysia import joint_forward, joint_shadow
-from polysia.foundation import connect
+from polysia.foundation import connect, validate_mode
 from polysia.shadow_directory import RUN_PAGE_SIZE, parse_cursor
 from polysia.workspace_http import WorkspaceError, unique_pairs
 
@@ -21,12 +21,27 @@ MATCH_SLOT = BoundedSemaphore(1)
 match_pool = None
 
 
+def replay_progress(run):
+    """Read the fenced view and completion state without transferring the replay tape."""
+    validate_mode()
+    with connect() as db:
+        row = db.execute("""
+            SELECT state, CASE WHEN config->>'mode' = 'joint_shadow_replay'
+                               THEN jsonb_array_length(config->'schedule') END
+            FROM shadow_shared_accounts WHERE id=%s
+        """, (run,)).fetchone()
+    if row is None:
+        raise joint_shadow.SharedAccountMissing("Joint replay not found")
+    state, steps = row
+    return state, steps is not None and state["cursor"] == steps and not state["pending"]
+
+
 def step(run, version):
     # The pinned native matcher can crash a threaded web interpreter when a later
     # request constructs its next engine on a different thread. Reuse one spawned
     # process with one main thread. The durable SQL fence still owns each posting.
     global match_pool
-    state, _ = joint_shadow.replay_progress(run)
+    state, _ = replay_progress(run)
     joint_shadow.check_view(state, version)
     if not state["pending"]:
         joint_shadow.advance(run, expected=version)
@@ -127,7 +142,7 @@ def dispatch(name, fields):
                 joint_shadow.control(run, name.removeprefix("joint-"), fields.get("member"),
                                      expected=fields["version"])
         if fields.get("compact") is True:
-            state, finished = joint_shadow.replay_progress(run)
+            state, finished = replay_progress(run)
             return dict(shared_account_id=str(run), version=joint_shadow.state_version(state), finished=finished)
         result = joint_shadow.report(run)
         result["version"] = joint_shadow.state_version(result["state"])
