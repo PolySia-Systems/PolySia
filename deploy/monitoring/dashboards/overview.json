@@ -268,6 +268,35 @@
         },
         "overrides": []
       }
+    },
+    {
+      "id": 9,
+      "title": "Shadow scheduling and matching",
+      "description": "Five-minute counts from the worker. An idle scan saw no eligible subscription. A completed poll or matcher call needs its durable journal to establish an execution outcome.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "local-metrics"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 44,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (service_name, service_version, kind, scope, reason) (increase(polysia_operation_count_total{deployment_environment_name=\"${POLYSIA_PROJECT}\",polysia_mode=\"shadow\",kind=\"worker\",scope=~\"subscription_scan|shadow_poll|shadow_match\",service_version=~\"${release:regex}\"}[5m]))",
+          "legendFormat": "{{service_name}}  / {{scope}}  / {{reason}}  / {{service_version}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
     }
   ],
   "links": [
