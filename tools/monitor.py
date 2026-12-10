@@ -1,0 +1,87 @@
+"""Install the private Grafana companion for one verified local product project."""
+
+import json
+import os
+from pathlib import Path
+import secrets
+import stat
+import subprocess
+import sys
+
+from ops import ROOT, InstallError, present
+
+
+DIRECTORY = ROOT / "deploy" / "monitoring"
+MARKER_WRITER = """import json, os, sys
+from pathlib import Path
+p = Path('/state/monitoring.json')
+b = json.dumps({'project':sys.argv[1], 'port':int(sys.argv[2])}).encode()
+if not p.exists() or p.read_bytes() != b:
+    with open('/state/.monitoring-' + str(os.getpid()), 'xb') as f:
+        f.write(b)
+        os.fchmod(f.fileno(), 0o444)
+        f.flush()
+        os.fsync(f.fileno())
+        tmp = f.name
+    os.replace(tmp, p)
+"""
+
+
+def credential(project):
+    base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    folder = base / "polysia" / project
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    metadata = folder.lstat()
+    if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.getuid() or metadata.st_mode & 0o077:
+        raise InstallError("Store the Grafana sign-in file in the operator's private state directory.")
+    path = folder / "grafana-password"
+    if not path.exists():
+        existing = subprocess.check_output(["docker", "volume", "ls", "-q", "--filter",
+                                            f"name=^{project}-monitor_grafana$"], text=True, timeout=10)
+        if existing.strip():
+            raise InstallError("Recover the original operator sign-in file for this monitoring installation.")
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o400)
+        except FileExistsError:
+            pass
+        else:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(secrets.token_urlsafe(36).encode() + b"\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+                # Container UID 472 can read the single file mounted from its operator-only directory.
+                os.fchmod(stream.fileno(), 0o444)
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o222
+            or info.st_nlink != 1 or info.st_size < 32):
+        raise InstallError("Recover the protected Grafana operator sign-in file before retrying.")
+    return path
+
+
+def provision(project, port):
+    monitor_port = os.getenv("POLYSIA_MONITOR_PORT") or str(int(port) + 1)
+    if not monitor_port.isascii() or not monitor_port.isdecimal() or not 1 <= int(monitor_port) <= 65535 or int(monitor_port) == int(port):
+        raise InstallError("Choose a distinct available loopback POLYSIA_MONITOR_PORT between 1 and 65535.")
+    password = credential(project)
+    monitor = project + "-monitor"
+    env = dict(os.environ, POLYSIA_PROJECT=project, POLYSIA_MONITOR_PORT=monitor_port,
+               POLYSIA_MONITOR_SECRET=str(password))
+    command = ["docker", "compose", "--ansi", "never", "--env-file", os.devnull, "-f",
+               str(DIRECTORY / "compose.yaml"), "--project-name", monitor]
+    present("Running", "Preparing the private monitoring services and Grafana overview.", stream=sys.stderr)
+    try:
+        subprocess.run(command + ["build", "grafana"], env=env, check=True, timeout=600)
+        subprocess.run(command + ["up", "-d", "--wait", "--wait-timeout", "130"], env=env, check=True, timeout=600)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise InstallError("Monitoring setup is incomplete. Check the monitoring project's service logs and repeat Quick Install.") from exc
+    state = project + "_update-state"
+    info = json.loads(subprocess.check_output(["docker", "volume", "inspect", state], timeout=10))[0]
+    if (info["Driver"] != "local" or info.get("Options") or info["Labels"].get("com.docker.compose.project") != project
+            or info["Labels"].get("com.docker.compose.volume") != "update-state"):
+        raise InstallError("The update-state volume does not belong to this workspace.")
+    subprocess.run(["docker", "run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
+                    "--security-opt", "no-new-privileges", "--user", "0:0", "--mount",
+                    f"type=volume,source={state},target=/state", "--entrypoint", "python",
+                    project + "-app", "-B", "-c", MARKER_WRITER, project, monitor_port],
+                   check=True, timeout=30)
+    return int(monitor_port), password

@@ -12,7 +12,7 @@ On the supported Linux x86_64 host, open the trusted release directory exported 
 python3 tools/ops.py install
 ```
 
-The installer builds the locked runtime, initializes PostgreSQL, starts both application services and checks their release and Shadow readiness. It prints the workspace address. On the owner laptop, open the protected tunnel with `.\tools\connect.ps1 -Server YOUR_HELSINKI_ALIAS`. After an interruption, repeat Quick Install from the same directory using the same project and port. Use the [staged update and recovery route](docs/recovery.md) to change an existing release.
+The installer builds the locked runtime, initializes PostgreSQL, provisions local Grafana, starts both application services and checks their release and Shadow readiness. It reports monitoring failures separately. It prints the workspace address. On the owner laptop, open the protected tunnel with `.\tools\connect.ps1 -Server YOUR_HELSINKI_ALIAS`. After an interruption, repeat Quick Install from the same directory using the same project and port. The Grafana port defaults to the workspace port plus one. Set `POLYSIA_MONITOR_PORT` when you need a different loopback port. Use the [staged update and recovery route](docs/recovery.md) to change an existing release.
 
 ## Start
 

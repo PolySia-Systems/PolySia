@@ -137,6 +137,13 @@ def install(project, port):
         raise InstallError("The installed release differs. Use Operations and the staged update route.")
 
     setup(project)
+    from monitor import provision
+    monitoring_failure = None
+    try:
+        monitor_port, sign_in = provision(project, port)
+    except (OSError, ValueError, subprocess.SubprocessError, InstallError) as exc:
+        monitoring_failure = str(exc) if isinstance(exc, InstallError) else (
+            f"Monitoring setup failed ({type(exc).__name__}). Read its status and repeat Quick Install.")
     present("Running", "Starting the workspace and supervised Shadow worker.", stream=sys.stderr)
     compose(project, "up", "-d", "--wait", "--wait-timeout", "90", "app", "shadow-worker")
     state = status(project, port)
@@ -155,6 +162,9 @@ def install(project, port):
         raise InstallError("The app and worker images differ. Inspect the release before retrying.")
     present("OK", f"{project} ready in {monotonic()-started:.1f} s | Shadow | schema {state['schema']} | {revision}")
     present("OK", f"Open http://127.0.0.1:{port}/ through the workspace SSH tunnel.")
+    if monitoring_failure:
+        raise InstallError(monitoring_failure)
+    present("OK", f"Grafana is on loopback port {monitor_port}. Operator sign-in file: {sign_in}")
 
 
 def _health_body(stream):
@@ -256,6 +266,7 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.modules.setdefault("ops", sys.modules[__name__])
     try:
         sys.exit(main())
     except KeyboardInterrupt:
