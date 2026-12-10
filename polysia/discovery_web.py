@@ -8,7 +8,9 @@ STATIC = Path(__file__).with_name("static")
 ASSETS = {
     "/assets/appearance.js": ("appearance.js", "text/javascript; charset=utf-8"),
     "/assets/dm-sans.woff2": ("dm-sans.woff2", "font/woff2"),
-    "/assets/mark.svg": ("mark.svg", "image/svg+xml"),
+    "/assets/symbol-on-dark.svg": ("symbol-on-dark.svg", "image/svg+xml"),
+    "/assets/wordmark-on-dark.svg": ("wordmark-on-dark.svg", "image/svg+xml"),
+    "/assets/favicon-32.png": ("favicon-32.png", "image/png"),
 }
 
 

@@ -14,7 +14,7 @@
 .forward-workspace a,.forward-details summary {display:inline-flex;align-items:center;min-height:var(--ps-control-height)}
 .forward-workspace li {list-style:none;padding:.55rem 0;border-bottom:1px solid var(--ps-rule)}
 .forward-balance {border:1px solid var(--ps-plum);padding:0 1.3rem 1.3rem;overflow:hidden}
-.forward-balance>div:first-child {margin:0 -1.3rem 1rem;background:var(--ps-plum);color:var(--ps-paper);padding:1rem 1.3rem}
+.forward-balance>div:first-child {margin:0 -1.3rem 1rem;background:var(--ps-plum);color:var(--ps-on-plum);padding:1rem 1.3rem}
 .forward-balance>div:first-child p {color:var(--ps-on-plum-muted);margin:.2rem 0 0;font-size:.85rem}
 .forward-balance>p {max-width:70ch}
 .forward-ledger {display:flex;flex-wrap:wrap;gap:.8rem 2rem;margin:1rem 0}

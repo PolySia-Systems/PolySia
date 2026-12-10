@@ -2,6 +2,8 @@
 
 @import "../../polysia/static/tokens.css";
 
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
 @font-face {font-family:"DM Sans";src:url("/assets/dm-sans.woff2") format("woff2");font-weight:100 1000;font-display:swap}
 @theme static {
   --font-sans:var(--ps-font);

@@ -25,7 +25,7 @@ test("public cross-instrument research and bounded same-budget assessment",{tag:
   await page.getByText("Check a simulation budget",{exact:true}).click();
   await page.getByLabel("Total simulation budget (USD)").fill("3.27");
   await page.getByLabel("Per-entry allowance (USD)").fill("3.27");
-  await page.getByLabel("Holding preference").selectOption("exit_on_later_sale");
+  await page.getByLabel("Simulation exit rule").selectOption("exit_on_later_sale");
   await page.getByRole("button",{name:"Check selected traders"}).click();
   const assessment=page.getByRole("region",{name:"Budget assessment"});
   await expect(assessment).toContainText("1 assessed",{timeout:35000});
@@ -37,7 +37,7 @@ test("public cross-instrument research and bounded same-budget assessment",{tag:
   if(await build.count()){
     await build.click();await expect(page.getByLabel("Budget (USD)",{exact:true})).toHaveValue("3.27");
     await expect(page.getByLabel("Per entry (USD)")).toHaveValue("3.27");
-    await expect(page.getByLabel("Exit rule")).toHaveValue("exit_on_later_sale");
+    await expect(page.getByRole("combobox",{name:"Exit rule",exact:true})).toHaveValue("exit_on_later_sale");
   } else await expect(assessment.getByRole("link",{name:"Review existing drafts"})).toHaveAttribute("href","/saved");
   expect(errors).toEqual([]);
 });

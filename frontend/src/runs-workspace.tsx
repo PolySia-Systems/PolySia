@@ -79,6 +79,7 @@ function RunDetail({id,revision,onInspect}:{id:string;revision:number;onInspect:
       {r.latest_decision && <><h4>Latest decision</h4><p>{r.latest_decision.kind.replaceAll("_"," ")} · {r.latest_decision.evidence.reason} {utc(r.latest_decision.occurred_ms)}</p></>}
       {s.gap && r.last_gap && <p>Observation gap · {r.last_gap.evidence.reason || "Review required"}</p>}
       <p>Fixed entry ${c.entry} · {c.fee_model}. {c.settlement_model}.</p><p>Amounts in simulated USD. {r.valuation}</p>
+      {c.source==="public" && s.supervised && <p>Stopping monitoring pauses new entries. Existing positions stay open.</p>}
       <div className="run-actions">{c.source==="public" && <>
         <button disabled={busy || loading || !!error || s.capacity_reached || s.intent_limit || !!Object.keys(s.disputes ?? {}).length}
           onClick={()=>void control(s.paused || s.gap ? "resume" : "pause")}>{s.paused || s.gap ? "Resume new entries" : "Pause new entries"}</button>
