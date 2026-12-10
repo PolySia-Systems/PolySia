@@ -3,6 +3,7 @@
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from time import monotonic
 from urllib.parse import parse_qs, urlsplit
 
 from polysia import diagnostics, discovery_web, workspace_api
@@ -33,6 +34,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status_code)
         reference = diagnostics.reference()
         if reference:
+            self.send_header("Server-Timing", f"app;dur={(monotonic() - self.request_started) * 1000:.3f}")
             self.send_header("X-PolySia-Reference", reference)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
@@ -56,6 +58,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self, method):
         path = urlsplit(self.path).path
+        self.request_started = monotonic()
         with diagnostics.operation("request", diagnostics.http_scope(path)):
             self.route(method, path)
 

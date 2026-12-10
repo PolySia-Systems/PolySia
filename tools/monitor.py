@@ -86,6 +86,7 @@ def provision(project, port, *, stop=False, quiet=False):
     alerting = password.parent / "alerting"
     for folder, template in (
         (dashboards, DIRECTORY / "dashboards" / "overview.json"),
+        (dashboards, DIRECTORY / "dashboards" / "trace.json"),
         (alerting, DIRECTORY / "provisioning" / "alerting" / "workspace.yaml"),
     ):
         folder.mkdir(mode=0o755, exist_ok=True)

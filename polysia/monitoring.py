@@ -61,7 +61,12 @@ def enable(service):
         diagnostics.configure(trace, metrics, emit)
         from polysia import shadow_match_worker
         shadow_match_worker.observe_match = diagnostics.operation
-        metrics.get_meter("polysia.runtime").create_observable_gauge(
+        meter = metrics.get_meter("polysia.runtime")
+        if service == "polysia-app":
+            meter.create_observable_gauge(
+                "polysia.database.lock_waiters", callbacks=[_lock_waiters], unit="{session}",
+                description="Other active sessions of the workspace role waiting on a PostgreSQL lock.")
+        meter.create_observable_gauge(
             "polysia.runtime.collecting", callbacks=[_heartbeat], unit="1",
             description="The instrumented process can collect metrics. Independently verify its useful progress.")
     except Exception:
@@ -71,3 +76,21 @@ def enable(service):
 def _heartbeat(_options):
     from opentelemetry.metrics import Observation
     return [Observation(1)]
+
+
+def _lock_waiters(_options):
+    import psycopg
+    from opentelemetry.metrics import Observation
+
+    # Optional background observation. Only this database/role and an aggregate cross the boundary.
+    try:
+        with psycopg.connect(connect_timeout=2, autocommit=True, application_name="polysia-monitoring",
+                            options="-c default_transaction_read_only=on -c statement_timeout=500") as db:
+            count, = db.execute("""
+                SELECT count(*) FROM pg_stat_activity
+                WHERE datname=current_database() AND usename=current_user AND pid<>pg_backend_pid()
+                      AND state='active' AND wait_event_type='Lock'
+            """).fetchone()
+        return [Observation(count)]
+    except psycopg.Error:
+        return []

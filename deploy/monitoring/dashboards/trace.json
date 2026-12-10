@@ -1,0 +1,62 @@
+{
+  "uid": "polysia-trace",
+  "title": "Operation trace",
+  "schemaVersion": 39,
+  "timezone": "utc",
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "type": "textbox",
+        "name": "trace",
+        "label": "Trace ID",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "query": "",
+        "options": []
+      }
+    ]
+  },
+  "links": [
+    {
+      "title": "Workspace monitoring",
+      "type": "link",
+      "url": "/d/polysia-overview/workspace-monitoring",
+      "keepTime": true
+    }
+  ],
+  "panels": [
+    {
+      "type": "traces",
+      "title": "Operation spans",
+      "description": "Read the measured service and operation duration. Open a span for its reference, reason and recorded stages.",
+      "id": 1,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 16
+      },
+      "datasource": {
+        "type": "tempo",
+        "uid": "local-traces"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "local-traces"
+          },
+          "queryType": "traceId",
+          "query": "${trace}"
+        }
+      ]
+    }
+  ]
+}

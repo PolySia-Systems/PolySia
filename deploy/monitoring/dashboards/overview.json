@@ -2,7 +2,7 @@
   "uid": "polysia-overview",
   "title": "Workspace monitoring",
   "schemaVersion": 41,
-  "version": 2,
+  "version": 3,
   "editable": false,
   "time": {
     "from": "now-30m",
@@ -93,7 +93,14 @@
           "unit": "short"
         },
         "overrides": []
-      }
+      },
+      "links": [
+        {
+          "title": "Investigate operation records",
+          "url": "/d/polysia-overview/workspace-monitoring?viewPanel=10&${__url_time_range}&var-release=${release:percentencode}",
+          "targetBlank": false
+        }
+      ]
     },
     {
       "id": 3,
@@ -122,7 +129,14 @@
           "unit": "s"
         },
         "overrides": []
-      }
+      },
+      "links": [
+        {
+          "title": "Investigate operation records",
+          "url": "/d/polysia-overview/workspace-monitoring?viewPanel=10&${__url_time_range}&var-release=${release:percentencode}",
+          "targetBlank": false
+        }
+      ]
     },
     {
       "id": 4,
@@ -296,6 +310,121 @@
           "unit": "short"
         },
         "overrides": []
+      },
+      "links": [
+        {
+          "title": "Investigate operation records",
+          "url": "/d/polysia-overview/workspace-monitoring?viewPanel=10&${__url_time_range}&var-release=${release:percentencode}",
+          "targetBlank": false
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Operation records",
+      "type": "logs",
+      "description": "Expand a record to see its reason, scope, reference and View operation trace. The selected time and release bound the search. Up to 50 records. Successful health probes and idle scans have no local record.",
+      "datasource": {
+        "type": "victoriametrics-logs-datasource",
+        "uid": "local-logs"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 52,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "victoriametrics-logs-datasource",
+            "uid": "local-logs"
+          },
+          "queryType": "instant",
+          "expr": "\"deployment.environment.name\":=\"${POLYSIA_PROJECT}\" AND release:~\"^${release:regex}$\"",
+          "maxLines": 50
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true,
+        "showLogContextToggle": false,
+        "wrapLogMessage": false
+      }
+    },
+    {
+      "id": 11,
+      "title": "Database sessions waiting on locks",
+      "description": "Other active sessions of the same workspace role in this database, sampled every 15 seconds. A missing sample is unknown. Short waits can occur between samples.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "local-metrics"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 62,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "polysia_database_lock_waiters{deployment_environment_name=\"${POLYSIA_PROJECT}\",service_version=~\"${release:regex}\"}",
+          "legendFormat": "{{service_version}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 12,
+      "title": "Diagnostic storage components",
+      "description": "Compressed log and trace components, plus Prometheus head chunks and WAL. Check host free space for backups, temporary files and active partitions.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "local-metrics"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 62,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(vl_data_size_bytes{job=\"monitoring\",instance=\"logs:9428\"})",
+          "legendFormat": "Log data"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(vt_data_size_bytes{job=\"monitoring\",instance=\"traces:10428\"})",
+          "legendFormat": "Trace data"
+        },
+        {
+          "refId": "C",
+          "expr": "prometheus_tsdb_wal_storage_size_bytes{job=\"monitoring\"}",
+          "legendFormat": "Prometheus WAL"
+        },
+        {
+          "refId": "D",
+          "expr": "prometheus_tsdb_head_chunks_storage_size_bytes{job=\"monitoring\"}",
+          "legendFormat": "Prometheus head chunks"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
       }
     }
   ],
@@ -307,6 +436,14 @@
       "targetBlank": true,
       "includeVars": false,
       "keepTime": false
+    },
+    {
+      "title": "Investigate operation records",
+      "type": "link",
+      "url": "/d/polysia-overview/workspace-monitoring?viewPanel=10",
+      "includeVars": true,
+      "keepTime": true,
+      "targetBlank": false
     }
   ],
   "templating": {
@@ -331,6 +468,24 @@
           "text": "All",
           "value": "$__all"
         }
+      }
+    ]
+  },
+  "annotations": {
+    "list": [
+      {
+        "name": "Release collection appeared",
+        "enable": true,
+        "hide": false,
+        "iconColor": "#5794F2",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "local-metrics"
+        },
+        "expr": "group by (service_name, service_version) (polysia_runtime_collecting_ratio{deployment_environment_name=\"${POLYSIA_PROJECT}\",service_version=~\"${release:regex}\"}) unless group by (service_name, service_version) (polysia_runtime_collecting_ratio{deployment_environment_name=\"${POLYSIA_PROJECT}\",service_version=~\"${release:regex}\"} offset 1m)",
+        "step": "60s",
+        "titleFormat": "Release collection appeared",
+        "textFormat": "{{service_name}} \u00b7 {{service_version}}. First observed after a one-minute gap; confirm readiness in Operations."
       }
     ]
   }

@@ -17,11 +17,10 @@ datasources:
     jsonData:
       maxLines: 100
       derivedFields:
-        - name: trace_id
+        - name: Operation trace
           matcherType: label
           matcherRegex: trace_id
-          datasourceUid: local-traces
-          url: '$${__value.raw}'
+          url: '/d/polysia-trace/operation-trace?var-trace=$${__value.raw}'
           urlDisplayLabel: View operation trace
   - name: Operation traces
     uid: local-traces

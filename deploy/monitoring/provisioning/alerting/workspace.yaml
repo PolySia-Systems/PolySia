@@ -48,7 +48,7 @@ groups:
         noDataState: Alerting
         execErrState: Error
         annotations:
-          summary: Check diagnostic retention and host disk use. Preserve workspace data and its backup.
+          summary: Check both diagnostic storage targets and host free space. Preserve workspace data and its backup.
           __dashboardUid__: polysia-overview
           __panelId__: "8"
         labels: {service: storage}
@@ -59,7 +59,7 @@ groups:
             model:
               refId: A
               datasource: {type: prometheus, uid: local-metrics}
-              expr: 'min({job="monitoring",__name__=~"vl_free_disk_space_bytes|vt_free_disk_space_bytes"})'
+              expr: 'min((vl_free_disk_space_bytes{job="monitoring",instance="logs:9428"} or vt_free_disk_space_bytes{job="monitoring",instance="traces:10428"})) and on() (count(count by (instance) ((vl_free_disk_space_bytes{job="monitoring",instance="logs:9428"} or vt_free_disk_space_bytes{job="monitoring",instance="traces:10428"}))) == 2)'
               instant: true
               intervalMs: 15000
               maxDataPoints: 12
