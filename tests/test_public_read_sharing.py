@@ -2,7 +2,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from decimal import Decimal
-import os
+from tests.qa_database import database_enabled
 from threading import Barrier
 from types import SimpleNamespace
 import unittest
@@ -131,7 +131,7 @@ class InFlightLifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((a.list_activity.call_count, b.list_activity.call_count), (4, 1))
 
 
-@unittest.skipUnless(os.getenv("POLYSIA_SHADOW_TEST_DB") == "1", "requires isolated PostgreSQL and native matcher")
+@unittest.skipUnless(database_enabled("POLYSIA_SHADOW_TEST_DB"), "requires isolated PostgreSQL and native matcher")
 class IndependentFinancialDecisions(unittest.TestCase):
     def test_each_run_fills_its_own_budget_from_shared_public_input(self):
         foundation.initialize_schema()

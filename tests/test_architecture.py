@@ -30,11 +30,12 @@ def violations(sources):
     for name, source in sources.items():
         tree = ast.parse(source)
         imports[name] = set(imported_names(tree))
-        if name != "shadow_match":
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                    if node.func.attr in {"submit_order", "submit_order_list", "post_order", "post_orders"}:
-                        issues.append(f"{name}:{node.lineno} introduces a second submission path")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute):
+                native = node.attr in {"submit_order", "submit_order_list"}
+                sdk = node.attr in {"post_order", "post_orders"}
+                if sdk or (native and name != "shadow_match"):
+                    issues.append(f"{name}:{node.lineno} introduces a second submission path")
     # foundation initializes all schemas through local imports. Those imports are not invoked by
     # a worker opening its connection. Its eager imports still participate in the runtime graph.
     if "foundation" in sources:
@@ -66,7 +67,17 @@ class Architecture(unittest.TestCase):
     def test_application_graph_and_single_submission_boundary(self):
         sources = {p.stem: p.read_text(encoding="utf-8") for p in PACKAGE.glob("*.py")}
         self.assertEqual(violations(sources), [])
-        self.assertIn("self.submit_order(order)", sources["shadow_match"])
+        # Presence and effects of native submission are exercised through the
+        # real matching engine and durable journal in test_shadow_cycle.
+
+    def test_native_call_can_be_bound_without_allowing_a_second_submitter(self):
+        self.assertEqual(violations({"shadow_match": "def send(engine, approved):\n"
+                                   "    submit = engine.submit_order\n    submit(approved)"}), [])
+        for module, attribute in (("shadow_match", "post_order"), ("another_worker", "submit_order")):
+            with self.subTest(module=module, attribute=attribute):
+                source = f"def send(client, approved):\n    submit = client.{attribute}\n    submit(approved)"
+                self.assertEqual(violations({module: source}),
+                                 [f"{module}:2 introduces a second submission path"])
 
     def test_presentation_leak_through_helper_and_parallel_submitter_are_detected(self):
         deficient = {"shadow_cycle": "from polysia import extra_adapter",

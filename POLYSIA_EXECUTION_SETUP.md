@@ -30,7 +30,9 @@ If routine implementation reveals a consequential decision, protected boundary o
 
 Apply the Master Plan checkpoint, cumulative investigation and no-progress limits and stronger mission-specific bounds. Use two bounded correction rounds by default. Adapt permitted defaults with a recorded decision-changing reason and remaining allowance; changing route/session does not reset consumption. Change method on stalled work, isolate blockers and advance eligible independent work. Stop polish without material benefit; missing critical evidence stays open. Escalate only owner-only scope, authority, cost or irreversible decisions. On any consequential foundation change, obtain acknowledgment of the owning revision before affected work continues.
 
-In `tests/browser`, Playwright discovers all `*.spec.js`. The required Repository check runs `npm test -- --grep-invert @public-provider` after seeding its isolated database. Only cases that need current public provider data use the `@public-provider` tag. For either suite, set `POLYSIA_TEST_URL` to the candidate in a disposable nontrading namespace. Run the tagged suite there with `npm test -- --grep @public-provider`. These browser journeys can create or remove bookmarks, drafts and Shadow runs. The runner checks the application identity before running tests. It recognizes `polysia-ci` and projects with a separate `qa` name segment. For another disposable project, set `POLYSIA_TEST_PROJECT` to its exact name. The owner and generated recovery installations are always rejected. For offline UI checks, first build the candidate with the locked dependencies in `frontend/`, then run `npm run test:offline` in `tests/browser/`. Playwright renders the production bundle at an intercepted local origin using controlled research responses. Live development and rendering guidance belongs with the [design system](docs/design/identity.md).
+The required Repository check installs a Git archive through Quick Install. It runs native unittest discovery in the network-disabled test image, then seeds the isolated app and runs deterministic Chromium cases, including the offline production bundle. The browser receipt reconciles the unfiltered spec inventory with the executed cases. Only cases requiring current public data use the `@public-provider` tag. Use `npm test -- --grep @public-provider` in `tests/browser` for their separate qualification.
+
+Before enabling database fixtures or server-backed browser tests, verify physical isolation of the Compose resources, database, socket, app, worker, writers and credentials. Select the exact disposable project (`polysia-ci` or a `polysia-` name with a distinct `qa` segment), its loopback origin, and the intended 40-hex source revision from the exported build. Every installed suite and the Fast Refresh proxy check ready Shadow identity, Live disabled and embedded revision. Docker database test commands must explicitly pass the project and revision through to the test process in addition to the applicable opt-in flags. See the [required check](.github/workflows/ci.yml) for the locked test dependencies and exact environment. Offline intercepted fixtures can run independently without a server.
 
 ## Edit and test the workspace
 
@@ -48,7 +50,9 @@ npm --prefix tests/browser run test:offline
 For Fast Refresh, start or forward the loopback HTTP port of a disposable Shadow QA installation. In the example, the service at port 18767 must identify itself as `polysia-ui-qa` in `/health`. Substitute the actual QA project name and port. The dev server verifies its identity before proxying workspace reads and writes.
 
 ```sh
-POLYSIA_TEST_PROJECT=polysia-ui-qa POLYSIA_TEST_URL=http://127.0.0.1:18767 npm --prefix frontend run dev
+export POLYSIA_TEST_REVISION="$(git rev-parse HEAD)"  # the archived QA build
+export POLYSIA_TEST_PROJECT=polysia-ui-qa POLYSIA_TEST_URL=http://127.0.0.1:18767
+npm --prefix frontend run dev
 ```
 
 Open the loopback URL printed by Vite (default port 5173). Edit a mounted component under `frontend/src/` or the shared tokens under `polysia/static/tokens.css`. Check the live page and its browser console. Rebuild and run the offline suite before accepting a visual change. The installed qualification uses the immutable production bundle. The [design system](docs/design/identity.md) owns appearance and reference captures.

@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from email.message import Message
 import json
-import os
+from tests.qa_database import database_enabled
 from tests.research_fixture import save_selection
 import unittest
 from unittest.mock import Mock, patch
@@ -91,7 +91,7 @@ class SelectionReview(unittest.TestCase):
             self.assertEqual(request("invalid")[0],400)
             sdk.assert_not_called()
 
-    @unittest.skipUnless(os.getenv("POLYSIA_TEST_DATABASE")=="1","requires isolated PostgreSQL")
+    @unittest.skipUnless(database_enabled("POLYSIA_TEST_DATABASE"),"requires isolated PostgreSQL")
     def test_immutable_selection_draft_and_run_survive_reread_and_retry(self):
         from polysia.shadow import report
         from polysia.shadow_store import activate_draft

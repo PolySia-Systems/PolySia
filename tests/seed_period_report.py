@@ -1,7 +1,7 @@
 """Seed historical report fixtures for installed browser qualification in an isolated database."""
 
 from decimal import Decimal
-import os
+from tests.qa_database import database_enabled
 
 from polysia import foundation
 from polysia.shadow import replay
@@ -10,7 +10,7 @@ from tests.test_shadow_cycle import START, LEADER, event
 
 
 if __name__ == "__main__":
-    if os.environ.get("POLYSIA_SHADOW_TEST_DB") != "1":
+    if not database_enabled("POLYSIA_SHADOW_TEST_DB"):
         raise SystemExit("Set POLYSIA_SHADOW_TEST_DB=1 for the isolated fixture database.")
     with foundation.connect() as db:
         run = create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"), policy="exit_on_later_sale",

@@ -4,7 +4,7 @@ import argparse
 from copy import deepcopy
 from datetime import UTC, datetime
 from decimal import Decimal as D
-import os
+from tests.qa_database import database_enabled
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -20,7 +20,7 @@ MIDNIGHT = int(datetime(2026, 8, 2, tzinfo=UTC).timestamp()*1000)
 FIRST, SECOND = "2026-08-01", "2026-08-02"
 
 
-@unittest.skipUnless(os.getenv("POLYSIA_SHADOW_TEST_DB")=="1","requires isolated PostgreSQL")
+@unittest.skipUnless(database_enabled("POLYSIA_SHADOW_TEST_DB"),"requires isolated PostgreSQL")
 class JointCalendar(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

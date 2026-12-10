@@ -1,6 +1,6 @@
 # Saved selection review
 
-`GET /api/selection-review?address=0x…` serves a read-only comparison for the selected trader in the returning researcher's saved workspace. The route takes one wallet address. Python loads the immutable selection and reads one matching trader standing from the existing public SDK/cache. The owner-facing React research route can call this on demand after selecting a saved trader. Use a query key containing both the response version and canonical address, fence stale responses when the selection changes, and render the backend's status, evidence times and action together. No background collection is required.
+`GET /api/selection-review?address=0xâ€¦` serves a read-only comparison for the selected trader in the returning researcher's saved workspace. The route takes one wallet address. Python loads the immutable selection and reads one matching trader standing from the existing public SDK/cache. The owner-facing React research route can call this on demand after selecting a saved trader. Use a query key containing both the response version and canonical address, fence stale responses when the selection changes, and render the backend's status, evidence times and action together. No background collection is required.
 
 The [version 1 response schema](selection-review-v1.schema.json) defines the four result states, reasons and next actions. A 200 response contains the baseline even when a temporary public provider error prevents comparison. A 404 means the workspace has no selection for this address. Malformed queries and caller-supplied scope overrides return 400, and a workspace storage failure returns 503.
 
@@ -10,9 +10,9 @@ A changed rank carries a direction and number of places and invites inspection o
 
 See the [scoped acceptance evidence](../acceptance.md#requirement-map).
 
-The first save for an address wins. Later saves, reads and reviews preserve the original selection, draft revisions and run configuration. To qualify the route in an isolated installation, run `python -m unittest -v tests.test_selection_review` with `POLYSIA_TEST_DATABASE=1` and the test directory mounted as in the repository's discovery checks.
+The first save for an address wins. Later saves, reads and reviews preserve the original selection, draft revisions and run configuration. To qualify the route in an isolated installation, run `python -m unittest -v tests.test_selection_review` using `POLYSIA_TEST_DATABASE=1` and the [isolated database environment and mount from CI](../../.github/workflows/ci.yml).
 
-Wire timestamps are RFC 3339 with an explicit timezone, ordinary seconds (00–59) and up to six fractional digits. Comparable rows require a baseline observed by selection time and a later read strictly after selection time. Waiting can reuse the same receipt. Changed rows must have the reported ordinal movement, while other states carry no change. Consumers reject inconsistent receipts before replacing the last confirmed result.
+Wire timestamps are RFC 3339 with an explicit timezone, ordinary seconds (00â€“59) and up to six fractional digits. Comparable rows require a baseline observed by selection time and a later read strictly after selection time. Waiting can reuse the same receipt. Changed rows must have the reported ordinal movement, while other states carry no change. Consumers reject inconsistent receipts before replacing the last confirmed result.
 
 ## Research evidence and selection
 

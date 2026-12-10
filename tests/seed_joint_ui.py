@@ -1,6 +1,6 @@
 """Create saved replay and forward strategy fixtures in the explicitly isolated browser QA database."""
 
-import os
+from tests.qa_database import database_enabled
 from decimal import Decimal
 from uuid import NAMESPACE_URL, uuid5
 
@@ -8,7 +8,7 @@ from tests.research_fixture import save_selection
 from polysia.discovery_schema import save_draft
 from polysia.foundation import connect
 
-if os.environ.get("POLYSIA_SHADOW_TEST_DB") != "1":
+if not database_enabled("POLYSIA_SHADOW_TEST_DB"):
     raise SystemExit("Set POLYSIA_SHADOW_TEST_DB=1 only in a dedicated QA database.")
 leader = "0x" + "1" * 40
 save_selection(dict(address=leader, name="Shared market fixture"))

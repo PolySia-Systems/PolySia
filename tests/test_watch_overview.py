@@ -3,7 +3,7 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-import os
+from tests.qa_database import database_enabled
 from threading import Event
 from types import SimpleNamespace
 import unittest
@@ -132,7 +132,7 @@ class Overview(unittest.TestCase):
                     with self.assertRaises(UnexpectedResponseError):
                         watch.read_position_value(address)
 
-    @unittest.skipUnless(os.getenv("POLYSIA_TEST_DATABASE") == "1", "requires isolated PostgreSQL")
+    @unittest.skipUnless(database_enabled("POLYSIA_TEST_DATABASE"), "requires isolated PostgreSQL")
     def test_canonical_readd_and_rename_count_once(self):
         from uuid import uuid4
         address = "0x" + uuid4().hex + "abcdef00"

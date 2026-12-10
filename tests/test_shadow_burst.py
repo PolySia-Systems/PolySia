@@ -3,7 +3,7 @@
 import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal
-import os
+from tests.qa_database import database_enabled
 from time import monotonic
 from types import SimpleNamespace as Record
 import unittest
@@ -62,7 +62,7 @@ def feed(count, *, excess=False, continuation=False, misses=False):
     return client
 
 
-@unittest.skipUnless(os.getenv("POLYSIA_SHADOW_TEST_DB")=="1","requires isolated PostgreSQL")
+@unittest.skipUnless(database_enabled("POLYSIA_SHADOW_TEST_DB"),"requires isolated PostgreSQL")
 class ColdBurst(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

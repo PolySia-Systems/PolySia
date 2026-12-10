@@ -1,0 +1,15 @@
+services:
+  app:
+    image: ${POLYSIA_TEST_IMAGE:?Set the local test image built from the installed app}
+    network_mode: none
+    networks: !reset []
+    ports: !reset []
+    environment:
+      POLYSIA_TEST_DATABASE: "1"
+      POLYSIA_SHADOW_TEST_DB: "1"
+      POLYSIA_BACKUP_TEST_DB: "1"
+      POLYSIA_TEST_PROJECT: ${POLYSIA_TEST_PROJECT:?Set the exact disposable project}
+      POLYSIA_TEST_REVISION: ${POLYSIA_TEST_REVISION:?Set the intended archived revision}
+      HYPOTHESIS_STORAGE_DIRECTORY: /tmp/hypothesis
+    volumes:
+      - ./tests:/app/tests:ro
