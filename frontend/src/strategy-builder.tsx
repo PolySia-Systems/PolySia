@@ -12,6 +12,7 @@ type Handoff = {
   mode:"edit"|"duplicate"|"activate";refresh:()=>Promise<ResearchWorkspace|undefined>;announce:(message:string)=>void;
 };
 type Session = {handoff:Handoff;draft:Definition;generation:number};
+type Leave = {continue:()=>void;reason:"dirty"|"pending"};
 const exitRules={
   hold_to_resolution:"Hold through resolution",
   exit_on_later_sale:"Exit on a later observed sale",
@@ -42,43 +43,45 @@ async function startRun(draft:Definition,current:()=>boolean) {
 export function StrategyBuilder() {
   const [session,setSession]=useState<Session|null>(null);
   const generation=useRef(0);
-  const canLeave=useRef<()=>boolean>(()=>true);
+  const requestLeave=useRef<(proceed:()=>void)=>void>(proceed=>proceed());
   useLayoutEffect(()=>{
     function clear() { ++generation.current;setSession(null); }
     function open(event:Event) {
       event.preventDefault();
-      if (!canLeave.current()) return;
       const handoff=(event as CustomEvent<Handoff>).detail;
-      clear();
-      const atOpen=generation.current;
-      handoff.announce("");
-      try {
-        const draft=initialDraft(handoff);
-        if (handoff.mode==="activate") {
-          handoff.origin.disabled=true;
-          void startRun(draft,()=>generation.current===atOpen)
-            .catch(error=>{if (generation.current===atOpen) handoff.announce(message(error))})
-            .finally(()=>{handoff.origin.disabled=false});
-        } else setSession({handoff,draft,generation:atOpen});
-      } catch(error) {handoff.announce(message(error))}
+      requestLeave.current(()=>{
+        clear();
+        const atOpen=generation.current;
+        handoff.announce("");
+        try {
+          const draft=initialDraft(handoff);
+          if (handoff.mode==="activate") {
+            handoff.origin.disabled=true;
+            void startRun(draft,()=>generation.current===atOpen)
+              .catch(error=>{if (generation.current===atOpen) handoff.announce(message(error))})
+              .finally(()=>{handoff.origin.disabled=false});
+          } else setSession({handoff,draft,generation:atOpen});
+        } catch(error) {handoff.announce(message(error))}
+      });
     }
     window.addEventListener("strategy-open",open);
     return ()=>window.removeEventListener("strategy-open",open);
   },[]);
   if (!session) return null;
   function close() {
-    if (!canLeave.current()) return;
-    ++generation.current;
-    setSession(null);
-    const origin=session?.handoff.origin;
-    const fallback=document.getElementById("content");
-    (origin?.isConnected ? origin : fallback)?.focus();
+    requestLeave.current(()=>{
+      ++generation.current;
+      setSession(null);
+      const origin=session?.handoff.origin;
+      const fallback=document.getElementById("content");
+      (origin?.isConnected ? origin : fallback)?.focus();
+    });
   }
-  return <Editor key={session.generation} session={session} current={()=>generation.current===session.generation} close={close} canLeave={canLeave}/>;
+  return <Editor key={session.generation} session={session} current={()=>generation.current===session.generation} close={close} requestLeave={requestLeave}/>;
 }
 
-function Editor({session,current,close,canLeave}:{
-  session:Session;current:()=>boolean;close:()=>void;canLeave:RefObject<()=>boolean>;
+function Editor({session,current,close,requestLeave}:{
+  session:Session;current:()=>boolean;close:()=>void;requestLeave:RefObject<(proceed:()=>void)=>void>;
 }) {
   const {handoff}=session;
   const [draft,setDraft]=useState(session.draft);
@@ -89,6 +92,8 @@ function Editor({session,current,close,canLeave}:{
   const [busy,setBusy]=useState("");
   const [writeError,setWriteError]=useState("");
   const [uncertain,setUncertain]=useState<Definition|null>(null);
+  const [leave,setLeave]=useState<Leave|null>(null);
+  const leaveDialog=useRef<HTMLDialogElement>(null);
   const fromReceipt=useRef<Definition|null>(null);
   const heading=useRef<HTMLHeadingElement>(null);
   const activeWrite=useRef(false);
@@ -97,11 +102,10 @@ function Editor({session,current,close,canLeave}:{
   const dirty=draft.name!==prior.name || draft.budget_usd!==prior.budget_usd || draft.entry_usd!==prior.entry_usd || draft.policy!==prior.policy;
   useLayoutEffect(()=>{heading.current?.focus()},[]);
   useLayoutEffect(()=>{
-    canLeave.current=()=>{
-      if (activeWrite.current || uncertain)
-        return window.confirm("This request has no confirmed result yet. Leave the editor and check Saved workspace for the result?");
-      if (dirty) return window.confirm("Discard the unsaved changes to this draft?");
-      return true;
+    requestLeave.current=proceed=>{
+      if (activeWrite.current || uncertain) setLeave({continue:proceed,reason:"pending"});
+      else if (dirty) setLeave({continue:proceed,reason:"dirty"});
+      else proceed();
     };
     function beforeUnload(event:BeforeUnloadEvent) {
       event.preventDefault();
@@ -109,10 +113,18 @@ function Editor({session,current,close,canLeave}:{
     }
     if (dirty || busy || uncertain) window.addEventListener("beforeunload",beforeUnload);
     return ()=>{
-      canLeave.current=()=>true;
+      requestLeave.current=proceed=>proceed();
       window.removeEventListener("beforeunload",beforeUnload);
     };
-  },[busy,canLeave,dirty,uncertain]);
+  },[busy,dirty,requestLeave,uncertain]);
+  useLayoutEffect(()=>{
+    if (leave && !leaveDialog.current?.open) leaveDialog.current?.showModal();
+  },[leave]);
+  function endLeave(confirmed:boolean) {
+    leaveDialog.current?.close();
+    setLeave(null);
+    if (confirmed) leave?.continue();
+  }
   useEffect(()=>{
     if (fromReceipt.current===draft) return;
     let active=true;
@@ -192,6 +204,17 @@ function Editor({session,current,close,canLeave}:{
     <header className="builder-heading"><div><h2 id="edit-title" tabIndex={-1} ref={heading}>Strategy builder</h2>
       <p>Predictions · Independent Shadow account</p></div>
       <Button variant="outline" type="button" onClick={close}>Close editor</Button></header>
+    <dialog ref={leaveDialog} className="builder-leave" aria-labelledby="builder-leave-title" aria-describedby="builder-leave-message"
+      onCancel={event=>{event.preventDefault();endLeave(false)}}>
+      <h3 id="builder-leave-title">{leave?.reason==="pending" ? "Leave while the result is unconfirmed?" : "Discard draft changes?"}</h3>
+      <p id="builder-leave-message">{leave?.reason==="pending" ?
+        "Check Saved workspace for the result. Leaving the editor cannot cancel the request." :
+        "The draft will keep its last saved values."}</p>
+      <div className="research-actions">
+        <Button type="button" autoFocus variant="outline" onClick={()=>endLeave(false)}>Keep editing</Button>
+        <Button type="button" onClick={()=>endLeave(true)}>{leave?.reason==="pending" ? "Leave editor" : "Discard changes"}</Button>
+      </div>
+    </dialog>
     <div className="builder-body"><form id="draft-form" onSubmit={event=>{
       event.preventDefault();void submit("save");
     }}>
