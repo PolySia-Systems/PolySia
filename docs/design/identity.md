@@ -14,6 +14,14 @@ Inspect current rendered Polymarket craftsmanship together with those references
 
 The executable reference begins at Discovery and ends with a saved draft that can be reopened. Compare genuinely different working directions using matched data and decisions. Independently inspect craftsmanship, accessibility and actual product behavior on desktop and phone, in both themes. Present the qualified executable reference to the owner for **explicit visual approval before broad propagation**. The protected engineering and release reviews remain due. Consolidate the selected tokens, components, typography and effects at their shared owners; retire rejected assets, styles, guidance and build consumers after their replacements qualify.
 
+### Owner decision on the installed Orbit reference
+
+On 11 December 2026 the owner selected option 2 after reviewing the executable reference at `1c3fb7d`. Its visual quality requires material improvement before propagation. Its verified wallet identity, price and budget semantics, save/reopen, recovery and responsive behavior remain regression criteria. The decision and workflow inputs have SHA-256 `5a60afa26952d6c3f20729fda553aa5fcba775fd03ca8a17804dd1532358be31` and `c760d6380906284d30a165680abf874b4320a0b4e3c7b922a9142578d226b25b`.
+
+Audit the installed reference's Discovery, comparison, profile and Builder journey. Use UI/UX Pro Max's financial design-system generation and targeted domain and stack searches to choose chart, number and interaction treatments. With Impeccable Operate, shape the relationships among standings, evidence, budget and draft. Use focused Product Design ideation where the audit leaves a material choice open. Implement the selected composition with the locked primitives and shared tokens. Use Build Web Apps for the running implementation, and Taste's product-relevant composition and copy checks on the rendered result. Consult actual installed instructions and current official sources at the point of use; record contributions and limitations in the capability lock.
+
+Prioritize desktop hierarchy, both themes, tabular numerical precision, meaningful chart scales, navigational continuity, and a scannable Builder that preserves every material policy condition. Use the same records, decisions, viewports and themes to compare Orbit and its successor. Independent critique and the owner's explicit approval of the improved executable precede propagation.
+
 ## Decisions and evidence
 
 - Discovery leads with public standings, visible scope controls and search. Put selection before the horizontally scrollable values so it remains reachable on a phone. Keep exact identities in the profile and align comparable values using tabular numerals. A provider rank describes its declared population and period. A simulation budget check uses only sampled eligible activity for the selected traders.

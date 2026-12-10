@@ -130,7 +130,7 @@
     "local_instruction_sha256": "dfd1190acb78995c35294bc8bdd36aa14ce54aee9b0707ce9d6d12524209721f",
     "copy_lint_git_blob": "dfa8980d9353635f2fc22186856e624d51f2b2d1",
     "license": "MIT",
-    "evidence": "Ran the release-matched copy-lint on both working directions and final built Discovery and Builder HTML. Checked the numeric-strip warning against actual standings. Retained aligned evidence and a single primary action. See foundation-v25/retained-ledger/taste-product-db56653.json."
+    "evidence": "Release-matched copy-lint ran on the matched reference directions and on the built Orbit Discovery and Builder HTML. The number-strip finding referred to actual ranking rows. See foundation-v25/visual-direction/product-qa/final-discovery-taste.json and final-builder-taste.json."
   },
   {
     "name": "Product Design",
@@ -138,7 +138,7 @@
     "version": "0.1.56",
     "installed_path": "openai-curated-remote/product-design/0.1.56/skills/index",
     "local_instruction_sha256": "8e9916d9e5dc3b6a394bedcaa38cd9c8833a1f3b0c4538b75647cf9f62f779fc",
-    "evidence": "Used structural variation to build rank-first Ledger and comparison-first Workbench. Independent matched desktop and narrow tasks in foundation-v25/web-independent/review.md selected Ledger."
+    "evidence": "Host inventory on 11 December resolved the managed package including audit, get-context, ideate and design-qa. The original structural comparisons and the later matched Orbit/Axis selection are historical. The current financial-product cycle uses the installed Orbit journey as its audit subject."
   },
   {
     "name": "Build Web Apps",
@@ -146,6 +146,6 @@
     "version": "0.1.2",
     "installed_path": "openai-curated-remote/build-web-apps/0.1.2/skills/frontend-app-builder",
     "local_instruction_sha256": "9273de02827b29534be28fb2b37154c1571ac38b4e20d3ef5482b7e22af67394",
-    "evidence": "Applied the product-surface composition check to the working directions. Removed ornamental metrics and repetitive headings. The retained slice exposes signed standings, scope, observation time and an actionable budget assessment. See foundation-v25/web/HANDOFF.md."
+    "evidence": "Host inventory on 11 December resolved the frontend-app-builder, frontend-testing-debugging, React and shadcn guidance. Earlier trials compared the scope, evidence and budget flow; the current execution uses the existing locked project and its normal routes."
   }
 ]
