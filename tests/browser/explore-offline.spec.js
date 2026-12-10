@@ -337,13 +337,13 @@ test("same-named saved drafts show exact identity and keep legible inputs",async
   const state=await fixture(page,"light");
   await page.setViewportSize({width:320,height:812});
   await page.emulateMedia({colorScheme:"dark",reducedMotion:"reduce"});
-  state.workspace.drafts=rows.slice(0,2).map((trader,index)=>({
+  state.workspace.drafts=[rows[0],rows[1],rows[1]].map((trader,index)=>({
     id:"10000000-0000-4000-8000-00000000000"+index,address:trader.address,name:"Market draft",
     revision:1,budget_usd:"17.23",entry_usd:"3.27",policy:"exit_on_later_sale",preview:"Verified rules",
   }));
   await page.goto(base+"/saved");
   const drafts=page.getByRole("article",{name:"Market draft"});
-  await expect(drafts).toHaveCount(2);
+  await expect(drafts).toHaveCount(3);
   for (const [index,draft] of state.workspace.drafts.entries()) {
     await expect(drafts.nth(index)).toContainText(draft.address);
     await expect(drafts.nth(index)).toContainText(draft.id);
@@ -353,17 +353,26 @@ test("same-named saved drafts show exact identity and keep legible inputs",async
   const appearance=await page.locator(".appearance").boundingBox();
   expect(appearance.x-(brand.x+brand.width)).toBeGreaterThanOrEqual(8);
   await capture(page,info,"saved-draft-identities");
-  await drafts.filter({hasText:state.workspace.drafts[1].id}).getByRole("button",{name:"Edit"}).click();
+  await drafts.filter({hasText:state.workspace.drafts[2].id}).getByRole("button",{name:"Edit"}).click();
   const editor=page.getByRole("region",{name:"Strategy builder"});
-  await expect(editor).toContainText(state.workspace.drafts[1].address);
-  const styles=await editor.getByRole("spinbutton",{name:"Budget (USD)"}).evaluate(input=>{
+  await expect(editor).toContainText(state.workspace.drafts[2].address);
+  await editor.getByRole("combobox",{name:"Exit rule"}).selectOption("hold_to_resolution");
+  await editor.getByRole("button",{name:"Save draft",exact:true}).click();
+  await expect(editor).toContainText("Revision 2");
+  expect(state.workspace.drafts.find(draft=>draft.id.endsWith("2"))?.policy).toBe("hold_to_resolution");
+  expect(state.workspace.drafts.find(draft=>draft.id.endsWith("1"))?.revision).toBe(1);
+  const name=editor.getByRole("textbox",{name:"Draft name"});
+  await name.fill("");
+  await page.keyboard.press("Tab");
+  await expect(name).not.toBeFocused();
+  const styles=await name.evaluate(input=>{
     const {backgroundColor,borderTopColor}=getComputedStyle(input);
     return [backgroundColor,borderTopColor];
   });
   const contrast=contrastRatio(...styles);
   expect(contrast).toBeGreaterThanOrEqual(3);
-  console.log("light Builder input border",...styles,contrast.toFixed(2));
-  expect(state.writes).toEqual([]);
+  console.log("light empty unfocused Builder input border",...styles,contrast.toFixed(2));
+  expect(state.writes).toEqual(["draft"]);
 });
 
 test("profile copies the exact wallet or presents a manual fallback",async({page})=>{

@@ -85,8 +85,11 @@ function RunDetail({id,revision,onInspect}:{id:string;revision:number;onInspect:
           <p>Pausing new entries keeps the current monitoring setting.</p>}
         {s.supervised && <p>Stopping monitoring turns off public activity checks and pauses new entries.</p>}
         {(!entriesPaused || s.supervised) && <p>
-          {s.supervised && !entriesPaused ? "Both actions cancel" : s.supervised ? "Stopping monitoring cancels" : "Pausing new entries cancels"}
-          {" any approved unsent simulated buy and releases its reserved cash. Pending sales and open positions stay in the run."}
+          {s.supervised && !entriesPaused ?
+            "Both actions cancel any approved unsent simulated buy and release its reserved cash." :
+            (s.supervised ? "Stopping monitoring" : "Pausing new entries") +
+            " cancels any approved unsent simulated buy and releases its reserved cash."}
+          {" Pending sales and open positions stay in the run."}
         </p>}
       </div>}
       <div className="run-actions">{c.source==="public" && <>
