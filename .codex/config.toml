@@ -3,7 +3,7 @@
 # This file neither grants external/financial authority nor installs plugins.
 
 model = "gpt-6.2-astra"
-model_reasoning_effort = "xhigh"
+model_reasoning_effort = "high"
 
 [agents]
 enabled = true
