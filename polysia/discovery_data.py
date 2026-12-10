@@ -101,7 +101,7 @@ def _shared_read(key, operation, source, provider, observation, projection):
             observation.result("timeout")
             raise WorkspaceError(503, "This public read is still in progress. Retry shortly.")
     try:
-        result = _read(key, operation, source, provider, observation)
+        result = _read(key, operation, source, provider, observation, projection)
         current.set_result(result)
         return result
     except BaseException as error:
@@ -112,12 +112,13 @@ def _shared_read(key, operation, source, provider, observation, projection):
             del _flights[flight_key]
 
 
-def _read(key, operation, source, provider, observation):
+def _read(key, operation, source, provider, observation, projection):
     def stale_or_error(reason="provider_unavailable"):
         observation.result(reason)
         # Caller holds the lock. A later definitive failure may have removed the entry.
         current = _cache.get(key)
-        if current and monotonic() - current[0] <= MAX_STALE_SECONDS:
+        if (current and projection not in current[1].get("retry_projections", ())
+                and monotonic() - current[0] <= MAX_STALE_SECONDS):
             observation.result("stale")
             return dict(current[1], stale=True)
         raise WorkspaceError(503, "Public data is temporarily unavailable. Please try again shortly.", reason)

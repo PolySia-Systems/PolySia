@@ -106,8 +106,10 @@ class PositionPages(unittest.TestCase):
                 with self.assertRaises(WorkspaceError) as rejected:
                     public_detail(failed, address, "history", None, None)
                 self.assertEqual(rejected.exception.status, 502)
-                with self.assertRaises(WorkspaceError):
+                with self.assertRaises(WorkspaceError) as offline:
                     public_detail(failed, address, "history", None, None)
+                self.assertEqual(offline.exception.status, 503)
+                self.assertEqual(offline.exception.reason, "provider_unavailable")
                 sibling = public_detail(good, address, "history", None, None)
                 self.assertEqual(first, sibling)
                 self.assertFalse(sibling["stale"])
