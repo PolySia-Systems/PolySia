@@ -117,15 +117,16 @@ body:has(#research) {margin:0; padding:0; background:var(--paper); color:var(--i
   .compare-panel,.budget-check,.scope-notes,.decision-row,.saved-row,.research-heading {border-top:1px solid var(--line);padding-top:.75rem}
   .compare-panel h2 {display:flex;align-items:center;gap:.5rem;margin-bottom:.4rem;font-size:1.55rem}
   .comparison-row {border-bottom:1px solid var(--line);padding:.65rem 0}
-  .comparison-row dl {grid-template-columns:repeat(3,minmax(0,1fr));margin:.25rem 0}
+  .comparison-row dl {display:grid;grid-template-columns:1fr;gap:.2rem;margin:.25rem 0}
+  .comparison-row dl>div {display:flex;align-items:baseline;justify-content:space-between;gap:.5rem}
   .comparison-row dt,.comparison-row dd {font-size:.81rem}
   .budget-check>summary,.scope-notes>summary,summary {cursor:pointer;min-height:44px;align-content:center;color:var(--action);text-decoration:underline;text-underline-offset:.18em}
   summary svg {display:inline-block;vertical-align:middle;margin-right:.45rem}
   .comparison-mark {position:relative;height:12px;margin:.6rem 0;background:var(--line)}
   .comparison-mark i {position:absolute}
   .comparison-mark .zero {border-left:1px solid var(--ink);height:16px;top:-2px}
-  .comparison-mark .bar {height:100%;background:var(--action)}
-  .comparison-mark .bar[data-negative=true] {background:var(--loss)}
+  .comparison-mark .comparison-fill {height:100%;background:var(--action)}
+  .comparison-mark .comparison-fill[data-negative=true] {background:var(--loss)}
   .plot-scale {color:var(--secondary-ink);font:.75rem/1.5 var(--number)}
   .budget-check>p {margin:.4rem 0 .8rem}
   .budget-fields {grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -190,7 +191,7 @@ body:has(#research) {margin:0; padding:0; background:var(--paper); color:var(--i
     .metric-strip dd {font-size:1.1rem}
     .builder-body {grid-template-columns:1fr;gap:.85rem}
     .builder-body input,.builder-body select {width:100%}
-    .comparison-row dl {grid-template-columns:repeat(auto-fit,minmax(6rem,1fr))}
+    .comparison-row dl {grid-template-columns:1fr}
   }
 }
 @media(forced-colors:active) {

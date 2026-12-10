@@ -159,7 +159,7 @@ function Comparison({scope,selected,toggle,zone}:Shared) {
           {values.length>1 && span>0 && r?.pnl!=null && Number.isFinite(Number(r.pnl)) &&
             <div className="comparison-mark" aria-hidden="true">
               <i className="zero" style={{left:(0-min)/span*100+"%"}}/>
-              <i className="bar" data-negative={Number(r.pnl)<0} style={{left:(Math.min(0,Number(r.pnl))-min)/span*100+"%",width:Math.abs(Number(r.pnl))/span*100+"%"}}/>
+              <i className="comparison-fill" data-negative={Number(r.pnl)<0} style={{left:(Math.min(0,Number(r.pnl))-min)/span*100+"%",width:Math.abs(Number(r.pnl))/span*100+"%"}}/>
             </div>}
           <Stamp data={s} zone={zone}/></> : s && <p>These metric definitions differ. Compare each profile separately.</p>}
         {q.isLoading && <p role="status">Reading standing…</p>}<Notice error={q.error} retry={()=>void q.refetch()}/>

@@ -103,6 +103,7 @@ for(const theme of ["dark","light"]) for(const [screen,width,height] of [["wide"
     await expect(compare.locator(".comparison-row").nth(1)).toContainText("259,193.07188199993");
     await expect(compare.locator(".comparison-row").nth(1)).toContainText("Synthetic public board");
     await expect(compare.locator(".comparison-mark")).toHaveCount(2);
+    expect(await compare.locator(".comparison-fill").first().evaluate(el=>el.getBoundingClientRect().height<=el.parentElement.getBoundingClientRect().height)).toBe(true);
     await expect(compare.locator(".plot-scale")).toContainText("0 to 1,974,378.4921179006 USDC");
     await capture(page,info,"comparison");
     await page.getByRole("link",{name:/^North Quay 0x/}).click();
