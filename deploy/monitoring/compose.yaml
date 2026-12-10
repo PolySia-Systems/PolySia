@@ -56,13 +56,20 @@ services:
     tmpfs: ["/tmp:size=8m,mode=1777"]
     volumes: [./query.conf:/etc/polysia-query.conf:ro]
     depends_on: [metrics, logs, traces]
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/ready"]
+      interval: 5s
+      retries: 12
     networks: [signals, viewer]
   grafana:
     <<: *bounded
     image: ${COMPOSE_PROJECT_NAME}-grafana
     build: {context: ".", dockerfile: Grafana.Dockerfile}
     mem_limit: 320m
+    pids_limit: 192
     environment:
+      GOMAXPROCS: "2"
+      GF_PLUGINS_DISABLE_PLUGINS: grafana-azure-monitor-datasource,cloudwatch,stackdriver,elasticsearch,mssql,mysql,grafana-postgresql-datasource
       GF_AUTH_ANONYMOUS_ENABLED: "false"
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_USERS_ALLOW_ORG_CREATE: "false"
@@ -97,7 +104,9 @@ networks:
     external: true
     name: ${POLYSIA_PROJECT:?product name}_default
   signals: {internal: true}
-  viewer: {internal: true}
+  viewer:
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
 volumes:
   metrics: {}
   logs: {}
