@@ -118,6 +118,38 @@ class PositionPages(unittest.TestCase):
                 self.assertEqual(corrected["rows"][0]["value"], "3.25")
                 self.assertEqual(self.client.get_user_pnl.await_count, 3)
 
+    def test_shared_provider_failure_preserves_each_callers_stale_history(self):
+        from concurrent.futures import Future, ThreadPoolExecutor
+        from threading import Event
+        from time import monotonic
+
+        key = ("wallet-pnl", self.wallet["address"], "1m", "1d", None)
+        data._cache[key] = (monotonic() - 70, {
+            "points": [], "observed_at": "2026-12-01T00:00:00Z", "stale": False,
+            "retry_projections": frozenset({"predictions"})})
+        entered, joined = Event(), Event()
+
+        class ObservedFlight(Future):
+            def result(self, timeout=None):
+                joined.set()
+                return super().result(timeout)
+
+        async def offline(_):
+            entered.set()
+            self.assertTrue(joined.wait(5))
+            raise TransportError("Unavailable")
+
+        with patch.object(data, "Future", ObservedFlight), ThreadPoolExecutor(2) as pool:
+            first = pool.submit(data.public_read, key, offline, projection="predictions")
+            self.assertTrue(entered.wait(5))
+            second = pool.submit(data.public_read, key, offline, projection="combos")
+            with self.assertRaises(WorkspaceError) as failed:
+                first.result(timeout=6)
+            self.assertEqual(failed.exception.status, 503)
+            result = second.result(timeout=6)
+            self.assertTrue(result["stale"])
+            self.assertEqual(result["observed_at"], "2026-12-01T00:00:00Z")
+
     def test_bad_rows_do_not_issue_a_continuation(self):
         for change in ({"wallet":"0x"+"2"*40},{"status":"CLOSED"},{"current_size":Decimal("NaN")},
                        {"current_value":Decimal("-3")},{"current_value":Decimal("1e-10000")}):
