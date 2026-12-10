@@ -47,6 +47,14 @@ def issued_continuation(prefix, cursor):
                    for key, (stamp, result) in _cache.items())
 
 
+def discard_pnl_series(key, receipt):
+    """Allow an immediate fresh read without evicting a concurrent replacement."""
+    with _lock:
+        item = _cache.get(key)
+        if item and item[1]["observed_at"] == receipt["observed_at"] and item[1]["points"] is receipt["points"]:
+            del _cache[key]
+
+
 def remember_first_page(scope, shared_key, page):
     """Issue a shared first page's cursor only to a caller that received that page."""
     with _lock:

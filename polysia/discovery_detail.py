@@ -66,12 +66,14 @@ def public_detail(family, address, panel, cursor, perps_get):
                 raise UnexpectedResponseError("Cumulative series contains duplicate or excess time points")
             return dict(points=sorted(series.points, key=lambda p: p.timestamp), fidelity=series.source_fidelity)
 
-        series = data.public_read(("wallet-pnl", address, "1m", "1d", None), fetch_history)
+        key = ("wallet-pnl", address, "1m", "1d", None)
+        series = data.public_read(key, fetch_history)
         field = "realized_combo_pnl" if family == "combos" else "realized_pnl"
         try:
             rows = [detail_row("Cumulative realized PnL", getattr(p, field), "USDC", p.timestamp)
                     for p in series["points"]]
         except UnexpectedResponseError as error:
+            data.discard_pnl_series(key, series)
             raise WorkspaceError(502, "The provider returned an unsupported public PnL amount.") from error
         coverage = (f"One-month view, source fidelity {series['fidelity']}. Wallet cumulative realized "
                     + ("Combos only." if family == "combos" else "PnL including Combos."))
