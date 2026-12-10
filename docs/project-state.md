@@ -1,17 +1,16 @@
 # PolySia current state
 
-Runbook 02 revision 1.7 was accepted on 5 December 2026. Development began on protected main at `25340369a983f552af707f40e4ff7b7ca327c698`. The source package SHA-256 was `a3e04b871c02bcd43cb6623f1ab07fd9f450344cd2639e04a65f13262bd762a2`.
+Runbook 02 revision 1.7 closed on 10 December 2026. Work began on protected main at `25340369a983f552af707f40e4ff7b7ca327c698` from source package SHA-256 `a3e04b871c02bcd43cb6623f1ab07fd9f450344cd2639e04a65f13262bd762a2`.
 
 ## Release and installation
 
-| Stage | Verified identity and outcome |
-| --- | --- |
-| Independent acceptance | The reviewer accepted `ed533c29a51d7c4cf96de66ad4d62eea12900b76`. Inspection covered recovery, finance, private diagnostics, mobile readability and the research-to-draft-to-run journey. [Acceptance](acceptance.md#runbook-02-research-strategy-and-interface-qualification) |
-| Protected integration | `1988e9ce47d514271d1456760e9bf3aa1827f841` has the same tree as the accepted candidate. Required CI passed before and after the merge. [Delivery PR](https://github.com/PolySia-Systems/PolySia/pull/46) · [Protected-merge check](https://github.com/PolySia-Systems/PolySia/actions/runs/47521472752) |
-| Isolated qualification | The merged release ran in Helsinki with PostgreSQL 18.7 and schema 5. All 13 research fixture and installed UTC-report browser checks passed on its image. |
-| 5 December installation | On 5 December at 12:54 UTC the app and worker in `polysia-dev` were verified on image `sha256:69b7c3e39ae4c9c022ca768cd614de1325a02fc9baa6d2364215a1eb5f30b8c1`. The locked cutover replaced the audited empty database inside the existing cluster. The protected tunnel endpoint serves schema 5 in Shadow with Live disabled. Saved, Operations and Shadow runs rendered read-only at 390 px in Light and 1440 px in Dark, without page errors or horizontal overflow. Both root helper files matched the release, the updater path and timer were active, and SSH and the separate `3x-ui` service were available. |
+The first release passed independent review at `ed533c2` and was installed in Helsinki on 5 December from protected revision `1988e9c`. The 5 December post-installation census found an empty workspace. The owner subsequently restored the pre-installation snapshot and updated the server. Workspace changes between that census and the reset are outside the verified history. [Original delivery](https://github.com/PolySia-Systems/PolySia/pull/46) · [Qualification and retained evidence](acceptance.md#runbook-02-research-strategy-and-interface-qualification)
 
-During the usage interruption the owner intentionally returned Helsinki to the pre-installation snapshot and updated the server. On 10 December strict SSH and the host inventory confirmed the designated host, the isolated QA namespace and an available owner installation path. The post-installation census on 5 December found an empty workspace. The restored snapshot establishes a fresh installation baseline. Any changes between that census and the reset are outside the verified data history.
+On 10 December the independent reviewer accepted the saved-run correction at `5eb6164028f1cebf5979b333f66e6e389ce81847`. Its complete source tree matches protected revision `4fbd5db8897e78ee6cbe2ce3ccdf52b5a2a815be`. [Delivery PR](https://github.com/PolySia-Systems/PolySia/pull/47) · [Required check](https://github.com/PolySia-Systems/PolySia/actions/runs/48503215820)
+
+The owner installation runs that protected revision on the app and worker, both using image `sha256:228e563efc4b8fe96bd64f8e72f078a718b0230ccbe2c53c01af263c86ece585`. The three services passed readiness on PostgreSQL 18.7 and schema 5 in Shadow mode with Live disabled. The two root updater helpers matched the release, and the systemd path and timer were active and enabled. [Owner access and startup](../START_HERE_FA.md)
+
+After the owner browser checks, the isolated QA services, volumes, network, temporary image tags and release staging directory were retired. A final SSH check confirmed owner readiness at `127.0.0.1:18765`, the four owner volumes and the separately managed `3x-ui` service.
 
 ## Supported journeys and ownership
 
