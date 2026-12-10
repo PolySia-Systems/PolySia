@@ -65,7 +65,7 @@ services:
     <<: *bounded
     image: ${COMPOSE_PROJECT_NAME}-grafana
     build: {context: ".", dockerfile: Grafana.Dockerfile}
-    mem_limit: 320m
+    mem_limit: 448m
     pids_limit: 192
     environment:
       GOMAXPROCS: "2"
@@ -84,13 +84,14 @@ services:
       GF_PLUGINS_PREINSTALL_DISABLED: "true"
       GF_PLUGINS_PUBLIC_KEY_RETRIEVAL_DISABLED: "true"
       GF_AUTH_DISABLE_SIGNOUT_MENU: "false"
+      GF_SERVER_ROOT_URL: http://127.0.0.1:${POLYSIA_MONITOR_PORT}/
       GF_SERVER_ROUTER_LOGGING: "false"
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/polysia/dashboards/overview.json
     ports: ["127.0.0.1:${POLYSIA_MONITOR_PORT:?set the monitoring port}:3000"]
     volumes:
       - grafana:/var/lib/grafana
       - ./provisioning:/etc/grafana/provisioning:ro
-      - ./dashboards:/etc/polysia/dashboards:ro
+      - ${POLYSIA_DASHBOARDS:-./dashboards}:/etc/polysia/dashboards:ro
       - ${POLYSIA_MONITOR_SECRET:?private file}:/run/secrets/grafana-password:ro
     networks: [viewer]
     depends_on: [query]
@@ -99,6 +100,7 @@ services:
       interval: 10s
       timeout: 3s
       retries: 12
+      start_period: 60s
 networks:
   product:
     external: true

@@ -212,6 +212,8 @@ def main():
         command = sub.add_parser(name, help=summary, description=summary)
         if name == "status":
             command.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+    monitoring = sub.add_parser("monitoring", help="Operate the private Grafana companion.")
+    monitoring.add_argument("operation", choices=("start", "stop"))
     shadow = sub.add_parser("shadow", add_help=False,
                             help="Manage persisted Shadow runs. Use shadow --help for commands.")
     shadow.add_argument("arguments", nargs=argparse.REMAINDER)
@@ -230,6 +232,14 @@ def main():
         parser.error("Use POLYSIA_EXECUTION_MODE=shadow and POLYSIA_LIVE_ENABLED=false.")
 
     match args.action:
+        case "monitoring":
+            from monitor import provision
+            stopped = args.operation == "stop"
+            provision(project, port, stop=stopped)
+            if stopped:
+                present("OK", "Monitoring stopped. Its data is retained. The workspace remains available.")
+            else:
+                present("OK", "Monitoring is available. Open System Monitoring in Operations.")
         case "install":
             install(project, port)
         case "setup":
