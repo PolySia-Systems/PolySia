@@ -4,7 +4,7 @@ Runbook 02 revision 1.7 closed on 10 December 2026. Work began on protected main
 
 ## Release and installation
 
-The first release passed independent review at `ed533c2` and was installed in Helsinki on 5 December from protected revision `1988e9c`. The owner subsequently restored and updated the server from its pre-installation snapshot. [Original delivery](https://github.com/PolySia-Systems/PolySia/pull/46) · [Qualification and retained evidence](acceptance.md#runbook-02-research-strategy-and-interface-qualification)
+The first release passed independent review at `ed533c2` and was installed in Helsinki on 5 December from protected revision `1988e9c`. The 5 December post-installation census found an empty workspace. The owner subsequently restored the pre-installation snapshot and updated the server. Workspace changes between that census and the reset are outside the verified history. [Original delivery](https://github.com/PolySia-Systems/PolySia/pull/46) · [Qualification and retained evidence](acceptance.md#runbook-02-research-strategy-and-interface-qualification)
 
 On 10 December the independent reviewer accepted the saved-run correction at `5eb6164028f1cebf5979b333f66e6e389ce81847`. Its complete source tree matches protected revision `4fbd5db8897e78ee6cbe2ce3ccdf52b5a2a815be`. [Delivery PR](https://github.com/PolySia-Systems/PolySia/pull/47) · [Required check](https://github.com/PolySia-Systems/PolySia/actions/runs/48503215820)
 
