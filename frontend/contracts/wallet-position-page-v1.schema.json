@@ -19,6 +19,12 @@
       "type":"object","required":["asset_id","title","outcome","status","shares","value_usdc"],
       "properties":{
         "asset_id":{"type":"string","minLength":1,"maxLength":128},
+        "market_identity":{"type":["object","null"],"required":["slug","condition_id","asset_id"],"additionalProperties":false,
+          "properties":{
+            "slug":{"type":"string","maxLength":256,"pattern":"^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+            "condition_id":{"type":"string","pattern":"^0x[0-9a-f]{64}$"},
+            "asset_id":{"type":"string","pattern":"^[0-9]{1,78}$"}
+          }},
         "title":{"type":"string","minLength":1},
         "outcome":{"type":["string","null"]},
         "status":{"enum":["OPEN","REDEEMABLE"]},

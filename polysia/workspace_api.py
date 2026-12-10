@@ -7,7 +7,7 @@ from urllib.parse import parse_qsl, urlsplit
 import psycopg
 
 from polysia import discovery_data as data, discovery_schema as store
-from polysia import diagnostics, explore, joint_workspace, release_request, selection_review, shadow_workspace, watch_accounts
+from polysia import diagnostics, explore, joint_workspace, release_request, selection_review, shadow_workspace, wallet_positions, watch_accounts
 from polysia.workspace_http import WorkspaceError, local_host, same_workspace_origin, unique_pairs
 
 
@@ -18,6 +18,7 @@ ROUTES = {"selection-review": "GET", "leaderboard": "GET", "trader": "GET", "wor
 WATCH_ROUTES = {"resolve-wallet":"GET", "watched":"GET", "watch-view":"GET", "watch-positions":"GET",
                 "watch":"POST", "unwatch":"POST"}
 ROUTES.update({"release-status":"GET", "release-request":"POST"})
+ROUTES["market-rules"] = "GET"
 ROUTES.update(WATCH_ROUTES)
 ROUTES.update(joint_workspace.ROUTES)
 ROUTES.update(shadow_workspace.ROUTES)
@@ -108,6 +109,8 @@ def _dispatch(handler, method, name):
         return release_request.notice()
     if name in explore.ROUTES:
         return explore.dispatch(name, query)
+    if name == "market-rules":
+        return wallet_positions.market_rules(query)
     if name == "selection-review":
         _fields(query, ("address",), ("address",))
         return selection_review.review(store.address_value(query["address"]))

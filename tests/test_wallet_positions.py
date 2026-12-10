@@ -30,6 +30,47 @@ class PositionPages(unittest.TestCase):
         self.query.first_page = AsyncMock(return_value=SimpleNamespace(items=items,next_cursor=following,limit_reached=False))
         return positions.position_page(self.wallet)
 
+    def test_exact_market_rules_for_similar_positions_share_one_read_per_market(self):
+        condition = "0x" + "a" * 64
+        rows = [SimpleNamespace(**(vars(self.row) | {"slug": slug, "condition_id": cid, "asset_id": asset}))
+                for slug, cid, asset in (("cup-final-1", condition, "12"), ("cup-final-2", "0x02" + "b"*60, "32"))]
+        rows.append(SimpleNamespace(**(vars(self.row) | {"slug": "../absent", "asset_id": "51"})))
+        page = self.first(rows)
+        self.assertIsNone(page["items"][2]["market_identity"])
+        self.client.get_market.assert_not_called()
+        for i, row in enumerate(rows[:2]):
+            identity = page["items"][i]["market_identity"]
+            other_id = str(int(row.asset_id) + 1)
+            side = SimpleNamespace(token_id="99" if i else row.asset_id, position_id=row.asset_id if i else None, label="Yes")
+            other = SimpleNamespace(token_id="98" if i else other_id, position_id=other_id if i else None, label="No")
+            rule = "Overtime counts." if i else "Excludes overtime."
+            market = SimpleNamespace(slug=row.slug, condition_id=row.condition_id, question="Cup final", version="v2" if i else None,
+                                     description=rule, state=SimpleNamespace(closed=True, end_date=None),
+                                     outcomes=SimpleNamespace(yes=side, no=other))
+            self.client.get_market = AsyncMock(return_value=market)
+            result = positions.market_rules(identity)
+            self.assertEqual((result["rules"], result["outcome"], result["closed"]), (rule, "Yes", True))
+            self.assertEqual(result["source_url"], "https://gamma-api.polymarket.com/markets/slug/" + row.slug)
+            self.assertEqual(result["condition_id"], row.condition_id + ("00" if i else ""))
+            self.assertEqual(positions.market_rules(dict(identity, asset_id=other_id))["outcome"], "No")
+            for wrong in (dict(identity, asset_id="22"), dict(identity, condition_id="0x"+"c"*64)):
+                with self.assertRaises(WorkspaceError) as mismatch:
+                    positions.market_rules(wrong)
+                self.assertEqual(mismatch.exception.status, 409)
+            self.client.get_market.assert_awaited_once_with(slug=row.slug)
+
+    def test_unavailable_market_and_invalid_selectors_preserve_position(self):
+        identity = {"slug": "closed-final", "condition_id": "0x"+"1"*64, "asset_id": "12"}
+        self.client.get_market = AsyncMock(side_effect=RequestRejectedError("removed", status=404))
+        with self.assertRaises(WorkspaceError) as rejected:
+            positions.market_rules(dict(identity, slug="a/b"))
+        self.assertEqual(rejected.exception.status, 400)
+        self.client.get_market.assert_not_awaited()
+        with self.assertRaises(WorkspaceError) as missing:
+            positions.market_rules(identity)
+        self.assertEqual(missing.exception.status, 404)
+        self.assertEqual(self.first([self.row])["items"][0]["asset_id"], "12")
+
     def test_scoped_one_page_reads_and_exact_values(self):
         first = self.first([self.row], "from-provider")
         for wallet in (dict(self.wallet,id=str(uuid4())),dict(self.wallet,address="0x"+"2"*40)):

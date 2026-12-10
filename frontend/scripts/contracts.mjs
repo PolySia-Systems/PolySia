@@ -11,12 +11,13 @@ const components = JSON.parse(JSON.stringify(openapi.components, (_key, value) =
 const selection = JSON.parse(await readFile("../docs/api/selection-review-v1.schema.json", "utf8"));
 const walletLookup = JSON.parse(await readFile("contracts/wallet-lookup-v1.schema.json", "utf8"));
 const walletPositions = JSON.parse(await readFile("contracts/wallet-position-page-v1.schema.json", "utf8"));
+const marketRules = JSON.parse(await readFile("contracts/market-rules-v1.schema.json", "utf8"));
 const directory = JSON.parse(await readFile("contracts/run-directory-v1.schema.json", "utf8"));
 const savedDraft = JSON.parse(await readFile("contracts/strategy-draft-v1.schema.json", "utf8"));
 const jointForward = JSON.parse(await readFile("contracts/joint-forward-v1.schema.json", "utf8"));
 const jointPeriod = JSON.parse(await readFile("contracts/joint-period-v1.schema.json", "utf8"));
 const research = JSON.parse(await readFile("contracts/research.openapi.json", "utf8"));
-const schemas = {...components.schemas, ...research.components.schemas, JointPeriodReport: jointPeriod, JointForwardReport: jointForward, SavedDraft: savedDraft, RunDirectoryPage: directory, SelectionReview: selection, WalletLookup: walletLookup, WalletPositionPage: walletPositions};
+const schemas = {...components.schemas, ...research.components.schemas, JointPeriodReport: jointPeriod, JointForwardReport: jointForward, SavedDraft: savedDraft, RunDirectoryPage: directory, SelectionReview: selection, WalletLookup: walletLookup, WalletPositionPage: walletPositions, MarketRules: marketRules};
 const coverageFile = "observation-coverage-v1.schema.json";
 const coverage = JSON.parse(await readFile("contracts/" + coverageFile, "utf8"));
 for (const [type, name] of Object.entries({

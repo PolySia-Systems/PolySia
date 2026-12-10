@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MarketRules",
+  "description": "GET /api/market-rules?slug=...&condition_id=...&asset_id=... returns the official binary market description and the outcome for the selected token. A mismatch returns 409. Scheduled end and market closure do not establish settlement or redeemability.",
+  "type": "object",
+  "required": ["slug","condition_id","asset_id","outcome","question","rules","closed","scheduled_end","source_url","source","observed_at","stale"],
+  "properties": {
+    "slug": {"type":"string","maxLength":256,"pattern":"^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+    "condition_id": {"type":"string","pattern":"^0x[0-9a-f]{64}$"},
+    "asset_id": {"type":"string","pattern":"^[0-9]{1,78}$"},
+    "outcome": {"type":"string","minLength":1},
+    "question": {"type":["string","null"]},
+    "rules": {"type":["string","null"]},
+    "closed": {"type":["boolean","null"]},
+    "scheduled_end": {"type":["string","null"],"format":"date-time"},
+    "source_url": {"type":"string","pattern":"^https://gamma-api\\.polymarket\\.com/markets/slug/[a-z0-9]+(?:-[a-z0-9]+)*$"},
+    "source": {"const":"Polymarket Gamma market"},
+    "observed_at": {"type":"string","format":"date-time"},
+    "stale": {"type":"boolean"}
+  }
+}
