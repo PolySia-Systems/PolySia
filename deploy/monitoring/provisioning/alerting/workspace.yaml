@@ -23,7 +23,7 @@ groups:
             model:
               refId: A
               datasource: {type: prometheus, uid: local-metrics}
-              expr: 'count((time() - timestamp(polysia_runtime_collecting_ratio)) < 60) or vector(0)'
+              expr: 'max(count by (service_version) (count by (service_version, service_name) ((time() - timestamp(polysia_runtime_collecting_ratio{deployment_environment_name="${POLYSIA_PROJECT}",polysia_mode="shadow",service_name=~"polysia-app|polysia-shadow-worker"})) < 60))) or vector(0)'
               instant: true
               intervalMs: 15000
               maxDataPoints: 12
@@ -38,6 +38,42 @@ groups:
               conditions:
                 - type: query
                   evaluator: {type: lt, params: [2]}
+                  operator: {type: and}
+                  query: {params: [B]}
+                  reducer: {type: last, params: []}
+      - uid: storage-headroom
+        title: Diagnostic storage is approaching its free space floor
+        condition: B
+        for: 1m
+        noDataState: Alerting
+        execErrState: Error
+        annotations:
+          summary: Check diagnostic retention and host disk use. Preserve workspace data and its backup.
+          __dashboardUid__: polysia-overview
+          __panelId__: "8"
+        labels: {service: storage}
+        data:
+          - refId: A
+            datasourceUid: local-metrics
+            relativeTimeRange: {from: 180, to: 0}
+            model:
+              refId: A
+              datasource: {type: prometheus, uid: local-metrics}
+              expr: 'min({job="monitoring",__name__=~"vl_free_disk_space_bytes|vt_free_disk_space_bytes"})'
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 12
+          - refId: B
+            datasourceUid: __expr__
+            relativeTimeRange: {from: 0, to: 0}
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              datasource: {type: __expr__, uid: __expr__}
+              conditions:
+                - type: query
+                  evaluator: {type: lt, params: [2684354560]}
                   operator: {type: and}
                   query: {params: [B]}
                   reducer: {type: last, params: []}

@@ -83,16 +83,22 @@ def provision(project, port, *, stop=False):
         raise InstallError("Choose a distinct available loopback POLYSIA_MONITOR_PORT between 1 and 65535.")
     password = credential(project)
     dashboards = password.parent / "dashboards"
-    dashboards.mkdir(mode=0o755, exist_ok=True)
-    source = (DIRECTORY / "dashboards" / "overview.json").read_text(encoding="utf-8")
-    with tempfile.NamedTemporaryFile(dir=dashboards, mode="w", encoding="utf-8", delete=False) as tmp:
-        tmp.write(source.replace("${POLYSIA_PORT}", str(int(port))))
-        os.fchmod(tmp.fileno(), 0o444)
-    os.replace(tmp.name, dashboards / "overview.json")
-    dashboards.chmod(0o755)
+    alerting = password.parent / "alerting"
+    for folder, template in (
+        (dashboards, DIRECTORY / "dashboards" / "overview.json"),
+        (alerting, DIRECTORY / "provisioning" / "alerting" / "workspace.yaml"),
+    ):
+        folder.mkdir(mode=0o755, exist_ok=True)
+        content = template.read_text(encoding="utf-8").replace("${POLYSIA_PORT}", str(int(port)))
+        with tempfile.NamedTemporaryFile(dir=folder, mode="w", encoding="utf-8", delete=False) as tmp:
+            tmp.write(content.replace("${POLYSIA_PROJECT}", project))
+            os.fchmod(tmp.fileno(), 0o444)
+        os.replace(tmp.name, folder / template.name)
+        folder.chmod(0o755)
     monitor = project + "-monitor"
     env = dict(os.environ, POLYSIA_PROJECT=project, POLYSIA_MONITOR_PORT=monitor_port,
-               POLYSIA_MONITOR_SECRET=str(password), POLYSIA_DASHBOARDS=str(dashboards))
+               POLYSIA_MONITOR_SECRET=str(password), POLYSIA_DASHBOARDS=str(dashboards),
+               POLYSIA_ALERTING=str(alerting))
     command = ["docker", "compose", "--ansi", "never", "--env-file", os.devnull, "-f",
                str(DIRECTORY / "compose.yaml"), "--project-name", monitor]
     if stop:

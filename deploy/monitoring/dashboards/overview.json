@@ -2,7 +2,7 @@
   "uid": "polysia-overview",
   "title": "Workspace monitoring",
   "schemaVersion": 41,
-  "version": 1,
+  "version": 2,
   "editable": false,
   "time": {
     "from": "now-30m",
@@ -55,8 +55,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "time() - timestamp(polysia_runtime_collecting_ratio)",
-          "legendFormat": "{{service_name}} {{kind}} {{scope}} {{reason}} {{instance}}"
+          "expr": "time() - timestamp(polysia_runtime_collecting_ratio{deployment_environment_name=\"${POLYSIA_PROJECT}\",polysia_mode=\"shadow\",service_version=~\"${release:regex}\"})",
+          "legendFormat": "{{service_name}}  / {{service_version}}"
         }
       ],
       "fieldConfig": {
@@ -84,8 +84,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (service_name, kind, scope, reason) (increase(polysia_operation_count_total[5m]))",
-          "legendFormat": "{{service_name}} {{kind}} {{scope}} {{reason}} {{instance}}"
+          "expr": "sum by (service_name, service_version, kind, scope, reason) (increase(polysia_operation_count_total{deployment_environment_name=\"${POLYSIA_PROJECT}\",polysia_mode=\"shadow\",service_version=~\"${release:regex}\"}[5m]))",
+          "legendFormat": "{{service_name}}  / {{scope}}  / {{reason}}  / {{service_version}}"
         }
       ],
       "fieldConfig": {
@@ -113,8 +113,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "histogram_quantile(0.95, sum by (le, kind, scope) (rate(polysia_operation_duration_seconds_bucket[5m])))",
-          "legendFormat": "{{service_name}} {{kind}} {{scope}} {{reason}} {{instance}}"
+          "expr": "histogram_quantile(0.95, sum by (le, service_name, service_version, kind, scope) (rate(polysia_operation_duration_seconds_bucket{deployment_environment_name=\"${POLYSIA_PROJECT}\",polysia_mode=\"shadow\",service_version=~\"${release:regex}\"}[5m])))",
+          "legendFormat": "{{service_name}}  / {{scope}}  / {{service_version}}"
         }
       ],
       "fieldConfig": {
@@ -156,7 +156,7 @@
     {
       "id": 5,
       "title": "Monitoring targets",
-      "description": "Prometheus scrape health for the configured backend components. Missing or zero needs investigation.",
+      "description": "The last scrape of each diagnostic target. A zero or missing target warrants a check of that service.",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -171,13 +171,100 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "up{job=\"monitoring\"}",
-          "legendFormat": "{{service_name}} {{kind}} {{scope}} {{reason}} {{instance}}"
+          "expr": "up{job=~\"monitoring|collector\"}",
+          "legendFormat": "{{instance}}"
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "title": "Collector export queues",
+      "description": "Fraction of bounded batches currently waiting for each destination. Export failures can occur with an empty queue. Check delivery failures during the same window.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "local-metrics"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "otelcol_exporter_queue_size / otelcol_exporter_queue_capacity",
+          "legendFormat": "{{exporter}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "title": "Collector delivery failures",
+      "description": "Counter increases over five minutes for items refused at enqueue or failed on send, by signal and exporter. A missing series has no recorded counter. Check collector scrape health before interpreting.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "local-metrics"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (exporter, failure) (increase(label_replace({job=\"collector\",__name__=~\"otelcol_exporter_(enqueue_failed|send_failed)_(spans|log_records|metric_points)\"}, \"failure\", \"$1\", \"__name__\", \"otelcol_exporter_(.*)\")[5m:30s]))",
+          "legendFormat": "{{exporter}}  / {{failure}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 8,
+      "title": "Free disk for diagnostic history",
+      "description": "Free filesystem bytes seen by the log and trace stores. The alert reserves 512 MiB above their 2 GiB ingestion floor. Check the shared host and database backup space before extending retention.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "local-metrics"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 36,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"monitoring\",__name__=~\"vl_free_disk_space_bytes|vt_free_disk_space_bytes\"}",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
         },
         "overrides": []
       }
@@ -192,5 +279,30 @@
       "includeVars": false,
       "keepTime": false
     }
-  ]
+  ],
+  "templating": {
+    "list": [
+      {
+        "type": "query",
+        "name": "release",
+        "label": "Product release",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "local-metrics"
+        },
+        "query": {
+          "query": "label_values(polysia_runtime_collecting_ratio{deployment_environment_name=\"${POLYSIA_PROJECT}\",polysia_mode=\"shadow\"}, service_version)",
+          "refId": "release"
+        },
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".+",
+        "multi": false,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  }
 }

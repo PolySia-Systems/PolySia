@@ -21,7 +21,7 @@ services:
       - /proc/loadavg:/hostfs/proc/loadavg:ro
     networks:
       product: {aliases: [polysia-otlp]}
-      signals: {}
+      signals: {aliases: [collector-diagnostics]}
   metrics:
     <<: *bounded
     image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
@@ -91,6 +91,7 @@ services:
     volumes:
       - grafana:/var/lib/grafana
       - ./provisioning:/etc/grafana/provisioning:ro
+      - ${POLYSIA_ALERTING:-./provisioning/alerting}:/etc/grafana/provisioning/alerting:ro
       - ${POLYSIA_DASHBOARDS:-./dashboards}:/etc/polysia/dashboards:ro
       - ${POLYSIA_MONITOR_SECRET:?private file}:/run/secrets/grafana-password:ro
     networks: [viewer]

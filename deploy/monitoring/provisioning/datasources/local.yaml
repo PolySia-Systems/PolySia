@@ -14,6 +14,15 @@ datasources:
     access: proxy
     url: http://query:8080/logs
     editable: false
+    jsonData:
+      maxLines: 100
+      derivedFields:
+        - name: trace_id
+          matcherType: label
+          matcherRegex: trace_id
+          datasourceUid: local-traces
+          url: '$${__value.raw}'
+          urlDisplayLabel: View operation trace
   - name: Operation traces
     uid: local-traces
     type: tempo
