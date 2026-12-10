@@ -1,7 +1,7 @@
 # PolySia | Unified Engineering, Experience & Operational Foundation
 
-**Version 2.4 FINAL | Current-source, outcome-driven execution assignment | 10 December 2026**  
-**Sequence:** Truthfully close the assigned Runbook 02 -> adopt this exact plan -> complete and integrate its three large blocks -> accept and install the qualified Foundation -> separately authorize the assigned Runbook 03.  
+**Version 2.4 FINAL | Current-source, outcome-driven execution assignment | 10 December 2026**\
+**Sequence:** Truthfully close the assigned Runbook 02 -> adopt this exact plan -> complete and integrate its three large blocks -> accept and install the qualified Foundation -> separately authorize the assigned Runbook 03.\
 **Status:** Author-final, ready for independent proposal review and explicit owner assignment. No claim of independent acceptance, current installed state or execution authority. On authorized adoption this is the single active Foundation assignment. Required companion inputs: the owner-approved `POLYSIA_PRODUCT_UX_REFINEMENT_SPEC.md` and the official brand ZIP supplied with this assignment (C1). The companion governs the 35 UX opportunity dispositions in C6. Preserve the current separately assigned RB03 requirements and integrated qualification, with separate account/funded authority.
 
 ## 0. Assignment and success standard
