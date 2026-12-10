@@ -40,7 +40,7 @@ async function startRun(draft:Definition,current:()=>boolean) {
   location.assign("/runs?run="+encodeURIComponent(id));
 }
 
-export function StrategyBuilder() {
+export function StrategyBuilder({notice=""}:{notice?:string}) {
   const [session,setSession]=useState<Session|null>(null);
   const generation=useRef(0);
   const requestLeave=useRef<(proceed:()=>void)=>void>(proceed=>proceed());
@@ -77,10 +77,11 @@ export function StrategyBuilder() {
       (origin?.isConnected ? origin : fallback)?.focus();
     });
   }
-  return <Editor key={session.generation} session={session} current={()=>generation.current===session.generation} close={close} requestLeave={requestLeave}/>;
+  return <Editor notice={notice} key={session.generation} session={session} current={()=>generation.current===session.generation} close={close} requestLeave={requestLeave}/>;
 }
 
-function Editor({session,current,close,requestLeave}:{
+function Editor({session,current,close,requestLeave,notice}:{
+  notice:string;
   session:Session;current:()=>boolean;close:()=>void;requestLeave:RefObject<(proceed:()=>void)=>void>;
 }) {
   const {handoff}=session;
@@ -96,11 +97,17 @@ function Editor({session,current,close,requestLeave}:{
   const leaveDialog=useRef<HTMLDialogElement>(null);
   const fromReceipt=useRef<Definition|null>(null);
   const heading=useRef<HTMLHeadingElement>(null);
+  const editorDialog=useRef<HTMLDialogElement>(null);
   const activeWrite=useRef(false);
   const client=useQueryClient();
   const prior=saved??session.draft;
   const dirty=draft.name!==prior.name || draft.budget_usd!==prior.budget_usd || draft.entry_usd!==prior.entry_usd || draft.policy!==prior.policy;
-  useLayoutEffect(()=>{heading.current?.focus()},[]);
+  useLayoutEffect(()=>{
+    const dialog=editorDialog.current;
+    dialog?.showModal();
+    heading.current?.focus();
+    return ()=>dialog?.close();
+  },[]);
   useLayoutEffect(()=>{
     requestLeave.current=proceed=>{
       if (activeWrite.current || uncertain) setLeave({continue:proceed,reason:"pending"});
@@ -200,7 +207,8 @@ function Editor({session,current,close,requestLeave}:{
       }
     } finally {activeWrite.current=false;if (current()) setBusy("")}
   }
-  return <section className="panel strategy-editor" id="editor" aria-labelledby="edit-title">
+  return <dialog ref={editorDialog} className="strategy-editor" id="editor" aria-labelledby="edit-title"
+    onCancel={event=>{event.preventDefault();if(event.target===event.currentTarget)close()}}>
     <header className="builder-heading"><div><h2 id="edit-title" tabIndex={-1} ref={heading}>Strategy builder</h2>
       <p>Predictions · Independent Shadow account</p></div>
       <Button variant="outline" type="button" onClick={close}>Close editor</Button></header>
@@ -257,6 +265,7 @@ function Editor({session,current,close,requestLeave}:{
           onClick={()=>void submit("activate")}>{busy==="activate" ? "Opening run…" : "Start Shadow"}</Button>}
       </div>
     </footer>
+    {notice && <p role="status" className="builder-notice">{notice}</p>}
     {writeError && <div className="builder-error builder-write-error"><p role="alert">{writeError}</p>
       <Button type="button" variant="outline" disabled={!!busy} onClick={async()=>{
         if (activeWrite.current) return;
@@ -271,5 +280,5 @@ function Editor({session,current,close,requestLeave}:{
           }
         } finally {activeWrite.current=false;if (current()) setBusy("")}
       }}>Refresh saved workspace</Button></div>}
-  </section>;
+  </dialog>;
 }

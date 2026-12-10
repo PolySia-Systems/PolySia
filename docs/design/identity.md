@@ -4,6 +4,14 @@ Use the owner-supplied PolySia artwork. The [active Foundation specification](..
 
 The retained artwork comes byte-for-byte from the approved `PolySia Brand Final1.zip` (SHA-256 `b7e7acfa85e49b1596099df939345a584c6516ef9da15744b4fde0182daf5081`). The archive's usage notes identify the owner-selected source as PolySia-Systems/Platform revision `e7158147f1ef391fd49b6140b704b454892e0a7e`. Relative sizing and spacing of the navigation symbol and wordmark are set in the workspace stylesheet. The asset geometry and colors come from the supplied masters.
 
+## Ledger reference slice
+
+Discovery, Trader and Saved use the independently selected Ledger direction. The public task starts with the provider-defined period and standings. On wide screens the ruled ranking and evidence sheet share one view. On narrow screens the ranked wallets come first, with exact PnL under each identity. Open a row to focus its full profile. Back to discovery restores the originating wallet, including a continued page held in the current query cache. The comparison lists exact values and scope before the budget assessment. Its bars share a zero origin, distinguish signed values and omit missing data. A public rank supplies no evidence of an executable copy entry.
+
+Use the unmodified official background-specific lockups. The editorial headings use locally served Hedvig Letters Serif, with the SIL Open Font License included in the shipped notices. System text faces and tabular numerical values keep dense standings readable. The [Ledger stylesheet](../../frontend/src/ledger.css) owns the route-scoped surface, ink, selection, focus and control roles in both resolved themes. Other workspace families retain their existing shared styles pending installed slice acceptance.
+
+The native Builder dialog keeps the selected wallet, explicit USD amounts, exit policy, preview and revision together. Confirmed and unconfirmed writes use the canonical save and readback APIs. The caller opens the dialog deliberately and regains focus on close. A dirty draft, pending write or ambiguous result retains its existing recovery decision.
+
 ## Decisions and evidence
 
 - Discovery leads with public standings, visible scope controls and search. Put selection before the horizontally scrollable values so it remains reachable on a phone. Keep exact identities in the profile and align comparable values using tabular numerals. A provider rank describes its declared population and period. A simulation budget check uses only sampled eligible activity for the selected traders.

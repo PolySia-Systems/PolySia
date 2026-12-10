@@ -87,7 +87,7 @@ for(const theme of ["dark","light"]) for(const [screen,width,height] of [["wide"
     const errors=[];page.on("pageerror",e=>errors.push(e.message));
     const started=Date.now();await page.goto(base+"/");await expect(page.getByRole("checkbox")).toHaveCount(8);
     await expect(page.locator("html")).toHaveAttribute("data-theme",theme);
-    await expect(page.locator(".brand-symbol")).toBeVisible();
+    await expect(page.locator(".workspace-brand img:visible")).toBeVisible();
     expect(await page.locator(".workspace-brand img").evaluateAll(images=>images.every(img=>img.complete && !!img.naturalWidth))).toBe(true);
     await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href","/assets/favicon-32.png");
     await expect(page.getByRole("row").filter({hasText:"Harbour Line"})).toContainText("-0.75");
@@ -102,12 +102,19 @@ for(const theme of ["dark","light"]) for(const [screen,width,height] of [["wide"
     await expect(compare.locator(".comparison-row").nth(1)).toContainText("1,974,378.4921179006");
     await expect(compare.locator(".comparison-row").nth(1)).toContainText("259,193.07188199993");
     await expect(compare.locator(".comparison-row").nth(1)).toContainText("Synthetic public board");
+    await expect(compare.locator(".comparison-mark")).toHaveCount(2);
+    await expect(compare.locator(".plot-scale")).toContainText("0 to 1,974,378.4921179006 USDC");
     await capture(page,info,"comparison");
     await page.getByRole("link",{name:/^North Quay 0x/}).click();
     await expect(page.getByRole("heading",{name:"North Quay",exact:true})).toBeVisible();
     await expect(page.locator(".recharts-surface").first()).toBeVisible();
     await capture(page,info,"profile");
-    await expect(page.locator(".metric-strip")).toHaveScreenshot("standing-"+theme+"-"+screen+".png",{animations:"disabled",maxDiffPixelRatio:0.008});
+    const metric=page.locator(".metric-strip");
+    await expect(metric.getByText("PnL · USDC")).toBeVisible();
+    await expect(metric.getByText("18,392.20")).toBeVisible();
+    expect(await metric.locator("dd").first().evaluate(el=>getComputedStyle(el).fontVariantNumeric)).toContain("tabular-nums");
+    expect(await page.locator("h1").evaluate(el=>getComputedStyle(el).fontFamily)).toContain("Hedvig");
+    expect(await metric.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
     await page.getByRole("button",{name:"Save trader",exact:true}).click();
     await page.getByRole("button",{name:"Open Strategy Builder"}).click();
     await expect(page.getByLabel("Budget (USD)",{exact:true})).toHaveValue("17.23");
@@ -125,6 +132,7 @@ for(const theme of ["dark","light"]) for(const [screen,width,height] of [["wide"
     expect(state.workspace.drafts).toHaveLength(1);
     expect(state.workspace.drafts[0]).toMatchObject({address:rows[0].address,revision:1,budget_usd:"17.23",entry_usd:"3.27",policy:"exit_on_later_sale"});
     expect(state.writes).toEqual(["selection","draft"]);expect(errors).toEqual([]);
+    await page.getByRole("button",{name:"Close editor"}).click();
     await page.getByRole("link",{name:"View saved trader"}).click();
     await expect(page.locator(":focus")).toContainText(rows[0].address);
     await page.getByRole("button",{name:"Edit",exact:true}).click();
@@ -143,7 +151,12 @@ test("failed ranking recovers; retained scope and appearance survive direct navi
   const notice=page.locator(".ranking-panel").getByRole("alert");
   await expect(notice).toContainText("temporarily unavailable");
   await capture(page,info,"ranking-unavailable-dark");
-  await expect(notice).toHaveScreenshot("ranking-unavailable-dark.png",{animations:"disabled",maxDiffPixelRatio:0.008});
+  const contrast=()=>notice.evaluate(el=>[getComputedStyle(el).color,getComputedStyle(el).backgroundColor]);
+  expect(contrastRatio(...await contrast())).toBeGreaterThanOrEqual(4.5);
+  await notice.evaluate(el=>el.style.color=getComputedStyle(el).backgroundColor);
+  expect(contrastRatio(...await contrast())).toBeLessThan(4.5);
+  await notice.evaluate(el=>el.style.removeProperty("color"));
+  expect(contrastRatio(...await contrast())).toBeGreaterThanOrEqual(4.5);
   await expect(notice.getByRole("button",{name:"Retry",exact:true})).toBeEnabled();
   state.fail=false;state.partial=true;await page.getByRole("button",{name:"Retry",exact:true}).click();
   await expect(page.getByText("Cached evidence ·",{exact:true})).toBeVisible();
@@ -220,6 +233,19 @@ for (const theme of ["light", "dark"]) for (const width of [320, 390]) {
     await page.goto(base+"/");
     const link = page.getByRole("link", {name: /^CoffeeDespiser 0x/});
     await expect(link).toBeVisible();
+    const first=page.locator(".trader-link").first();
+    expect((await first.boundingBox()).y).toBeLessThan(700);
+    const selected=page.getByRole("checkbox",{name:"Compare CoffeeDespiser"});
+    await selected.check();
+    const late=page.locator(".trader-link").last();
+    await late.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading",{level:1})).toBeFocused();
+    expect((await page.getByRole("heading",{level:1}).boundingBox()).y).toBeLessThan(500);
+    await page.getByRole("link",{name:"Back to discovery"}).click();
+    await expect(late).toBeFocused();
+    await expect(selected).toBeChecked();
+    await selected.uncheck();
     await page.evaluate(() => document.fonts.ready);
     const dimensions = await link.evaluate(anchor => {
       const lines = node => {
@@ -282,7 +308,7 @@ test("closing and switching protect edits; a lost save response verifies only it
   await expect(discard).toBeHidden();
   await expect(close).toBeFocused();
   await expect(page.getByLabel("Budget (USD)",{exact:true})).toHaveValue("25.40");
-  await origin.click();
+  await page.keyboard.press("Escape");
   await discard.getByRole("button",{name:"Keep editing"}).click();
   await expect(page.getByLabel("Budget (USD)",{exact:true})).toHaveValue("25.40");
   let blockedNavigation=false;
@@ -354,7 +380,7 @@ test("same-named saved drafts show exact identity and keep legible inputs",async
   expect(appearance.x-(brand.x+brand.width)).toBeGreaterThanOrEqual(8);
   await capture(page,info,"saved-draft-identities");
   await drafts.filter({hasText:state.workspace.drafts[2].id}).getByRole("button",{name:"Edit"}).click();
-  const editor=page.getByRole("region",{name:"Strategy builder"});
+  const editor=page.getByRole("dialog",{name:"Strategy builder"});
   await expect(editor).toContainText(state.workspace.drafts[2].address);
   await editor.getByRole("combobox",{name:"Exit rule"}).selectOption("hold_to_resolution");
   await editor.getByRole("button",{name:"Save draft",exact:true}).click();

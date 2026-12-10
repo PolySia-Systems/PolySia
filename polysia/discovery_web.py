@@ -6,6 +6,9 @@ from pathlib import Path
 
 STATIC = Path(__file__).with_name("static")
 ASSETS = {
+    "/assets/hedvig-letters-serif.ttf": ("hedvig-letters-serif.ttf", "font/ttf"),
+    "/assets/lockup-on-light.svg": ("lockup-on-light.svg", "image/svg+xml"),
+    "/assets/lockup-on-dark.svg": ("lockup-on-dark.svg", "image/svg+xml"),
     "/assets/appearance.js": ("appearance.js", "text/javascript; charset=utf-8"),
     "/assets/dm-sans.woff2": ("dm-sans.woff2", "font/woff2"),
     "/assets/symbol-on-dark.svg": ("symbol-on-dark.svg", "image/svg+xml"),

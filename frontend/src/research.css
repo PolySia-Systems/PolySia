@@ -1,3 +1,5 @@
+/* Other workspace routes retain their qualified presentation until installed slice review. */
+@scope (:root:not(:has(#research))) {
 .workspace-rail{position:fixed;inset:0 auto 0 0;width:var(--ps-rail);z-index:5;display:flex;flex-direction:column;gap:1.55rem;background:var(--ps-sidebar);color:var(--ps-sidebar-ink);padding:1.75rem .85rem}
 body:has(.workspace-rail){padding-left:var(--ps-rail)}
 .workspace-brand {
@@ -120,4 +122,5 @@ body{caret-color:var(--ps-iris)}::selection{background:var(--ps-lavender);color:
 
 @media(max-width:360px) {
   .brand-wordmark {height:1.25rem}
+}
 }

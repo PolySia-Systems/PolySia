@@ -65,6 +65,7 @@ test("saved selection leads to a sale-exit revision, independent copy and Shadow
   const copy=workspace.drafts.find(d=>d.name===name+" copy");
   expect([original.policy,copy.policy]).toEqual(["exit_on_later_sale","hold_to_resolution"]);
   expect(original.id).not.toBe(copy.id);
+  await page.getByRole("button",{name:"Close editor"}).click();
   await saved.getByRole("button",{name:"Edit"}).click();
   await expect(page.getByLabel("Exit rule")).toHaveValue("exit_on_later_sale");
   await expect(preview).toContainText("Partial fills");

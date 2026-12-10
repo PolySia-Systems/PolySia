@@ -30,10 +30,11 @@ test("late save for draft A does not alter draft B",async ({page})=>{
   await editDraft("A").click();
   await page.getByRole("button",{name:"Save draft",exact:true}).click();
   await started;
-  await editDraft("B").click();
+  await page.getByRole("button",{name:"Close editor"}).click();
   const confirm=page.getByRole("dialog",{name:"Leave while the result is unconfirmed?"});
   await expect(confirm.getByRole("button",{name:"Keep editing"})).toBeFocused();
   await confirm.getByRole("button",{name:"Leave editor"}).click();
+  await editDraft("B").click();
   await expect(page.getByLabel("Draft name")).toHaveValue("B");
   const response=page.waitForResponse(resp=>resp.url().endsWith("/api/draft"));
   release(); await response;
