@@ -30,10 +30,15 @@ test("late save for draft A does not alter draft B",async ({page})=>{
   await edits.nth(0).click();
   await page.getByRole("button",{name:"Save draft",exact:true}).click();
   await started;
+  page.once("dialog", async dialog=>{
+    expect(dialog.message()).toContain("no confirmed result yet");
+    await dialog.accept();
+  });
   await edits.nth(1).click();
   const response=page.waitForResponse(resp=>resp.url().endsWith("/api/draft"));
   release(); await response;
   await expect(page.getByLabel("Draft name")).toHaveValue("B");
+  await expect(page.locator("#feedback")).toContainText("“A”, revision 2");
   await page.getByRole("button",{name:"Save draft",exact:true}).click();
   await expect.poll(()=>sent.length).toBe(2);
   expect(sent.map(d=>[d.id,d.revision,d.name])).toEqual(initial.map(d=>[d.id,d.revision,d.name]));

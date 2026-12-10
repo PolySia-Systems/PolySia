@@ -1,6 +1,6 @@
-import {Component,type ReactNode,lazy,Suspense,useCallback,useMemo,useState} from "react";
+import {Component,type ReactNode,lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {useInfiniteQuery,useQueries,useQuery,useQueryClient} from "@tanstack/react-query";
-import {ArrowLeft,ArrowRight,Bookmark,Check,Copy,ExternalLink,GitCompareArrows,ListFilter,Search} from "lucide-react";
+import {ArrowLeft,ArrowRight,Bookmark,Check,Copy,ExternalLink,GitCompareArrows,Search} from "lucide-react";
 import {Button} from "./components/ui/button";
 import {Navigation} from "./navigation";
 import {addressName,addressPattern,amount,board,detail,families,localTime,periods,saveSelection,search,topic,topics,standingQuery,workspaceQuery,type Scope,type Preferences} from "./research-api";
@@ -18,12 +18,11 @@ class ChartBoundary extends Component<{children:ReactNode},{failed:boolean}> {
   }
 }
 const panels={history:"PnL history",positions:"Open positions",activity:"Activity",closed:"Closed positions",statistics:"Wallet statistics"};
-const initial=new URLSearchParams(location.search);
-const readScope=(period:Scope["period"]):Scope=>({
-  family:initial.get("family")==="combos" ? "combos" : initial.get("family")==="perps" ? "perps" : "predictions",
-  ...(!["combos","perps"].includes(initial.get("family")??"") && {category:topic(initial.get("category"))}),
-  period:Object.hasOwn(periods,initial.get("period")??"") ? initial.get("period") as Scope["period"] : period,
-  sort:initial.get("sort")==="volume" ? "volume" : "pnl"
+const readScope=(params:URLSearchParams,period:Scope["period"]):Scope=>({
+  family:params.get("family")==="combos" ? "combos" : params.get("family")==="perps" ? "perps" : "predictions",
+  ...(!["combos","perps"].includes(params.get("family")??"") && {category:topic(params.get("category"))}),
+  period:Object.hasOwn(periods,params.get("period")??"") ? params.get("period") as Scope["period"] : period,
+  sort:params.get("sort")==="volume" ? "volume" : "pnl"
 });
 function link(path:string,scope:Scope,selected:string[],extra:Record<string,string>={}) {
   const values=new URLSearchParams({...scope,...extra});
@@ -33,8 +32,7 @@ function link(path:string,scope:Scope,selected:string[],extra:Record<string,stri
 }
 function Notice({error,retry}:{error:Error|null;retry:()=>void}) {return error && <div className="research-error" role="alert">{error.message} <Button variant="outline" onClick={retry}>Retry</Button></div>}
 function Stamp({data,zone}:{data:{source:string;observed_at:string;stale:boolean};zone:string}) {return <p className="stamp">{data.stale && <strong>Cached evidence · </strong>}{data.source} · <time dateTime={data.observed_at}>{localTime(data.observed_at,zone)}</time></p>}
-function ProfileSearch({scope,selected}:{scope:Scope;selected:string[]}) {
-  const term=initial.get("q")?.trim()??"";
+function ProfileSearch({scope,selected,term}:{scope:Scope;selected:string[];term:string}) {
   const [input,setInput]=useState(term);
   const [invalid,setInvalid]=useState("");
   const q=useInfiniteQuery({queryKey:["profile-search",term],enabled:!!term,initialPageParam:null as string|null,
@@ -51,7 +49,7 @@ function ProfileSearch({scope,selected}:{scope:Scope;selected:string[]}) {
     location.href=addressPattern.test(normalized) ? link("/trader",scope,selected,{address:normalized}) : link("/",scope,selected,next?{q:next.replace(/^@/,"")}:{});
   }
   return <section className="search-block"><form onSubmit={submit} role="search"><label htmlFor="find-trader">Find a trader</label>
-    <div className="search-field"><Search aria-hidden="true"/><input id="find-trader" value={input} onChange={e=>{setInput(e.target.value);setInvalid("")}} placeholder="Name, profile URL or wallet address" maxLength={240}/><Button type="submit">Search</Button></div>
+    <div className="search-field"><Search aria-hidden="true"/><input id="find-trader" value={input} onChange={e=>{setInput(e.target.value);setInvalid("")}} placeholder="Name, URL or wallet address" maxLength={240}/><Button type="submit">Search</Button></div>
     </form>{invalid && <p role="alert">{invalid}</p>}{term && <div className="search-results"><h2>Results for “{term}”</h2>
     <Notice error={q.error} retry={()=>void q.refetch()}/>{q.isLoading && <p role="status">Searching public profiles…</p>}
     {q.data?.pages.flatMap(p=>p.profiles).map(r=><a key={r.address} href={link("/trader",scope,selected,{address:r.address,q:term})}>{addressName(r)} <ArrowRight/></a>)}
@@ -59,42 +57,74 @@ function ProfileSearch({scope,selected}:{scope:Scope;selected:string[]}) {
     {q.hasNextPage && <Button variant="outline" onClick={()=>void q.fetchNextPage()}>More profiles</Button>}</div>}</section>;
 }
 type Shared={scope:Scope;selected:string[];toggle:(address:string)=>void;zone:string};
-function Discovery({scope,selected,toggle,zone,workspace,launch,ready}:Shared&{workspace:Work;launch:Launch;ready:boolean}) {
+type Surface={workspace:Work;launch:Launch;editor:ReactNode};
+const defaults=(period:Scope["period"]):Scope=>({family:"predictions",category:"overall",period,sort:"pnl"});
+const searchTerm=(params:URLSearchParams)=>params.get("q")?.trim()??"";
+function Discovery({scope,selected,toggle,zone,workspace,launch,editor,ready,term,filter}:Shared&Surface&{
+  ready:boolean;term:string;filter:(next:Scope)=>void;
+}) {
   const pages=useInfiniteQuery({queryKey:["research-board",scope],enabled:ready,initialPageParam:null as string|null,
-    queryFn:({signal,pageParam})=>board(scope,pageParam,signal),getNextPageParam:last=>last.next_cursor});
+    queryFn:({signal,pageParam})=>board(scope,pageParam,signal),getNextPageParam:last=>last.next_cursor,staleTime:15000});
   const first=pages.data?.pages[0],last=pages.data?.pages.at(-1);
   const rows=useMemo(()=>[...new Map(pages.data?.pages.flatMap(p=>p.rows.map(r=>[r.address,r] as const))).values()],[pages.data]);
-  const href=useCallback((address:string)=>link("/trader",scope,selected,{address,...initial.has("q") && {q:initial.get("q")!}}),[scope,selected]);
-  function filter(change:Partial<Scope>) {location.href=link("/",{...scope,...change},change.family || change.period ? [] : selected,initial.has("q") ? {q:initial.get("q")!} : {})}
-  return <><header className="research-heading"><div><h1>Trader discovery</h1><p>Explore public performance and compare the evidence behind each trader.</p></div></header>
-    <ProfileSearch scope={scope} selected={selected}/>
-    {scope.family==="predictions" && workspace && <BudgetCheck workspace={workspace} selected={selected} scope={scope} launch={launch}/>}
-    <div className="research-layout"><section className="research-panel"><header className="panel-title"><h2>Public rankings</h2>{first && <span>{rows.length} loaded</span>}</header>
-      <div className="board-filters"><ListFilter aria-hidden="true"/><label>Instrument<select value={scope.family} onChange={e=>filter({family:e.target.value as Scope["family"],sort:"pnl"})}>{Object.entries(families).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
-      {scope.family==="predictions" && <label>Topic<select value={scope.category??"overall"} onChange={e=>filter({category:topic(e.target.value)})}>{Object.entries(topics).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>}
-      <label>Period<select value={scope.period} onChange={e=>filter({period:e.target.value as Scope["period"]})}>{Object.entries(periods).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
-      <label>Rank by<select value={scope.sort} onChange={e=>filter({sort:e.target.value as Scope["sort"]})}><option value="pnl">PnL</option>{scope.family!=="combos" && <option value="volume">Volume</option>}</select></label></div>
+  const href=useCallback((address:string)=>link("/trader",scope,selected,{address,...term && {q:term}}),[scope,selected,term]);
+  const baseline=defaults(workspace?.period??"week");
+  const filtered=scope.family!==baseline.family || scope.period!==baseline.period || scope.sort!==baseline.sort || (scope.category??"overall")!==baseline.category;
+  const change=(fields:Partial<Scope>)=>filter({...scope,...fields});
+  return <><header className="discovery-heading">
+    <div className="research-heading"><h1>Trader discovery</h1><p>Compare public standings before checking a simulation budget.</p></div>
+    <ProfileSearch scope={scope} selected={selected} term={term}/>
+  </header>
+    {editor}
+    <div className="research-layout"><section className="research-panel ranking-panel" aria-labelledby="rankings-title"><header className="panel-title">
+      <div><h2 id="rankings-title">Public rankings</h2>{first && <p className="ranking-count">
+        {rows.length} loaded{first.total!=null ? " of "+first.total : pages.hasNextPage ? " · More available" : " · Total unavailable"}
+      </p>}</div>
+      {selected.length>0 && <a className="comparison-jump" href="#compare-traders">Compare {selected.length} selected <ArrowRight aria-hidden="true"/></a>}
+    </header>
+      <div className="board-filters"><label>Instrument<select value={scope.family} onChange={e=>{
+        const family=e.target.value as Scope["family"];
+        filter({...scope,family,sort:"pnl",category:family==="predictions" ? "overall" : undefined});
+      }}>{Object.entries(families).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
+      {scope.family==="predictions" && <label>Topic<select value={scope.category??"overall"} onChange={e=>change({category:topic(e.target.value)})}>{Object.entries(topics).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>}
+      <label>Period<select value={scope.period} onChange={e=>change({period:e.target.value as Scope["period"]})}>{Object.entries(periods).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
+      <label>Rank by<select value={scope.sort} onChange={e=>change({sort:e.target.value as Scope["sort"]})}><option value="pnl">PnL</option>{scope.family!=="combos" && <option value="volume">Volume</option>}</select></label>
+      {filtered && <Button variant="link" onClick={()=>filter(baseline)}>Reset filters</Button>}</div>
+      {first && !!rows.length && <p className="ranking-scroll-hint">Scroll the table for PnL and volume.</p>}
       {first && <BoardTable rows={rows} definitions={first.definitions} selected={selected} change={toggle} href={href}/>}
       {pages.isLoading && <p className="loading-state" role="status">Loading public rankings…</p>}
-      {first && !rows.length && <p className="panel-copy">No ranked traders returned for this scope. Search for a public profile above.</p>}
+      {first && !rows.length && <p className="panel-copy">No traders were returned for these filters. Change a filter or search for a public profile.</p>}
       {pages.isFetchNextPageError && pages.error && "status" in pages.error && [400,409].includes(Number(pages.error.status)) ?
         <div className="research-error" role="alert">{pages.error.message} <Button variant="outline" onClick={()=>void pages.refetch()}>Reload first page</Button></div> :
         <Notice error={pages.error} retry={()=>void (pages.isFetchNextPageError?pages.fetchNextPage():pages.refetch())}/>}
       {first && <footer className="table-foot"><Stamp data={first} zone={zone}/>{pages.hasNextPage && <Button variant="outline" disabled={pages.isFetching} onClick={()=>void pages.fetchNextPage()}>Load more</Button>}</footer>}
       {last && (last.stale || pages.isError) && <p className="panel-copy" role="status">Showing the last available rows for this scope.</p>}</section>
       <aside className="research-side"><Comparison scope={scope} selected={selected} toggle={toggle} zone={zone}/>
-      {first && <section className="scope-notes"><h2>Reading this board</h2><dl><div><dt>PnL · {first.definitions.pnl.unit}</dt><dd>{first.definitions.pnl.meaning}</dd></div><div><dt>Volume · {first.definitions.volume.unit}</dt><dd>{first.definitions.volume.meaning}</dd></div></dl><p>{first.coverage}</p></section>}</aside></div></>;
+      {scope.family==="predictions" && workspace && <BudgetCheck workspace={workspace} selected={selected} scope={scope} launch={launch}/>}
+      {first && <section className="scope-notes"><h2>Reading this board</h2><dl><div><dt>PnL · {first.definitions.pnl.unit}</dt><dd>{first.definitions.pnl.meaning}</dd></div><div><dt>Volume · {first.definitions.volume.unit}</dt><dd>{first.definitions.volume.meaning}</dd></div></dl><p>{first.coverage} Rank describes public performance. A budget check assesses only recent sampled Predictions buys.</p></section>}</aside></div></>;
 }
 function Comparison({scope,selected,toggle,zone}:Shared) {
   const data=useQueries({queries:selected.map(address=>standingQuery(scope,address))});
   const base=data.find(q=>q.data)?.data?.definitions;
-  return <section className="compare-panel"><h2><GitCompareArrows aria-hidden="true"/>Compare traders</h2>
-    {!selected.length ? <p>Select up to three traders to compare their standing in the same period.</p> : <><p>{families[scope.family]} · {periods[scope.period]} · PnL standing</p>
-    <div className="comparison-list">{selected.map((addr,i)=>{const q=data[i],s=q.data,r=s?.rows[0];return <div className="comparison-row" key={addr}>
-      <a href={link("/trader",scope,selected,{address:addr})}>{addressName(r??{address:addr,name:""})}</a>
-      {s && s.definitions.pnl.id===base?.pnl.id && s.definitions.volume.id===base.volume.id ? <><div>Rank {r?.rank??"unranked"} · {amount(r?.pnl)} {s.definitions.pnl.unit}</div><div>Volume · {amount(r?.volume)} {s.definitions.volume.unit}</div><Stamp data={s} zone={zone}/></> : s && <p>These metric definitions differ. Compare each profile separately.</p>}
-      {q.isLoading && <p role="status">Reading standing…</p>}<Notice error={q.error} retry={()=>void q.refetch()}/>
-      <Button variant="link" onClick={()=>toggle(addr)}>Remove<span className="sr-only"> {addr}</span></Button></div>})}</div></>}</section>;
+  return <section className="compare-panel" id="compare-traders" tabIndex={-1} aria-labelledby="compare-title">
+    <h2 id="compare-title"><GitCompareArrows aria-hidden="true"/>Compare traders</h2>
+    {!selected.length ? <p>Use the checkboxes in the rankings to compare up to three traders.</p> : <>
+    <p>{families[scope.family]} · {scope.family==="predictions" && (topics[scope.category??"overall"]+" · ")}{periods[scope.period]} · Official PnL standing</p>
+    <div className="comparison-list">{selected.map((addr,i)=>{
+      const q=data[i],s=q.data,r=s?.rows[0];
+      const name=addressName(r??{address:addr,name:""});
+      const compatible=s && s.definitions.pnl.id===base?.pnl.id && s.definitions.pnl.unit===base.pnl.unit &&
+        s.definitions.volume.id===base.volume.id && s.definitions.volume.unit===base.volume.unit;
+      return <article className="comparison-row" key={addr}>
+        <header><a href={link("/trader",scope,selected,{address:addr})}>{name}</a>
+          <Button variant="link" onClick={()=>toggle(addr)}>Remove<span className="sr-only"> {name}</span></Button></header>
+        {compatible ? <><dl>
+          <div><dt>PnL rank</dt><dd>{r?.rank ? "#"+r.rank : "Unranked"}</dd></div>
+          <div><dt>PnL · {s.definitions.pnl.unit}</dt><dd>{amount(r?.pnl)}</dd></div>
+          <div><dt>Volume · {s.definitions.volume.unit}</dt><dd>{amount(r?.volume)}</dd></div>
+        </dl><Stamp data={s} zone={zone}/></> : s && <p>These metric definitions differ. Compare each profile separately.</p>}
+        {q.isLoading && <p role="status">Reading standing…</p>}<Notice error={q.error} retry={()=>void q.refetch()}/>
+      </article>})}</div></>}</section>;
 }
 function DetailPanel({family,address,zone}:{family:Scope["family"];address:string;zone:string}) {
   const [panel,setPanel]=useState<ResearchDetail["panel"]>("history");
@@ -112,8 +142,8 @@ function DetailPanel({family,address,zone}:{family:Scope["family"];address:strin
 }
 type Work=ResearchWorkspace|undefined;
 export type Launch=(origin:HTMLButtonElement,trader:{address:string;name:string},item?:ResearchWorkspace["drafts"][number],mode?:"edit"|"duplicate",preferences?:Preferences)=>void;
-function Profile({scope,selected,toggle,zone,workspace,launch}:{workspace:Work;launch:Launch}&Shared) {
-  const address=initial.get("address")?.toLowerCase()??"";
+function Profile({scope,selected,toggle,zone,workspace,launch,editor,params}:Surface&Shared&{params:URLSearchParams}) {
+  const address=params.get("address")?.toLowerCase()??"";
   const q=useQuery(standingQuery(scope,address)),s=q.data,r=s?.rows[0];
   const client=useQueryClient();
   const [pending,setPending]=useState(false),[message,setMessage]=useState("");
@@ -127,26 +157,33 @@ function Profile({scope,selected,toggle,zone,workspace,launch}:{workspace:Work;l
     finally {setPending(false)}
   }
   const name=addressName(r??{address,name:bookmark?.name??""});
-  const fromSaved=initial.get("from")==="saved";
-  return <><a className="back-link" href={fromSaved ? "/saved" : link("/",scope,selected,initial.has("q")?{q:initial.get("q")!}:{})}><ArrowLeft/>{fromSaved ? "Back to saved workspace" : "Back to discovery"}</a>
+  const fromSaved=params.get("from")==="saved";
+  return <><a className="back-link" href={fromSaved ? "/saved" : link("/",scope,selected,params.has("q")?{q:params.get("q")!}:{})}><ArrowLeft/>{fromSaved ? "Back to saved workspace" : "Back to discovery"}</a>
     {!addressPattern.test(address) ? <p role="alert">This profile needs a valid public wallet address.</p> : <><header className="research-heading"><div><h1>{name}</h1><p>{families[scope.family]} trader · {periods[scope.period]} standing</p></div></header>
-    <div className="identity-line"><code>{address}</code><Button aria-label="Copy wallet address" variant="ghost" onClick={()=>void navigator.clipboard.writeText(address).then(()=>setMessage("Wallet address copied.")).catch(()=>setMessage("Select the displayed address to copy it."))}><Copy/></Button>
+    <div className="identity-line"><code>{address}</code><Button variant="outline" onClick={()=>void navigator.clipboard.writeText(address).then(()=>setMessage("Wallet address copied.")).catch(()=>setMessage("Select the displayed address to copy it."))}><Copy aria-hidden="true"/>Copy wallet address</Button>
     <a href={"https://polymarket.com/profile/"+address} rel="noreferrer" target="_blank">Public profile <ExternalLink/></a></div>
     <Notice error={q.error} retry={()=>void q.refetch()}/>{q.isLoading && <p className="loading-state" role="status">Reading the public standing…</p>}
-    {bookmark && <BookmarkEditor item={bookmark} zone={zone}/>}
-    {s && <><dl className="metric-strip"><div><dt>Official PnL rank</dt><dd>{r?.rank ? "#"+r.rank : "Unranked"}</dd></div><div><dt>PnL · {s.definitions.pnl.unit}</dt><dd className={r?.pnl?.startsWith("-") ? "loss" : "gain"}>{amount(r?.pnl)}</dd></div><div><dt>Volume · {s.definitions.volume.unit}</dt><dd>{amount(r?.volume)}</dd></div></dl>
+    {s && <><dl className="metric-strip"><div><dt>Official PnL rank</dt><dd>{r?.rank ? "#"+r.rank : "Unranked"}</dd></div><div><dt>PnL · {s.definitions.pnl.unit}</dt><dd className={r?.pnl?.startsWith("-") ? "loss" : r?.pnl && /[1-9]/.test(r.pnl) ? "gain" : ""}>{amount(r?.pnl)}</dd></div><div><dt>Volume · {s.definitions.volume.unit}</dt><dd>{amount(r?.volume)}</dd></div></dl>
     <p className="coverage">{s.coverage}</p><Stamp data={s} zone={zone}/><div className="research-actions">
       {!bookmark && <Button disabled={pending || !s.observation_id || !workspace} onClick={()=>void save(s)}><Bookmark/>{pending?"Saving…":"Save trader"}</Button>}
-      {saved && <a className="saved-link" href="/saved"><Check/>Saved workspace</a>}
+      {saved && <a className="saved-link" href={"/saved#"+bookmarkAnchor(scope.family,address)}><Check aria-hidden="true"/>View saved trader</a>}
       {saved && scope.family==="predictions" && (drafts.length>1 ? <a href="/saved">View {drafts.length} drafts</a> : <Button onClick={e=>launch(e.currentTarget,{address,name},drafts[0])}>{drafts.length ? "Edit draft" : "Open Strategy Builder"}<ArrowRight/></Button>)}
       <Button variant="outline" disabled={!selected.includes(address) && selected.length>=3} onClick={()=>toggle(address)}><GitCompareArrows/>{selected.includes(address)?"Remove from comparison":"Add to comparison"}</Button></div></>}
       {s && <Button variant="link" disabled={q.isFetching} onClick={()=>void q.refetch()}>Refresh standing</Button>}
-      <p role="status">{message}</p><div className="research-layout"><DetailPanel family={scope.family} address={address} zone={zone}/><Comparison scope={scope} selected={selected} toggle={toggle} zone={zone}/></div></>}</>;
+      <p role="status">{message}</p>{editor}{bookmark && <BookmarkEditor item={bookmark} zone={zone}/>}<div className="research-layout"><DetailPanel family={scope.family} address={address} zone={zone}/><Comparison scope={scope} selected={selected} toggle={toggle} zone={zone}/></div></>}</>;
 }
-function Saved({workspace,launch}:{workspace:Work;launch:Launch}) {
+const bookmarkAnchor=(family:Scope["family"],address:string)=>"saved-"+family+"-"+address;
+function Saved({workspace,launch,editor}:Surface) {
+  const focusedBookmark=useRef(false);
+  useEffect(()=>{
+    if (focusedBookmark.current || !workspace) return;
+    const target=document.getElementById(location.hash.slice(1));
+    if (target?.classList.contains("saved-row")) target.focus();
+    focusedBookmark.current=true;
+  },[workspace]);
   return <><header className="research-heading"><div><h1>Saved workspace</h1><p>Revisit a trader or continue a saved strategy revision.</p></div></header>
-    {workspace && <div className="saved-layout"><DisplaySettings workspace={workspace}/><section className="research-panel"><div className="panel-title"><h2>Saved traders</h2><span>{workspace.selections.filter(s=>s.visible).length}</span></div>
-    {workspace.selections.filter(s=>s.visible).map(s=><article className="saved-row" key={s.family+s.address}><div><a href={link("/trader",{family:s.family,period:s.evidence.period,sort:"pnl",category:topic(s.evidence.category)},[],{address:s.address,from:"saved"})}>{s.label||addressName(s)}</a><small>{families[s.family]} · {s.address}</small>{s.note && <p>{s.note}</p>}</div>
+    {editor}{workspace && <div className="saved-layout"><DisplaySettings workspace={workspace}/><section className="research-panel"><div className="panel-title"><h2>Saved traders</h2><span>{workspace.selections.filter(s=>s.visible).length}</span></div>
+    {workspace.selections.filter(s=>s.visible).map(s=><article className="saved-row" key={s.family+s.address} id={bookmarkAnchor(s.family,s.address)} tabIndex={-1}><div><a href={link("/trader",{family:s.family,period:s.evidence.period,sort:"pnl",category:topic(s.evidence.category)},[],{address:s.address,from:"saved"})}>{s.label||addressName(s)}</a><small>{families[s.family]} · {s.address}</small>{s.note && <p>{s.note}</p>}</div>
     {s.family==="predictions" && <div className="research-actions"><a href={"/selection-review?address="+s.address}>Review saved rank</a>{!workspace.drafts.some(d=>d.address===s.address) && <Button variant="outline" onClick={e=>launch(e.currentTarget,s)}>Build draft</Button>}</div>}</article>)}
     {!workspace.selections.some(s=>s.visible) && <p className="panel-copy">Save a public trader from their profile. <a href="/">Discover traders</a></p>}</section>
     {workspace.selections.some(s=>!s.visible) && <details className="budget-check"><summary>Hidden bookmarks</summary>{workspace.selections.filter(s=>!s.visible).map(s=><div key={s.family+s.address}><a href={link("/trader",{family:s.family,period:s.evidence.period,sort:"pnl",category:topic(s.evidence.category)},[],{address:s.address,from:"saved"})}>{s.label||addressName(s)} · {families[s.family]}</a></div>)}</details>}
@@ -158,23 +195,49 @@ function Saved({workspace,launch}:{workspace:Work;launch:Launch}) {
 }
 export function Research() {
   const ws=useQuery(workspaceQuery),workspace=ws.data;
-  const scope=useMemo(()=>readScope(workspace?.period??"week"),[workspace?.period]);
-  const [selected,setSelected]=useState(()=>[...new Set((initial.get("compare")??"").split(",").filter(v=>addressPattern.test(v)))].slice(0,3));
+  const [params,setParams]=useState(()=>new URLSearchParams(location.search));
+  const scope=useMemo(()=>readScope(params,workspace?.period??"week"),[params,workspace?.period]);
+  const selected=useMemo(()=>[...new Set((params.get("compare")??"").split(",").filter(v=>addressPattern.test(v)))].slice(0,3),[params]);
   const [notice,setNotice]=useState("");
+  useEffect(()=>{
+    function restore() {
+      setParams(new URLSearchParams(location.search));
+      setNotice("");
+    }
+    window.addEventListener("popstate",restore);
+    return ()=>window.removeEventListener("popstate",restore);
+  },[]);
   const saved=location.pathname==="/saved",profile=location.pathname==="/trader";
-  const refresh=async()=>!(await ws.refetch()).error;
+  const refresh=async()=>{
+    const result=await ws.refetch();
+    return result.error ? undefined : result.data;
+  };
   const launch:Launch=(origin,trader,item,mode="edit",preferences=workspace?.preferences)=>{
     if(!preferences) return;
     openBuilder({trader,origin,item,mode,refresh,announce:setNotice,preferences});
   };
   const toggle=useCallback((addr:string)=>{
     const next=selected.includes(addr)?selected.filter(v=>v!==addr):[...selected,addr].slice(0,3);
-    const url=new URL(location.href);if(next.length)url.searchParams.set("compare",next.join(","));else url.searchParams.delete("compare");
-    history.replaceState(null,"",url);setSelected(next);
+    const url=new URL(location.href);
+    if(next.length) url.searchParams.set("compare",next.join(","));
+    else url.searchParams.delete("compare");
+    history.replaceState(history.state,"",url);
+    setParams(url.searchParams);
   },[selected]);
+  function filter(next:Scope) {
+    const incompatible=scope.family!==next.family || scope.period!==next.period;
+    const term=searchTerm(params);
+    const url=new URL(link("/",next,incompatible ? [] : selected,term ? {q:term} : {}),location.origin);
+    if (url.search===location.search) return;
+    history.pushState(null,"",url);
+    setParams(url.searchParams);
+    setNotice(incompatible && selected.length ? "Comparison cleared because the instrument or period changed." : "");
+  }
   const shared={scope,selected,toggle,zone:workspace?.preferences.time_zone??"UTC"};
+  const surface={workspace,launch,editor:<StrategyBuilder/>};
   return <><Navigation area={saved?"saved":"discovery"}/><main id="content" className="frame research" tabIndex={-1}>
     <Notice error={ws.error} retry={()=>void ws.refetch()}/>
-    {saved ? <Saved workspace={workspace} launch={launch}/> : profile ? <Profile {...shared} workspace={workspace} launch={launch}/> : <Discovery {...shared} workspace={workspace} launch={launch} ready={initial.has("period") || !ws.isLoading}/>}
-    <p role="status" id="feedback">{notice}</p><StrategyBuilder/></main></>;
+    {saved ? <Saved {...surface}/> : profile ? <Profile {...shared} {...surface} params={params}/> :
+      <Discovery {...shared} {...surface} term={searchTerm(params)} filter={filter} ready={params.has("period") || !ws.isLoading}/>}
+    <p role="status" id="feedback">{notice}</p></main></>;
 }
