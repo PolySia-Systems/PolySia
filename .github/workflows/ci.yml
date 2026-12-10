@@ -82,6 +82,12 @@ jobs:
       - name: Release CI resources
         if: always()
         run: |
-          if [ -f "$RUNNER_TEMP/polysia-release/compose.yaml" ]; then
-            docker compose --project-directory "$RUNNER_TEMP/polysia-release" down --volumes
+          release="$RUNNER_TEMP/polysia-release"
+          if [ -f "$release/deploy/monitoring/compose.yaml" ]; then
+            POLYSIA_MONITOR_PORT=18766 \
+            POLYSIA_MONITOR_SECRET="${XDG_STATE_HOME:-$HOME/.local/state}/polysia/polysia-ci/grafana-password" \
+              docker compose --env-file /dev/null -p polysia-ci-monitor -f "$release/deploy/monitoring/compose.yaml" down --volumes
+          fi
+          if [ -f "$release/compose.yaml" ]; then
+            docker compose --project-directory "$release" down --volumes
           fi
