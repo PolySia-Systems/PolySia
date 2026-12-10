@@ -4,6 +4,16 @@ PolySia is a self-hosted workspace for researching Polymarket traders, saving st
 
 For a simple Persian owner guide, read [START_HERE_FA.md](START_HERE_FA.md).
 
+## Quick Install
+
+On the supported Linux x86_64 host, open the trusted release directory exported with `git archive` from the qualified commit. The host needs Python 3.10 or later, Docker Engine with the Compose plugin, and an operator who can access that daemon. Run:
+
+```sh
+python3 tools/ops.py install
+```
+
+The installer builds the locked runtime, initializes PostgreSQL, starts both application services and checks their release and Shadow readiness. It prints the workspace address. On the owner laptop, open the protected tunnel with `.\tools\connect.ps1 -Server YOUR_HELSINKI_ALIAS`. After an interruption, repeat Quick Install from the same directory using the same project and port. Use the [staged update and recovery route](docs/recovery.md) to change an existing release.
+
 ## Start
 
 1. Open a local checkout of this repository on the development laptop.
