@@ -21,6 +21,7 @@ export function BudgetCheck({workspace,selected,scope,launch}:{workspace:Researc
   const result=receipt?.key===key ? receipt.result : null;
   const settings={budget_usd,entry_usd,policy};
   async function check() {
+    if (!selected.length || busy) return;
     active.current?.abort();const abort=new AbortController();active.current=abort;
     setBusy("check");setNotice("");setReceipt(null);
     try {const result=await checkBudget(selected,settings,abort.signal);if(!abort.signal.aborted && currentKey.current===key)setReceipt({key,result})}
@@ -57,7 +58,7 @@ export function BudgetCheck({workspace,selected,scope,launch}:{workspace:Researc
   }
   return <details className="budget-check"><summary><SlidersHorizontal aria-hidden="true"/>Check a simulation budget</summary>
     <p>Rank alone cannot establish budget fit. Check recent sampled Predictions buys against these limits.</p>
-    <p className="assessment-identities">{selected.map(wallet=><code key={wallet}>{wallet}</code>)}</p><form onSubmit={e=>{e.preventDefault();void check()}}><div className="budget-fields">
+    <div className="assessment-identities">{selected.length ? selected.map(wallet=><code key={wallet}>{wallet}</code>) : <p>Select a trader in the rankings to check a budget.</p>}</div><form onSubmit={e=>{e.preventDefault();void check()}}><div className="budget-fields">
       <label>Total simulation budget (USD)<input type="number" step=".01" min=".01" required value={budget_usd} onChange={e=>setBudget({...settings,budget_usd:e.target.value})}/></label>
       <label>Per-entry allowance (USD)<input type="number" step=".01" min=".01" required value={entry_usd} onChange={e=>setBudget({...settings,entry_usd:e.target.value})}/></label>
       <label>Simulation exit rule<select value={policy} onChange={e=>setBudget({...settings,policy:e.target.value==="exit_on_later_sale"?"exit_on_later_sale":"hold_to_resolution"})}><option value="hold_to_resolution">Hold through resolution</option><option value="exit_on_later_sale">Exit on a later observed sale</option></select></label></div>
@@ -68,7 +69,7 @@ export function BudgetCheck({workspace,selected,scope,launch}:{workspace:Researc
       <p>{result.considered} assessed · {result.eligible} observed fit · {result.excluded} excluded · {result.unknown} unknown. {result.universe}</p>
       <p>These observations describe recent samples. A fit does not predict returns or confirm future fills.</p>
       <p>{amount(result.budget_usd)} USD total · {amount(result.entry_usd)} USD per entry, including assumed costs.</p>
-      {result.results.map(item=><article key={item.address} className="decision-row"><strong>{outcomes[item.status]}</strong><code>{item.address}</code><p>{item.reason}</p>
+      {result.results.map(item=><article key={item.address} className="decision-row" id={"assessment-"+item.address} tabIndex={-1}><strong>{outcomes[item.status]}</strong><code>{item.address}</code><p>{item.reason}</p>
         {!item.observation_id && <p>No recorded budget observation is available to attach. A same-budget draft is exploratory.</p>}
         {item.sample && <p>{item.sample.sample_size} activity records inspected{item.sample.more ? " · more available" : ""} · {localTime(item.sample.observed_at,workspace.preferences.time_zone)}
         {item.sample.book && <> · Minimum {amount(item.sample.book.minimum)} shares · Estimated cost {amount(item.sample.book.minimum_cost)} USD · Ask depth {amount(item.sample.book.depth)} shares</>}</p>}

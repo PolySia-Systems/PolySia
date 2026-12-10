@@ -1,0 +1,18 @@
+/* Orbit is scoped to the qualified research journey until owner review. */
+:root:is(:has(#research),[data-research-reference]) {
+  --ps-canvas:#f3f5fa; --ps-surface:#fff; --ps-muted:#f1f4fa; --ps-ink:#17243a;
+  --ps-subtle:#52627a; --ps-rule:#d5deeb; --ps-input:#77869d; --ps-iris:#264cba;
+  --ps-on-action:#fff; --ps-lavender:#e8efff; --ps-chart:#4268dd; --ps-ring:#3757d2;
+  --ps-gain:#08704e; --ps-loss:#aa3650; --ps-caution:#754709; --ps-caution-surface:#fff2d6;
+  --ps-overlay:rgb(8 19 39 /.56); --ps-rail:12.1rem; --ps-radius:12px;
+  --space-1:.25rem; --space-2:.5rem; --space-3:.75rem; --space-4:1rem; --space-5:1.25rem;
+  --space-6:1.5rem; --ps-page-pad:clamp(1rem,2.1vw,2.1rem); --control-radius:8px;
+  --ps-control-height:44px; --ps-font:"DM Sans",system-ui,sans-serif;
+}
+:root[data-theme=dark]:is(:has(#research),[data-research-reference]) {
+  --ps-canvas:#0f1723; --ps-surface:#172230; --ps-muted:#202e40; --ps-ink:#eff3fc;
+  --ps-subtle:#acbcd1; --ps-rule:#344459; --ps-input:#7287a4; --ps-iris:#adc4ff;
+  --ps-on-action:#122347; --ps-lavender:#273b5b; --ps-chart:#779aff; --ps-ring:#bad2ff;
+  --ps-gain:#82dfb8; --ps-loss:#ff9daf; --ps-caution:#ffdb99; --ps-caution-surface:#3a3123;
+  --ps-overlay:rgb(1 7 15 /.7);
+}

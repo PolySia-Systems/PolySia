@@ -11,7 +11,7 @@ const routes = [
   {area:"operations",label:"Operations",href:"/operations",icon:MonitorCog},
 ] as const;
 export type Area = typeof routes[number]["area"];
-export function Navigation({area,ledger=false}:{area:Area;ledger?:boolean}) {
+export function Navigation({area,research=false}:{area:Area;research?:boolean}) {
   const client=useQueryClient();
   const workspace=useQuery(workspaceQuery);
   const preference=workspace.data?.preferences.appearance;
@@ -28,10 +28,10 @@ export function Navigation({area,ledger=false}:{area:Area;ledger?:boolean}) {
     finally {setBusy(false)}
   }
   return <><a className="skip" href="#content">Skip to {area==="shadow" ? "Shadow runs" : area}</a>
-    <header className={ledger ? "ledger-mast" : "workspace-rail"}>
+    <header className={research ? "research-rail" : "workspace-rail"}>
       <a className="workspace-brand" href="/" aria-label="PolySia home">
-        {ledger ? <><img className="ledger-light" src="/assets/lockup-on-light.svg" alt="" width="114" height="40"/>
-          <img className="ledger-dark" src="/assets/lockup-on-dark.svg" alt="" width="114" height="40"/></> : <><img className="brand-symbol" src="/assets/symbol-on-dark.svg" width="34" height="40" alt=""/>
+        {research ? <><img className="brand-light" src="/assets/lockup-on-light.svg" alt="" width="114" height="40"/>
+          <img className="brand-dark" src="/assets/lockup-on-dark.svg" alt="" width="114" height="40"/></> : <><img className="brand-symbol" src="/assets/symbol-on-dark.svg" width="34" height="40" alt=""/>
         <img className="brand-wordmark" src="/assets/wordmark-on-dark.svg" width="106" height="28" alt=""/></>}
       </a>
       <nav aria-label="Workspace">{routes.map(({href,label,icon:Icon,area:key})=><a key={key} href={href} aria-current={area===key ? "page" : undefined}><Icon aria-hidden="true"/>{label}</a>)}</nav>

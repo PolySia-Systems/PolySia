@@ -3,7 +3,7 @@ WORKDIR /ui
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY docs/api/selection-review-v1.schema.json /docs/api/selection-review-v1.schema.json
-COPY polysia/static/tokens.css /polysia/static/tokens.css
+COPY polysia/static/tokens.css polysia/static/research-tokens.css polysia/static/dm-sans-license.txt /polysia/static/
 COPY frontend/ ./
 RUN npm run lint:hooks && npm run build
 

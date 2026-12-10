@@ -4,6 +4,7 @@ import {activateDraft,confirmedRevision,previewDraft,readDraft,saveDraft,type De
 
 import {Button} from "./components/ui/button";
 import {WorkspaceRequestError} from "./workspace-request";
+import {localTime} from "./display-format";
 import type {ResearchWorkspace} from "./generated/types";
 
 type Handoff = {
@@ -73,8 +74,15 @@ export function StrategyBuilder({notice=""}:{notice?:string}) {
       ++generation.current;
       setSession(null);
       const origin=session?.handoff.origin;
-      const fallback=document.getElementById("content");
-      (origin?.isConnected ? origin : fallback)?.focus();
+      // Modal teardown restores native focus first. A successful save can replace its launcher.
+      requestAnimationFrame(()=>{
+        const address=session?.draft.address;
+        const target=origin?.isConnected ? origin :
+          document.getElementById("assessment-"+address) ??
+          document.getElementById("saved-predictions-"+address) ??
+          document.getElementById("content");
+        target?.focus();
+      });
     });
   }
   return <Editor notice={notice} key={session.generation} session={session} current={()=>generation.current===session.generation} close={close} requestLeave={requestLeave}/>;
@@ -226,7 +234,8 @@ function Editor({session,current,close,requestLeave,notice}:{
     <div className="builder-body"><form id="draft-form" onSubmit={event=>{
       event.preventDefault();void submit("save");
     }}>
-      <div className="builder-trader"><span>Selected trader</span><strong>{handoff.trader.name || "Trading wallet"}</strong>
+      <div className="builder-trader"><span>Selected trader</span>
+        {handoff.trader.name && handoff.trader.name.toLowerCase()!==draft.address && <strong>{handoff.trader.name}</strong>}
         <span className="wallet">{draft.address}</span></div>
       <label>Draft name<input id="draft-name" value={draft.name} required maxLength={80}
         disabled={!!busy || !!uncertain} onChange={event=>update({name:event.target.value})}/></label>
@@ -241,7 +250,7 @@ function Editor({session,current,close,requestLeave,notice}:{
     <section className="builder-review" aria-labelledby="preview-title"><h3 id="preview-title">Strategy preview</h3>
       <div id="preview" aria-live="polite">
         {!reviewed && <p className={error ? "builder-error" : "hint"}>{error || "Checking the current rules…"}</p>}
-        {preview && <>{!reviewed && <p className="hint">Previous preview · <time dateTime={preview.readAt}>{preview.readAt.slice(0,19).replace("T"," ")} UTC</time></p>}
+        {preview && <>{!reviewed && <p className="hint">Previous preview · <time dateTime={preview.readAt} title={preview.readAt}>{localTime(preview.readAt)}</time></p>}
           <p>{preview.text}</p></>}
       </div>
       {error && <button className="secondary outline" type="button" onClick={()=>{setFailure(null);setAttempt(n=>n+1)}}>Retry preview</button>}

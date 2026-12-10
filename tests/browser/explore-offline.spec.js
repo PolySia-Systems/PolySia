@@ -36,9 +36,9 @@ async function fixture(page,appearance) {
       const {category="overall",period="week",sort="pnl"}=Object.fromEntries(url.searchParams);
       if (state.delayBoard && category==="sports") await state.delayBoard;
       return route.fulfill({json:{...general,category,period,sort,
-        rows:category==="esports" ? [] : rows,next_cursor:null,stale:state.partial}});
+        rows:category==="esports" ? [] : state.nullPnL ? rows.map(row=>({...row,pnl:null})) : rows,next_cursor:null,stale:state.partial}});
     }
-    if(api==="explore-wallet") return route.fulfill({json:{...general,category:url.searchParams.get("category")??"overall",address,rows:rows.filter(r=>r.address===address),observation_id:"a".repeat(64),stale:state.partial}});
+    if(api==="explore-wallet") return route.fulfill({json:{...general,family:url.searchParams.get("family")??"predictions",category:url.searchParams.get("category")??"overall",address,rows:rows.filter(r=>r.address===address),observation_id:"a".repeat(64),stale:state.partial}});
     if(api==="explore-detail"){const panel=url.searchParams.get("panel");return route.fulfill({json:{...stamp,source:"Synthetic PnL series",family:"predictions",address,panel,rows:panel==="history" ? ["82.11","90.50","73.27",null,"85.22","102.64","96.00"].map((value,i)=>({label:"Public PnL",at:"2026-11-"+(20+i)+"T12:00:00Z",value,unit:"USDC",market:null,action:null})):[],coverage:"Daily observations · USDC",reason:null,next_cursor:null}})}
     if(api==="research-shortlist") {
       const {addresses,budget_usd,entry_usd,policy}=route.request().postDataJSON();state.writes.push(api);
@@ -50,8 +50,9 @@ async function fixture(page,appearance) {
     }
     if(api==="selection"){const b=route.request().postDataJSON();state.writes.push(api);const r=rows.find(v=>v.address===b.address);const saved={address:r.address,name:r.name,revision:1,visible:true,family:"predictions"};workspace.selections.push({...saved,label:"",note:"",evidence:{...stamp,...r,period:"week"},saved_at:stamp.observed_at});return route.fulfill({json:saved})}
     if(api==="preview") {
-      const {budget_usd,entry_usd}=route.request().postDataJSON();
-      return route.fulfill({json:{preview:"Fixture policy preview. Total simulated budget "+budget_usd+" USD, per-entry allowance "+entry_usd+" USD."}});
+      if(state.failPreview) return route.fulfill({status:503,json:{error:"Preview unavailable."}});
+      const {address,budget_usd,entry_usd}=route.request().postDataJSON();
+      return route.fulfill({json:{preview:"Fixture policy preview. Total simulated budget "+budget_usd+" USD, per-entry allowance "+entry_usd+" USD. Selected wallet "+address+"."}});
     }
     if(api==="draft") {
       const submitted=route.request().postDataJSON();state.writes.push(api);
@@ -112,9 +113,9 @@ for(const theme of ["dark","light"]) for(const [screen,width,height] of [["wide"
     await capture(page,info,"profile");
     const metric=page.locator(".metric-strip");
     await expect(metric.getByText("PnL · USDC")).toBeVisible();
-    await expect(metric.getByText("18,392.20")).toBeVisible();
+    await expect(metric.getByText("+18,392.20")).toBeVisible();
     expect(await metric.locator("dd").first().evaluate(el=>getComputedStyle(el).fontVariantNumeric)).toContain("tabular-nums");
-    expect(await page.locator("h1").evaluate(el=>getComputedStyle(el).fontFamily)).toContain("Hedvig");
+    expect(await page.locator("h1").evaluate(el=>getComputedStyle(el).fontFamily)).toContain("DM Sans");
     expect(await metric.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
     await page.getByRole("button",{name:"Save trader",exact:true}).click();
     await page.getByRole("button",{name:"Open Strategy Builder"}).click();
@@ -176,6 +177,8 @@ test("failed ranking recovers; retained scope and appearance survive direct navi
 test("an uncertain shortlist carries entered amounts and policy to a deliberate draft",async({page})=>{
   const state=await fixture(page,"light");await page.goto(base+"/");
   await page.getByText("Check a simulation budget",{exact:true}).click();
+  await expect(page.getByRole("button",{name:"Check selected traders"})).toBeDisabled();
+  await expect(page.locator(".assessment-identities code")).toHaveCount(0);
   await page.getByLabel("Total simulation budget (USD)").fill("8.75");
   await page.getByLabel("Per-entry allowance (USD)").fill("2.14");
   await page.getByLabel("Simulation exit rule").selectOption("hold_to_resolution");
@@ -190,6 +193,8 @@ test("an uncertain shortlist carries entered amounts and policy to a deliberate 
   expect(state.writes).toEqual(["research-shortlist","selection"]);
   await page.getByRole("button",{name:"Save draft",exact:true}).click();
   await expect(page.getByRole("button",{name:"Start Shadow"})).toBeEnabled();
+  await page.getByRole("button",{name:"Close editor"}).click();
+  await expect(page.locator("#assessment-"+rows[0].address)).toBeFocused();
   await page.goto(base+"/saved");await page.getByRole("link",{name:"North Quay",exact:true}).click();
   await page.getByText("Saved observation and notes",{exact:true}).click();
   await page.getByLabel("Bookmark label").fill("My research");
@@ -424,4 +429,124 @@ test("profile copies the exact wallet or presents a manual fallback",async({page
   await expect(page.locator(".identity-line code")).toHaveText(rows[1].address);
   expect(errors).toEqual([]);
   expect(state.writes).toEqual([]);
+});
+
+test("null PnL keeps known standings and comparison remains reachable during empty and unavailable reads",async({page})=>{
+  const state=await fixture(page,"dark");state.nullPnL=true;
+  await page.goto(base+"/");
+  const board=page.getByRole("region",{name:"Ranked traders"});
+  await expect(board.getByRole("row")).toHaveCount(9);
+  await expect(board).toContainText("259,193.07188199993");
+  await expect(page.getByText("No PnL was reported",{exact:false})).toBeVisible();
+  await expect(page.locator(".distribution-point")).toHaveCount(0);
+  await page.getByLabel("Topic").selectOption("esports");
+  await expect(page.getByText("No traders were returned",{exact:false})).toBeVisible();
+  const jump=page.getByRole("link",{name:"Compare traders",exact:true});
+  await jump.focus();await page.keyboard.press("Enter");
+  await expect(page.locator("#compare-traders")).toBeFocused();
+  state.fail=true;await page.getByLabel("Topic").selectOption("sports");
+  await expect(page.getByRole("alert")).toContainText("temporarily unavailable");
+  await jump.focus();await page.keyboard.press("Enter");
+  await expect(page.locator("#compare-traders")).toBeFocused();
+  state.fail=false;await page.getByRole("button",{name:"Retry",exact:true}).click();
+  await expect(board.getByRole("row")).toHaveCount(9);
+  expect(state.writes).toEqual([]);
+});
+
+test("narrow Builder keeps the full trading wallet, last preview and entered limits during recovery",async({page})=>{
+  const state=await fixture(page,"dark");const trader=rows[2];
+  await page.goto(base+"/trader?address="+trader.address);
+  await page.getByRole("button",{name:"Save trader",exact:true}).click();
+  await page.getByRole("button",{name:"Open Strategy Builder"}).click();
+  const dlg=page.getByRole("dialog",{name:"Strategy builder"});
+  for(const width of [320,390]) {
+    await page.setViewportSize({width,height:844});
+    const budget=dlg.getByLabel("Budget (USD)",{exact:true});
+    await expect(dlg.locator("#preview")).toContainText(trader.address);
+    const fits=()=>dlg.evaluate(dialog=>{
+      const edge=dialog.getBoundingClientRect();
+      return document.documentElement.scrollWidth===innerWidth && dialog.scrollWidth<=dialog.clientWidth &&
+        [...dialog.querySelectorAll("form,input,select,.builder-review,.builder-trader,.wallet,#preview")].every(el=>{
+          const rect=el.getBoundingClientRect();
+          return el.scrollWidth<=el.clientWidth+1 && rect.left>=edge.left && rect.right<=edge.right;
+        });
+    });
+    expect(await fits()).toBe(true);
+    state.failPreview=true;await budget.fill(width===320?"101.23":"201.34");
+    await expect(dlg.getByText("Preview unavailable.",{exact:true})).toBeVisible();
+    await expect(dlg.getByText("Previous preview",{exact:false})).toBeVisible();
+    await expect(dlg.locator(".builder-trader .wallet")).toHaveText(trader.address);
+    await expect(dlg.getByRole("button",{name:"Save draft",exact:true})).toBeDisabled();
+    expect(await fits()).toBe(true);
+    state.failPreview=false;await dlg.getByRole("button",{name:"Retry preview"}).click();
+    await expect(dlg.getByRole("button",{name:"Save draft",exact:true})).toBeEnabled();
+  }
+  expect(state.writes).toEqual(["selection"]);
+});
+
+test("Discovery to Builder controls provide a 44px ordinary target at each reference width",async({page},info)=>{
+  const state=await fixture(page,"dark");
+  const sizes=[];
+  async function measure(scope,surface,width) {
+    const data=await scope.locator('a[href],button:not(.distribution-point),select,textarea,input:not([type=checkbox]),label.check-target,summary').evaluateAll(elements=>elements
+      .filter(el=>el.getClientRects().length && !el.classList.contains("skip"))
+      .map(el=>{const box=el.getBoundingClientRect();return {name:el.getAttribute("aria-label")||el.labels?.[0]?.textContent.trim()||el.innerText?.trim()||el.name||el.tagName,width:box.width,height:box.height}}));
+    expect(data.length).toBeGreaterThan(0);
+    sizes.push({width,surface,targets:data});
+    expect(data.filter(d=>d.width<44 || d.height<44)).toEqual([]);
+  }
+  for(const width of [1440,390,320]) {
+    await page.setViewportSize({width,height:900});
+    await page.goto(base+"/");
+    await page.getByRole("checkbox").first().check();
+    await expect(page.locator(".comparison-row header a")).toBeVisible();
+    if(width<581) await page.getByRole("button",{name:"Filters",exact:true}).click();
+    await measure(page.locator("#research"),"Discovery",width);
+    await page.getByRole("link",{name:/^North Quay 0x/}).click();
+    const publicLink=page.getByRole("link",{name:"Public profile"});
+    await expect(publicLink).toHaveAttribute("href","https://polymarket.com/profile/"+rows[0].address);
+    const save=page.getByRole("button",{name:"Save trader",exact:true});
+    if(width===1440)await save.click();
+    await expect(page.getByRole("link",{name:"View saved trader"})).toBeVisible();
+    await measure(page.locator("#research"),"Profile",width);
+    await page.getByRole("button",{name:width===1440?"Open Strategy Builder":"Edit draft",exact:true}).click();
+    const dialog=page.getByRole("dialog",{name:"Strategy builder"});
+    await expect(dialog.getByRole("button",{name:"Save draft"})).toBeEnabled();
+    await measure(dialog,"Builder",width);
+    await dialog.getByRole("button",{name:"Save draft",exact:true}).click();
+    await expect(dialog.getByRole("button",{name:"Start Shadow"})).toBeEnabled();
+    await dialog.getByRole("button",{name:"Close editor"}).click();
+    await page.goto(base+"/saved");
+    const edit=page.getByRole("button",{name:"Edit",exact:true});
+    await expect(edit).toBeVisible();
+    await measure(page.locator("#research"),"Saved",width);
+    await edit.click();await expect(dialog.getByRole("button",{name:"Save draft",exact:true})).toBeEnabled();
+    await measure(dialog,"Saved Builder",width);
+    await dialog.getByRole("button",{name:"Close editor"}).click();
+  }
+  expect(state.writes.filter(path=>path==="draft")).toHaveLength(3);
+  await writeFile(info.outputPath("ordinary-targets.json"),JSON.stringify(sizes,null,2));
+});
+
+test("external profile follows exact current Predictions evidence",async({page})=>{
+  const state=await fixture(page,"light"), wallet=rows[1].address;
+  const profile=page.getByRole("link",{name:"Public profile"});
+  await page.goto(base+"/trader?address="+wallet);
+  await expect(profile).toHaveAttribute("href","https://polymarket.com/profile/"+wallet);
+  await expect(profile).toHaveAttribute("target","_blank");
+  state.partial=true;
+  await page.reload();await expect(page.getByText("Cached evidence ·",{exact:true})).toBeVisible();
+  await expect(profile).toHaveCount(0);state.partial=false;
+  await page.goto(base+"/trader?address=0x"+"f".repeat(40));
+  await expect(page.getByText("Official PnL rank",{exact:true})).toBeVisible();
+  await expect(profile).toHaveCount(0);
+  await page.goto(base+"/trader?family=perps&address="+wallet);
+  await expect(page.getByText("Official PnL rank",{exact:true})).toBeVisible();
+  await expect(profile).toHaveCount(0);
+  await page.goto(base+"/trader?address="+wallet);
+  await expect(profile).toBeVisible();
+  await page.route("**/api/explore-wallet?**",r=>r.fulfill({status:503,json:{error:"Standing unavailable."}}));
+  await page.getByRole("button",{name:"Refresh standing"}).click();
+  await expect(page.getByText("Standing unavailable.",{exact:false})).toBeVisible();
+  await expect(profile).toHaveCount(0);
 });

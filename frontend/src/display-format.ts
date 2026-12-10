@@ -29,6 +29,16 @@ export function amount(value: string | null | undefined, locale = documentLocale
   }).join("");
 }
 
+export function amountSign(value: string | null | undefined) {
+  if (!value || !/[1-9]/.test(value)) return undefined;
+  return value.startsWith("-") ? "loss" : "gain";
+}
+
+export function signedAmount(value: string | null | undefined) {
+  const prefix=amountSign(value)==="gain" ? "+" : "";
+  return prefix+amount(value);
+}
+
 export function localTime(iso: string, zone = "UTC", locale = documentLocale()) {
   const formatter = new Intl.DateTimeFormat(locale, {dateStyle:"medium", timeStyle:"short", timeZone:zone});
   return formatter.format(new Date(iso)) + " " + zone;

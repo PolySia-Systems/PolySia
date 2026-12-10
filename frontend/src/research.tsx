@@ -9,7 +9,11 @@ import {BoardTable} from "./research-table";
 import {StrategyBuilder,openBuilder} from "./strategy-builder";
 import type {ResearchDetail,ResearchStanding,ResearchWorkspace} from "./generated/types";
 import "./research.css";
-import "./ledger.css";
+import {WalletMark} from "./wallet-mark";
+import {RankDistribution} from "./rank-distribution";
+import {signedAmount} from "./display-format";
+import {ChartNoAxesColumn,ChevronRight,Layers} from "lucide-react";
+import "./research-workspace.css";
 const HistoryChart=lazy(()=>import("./research-chart"));
 class ChartBoundary extends Component<{children:ReactNode},{failed:boolean}> {
   state={failed:false};
@@ -32,7 +36,7 @@ function link(path:string,scope:Scope,selected:string[],extra:Record<string,stri
   return path+"?"+values;
 }
 function Notice({error,retry}:{error:Error|null;retry:()=>void}) {return error && <div className="research-error" role="alert">{error.message} <Button variant="outline" onClick={retry}>Retry</Button></div>}
-function Stamp({data,zone}:{data:{source:string;observed_at:string;stale:boolean};zone:string}) {return <p className="stamp">{data.stale && <strong>Cached evidence · </strong>}{data.source} · <time dateTime={data.observed_at}>{localTime(data.observed_at,zone)}</time></p>}
+function Stamp({data,zone}:{data:{source:string;observed_at:string;stale:boolean};zone:string}) {return <p className="stamp">{data.stale && <strong>Cached evidence · </strong>}{data.source} · <time dateTime={data.observed_at} title={data.observed_at}>{localTime(data.observed_at,zone)}</time></p>}
 function ProfileSearch({scope,selected,term}:{scope:Scope;selected:string[];term:string}) {
   const [input,setInput]=useState(term);
   const [invalid,setInvalid]=useState("");
@@ -72,37 +76,40 @@ function Discovery({scope,selected,toggle,zone,workspace,launch,ready,term,filte
   const baseline=defaults(workspace?.period??"week");
   const filtered=scope.family!==baseline.family || scope.period!==baseline.period || scope.sort!==baseline.sort || (scope.category??"overall")!==baseline.category;
   const change=(fields:Partial<Scope>)=>filter({...scope,...fields});
+  const [moreFilters,setMoreFilters]=useState(false);
   const returnWallet=history.state?.standingWallet;
-  const active=rows.find(row=>row.address===selected.at(-1)) ?? rows.find(row=>row.address===returnWallet) ?? rows[0];
+  const active=rows.find(row=>row.address===selected.at(-1)) ?? rows.find(row=>row.address===returnWallet);
   const restored=useRef(false);
   useEffect(()=>{
     if(!restored.current && returnWallet){
       const target=document.getElementById("standing-"+returnWallet);
       if(target){target.focus();restored.current=true}
     }
-  },[rows,returnWallet]);
-  const assessmentWallets=selected.length ? selected : active ? [active.address] : [];
-  return <><header className="ledger-folio">
-    <div><p className="ledger-path">Discovery / {families[scope.family]}</p>
-      <h1>{{day:"Daily",week:"Weekly",month:"Monthly",all:"Lifetime"}[scope.period]} standings</h1>
-      <p className="ledger-scope">{scope.family==="predictions" && topics[scope.category??"overall"]+" · "}Provider {periods[scope.period].toLowerCase()} · Ordered by {scope.sort==="pnl"?"PnL":"volume"} · <a href="#find-trader">Find a trader</a></p></div>
-    {first && <Stamp data={first} zone={zone}/>}
-  </header>
-
-    {term && <ProfileSearch scope={scope} selected={selected} term={term}/>}
+    if(!restored.current && returnWallet && !pages.isPending && !pages.isFetching && !rows.some(row=>row.address===returnWallet)){
+      document.getElementById("rankings-title")?.focus();
+      restored.current=true;
+    }
+  },[rows,returnWallet,pages.isPending,pages.isFetching]);
+  return <><div className="research-breadcrumb"><Layers aria-hidden="true"/>Workspace <ChevronRight aria-hidden="true"/> Discovery</div>
+    <header className="discovery-heading"><div><h1>Trader discovery</h1>
+      <p>Inspect public standings and compare {families[scope.family]} traders.</p></div>
+      <ProfileSearch scope={scope} selected={selected} term={term}/></header>
     <div className="research-layout"><section className="research-panel ranking-panel" aria-labelledby="rankings-title"><header className="panel-title">
-      <div><h2 id="rankings-title">Public rankings</h2>{first && <p className="ranking-count">
+      <div><h2 id="rankings-title" tabIndex={-1}><ChartNoAxesColumn aria-hidden="true"/>Public rankings</h2>{first && <p className="ranking-count">
         {rows.length} loaded{first.total!=null ? " of "+first.total : (pages.hasNextPage ? " · More available" : "")+" · Total unknown"}
       </p>}</div>
-      {selected.length>0 && <a className="comparison-jump" href="#compare-traders">Compare {selected.length} selected <ArrowRight aria-hidden="true"/></a>}
+      <a className="comparison-jump" href="#compare-traders">Compare{selected.length ? " "+selected.length+" selected" : <span className="comparison-noun"> traders</span>} <ArrowRight aria-hidden="true"/></a>
     </header>
-      <div className="board-filters"><label>Instrument<select value={scope.family} onChange={e=>{
+      <div className="board-filters" data-expanded={moreFilters}><label>Instrument<select value={scope.family} onChange={e=>{
         const family=e.target.value as Scope["family"];
         filter({...scope,family,sort:"pnl",category:family==="predictions" ? "overall" : undefined});
       }}>{Object.entries(families).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
-      {scope.family==="predictions" && <label>Topic<select value={scope.category??"overall"} onChange={e=>change({category:topic(e.target.value)})}>{Object.entries(topics).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>}
+      {scope.family==="predictions" && <label className="additional-filter" id="board-topic">Topic<select value={scope.category??"overall"} onChange={e=>change({category:topic(e.target.value)})}>{Object.entries(topics).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>}
       <label>Period<select value={scope.period} onChange={e=>change({period:e.target.value as Scope["period"]})}>{Object.entries(periods).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
-      <label>Rank by<select value={scope.sort} onChange={e=>change({sort:e.target.value as Scope["sort"]})}><option value="pnl">PnL</option>{scope.family!=="combos" && <option value="volume">Volume</option>}</select></label>
+      <label className="additional-filter" id="board-sort">Rank by<select value={scope.sort} onChange={e=>change({sort:e.target.value as Scope["sort"]})}><option value="pnl">PnL</option>{scope.family!=="combos" && <option value="volume">Volume</option>}</select></label>
+      <button className="filter-disclosure" type="button" aria-expanded={moreFilters} aria-controls={scope.family==="predictions"?"board-topic board-sort":"board-sort"} onClick={()=>setMoreFilters(value=>!value)}>
+        {moreFilters?"Fewer filters":"Filters"+((scope.category && scope.category!=="overall" ? 1 : 0)+(scope.sort!=="pnl" ? 1 : 0) ? " •" : "")}
+      </button>
       {filtered && <Button variant="link" onClick={()=>filter(baseline)}>Reset filters</Button>}</div>
 
       {first && <BoardTable rows={rows} definitions={first.definitions} selected={selected} active={active?.address} change={toggle} inspect={inspect} href={href}/>}
@@ -111,22 +118,14 @@ function Discovery({scope,selected,toggle,zone,workspace,launch,ready,term,filte
       {pages.isFetchNextPageError && pages.error && "status" in pages.error && [400,409].includes(Number(pages.error.status)) ?
         <div className="research-error" role="alert">{pages.error.message} <Button variant="outline" onClick={()=>void pages.refetch()}>Reload first page</Button></div> :
         <Notice error={pages.error} retry={()=>void (pages.isFetchNextPageError?pages.fetchNextPage():pages.refetch())}/>}
-      {first && <footer className="table-foot"><span>{first.coverage}</span>{pages.hasNextPage && <Button variant="outline" disabled={pages.isFetching} onClick={()=>void pages.fetchNextPage()}>Load more</Button>}</footer>}
+      {first && <footer className="table-foot"><div><span>{first.coverage}</span><Stamp data={first} zone={zone}/></div>{pages.hasNextPage && <Button variant="outline" disabled={pages.isFetching} onClick={()=>void pages.fetchNextPage()}>Load more</Button>}</footer>}
       {last && (last.stale || pages.isError) && <p className="panel-copy" role="status">Showing the last available rows for this scope.</p>}</section>
-      <aside className="research-side">{first && active && <section className="ledger-sheet" aria-labelledby="standing-name">
-        <p className="ledger-path">{selected.includes(active.address)?"Selected trader":"Board evidence"} · {active.rank==null?"Unranked":"Rank "+active.rank}</p>
-        <h2 id="standing-name">{addressName(active)}</h2><code>{active.address}</code>
-        <dl className="sheet-values"><div><dt>PnL · {first.definitions.pnl.unit}</dt><dd>{amount(active.pnl)}</dd></div>
-          <div><dt>Volume · {first.definitions.volume.unit}</dt><dd>{amount(active.volume)}</dd></div></dl>
-        <p className="definition">{first.definitions.pnl.meaning}</p>
-        <a href={href(active.address)} className="sheet-link" onClick={event=>{
-          if(event.button===0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey){event.preventDefault();inspect(active.address)}
-        }}>Open trader evidence <ArrowRight aria-hidden="true"/></a>
-      </section>}
+      <aside className="research-side">
+      {first && rows.length>0 && <RankDistribution rows={rows} unit={first.definitions.pnl.unit} active={active?.address} onInspect={inspect}/>}
       <Comparison scope={scope} selected={selected} toggle={toggle} zone={zone}/>
-      {scope.family==="predictions" && workspace && <BudgetCheck workspace={workspace} selected={assessmentWallets} scope={scope} launch={launch}/>}
+      {scope.family==="predictions" && workspace && <BudgetCheck workspace={workspace} selected={selected} scope={scope} launch={launch}/>}
       {first && <details className="scope-notes"><summary>Scope and definitions</summary><dl><div><dt>PnL · {first.definitions.pnl.unit}</dt><dd>{first.definitions.pnl.meaning}</dd></div><div><dt>Volume · {first.definitions.volume.unit}</dt><dd>{first.definitions.volume.meaning}</dd></div></dl><p>{first.coverage}</p></details>}</aside></div>
-      {!term && <ProfileSearch scope={scope} selected={selected} term={term}/>}</>;
+      </>;
 
 }
 function Comparison({scope,selected,toggle,zone}:Shared) {
@@ -153,7 +152,7 @@ function Comparison({scope,selected,toggle,zone}:Shared) {
           <Button variant="link" onClick={()=>toggle(addr)}>Remove<span className="sr-only"> {name}</span></Button></header>
         {compatible ? <><dl>
           <div><dt>PnL rank</dt><dd>{r?.rank ? "#"+r.rank : "Unranked"}</dd></div>
-          <div><dt>PnL · {s.definitions.pnl.unit}</dt><dd>{amount(r?.pnl)}</dd></div>
+          <div><dt>PnL · {s.definitions.pnl.unit}</dt><dd>{signedAmount(r?.pnl)}</dd></div>
           <div><dt>Volume · {s.definitions.volume.unit}</dt><dd>{amount(r?.volume)}</dd></div>
         </dl>
           {values.length>1 && span>0 && r?.pnl!=null && Number.isFinite(Number(r.pnl)) &&
@@ -204,15 +203,17 @@ function Profile({scope,selected,toggle,zone,workspace,launch,params,back}:Surfa
     }
   }
   const name=addressName(r??{address,name:bookmark?.name??""});
+  const providerProfile=scope.family==="predictions" && !q.isError && s && !s.stale && r?.address===address
+    ? "https://polymarket.com/profile/"+r.address : null;
   const fromSaved=params.get("from")==="saved";
   const identity=useRef<HTMLHeadingElement>(null);
-  useEffect(()=>{if(history.state?.ledgerProfile)identity.current?.focus()},[address]);
-  return <><a className="back-link" onClick={event=>{if(history.state?.ledgerProfile && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey){event.preventDefault();back()}}} href={fromSaved ? "/saved" : link("/",scope,selected,params.has("q")?{q:params.get("q")!}:{})}><ArrowLeft/>{fromSaved ? "Back to saved workspace" : "Back to discovery"}</a>
-    {!addressPattern.test(address) ? <p role="alert">This profile needs a valid public wallet address.</p> : <><header className="research-heading"><div><p className="ledger-path">Discovery / Trader evidence</p><h1 tabIndex={-1} ref={identity}>{name}</h1><p>{families[scope.family]} trader · {periods[scope.period]} standing</p></div></header>
+  useEffect(()=>{if(history.state?.researchProfile)identity.current?.focus()},[address]);
+  return <><a className="back-link" onClick={event=>{if(history.state?.researchProfile && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey){event.preventDefault();back()}}} href={fromSaved ? "/saved" : link("/",scope,selected,params.has("q")?{q:params.get("q")!}:{})}><ArrowLeft/>{fromSaved ? "Back to saved workspace" : "Back to discovery"}</a>
+    {!addressPattern.test(address) ? <p role="alert">This profile needs a valid public wallet address.</p> : <><header className="research-heading profile-heading"><WalletMark address={address}/><div><h1 tabIndex={-1} ref={identity}>{name}</h1><p>{families[scope.family]} trader · {periods[scope.period]} standing</p></div></header>
     <div className="identity-line"><code>{address}</code><Button variant="outline" onClick={()=>void copyAddress()}><Copy aria-hidden="true"/>Copy wallet address</Button>
-    <a href={"https://polymarket.com/profile/"+address} rel="noreferrer" target="_blank">Public profile <ExternalLink/></a></div>
+    {providerProfile && <a href={providerProfile} rel="noreferrer" target="_blank">Public profile <ExternalLink/></a>}</div>
     <Notice error={q.error} retry={()=>void q.refetch()}/>{q.isLoading && <p className="loading-state" role="status">Reading the public standing…</p>}
-    {s && <><dl className="metric-strip"><div><dt>Official PnL rank</dt><dd>{r?.rank ? "#"+r.rank : "Unranked"}</dd></div><div><dt>PnL · {s.definitions.pnl.unit}</dt><dd className={r?.pnl?.startsWith("-") ? "loss" : r?.pnl && /[1-9]/.test(r.pnl) ? "gain" : ""}>{amount(r?.pnl)}</dd></div><div><dt>Volume · {s.definitions.volume.unit}</dt><dd>{amount(r?.volume)}</dd></div></dl>
+    {s && <><dl className="metric-strip"><div><dt>Official PnL rank</dt><dd>{r?.rank ? "#"+r.rank : "Unranked"}</dd></div><div><dt>PnL · {s.definitions.pnl.unit}</dt><dd className={r?.pnl?.startsWith("-") ? "loss" : r?.pnl && /[1-9]/.test(r.pnl) ? "gain" : ""}>{signedAmount(r?.pnl)}</dd></div><div><dt>Volume · {s.definitions.volume.unit}</dt><dd>{amount(r?.volume)}</dd></div></dl>
     <p className="coverage">{s.coverage}</p><Stamp data={s} zone={zone}/><div className="research-actions">
       {!bookmark && <Button disabled={pending || !s.observation_id || !workspace} onClick={()=>void save(s)}><Bookmark/>{pending?"Saving…":"Save trader"}</Button>}
       {saved && <a className="saved-link" href={"/saved#"+bookmarkAnchor(scope.family,address)}><Check aria-hidden="true"/>View saved trader</a>}
@@ -291,7 +292,7 @@ export function Research() {
     const term=searchTerm(params);
     history.replaceState({...history.state,standingWallet:address},"",location.href);
     const next=new URL(link("/trader",scope,selected,{address,...term && {q:term}}),location.origin);
-    history.pushState({ledgerProfile:true},"",next);
+    history.pushState({researchProfile:true},"",next);
     setParams(next.searchParams);
     setNotice("");
   }
@@ -306,7 +307,7 @@ export function Research() {
   }
   const shared={scope,selected,toggle,zone:workspace?.preferences.time_zone??"UTC"};
   const surface={workspace,launch};
-  return <><Navigation ledger area={saved?"saved":"discovery"}/><main id="content" className="frame research" tabIndex={-1}>
+  return <><Navigation research area={saved?"saved":"discovery"}/><main id="content" className="frame research" tabIndex={-1}>
     <Notice error={ws.error} retry={()=>void ws.refetch()}/>
     {saved ? <Saved {...surface}/> : profile ? <Profile {...shared} {...surface} params={params} back={()=>history.back()}/> :
       <Discovery {...shared} {...surface} inspect={inspect} term={searchTerm(params)} filter={filter} ready={params.has("period") || !ws.isLoading}/>}
