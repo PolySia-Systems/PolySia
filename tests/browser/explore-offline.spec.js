@@ -148,6 +148,7 @@ test("failed ranking recovers; retained scope and appearance survive direct navi
   state.fail=false;state.partial=true;await page.getByRole("button",{name:"Retry",exact:true}).click();
   await expect(page.getByText("Cached evidence ·",{exact:true})).toBeVisible();
   await page.getByLabel("Appearance").selectOption("light");await expect(page.locator("html")).toHaveAttribute("data-theme","light");
+  expect(state.requests.filter(([,path])=>path==="/api/workspace")).toHaveLength(1);
   await page.reload();await expect(page.locator("html")).toHaveAttribute("data-theme","light");
   await page.getByLabel("Appearance").selectOption("system");
   await expect(page.locator("html")).toHaveAttribute("data-appearance","system");

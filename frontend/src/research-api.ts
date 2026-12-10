@@ -1,4 +1,4 @@
-import {queryOptions} from "@tanstack/react-query";
+import {queryOptions,type QueryClient} from "@tanstack/react-query";
 import type {ResearchBoard,ResearchDetail,ResearchStanding,ResearchWorkspace} from "./generated/types";
 import {isResearchShortlist,isResearchBoard,isResearchDetail,isResearchStanding,isResearchWorkspace,isResearchProfileSearch,isResearchSettings,isResearchSelectionReceipt} from "./generated/validate.cjs";
 import {decimalText} from "./strategy-api";
@@ -28,10 +28,26 @@ export async function checked<T>(path:string,guard:(v:unknown)=>v is T,options:{
   return value;
 }
 const mismatch=()=>new Error("The returned evidence belongs to a different research scope.");
-export const workspaceQuery=queryOptions({queryKey:["research-workspace"],queryFn:({signal})=>checked("workspace",isResearchWorkspace,{signal}),staleTime:15000});
-export async function setPreferences(workspace:ResearchWorkspace,changes:Partial<Record<keyof Preferences,string>>,period=workspace.period) {
+export const workspaceSource=queryOptions({
+  queryKey:["research-workspace"],
+  queryFn:({signal})=>workspaceJson<unknown>("workspace",{signal,timeoutMs:25000}),
+  staleTime:15000,
+});
+function selectWorkspace(value:unknown):ResearchWorkspace {
+  if (!isResearchWorkspace(value)) throw new Error("The workspace response is incomplete. Refresh to check it again.");
+  return value;
+}
+export const workspaceQuery={...workspaceSource,select:selectWorkspace};
+export async function setPreferences(client:QueryClient,workspace:ResearchWorkspace,changes:Partial<Record<keyof Preferences,string>>,period=workspace.period) {
   const result=await checked("settings",isResearchSettings,{body:{revision:workspace.revision,period,preferences:changes}});
-  if(result.revision<=workspace.revision || result.period!==period || Object.entries(changes).some(([k,v])=>(k==="entry_usd" || k==="budget_usd" ? decimalText(result.preferences[k])!==decimalText(v) : result.preferences[k as keyof Preferences]!==v))) throw mismatch();
+  if(result.revision!==workspace.revision+1 || result.period!==period || Object.entries(changes).some(([k,v])=>(k==="entry_usd" || k==="budget_usd" ? decimalText(result.preferences[k])!==decimalText(v) : result.preferences[k as keyof Preferences]!==v))) throw mismatch();
+  const state=client.getQueryState(workspaceSource.queryKey);
+  if (state?.data===workspace && state.fetchStatus==="idle" && !state.isInvalidated) {
+    // The receipt advances only settings. Preserve the age of unrelated observations.
+    client.setQueryData(workspaceSource.queryKey,{...workspace,period:result.period,revision:result.revision,preferences:result.preferences},{updatedAt:state.dataUpdatedAt});
+  } else {
+    await client.invalidateQueries({queryKey:workspaceSource.queryKey});
+  }
   return result;
 }
 export async function board(scope:Scope,cursor:string|null,signal:AbortSignal) {

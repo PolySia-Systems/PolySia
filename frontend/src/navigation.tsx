@@ -23,8 +23,7 @@ export function Navigation({area}:{area:Area}) {
     if (!workspace.data || busy) return;
     setBusy(true);setError("");
     try {
-      await setPreferences(workspace.data,{appearance:choice});
-      await client.invalidateQueries({queryKey:workspaceQuery.queryKey});
+      await setPreferences(client,workspace.data,{appearance:choice});
     } catch (problem) {setError(problem instanceof Error ? problem.message : "Could not save appearance.");void workspace.refetch()}
     finally {setBusy(false)}
   }

@@ -8,7 +8,10 @@ for (const forward of [true,false]) {
   const mode=forward ? "joint_shadow_forward" : "joint_shadow_replay";
   test(mode+" retains saved choices while an older page fails and recovers",async ({page})=>{
     const row=(id,name)=>({id,mode,members:{a:{name},b:{name:"Second strategy"}}});
-    let attempts=0;
+    let attempts=0,workspaceReads=0;
+    page.on("request",request=>{
+      if (new URL(request.url()).pathname==="/api/workspace") workspaceReads++;
+    });
     await page.route("**/api/joint-list?*",async route=>{
       const params=new URL(route.request().url()).searchParams;
       expect(params.get("mode")).toBe(mode);
@@ -41,5 +44,6 @@ for (const forward of [true,false]) {
     }
     await expect(retry).toHaveCount(0);
     expect(attempts).toBe(2);
+    expect(workspaceReads).toBe(1);
   });
 }

@@ -2,7 +2,7 @@ import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
 import {useInfiniteQuery,useQuery,useQueryClient} from "@tanstack/react-query";
 import {Button} from "./components/ui/button";
 import {Navigation} from "./navigation";
-import {accountUrl,control,createAccount,directory,drafts,readAccount,isAccountId,type Control,type CreateInput} from "./joint-forward-api";
+import {accountUrl,control,createAccount,directory,forwardDraftsQuery,readAccount,isAccountId,type Control,type CreateInput} from "./joint-forward-api";
 import type {JointForwardReport,SavedDraft} from "./generated/types";
 import "./joint-forward.css";
 
@@ -36,7 +36,7 @@ function Setup() {
     focusAfterLoad.current={offset:accounts.length,trigger};
     void list.fetchNextPage();
   }
-  const options=useQuery({queryKey:["forward-drafts"],queryFn:({signal})=>drafts(signal)});
+  const options=useQuery(forwardDraftsQuery);
   const [picked,setPicked]=useState(["",""]);
   const [cash,setCash]=useState("");
   const [cap,setCap]=useState("");

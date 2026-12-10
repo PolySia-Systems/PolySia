@@ -29,7 +29,7 @@ export function BudgetCheck({workspace,selected,scope,launch}:{workspace:Researc
   }
   async function persist() {
     setBusy("settings");setNotice("");
-    try {await setPreferences(workspace,settings,scope.period);await client.invalidateQueries({queryKey:workspaceQuery.queryKey});setNotice("Budget, entry allowance, exit rule and period saved.")}
+    try {await setPreferences(client,workspace,settings,scope.period);setNotice("Budget, entry allowance, exit rule and period saved.")}
     catch(error){setNotice(explain(error));await client.invalidateQueries({queryKey:workspaceQuery.queryKey})}finally{setBusy("")}
   }
   async function build(address:string,origin:HTMLButtonElement) {
@@ -96,7 +96,7 @@ export function BookmarkEditor({item,zone}:{item:ResearchWorkspace["selections"]
 export function DisplaySettings({workspace}:{workspace:ResearchWorkspace}) {
   const [zone,setZone]=useState(workspace.preferences.time_zone),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
   const client=useQueryClient();
-  async function save() {setBusy(true);setMessage("");try{await setPreferences(workspace,{time_zone:zone});await client.invalidateQueries({queryKey:workspaceQuery.queryKey});setMessage("Display time zone saved.")}catch(error){setMessage(explain(error));await client.invalidateQueries({queryKey:workspaceQuery.queryKey})}finally{setBusy(false)}}
+  async function save() {setBusy(true);setMessage("");try{await setPreferences(client,workspace,{time_zone:zone});setMessage("Display time zone saved.")}catch(error){setMessage(explain(error));await client.invalidateQueries({queryKey:workspaceQuery.queryKey})}finally{setBusy(false)}}
   return <details className="budget-check"><summary><SlidersHorizontal aria-hidden="true"/>Display time zone · {workspace.preferences.time_zone}</summary>
     <form onSubmit={e=>{e.preventDefault();void save()}}><label>Research display time zone<input required maxLength={100} value={zone} onChange={e=>setZone(e.target.value)}/></label>
     <p>Use an IANA zone such as UTC or Asia/Tehran. Financial reports keep their UTC periods.</p><Button type="submit" disabled={busy}>Save time zone</Button></form>

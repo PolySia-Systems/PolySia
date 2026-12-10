@@ -1,5 +1,6 @@
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {useQueryClient} from "@tanstack/react-query";
+import {workspaceJson} from "./workspace-request";
 import {isRunDirectoryPage} from "./generated/validate.cjs";
 import type {RunDirectoryPage} from "./generated/types";
 
@@ -11,9 +12,7 @@ const first:Target = {index:0,cursor:null};
 
 async function readPage(cursor:Cursor,signal:AbortSignal) {
   const params = cursor ? "?"+new URLSearchParams({cursor}) : "";
-  const reply = await fetch("/api/runs"+params,{cache:"no-store",signal:AbortSignal.any([signal,AbortSignal.timeout(25000)])});
-  if (!reply.ok) throw new Error("Could not read the run directory.");
-  const value:unknown = await reply.json();
+  const value = await workspaceJson<unknown>("runs"+params,{signal,timeoutMs:25000});
   if (!isRunDirectoryPage(value) || new Set(value.runs.map(run=>run.id)).size !== value.runs.length ||
       (value.next_cursor !== null && (!value.runs.length || value.next_cursor===cursor)))
     throw new Error("Could not verify this directory page.");

@@ -1,3 +1,4 @@
+import {workspaceSource} from "./research-api";
 import {decimalText} from "./strategy-api";
 import {workspaceJson} from "./workspace-request";
 import {isJointForwardReport,isSavedDraft} from "./generated/validate.cjs";
@@ -13,12 +14,13 @@ export async function api(path:string,body?:object,signal?:AbortSignal):Promise<
   return workspaceJson(path,{body,signal,timeoutMs:25000});
 }
 
-export async function drafts(signal:AbortSignal, eitherPolicy=false):Promise<SavedDraft[]> {
-  const data=await api("workspace",undefined,signal);
+function savedDrafts(data:unknown):SavedDraft[] {
   if (!object(data) || !Array.isArray(data.drafts) || !data.drafts.every(isSavedDraft))
     throw new Error("Could not verify the saved strategy revisions.");
-  return eitherPolicy ? data.drafts : data.drafts.filter(d=>d.policy==="exit_on_later_sale");
+  return data.drafts;
 }
+export const replayDraftsQuery={...workspaceSource,select:savedDrafts};
+export const forwardDraftsQuery={...workspaceSource,select:(data:unknown)=>savedDrafts(data).filter(d=>d.policy==="exit_on_later_sale")};
 export async function directory(cursor:string|null,signal:AbortSignal,mode=forwardMode) {
   const params=new URLSearchParams({mode});
   if (cursor) params.set("cursor",cursor);
