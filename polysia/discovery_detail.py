@@ -57,20 +57,28 @@ def public_detail(family, address, panel, cursor, perps_get):
     if family == "perps":
         return perps_detail(scope, cursor, prefix, perps_get)
 
-    async def fetch(client):
-        if panel == "history":
+    if panel == "history":
+        async def fetch_history(client):
             series = await client.get_user_pnl(user=address, interval="1m", fidelity="1d")
             if series.wallet.lower() != address or series.interval != "1m" or series.fidelity != "1d":
                 raise UnexpectedResponseError("PnL time series identity or interval mismatch")
-            points = series.points
-            if len(points) > 35 or len({p.timestamp for p in points}) != len(points):
+            if len(series.points) > 35 or len({p.timestamp for p in series.points}) != len(series.points):
                 raise UnexpectedResponseError("Cumulative series contains duplicate or excess time points")
-            field = "realized_combo_pnl" if family == "combos" else "realized_pnl"
-            rows = [detail_row("Cumulative realized PnL", getattr(p,field), "USDC", p.timestamp)
-                    for p in sorted(points,key=lambda p:p.timestamp)]
-            coverage = (f"One-month view, source fidelity {series.source_fidelity}. Wallet cumulative realized "
-                        + ("Combos only." if family == "combos" else "PnL including Combos."))
-            return dict(rows=rows, next_cursor=None, coverage=coverage, reason=None)
+            return dict(points=sorted(series.points, key=lambda p: p.timestamp), fidelity=series.source_fidelity)
+
+        series = data.public_read(("wallet-pnl", address, "1m", "1d", None), fetch_history)
+        field = "realized_combo_pnl" if family == "combos" else "realized_pnl"
+        try:
+            rows = [detail_row("Cumulative realized PnL", getattr(p, field), "USDC", p.timestamp)
+                    for p in series["points"]]
+        except UnexpectedResponseError as error:
+            raise WorkspaceError(502, "The provider returned an unsupported public PnL amount.") from error
+        coverage = (f"One-month view, source fidelity {series['fidelity']}. Wallet cumulative realized "
+                    + ("Combos only." if family == "combos" else "PnL including Combos."))
+        return dict(scope, rows=rows, next_cursor=None, coverage=coverage, reason=None,
+                    **{k: series[k] for k in ("source", "observed_at", "stale")})
+
+    async def fetch(client):
         if panel == "activity":
             if family == "combos":
                 query = client.list_combo_activity(user=address, page_size=data.PAGE_SIZE)

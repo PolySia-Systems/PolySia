@@ -47,10 +47,22 @@ def issued_continuation(prefix, cursor):
                    for key, (stamp, result) in _cache.items())
 
 
-def discard_rejected_continuation(prefix, cursor):
+def remember_first_page(scope, shared_key, page):
+    """Issue a shared first page's cursor only to a caller that received that page."""
+    with _lock:
+        item = _cache.get(shared_key)
+        if item and item[1]["observed_at"] == page["observed_at"]:
+            # Both issuer and observation expire from the original capture time.
+            _cache[(*scope, None)] = (item[0], {"next_cursor": page["next_cursor"]})
+            _cache.move_to_end((*scope, None))
+            if len(_cache) > 160:
+                _cache.popitem(last=False)
+
+
+def discard_rejected_continuation(prefix, cursor, *, shared_first=None):
     with _lock:
         issuers = [key for key, (_, result) in _cache.items()
-                   if key[:-1] == prefix and result.get("next_cursor") == cursor]
+                   if (key[:-1] == prefix or key == shared_first) and result.get("next_cursor") == cursor]
         for key in issuers:
             del _cache[key]
 

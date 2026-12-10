@@ -57,6 +57,34 @@ class PositionPages(unittest.TestCase):
         self.assertEqual(positions.position_page(self.wallet,"from-provider"),result)
         self.assertEqual(self.client.list_positions.call_count,2)
 
+    def test_profile_and_saved_wallet_share_only_the_public_first_read(self):
+        from polysia.discovery_detail import public_detail
+        saved = self.first([self.row], "continue")
+        profile = public_detail("predictions", self.wallet["address"], "positions", None, None)
+        self.assertEqual(self.client.list_positions.call_count, 1)
+        self.assertEqual(profile["observed_at"], saved["observed_at"])
+        self.assertEqual(profile["rows"][0]["value"], saved["items"][0]["shares"])
+        self.assertEqual(saved["wallet_id"], self.wallet["id"])
+        with self.assertRaises(WorkspaceError):
+            positions.position_page(dict(self.wallet, id=str(uuid4())), "continue")
+
+    def test_wallet_history_shares_the_observation_and_preserves_family_values(self):
+        from datetime import UTC, datetime
+        from polysia.discovery_detail import public_detail
+        address = self.wallet["address"]
+        point = SimpleNamespace(timestamp=datetime(2026, 12, 1, tzinfo=UTC),
+                                realized_pnl=Decimal("3.10000000000001"), realized_combo_pnl=Decimal("-1.09"))
+        series = SimpleNamespace(wallet=address, interval="1m", fidelity="1d", points=[point], source_fidelity="1d")
+        self.client.get_user_pnl = AsyncMock(return_value=series)
+        first = public_detail("predictions", address, "history", None, None)
+        second = public_detail("combos", address, "history", None, None)
+        self.client.get_user_pnl.assert_awaited_once_with(user=address, interval="1m", fidelity="1d")
+        self.assertEqual(first["observed_at"], second["observed_at"])
+        self.assertEqual(first["rows"][0]["value"], "3.10000000000001")
+        self.assertEqual(second["rows"][0]["value"], "-1.09")
+        self.assertIn("including Combos", first["coverage"])
+        self.assertIn("Combos only", second["coverage"])
+
     def test_bad_rows_do_not_issue_a_continuation(self):
         for change in ({"wallet":"0x"+"2"*40},{"status":"CLOSED"},{"current_size":Decimal("NaN")},
                        {"current_value":Decimal("-3")},{"current_value":Decimal("1e-10000")}):
