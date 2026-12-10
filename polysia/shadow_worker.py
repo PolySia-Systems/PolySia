@@ -71,7 +71,17 @@ def run(cycles=1, *, serve=False):
             started = monotonic()
             completed = [active.pop(key).result() for key in list(active) if active[key].done()]
             try:
-                rows = subscriptions()
+                with diagnostics.operation("worker", "subscription_scan") as scan:
+                    try:
+                        rows = subscriptions()
+                    except MaintenanceActive:
+                        scan.result("deferred")
+                        raise
+                    except psycopg.Error:
+                        scan.result("database_unavailable")
+                        raise
+                    if not rows:
+                        scan.result("idle")
                 for row in rows:
                     if len(active) < 2 and row[0] not in active:
                         active[row[0]] = pool.submit(scheduled_poll, row, started + CADENCE)

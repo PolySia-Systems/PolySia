@@ -79,13 +79,13 @@ def public_read(key, operation, *, source=SOURCE, provider="data", projection=No
     with diagnostics.operation("provider", "public_read") as observation:
         try:
             return _shared_read(key, operation, source, provider, observation, projection)
-        except _AcquisitionUnavailable:
+        except _AcquisitionUnavailable as error:
             # One failed provider request can affect callers with different usable evidence.
             with _lock:
                 cached = _cache.get(key)
                 if (cached and projection not in cached[1].get("retry_projections", ())
                         and monotonic() - cached[0] <= MAX_STALE_SECONDS):
-                    observation.result("stale")
+                    observation.stale_after(error.reason)
                     return dict(cached[1], stale=True)
             raise
 
@@ -111,7 +111,12 @@ def _shared_read(key, operation, source, provider, observation, projection):
             observation.result("timeout")
             raise WorkspaceError(503, "This public read is still in progress. Retry shortly.")
     try:
-        result = _read(key, operation, source, provider, observation)
+        with diagnostics.operation("provider", "public_acquisition") as acquisition:
+            try:
+                result = _read(key, operation, source, provider, acquisition)
+            except WorkspaceError:
+                observation.result(acquisition.reason)
+                raise
         current.set_result(result)
         return result
     except BaseException as error:

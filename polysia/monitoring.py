@@ -59,6 +59,8 @@ def enable(service):
             fields = {k: v for k, v in event.items() if v is not None}
             logger.emit(body="operation", attributes=fields)
         diagnostics.configure(trace, metrics, emit)
+        from polysia import shadow_match_worker
+        shadow_match_worker.observe_match = diagnostics.operation
         metrics.get_meter("polysia.runtime").create_observable_gauge(
             "polysia.runtime.collecting", callbacks=[_heartbeat], unit="1",
             description="The instrumented process can collect metrics. Independently verify its useful progress.")

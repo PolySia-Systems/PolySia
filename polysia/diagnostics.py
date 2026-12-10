@@ -30,9 +30,10 @@ RELEASE = _release()
 RESOURCE = Resource({"service.name": "polysia", "service.version": RELEASE or "working-copy"})
 SCOPES = frozenset(("leaderboard", "trader", "research", "selection", "settings", "draft", "preview",
                     "release-request", "release-status", "operations", "backup", "health", "workspace",
-                    "public_read", "shadow_poll", "asset", "other"))
+                    "public_read", "public_acquisition", "subscription_scan", "shadow_poll", "shadow_match", "asset", "other"))
 ACTIONS = {
     "ok": "No action required.",
+    "idle": "No supervised subscription was eligible at this scan.",
     "rate_limited": "Wait for the provider retry window before refreshing.",
     "timeout": "Refresh the affected read after the provider responds.",
     "provider_unavailable": "Check the public source and refresh the affected read later.",
@@ -119,7 +120,7 @@ def report_degraded():
 
 def http_scope(path):
     clean = path.partition("?")[0]
-    if clean.startswith(("/static/", "/ui/")):
+    if clean.startswith(("/static/", "/ui/", "/assets/")):
         return "asset"
     if clean == "/operations/backup":
         return "backup"
@@ -135,6 +136,17 @@ class Observation:
         self.scope = scope
         self.reference = ref
         self.reason = "ok"
+        self.details = {}
+
+    def stale_after(self, reason):
+        self.details["cause"] = reason if reason in ACTIONS else "failed"
+        self.result("stale")
+
+    def matcher_time(self, admission, compute, returned):
+        # Durations measured by the calling and executing processes on the same host.
+        for key, value in (("matcher_dispatch_ms", admission), ("matcher_compute_ms", compute),
+                           ("matcher_return_ms", returned)):
+            self.details[key] = round(max(0, value) * 1000, 3)
 
     def result(self, reason):
         self.reason = reason if reason in ACTIONS else "failed"
@@ -199,7 +211,7 @@ def operation(kind, scope):
     global _degraded
     kind = kind if kind in ("request", "provider", "worker") else "other"
     sample = Observation(kind, scope if scope in SCOPES else "other",
-                         (reference() if kind == "provider" else None) or uuid4().hex)
+                         reference() or uuid4().hex)
     token = _current.set(sample)
     started = monotonic()
     stack = ExitStack()
@@ -229,6 +241,7 @@ def operation(kind, scope):
         try:
             if span:
                 span.set_attributes(labels)
+                span.set_attributes(sample.details)
                 span.set_attribute("polysia.reference", sample.reference)
             if _signals:
                 _signals[1].add(1, labels)
@@ -240,6 +253,7 @@ def operation(kind, scope):
         except Exception:
             _degraded = True
         # Frequent successful readiness probes provide no actionable local log.
-        if sample.scope != "health" or sample.reason != "ok":
+        if not (sample.scope == "health" and sample.reason == "ok" or
+                sample.scope == "subscription_scan" and sample.reason in {"idle", "ok"}):
             _enqueue(dict(labels, observed_at=_now(), reference=sample.reference,
-                          release=RELEASE, elapsed_ms=round(elapsed * 1000, 3), **ids))
+                          release=RELEASE, elapsed_ms=round(elapsed * 1000, 3), **sample.details, **ids))
