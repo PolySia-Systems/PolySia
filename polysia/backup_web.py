@@ -9,6 +9,7 @@ from time import monotonic
 import psycopg
 
 from polysia.backup import BackupBusy, archive
+from polysia.backup_capacity import capacity_warning
 from polysia.workspace_http import local_host, same_workspace_origin
 
 DOWNLOAD = BoundedSemaphore(1)
@@ -39,6 +40,9 @@ def download(handler, method):
             handler.send_header("X-Backup-SHA256", checksum)
             handler.send_header("Cache-Control", "private, no-store")
             handler.send_header("X-Content-Type-Options", "nosniff")
+            warning = capacity_warning(size)
+            if warning:
+                handler.send_header("X-Backup-Capacity-Warning", warning)
             handler.send_header("Content-Length", str(size))
             sent = True
             handler.end_headers()

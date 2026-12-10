@@ -51,5 +51,6 @@ export async function prepareBackup() {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()));
   if (Array.from(digest, b => b.toString(16).padStart(2, "0")).join("") !== checksum)
     throw new Error("The received file differs from its SHA-256 receipt.");
-  return {checksum, size, url:URL.createObjectURL(blob), time:new Date().toISOString()};
+  return {checksum, size, warning:response.headers.get("X-Backup-Capacity-Warning"),
+    url:URL.createObjectURL(blob), time:new Date().toISOString()};
 }

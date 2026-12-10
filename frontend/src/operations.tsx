@@ -60,6 +60,7 @@ function Backup() {
         <ArrowDownToLine aria-hidden="true"/>Download SQL backup
       </a>
       <p>Prepared <time id="backup-time" dateTime={receipt.time}>{new Date(receipt.time).toLocaleString()}</time></p>
+      {receipt.warning && <p role="status">{receipt.warning}</p>}
       <p>Keep this SHA-256 receipt separately for recovery.</p>
       <code id="backup-sha">{receipt.checksum}</code>
     </div>}

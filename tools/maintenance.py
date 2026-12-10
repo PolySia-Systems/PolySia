@@ -16,6 +16,7 @@ from ops import ROOT, progress
 
 
 sys.path.insert(0, str(ROOT))
+from polysia.backup_capacity import capacity_warning
 from polysia.backup_contract import CHECK, HEADER, MAX_BYTES
 
 PSQL = ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-d", "polysia"]
@@ -99,6 +100,9 @@ def backup(project, path):
             os.fsync(directory)
         finally:
             os.close(directory)
+    warning = capacity_warning(size)
+    if warning:
+        print(warning, file=sys.stderr, flush=True)
     return dict(backup=str(path), sha256=checksum, bytes=size, source=project)
 
 

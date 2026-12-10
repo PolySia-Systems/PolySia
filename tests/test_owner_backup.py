@@ -18,6 +18,15 @@ import psycopg
 from polysia import backup, discovery_web, foundation, web
 
 
+class BackupHeadroom(unittest.TestCase):
+    def test_operator_warning_uses_completed_archive_bytes(self):
+        from polysia.backup_capacity import capacity_warning
+
+        self.assertIsNone(capacity_warning(224 * 1024**2 - 1))
+        self.assertIn("33,554,432 bytes", capacity_warning(224 * 1024**2))
+        self.assertIn("26,926,949 bytes", capacity_warning(241_508_507))
+
+
 @contextmanager
 def readiness_server():
     with ThreadingHTTPServer(("127.0.0.1", 0), web.Handler) as server:

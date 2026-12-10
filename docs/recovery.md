@@ -14,6 +14,8 @@ The command writes a new owner-only file and prints one JSON receipt with its SH
 
 The snapshot includes workspace settings, selections, strategy drafts, watched wallets, Shadow run state, intents, results, observations, journal, shared accounts and database sequences. It excludes OS accounts, SSH keys, Docker configuration, provider credentials and PostgreSQL roles. Treat the archive as sensitive, including names and associated public wallet addresses. The command accepts the supported schema and Shadow mode, caps the file at 256 MiB and refuses to replace an existing filename.
 
+A verified snapshot of 224 MiB or more displays a capacity warning in Operations and on the backup command's stderr. The reported bytes measure remaining room in the archive format. Host free space, write rate and time until intervention need separate measurement. The 32 MiB margin accommodates two increments like the measured 24,000-observation and journal fixture. A different payload or faster growth can consume that room sooner. Keep the receipt and verified copy, restore it in a separate project, and review projected growth before adding runs.
+
 ## Restore into an independent installation
 
 Recover owner SSH access and the matching trusted checkout separately. Use a supported Linux host with Docker Compose. Copy your archive into an owner-only directory outside the checkout and give the file mode 600. Recover the original digest from your protected receipt. Use only a trusted archive you created. A digest checks integrity, while the origin of the receipt establishes trust.
