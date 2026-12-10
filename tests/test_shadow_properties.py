@@ -11,6 +11,7 @@ from polysia.shadow_cycle import executable_price, fixed_entry
 class ShadowProperties(unittest.TestCase):
     @settings(max_examples=150, derandomize=True, deadline=None)
     @given(cents=st.integers(1, 100_000_000), ticks=st.integers(1, 9999))
+    @example(cents=2, ticks=1)  # Rounding the modeled fee down loses one microdollar.
     @example(cents=1, ticks=9999)
     @example(cents=101, ticks=5000)
     def test_reservation_covers_largest_affordable_whole_lot_including_fee(self, cents, ticks):

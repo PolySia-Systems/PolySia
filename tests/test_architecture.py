@@ -33,7 +33,7 @@ def violations(sources):
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute):
                 native = node.attr in {"submit_order", "submit_order_list"}
-                sdk = node.attr in {"post_order", "post_orders"}
+                sdk = node.attr in {"place_limit_order", "place_market_order", "place_order", "post_order", "post_orders"}
                 if sdk or (native and name != "shadow_match"):
                     issues.append(f"{name}:{node.lineno} introduces a second submission path")
     # foundation initializes all schemas through local imports. Those imports are not invoked by
@@ -73,7 +73,8 @@ class Architecture(unittest.TestCase):
     def test_native_call_can_be_bound_without_allowing_a_second_submitter(self):
         self.assertEqual(violations({"shadow_match": "def send(engine, approved):\n"
                                    "    submit = engine.submit_order\n    submit(approved)"}), [])
-        for module, attribute in (("shadow_match", "post_order"), ("another_worker", "submit_order")):
+        for module, attribute in (("shadow_match", "post_order"), ("another_worker", "submit_order"),
+                                  ("another_worker", "place_limit_order"), ("shadow_match", "place_market_order")):
             with self.subTest(module=module, attribute=attribute):
                 source = f"def send(client, approved):\n    submit = client.{attribute}\n    submit(approved)"
                 self.assertEqual(violations({module: source}),
