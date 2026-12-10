@@ -333,6 +333,9 @@ test("same-named saved drafts show exact identity and keep legible inputs",async
     await expect(drafts.nth(index)).toContainText(draft.id);
   }
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(320);
+  const brand=await page.getByRole("link",{name:"PolySia home"}).boundingBox();
+  const appearance=await page.locator(".appearance").boundingBox();
+  expect(appearance.x-(brand.x+brand.width)).toBeGreaterThanOrEqual(8);
   await capture(page,info,"saved-draft-identities");
   await drafts.filter({hasText:state.workspace.drafts[1].id}).getByRole("button",{name:"Edit"}).click();
   const editor=page.getByRole("region",{name:"Strategy builder"});

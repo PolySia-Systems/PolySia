@@ -54,6 +54,7 @@ function RunDetail({id,revision,onInspect}:{id:string;revision:number;onInspect:
   }
   const goBack=()=>{(document.getElementById("inspect-"+id) || document.getElementById("runs-title"))?.focus();};
   const r=receipt?.data, s=r?.state, c=r?.config;
+  const entriesPaused=s?.paused || s?.gap;
   return <section id="run-evidence" className="forward-panel" aria-label="Run evidence">
     {(loading || error) && <p data-read-status="" role="status">{loading ? "Reading run evidence…" :
       (receipt ? "Showing the last verified report, read at "+receipt.time+". " : "Could not read the selected run. ")+error}
@@ -79,11 +80,21 @@ function RunDetail({id,revision,onInspect}:{id:string;revision:number;onInspect:
       {r.latest_decision && <><h4>Latest decision</h4><p>{r.latest_decision.kind.replaceAll("_"," ")} · {r.latest_decision.evidence.reason} {utc(r.latest_decision.occurred_ms)}</p></>}
       {s.gap && r.last_gap && <p>Observation gap · {r.last_gap.evidence.reason || "Review required"}</p>}
       <p>Fixed entry ${c.entry} · {c.fee_model}. {c.settlement_model}.</p><p>Amounts in simulated USD. {r.valuation}</p>
-      {c.source==="public" && s.supervised && <p>Stopping monitoring pauses new entries. Existing positions stay open.</p>}
+      {c.source==="public" && <div id="run-control-effects">
+        {entriesPaused ? <p>After resuming, only new public activity can trigger an entry.</p> :
+          <p>Pausing new entries keeps the current monitoring setting.</p>}
+        {s.supervised && <p>Stopping monitoring turns off public activity checks and pauses new entries.</p>}
+        {(!entriesPaused || s.supervised) && <p>
+          {s.supervised && !entriesPaused ? "Both actions cancel" : s.supervised ? "Stopping monitoring cancels" : "Pausing new entries cancels"}
+          {" any approved unsent simulated buy and releases its reserved cash. Pending sales and open positions stay in the run."}
+        </p>}
+      </div>}
       <div className="run-actions">{c.source==="public" && <>
         <button disabled={busy || loading || !!error || s.capacity_reached || s.intent_limit || !!Object.keys(s.disputes ?? {}).length}
-          onClick={()=>void control(s.paused || s.gap ? "resume" : "pause")}>{s.paused || s.gap ? "Resume new entries" : "Pause new entries"}</button>
-        <button disabled={busy || loading || !!error} onClick={()=>void control(s.supervised ? "unsupervise" : "supervise")}>
+          aria-describedby="run-control-effects" onClick={()=>void control(entriesPaused ? "resume" : "pause")}>
+          {entriesPaused ? "Resume new entries" : "Pause new entries"}</button>
+        <button disabled={busy || loading || !!error} aria-describedby={s.supervised ? "run-control-effects" : undefined}
+          onClick={()=>void control(s.supervised ? "unsupervise" : "supervise")}>
           {s.supervised ? "Stop monitoring" : "Monitor public activity"}</button></>}
         <button onClick={onInspect} disabled={loading || busy}>Refresh</button>
         <a href={"/api/run-export?run="+id} download={"polysia-shadow-"+id+".json"}>Download evidence</a>

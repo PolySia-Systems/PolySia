@@ -117,3 +117,7 @@ body{caret-color:var(--ps-iris)}::selection{background:var(--ps-lavender);color:
 .builder-leave::backdrop {background:var(--ps-overlay)}
 .builder-leave p {margin-top:.55rem;color:var(--ps-subtle)}
 .builder-leave .research-actions {margin-bottom:0}
+
+@media(max-width:360px) {
+  .brand-wordmark {height:1.25rem}
+}

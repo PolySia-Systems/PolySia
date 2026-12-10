@@ -26,11 +26,11 @@ test("late save for draft A does not alter draft B",async ({page})=>{
     await route.fulfill({json:payload});
   });
   await page.goto("/saved");
-  const edits=page.getByRole("button",{name:"Edit"});
-  await edits.nth(0).click();
+  const editDraft=name=>page.getByRole("article",{name,exact:true}).getByRole("button",{name:"Edit",exact:true});
+  await editDraft("A").click();
   await page.getByRole("button",{name:"Save draft",exact:true}).click();
   await started;
-  await edits.nth(1).click();
+  await editDraft("B").click();
   const confirm=page.getByRole("dialog",{name:"Leave while the result is unconfirmed?"});
   await expect(confirm.getByRole("button",{name:"Keep editing"})).toBeFocused();
   await confirm.getByRole("button",{name:"Leave editor"}).click();
