@@ -1,5 +1,6 @@
 """Download a private database archive through the loopback owner workspace."""
 
+import hashlib
 import json
 import re
 import subprocess
@@ -32,7 +33,9 @@ def download(handler, method):
         return reply_error(handler, 409, "A backup download is in progress. Try again after it finishes.")
     sent = False
     try:
-        with archive() as (stream, size, checksum):
+        with archive() as (stream, size):
+            checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+            stream.seek(0)
             handler.send_response(200)
             handler.send_header("Content-Type", "application/octet-stream")
             handler.send_header("Content-Disposition", f'attachment; filename="polysia-{checksum}.sql"')

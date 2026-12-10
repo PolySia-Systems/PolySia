@@ -199,7 +199,7 @@ class Archive(unittest.TestCase):
             add_wallet(after, "00000002")
             return original(*args, **kwargs)
         try:
-            with patch.object(backup.subprocess, "run", side_effect=concurrent_write), backup.archive() as (f, n, _):
+            with patch.object(backup.subprocess, "run", side_effect=concurrent_write), backup.archive() as (f, n):
                 data = f.read()
                 self.assertEqual(len(data), n)
                 self.assertIn(str(before).encode(), data)

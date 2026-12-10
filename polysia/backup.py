@@ -1,7 +1,6 @@
 """Create the same private, consistent Shadow archive for the owner UI and offline operator CLI."""
 
 from contextlib import contextmanager
-import hashlib
 import os
 import shutil
 import subprocess
@@ -42,14 +41,12 @@ def archive():
         if not len(HEADER) < size < MAX_BYTES:
             raise ValueError("Archive size outside the supported 256 MiB limit.")
         output.seek(0)
-        checksum = hashlib.file_digest(output, "sha256").hexdigest()
-        output.seek(0)
-        yield output, size, checksum
+        yield output, size
 
 
 if __name__ == "__main__":
     try:
-        with archive() as (stream, _, _):
+        with archive() as (stream, _):
             shutil.copyfileobj(stream, sys.stdout.buffer, length=65536)
     except (OSError, ValueError, RuntimeError, psycopg.Error, subprocess.SubprocessError) as error:
         sys.exit(f"Backup unavailable ({type(error).__name__}). Check database readiness, supported schema and space.")
