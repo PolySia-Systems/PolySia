@@ -11,7 +11,7 @@ Runbook 02 revision 1.7 was accepted on 5 December 2026. Development began on pr
 | Isolated qualification | The merged release ran in Helsinki with PostgreSQL 18.7 and schema 5. All 13 research fixture and installed UTC-report browser checks passed on its image. |
 | 5 December installation | On 5 December at 12:54 UTC the app and worker in `polysia-dev` were verified on image `sha256:69b7c3e39ae4c9c022ca768cd614de1325a02fc9baa6d2364215a1eb5f30b8c1`. The locked cutover replaced the audited empty database inside the existing cluster. The protected tunnel endpoint serves schema 5 in Shadow with Live disabled. Saved, Operations and Shadow runs rendered read-only at 390 px in Light and 1440 px in Dark, without page errors or horizontal overflow. Both root helper files matched the release, the updater path and timer were active, and SSH and the separate `3x-ui` service were available. |
 
-During the usage interruption the owner intentionally returned Helsinki to the pre-installation snapshot and updated the server. On 10 December strict SSH and the host inventory confirmed the designated host, the isolated QA namespace and an available owner installation path.
+During the usage interruption the owner intentionally returned Helsinki to the pre-installation snapshot and updated the server. On 10 December strict SSH and the host inventory confirmed the designated host, the isolated QA namespace and an available owner installation path. The post-installation census on 5 December found an empty workspace. The restored snapshot establishes a fresh installation baseline. Any changes between that census and the reset are outside the verified data history.
 
 ## Supported journeys and ownership
 
