@@ -191,18 +191,47 @@ def evaluate_sample(sample,entry,policy,now):
         return "insufficient_evidence", sample.get("reason") or "A cached quote cannot establish a current match."
     book = sample["book"]
     trade_ms = int(datetime.fromisoformat(sample["trade_at"]).timestamp()*1000)
-    if (not 0 <= now-trade_ms <= MAX_DELAY_MS or not 0 <= now-book["source_ms"] <= MAX_DELAY_MS
-            or not 0 <= now-book["received_ms"] <= MAX_DELAY_MS):
-        return "insufficient_evidence","The trade or quote is outside the 30-second Shadow decision window."
+    clocks = (("Leader trade", trade_ms), ("Quote", book["source_ms"]), ("Receipt", book["received_ms"]))
+    outside = []
+    for label, stamp in clocks:
+        if not 0 <= now-stamp <= MAX_DELAY_MS:
+            at = datetime.fromtimestamp(stamp/1000, UTC).isoformat()
+            if stamp > now:
+                outside.append(f"{label} timestamp {at} follows the decision.")
+            else:
+                until = datetime.fromtimestamp((stamp+MAX_DELAY_MS)/1000, UTC).isoformat()
+                outside.append(f"{label} timestamp {at} expired at {until}, before the decision.")
+    if outside:
+        return "insufficient_evidence", " ".join([*outside, f"The allowed age for each is 0 to {MAX_DELAY_MS} ms."])
     limit,reason = executable_price(dict(side="BUY",received_ms=now,source_ms=trade_ms,price=sample["price"]),
                                     book,one_sided=policy=="exit_on_later_sale")
+    quote_at = datetime.fromtimestamp(book["source_ms"]/1000, UTC).isoformat()
+    if reason == "missing or stale follower book timing":
+        received = book["received_ms"]
+        received_at = datetime.fromtimestamp(received/1000, UTC).isoformat()
+        ordering = []
+        for label, stamp, at in (("leader trade", trade_ms, sample["trade_at"]),
+                                 ("quote source", book["source_ms"], quote_at)):
+            if received < stamp:
+                ordering.append(f"{stamp-received} ms before the {label} at {at}")
+        if ordering:
+            return "insufficient_evidence", (f"The quote receipt at {received_at} was {' and '.join(ordering)}. "
+                                             "It must arrive at or after both the leader trade and the quote source time.")
+    if reason == "price exceeds zero adverse deviation from leader":
+        adverse = Decimal(book["ask"]) - Decimal(sample["price"])
+        return "no_match", (f"The follower ask was {book['ask']} USD/share at {quote_at}. "
+                            f"The leader bought at {sample['price']} USD/share at {sample['trade_at']}. "
+                            f"The ask was higher by {adverse:f} USD/share. The allowed increase is 0 USD/share.")
     if reason:
-        return ("no_match" if reason=="price exceeds zero adverse deviation from leader" else "insufficient_evidence"),reason
+        return "insufficient_evidence", reason
     size,reserve = fixed_entry(Decimal(entry),limit)
     if size < Decimal(book["minimum"]):
-        return "no_match","The rounded fixed entry including the assumed Shadow fee is below the market minimum."
+        return "no_match", (f"At the {limit} USD/share ask at {quote_at}, the {entry} USD allowance covers "
+                            f"{size} shares after rounding and the assumed Shadow fee. "
+                            f"The market requires at least {book['minimum']} shares.")
     if Decimal(book["depth"]) < Decimal(book["minimum"]):
-        return "no_match","Observed ask depth is below the minimum order size."
+        return "no_match", (f"At {quote_at}, executable ask depth was {book['depth']} shares. "
+                            f"The market requires at least {book['minimum']} shares.")
     return "observed_fit", (f"The observed minimum fits the entry allowance. At {limit} the policy requests {size} shares "
                             f"with {reserve} USD reserved including assumed fees. Available ask depth is {book['depth']} shares. "
                             "This single observation cannot establish a fill, later exit or future performance.")

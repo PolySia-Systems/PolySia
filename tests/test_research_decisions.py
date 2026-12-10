@@ -31,6 +31,53 @@ def sample(**book):
 
 
 class ResearchDecisions(unittest.TestCase):
+    def test_rejection_reports_measured_values_and_source_clocks(self):
+        source_at = datetime.fromtimestamp((NOW-60)/1000, UTC).isoformat()
+        for state, entry, status, facts in (
+            (sample(ask="0.51"), "5", "no_match",
+             ("0.51 USD/share", "0.5 USD/share", "0.01 USD/share", "0 USD/share",
+              sample()["trade_at"], source_at)),
+            (sample(), "2.52", "no_match",
+             ("2.52 USD", "4.99 shares", "5 shares", source_at)),
+            (sample(depth="4.99", ask_size="4.99"), "5", "no_match",
+             ("4.99 shares", "5 shares", source_at)),
+            (sample(source_ms=NOW-30001, received_ms=NOW+1), "5", "insufficient_evidence",
+             ("Quote timestamp", "Receipt timestamp", "follows the decision", "30000 ms",
+              *(datetime.fromtimestamp((NOW+offset)/1000, UTC).isoformat() for offset in (-30001, -1, 1)))),
+        ):
+            with self.subTest(state=state, entry=entry):
+                verdict, reason = explore.evaluate_sample(state, entry, "hold_to_resolution", NOW)
+                self.assertEqual(verdict, status)
+                for fact in facts:
+                    self.assertIn(fact, reason)
+
+    def test_expired_cached_observation_keeps_its_receipt_reason(self):
+        state = sample(source_ms=NOW-30001)
+        first = explore.evaluate_sample(state, "5", "hold_to_resolution", NOW)
+        second = explore.evaluate_sample(state, "5", "hold_to_resolution", NOW+1000)
+        self.assertEqual(first[0], "insufficient_evidence")
+        self.assertEqual(first, second)
+
+    def test_fresh_clocks_explain_each_failed_receipt_order(self):
+        for source, received, trade, expected in (
+            (-15, -9, -3, ("6 ms before the leader trade",)),
+            (-7, -9, -14, ("2 ms before the quote source",)),
+            (-7, -9, -3, ("6 ms before the leader trade", "2 ms before the quote source")),
+        ):
+            with self.subTest(source=source, received=received, trade=trade):
+                def at(offset):
+                    return datetime.fromtimestamp((NOW+offset)/1000, UTC).isoformat()
+                state = dict(sample(source_ms=NOW+source, received_ms=NOW+received), trade_at=at(trade))
+                first = explore.evaluate_sample(state, "5", "hold_to_resolution", NOW)
+                self.assertEqual(first[0], "insufficient_evidence")
+                self.assertEqual(explore.evaluate_sample(state, "5", "hold_to_resolution", NOW+100), first)
+                for fact in (*expected, at(received), "at or after"):
+                    self.assertIn(fact, first[1])
+                if received < trade:
+                    self.assertIn(at(trade), first[1])
+                if received < source:
+                    self.assertIn(at(source), first[1])
+
     def test_scoped_budget_checks(self):
         for state,entry,result in (
             (sample(),"5","observed_fit"),
