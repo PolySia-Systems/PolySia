@@ -8,7 +8,7 @@ import psycopg
 
 from polysia import discovery_data as data, discovery_schema as store
 from polysia import diagnostics, explore, joint_workspace, release_request, selection_review, shadow_workspace, watch_accounts
-from polysia.workspace_http import WorkspaceError, unique_pairs
+from polysia.workspace_http import WorkspaceError, local_host, same_workspace_origin, unique_pairs
 
 
 ROUTES = {"selection-review": "GET", "leaderboard": "GET", "trader": "GET", "workspace": "GET", "selection": "POST",
@@ -60,8 +60,8 @@ def _dispatch(handler, method, name):
         raise WorkspaceError(404, "Unknown API route.")
     if method != ROUTES[name]:
         raise WorkspaceError(405, "This method is unsupported for the requested resource.")
-    hosts = handler.headers.get_all("Host", [])
-    if len(hosts) != 1 or not re.fullmatch(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", hosts[0], re.I):
+    host = local_host(handler.headers)
+    if host is None:
         raise WorkspaceError(403, "Use the local PolySia SSH tunnel to reach the workspace.")
     if len(handler.path) > 8192:
         raise WorkspaceError(414, "The query is too long.")
@@ -70,8 +70,7 @@ def _dispatch(handler, method, name):
     except ValueError:
         raise WorkspaceError(400, "The query is invalid.")
     if method == "POST":
-        origins = handler.headers.get_all("Origin", [])
-        if len(origins) != 1 or origins[0].lower() != "http://" + hosts[0].lower():
+        if not same_workspace_origin(handler.headers, host):
             raise WorkspaceError(403, "Save changes from the same PolySia workspace tab.")
         _fields(query, ())
         body = _body(handler, 790528 if name == "joint-start" else 4096)

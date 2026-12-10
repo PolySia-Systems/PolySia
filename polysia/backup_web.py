@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import re
 import subprocess
 from threading import BoundedSemaphore
 from time import monotonic
@@ -10,6 +9,7 @@ from time import monotonic
 import psycopg
 
 from polysia.backup import BackupBusy, archive
+from polysia.workspace_http import local_host, same_workspace_origin
 
 DOWNLOAD = BoundedSemaphore(1)
 
@@ -21,10 +21,7 @@ def reply_error(handler, status, message):
 def download(handler, method):
     if method != "POST":
         return reply_error(handler, 405, "Use Download backup in Operations.")
-    hosts = handler.headers.get_all("Host", [])
-    origins = handler.headers.get_all("Origin", [])
-    if (len(hosts) != 1 or not re.fullmatch(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", hosts[0], re.I)
-            or len(origins) != 1 or origins[0].lower() != "http://" + hosts[0].lower()):
+    if not same_workspace_origin(handler.headers, local_host(handler.headers)):
         return reply_error(handler, 403, "Use the same local PolySia workspace to download a backup.")
     if (handler.path != "/operations/backup" or handler.headers.get("Transfer-Encoding")
             or handler.headers.get_all("Content-Length", []) != ["0"]):
