@@ -32,9 +32,11 @@ test("saved revision opens one Shadow run with matching controls and export", {t
   expect(snapshot.config.entry).toBe("3.25");
   expect(snapshot.spendable_usd).toBe("52.75");
   expect(snapshot.state.supervised).toBe(false);
+  await expect(page.getByRole("button",{name:"Pause new entries"})).toHaveAccessibleDescription(/cancels any approved unsent simulated buy and releases its reserved cash/);
   await page.getByRole("button",{name:"Pause new entries"}).click();
   await expect(page.getByRole("button",{name:"Resume new entries"})).toBeVisible();
   expect((await evidence()).state.paused).toBe(true);
+  await expect(page.getByRole("button",{name:"Resume new entries"})).toHaveAccessibleDescription(/only new public activity can trigger an entry/);
   await page.getByRole("button",{name:"Resume new entries"}).click();
   await expect(page.getByRole("button",{name:"Pause new entries"})).toBeVisible();
   expect((await evidence()).state.paused).toBe(false);

@@ -156,11 +156,19 @@ function Profile({scope,selected,toggle,zone,workspace,launch,editor,params}:Sur
     catch(problem){await client.invalidateQueries({queryKey:workspaceQuery.queryKey});setMessage(problem instanceof Error ? problem.message+" Check Saved workspace before retrying." : "Check Saved workspace before retrying.")}
     finally {setPending(false)}
   }
+  async function copyAddress() {
+    try {
+      await navigator.clipboard.writeText(address);
+      setMessage("Wallet address copied.");
+    } catch {
+      setMessage("Select the displayed address to copy it.");
+    }
+  }
   const name=addressName(r??{address,name:bookmark?.name??""});
   const fromSaved=params.get("from")==="saved";
   return <><a className="back-link" href={fromSaved ? "/saved" : link("/",scope,selected,params.has("q")?{q:params.get("q")!}:{})}><ArrowLeft/>{fromSaved ? "Back to saved workspace" : "Back to discovery"}</a>
     {!addressPattern.test(address) ? <p role="alert">This profile needs a valid public wallet address.</p> : <><header className="research-heading"><div><h1>{name}</h1><p>{families[scope.family]} trader · {periods[scope.period]} standing</p></div></header>
-    <div className="identity-line"><code>{address}</code><Button variant="outline" onClick={()=>void navigator.clipboard.writeText(address).then(()=>setMessage("Wallet address copied.")).catch(()=>setMessage("Select the displayed address to copy it."))}><Copy aria-hidden="true"/>Copy wallet address</Button>
+    <div className="identity-line"><code>{address}</code><Button variant="outline" onClick={()=>void copyAddress()}><Copy aria-hidden="true"/>Copy wallet address</Button>
     <a href={"https://polymarket.com/profile/"+address} rel="noreferrer" target="_blank">Public profile <ExternalLink/></a></div>
     <Notice error={q.error} retry={()=>void q.refetch()}/>{q.isLoading && <p className="loading-state" role="status">Reading the public standing…</p>}
     {s && <><dl className="metric-strip"><div><dt>Official PnL rank</dt><dd>{r?.rank ? "#"+r.rank : "Unranked"}</dd></div><div><dt>PnL · {s.definitions.pnl.unit}</dt><dd className={r?.pnl?.startsWith("-") ? "loss" : r?.pnl && /[1-9]/.test(r.pnl) ? "gain" : ""}>{amount(r?.pnl)}</dd></div><div><dt>Volume · {s.definitions.volume.unit}</dt><dd>{amount(r?.volume)}</dd></div></dl>
@@ -189,8 +197,21 @@ function Saved({workspace,launch,editor}:Surface) {
     {workspace.selections.some(s=>!s.visible) && <details className="budget-check"><summary>Hidden bookmarks</summary>{workspace.selections.filter(s=>!s.visible).map(s=><div key={s.family+s.address}><a href={link("/trader",{family:s.family,period:s.evidence.period,sort:"pnl",category:topic(s.evidence.category)},[],{address:s.address,from:"saved"})}>{s.label||addressName(s)} · {families[s.family]}</a></div>)}</details>}
     <LinkedPeriods runs={workspace.linked_runs??[]}/>
     <section className="research-panel"><div className="panel-title"><h2>Strategy drafts</h2><span>{workspace.drafts.length}</span></div>
-    {workspace.drafts.map(d=><article className="saved-row" key={d.id}><div><strong>{d.name}</strong><small>Revision {d.revision} · {d.budget_usd} USD budget · {d.entry_usd} USD per entry</small></div>
-    <div className="research-actions">{(["edit","duplicate"] as const).map(mode=><Button variant="outline" key={mode} onClick={e=>launch(e.currentTarget,workspace.selections.find(s=>s.family==="predictions" && s.address===d.address)??{address:d.address,name:d.address},d,mode)}>{mode==="edit"?"Edit":"Duplicate"}</Button>)}</div></article>)}
+    {workspace.drafts.map(d=>{
+      const trader=workspace.selections.find(s=>s.family==="predictions" && s.address===d.address)??{address:d.address,name:d.address};
+      return <article className="saved-row saved-draft" key={d.id} aria-labelledby={"draft-row-name-"+d.id}>
+        <div>
+          <strong id={"draft-row-name-"+d.id}>{d.name}</strong>
+          <small>Revision {d.revision} · {d.budget_usd} USD budget · {d.entry_usd} USD per entry</small>
+          <dl className="draft-identity">
+            <div><dt>Wallet</dt><dd><code>{trader.address}</code></dd></div>
+            <div><dt>Draft ID</dt><dd><code>{d.id}</code></dd></div>
+          </dl>
+        </div>
+        <div className="research-actions">{(["edit","duplicate"] as const).map(mode=>
+          <Button variant="outline" key={mode} onClick={e=>launch(e.currentTarget,trader,d,mode)}>{mode==="edit"?"Edit":"Duplicate"}</Button>)}</div>
+      </article>;
+    })}
     {!workspace.drafts.length && <p className="panel-copy">Open Strategy Builder from a saved Predictions trader to create a draft.</p>}</section></div>}</>;
 }
 export function Research() {

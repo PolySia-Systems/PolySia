@@ -73,6 +73,13 @@ async function capture(page,info,name) {
     await writeFile(info.outputPath(name+".html"),await page.content());
   }
 }
+function contrastRatio(...colors) {
+  const luminosity=css=>css.match(/\d+/g).slice(0,3).map(Number)
+    .map(value=>value/255).map(value=>value<=.04045 ? value/12.92 : ((value+.055)/1.055)**2.4)
+    .reduce((sum,value,index)=>sum+value*[.2126,.7152,.0722][index],0);
+  const levels=colors.map(luminosity).sort((a,b)=>a-b);
+  return (levels[1]+.05)/(levels[0]+.05);
+}
 for(const theme of ["dark","light"]) for(const [screen,width,height] of [["wide",1440,900],["narrow",375,812]]) {
   test("reference "+theme+" "+screen+" research to exact Builder",async({page},info)=>{
     await page.setViewportSize({width,height});const state=await fixture(page,theme);
@@ -251,11 +258,16 @@ test("closing and switching protect edits; a lost save response verifies only it
   await expect(origin).toBeFocused();
   await origin.click();
   await page.getByLabel("Budget (USD)",{exact:true}).fill("25.40");
-  page.once("dialog", dialog=>dialog.dismiss());
-  await page.getByRole("button",{name:"Close editor"}).click();
+  const discard=page.getByRole("dialog",{name:"Discard draft changes?"});
+  const close=page.getByRole("button",{name:"Close editor"});
+  await close.click();
+  await expect(discard.getByRole("button",{name:"Keep editing"})).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(discard).toBeHidden();
+  await expect(close).toBeFocused();
   await expect(page.getByLabel("Budget (USD)",{exact:true})).toHaveValue("25.40");
-  page.once("dialog", dialog=>dialog.dismiss());
   await origin.click();
+  await discard.getByRole("button",{name:"Keep editing"}).click();
   await expect(page.getByLabel("Budget (USD)",{exact:true})).toHaveValue("25.40");
   let blockedNavigation=false;
   page.once("dialog", async dialog=>{
@@ -297,14 +309,67 @@ test("Forward hold heading stays legible in explicit themes against the opposite
     const [ink,background]=await heading.evaluate(node=>[
       getComputedStyle(node).color,getComputedStyle(node.parentElement).backgroundColor,
     ]);
-    const luminosity=css=>css.match(/\d+/g).slice(0,3).map(Number)
-      .map(value=>value/255).map(value=>value<=.04045 ? value/12.92 : ((value+.055)/1.055)**2.4)
-      .reduce((sum,value,index)=>sum+value*[.2126,.7152,.0722][index],0);
-    const levels=[luminosity(ink),luminosity(background)].sort((a,b)=>a-b);
-    const contrast=(levels[1]+.05)/(levels[0]+.05);
+    const contrast=contrastRatio(ink,background);
     expect(contrast).toBeGreaterThanOrEqual(4.5);
     console.log("held heading",theme,ink,background,contrast.toFixed(2));
     await capture(page,info,"forward-hold-"+theme);
   }
+  expect(state.writes).toEqual([]);
+});
+
+test("same-named saved drafts show exact identity and keep legible inputs",async({page},info)=>{
+  const state=await fixture(page,"light");
+  await page.setViewportSize({width:320,height:812});
+  await page.emulateMedia({colorScheme:"dark",reducedMotion:"reduce"});
+  state.workspace.drafts=rows.slice(0,2).map((trader,index)=>({
+    id:"10000000-0000-4000-8000-00000000000"+index,address:trader.address,name:"Market draft",
+    revision:1,budget_usd:"17.23",entry_usd:"3.27",policy:"exit_on_later_sale",preview:"Verified rules",
+  }));
+  await page.goto(base+"/saved");
+  const drafts=page.getByRole("article",{name:"Market draft"});
+  await expect(drafts).toHaveCount(2);
+  for (const [index,draft] of state.workspace.drafts.entries()) {
+    await expect(drafts.nth(index)).toContainText(draft.address);
+    await expect(drafts.nth(index)).toContainText(draft.id);
+  }
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(320);
+  const brand=await page.getByRole("link",{name:"PolySia home"}).boundingBox();
+  const appearance=await page.locator(".appearance").boundingBox();
+  expect(appearance.x-(brand.x+brand.width)).toBeGreaterThanOrEqual(8);
+  await capture(page,info,"saved-draft-identities");
+  await drafts.filter({hasText:state.workspace.drafts[1].id}).getByRole("button",{name:"Edit"}).click();
+  const editor=page.getByRole("region",{name:"Strategy builder"});
+  await expect(editor).toContainText(state.workspace.drafts[1].address);
+  const styles=await editor.getByRole("spinbutton",{name:"Budget (USD)"}).evaluate(input=>{
+    const {backgroundColor,borderTopColor}=getComputedStyle(input);
+    return [backgroundColor,borderTopColor];
+  });
+  const contrast=contrastRatio(...styles);
+  expect(contrast).toBeGreaterThanOrEqual(3);
+  console.log("light Builder input border",...styles,contrast.toFixed(2));
+  expect(state.writes).toEqual([]);
+});
+
+test("profile copies the exact wallet or presents a manual fallback",async({page})=>{
+  const state=await fixture(page,"light");
+  await page.addInitScript(()=>{
+    Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async text=>{window.copiedWallet=text}}});
+  });
+  const errors=[];
+  page.on("pageerror",error=>errors.push(error.message));
+  await page.goto(base+"/trader?address="+rows[1].address);
+  const copy=page.getByRole("button",{name:"Copy wallet address"});
+  await copy.click();
+  await expect(page.getByText("Wallet address copied.",{exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>window.copiedWallet)).toBe(rows[1].address);
+  await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:{writeText:()=>Promise.reject(new Error("Permission denied"))}}));
+  await copy.click();
+  await expect(page.getByText("Select the displayed address to copy it.",{exact:true})).toBeVisible();
+  await page.reload();
+  await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:undefined}));
+  await copy.click();
+  await expect(page.getByText("Select the displayed address to copy it.",{exact:true})).toBeVisible();
+  await expect(page.locator(".identity-line code")).toHaveText(rows[1].address);
+  expect(errors).toEqual([]);
   expect(state.writes).toEqual([]);
 });

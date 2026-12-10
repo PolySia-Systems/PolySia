@@ -6,7 +6,7 @@
   --ps-sidebar:#142337; --ps-sidebar-ink:#e7eefb; --ps-sidebar-input:#8295ac; --ps-sidebar-muted:#bdcbe1; --ps-sidebar-current:#2c4363;
   --ps-success:#146447; --ps-success-surface:#def1e9; --ps-caution:#76450c; --ps-caution-surface:#fff0d6;
   --ps-danger:#aa303e; --ps-gain:#12694e; --ps-loss:#a42e40; --ps-chart:#245eac;
-  --ps-overlay:rgb(10 23 38 / 50%); --ps-ring:#3757cf; --ps-input:#8898ab;
+  --ps-overlay:rgb(10 23 38 / 50%); --ps-ring:#3757cf; --ps-input:#708196;
   --ps-paper:var(--ps-surface); --ps-plum:var(--ps-sidebar); --ps-on-plum:var(--ps-sidebar-ink); --ps-on-plum-muted:var(--ps-sidebar-muted);
   --ps-font:"DM Sans",system-ui,sans-serif; --ps-mono:ui-monospace,Consolas,monospace;
   --ps-control-height:2.75rem; --ps-radius:.65rem; --ps-rail:12.75rem;
