@@ -1,5 +1,23 @@
 # PolySia current state
 
+## Active Foundation assignment
+
+The owner assigned **Unified Engineering, Experience & Operational Foundation v2.4 FINAL** on 10 December 2026 with the UX Refinement Specification and official brand archive. These exact inputs supersede previous Foundation proposals. The fresh proposal reviewer accepted all three against protected base `fc92c9d70994c84548bac43baf2a3bdfcae19718` under the [approved Harness routing](../POLYSIA_EXECUTION_SETUP.md#assign-work). The decision admits implementation. Each block still requires independent qualification.
+
+| Owner input in the protected evidence collection `PolySia-review-evidence/foundation-v24/assignment` | SHA-256 |
+| --- | --- |
+| POLYSIA_UNIFIED_ENGINEERING_EXPERIENCE_FOUNDATION_v2.4_FINAL.md | `cf25312155b7f4e331542205a0e0a71ef87683e92bf25e5b8138da9666945465` |
+| POLYSIA_PRODUCT_UX_REFINEMENT_SPEC.md | `720d207f4a30c0478542a37b9b4b25d6e95838590f6ca2e32f37d3e7dad1aa22` |
+| PolySia Brand Final1.zip | `b7e7acfa85e49b1596099df939345a584c6516ef9da15744b4fde0182daf5081` |
+
+Use the original symbol and wordmark artwork, individual proportions and colors. Their relative scale, spacing and alignment may be adjusted for optical balance. The coordinator owns integration. Local development and isolated Helsinki Shadow QA are authorized. Install only the independently qualified protected release through the existing compatible updater. Private or funded effects and Runbook 03 are outside this mission.
+
+The implementation starts with Block A, target isolation, gate effectiveness, install/recovery, operational measurement and tooling (G00, Q02, A12, A14–A19 and affected A02–A05). Block B owns protected contracts, efficiency, sustainable data and recovery. Block C owns the research-to-draft experience, the 35 UX dispositions and final qualification. Use the block criteria, 30-minute checkpoints, 90-minute investigation allowance and correction limits in the exact assignment. Reserve independent review, CI and installation before discretionary trials. No balance or aggregate runtime allowance was measured.
+
+At preflight, the RB02 acceptance and protected merge trees matched. The latest protected main differed from the installed revision only in the acceptance and state documents. Read-only SSH inspection confirmed both installed services and the Shadow/schema facts below. The worker had no configured health check. The required GitHub check is enforced on protected main with strict status checks. Local Docker Desktop's Linux engine was unavailable. The Helsinki host supports isolated Compose namespaces. Physical isolation and the mutation guard are due before browser writes. Human operator and researcher observations, private-daemon interruption proof, recovery availability, and the final installation retain separate evidence requirements.
+
+## Closed Runbook 02
+
 Runbook 02 revision 1.7 closed on 10 December 2026. Work began on protected main at `25340369a983f552af707f40e4ff7b7ca327c698` from source package SHA-256 `a3e04b871c02bcd43cb6623f1ab07fd9f450344cd2639e04a65f13262bd762a2`.
 
 ## Release and installation
