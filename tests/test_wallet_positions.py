@@ -85,23 +85,36 @@ class PositionPages(unittest.TestCase):
         self.assertIn("including Combos", first["coverage"])
         self.assertIn("Combos only", second["coverage"])
 
-    def test_one_family_rejects_bad_precision_and_retries_the_corrected_series(self):
+    def test_retry_incompatible_history_preserves_the_other_family_during_an_outage(self):
         from datetime import UTC, datetime
         from polysia.discovery_detail import public_detail
-        address = self.wallet["address"]
-        def series(pnl):
+
+        def series(address, predictions, combos):
             point = SimpleNamespace(timestamp=datetime(2026, 12, 1, tzinfo=UTC),
-                                    realized_pnl=pnl, realized_combo_pnl=Decimal("-1.09"))
+                                    realized_pnl=predictions, realized_combo_pnl=combos)
             return SimpleNamespace(wallet=address, interval="1m", fidelity="1d", points=[point], source_fidelity="1d")
-        self.client.get_user_pnl = AsyncMock(side_effect=[series(Decimal("1e129")), series(Decimal("3.25"))])
-        combo = public_detail("combos", address, "history", None, None)
-        self.assertEqual(combo["rows"][0]["value"], "-1.09")
-        with self.assertRaises(WorkspaceError) as rejected:
-            public_detail("predictions", address, "history", None, None)
-        self.assertEqual(rejected.exception.status, 502)
-        result = public_detail("predictions", address, "history", None, None)
-        self.assertEqual(result["rows"][0]["value"], "3.25")
-        self.assertEqual(self.client.get_user_pnl.await_count, 2)
+
+        for failed, good, digit in (("predictions", "combos", "1"), ("combos", "predictions", "2")):
+            with self.subTest(failed=failed):
+                address = "0x" + digit * 40
+                initial = [Decimal("-1.09")] * 2
+                initial[int(failed == "combos")] = Decimal("1e129")
+                self.client.get_user_pnl = AsyncMock(side_effect=[
+                    series(address, *initial), TransportError("Unavailable"),
+                    series(address, Decimal("3.25"), Decimal("3.25"))])
+                first = public_detail(good, address, "history", None, None)
+                with self.assertRaises(WorkspaceError) as rejected:
+                    public_detail(failed, address, "history", None, None)
+                self.assertEqual(rejected.exception.status, 502)
+                with self.assertRaises(WorkspaceError):
+                    public_detail(failed, address, "history", None, None)
+                sibling = public_detail(good, address, "history", None, None)
+                self.assertEqual(first, sibling)
+                self.assertFalse(sibling["stale"])
+                self.assertEqual(sibling["rows"][0]["value"], "-1.09")
+                corrected = public_detail(failed, address, "history", None, None)
+                self.assertEqual(corrected["rows"][0]["value"], "3.25")
+                self.assertEqual(self.client.get_user_pnl.await_count, 3)
 
     def test_bad_rows_do_not_issue_a_continuation(self):
         for change in ({"wallet":"0x"+"2"*40},{"status":"CLOSED"},{"current_size":Decimal("NaN")},

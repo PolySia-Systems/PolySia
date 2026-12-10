@@ -67,13 +67,13 @@ def public_detail(family, address, panel, cursor, perps_get):
             return dict(points=sorted(series.points, key=lambda p: p.timestamp), fidelity=series.source_fidelity)
 
         key = ("wallet-pnl", address, "1m", "1d", None)
-        series = data.public_read(key, fetch_history)
+        series = data.public_read(key, fetch_history, projection=family)
         field = "realized_combo_pnl" if family == "combos" else "realized_pnl"
         try:
             rows = [detail_row("Cumulative realized PnL", getattr(p, field), "USDC", p.timestamp)
                     for p in series["points"]]
         except UnexpectedResponseError as error:
-            data.discard_pnl_series(key, series)
+            data.retry_pnl_projection(key, series, family)
             raise WorkspaceError(502, "The provider returned an unsupported public PnL amount.") from error
         coverage = (f"One-month view, source fidelity {series['fidelity']}. Wallet cumulative realized "
                     + ("Combos only." if family == "combos" else "PnL including Combos."))

@@ -47,12 +47,12 @@ def issued_continuation(prefix, cursor):
                    for key, (stamp, result) in _cache.items())
 
 
-def discard_pnl_series(key, receipt):
-    """Allow an immediate fresh read without evicting a concurrent replacement."""
+def retry_pnl_projection(key, receipt, family):
+    """Keep the other series available at its original observation time."""
     with _lock:
         item = _cache.get(key)
         if item and item[1]["observed_at"] == receipt["observed_at"] and item[1]["points"] is receipt["points"]:
-            del _cache[key]
+            item[1]["retry_projections"] = item[1].get("retry_projections", frozenset()) | {family}
 
 
 def remember_first_page(scope, shared_key, page):
@@ -75,15 +75,21 @@ def discard_rejected_continuation(prefix, cursor, *, shared_first=None):
             del _cache[key]
 
 
-def public_read(key, operation, *, source=SOURCE, provider="data"):
+def public_read(key, operation, *, source=SOURCE, provider="data", projection=None):
     with diagnostics.operation("provider", "public_read") as observation:
-        return _shared_read(key, operation, source, provider, observation)
+        return _shared_read(key, operation, source, provider, observation, projection)
 
 
-def _shared_read(key, operation, source, provider, observation):
+def _shared_read(key, operation, source, provider, observation, projection):
     # Call sites own their normalization, so only matching operations may share a receipt.
     flight_key = (key, operation.__code__)
     with _lock:
+        cached = _cache.get(key)
+        if (cached and monotonic() - cached[0] < FRESH_SECONDS
+                and projection not in cached[1].get("retry_projections", ())):
+            _cache.move_to_end(key)
+            observation.result("cache_hit")
+            return cached[1]
         deferred = _flights.get(flight_key)
         if deferred is None:
             current = _flights[flight_key] = Future()
@@ -118,12 +124,6 @@ def _read(key, operation, source, provider, observation):
 
     token = object()
     with _lock:
-        cached = _cache.get(key)
-        if cached:
-            _cache.move_to_end(key)
-            if monotonic() - cached[0] < FRESH_SECONDS:
-                observation.result("cache_hit")
-                return cached[1]
         if monotonic() < _retry_after.get(provider, 0):
             return stale_or_error("rate_limited")
         if not _capacity.acquire(blocking=False):
