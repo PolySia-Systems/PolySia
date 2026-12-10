@@ -196,6 +196,8 @@ def capture(evidence, kind):
     """Retain a bounded set of recent source observations. First-saved evidence lives with its selection."""
     digest = hashlib.sha256(json.dumps(evidence, sort_keys=True, separators=(",",":")).encode()).hexdigest()
     with connect() as db:
+        if db.execute("SELECT 1 FROM discovery_observations WHERE id=%s", (digest,)).fetchone():
+            return digest
         db.execute("SELECT pg_advisory_xact_lock(724321,5)")
         inserted = db.execute("INSERT INTO discovery_observations(id,family,address,kind,period,observed_at,evidence) "
                               "VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING RETURNING id",
