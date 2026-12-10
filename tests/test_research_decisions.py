@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from threading import Event
 from types import SimpleNamespace
-import os
+from tests.qa_database import database_enabled
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -88,7 +88,7 @@ class ResearchDecisions(unittest.TestCase):
             data.page_cursor(SimpleNamespace(items=[1],next_cursor="x",limit_reached=False),"x")
 
 
-@unittest.skipUnless(os.getenv("POLYSIA_TEST_DATABASE")=="1","requires a disposable PostgreSQL workspace")
+@unittest.skipUnless(database_enabled("POLYSIA_TEST_DATABASE"),"requires a disposable PostgreSQL workspace")
 class ResearchPersistence(unittest.TestCase):
     def test_bind_save_replay_edit_hide_and_preferences(self):
         schema=sql.Identifier("research_test_"+uuid4().hex)

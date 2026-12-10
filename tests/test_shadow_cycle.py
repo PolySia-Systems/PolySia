@@ -2,7 +2,7 @@
 
 import asyncio
 from contextlib import contextmanager
-import os
+from tests.qa_database import database_enabled
 from importlib.metadata import version
 from threading import Event
 from time import monotonic, sleep
@@ -35,7 +35,7 @@ def event(name, side="BUY", asset="YES01", offset=1000, **changes):
     return dict(result, **changes)
 
 
-@unittest.skipUnless(os.getenv("POLYSIA_SHADOW_TEST_DB") == "1", "requires explicitly isolated PostgreSQL")
+@unittest.skipUnless(database_enabled("POLYSIA_SHADOW_TEST_DB"), "requires explicitly isolated PostgreSQL")
 class ShadowCycle(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

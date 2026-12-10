@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 import json
-import os
+from tests.qa_database import database_enabled
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -41,7 +41,7 @@ def request(port, path, body=None):
         connection.close()
 
 
-@unittest.skipUnless(os.getenv("POLYSIA_BACKUP_TEST_DB") == "1", "requires isolated PostgreSQL")
+@unittest.skipUnless(database_enabled("POLYSIA_BACKUP_TEST_DB"), "requires isolated PostgreSQL")
 class Archive(unittest.TestCase):
     def test_readiness_rejects_missing_table_and_wrong_column_type(self):
         state = foundation.status()

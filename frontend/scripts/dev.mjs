@@ -4,13 +4,10 @@ import {createRequire} from "node:module";
 import {resolve} from "node:path";
 import react from "@vitejs/plugin-react";
 
-const target=new URL(process.env.POLYSIA_TEST_URL || "http://127.0.0.1:18767");
-if(target.protocol!=="http:" || target.hostname!=="127.0.0.1" || target.username || target.password || target.pathname!=="/" || target.search || target.hash)
-  throw new Error("Use the loopback URL of the isolated QA service.");
-const health=await (await fetch(new URL("/health",target),{signal:AbortSignal.timeout(6000),redirect:"error"})).json();
-if(health.application!=="polysia" || !health.ready || health.mode!=="shadow" || health.live_enabled!==false ||
-    health.environment!==process.env.POLYSIA_TEST_PROJECT || !/^polysia-(?:[a-z0-9]+-)*qa(?:-[a-z0-9]+)*$/.test(health.environment) || health.environment.startsWith("polysia-r-"))
-  throw new Error("Set POLYSIA_TEST_PROJECT to the exact ready nontrading QA environment.");
+import {verifyOrigin} from "../../tests/browser/verify-target.js";
+
+const target = new URL(process.env.POLYSIA_TEST_URL);
+await verifyOrigin(target);
 // The release bundler handles Ajv's CommonJS validators. Build the same module once
 // for Vite's native-ESM development server, including its format and Unicode helpers.
 // Vite’s library build sets a default NODE_ENV. Keep the subsequent QA server in development mode.

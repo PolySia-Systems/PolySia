@@ -1,6 +1,6 @@
 """Exercise independent later-sale capacity through PostgreSQL and the native matcher."""
 
-import os
+from tests.qa_database import database_enabled
 import unittest
 from decimal import Decimal
 
@@ -11,7 +11,7 @@ from polysia.shadow_store import create
 from test_shadow_sale import LEADER, START, trade
 
 
-@unittest.skipUnless(os.getenv("POLYSIA_SHADOW_TEST_DB") == "1", "requires isolated PostgreSQL")
+@unittest.skipUnless(database_enabled("POLYSIA_SHADOW_TEST_DB"), "requires isolated PostgreSQL")
 class PositionCapacity(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

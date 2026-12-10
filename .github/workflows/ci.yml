@@ -12,55 +12,76 @@ jobs:
   repository-check:
     name: Repository check
     runs-on: ubuntu-latest
+    env:
+      POLYSIA_PROJECT: polysia-ci
+      POLYSIA_TEST_PROJECT: polysia-ci
+      POLYSIA_TEST_REVISION: ${{ github.sha }}
+      POLYSIA_TEST_URL: http://127.0.0.1:18765
+      POLYSIA_TEST_IMAGE: polysia-ci-tests
+      POLYSIA_TEST_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Check changed lines
+      - name: Check changed lines and export exact installation source
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: git diff --check "$BASE_SHA" HEAD
-
-      - name: Build and start the locked environment with a fresh workspace
-        env:
-          POLYSIA_PROJECT: polysia-ci
         run: |
-          python3 tools/ops.py setup
-          python3 tools/ops.py start
+          git diff --check "$BASE_SHA" HEAD
+          test "$(git rev-parse HEAD)" = "$POLYSIA_TEST_REVISION"
+          mkdir "$RUNNER_TEMP/polysia-release"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/polysia-release"
+          test "$(cat "$RUNNER_TEMP/polysia-release/polysia/release.txt")" = "$POLYSIA_TEST_REVISION"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26.14.0
+          package-manager-cache: false
+      - name: Check QA target guard and host operator commands
+        run: |
+          node --test tests/browser/verify-target.test.js
+          python3 -m tests.required_unittest tools/tests
+      - name: Install the release through the ordinary entry
+        working-directory: ${{ runner.temp }}/polysia-release
+        run: |
+          python3 tools/ops.py install
           python3 tools/ops.py status --json
-      - name: Check host operator commands
-        run: python3 -m unittest discover -s tools/tests -v
-      - name: Discover and run deterministic Python tests
+          node --input-type=module -e 'import {verifyOrigin} from "./tests/browser/verify-target.js"; await verifyOrigin(process.env.POLYSIA_TEST_URL)'
+      - name: Prepare offline qualification from the installed application image
+        working-directory: ${{ runner.temp }}/polysia-release
         run: |
-          docker compose --project-name polysia-ci stop shadow-worker
-          # PostgreSQL is available through the Unix socket. Disable network access
-          # for every backend test, including the engine and provider doubles.
-          docker compose --project-name polysia-ci -f compose.yaml -f - run --rm --no-deps -T \
-            -e POLYSIA_TEST_DATABASE=1 -e POLYSIA_SHADOW_TEST_DB=1 -e POLYSIA_BACKUP_TEST_DB=1 \
-            -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" app python -m unittest discover -s tests -v <<'OFFLINE'
-          services:
-            app:
-              network_mode: none
-              ports: !reset []
-          OFFLINE
-      - name: Seed isolated replay and period-report owner journeys
+          app=$(docker compose ps -q app)
+          worker=$(docker compose ps -q shadow-worker)
+          image=$(docker inspect -f '{{.Image}}' "$app")
+          test "$image" = "$(docker inspect -f '{{.Image}}' "$worker")"
+          docker image tag "$image" polysia-ci-tested-app
+          docker compose exec -T app python -c "from importlib.util import find_spec; assert find_spec('hypothesis') is None"
+          docker build --target uv -t polysia-ci-build-uv .
+          docker build -f tests/Dockerfile --build-context qa-uv=docker-image://polysia-ci-build-uv \
+            --build-arg APP_IMAGE=polysia-ci-tested-app -t "$POLYSIA_TEST_IMAGE" .
+          docker compose stop shadow-worker
+      - name: Run every deterministic backend case and seed the installed browser journeys
+        working-directory: ${{ runner.temp }}/polysia-release
         run: |
-          docker compose --project-name polysia-ci run --rm --no-deps -T -e POLYSIA_SHADOW_TEST_DB=1 -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" app python -m tests.seed_joint_ui
-          docker compose --project-name polysia-ci run --rm --no-deps -T -e POLYSIA_SHADOW_TEST_DB=1 -v "$GITHUB_WORKSPACE/tests:/app/tests:ro" app python -m tests.seed_period_report
-
-      - name: Check editor integrity and recovery in Chromium
-        working-directory: tests/browser
-        env:
-          POLYSIA_TEST_URL: http://127.0.0.1:18765
+          qa=(docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app)
+          "${qa[@]}" python -m tests.required_unittest tests
+          "${qa[@]}" python -m tests.seed_joint_ui
+          "${qa[@]}" python -m tests.seed_period_report
+      - name: Exercise all required Chromium journeys and reconcile their results
+        working-directory: ${{ runner.temp }}/polysia-release/tests/browser
         run: |
           mkdir -p ../../frontend/dist
-          docker compose --project-directory ../.. --project-name polysia-ci cp app:/app/polysia/ui/. ../../frontend/dist/
+          docker compose --project-directory ../.. cp app:/app/polysia/ui/. ../../frontend/dist/
           npm ci --ignore-scripts --no-audit
           npx --no-install playwright install --with-deps chromium --only-shell
-          node --test verify-target.test.js
-          npm test -- --grep-invert @public-provider
-
+          PLAYWRIGHT_JSON_OUTPUT_NAME="$RUNNER_TEMP/collected.json" \
+            npx --no-install playwright test --list --grep '.*' --grep-invert '(?!)' --reporter json
+          PLAYWRIGHT_JSON_OUTPUT_NAME="$RUNNER_TEMP/executed.json" \
+            npm test -- --grep-invert @public-provider --reporter=line,json
+          node required-results.js "$RUNNER_TEMP/collected.json" "$RUNNER_TEMP/executed.json"
       - name: Release CI resources
         if: always()
-        run: docker compose --project-name polysia-ci down --volumes
+        run: |
+          if [ -f "$RUNNER_TEMP/polysia-release/compose.yaml" ]; then
+            docker compose --project-directory "$RUNNER_TEMP/polysia-release" down --volumes
+          fi
