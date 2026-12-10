@@ -6,9 +6,9 @@
 
 | ID | Contract | First due / completion scope | Result | Observed scope and remaining gate |
 | --- | --- | --- | --- | --- |
-| G00 | Fresh foundation and independent-review check | M0 | verified | Verified at M0 for the bounded runtime/handoff baseline. Fresh independent continuation for this candidate is pending. |
+| G00 | Fresh foundation and independent-review check | M0 | verified | A new reviewer reproduced the documented development workflow, correlated a private diagnostic and accepted the frozen research release. See the Runbook 02 verdict below. |
 | Q01 | Brand and rendered quality | M1 reference journey; every later offered screen/mode | partial | Rendered discovery, Builder, Wallets, shared accounts and Operations have scoped prior evidence. Human usability feedback remains due. |
-| Q02 | Operator CLI | First delivered operator command; maintenance coverage by M5 | partial | Locked setup, status, Shadow, backup and staged-update commands. Broader operator CLI quality remains due. |
+| Q02 | Operator CLI | First delivered operator command; maintenance coverage by M5 | partial | Locked setup, status, Shadow, backup and staged-update commands. Runbook 02 qualified human, machine and independent plain recovery in the scopes below. |
 | A01 | Real discovery | M1 supported Predictions journey; remaining discovery/beginner scope tracked through M5 | partial | Public ranked and unranked lookup, three-family standings, Predictions budget assessment, selection and exact draft handoff. Coverage is confined to the evaluated wallets. |
 | A02 | Builder and run lifecycle | M1 draft/preview; M2/M3 supported run/account lifecycle | partial | Saved revision, faithful preview, activation and supported independent/shared Shadow lifecycle. Live and private-account lifecycle remain due. |
 | A03 | Policy edge cases | M2; relevant real execution at M4 | partial | Hold, later-sale, partial/no-fill, pause, duplicate/future/ambiguous receipts, exact fees and settlement in controlled tests. M4 remains due. |
@@ -26,12 +26,16 @@
 | A15 | Data recovery and comparison | First persistent observation; claimed comparisons when offered | partial | Recorded coverage, provider gaps and duplicate/alias handling; replay provenance. Attributable historical source correction and longer observation remain open. |
 | A16 | Financial evidence and export | M2 simulated evidence; M4 actual evidence; maintenance export by M5 | partial | Exact fractional balances, disputed settlement, capital return and independent/shared UTC reports in controlled fixtures. Natural public lifecycle and actual M4 evidence remain open. |
 | A17 | Update and host loss | Clean deployment and supported product update/recovery on fixtures; full owner maintenance by M5 | partial | Fresh PostgreSQL 18.7 recovery retained first/latest budget choices and a linked paused run after source-cache eviction. Operator qualification covers compatible updates and plain host recovery. Project state identifies the actual installation. |
-| A18 | Execution continuity | M0 and every meaningful handoff | partial | Repository-based continuation observed at the prior baseline. Fresh independent continuation for this candidate is pending. |
+| A18 | Execution continuity | M0 and every meaningful handoff | partial | A fresh reviewer followed the fixture and Fast Refresh commands, changed a column and central tokens, inspected both themes and recovered a rejected response. The installed release and remaining gates are in project state. |
 | A19 | Trusted acceptance and input boundaries | M0 harness; financial effect boundary before M4 | partial | Provider text remained outside authority in controlled checks; protected GitHub check and owner scope. Private consent and funded action remain separate gates. |
 
 On 5 December 2026 GitHub reported secret scanning and push protection enabled for this public repository. The Dependabot alerts query returned zero open alerts. The dependency-graph SBOM endpoint returned HTTP 404. The protected branch required the Repository check.
 
 ## Runbook 02 research, strategy and interface qualification
+
+The independent G22/G23 reviewer accepted `ed533c29a51d7c4cf96de66ad4d62eea12900b76`. Its source tree matched protected merge `1988e9ce47d514271d1456760e9bf3aa1827f841`. The release check included 137 deterministic backend tests, four host checks and 60 Chromium cases. The owner holds the review and raw captures in `PolySia-review-evidence/rb02-g23-ed533c2`. The review file has SHA-256 `b937be3bbd790c68fba720dfb29de8c79abcf5875c908de750cf37f3896afbbf`. [Delivery PR](https://github.com/PolySia-Systems/PolySia/pull/46) · [Required check](https://github.com/PolySia-Systems/PolySia/actions/runs/47520919700)
+
+The reviewer compared two public weekly Predictions profiles, carried a 71.43 USD budget and 3.27 USD per entry under the later-sale rule to a saved revision, and explicitly started an unsupervised Shadow run. The saved UTC report agreed with the journal on closing cash of 71.43 USD and a simulated result of 0.00 USD. A monthly response supplied for the weekly board was rejected, and a fresh weekly read restored the table. The reviewer verified the mobile name correction, narrow and wide layouts in both themes, all 11 offline research cases and eight scoped financial, recovery and architecture checks. Deliberate clipping and a damaged error color failed the visual comparison. Human usability feedback remains open.
 
 | Scope | Observation | Reproduction or receipt |
 | --- | --- | --- |
@@ -40,6 +44,8 @@ On 5 December 2026 GitHub reported secret scanning and push protection enabled f
 | E · A02–A05, A09, A16, A17 | After removing the source observations from the cache, recovery preserved the chosen 3.15 and 5.00 entry amounts on a 27.45 budget and the original paused run. Settled-period fixtures reported a 5.96 USD result after fees. Open, disputed or incomplete intervals kept their result unavailable. | [Current-format recovery](api/selection-review.md#reproduction-and-recovery) · [Period arithmetic](../tests/test_research_decisions.py) |
 | F · conditional historical estimate | Two public activity samples lacked causal depth and follower receipts for a defensible estimate. Recorded Replay and prospective Shadow remain available. Twelve public Forward polls observed no eligible entry. | [Feasibility and observations](api/selection-review.md#historical-feasibility-and-natural-forward) |
 | G · A13, A16, A19 | The architecture check examines the financial import graph and order-submission calls. A disallowed dependency through a helper and a parallel submitter both fail the test fixture. Three installed Chromium payout cases on Helsinki at `980e061` checked reconciliation and downloads, including an exact 0.00000001 USD return from the saved journal. | [Boundary check](../tests/test_architecture.py) · [Replay and download cases](../tests/browser/joint-owner.spec.js) |
+
+After the owner’s intentional snapshot reset, isolated Helsinki qualification reproduced a report validation failure on three of 74 saved simulation runs. Manual pause and gap receipts can have an explicit null reason. The correction accepts both omitted and null reasons while retaining checks on monetary fields, scope and malformed reason values. The installed browser regression verified reopening the specific run, retaining the last verified report after an outage and recovering on retry.
 
 ## Runbook 02 operator and diagnostic qualification
 
