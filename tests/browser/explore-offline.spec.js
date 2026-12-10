@@ -39,7 +39,7 @@ async function fixture(page,appearance) {
         rows:category==="esports" ? [] : rows,next_cursor:null,stale:state.partial}});
     }
     if(api==="explore-wallet") return route.fulfill({json:{...general,category:url.searchParams.get("category")??"overall",address,rows:rows.filter(r=>r.address===address),observation_id:"a".repeat(64),stale:state.partial}});
-    if(api==="explore-detail"){const panel=url.searchParams.get("panel");return route.fulfill({json:{...stamp,source:"Synthetic PnL series",family:"predictions",address,panel,rows:panel==="history" ? ["82.11","90.50","73.27",null,"85.22","102.64","96.00"].map((value,i)=>({label:"Public PnL",at:"2026-11-"+(20+i)+"T12:00:00Z",value,unit:"USDC",market:null,action:null})):[],coverage:"Daily observations Ã‚Â· USDC",reason:null,next_cursor:null}})}
+    if(api==="explore-detail"){const panel=url.searchParams.get("panel");return route.fulfill({json:{...stamp,source:"Synthetic PnL series",family:"predictions",address,panel,rows:panel==="history" ? ["82.11","90.50","73.27",null,"85.22","102.64","96.00"].map((value,i)=>({label:"Public PnL",at:"2026-11-"+(20+i)+"T12:00:00Z",value,unit:"USDC",market:null,action:null})):[],coverage:"Daily observations · USDC",reason:null,next_cursor:null}})}
     if(api==="research-shortlist") {
       const {addresses,budget_usd,entry_usd,policy}=route.request().postDataJSON();state.writes.push(api);
       return route.fulfill({json:{budget_usd,entry_usd,policy,universe:"Only the explicitly selected Predictions wallets.",considered:addresses.length,eligible:0,excluded:0,unknown:addresses.length,results:addresses.map(address=>({address,status:"insufficient_evidence",reason:"The sampled quote has expired.",sample:null}))}});
@@ -146,7 +146,7 @@ test("failed ranking recovers; retained scope and appearance survive direct navi
   await expect(notice).toHaveScreenshot("ranking-unavailable-dark.png",{animations:"disabled",maxDiffPixelRatio:0.008});
   await expect(notice.getByRole("button",{name:"Retry",exact:true})).toBeEnabled();
   state.fail=false;state.partial=true;await page.getByRole("button",{name:"Retry",exact:true}).click();
-  await expect(page.getByText("Cached evidence Ã‚Â·",{exact:true})).toBeVisible();
+  await expect(page.getByText("Cached evidence ·",{exact:true})).toBeVisible();
   await page.getByLabel("Appearance").selectOption("light");await expect(page.locator("html")).toHaveAttribute("data-theme","light");
   expect(state.requests.filter(([,path])=>path==="/api/workspace")).toHaveLength(1);
   await page.reload();await expect(page.locator("html")).toHaveAttribute("data-theme","light");
@@ -299,7 +299,7 @@ test("closing and switching protect edits; a lost save response verifies only it
   await expect(editor.getByRole("button",{name:"Start Shadow"})).toBeEnabled();
   expect(state.workspace.drafts[0]).toMatchObject({address:rows[0].address,revision:1,budget_usd:"25.40"});
   await page.getByLabel("Per entry (USD)").fill("4.10");
-  await expect(editor.getByRole("region",{name:"Proposed revision changes"})).toContainText("3.27 Ã¢â€ â€™ 4.10");
+  await expect(editor.getByRole("region",{name:"Proposed revision changes"})).toContainText("3.27 → 4.10");
   state.dropDraftWrite=true;
   await editor.getByRole("button",{name:"Save draft",exact:true}).click();
   await expect(editor.getByRole("alert")).toContainText("Your inputs are still here");
