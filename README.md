@@ -12,6 +12,8 @@ On the supported Linux x86_64 host, open the trusted release directory exported 
 python3 tools/ops.py install
 ```
 
+Interactive Quick Install first verifies a small Rich display against the operator wheel hashes from the release lock. On first use it downloads up to 1.7 MB from the locked PyPI files into the operator’s private cache. Host Python runs the verified wheels directly. The installer continues in plain text if the display is unavailable.
+
 The installer builds the locked runtime, initializes PostgreSQL, provisions local Grafana, starts both application services and checks their release and Shadow readiness. It reports monitoring failures separately. It prints the workspace address. On the owner laptop, open the protected tunnel with `.\tools\connect.ps1 -Server YOUR_HELSINKI_ALIAS`. After an interruption, repeat Quick Install from the same directory using the same project and port. The Grafana port defaults to the workspace port plus one. Set `POLYSIA_MONITOR_PORT` when you need a different loopback port. Use the [staged update and recovery route](docs/recovery.md) to change an existing release.
 
 ## Start
@@ -38,7 +40,7 @@ python3 tools/ops.py start
 python3 tools/ops.py status --json
 ```
 
-Host commands use standard-library Python. Interactive unprivileged terminals may use the locked Rich `operator` dependency group in a user-owned environment. To prepare that optional environment on Linux x86_64, export from this checkout with `uv export --locked --only-group operator --format requirements.txt -o "$VIRTUAL_ENV/operator-requirements.txt"`, then run `python -m pip install --require-hashes -r "$VIRTUAL_ENV/operator-requirements.txt"` with the operator virtual environment active. Commands never install packages themselves. `NO_COLOR=1`, `TERM=dumb`, redirection, missing Rich and privileged commands use plain text. Status reads the local service once. Machine-readable status, Shadow, maintenance and update receipts retain their usual output streams. After interruption or a lost receipt, read back authoritative state before repeating an operation.
+Quick Install and returning status use the verified display automatically on an unprivileged interactive terminal. Use `NO_COLOR=1` for plain output. A dumb terminal, redirection or privileged recovery also uses plain text. Read workspace readiness with `python3 tools/ops.py status` and use `status --json` for its machine receipt. After an interruption or a lost receipt, inspect the named project from the same release directory before retrying.
 
 On Windows, run `.\tools\connect.ps1 -Server YOUR_HELSINKI_ALIAS` in PowerShell to keep the owner SSH tunnel connected. Leave that terminal open and use Ctrl+C to disconnect. The launcher retries transient disconnects and checks an existing local workspace. For a single SSH session, forward port 18765 with `ssh -NT -L 127.0.0.1:18765:127.0.0.1:18765 YOUR_HELSINKI_ALIAS`. Open [the local workspace](http://127.0.0.1:18765/) or [operations](http://127.0.0.1:18765/operations). Run `python3 tools/ops.py stop` on the host to stop services and retain data. For diagnosis, use `docker compose ps`, `docker compose logs --tail 60 app` and `python3 tools/ops.py --help` in the same checkout.
 

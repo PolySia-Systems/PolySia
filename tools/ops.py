@@ -1,6 +1,7 @@
 """Operate the loopback PolySia development stack with Docker Compose."""
 
 import argparse
+from contextlib import contextmanager, nullcontext
 from http.client import HTTPConnection, HTTPException
 import io
 import json
@@ -27,6 +28,36 @@ HEALTH_ERRORS = {"unexpected_http_response", "app_unavailable", "unexpected_serv
                  "schema_uninitialized", "schema_mismatch", "runtime_package_missing"}
 
 
+# The host can run independently of application dependencies. Only accept the known
+# diagnostic actions for a health reason; remote text and database output are untrusted.
+SCHEMA_ACTION = "Check the installed schema and release in Operations."
+HEALTH_ACTIONS = {
+    "database_unavailable": "Check the database service and read back durable state.",
+    "frontend_incomplete": "Check the locked build and its installed assets.",
+    "schema_missing": SCHEMA_ACTION,
+    "schema_uninitialized": SCHEMA_ACTION,
+    "schema_incompatible": SCHEMA_ACTION,
+    "schema_mismatch": SCHEMA_ACTION,
+    "runtime_package_missing": "Check the installed release and rebuild its locked image.",
+}
+
+
+def incident(state, project):
+    reason = state.get("error")
+    diagnostic = state.get("diagnostic")
+    if not isinstance(reason, str) or not isinstance(diagnostic, dict):
+        return None
+    reference = diagnostic.get("reference")
+    action = HEALTH_ACTIONS.get(reason)
+    if (not action or diagnostic.get("scope") != "health" or diagnostic.get("reason") != reason
+            or diagnostic.get("next_action") != action or not isinstance(reference, str)
+            or not re.fullmatch(r"[a-f0-9]{32}", reference)):
+        return None
+    command = (f"docker compose --project-name {project} logs --no-color --no-log-prefix "
+               f"--tail 250 app | grep -F {reference}")
+    return action, [("Reference", reference), ("Find event", command)]
+
+
 def literal(value):
     return "".join(char for char in str(value) if unicodedata.category(char) not in {"Cc", "Cf", "Cs"})
 
@@ -36,11 +67,33 @@ def progress(message):
     print("Running  " + literal(message), file=sys.stderr, flush=True)
 
 
+def interactive():
+    return (sys.stdout.isatty() and sys.stderr.isatty() and "NO_COLOR" not in os.environ
+            and os.getenv("TERM") != "dumb" and hasattr(os, "geteuid") and os.geteuid() != 0
+            and sys.stderr.encoding and sys.stderr.encoding.lower().replace("-", "") == "utf8")
+
+
+def terminal(project, *, install=False):
+    if interactive():
+        from operator_view import Terminal
+        return Terminal(project, install=install)
+    return None
+
+
+@contextmanager
+def phase(view, title):
+    if view:
+        with view.phase(title):
+            yield
+    else:
+        progress(title + ".")
+        yield
+
+
 def present(label, message, *, stream=None):
     stream = sys.stdout if stream is None else stream
     line = label + "  " + literal(message)
-    if (stream.isatty() and "NO_COLOR" not in os.environ and os.getenv("TERM") != "dumb"
-            and (not hasattr(os, "geteuid") or os.geteuid() != 0)):
+    if stream.isatty() and interactive():
         try:
             from rich.console import Console
             from rich.text import Text
@@ -58,42 +111,50 @@ def present(label, message, *, stream=None):
     print(line.encode(encoding, errors="backslashreplace").decode(encoding), file=stream, flush=True)
 
 
-def compose(project, *args, capture=False, timeout=180):
+def compose(project, *args, capture=False, timeout=180, quiet=False, stderr=None):
     result = subprocess.run(
         ["docker", "compose", "--ansi", "never", "--env-file", os.devnull,
          "--file", str(ROOT / "compose.yaml"), "--project-name", project, *args],
-        cwd=ROOT, timeout=timeout, check=True, stdout=subprocess.PIPE if capture else sys.stderr,
+        cwd=ROOT, timeout=timeout, check=True, stdout=subprocess.PIPE if capture else (subprocess.DEVNULL if quiet else sys.stderr),
+        stderr=stderr if stderr is not None else (subprocess.DEVNULL if quiet else None),
         text=True,
     )
     return result.stdout
 
 
-def application(project, module, *args, capture=False):
+def application(project, module, *args, capture=False, quiet=False, stderr=None):
     return compose(project, "run", "--rm", "--no-deps", "-T", "app", "python", "-m",
-                   "polysia." + module, *args, capture=capture)
+                   "polysia." + module, *args, capture=capture, quiet=quiet, stderr=stderr)
 
 
-def setup(project):
-    present("Running", "Building the locked application image.", stream=sys.stderr)
-    compose(project, "build", "app", timeout=900)
-    present("Running", "Starting PostgreSQL and initializing workspace storage.", stream=sys.stderr)
-    compose(project, "up", "-d", "--wait", "--wait-timeout", "90", "db")
-    psql = ("exec", "-T", "--user", "postgres", "db", "psql", "-X", "-v", "ON_ERROR_STOP=1", "-d", "polysia")
-    owner = compose(project, *psql, "-Atc",
-                    "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname=current_database()",
-                    capture=True).strip()
-    if owner != "nobody":
-        compose(project, *psql, "-f", "/docker-entrypoint-initdb.d/001-owner.sql")
-    application(project, "foundation")
+def setup(project, view=None):
+    with phase(view, "Build the locked application"):
+        compose(project, "build", "app", timeout=900, quiet=bool(view))
+    with phase(view, "Initialize workspace storage"):
+        compose(project, "up", "-d", "--wait", "--wait-timeout", "90", "db", quiet=bool(view))
+        psql = ("exec", "-T", "--user", "postgres", "db", "psql", "-X", "-v", "ON_ERROR_STOP=1",
+                "-d", "polysia")
+        owner = compose(project, *psql, "-Atc",
+                        "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname=current_database()",
+                        capture=True).strip()
+        if owner != "nobody":
+            compose(project, *psql, "-f", "/docker-entrypoint-initdb.d/001-owner.sql", quiet=bool(view))
+        if view:
+            from operator_diagnostics import diagnostic_tail, initializer_failure
+            try:
+                with diagnostic_tail() as (stderr, tail):
+                    application(project, "foundation", quiet=True, stderr=stderr)
+            except subprocess.CalledProcessError as exc:
+                raise InstallError(initializer_failure(project, tail)) from exc
+        else:
+            application(project, "foundation")
 
 
 class InstallError(Exception):
     """Safe repair guidance for an incomplete install."""
 
 
-def install(project, port):
-    started = monotonic()
-    present("Running", "Checking the release, host and Docker daemon.", stream=sys.stderr)
+def check_install(project, port):
     if not sys.platform.startswith("linux") or platform.machine() not in ("x86_64", "amd64"):
         raise InstallError("Open the trusted release on the supported Linux x86_64 host.")
     if not shutil.which("docker"):
@@ -136,16 +197,41 @@ def install(project, port):
     if state.get("ready") and state.get("release", {}).get("source_revision") != revision:
         raise InstallError("The installed release differs. Use Operations and the staged update route.")
 
-    setup(project)
+    return revision
+
+
+def install(project, port, view):
+    started = monotonic()
+    with phase(view, "Check host and release ownership"):
+        revision = check_install(project, port)
+    setup(project, view)
     from monitor import provision
     monitoring_failure = None
     try:
-        monitor_port, sign_in = provision(project, port)
+        with phase(view, "Provision private monitoring"):
+            monitor_port, sign_in = provision(project, port, quiet=bool(view))
     except (OSError, ValueError, subprocess.SubprocessError, InstallError) as exc:
         monitoring_failure = str(exc) if isinstance(exc, InstallError) else (
             f"Monitoring setup failed ({type(exc).__name__}). Read its status and repeat Quick Install.")
-    present("Running", "Starting the workspace and supervised Shadow worker.", stream=sys.stderr)
-    compose(project, "up", "-d", "--wait", "--wait-timeout", "90", "app", "shadow-worker")
+    with phase(view, "Start workspace and Shadow worker"):
+        compose(project, "up", "-d", "--wait", "--wait-timeout", "90", "app", "shadow-worker", quiet=bool(view))
+    with phase(view, "Verify both images and workspace readiness"):
+        state = verify_install(project, port, revision)
+    if view:
+        facts = status_facts(state)
+        if not monitoring_failure:
+            facts.append(("Monitoring", f"Port {monitor_port} / sign-in file {literal(sign_in)}"))
+        view.report("Workspace ready", open_workspace(port), facts)
+    else:
+        present("OK", f"{project} ready in {monotonic()-started:.1f} s | Shadow | schema {state['schema']} | {revision}")
+        present("OK", open_workspace(port))
+        if not monitoring_failure:
+            present("OK", f"Grafana is on loopback port {monitor_port}. Operator sign-in file: {sign_in}")
+    if monitoring_failure:
+        raise InstallError(monitoring_failure)
+
+
+def verify_install(project, port, revision):
     state = status(project, port)
     if not state.get("ready") or state.get("release", {}).get("source_revision") != revision:
         raise InstallError("Workspace readiness or release identity failed. Run python3 tools/ops.py status --json.")
@@ -160,11 +246,47 @@ def install(project, port):
             ["docker", "inspect", "--format", "{{.Image}}", container], text=True, timeout=10).strip())
     if images[0] != images[1] or not re.fullmatch(r"sha256:[0-9a-f]{64}", images[0]):
         raise InstallError("The app and worker images differ. Inspect the release before retrying.")
-    present("OK", f"{project} ready in {monotonic()-started:.1f} s | Shadow | schema {state['schema']} | {revision}")
-    present("OK", f"Open http://127.0.0.1:{port}/ through the workspace SSH tunnel.")
-    if monitoring_failure:
-        raise InstallError(monitoring_failure)
-    present("OK", f"Grafana is on loopback port {monitor_port}. Operator sign-in file: {sign_in}")
+    return state
+
+
+def open_workspace(port):
+    return f"Open http://127.0.0.1:{port}/ through the workspace SSH tunnel."
+
+
+def status_facts(state):
+    release = state.get("release")
+    revision = release.get("source_revision") if isinstance(release, dict) else None
+    database = re.match(r"[0-9]+(?:\.[0-9]+)*", str(state.get("database", "")))
+    schema = state.get("schema")
+    return [("Protection", "Shadow / Live disabled"),
+            ("Database", f"PostgreSQL {database[0] if database else 'unknown'} / "
+                         f"schema {schema if type(schema) is int else 'unknown'}"),
+            ("Release", revision if isinstance(revision, str) and re.fullmatch(r"[a-f0-9]{40}", revision)
+             else "unavailable")]
+
+
+def inspect_services(project):
+    return f"From this release directory run docker compose --project-name {project} ps --all."
+
+
+def install_entry(project, port):
+    view = terminal(project, install=True)
+    try:
+        install(project, port, view)
+    except (KeyboardInterrupt, InstallError, OSError, subprocess.SubprocessError, ValueError) as error:
+        if not view:
+            raise
+        interrupted = isinstance(error, KeyboardInterrupt)
+        action = str(error) if isinstance(error, InstallError) else inspect_services(project)
+        if view.current == "Build the locked application" and not interrupted:
+            action = f"Inspect the build error with docker compose --project-name {project} build app."
+        facts = [("Completed", ", ".join(view.completed) or "No confirmed phases")]
+        if view.current:
+            facts.append(("Unfinished", view.current))
+        facts.append(("Retry", "Repeat Quick Install from this release after checking its state."))
+        view.report("Install interrupted" if interrupted else "Install incomplete", action, facts, failed=True)
+        return 130 if interrupted else 1
+    return 0
 
 
 def _health_body(stream):
@@ -241,7 +363,7 @@ def main():
             else:
                 present("OK", "Monitoring is available. Open System Monitoring in Operations.")
         case "install":
-            install(project, port)
+            return install_entry(project, port)
         case "setup":
             setup(project)
             present("OK", "Storage initialized. Run python3 tools/ops.py start.")
@@ -254,9 +376,13 @@ def main():
             compose(project, "stop")
             present("OK", "Stopped. The database volume is retained.")
         case "status":
-            state = status(project, port)
+            view = None if args.json else terminal(project)
+            with view.phase("Read workspace health") if view else nullcontext():
+                state = status(project, port)
             if args.json:
                 print(json.dumps(state, sort_keys=True))
+            elif view and state["ready"]:
+                view.report("Workspace ready", open_workspace(port), status_facts(state))
             elif state["ready"]:
                 database = re.match(r"[0-9]+(?:\.[0-9]+)*", str(state.get("database", "")))
                 schema = state.get("schema")
@@ -265,7 +391,14 @@ def main():
             else:
                 reason = state.get("error")
                 detail = reason if isinstance(reason, str) and reason in HEALTH_ERRORS else "unavailable"
-                present("Failed", f"Readiness check: {detail}. Check docker compose ps and /health.")
+                action, evidence = incident(state, project) or (inspect_services(project), [])
+                if view:
+                    view.report("Workspace unavailable", action, [
+                        ("Observed", detail), ("Endpoint", f"Loopback port {port}"), *evidence], failed=True)
+                else:
+                    present("Failed", f"Readiness check: {detail}. {action}")
+                    for label, value in evidence:
+                        print(f"{label}  {value}")
             return int(not state["ready"])
         case "shadow":
             subprocess.run(["docker", "compose", "--ansi", "never", "--project-name", project,

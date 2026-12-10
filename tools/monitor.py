@@ -77,7 +77,7 @@ def set_marker(project, image, port):
 
 
 
-def provision(project, port, *, stop=False):
+def provision(project, port, *, stop=False, quiet=False):
     monitor_port = os.getenv("POLYSIA_MONITOR_PORT") or str(int(port) + 1)
     if not monitor_port.isascii() or not monitor_port.isdecimal() or not 1 <= int(monitor_port) <= 65535 or int(monitor_port) == int(port):
         raise InstallError("Choose a distinct available loopback POLYSIA_MONITOR_PORT between 1 and 65535.")
@@ -105,10 +105,12 @@ def provision(project, port, *, stop=False):
         subprocess.run(command + ["down"], env=env, check=True, timeout=120)
         set_marker(project, project + "-app", 0)
         return
-    present("Running", "Preparing the private monitoring services and Grafana overview.", stream=sys.stderr)
+    if not quiet:
+        present("Running", "Preparing the private monitoring services and Grafana overview.", stream=sys.stderr)
+    output = subprocess.DEVNULL if quiet else None
     try:
-        subprocess.run(command + ["build", "grafana"], env=env, check=True, timeout=600)
-        subprocess.run(command + ["up", "-d", "--wait", "--wait-timeout", "130"], env=env, check=True, timeout=600)
+        subprocess.run(command + ["build", "grafana"], env=env, check=True, timeout=600, stdout=output, stderr=output)
+        subprocess.run(command + ["up", "-d", "--wait", "--wait-timeout", "130"], env=env, check=True, timeout=600, stdout=output, stderr=output)
     except (OSError, subprocess.SubprocessError) as exc:
         raise InstallError("Monitoring setup is incomplete. Check the monitoring project's service logs and repeat Quick Install.") from exc
     connection = HTTPConnection("127.0.0.1", int(monitor_port), timeout=6)
