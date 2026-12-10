@@ -139,6 +139,9 @@ def main(argv=None):
             result = dict(runs=runs,next_cursor=following) if args.page or args.cursor is not None else runs
         case "worker":
             from polysia.shadow_worker import run
+            if args.serve:
+                from polysia.monitoring import enable
+                enable("polysia-shadow-worker")
             return run(args.cycles, serve=args.serve)
         case "supervise" | "unsupervise":
             result = subscribe(args.run, args.action == "supervise")

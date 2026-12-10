@@ -100,6 +100,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(code, "application/json", json.dumps(state).encode())
         if missing_entries or not shell:
             return self.frontend_unavailable()
+        from polysia.monitoring import configuration
+        monitoring = configuration()
+        if monitoring:
+            state["monitoring_port"] = monitoring["port"]
         # JSON inside a script element must never form an HTML closing tag.
         initial = json.dumps(state).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
         page = shell.replace(b"{{ASSETS}}", entry_tags().encode()).replace(b"{{INITIAL_HEALTH}}", initial.encode())
@@ -107,6 +111,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    from polysia.monitoring import enable
+    enable("polysia-app")
     initialize_schema()
     with ThreadingHTTPServer(("0.0.0.0", 8000), Handler) as server:
         print("PolySia development HTTP service listening on port 8000. Check /health for readiness.", flush=True)

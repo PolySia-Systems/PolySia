@@ -1,0 +1,160 @@
+{
+  "uid": "polysia-overview",
+  "title": "Workspace monitoring",
+  "schemaVersion": 41,
+  "version": 1,
+  "editable": false,
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "timezone": "utc",
+  "refresh": "30s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Recent instrument collection",
+      "description": "These samples reflect exporter collection for each process. Worker collections also occur while no work is eligible.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "local-metrics"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "time() - timestamp(polysia_runtime_collecting)",
+          "legendFormat": "{{service_name}} {{kind}} {{scope}} {{reason}} {{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "Completed operations",
+      "description": "Observed request, source and worker scopes within the last five minutes. Empty series have no recorded observations.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "local-metrics"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (service_name, kind, scope, reason) (increase(polysia_operation_count_total[5m]))",
+          "legendFormat": "{{service_name}} {{kind}} {{scope}} {{reason}} {{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "title": "Operation duration at the 95th percentile",
+      "description": "Histogram estimate in seconds over five minutes. Read with the completed-operation count and scope.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "local-metrics"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, kind, scope) (rate(polysia_operation_duration_seconds_bucket[5m])))",
+          "legendFormat": "{{service_name}} {{kind}} {{scope}} {{reason}} {{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "title": "Host memory available",
+      "description": "Linux available memory observed on the shared host. This includes unrelated work.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "local-metrics"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "system_memory_usage_bytes{system_memory_state=\"available\"}",
+          "legendFormat": "{{service_name}} {{kind}} {{scope}} {{reason}} {{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "title": "Monitoring targets",
+      "description": "Prometheus scrape health for the configured backend components. Missing or zero needs investigation.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "local-metrics"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up{job=\"monitoring\"}",
+          "legendFormat": "{{service_name}} {{kind}} {{scope}} {{reason}} {{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    }
+  ]
+}

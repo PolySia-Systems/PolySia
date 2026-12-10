@@ -58,6 +58,7 @@ _queue = Queue(maxsize=128)
 _lock = Lock()
 _writer = None
 _degraded = False
+_export_record = None
 _logger = structlog.wrap_logger(
     structlog.PrintLogger(file=sys.stderr), processors=[structlog.processors.JSONRenderer()]
 )
@@ -69,6 +70,8 @@ def _deliver():
         event = _queue.get()
         try:
             _logger.info("operation", **event)
+            if _export_record:
+                _export_record(event)
         except Exception:
             _degraded = True
         finally:
@@ -100,6 +103,17 @@ try:
 except Exception:
     # Optional SDK configuration (e.g. an unavailable sampler) cannot prevent startup.
     _signals = None
+    _degraded = True
+
+
+def configure(traces, metrics, emit):
+    global _signals, _export_record
+    _signals = instruments(traces, metrics)
+    _export_record = emit
+
+
+def report_degraded():
+    global _degraded
     _degraded = True
 
 
@@ -215,6 +229,7 @@ def operation(kind, scope):
         try:
             if span:
                 span.set_attributes(labels)
+                span.set_attribute("polysia.reference", sample.reference)
             if _signals:
                 _signals[1].add(1, labels)
                 _signals[2].record(elapsed, labels)

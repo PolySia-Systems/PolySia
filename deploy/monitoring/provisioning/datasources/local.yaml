@@ -1,0 +1,22 @@
+apiVersion: 1
+datasources:
+  - name: Operational metrics
+    uid: local-metrics
+    type: prometheus
+    access: proxy
+    url: http://query:8080/metrics
+    isDefault: true
+    editable: false
+    jsonData: {timeInterval: 15s, httpMethod: GET, prometheusType: Prometheus}
+  - name: Operation records
+    uid: local-logs
+    type: victoriametrics-logs-datasource
+    access: proxy
+    url: http://query:8080/logs
+    editable: false
+  - name: Operation traces
+    uid: local-traces
+    type: tempo
+    access: proxy
+    url: http://query:8080/traces/select/tempo
+    editable: false

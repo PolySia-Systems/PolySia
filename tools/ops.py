@@ -2,13 +2,18 @@
 
 import argparse
 from http.client import HTTPConnection, HTTPException
+import io
 import json
 import os
 from pathlib import Path
+import platform
 import re
+import shutil
 import subprocess
+import tarfile
 import sys
 import unicodedata
+from time import monotonic
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,7 +60,8 @@ def present(label, message, *, stream=None):
 
 def compose(project, *args, capture=False, timeout=180):
     result = subprocess.run(
-        ["docker", "compose", "--ansi", "never", "--project-name", project, *args],
+        ["docker", "compose", "--ansi", "never", "--env-file", os.devnull,
+         "--file", str(ROOT / "compose.yaml"), "--project-name", project, *args],
         cwd=ROOT, timeout=timeout, check=True, stdout=subprocess.PIPE if capture else sys.stderr,
         text=True,
     )
@@ -72,9 +78,93 @@ def setup(project):
     compose(project, "build", "app", timeout=900)
     present("Running", "Starting PostgreSQL and initializing workspace storage.", stream=sys.stderr)
     compose(project, "up", "-d", "--wait", "--wait-timeout", "90", "db")
-    compose(project, "exec", "-T", "--user", "postgres", "db", "psql", "-X", "-v",
-            "ON_ERROR_STOP=1", "-d", "polysia", "-f", "/docker-entrypoint-initdb.d/001-owner.sql")
+    psql = ("exec", "-T", "--user", "postgres", "db", "psql", "-X", "-v", "ON_ERROR_STOP=1", "-d", "polysia")
+    owner = compose(project, *psql, "-Atc",
+                    "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname=current_database()",
+                    capture=True).strip()
+    if owner != "nobody":
+        compose(project, *psql, "-f", "/docker-entrypoint-initdb.d/001-owner.sql")
     application(project, "foundation")
+
+
+class InstallError(Exception):
+    """Safe repair guidance for an incomplete install."""
+
+
+def install(project, port):
+    started = monotonic()
+    present("Running", "Checking the release, host and Docker daemon.", stream=sys.stderr)
+    if not sys.platform.startswith("linux") or platform.machine() not in ("x86_64", "amd64"):
+        raise InstallError("Open the trusted release on the supported Linux x86_64 host.")
+    if not shutil.which("docker"):
+        raise InstallError("Install Docker Engine and its Compose plugin, then repeat Quick Install.")
+    for args, repair in (
+            (["docker", "compose", "version"], "Install the Docker Compose plugin."),
+            (["docker", "info", "--format", "{{.OSType}}"], "Check Docker daemon status and your access to it.")):
+        try:
+            subprocess.run(args, check=True, capture_output=True, timeout=15)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise InstallError(repair + " Repeat Quick Install when it is available.") from exc
+
+    revision = (ROOT / "polysia/release.txt").read_text(encoding="ascii").strip()
+    if not re.fullmatch(r"[a-f0-9]{40}", revision):
+        raise InstallError("Use the trusted git archive of the qualified commit for Quick Install.")
+    # An existing installation belongs to its release. The staged updater owns version changes.
+    containers = compose(project, "ps", "--all", "--quiet", capture=True).splitlines()
+    for container in containers:
+        service = subprocess.check_output(
+            ["docker", "inspect", "--format", '{{index .Config.Labels "com.docker.compose.service"}}',
+             container], text=True, timeout=10).strip()
+        if service in ("app", "shadow-worker"):
+            # Docker copy also inspects a stopped service, before building or retagging anything.
+            copied = subprocess.check_output(["docker", "cp", container + ":/app/polysia/release.txt", "-"],
+                                            timeout=10)
+            with tarfile.open(fileobj=io.BytesIO(copied)) as archive:
+                item = archive.next()
+                if not item or not item.isfile() or item.size > 64:
+                    raise InstallError("Cannot verify the existing release. Inspect its recovery state.")
+                if archive.extractfile(item).read().decode("ascii").strip() != revision:
+                    raise InstallError("The installed release differs. Use Operations and the staged update route.")
+        directory = subprocess.check_output(
+            ["docker", "inspect", "--format", '{{index .Config.Labels "com.docker.compose.project.working_dir"}}',
+             container], text=True, timeout=10).strip()
+        if Path(directory).resolve() != ROOT:
+            raise InstallError("This project belongs to another installation. Use its staged update or recovery route.")
+    state = status(project, port)
+    if state.get("error") in ("unexpected_service", "unexpected_http_response"):
+        raise InstallError("This port serves another workspace. Check the project and its loopback port.")
+    if state.get("ready") and state.get("release", {}).get("source_revision") != revision:
+        raise InstallError("The installed release differs. Use Operations and the staged update route.")
+
+    setup(project)
+    from monitor import provision
+    monitoring_failure = None
+    try:
+        monitor_port, sign_in = provision(project, port)
+    except (OSError, ValueError, subprocess.SubprocessError, InstallError) as exc:
+        monitoring_failure = str(exc) if isinstance(exc, InstallError) else (
+            f"Monitoring setup failed ({type(exc).__name__}). Read its status and repeat Quick Install.")
+    present("Running", "Starting the workspace and supervised Shadow worker.", stream=sys.stderr)
+    compose(project, "up", "-d", "--wait", "--wait-timeout", "90", "app", "shadow-worker")
+    state = status(project, port)
+    if not state.get("ready") or state.get("release", {}).get("source_revision") != revision:
+        raise InstallError("Workspace readiness or release identity failed. Run python3 tools/ops.py status --json.")
+    images = []
+    for service in ("app", "shadow-worker"):
+        embedded = compose(project, "exec", "-T", service, "cat", "/app/polysia/release.txt",
+                           capture=True).strip()
+        container = compose(project, "ps", "--quiet", service, capture=True).strip()
+        if embedded != revision or not container:
+            raise InstallError(f"The {service} release check failed. Inspect its Compose status.")
+        images.append(subprocess.check_output(
+            ["docker", "inspect", "--format", "{{.Image}}", container], text=True, timeout=10).strip())
+    if images[0] != images[1] or not re.fullmatch(r"sha256:[0-9a-f]{64}", images[0]):
+        raise InstallError("The app and worker images differ. Inspect the release before retrying.")
+    present("OK", f"{project} ready in {monotonic()-started:.1f} s | Shadow | schema {state['schema']} | {revision}")
+    present("OK", f"Open http://127.0.0.1:{port}/ through the workspace SSH tunnel.")
+    if monitoring_failure:
+        raise InstallError(monitoring_failure)
+    present("OK", f"Grafana is on loopback port {monitor_port}. Operator sign-in file: {sign_in}")
 
 
 def _health_body(stream):
@@ -113,6 +203,7 @@ def main():
         epilog="Examples: python3 tools/ops.py setup | python3 tools/ops.py status --json")
     sub = parser.add_subparsers(dest="action", required=True)
     for name, summary in (
+        ("install", "Install a trusted release and verify both services and the Shadow workspace."),
         ("setup", "Build the locked image, start PostgreSQL and initialize workspace storage."),
         ("start", "Start the development services and wait for readiness."),
         ("stop", "Stop the development services and retain the database."),
@@ -139,6 +230,8 @@ def main():
         parser.error("Use POLYSIA_EXECUTION_MODE=shadow and POLYSIA_LIVE_ENABLED=false.")
 
     match args.action:
+        case "install":
+            install(project, port)
         case "setup":
             setup(project)
             present("OK", "Storage initialized. Run python3 tools/ops.py start.")
@@ -173,6 +266,7 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.modules.setdefault("ops", sys.modules[__name__])
     try:
         sys.exit(main())
     except KeyboardInterrupt:
@@ -180,6 +274,9 @@ if __name__ == "__main__":
         sys.exit(130)
     except BrokenPipeError:
         sys.exit("Output stream closed. Read back the workspace or service status.")
+    except InstallError as error:
+        present("Failed", str(error), stream=sys.stderr)
+        sys.exit(1)
     except (OSError, subprocess.SubprocessError, ValueError) as error:
         message = type(error).__name__
         present("Failed", f"Operation failed ({message}). Inspect service status and logs.", stream=sys.stderr)
