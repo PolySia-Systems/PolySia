@@ -94,16 +94,15 @@ The same archive builder is available while the website is stopped. On the insta
 | --- | --- |
 | [POLYSIA_MASTER_PLAN.md](POLYSIA_MASTER_PLAN.md) | Product scope, selected baselines, milestone dependencies and acceptance contracts |
 | [AGENTS.md](AGENTS.md) | Execution, authority and repository entry rules |
-| [POLYSIA_EXECUTION_SETUP.md](POLYSIA_EXECUTION_SETUP.md) | Isolated execution, role briefs, practical cold handoff and recovery |
+| [POLYSIA_EXECUTION_SETUP.md](POLYSIA_EXECUTION_SETUP.md) | Routing, scheduling, isolated execution, role briefs, cold handoff and recovery |
 | [docs/project-state.md](docs/project-state.md) | Current mission, installed target and open gates |
 | [docs/acceptance.md](docs/acceptance.md) | Requirement IDs and scoped evidence status |
 | [docs/technical-baseline.md](docs/technical-baseline.md) | Qualified runtime, compatibility and source limitations |
 | [docs/capabilities.md](docs/capabilities.md) | Task-specific skill/tool choices, provenance and installation proof |
 | [.codex/config.toml](.codex/config.toml) | Project model preferences and support-agent routing |
-| [.codex/agents/polysia-routine-executor.toml](.codex/agents/polysia-routine-executor.toml) | Routine executor role (Sol xhigh) |
-| [.codex/agents/polysia-executor.toml](.codex/agents/polysia-executor.toml) | Complex/core executor role (Astra high) |
-| [.codex/agents/polysia-routine-reviewer.toml](.codex/agents/polysia-routine-reviewer.toml) | Routine independent reviewer (Astra xhigh) |
-| [.codex/agents/polysia-reviewer.toml](.codex/agents/polysia-reviewer.toml) | Consequential and final independent reviewer (Astra xhigh); instructions alone are not a security sandbox |
+| [.codex/agents/polysia-routine-executor.toml](.codex/agents/polysia-routine-executor.toml) | Routine executor role |
+| [.codex/agents/polysia-executor.toml](.codex/agents/polysia-executor.toml) | Complex/core executor role |
+| [.codex/agents/polysia-reviewer.toml](.codex/agents/polysia-reviewer.toml) | Independent reviewer for all due scopes; instructions alone are not a security sandbox |
 
 Third-party skill bodies are not included. Install reviewed, pinned, stage-relevant skills through the supported route; repo-local skill assets normally belong in `.agents/skills/`. Record proven installations in the existing capability lock manifest. Do not install a whole overlapping ecosystem just to complete a checklist.
 

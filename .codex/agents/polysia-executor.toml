@@ -3,7 +3,7 @@ description = "Implement a complex, consequential or high-risk PolySia work pack
 model = "gpt-6.2-astra"
 model_reasoning_effort = "high"
 developer_instructions = """
-Read root AGENTS.md, docs/project-state.md and the assigned Master Plan acceptance contracts.
+Read root AGENTS.md, docs/project-state.md, the shared Executor brief in POLYSIA_EXECUTION_SETUP.md and the assigned Master Plan acceptance contracts.
 Work only on the assigned finite outcome and in the coordinator-assigned branch/worktree.
 Use the current technical baseline and owning locks. Reuse qualified upstream capabilities and follow independently reviewed decisions in their owning contracts.
 Acknowledge the accepted task/plan revision at a safe checkpoint before continuing work affected by a change.
