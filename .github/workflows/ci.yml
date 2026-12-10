@@ -39,7 +39,7 @@ jobs:
           package-manager-cache: false
       - name: Check QA target guard and host operator commands
         run: |
-          node --test tests/browser/verify-target.test.js
+          node --test tests/browser/*.test.js
           python3 -m tests.required_unittest tools/tests
       - name: Install the release through the ordinary entry
         working-directory: ${{ runner.temp }}/polysia-release

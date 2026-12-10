@@ -15,13 +15,7 @@ export const families={predictions:"Predictions",perps:"Perps",combos:"Combos"};
 export const addressPattern=/^0x[0-9a-f]{40}$/;
 export function queryString(params:Record<string,string>) {return new URLSearchParams(params).toString()}
 export function addressName(row:{name:string;address:string}) {return row.name && row.name.toLowerCase()!==row.address ? row.name : row.address.slice(0,8)+"…"+row.address.slice(-6)}
-export function amount(value:string|null|undefined) {
-  if (value==null) return "Unavailable";
-  const [whole,fraction]=value.replace(/^-/,"").split(".");
-  const sign=value.startsWith("-") && /[1-9]/.test(value) ? "-" : "";
-  return sign+BigInt(whole).toLocaleString("en-US")+(fraction ? "."+fraction : "");
-}
-export function localTime(iso:string,zone="UTC") {return new Intl.DateTimeFormat("en-GB",{dateStyle:"medium",timeStyle:"short",timeZone:zone}).format(new Date(iso))+" "+zone}
+export {amount, localTime} from "./display-format";
 export async function checked<T>(path:string,guard:(v:unknown)=>v is T,options:{body?:unknown;signal?:AbortSignal}={}) {
   const value=await workspaceJson<unknown>(path,options);
   if (!guard(value)) throw new Error("The workspace response is incomplete. Refresh to check it again.");
