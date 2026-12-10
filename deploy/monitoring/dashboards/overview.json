@@ -12,6 +12,32 @@
   "refresh": "30s",
   "panels": [
     {
+      "id": 20,
+      "title": "Needs attention",
+      "type": "alertlist",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 4
+      },
+      "options": {
+        "showOptions": "current",
+        "viewMode": "list",
+        "maxItems": 5,
+        "alertName": "",
+        "dashboardAlerts": false,
+        "groupMode": "default",
+        "stateFilter": {
+          "firing": true,
+          "pending": true,
+          "noData": true,
+          "error": true,
+          "normal": false
+        }
+      }
+    },
+    {
       "id": 1,
       "title": "Recent instrument collection",
       "description": "These samples reflect exporter collection for each process. Worker collections also occur while no work is eligible.",
@@ -22,14 +48,14 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 0,
+        "y": 4,
         "w": 12,
         "h": 8
       },
       "targets": [
         {
           "refId": "A",
-          "expr": "time() - timestamp(polysia_runtime_collecting)",
+          "expr": "time() - timestamp(polysia_runtime_collecting_ratio)",
           "legendFormat": "{{service_name}} {{kind}} {{scope}} {{reason}} {{instance}}"
         }
       ],
@@ -51,7 +77,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 0,
+        "y": 4,
         "w": 12,
         "h": 8
       },
@@ -80,7 +106,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 8,
+        "y": 12,
         "w": 12,
         "h": 8
       },
@@ -100,8 +126,8 @@
     },
     {
       "id": 4,
-      "title": "Host memory available",
-      "description": "Linux available memory observed on the shared host. This includes unrelated work.",
+      "title": "Host memory use by state",
+      "description": "Memory use observed on the shared Linux host, including unrelated work. Free memory excludes reclaimable cache.",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -109,15 +135,15 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 8,
+        "y": 12,
         "w": 12,
         "h": 8
       },
       "targets": [
         {
           "refId": "A",
-          "expr": "system_memory_usage_bytes{system_memory_state=\"available\"}",
-          "legendFormat": "{{service_name}} {{kind}} {{scope}} {{reason}} {{instance}}"
+          "expr": "system_memory_usage_bytes",
+          "legendFormat": "{{state}}"
         }
       ],
       "fieldConfig": {
@@ -138,7 +164,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 16,
+        "y": 20,
         "w": 12,
         "h": 8
       },
@@ -155,6 +181,16 @@
         },
         "overrides": []
       }
+    }
+  ],
+  "links": [
+    {
+      "title": "Return to PolySia Operations",
+      "type": "link",
+      "url": "http://127.0.0.1:${POLYSIA_PORT}/operations",
+      "targetBlank": true,
+      "includeVars": false,
+      "keepTime": false
     }
   ]
 }

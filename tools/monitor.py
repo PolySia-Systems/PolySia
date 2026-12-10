@@ -9,6 +9,7 @@ import secrets
 import stat
 import subprocess
 import sys
+import tempfile
 
 from ops import ROOT, InstallError, present
 
@@ -18,7 +19,9 @@ MARKER_WRITER = """import json, os, sys
 from pathlib import Path
 p = Path('/state/monitoring.json')
 b = json.dumps({'project':sys.argv[1], 'port':int(sys.argv[2])}).encode()
-if not p.exists() or p.read_bytes() != b:
+if int(sys.argv[2]) == 0:
+    p.unlink(missing_ok=True)
+elif not p.exists() or p.read_bytes() != b:
     with open('/state/.monitoring-' + str(os.getpid()), 'xb') as f:
         f.write(b)
         os.fchmod(f.fileno(), 0o444)
@@ -60,16 +63,42 @@ def credential(project):
     return path
 
 
-def provision(project, port):
+def set_marker(project, image, port):
+    state = project + "_update-state"
+    info = json.loads(subprocess.check_output(["docker", "volume", "inspect", state], timeout=10))[0]
+    if (info["Driver"] != "local" or info.get("Options") or info["Labels"].get("com.docker.compose.project") != project
+            or info["Labels"].get("com.docker.compose.volume") != "update-state"):
+        raise InstallError("The update-state volume does not belong to this workspace.")
+    subprocess.run(["docker", "run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
+                    "--security-opt", "no-new-privileges", "--user", "0:0", "--mount",
+                    f"type=volume,source={state},target=/state", "--entrypoint", "python",
+                    image, "-B", "-c", MARKER_WRITER, project, str(port)],
+                   check=True, timeout=30)
+
+
+
+def provision(project, port, *, stop=False):
     monitor_port = os.getenv("POLYSIA_MONITOR_PORT") or str(int(port) + 1)
     if not monitor_port.isascii() or not monitor_port.isdecimal() or not 1 <= int(monitor_port) <= 65535 or int(monitor_port) == int(port):
         raise InstallError("Choose a distinct available loopback POLYSIA_MONITOR_PORT between 1 and 65535.")
     password = credential(project)
+    dashboards = password.parent / "dashboards"
+    dashboards.mkdir(mode=0o755, exist_ok=True)
+    source = (DIRECTORY / "dashboards" / "overview.json").read_text(encoding="utf-8")
+    with tempfile.NamedTemporaryFile(dir=dashboards, mode="w", encoding="utf-8", delete=False) as tmp:
+        tmp.write(source.replace("${POLYSIA_PORT}", str(int(port))))
+        os.fchmod(tmp.fileno(), 0o444)
+    os.replace(tmp.name, dashboards / "overview.json")
+    dashboards.chmod(0o755)
     monitor = project + "-monitor"
     env = dict(os.environ, POLYSIA_PROJECT=project, POLYSIA_MONITOR_PORT=monitor_port,
-               POLYSIA_MONITOR_SECRET=str(password))
+               POLYSIA_MONITOR_SECRET=str(password), POLYSIA_DASHBOARDS=str(dashboards))
     command = ["docker", "compose", "--ansi", "never", "--env-file", os.devnull, "-f",
                str(DIRECTORY / "compose.yaml"), "--project-name", monitor]
+    if stop:
+        subprocess.run(command + ["down"], env=env, check=True, timeout=120)
+        set_marker(project, project + "-app", 0)
+        return
     present("Running", "Preparing the private monitoring services and Grafana overview.", stream=sys.stderr)
     try:
         subprocess.run(command + ["build", "grafana"], env=env, check=True, timeout=600)
@@ -90,14 +119,5 @@ def provision(project, port):
             raise InstallError("Grafana could not read its provisioned data source. Inspect the monitoring services.")
     finally:
         connection.close()
-    state = project + "_update-state"
-    info = json.loads(subprocess.check_output(["docker", "volume", "inspect", state], timeout=10))[0]
-    if (info["Driver"] != "local" or info.get("Options") or info["Labels"].get("com.docker.compose.project") != project
-            or info["Labels"].get("com.docker.compose.volume") != "update-state"):
-        raise InstallError("The update-state volume does not belong to this workspace.")
-    subprocess.run(["docker", "run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
-                    "--security-opt", "no-new-privileges", "--user", "0:0", "--mount",
-                    f"type=volume,source={state},target=/state", "--entrypoint", "python",
-                    project + "-app", "-B", "-c", MARKER_WRITER, project, monitor_port],
-                   check=True, timeout=30)
+    set_marker(project, project + "-app", monitor_port)
     return int(monitor_port), password
