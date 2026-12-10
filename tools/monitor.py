@@ -1,5 +1,7 @@
 """Install the private Grafana companion for one verified local product project."""
 
+from http.client import HTTPConnection
+import base64
 import json
 import os
 from pathlib import Path
@@ -74,6 +76,20 @@ def provision(project, port):
         subprocess.run(command + ["up", "-d", "--wait", "--wait-timeout", "130"], env=env, check=True, timeout=600)
     except (OSError, subprocess.SubprocessError) as exc:
         raise InstallError("Monitoring setup is incomplete. Check the monitoring project's service logs and repeat Quick Install.") from exc
+    connection = HTTPConnection("127.0.0.1", int(monitor_port), timeout=6)
+    try:
+        # Probe the browser-facing port and a real provisioned query. Never print the credential.
+        credential_bytes = b"operator:" + password.read_bytes().strip()
+        headers = {"Authorization": "Basic " + base64.b64encode(credential_bytes).decode("ascii")}
+        connection.request("GET", "/api/datasources/proxy/uid/local-metrics/api/v1/query?query=vector%281%29",
+                           headers=headers)
+        response = connection.getresponse()
+        data = json.loads(response.read(4096))
+        if (response.status != 200 or data.get("status") != "success"
+                or data.get("data", {}).get("result", [{}])[0].get("value", [None, None])[1] != "1"):
+            raise InstallError("Grafana could not read its provisioned data source. Inspect the monitoring services.")
+    finally:
+        connection.close()
     state = project + "_update-state"
     info = json.loads(subprocess.check_output(["docker", "volume", "inspect", state], timeout=10))[0]
     if (info["Driver"] != "local" or info.get("Options") or info["Labels"].get("com.docker.compose.project") != project

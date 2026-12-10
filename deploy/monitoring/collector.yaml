@@ -4,7 +4,7 @@ receivers:
       http:
         endpoint: 0.0.0.0:4318
         max_request_body_size: 1048576
-  hostmetrics:
+  host_metrics:
     collection_interval: 30s
     root_path: /hostfs
     scrapers:
@@ -21,17 +21,17 @@ processors:
     send_batch_max_size: 128
     timeout: 2s
 exporters:
-  otlphttp/metrics:
+  otlp_http/metrics:
     endpoint: http://metrics:9090/api/v1/otlp
     timeout: 2s
     retry_on_failure: {enabled: false}
     sending_queue: {queue_size: 16, num_consumers: 1}
-  otlphttp/logs:
+  otlp_http/logs:
     logs_endpoint: http://logs:9428/insert/opentelemetry/v1/logs
     timeout: 2s
     retry_on_failure: {enabled: false}
     sending_queue: {queue_size: 16, num_consumers: 1}
-  otlphttp/traces:
+  otlp_http/traces:
     traces_endpoint: http://traces:10428/insert/opentelemetry/v1/traces
     timeout: 2s
     retry_on_failure: {enabled: false}
@@ -39,14 +39,14 @@ exporters:
 service:
   pipelines:
     metrics:
-      receivers: [otlp, hostmetrics]
+      receivers: [otlp, host_metrics]
       processors: [memory_limiter, batch]
-      exporters: [otlphttp/metrics]
+      exporters: [otlp_http/metrics]
     logs:
       receivers: [otlp]
       processors: [memory_limiter, batch]
-      exporters: [otlphttp/logs]
+      exporters: [otlp_http/logs]
     traces:
       receivers: [otlp]
       processors: [memory_limiter, batch]
-      exporters: [otlphttp/traces]
+      exporters: [otlp_http/traces]
