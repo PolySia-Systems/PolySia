@@ -1,4 +1,5 @@
 import {WalletAddress} from "./wallet-address";
+import {PayoutExample} from "./payout-example";
 import {EntryCapacity} from "./entry-illustrations";
 import {useEffect, useRef, useState} from "react";
 import type {IndependentRun} from "./generated/types";
@@ -77,6 +78,9 @@ function RunDetail({id,revision,onInspect}:{id:string;revision:number;onInspect:
       {!Object.keys(s.lots).length && <p>No simulated fills.</p>}
       {Object.entries(s.lots).map(([asset,lot])=><section key={asset}><strong>{asset}</strong>
         <p>{lot.size} shares · {s.disputes?.[asset] ? "Disputed · Trading and return held" : lot.resolved ? "Resolved" : /^0(?:\.0+)?$/.test(lot.size) ? "Closed" : "Open"}</p>
+        {(s.disputes?.[asset] || (!lot.resolved && !/^0(?:\.0+)?$/.test(lot.size))) &&
+          <PayoutExample scenario={r.settlement_scenarios?.[asset]} disputed={Boolean(s.disputes?.[asset])}
+            spendable={r.spendable_usd} reserved={s.reserved}/>}
         {s.receivables.filter(x=>x.asset===asset).map((x,i)=><p key={i}>${x.amount} due {utc(x.due_ms)}</p>)}
         {lot.future_sale_coverage_limited && <p>Some distinct future-dated sales may be excluded. Settlement remains available.</p>}</section>)}
       {Object.entries(s.disputes ?? {}).map(([asset,d])=><p key={asset}>Payout disputed for {asset}. New entries are held. Previously returned: ${d.restricted_return_usd}.</p>)}

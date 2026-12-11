@@ -3,6 +3,32 @@
   "properties": {
     "run": {"type": "string", "format": "uuid"},
     "entry_capacity": {"$ref":"entry-capacity-v1.schema.json"},
+    "settlement_scenarios": {
+      "type": "object",
+      "description": "Per-outcome examples from booked open fills, before any subsequent sale. Gross proceeds become receivable on resolution.",
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "object", "additionalProperties": false,
+            "properties": {"status": {"enum": ["disputed", "missing_basis", "previous_sale"]}},
+            "required": ["status"]
+          },
+          {
+            "type": "object", "additionalProperties": false,
+            "properties": {
+              "status": {"const": "illustrated"},
+              "shares": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
+              "purchase_cost_usd": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
+              "win_gross_usd": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
+              "win_net_usd": {"type": "string", "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$"},
+              "loss_gross_usd": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
+              "loss_net_usd": {"type": "string", "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$"}
+            },
+            "required": ["status", "shares", "purchase_cost_usd", "win_gross_usd", "win_net_usd", "loss_gross_usd", "loss_net_usd"]
+          }
+        ]
+      }
+    },
     "config": {
       "type": "object",
       "properties": {

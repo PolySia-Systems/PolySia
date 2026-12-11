@@ -83,6 +83,43 @@ class ShadowCycle(unittest.TestCase):
                 self.assertEqual(saved_skip["evidence"], at_skip["evidence"])
                 self.assertEqual(saved_skip["occurred_ms"], at_skip["occurred_ms"])
 
+    def test_payout_example_reconciles_filled_quantity_fee_and_deferred_return(self):
+        for policy in ("hold_to_resolution", "exit_on_later_sale"):
+            for payout, depth in (("1", "25"), ("0", "7.37")):
+                with self.subTest(policy=policy, payout=payout):
+                    run = self.run_id(policy)
+                    buy = event("buy")
+                    buy["book"]["ask_size"] = depth
+                    replay(run, [buy])
+                    before = report(run, export=True)
+                    example = before["settlement_scenarios"]["YES01"]
+                    fill = before["intents"][0]["result"]["fills"][0]
+                    self.assertEqual(example["status"], "illustrated")
+                    self.assertEqual(example["shares"], fill["size"])
+                    matched = next(row["evidence"] for row in before["journal"] if row["kind"] == "matched")
+                    purchase = Decimal(matched["gross_usd"]) + Decimal(matched["fee_usd"])
+                    self.assertEqual(Decimal(example["purchase_cost_usd"]), purchase)
+                    self.assertEqual(Decimal(example["shares"]), Decimal("24.75" if payout == "1" else "7.37"))
+                    self.assertEqual(observe(run, event("resolve", "RESOLVE", offset=2000, payout=payout)), "recorded")
+                    resolved = report(run, export=True)
+                    posting = resolved["latest_decision"]["evidence"]
+                    outcome = "win" if payout == "1" else "loss"
+                    self.assertEqual(Decimal(example[outcome + "_gross_usd"]), Decimal(posting["value"]))
+                    self.assertEqual(resolved["pending_settlement_usd"], posting["value"])
+                    self.assertEqual(resolved["spendable_usd"], before["spendable_usd"])
+                    self.assertNotIn("YES01", resolved["settlement_scenarios"])
+                    replay(run, [event("tick", "TICK", offset=63000)])
+                    settled = report(run)
+                    self.assertEqual(Decimal(example[outcome + "_net_usd"]), Decimal(settled["spendable_usd"]) - Decimal("20"))
+                    self.assertEqual(Decimal(settled["pending_settlement_usd"]), 0)
+
+    def test_previous_sale_excludes_unallocated_purchase_cost(self):
+        run = self.run_id("exit_on_later_sale")
+        replay(run, [event("buy"), event("sell", "SELL", offset=2000)])
+        readback = report(run)
+        self.assertGreater(Decimal(readback["state"]["lots"]["YES01"]["size"]), 0)
+        self.assertEqual(readback["settlement_scenarios"]["YES01"], {"status": "previous_sale"})
+
     def test_creation_records_installed_packages_and_preserves_earlier_receipt(self):
         earlier_versions = {"nautilus-trader": "2.0.0rc9", "polymarket-client": "0.20.0"}
         with patch("polysia.foundation.installed_release", return_value={"packages": earlier_versions}):

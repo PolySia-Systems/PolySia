@@ -355,6 +355,36 @@ def fixed_entry(cap, limit):
     return size, reserve
 
 
+def resolution_value(shares, payout):
+    """Simulated USD receivable for this holding at a stated payout per share."""
+    return D(shares) * payout
+
+
+def settlement_scenarios(state):
+    """Illustrate an identified, unsold binary fill at the two terminal endpoints."""
+    scenarios = {}
+    for asset, lot in state["lots"].items():
+        if asset in state.get("disputes", {}):
+            scenarios[asset] = {"status": "disputed"}
+            continue
+        if lot.get("resolved") or D(lot["size"]) == 0:
+            continue
+        if (sale_policy_identity(lot, public=False) or lot.get("resolved") is not False
+                or lot.get("cost_basis_usd") is None or lot.get("original_size") is None):
+            scenarios[asset] = {"status": "missing_basis"}
+            continue
+        if D(lot["original_size"]) != D(lot["size"]):
+            scenarios[asset] = {"status": "previous_sale"}
+            continue
+        cost = D(lot["cost_basis_usd"])
+        win = resolution_value(lot["size"], D(1))
+        loss = resolution_value(lot["size"], D(0))
+        scenarios[asset] = dict(status="illustrated", shares=lot["size"], purchase_cost_usd=format(cost, "f"),
+                                win_gross_usd=format(win, "f"), win_net_usd=format(win - cost, "f"),
+                                loss_gross_usd=format(loss, "f"), loss_net_usd=format(loss - cost, "f"))
+    return scenarios
+
+
 def sale_policy_identity(event, *, public):
     if (not re.fullmatch(r"0x[0-9a-fA-F]{64}", str(event.get("condition") or ""))
             or type(event.get("outcome_index")) is not int or event["outcome_index"] not in (0, 1)):
@@ -404,7 +434,7 @@ def decide(db, run_id, cfg, state, event, superseded):
         if entered is None or entered > event["source_ms"]:
             state["gap"] = True
             return "position opened after terminal evidence; review simulated ledger"
-        value = D(lot["size"]) * payout
+        value = resolution_value(lot["size"], payout)
         state["receivables"].append(dict(asset=asset, amount=str(value), due_ms=when + 60_000))
         lot.update(size="0", resolved=True)
         append(db, run_id, "modeled_resolution", when, dict(asset=asset, payout=str(payout), value=str(value)))

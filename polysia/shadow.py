@@ -12,7 +12,7 @@ from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES
 from polysia.foundation import connect, validate_mode
 from polysia.shadow_coverage import observation_coverage
 from polysia.shadow_capacity import entry_capacity
-from polysia.shadow_cycle import MAX_INTENTS, control, observe, recover, timestamp
+from polysia.shadow_cycle import MAX_INTENTS, control, observe, recover, settlement_scenarios, timestamp
 from polysia.shadow_period import period_evidence
 from polysia.shadow_store import activate_draft, create, read, subscribe
 
@@ -37,6 +37,7 @@ def report(run_id, *, export=False, dates=None):
                    pending_settlement_usd=str(sum((Decimal(r["amount"]) for r in state["receivables"]), Decimal(0))),
                    valuation="Open shares are unmarked; cash changes alone are not portfolio returns.")
         out["entry_capacity"] = run_entry_capacity(db, run_id, cfg, state, out["spendable_usd"])
+        out["settlement_scenarios"] = settlement_scenarios(state)
         out["observation_coverage"] = observation_coverage(db, run_id, cfg["source"])
         for key, predicate in (("last_observation", "kind='observed'"),
                                ("latest_decision", "kind NOT IN ('observed', 'public_poll')"),

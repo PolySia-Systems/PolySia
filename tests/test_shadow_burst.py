@@ -277,6 +277,7 @@ class ColdBurst(unittest.TestCase):
                         shadow_public.poll(run)
                 end = report(run, export=True)
                 self.assertEqual(end["spendable_usd"], "0")
+                self.assertEqual(end["settlement_scenarios"]["120"], {"status": "disputed"})
                 self.assertEqual(end["state"]["disputes"]["120"]["payouts"], ["0","1"])
                 returned = Decimal(held["size"]) if late else Decimal(0)
                 self.assertEqual(Decimal(end["state"]["cash"]), previous_cash + returned)
