@@ -2,7 +2,7 @@
 
 Use the owner-supplied PolySia artwork. The [active Foundation specification](../project-state.md#active-foundation-assignment) governs the new web and terminal directions. Use the supplied masters on their intended backgrounds and retain source notices. Use the independently qualified and owner-approved research reference for the web. The operator presentation uses its separately qualified terminal workflow.
 
-The retained artwork comes byte-for-byte from the approved `PolySia Brand Final1.zip` (SHA-256 `b7e7acfa85e49b1596099df939345a584c6516ef9da15744b4fde0182daf5081`). The archive's usage notes identify the owner-selected source as PolySia-Systems/Platform revision `e7158147f1ef391fd49b6140b704b454892e0a7e`. Relative sizing and spacing of the navigation symbol and wordmark are set in the workspace stylesheet. The asset geometry and colors come from the supplied masters.
+The retained artwork comes byte-for-byte from the approved `PolySia Brand Final1.zip` (SHA-256 `b7e7acfa85e49b1596099df939345a584c6516ef9da15744b4fde0182daf5081`). The archive's usage notes identify the owner-selected source as PolySia-Systems/Platform revision `e7158147f1ef391fd49b6140b704b454892e0a7e`. The shared workspace header displays the supplied lockup for the resolved theme. Its stylesheet controls the lockup’s display size and surrounding space. The asset geometry and colors come from the supplied masters.
 
 ## Owner visual direction
 
