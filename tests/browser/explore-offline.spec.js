@@ -530,11 +530,14 @@ test("profile copies the exact wallet or presents a manual fallback",async({page
   expect(await page.evaluate(()=>window.copiedWallet)).toBe(rows[1].address);
   await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:{writeText:()=>Promise.reject(new Error("Permission denied"))}}));
   await copy.click();
-  await expect(page.getByText("Select the displayed address to copy it.",{exact:true})).toBeVisible();
+  await expect(page.getByText("Address selected. Use your device’s Copy command.",{exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>window.getSelection().toString())).toBe(rows[1].address);
+  await expect(page.locator(".identity-line code")).toBeFocused();
   await page.reload();
   await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:undefined}));
   await copy.click();
-  await expect(page.getByText("Select the displayed address to copy it.",{exact:true})).toBeVisible();
+  await expect(page.getByText("Address selected. Use your device’s Copy command.",{exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>window.getSelection().toString())).toBe(rows[1].address);
   await expect(page.locator(".identity-line code")).toHaveText(rows[1].address);
   expect(errors).toEqual([]);
   expect(state.writes).toEqual([]);

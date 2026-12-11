@@ -56,11 +56,20 @@ test("wallet lookup retains only matching time-stamped evidence during an outage
   const result = page.locator("#lookup-result");
   await lookup.click();
   await expect(result).toContainText(wallet);
+  const profile=result.getByRole("link",{name:"Public profile"});
+  const explorer=result.getByRole("link",{name:"PolygonScan"});
+  await expect(profile).toHaveAttribute("href","https://polymarket.com/profile/"+wallet);
+  await expect(explorer).toHaveAttribute("href","https://polygonscan.com/address/"+wallet);
+  await expect(explorer).toHaveAttribute("target","_blank");
+  await page.context().grantPermissions(["clipboard-read","clipboard-write"]);
+  await result.getByRole("button",{name:"Copy wallet address"}).press("Enter");
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(wallet);
   status = 503;
   await lookup.click();
   await expect(result).toContainText("Last available result · 2026-03-01T10:00:00.000Z");
   await expect(result).toContainText(wallet);
   await expect(result.getByRole("button",{name:"Use this trading wallet"})).toHaveCount(0);
+  await expect(result.getByRole("link")).toHaveCount(0);
   status = 200;
   const retry=result.getByRole("button",{name:"Retry lookup"});
   await retry.focus();await retry.press("Enter");
@@ -107,6 +116,7 @@ test("overlapping lookup, keyboard handoff and explicit save on narrow and wide 
   await input.fill(b); await input.press("Enter");
   const result=page.locator("#lookup-result");
   await expect(result).toContainText(wallet);
+  await expect(result.getByRole("link",{name:"PolygonScan"})).toHaveCount(0);
   release();
   for(const width of [320,390,1366]){
     await page.setViewportSize({width,height:850});

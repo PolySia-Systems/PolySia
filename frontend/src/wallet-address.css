@@ -1,0 +1,7 @@
+.wallet-address {display:flex;align-items:center;flex-wrap:wrap;gap:.45rem .65rem;min-width:0}
+.wallet-address code {max-width:100%;padding:.4rem .6rem;border-radius:.375rem;background:var(--ps-muted);color:var(--ps-ink);font: .84rem/1.5 var(--ps-mono);overflow-wrap:anywhere;user-select:all}
+.wallet-address code:focus-visible {outline:3px solid var(--ps-ring);outline-offset:2px}
+.wallet-address a {display:inline-flex;align-items:center;gap:.35rem;min-height:var(--ps-control-height);font-size:.875rem;text-decoration:underline}
+.wallet-address a svg {height:1rem;width:1rem;flex:none}
+.wallet-address [role=status] {font-size:.85rem;color:var(--ps-subtle)}
+.wallet-address [role=status]:empty {position:absolute}

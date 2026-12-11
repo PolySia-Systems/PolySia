@@ -1,6 +1,7 @@
 import {Component,type ReactNode,lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {useInfiniteQuery,useQueries,useQuery,useQueryClient} from "@tanstack/react-query";
-import {ArrowLeft,ArrowRight,Bookmark,Check,Copy,ExternalLink,GitCompareArrows,Search} from "lucide-react";
+import {ArrowLeft,ArrowRight,Bookmark,Check,ExternalLink,GitCompareArrows,Search} from "lucide-react";
+import {WalletAddress} from "./wallet-address";
 import {Button} from "./components/ui/button";
 import {Navigation} from "./navigation";
 import {addressName,addressPattern,amount,board,detail,families,localTime,periods,saveSelection,search,topic,topics,standingQuery,workspaceQuery,type Scope,type Preferences} from "./research-api";
@@ -201,14 +202,6 @@ function Profile({scope,selected,toggle,zone,workspace,launch,params,back}:Surfa
     catch(problem){await client.invalidateQueries({queryKey:workspaceQuery.queryKey});setMessage(problem instanceof Error ? problem.message+" Check Saved workspace before retrying." : "Check Saved workspace before retrying.")}
     finally {setPending(false)}
   }
-  async function copyAddress() {
-    try {
-      await navigator.clipboard.writeText(address);
-      setMessage("Wallet address copied.");
-    } catch {
-      setMessage("Select the displayed address to copy it.");
-    }
-  }
   const name=addressName(r??{address,name:bookmark?.name??""});
   const providerProfile=scope.family==="predictions" && !q.isError && s && !s.stale && r?.address===address
     ? "https://polymarket.com/profile/"+r.address : null;
@@ -217,8 +210,9 @@ function Profile({scope,selected,toggle,zone,workspace,launch,params,back}:Surfa
   useEffect(()=>{if(history.state?.researchProfile)identity.current?.focus()},[address]);
   return <><a className="back-link" onClick={event=>{if(history.state?.researchProfile && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey){event.preventDefault();back()}}} href={fromSaved ? "/saved" : link("/",scope,selected,params.has("q")?{q:params.get("q")!}:{})}><ArrowLeft/>{fromSaved ? "Back to saved workspace" : "Back to discovery"}</a>
     {!addressPattern.test(address) ? <p role="alert">This profile needs a valid public wallet address.</p> : <><header className="research-heading profile-heading"><WalletMark address={address}/><div><h1 tabIndex={-1} ref={identity}>{name}</h1><p>{scopeLabel(scope)} standing</p></div></header>
-    <div className="identity-line"><code>{address}</code><Button variant="outline" onClick={()=>void copyAddress()}><Copy aria-hidden="true"/>Copy wallet address</Button>
-    {providerProfile && <a href={providerProfile} rel="noreferrer" target="_blank">Public profile <ExternalLink/></a>}</div>
+    <div className="identity-line"><WalletAddress address={address}>
+      {providerProfile && <a href={providerProfile} rel="noreferrer" target="_blank">Public profile <ExternalLink/></a>}
+    </WalletAddress></div>
     <Notice error={q.error} retry={()=>void q.refetch()}/>{q.isLoading && <p className="loading-state" role="status">Reading the public standing…</p>}
     {s && <><dl className="metric-strip"><div><dt>Official PnL rank</dt><dd>{r?.rank ? "#"+r.rank : "Unranked"}</dd></div><div><dt>PnL · {s.definitions.pnl.unit}</dt><dd><span data-sign={amountSign(r?.pnl)}>{signedAmount(r?.pnl)}</span><small>{s.definitions.pnl.meaning}</small></dd></div><div><dt>Volume · {s.definitions.volume.unit}</dt><dd>{amount(r?.volume)}<small>{s.definitions.volume.meaning}</small></dd></div></dl>
     <div className="standing-tools"><div><p className="coverage">{s.coverage}</p><Stamp data={s} zone={zone}/></div><div className="research-actions">
