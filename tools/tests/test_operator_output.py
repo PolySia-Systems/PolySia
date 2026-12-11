@@ -122,7 +122,8 @@ class OperatorContract(unittest.TestCase):
         ready = dict(ready=True, release={"source_revision": "a" * 40}, database="18.7", schema=5)
         refused = dict(ready=False, error="unexpected_service")
         for state, expected in ((ready, 0), (refused, 1)):
-            with self.subTest(state=state), patch.object(operator_view, "load_renderer", return_value=None), \
+            with self.subTest(state=state), patch.dict(os.environ, {"POLYSIA_PROJECT": "polysia-operator-qa"}), \
+                    patch.object(operator_view, "load_renderer", return_value=None), \
                     patch.object(ops, "interactive", return_value=True), patch.object(ops, "compose") as command, \
                     patch.object(ops, "status", return_value=state) as read, patch.object(sys, "argv", ["ops", "start"]), \
                     redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
@@ -131,7 +132,7 @@ class OperatorContract(unittest.TestCase):
                 read.assert_called_once()
                 if expected:
                     self.assertIn("unexpected_service", err.getvalue())
-                    self.assertIn("--project-name polysia-dev", err.getvalue())
+                    self.assertIn("--project-name polysia-operator-qa", err.getvalue())
                     self.assertNotIn("Workspace ready", out.getvalue())
                 else:
                     self.assertIn("a" * 40, out.getvalue())
