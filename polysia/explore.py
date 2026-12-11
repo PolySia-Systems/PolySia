@@ -307,7 +307,7 @@ def dispatch(name,query):
     if set(query)-fields[name]:
         raise WorkspaceError(400,"This discovery query contains unsupported fields.")
     cursor = query.get("cursor")
-    if cursor is not None and not (1<=len(cursor)<=4096 and cursor.isascii() and cursor.isprintable()):
+    if cursor is not None and not data.valid_cursor(cursor):
         raise WorkspaceError(400,"Invalid continuation. Reload the first page.")
     if name=="explore-search":
         term = query.get("term","").strip()

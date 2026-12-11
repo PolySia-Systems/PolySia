@@ -103,7 +103,7 @@ function RunDetail({id,revision,onInspect}:{id:string;revision:number;onInspect:
         <a href={"/api/run-export?run="+id} download={"polysia-shadow-"+id+".json"}>Download evidence</a>
         <a href={"/joint-shadow?source="+id}>Use these observations in a shared replay</a></div>
       {writeError && <p role="alert">{writeError}</p>}
-      <RunPeriod id={id} day={utc(r.last_observation?.occurred_ms ?? c.start_ms).slice(0,10)}/></>}
+      <RunPeriod id={id} source={c.source} day={utc(r.last_observation?.occurred_ms ?? c.start_ms).slice(0,10)}/></>}
   </section>;
 }
 

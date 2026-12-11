@@ -65,7 +65,11 @@ export async function search(term:string,cursor:string|null,signal:AbortSignal) 
 }
 export async function detail(family:Scope["family"],address:string,panel:ResearchDetail["panel"],cursor:string|null,signal:AbortSignal) {
   const result=await checked("explore-detail?"+queryString({family,address,panel,...cursor && {cursor}}),isResearchDetail,{signal});
-  if(result.family!==family || result.address!==address || result.panel!==panel || result.next_cursor && (!result.rows.length || result.next_cursor===cursor)) throw mismatch();
+  if(result.family!==family || result.address!==address || result.panel!==panel) throw mismatch();
+  const next=result.next_cursor;
+  const explainedOmission=panel==="activity" && Boolean(result.reason?.trim());
+  if(next!==null && (!next.length || next.length>4096 || /[^\x20-\x7e]/.test(next) || next===cursor ||
+      (!result.rows.length && !explainedOmission))) throw mismatch();
   return result;
 }
 export async function saveSelection(data:ResearchStanding) {

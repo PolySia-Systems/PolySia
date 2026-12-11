@@ -109,6 +109,32 @@ class PositionPages(unittest.TestCase):
         with self.assertRaises(WorkspaceError):
             positions.position_page(dict(self.wallet, id=str(uuid4())), "continue")
 
+    def test_activity_preserves_source_kind_side_time_and_wallet_scope(self):
+        from datetime import UTC, datetime
+        from polysia.discovery_detail import public_detail
+
+        address = self.wallet["address"]
+        when = datetime(2026, 12, 1, tzinfo=UTC)
+        trade = SimpleNamespace(wallet=address, timestamp=when, type="TRADE", side="BUY", title="Example")
+        redeem = SimpleNamespace(wallet=address, timestamp=when, type="REDEEM", side=None)
+        self.client.list_activity.return_value.first_page = AsyncMock(return_value=SimpleNamespace(
+            items=[trade, redeem], next_cursor="next", limit_reached=False))
+        page = public_detail("predictions", address, "activity", None, None)
+        self.assertEqual((page["address"], page["next_cursor"]), (address, "next"))
+        self.assertEqual([(row["event_kind"], row["action"], row["at"]) for row in page["rows"]],
+                         [("TRADE", "BUY", when.isoformat()), ("REDEEM", "REDEEM", when.isoformat())])
+        with self.assertRaises(WorkspaceError):
+            public_detail("predictions", "0x"+"2"*40, "activity", None, None)
+
+        def fills(params, *, path):
+            self.assertEqual((params, path), ({"address":address}, "fills"))
+            return {"data":[dict(instrument_id="5", timestamp=int(when.timestamp()*1000), price="0.5",
+                                 side="sell")], "more":False}
+
+        perps = public_detail("perps", address, "activity", None, fills)
+        self.assertEqual((perps["rows"][0]["event_kind"], perps["rows"][0]["action"], perps["rows"][0]["at"]),
+                         ("fill", "sell", when.isoformat()))
+
     def test_wallet_history_shares_the_observation_and_preserves_family_values(self):
         from datetime import UTC, datetime
         from polysia.discovery_detail import public_detail
@@ -125,6 +151,56 @@ class PositionPages(unittest.TestCase):
         self.assertEqual(second["rows"][0]["value"], "-1.09")
         self.assertIn("including Combos", first["coverage"])
         self.assertIn("Combos only", second["coverage"])
+
+    def test_partial_activity_keeps_attributable_unknown_kinds_and_issued_cursor(self):
+        from polymarket.models.data.activity import parse_activity
+        from polysia.discovery_detail import public_detail
+
+        address = self.wallet["address"]
+        row = dict(proxy_wallet=address, timestamp=1796896617, type="NEW_LIFECYCLE")
+        query = self.client.list_activity.return_value
+        query.first_page = AsyncMock(return_value=SimpleNamespace(items=[
+            parse_activity(row), parse_activity(dict(type="UNATTRIBUTED", timestamp=1796896617)),
+            parse_activity(dict(proxy_wallet=address, timestamp=1796896617)),
+            parse_activity(dict(proxy_wallet=address, type="UNDATED"))], next_cursor="next-tie", limit_reached=False))
+        page = public_detail("predictions", address, "activity", None, None)
+        self.assertEqual([(r["event_kind"], r["at"]) for r in page["rows"]],
+                         [("NEW_LIFECYCLE","2026-12-10T09:56:57+00:00"),("UNDATED",None)])
+        self.assertEqual((page["address"],page["next_cursor"]), (address,"next-tie"))
+        self.assertIn("(2)", page["reason"])
+        query.from_cursor.return_value.first_page = AsyncMock(return_value=SimpleNamespace(
+            items=[parse_activity(row)], next_cursor=None, limit_reached=False))
+        next_page = public_detail("predictions", address, "activity", "next-tie", None)
+        self.assertEqual(next_page["rows"],page["rows"][:1])
+
+    def test_perps_rejects_malformed_fills_and_keeps_mixed_page_positions(self):
+        from polysia.discovery_detail import public_detail
+        address = self.wallet["address"]
+        good = dict(timestamp=1796896617123, instrument_id=7, side="buy", price="1.25")
+        bad = [good|change for change in (dict(timestamp=True),dict(timestamp=-1),dict(timestamp=1.5),
+               dict(timestamp=10**30),dict(side=None),dict(side=""),dict(instrument_id=None),
+               dict(instrument_id=True),dict(price=None),dict(price=False),dict(price="-1"))]
+        def fetch(params, *, path):
+            self.assertEqual((params["address"],path),(address,"fills"))
+            if params.get("cursor")=="after-invalid":
+                return dict(data=[good,*bad,good|dict(side="sell")],more=False)
+            return dict(data=bad, more=True, cursor="after-invalid")
+        page=public_detail("perps",address,"activity",None,fetch)
+        self.assertEqual((page["rows"],page["next_cursor"]),([],"after-invalid"))
+        self.assertIn(f"({len(bad)})",page["reason"])
+        mixed=public_detail("perps",address,"activity",page["next_cursor"],fetch)
+        self.assertEqual([(r["action"],r["at"],r["market"]) for r in mixed["rows"]],
+                         [(s,"2026-12-10T09:56:57.123000+00:00","7") for s in ("buy","sell")])
+        self.assertIn(f"({len(bad)})",mixed["reason"])
+
+    def test_fill_continuations_are_transportable_or_null(self):
+        from polysia.discovery_detail import public_detail
+        fill = dict(timestamp=1796896617123,instrument_id=7,side="buy",price="0.5")
+        for more, cursor in ((False,0),(False,""),(True,False),(True,"next\npage"),(True,"\x7f"),(True,"a"*4097)):
+            with self.subTest(more=more,cursor=cursor), self.assertRaises(WorkspaceError) as failed:
+                public_detail("perps",self.wallet["address"],"activity",None,
+                              lambda *args,**kwargs:dict(data=[fill],more=more,cursor=cursor))
+            self.assertEqual(failed.exception.status,502)
 
     def test_retry_incompatible_history_preserves_the_other_family_during_an_outage(self):
         from datetime import UTC, datetime

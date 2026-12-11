@@ -171,13 +171,15 @@ function DetailPanel({family,address,zone}:{family:Scope["family"];address:strin
   const [panel,setPanel]=useState<ResearchDetail["panel"]>("history");
   const q=useInfiniteQuery({queryKey:["research-detail",family,address,panel],initialPageParam:null as string|null,
     queryFn:({signal,pageParam})=>detail(family,address,panel,pageParam,signal),getNextPageParam:last=>last.next_cursor});
-  const page=q.data?.pages[0],rows=q.data?.pages.flatMap(p=>p.rows)??[];
+  const pages=q.data?.pages??[],page=pages[0],rows=pages.flatMap(p=>p.rows);
   return <section className="research-panel"><div className="panel-title"><h2>Trader evidence</h2></div>
     <div className="detail-tabs" role="group" aria-label="Evidence type">{Object.entries(panels).map(([v,l])=><button type="button" key={v} aria-pressed={v===panel} onClick={()=>setPanel(v as typeof panel)}>{l}</button>)}</div>
     <Notice error={q.error} retry={()=>void (q.isFetchNextPageError?q.fetchNextPage():q.refetch())}/>{q.isLoading && <p className="loading-state" role="status">Reading {panels[panel].toLowerCase()}…</p>}
-    {page && <div className="detail-content"><p>{families[family]} · {page.coverage}</p>{page.reason && <p>{page.reason}</p>}
+    {page && <div className="detail-content"><p>{families[family]} · {page.coverage}</p>
+      {pages.map((item,index)=>(item.reason || item.coverage!==page.coverage) && <p key={index}>
+        {pages.length>1 && <>Page {index+1} · </>}{item.coverage!==page.coverage && <>{item.coverage} </>}{item.reason}</p>)}
       {panel==="history" && <ChartBoundary><Suspense fallback={<p>Loading chart…</p>}><HistoryChart rows={rows} zone={zone}/></Suspense></ChartBoundary>}
-      {!rows.length && !page.reason && <p>No observations returned for this panel.</p>}
+      {!rows.length && !pages.some(item=>item.reason) && <p>No observations returned for this panel.</p>}
       {!!rows.length && <details open={panel!=="history"} key={panel}><summary>{panel==="history" ? "Exact observations" : "Reported records"} ({rows.length})</summary><div className="scroll-table"><table><thead><tr><th>Market or measure</th><th>Value</th><th>Time</th></tr></thead><tbody>{rows.map((r,i)=><tr key={i}><td>{r.label}{r.market && r.market!==r.label && <small>{r.market}</small>}{r.action && <small>{r.action}</small>}</td><td>{amount(r.value)} {r.unit}</td><td>{r.at ? localTime(r.at,zone) : "Unavailable"}</td></tr>)}</tbody></table></div></details>}
       <Stamp data={page} zone={zone}/>{q.hasNextPage && <Button variant="outline" disabled={q.isFetching} onClick={()=>void q.fetchNextPage()}>More records</Button>}</div>}</section>;
 }

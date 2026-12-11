@@ -230,6 +230,29 @@ test("a missing route chunk keeps server recovery usable after an update", async
   await expect(page.getByRole("heading", {name:"Restored account on hold"})).toBeVisible();
 });
 
+test("activity retains its scoped continuation and coverage on each page",async({page})=>{
+  await fixture(page,"light");
+  const address=rows[0].address, requests=[];
+  await page.route("**/api/explore-detail?**",route=>{
+    const params=new URL(route.request().url()).searchParams;
+    if(params.get("panel")!=="activity") return route.fallback();
+    const cursor=params.get("cursor");requests.push(cursor);
+    const row={label:"Market",event_kind:"FUTURE_EVENT",value:null,unit:null,at:null,market:null,action:"FUTURE_EVENT"};
+    return route.fulfill({json:{...stamp,family:"predictions",address,panel:"activity",coverage:"Public activity.",
+      rows:cursor ? [row] : [],next_cursor:cursor ? null : "continue",
+      reason:cursor ? "Activity records omitted (1)." : "Activity records omitted (2)."}});
+  });
+  await page.goto(base+"/trader?address="+address);
+  await page.getByRole("button",{name:"Activity",exact:true}).click();
+  await expect(page.getByText("Activity records omitted (2).",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"More records"}).click();
+  await expect(page.getByText("Page 1 · Activity records omitted (2).")).toBeVisible();
+  await expect(page.getByText("Page 2 · Activity records omitted (1).")).toBeVisible();
+  await expect(page.getByRole("cell",{name:/FUTURE_EVENT/})).toBeVisible();
+  await expect(page.getByRole("button",{name:"More records"})).toHaveCount(0);
+  expect(requests).toEqual([null,"continue"]);
+});
+
 test("unavailable chart chunk preserves exact values and save",async({page})=>{
   const state=await fixture(page,"dark");
   await page.route("**/ui/chunk-*.js",route=>route.abort("failed"));

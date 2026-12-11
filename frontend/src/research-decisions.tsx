@@ -112,5 +112,5 @@ export function LinkedPeriods({runs}:{runs:NonNullable<ResearchWorkspace["linked
   return <section className="research-panel"><div className="panel-title"><h2>Review a strategy run</h2></div>
     <div className="detail-content"><label>Saved run<select value={id} onChange={e=>setId(e.target.value)}>
       <option value="">Choose a run</option>{runs.map(r=><option key={r.run_id} value={r.run_id}>{r.name} · Revision {r.draft_revision} · {r.source==="public"?"Forward Shadow":"Recorded Replay"} · {r.run_id.slice(0,8)}</option>)}</select></label>
-    {run && <><p>Started {localTime(new Date(run.start_ms).toISOString())} · {run.address}</p><a href={"/runs?run="+run.run_id}>Open this run</a><RunPeriod key={run.run_id} id={run.run_id} day={new Date(run.start_ms).toISOString().slice(0,10)}/></>}</div></section>;
+    {run && <><p>Started {localTime(new Date(run.start_ms).toISOString())} · {run.address}</p><a href={"/runs?run="+run.run_id}>Open this run</a><RunPeriod key={run.run_id} id={run.run_id} source={run.source} day={new Date(run.start_ms).toISOString().slice(0,10)}/></>}</div></section>;
 }

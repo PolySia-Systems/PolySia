@@ -206,9 +206,13 @@ def continuation(prefix, cursor):
         raise WorkspaceError(409, "This continuation expired or belongs to another query. Reload the first page.")
 
 
+def valid_cursor(cursor):
+    return isinstance(cursor, str) and 1 <= len(cursor) <= 4096 and cursor.isascii() and cursor.isprintable()
+
+
 def page_cursor(page, cursor):
     following = page.next_cursor
-    if following and (not page.items or page.limit_reached or following == cursor or len(following)>4096):
+    if following is not None and (not valid_cursor(following) or not page.items or page.limit_reached or following == cursor):
         raise UnexpectedResponseError("Provider continuation made no progress.")
     return following
 

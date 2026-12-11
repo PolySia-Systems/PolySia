@@ -316,6 +316,11 @@
           "title": "Investigate operation records",
           "url": "/d/polysia-overview/workspace-monitoring?viewPanel=10&${__url_time_range}&var-release=${release:percentencode}",
           "targetBlank": false
+        },
+        {
+          "title": "Inspect worker subscription scans",
+          "url": "/d/polysia-overview/workspace-monitoring?viewPanel=13&from=now-2m&to=now&var-release=${release:percentencode}",
+          "targetBlank": false
         }
       ]
     },
@@ -426,6 +431,91 @@
         },
         "overrides": []
       }
+    },
+    {
+      "id": 13,
+      "title": "Observed worker subscription scans",
+      "description": "The worker normally scans every 10 seconds. Newest returned start time first. Open a trace for the exact workspace, release, reason and duration. Idle means that scan found no eligible work. A growing gap or no recent trace leaves current progress unknown. Check the worker and telemetry targets separately. Up to 30 traces in the requested window.",
+      "type": "table",
+      "datasource": {
+        "type": "tempo",
+        "uid": "local-traces"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 70,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "local-traces"
+          },
+          "queryType": "traceql",
+          "query": "{resource.service.name = \"polysia-shadow-worker\" && resource.service.version =~ \"${release:regex}\" && resource.deployment.environment.name = \"${POLYSIA_PROJECT}\" && resource.polysia.mode = \"shadow\" && name = \"worker.subscription_scan\"}",
+          "tableType": "traces",
+          "limit": 30
+        }
+      ],
+      "timeFrom": "2m",
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "nested": true,
+              "traceService": true,
+              "traceName": true
+            },
+            "indexByName": {
+              "startTime": 0,
+              "traceDuration": 1,
+              "traceID": 2
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Start time",
+            "desc": true
+          }
+        ]
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Trace ID"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open worker scan",
+                    "url": "/d/polysia-trace/operation-trace?var-trace=${__value.raw}",
+                    "targetBlank": false
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "data-links"
+                }
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
   "links": [
@@ -443,6 +533,13 @@
       "url": "/d/polysia-overview/workspace-monitoring?viewPanel=10",
       "includeVars": true,
       "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "title": "Inspect worker subscription scans",
+      "type": "link",
+      "url": "/d/polysia-overview/workspace-monitoring?viewPanel=13&from=now-2m&to=now&var-release=${release:percentencode}",
+      "keepTime": false,
       "targetBlank": false
     }
   ],
