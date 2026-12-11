@@ -10,6 +10,7 @@ import {StrategyBuilder,openBuilder} from "./strategy-builder";
 import type {ResearchDetail,ResearchStanding,ResearchWorkspace} from "./generated/types";
 import {WalletMark} from "./wallet-mark";
 import {RankDistribution} from "./rank-distribution";
+import {ActivityRecency} from "./activity-recency";
 import {amountSign,signedAmount} from "./display-format";
 import {ChartNoAxesColumn} from "lucide-react";
 import "./research-workspace.css";
@@ -176,6 +177,7 @@ function DetailPanel({family,address,zone}:{family:Scope["family"];address:strin
     <div className="detail-tabs" role="group" aria-label="Evidence type">{Object.entries(panels).map(([v,l])=><button type="button" key={v} aria-pressed={v===panel} onClick={()=>setPanel(v as typeof panel)}>{l}</button>)}</div>
     <Notice error={q.error} retry={()=>void (q.isFetchNextPageError?q.fetchNextPage():q.refetch())}/>{q.isLoading && <p className="loading-state" role="status">Reading {panels[panel].toLowerCase()}…</p>}
     {page && <div className="detail-content"><p>{families[family]} · {page.coverage}</p>
+      {panel==="activity" && <ActivityRecency pages={pages}/>}
       {pages.map((item,index)=>(item.reason || item.coverage!==page.coverage) && <p key={index}>
         {pages.length>1 && <>Page {index+1} · </>}{item.coverage!==page.coverage && <>{item.coverage} </>}{item.reason}</p>)}
       {panel==="history" && <ChartBoundary><Suspense fallback={<p>Loading chart…</p>}><HistoryChart rows={rows} zone={zone}/></Suspense></ChartBoundary>}

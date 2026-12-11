@@ -253,6 +253,28 @@ test("activity retains its scoped continuation and coverage on each page",async(
   expect(requests).toEqual([null,"continue"]);
 });
 
+test("activity age follows attributable events and preserves submillisecond ties",async({page})=>{
+  await fixture(page,"dark");
+  await page.clock.setFixedTime(new Date("2026-12-01T10:42:00Z"));
+  const at="2026-12-01T09:12:00.000005Z", address=rows[0].address;
+  const event=(event_kind,at)=>({event_kind,at,label:event_kind,value:null,unit:null,market:null,action:event_kind});
+  await page.route("**/api/explore-detail?**",route=>{
+    if(new URL(route.request().url()).searchParams.get("panel")!=="activity") return route.fallback();
+    return route.fulfill({json:{...stamp,stale:true,family:"predictions",address,panel:"activity",coverage:"Sample",next_cursor:null,
+      reason:"Partial coverage",rows:[event("TRADE","2026-12-01T09:12:00.000004Z"),event("SPLIT",at),event("REDEEM",at),
+        event("TRADE","2026-12-02T10:00:00Z"),event("REWARD",null)]}});
+  });
+  await page.goto(base+"/trader?address="+address);
+  await page.getByRole("button",{name:"Activity",exact:true}).click();
+  const summary=page.getByRole("region",{name:"Latest observed activity"});
+  await expect(summary).toContainText("1 hour ago");
+  await expect(summary.locator("time")).toHaveAttribute("datetime",at);
+  await expect(summary).toContainText("SPLIT / REDEEM");
+  await expect(summary).toContainText("cached source evidence");
+  await expect(summary).toContainText("Future-dated events excluded: 1");
+  await expect(summary).toContainText("Records without a verified kind or time: 1");
+});
+
 test("unavailable chart chunk preserves exact values and save",async({page})=>{
   const state=await fixture(page,"dark");
   await page.route("**/ui/chunk-*.js",route=>route.abort("failed"));
