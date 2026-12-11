@@ -304,6 +304,33 @@ test("fast filter changes, browser Back and reset retain only compatible compari
   expect(state.writes).toEqual([]);
 });
 
+test("rediscovery reflects visible bookmarks and names collapsed filters without writing",async({page})=>{
+  const state=await fixture(page,"light");
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(base+"/trader?address="+rows[0].address);
+  await page.getByRole("button",{name:"Save trader",exact:true}).click();
+  await expect(page.getByRole("link",{name:"View saved trader"})).toBeVisible();
+  await page.route("**/api/explore-search?*",route=>route.fulfill({json:{...stamp,
+    profiles:rows.slice(0,2).map(({address,name})=>({address,name})),next_cursor:null,depth_limited:false}}));
+  const destination=base+"/?q=North&category=sports&sort=volume";
+  await page.goto(destination);
+  const standing=page.locator("#standing-"+rows[0].address);
+  const result=page.locator(".search-results a").first();
+  await expect(standing).toContainText("Saved");
+  await expect(result).toHaveText(/North Quay.*Saved/);
+  await expect(page.locator(".search-results a").nth(1)).not.toContainText("Saved");
+  await page.getByRole("button",{name:"Filters · Sports · Volume"}).click();
+  await page.getByLabel("Topic").selectOption("overall");
+  await page.getByRole("button",{name:"Fewer filters"}).click();
+  await expect(page.getByRole("button",{name:"Filters · Volume"})).toBeVisible();
+  state.workspace.selections[0].visible=false;
+  await page.reload();
+  await expect(standing).toBeVisible();
+  await expect(standing).not.toContainText("Saved");
+  await expect(result).not.toContainText("Saved");
+  expect(state.writes).toEqual(["selection"]);
+});
+
 test("closing and switching protect edits; a lost save response verifies only its own revision",async({page})=>{
   const state=await fixture(page,"dark");
   await page.goto(base+"/trader?address="+rows[0].address);

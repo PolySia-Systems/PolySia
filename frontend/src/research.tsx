@@ -36,7 +36,7 @@ function link(path:string,scope:Scope,selected:string[],extra:Record<string,stri
 }
 function Notice({error,retry}:{error:Error|null;retry:()=>void}) {return error && <div className="research-error" role="alert">{error.message} <Button variant="outline" onClick={retry}>Retry</Button></div>}
 function Stamp({data,zone}:{data:{source:string;observed_at:string;stale:boolean};zone:string}) {return <p className="stamp">{data.stale && <strong>Cached evidence · </strong>}{data.source} · <time dateTime={data.observed_at} title={data.observed_at}>{localTime(data.observed_at,zone)}</time></p>}
-function ProfileSearch({scope,selected,term}:{scope:Scope;selected:string[];term:string}) {
+function ProfileSearch({scope,selected,term,bookmarks}:{scope:Scope;selected:string[];term:string;bookmarks:ReadonlySet<string>}) {
   const [input,setInput]=useState(term);
   const [invalid,setInvalid]=useState("");
   const q=useInfiniteQuery({queryKey:["profile-search",term],enabled:!!term,initialPageParam:null as string|null,
@@ -56,7 +56,7 @@ function ProfileSearch({scope,selected,term}:{scope:Scope;selected:string[];term
     <div className="search-field"><Search aria-hidden="true"/><input id="find-trader" value={input} onChange={e=>{setInput(e.target.value);setInvalid("")}} placeholder="Name, URL or wallet address" maxLength={240}/><Button type="submit">Search</Button></div>
     </form>{invalid && <p role="alert">{invalid}</p>}{term && <div className="search-results"><h2>Results for “{term}”</h2>
     <Notice error={q.error} retry={()=>void q.refetch()}/>{q.isLoading && <p role="status">Searching public profiles…</p>}
-    {q.data?.pages.flatMap(p=>p.profiles).map(r=><a key={r.address} href={link("/trader",scope,selected,{address:r.address,q:term})}>{addressName(r)} <ArrowRight/></a>)}
+    {q.data?.pages.flatMap(p=>p.profiles).map(r=><a key={r.address} href={link("/trader",scope,selected,{address:r.address,q:term})}>{addressName(r)} {bookmarks.has(r.address) && <small>Saved</small>} <ArrowRight/></a>)}
     {q.data && !q.data.pages.some(p=>p.profiles.length) && <p>No public profile matched this search. Try a wallet address or another name.</p>}
     {q.hasNextPage && <Button variant="outline" onClick={()=>void q.fetchNextPage()}>More profiles</Button>}</div>}</section>;
 }
@@ -75,6 +75,8 @@ function Discovery({scope,selected,toggle,zone,workspace,launch,ready,term,filte
   const href=useCallback((address:string)=>link("/trader",scope,selected,{address,...term && {q:term}}),[scope,selected,term]);
   const baseline=defaults(workspace?.period??"week");
   const filtered=scope.family!==baseline.family || scope.period!==baseline.period || scope.sort!==baseline.sort || (scope.category??"overall")!==baseline.category;
+  const bookmarks=useMemo(()=>new Set(workspace?.selections.filter(item=>item.family===scope.family && item.visible).map(item=>item.address)),[workspace?.selections,scope.family]);
+  const activeFilters=[scope.category && scope.category!=="overall" && topics[scope.category],scope.sort==="volume" && "Volume"].filter(Boolean).join(" · ");
   const change=(fields:Partial<Scope>)=>filter({...scope,...fields});
   const [moreFilters,setMoreFilters]=useState(false);
   const returnWallet=history.state?.standingWallet;
@@ -93,7 +95,7 @@ function Discovery({scope,selected,toggle,zone,workspace,launch,ready,term,filte
   return <>
     <header className="discovery-heading"><div><h1>Trader discovery</h1>
       <p>{families[scope.family]} · {periods[scope.period]} · {scope.family==="predictions" ? topics[scope.category??"overall"]+" category" : "Public standings"}</p></div>
-      <ProfileSearch scope={scope} selected={selected} term={term}/></header>
+      <ProfileSearch scope={scope} selected={selected} term={term} bookmarks={bookmarks}/></header>
     <div className="research-layout"><section className="research-panel ranking-panel" aria-labelledby="rankings-title"><header className="panel-title">
       <div><h2 id="rankings-title" tabIndex={-1}><ChartNoAxesColumn aria-hidden="true"/>Public rankings</h2>{first && <p className="ranking-count">
         {rows.length} loaded{first.total!=null ? " of "+first.total : (pages.hasNextPage ? " · More available" : "")+" · Total unknown"}
@@ -108,12 +110,12 @@ function Discovery({scope,selected,toggle,zone,workspace,launch,ready,term,filte
       <label>Period<select value={scope.period} onChange={e=>change({period:e.target.value as Scope["period"]})}>{Object.entries(periods).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
       <label className="additional-filter" id="board-sort">Rank by<select value={scope.sort} onChange={e=>change({sort:e.target.value as Scope["sort"]})}><option value="pnl">PnL</option>{scope.family!=="combos" && <option value="volume">Volume</option>}</select></label>
       <button className="filter-disclosure" type="button" aria-expanded={moreFilters} aria-controls={scope.family==="predictions"?"board-topic board-sort":"board-sort"} onClick={()=>setMoreFilters(value=>!value)}>
-        {moreFilters?"Fewer filters":"Filters"+((scope.category && scope.category!=="overall" ? 1 : 0)+(scope.sort!=="pnl" ? 1 : 0) ? " •" : "")}
+        {moreFilters?"Fewer filters":activeFilters ? "Filters · "+activeFilters : "Filters"}
       </button>
       {filtered && <Button variant="link" onClick={()=>filter(baseline)}>Reset filters</Button>}</div>
 
       {first && <div className="source-line"><p className="coverage">{scopeLabel(scope)} · {first.definitions.pnl.meaning}</p><Stamp data={first} zone={zone}/></div>}
-      {first && <BoardTable rows={rows} definitions={first.definitions} selected={selected} active={active?.address} change={toggle} inspect={inspect} href={href}/>}
+      {first && <BoardTable bookmarks={bookmarks} rows={rows} definitions={first.definitions} selected={selected} active={active?.address} change={toggle} inspect={inspect} href={href}/>}
       {pages.isLoading && <p className="loading-state" role="status">Loading public rankings…</p>}
       {first && !rows.length && <p className="panel-copy">No traders were returned for these filters. Change a filter or search for a public profile.</p>}
       {pages.isFetchNextPageError && pages.error && "status" in pages.error && [400,409].includes(Number(pages.error.status)) ?
