@@ -14,10 +14,13 @@ test("the installed Operations view identifies the build, readiness and executio
     await expect(page.locator(".build-id code")).toHaveText(revision ?? "Unversioned working copy");
     const geometry=await page.getByRole("banner").evaluate(mast=>{
       const bounds=mast.getBoundingClientRect();
+      const links=[...mast.querySelectorAll("nav a")].map(link=>link.getBoundingClientRect());
+      const phoneFits=innerWidth>500 || links.every(link=>
+        link.top===links[0].top && link.width>=44 && link.height>=44);
       return [...mast.querySelectorAll("a")].every(link=>{
         const box=link.getBoundingClientRect();
         return box.top>=bounds.top && box.bottom<=bounds.bottom && box.right<=innerWidth && box.left>=0;
-      }) && document.documentElement.scrollWidth<=innerWidth;
+      }) && phoneFits && document.documentElement.scrollWidth<=innerWidth;
     });
     expect(geometry).toBe(true);
     if(width===390 || width===1366) {

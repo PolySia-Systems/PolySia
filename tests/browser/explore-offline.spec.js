@@ -103,6 +103,7 @@ for(const theme of ["dark","light"]) for(const [screen,width,height] of [["wide"
       const negative=page.locator(".leader-table .rank-fill[data-sign=loss]").first();
       expect(await negative.evaluate(el=>el.getBoundingClientRect().left<=el.previousElementSibling.getBoundingClientRect().left)).toBe(true);
     }
+    await expect(page.locator(".leader-table")).toHaveScreenshot("standing-"+theme+"-"+screen+".png");
     await capture(page,info,"discovery");
     await page.getByRole("checkbox",{name:"Compare North Quay"}).check();
     await page.getByRole("checkbox",{name:"Compare CoffeeDespiser"}).check();
@@ -160,6 +161,7 @@ test("failed ranking recovers; retained scope and appearance survive direct navi
   await page.emulateMedia({colorScheme:"dark"});await page.goto(base+"/");
   const notice=page.locator(".ranking-panel").getByRole("alert");
   await expect(notice).toContainText("temporarily unavailable");
+  await expect(notice).toHaveScreenshot("ranking-unavailable-dark.png");
   await capture(page,info,"ranking-unavailable-dark");
   const contrast=()=>notice.evaluate(el=>[getComputedStyle(el).color,getComputedStyle(el).backgroundColor]);
   expect(contrastRatio(...await contrast())).toBeGreaterThanOrEqual(4.5);
@@ -362,9 +364,14 @@ test("Forward hold heading stays legible in explicit themes against the opposite
     await page.goto(base+"/joint-shadow?forward="+id);
     await expect(page.locator("html")).toHaveAttribute("data-theme",theme);
     await expect(heading).toBeVisible();
-    const [ink,background]=await heading.evaluate(node=>[
-      getComputedStyle(node).color,getComputedStyle(node.parentElement).backgroundColor,
-    ]);
+    const [ink,background]=await heading.evaluate(node=>{
+      for (let surface=node; surface; surface=surface.parentElement) {
+        const color=getComputedStyle(surface).backgroundColor;
+        if (color.startsWith("rgb(")) return [getComputedStyle(node).color,color];
+        if (color!=="rgba(0, 0, 0, 0)") throw new Error("Unresolved translucent heading background "+color);
+      }
+      throw new Error("Heading has no painted surface");
+    });
     const contrast=contrastRatio(ink,background);
     expect(contrast).toBeGreaterThanOrEqual(4.5);
     console.log("held heading",theme,ink,background,contrast.toFixed(2));
