@@ -4,3 +4,4 @@
 .entry-illustration dt,.entry-illustration dd {margin:0;overflow-wrap:anywhere}
 .entry-illustration dd {font-variant-numeric:tabular-nums}
 .entry-illustration p {overflow-wrap:anywhere}
+.assessment-reason { white-space: pre-line; }

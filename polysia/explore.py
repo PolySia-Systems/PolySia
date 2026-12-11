@@ -176,9 +176,13 @@ def market_sample(address,policy):
             return dict(sample,reason="The participant buy lacks a supported source identity.")
         sample.update(trade,market=buy.title,trade_at=buy.timestamp.isoformat(),
                       condition=buy.condition_id,outcome=buy.outcome,outcome_index=buy.outcome_index)
-        book,issue = await executable_book(client,buy,allow_one_sided=policy=="exit_on_later_sale")
-        if not book or not book.get("ask") or not book.get("ask_size"):
-            return dict(sample,reason=issue or "The sampled buy has no matching open market with executable ask depth.")
+        # Keep verified levels even if this policy cannot use them. The policy
+        # matcher below decides eligibility independently of evidence collection.
+        book,issue = await executable_book(client,buy,allow_one_sided=True)
+        if not book:
+            return dict(sample,reason=issue or "No verified open order book was available for the sampled buy.")
+        if "ask" not in book:
+            return dict(sample,observed_levels=book,reason="No ask was quoted for the matched outcome.")
         gross = Decimal(book["ask"])*Decimal(book["minimum"])
         sample["book"] = dict(book,depth=book["ask_size"],at=datetime.fromtimestamp(book["source_ms"]/1000,UTC).isoformat(),
                               minimum_cost=format(gross+fee(gross),"f"))
@@ -187,43 +191,86 @@ def market_sample(address,policy):
     return data.public_read(("market-sample",address,policy),fetch,source=SAMPLE,provider="market-sample")
 
 
+def time_at(ms):
+    return datetime.fromtimestamp(ms/1000, UTC).isoformat()
+
+
+def timing_failures(sample, levels, now):
+    trade = sample.get("trade_at")
+    trade_ms = int(datetime.fromisoformat(trade).timestamp()*1000) if trade else None
+    source, received = levels.get("source_ms"), levels.get("received_ms")
+    failures = []
+    for label, stamp in (("Leader trade", trade_ms), ("Quote", source), ("Receipt", received)):
+        if stamp is None:
+            continue
+        age = now-stamp
+        if age < 0:
+            failures.append(f"{label} timestamp {time_at(stamp)} follows the decision by {-age} ms "
+                            f"(age {age} ms, allowed 0 to {MAX_DELAY_MS} ms).")
+        elif age > MAX_DELAY_MS:
+            failures.append(f"{label} timestamp {time_at(stamp)} expired at {time_at(stamp+MAX_DELAY_MS)} "
+                            f"(age {age} ms, allowed 0 to {MAX_DELAY_MS} ms).")
+    if received is not None:
+        for label, stamp in (("leader trade", trade_ms), ("quote source", source)):
+            if stamp is not None and received < stamp:
+                failures.append(f"The quote receipt at {time_at(received)} was {stamp-received} ms before the "
+                                f"{label} at {time_at(stamp)}. It must arrive at or after the {label} (0 ms minimum).")
+        if source is not None and received-source > MAX_DELAY_MS:
+            failures.append(f"Quote source to receipt took {received-source} ms (allowed 0 to {MAX_DELAY_MS} ms).")
+    return failures
+
+
+def sampled_comparison(sample, levels):
+    """Describe prices and depth from this one matched outcome, including partial books."""
+    price = sample.get("price")
+    leader = (f"Leader buy · {sample.get('outcome') or 'outcome unavailable'} · {price} USD/share "
+              f"at {sample['trade_at']}.") if price and sample.get("trade_at") else "Leader buy unavailable."
+    quotes = []
+    for side in ("bid", "ask"):
+        px, size = levels.get(side), levels.get(side+"_size")
+        if px is None:
+            quotes.append(f"{side} unavailable")
+        else:
+            depth = f"{size} shares" if size is not None else "depth unavailable"
+            quotes.append(f"{side} {px} USD/share ({depth})")
+    ask, bid = levels.get("ask"), levels.get("bid")
+    spread = f"{Decimal(ask)-Decimal(bid):f} USD/share" if ask and bid else "unavailable"
+    delta = f"{Decimal(ask)-Decimal(price):f} USD/share" if ask and price else "unavailable"
+    book = "Sampled follower book · " + " · ".join(quotes) + "."
+    if levels.get("source_ms") is not None:
+        book += f" Quote time {time_at(levels['source_ms'])}."
+    if levels.get("minimum") is not None:
+        book += f" Order minimum {levels['minimum']} shares."
+    return [leader, book, f"Bid–ask spread {spread}. Ask minus leader {delta}. Allowed increase 0 USD/share."]
+
+
 def evaluate_sample(sample,entry,policy,now):
-    """Evaluate one captured buy; only a qualifying book can illustrate a fixed entry."""
-    if sample["stale"] or not sample["book"]:
-        return "insufficient_evidence", sample.get("reason") or "A cached quote cannot establish a current match.", None
+    """Decide once and record the facts available at that decision, including rejected quotes."""
+    levels = sample.get("book") or sample.get("observed_levels") or {}
+    failures = timing_failures(sample, levels, now)
+    if sample["stale"]:
+        failures.insert(0, "A cached quote cannot establish a current match.")
+    if not sample["book"]:
+        failures.insert(0, sample.get("reason") or "No matched ask book was available.")
+    if failures:
+        status, reason, quote = "insufficient_evidence", "\n".join(failures), None
+    else:
+        status, reason, quote = assess_entry(sample,entry,policy,now)
+    facts = [reason, *sampled_comparison(sample, levels)]
+    if quote is None:
+        facts.append("Modeled entry fee unavailable for a qualifying order.")
+    facts.append(f"Assessed at {time_at(now)}.")
+    return status, "\n".join(facts), quote
+
+
+def assess_entry(sample,entry,policy,now):
     book = sample["book"]
     trade_ms = int(datetime.fromisoformat(sample["trade_at"]).timestamp()*1000)
-    clocks = (("Leader trade", trade_ms), ("Quote", book["source_ms"]), ("Receipt", book["received_ms"]))
-    outside = []
-    for label, stamp in clocks:
-        if not 0 <= now-stamp <= MAX_DELAY_MS:
-            at = datetime.fromtimestamp(stamp/1000, UTC).isoformat()
-            if stamp > now:
-                outside.append(f"{label} timestamp {at} follows the decision.")
-            else:
-                until = datetime.fromtimestamp((stamp+MAX_DELAY_MS)/1000, UTC).isoformat()
-                outside.append(f"{label} timestamp {at} expired at {until}, before the decision.")
-    if outside:
-        return "insufficient_evidence", " ".join([*outside, f"The allowed age for each is 0 to {MAX_DELAY_MS} ms."]), None
     limit,reason = executable_price(dict(side="BUY",received_ms=now,source_ms=trade_ms,price=sample["price"]),
                                     book,one_sided=policy=="exit_on_later_sale")
-    quote_at = datetime.fromtimestamp(book["source_ms"]/1000, UTC).isoformat()
-    if reason == "missing or stale follower book timing":
-        received = book["received_ms"]
-        received_at = datetime.fromtimestamp(received/1000, UTC).isoformat()
-        ordering = []
-        for label, stamp, at in (("leader trade", trade_ms, sample["trade_at"]),
-                                 ("quote source", book["source_ms"], quote_at)):
-            if received < stamp:
-                ordering.append(f"{stamp-received} ms before the {label} at {at}")
-        if ordering:
-            return "insufficient_evidence", (f"The quote receipt at {received_at} was {' and '.join(ordering)}. "
-                                             "It must arrive at or after both the leader trade and the quote source time."), None
+    quote_at = time_at(book["source_ms"])
     if reason == "price exceeds zero adverse deviation from leader":
-        adverse = Decimal(book["ask"]) - Decimal(sample["price"])
-        return "no_match", (f"The follower ask was {book['ask']} USD/share at {quote_at}. "
-                            f"The leader bought at {sample['price']} USD/share at {sample['trade_at']}. "
-                            f"The ask was higher by {adverse:f} USD/share. The allowed increase is 0 USD/share."), None
+        return "no_match", "The sampled ask exceeded the leader's buy price.", None
     if reason:
         return "insufficient_evidence", reason, None
     size,reserve = fixed_entry(Decimal(entry),limit)
@@ -240,14 +287,8 @@ def evaluate_sample(sample,entry,policy,now):
     quote = dict(ask_usd_per_share=format(limit, "f"), source_at=quote_at, requested_shares=format(size, "f"),
                  gross_usd=format(gross, "f"), assumed_fee_usd=format(reserve-gross, "f"),
                  reserve_usd=format(reserve, "f"), minimum_shares=book["minimum"], ask_depth_shares=book["depth"])
-    outcome = sample.get("outcome")
-    bought = f"bought {outcome}" if outcome else "bought"
-    return "observed_fit", (f"The leader {bought} at {sample['price']} USD/share at {sample['trade_at']}. "
-                            f"The follower ask was {limit} USD/share at {quote_at}. The ask minus the leader price "
-                            f"was {limit-Decimal(sample['price']):f} USD/share with an allowed increase of 0 USD/share. "
-                            f"The {entry} USD allowance requests {size} shares after rounding, "
-                            f"for {gross:f} USD plus a {reserve-gross:f} USD assumed fee, reserving {reserve:f} USD. "
-                            f"The order minimum was {book['minimum']} shares and {book['depth']} shares were offered. "
+    return "observed_fit", (f"The {entry} USD allowance requests {size} shares after rounding, "
+                            f"for {gross:f} USD plus a {reserve-gross:f} USD assumed Shadow fee, reserving {reserve:f} USD. "
                             "The actual fill can be smaller or absent."), quote
 
 
@@ -278,11 +319,11 @@ def shortlist(body, *, illustrations=False):
         now = int(datetime.now(UTC).timestamp()*1000)
         status,reason,quote = evaluate_sample(sample,entry,policy,now)
         if quote:
-            reason += (f" The initial {budget} USD budget covers {capacity['full_allowance_entries']} full "
+            reason += (f"\nThe initial {budget} USD budget covers {capacity['full_allowance_entries']} full "
                        f"{entry} USD allowances before cash returns, subject to {approvals} entry approvals "
                        "and a distinct eligible opportunity for each.")
         captured = capture_if_available(dict(sample, family="predictions",address=address,policy=policy,
-                                            budget_usd=budget,entry_usd=entry,status=status,reason=reason,
+                                            budget_usd=budget,entry_usd=entry,status=status,reason=reason,decision_ms=now,
                                             definition="shadow-fixed-entry.v1"),"budget")
         if not captured:
             status,reason = "insufficient_evidence","The sampled decision could not be recorded. Retry after workspace recovery."

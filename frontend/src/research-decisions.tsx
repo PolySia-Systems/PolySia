@@ -71,7 +71,7 @@ export function BudgetCheck({workspace,selected,scope,launch,profileOnly=false}:
       <p>These observations describe recent samples. A fit does not predict returns or confirm future fills.</p>
       {!result.entry_capacity && <p>{amount(result.budget_usd)} USD total · {amount(result.entry_usd)} USD per entry, including assumed costs.</p>}
       <EntryCapacity value={result.entry_capacity} basis="initial_budget"/>
-      {result.results.map(item=><article key={item.address} className="decision-row" id={"assessment-"+item.address} tabIndex={-1}><strong>{outcomes[item.status]}</strong><code>{item.address}</code><p>{item.reason}</p>
+      {result.results.map(item=><article key={item.address} className="decision-row" id={"assessment-"+item.address} tabIndex={-1}><strong>{outcomes[item.status]}</strong><code>{item.address}</code><p className="assessment-reason">{item.reason}</p>
         {!item.observation_id && <p>No recorded budget observation is available to attach. A same-budget draft is exploratory.</p>}
         {item.sample && <p>{item.sample.sample_size} activity records inspected{item.sample.more ? " · more available" : ""}</p>}
         <EntryQuote item={item}/>
@@ -100,7 +100,7 @@ export function BookmarkEditor({item,zone}:{item:ResearchWorkspace["selections"]
     <p>First saved {localTime(item.saved_at,zone)} · {item.evidence.source}. {item.evidence.period} PnL rank {item.evidence.rank??"unranked"}, observed {localTime(item.evidence.observed_at,zone)}.</p>
     {[...(item.first_budget_review && item.first_budget_review.observation_id!==item.budget_review?.observation_id ? [{title:"First budget assessment",review:item.first_budget_review}] : []),...(item.budget_review?[{title:"Last saved budget assessment",review:item.budget_review}]:[])].map(({title,review})=><section key={title}><h3>{title}</h3>
       <p>{outcomes[review.status]} · {amount(review.budget_usd)} USD total · {amount(review.entry_usd)} USD per entry · {review.policy==="hold_to_resolution"?"Hold through resolution":"Exit on a later observed sale"}.</p>
-      <p>{review.reason}</p><p>{review.source} · {localTime(review.observed_at,zone)}{review.market && " · "+review.market}{review.minimum_cost!==null && " · Estimated minimum "+amount(review.minimum_cost)+" USD"}</p></section>)}
+      <p className="assessment-reason">{review.reason}</p><p>{review.source} · Sample acquired {localTime(review.observed_at,zone)}{review.market && " · "+review.market}{review.minimum_cost!==null && " · Estimated minimum "+amount(review.minimum_cost)+" USD"}</p></section>)}
     <form onSubmit={e=>{e.preventDefault();void save(true)}}><label>Bookmark label<input value={draft.label} disabled={busy} maxLength={80} onChange={e=>setEdit({...draft,label:e.target.value})}/></label>
     <label>Research notes<textarea rows={2} maxLength={1000} value={draft.note} disabled={busy} onChange={e=>setEdit({...draft,note:e.target.value})}/></label><div className="research-actions">{changed && <section aria-label="Bookmark changed"><h3>Saved revision {item.revision}</h3>
       <p>Label: {item.label || "None"}</p><p>Notes: {item.note || "None"}</p>

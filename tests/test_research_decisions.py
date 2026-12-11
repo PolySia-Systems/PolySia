@@ -52,12 +52,15 @@ class ResearchDecisions(unittest.TestCase):
                 for fact in facts:
                     self.assertIn(fact, reason)
 
-    def test_expired_cached_observation_keeps_its_receipt_reason(self):
+    def test_expired_observation_records_its_original_decision_clock_and_measured_age(self):
         state = sample(source_ms=NOW-30001)
         first = explore.evaluate_sample(state, "5", "hold_to_resolution", NOW)
         second = explore.evaluate_sample(state, "5", "hold_to_resolution", NOW+1000)
         self.assertEqual(first[0], "insufficient_evidence")
-        self.assertEqual(first, second)
+        self.assertIn("age 30001 ms", first[1])
+        self.assertIn("age 31001 ms", second[1])
+        self.assertNotEqual(first[1],second[1])
+        self.assertEqual(first,explore.evaluate_sample(state, "5", "hold_to_resolution", NOW))
 
     def test_fresh_clocks_explain_each_failed_receipt_order(self):
         for source, received, trade, expected in (
@@ -71,13 +74,40 @@ class ResearchDecisions(unittest.TestCase):
                 state = dict(sample(source_ms=NOW+source, received_ms=NOW+received), trade_at=at(trade))
                 first = explore.evaluate_sample(state, "5", "hold_to_resolution", NOW)
                 self.assertEqual(first[0], "insufficient_evidence")
-                self.assertEqual(explore.evaluate_sample(state, "5", "hold_to_resolution", NOW+100), first)
+                self.assertNotEqual(explore.evaluate_sample(state, "5", "hold_to_resolution", NOW+100)[1], first[1])
                 for fact in (*expected, at(received), "at or after"):
                     self.assertIn(fact, first[1])
                 if received < trade:
                     self.assertIn(at(trade), first[1])
                 if received < source:
                     self.assertIn(at(source), first[1])
+
+    def test_decision_records_spread_separately_from_adverse_price_and_fee(self):
+        state = dict(sample(ask="0.9980", bid="0.9920", ask_size="2.73", depth="2.73", tick="0.0001"),
+                     outcome="No",price="0.9962")
+        status, reason, quote = explore.evaluate_sample(state,"4.18","hold_to_resolution",NOW)
+        self.assertEqual((status,quote),("no_match",None))
+        for fact in ("Leader buy · No", "bid 0.9920", "ask 0.9980 USD/share (2.73 shares)",
+                     "spread 0.0060 USD/share", "Ask minus leader 0.0018 USD/share",
+                     "Allowed increase 0 USD/share", "fee unavailable"):
+            self.assertIn(fact,reason)
+
+    def test_partial_and_absent_book_retain_only_observed_levels(self):
+        state = sample()
+        book = state["book"]
+        del book["bid"],book["bid_size"]
+        for policy, expected in (("hold_to_resolution","insufficient_evidence"),("exit_on_later_sale","observed_fit")):
+            status, reason, _ = explore.evaluate_sample(state,"5",policy,NOW)
+            self.assertEqual(status,expected)
+            for fact in ("bid unavailable","ask 0.5 USD/share (20 shares)","spread unavailable"):
+                self.assertIn(fact,reason)
+        for levels, known in ((dict(bid="0.39",bid_size="3.00"),"bid 0.39 USD/share (3.00 shares)"),
+                              ({},"bid unavailable")):
+            status,reason,quote = explore.evaluate_sample(dict(state,book=None,observed_levels=levels),
+                                                         "5","exit_on_later_sale",NOW)
+            self.assertEqual((status,quote),("insufficient_evidence",None))
+            for fact in (known,"ask unavailable","spread unavailable","Ask minus leader unavailable"):
+                self.assertIn(fact,reason)
 
     def test_scoped_budget_checks(self):
         for state,entry,result in (
