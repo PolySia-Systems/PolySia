@@ -69,10 +69,10 @@ test("retain verified control states and recover a failed same-run refresh", asy
   await page.route(/\/api\/runs(?:\?|$)/, route=>route.fulfill({json:{
     runs:[{...a,gap:false,paused:false},b],next_cursor:null
   }}));
-  let fail = false;
+  let fail = false, abbreviated=false;
   await page.route("**/api/run?run="+a.id,route=>fail
     ? route.fulfill({status:503,json:{error:"Limited test outage"}})
-    : route.fulfill({json:paused}));
+    : route.fulfill({json:abbreviated ? {...paused,config:{...paused.config,leader:"0x…81"}} : paused}));
   await page.goto("/runs");
   const inspect = id=>page.locator('[data-run="'+id+'"]').getByRole("button",{name:"Inspect"});
   const row = page.locator('[data-run="'+a.id+'"]');
@@ -92,7 +92,11 @@ test("retain verified control states and recover a failed same-run refresh", asy
   await expect(page.getByRole("button",{name:"Back to saved runs"})).toBeVisible();
   const retry=page.locator("#run-evidence").getByRole("button",{name:"Retry",exact:true});
   await expect(retry).toBeFocused();
-  fail=false;
+  fail=false;abbreviated=true;
+  await retry.press("Enter");
+  await expect(page.locator("#run-evidence [data-read-status]")).toContainText("incomplete");
+  await expect(page.locator("#run-evidence .wallet-address code")).toHaveText(detail.config.leader);
+  abbreviated=false;
   await retry.press("Enter");
   await expect(heading).toBeFocused();
 });

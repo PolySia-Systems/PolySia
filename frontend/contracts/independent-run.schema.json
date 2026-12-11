@@ -33,7 +33,7 @@
           "minimum": 0,
           "maximum": 8640000000000000
         },
-        "leader": {"type": "string"},
+        "leader": {"type": "string","pattern":"^0x[0-9a-f]{40}$"},
         "policy": {
           "enum": [
             "hold_to_resolution",
