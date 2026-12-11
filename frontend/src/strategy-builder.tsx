@@ -248,10 +248,16 @@ function Editor({session,current,close,requestLeave,notice}:{
         <option value="hold_to_resolution">{exitRules.hold_to_resolution}</option><option value="exit_on_later_sale">{exitRules.exit_on_later_sale}</option></select></label>
     </form>
     <section className="builder-review" aria-labelledby="preview-title"><h3 id="preview-title">Strategy preview</h3>
+      {preview && <div className="preview-sheet">
+        <p className="preview-scope">{reviewed ? "Reviewed simulation limits" : "Previous simulation limits"}</p>
+        <dl><div><dt>Total budget</dt><dd>{preview.definition.budget_usd} <small>USD</small></dd></div>
+          <div><dt>Per entry</dt><dd>{preview.definition.entry_usd} <small>USD</small></dd></div></dl>
+        <div className="preview-policy"><span>Exit rule</span><strong>{exitRules[preview.definition.policy]}</strong></div>
+      </div>}
       <div id="preview" aria-live="polite">
         {!reviewed && <p className={error ? "builder-error" : "hint"}>{error || "Checking the current rules…"}</p>}
         {preview && <>{!reviewed && <p className="hint">Previous preview · <time dateTime={preview.readAt} title={preview.readAt}>{localTime(preview.readAt)}</time></p>}
-          <p>{preview.text}</p></>}
+          <details className="rule-transcript"><summary>Full strategy rules</summary><p>{preview.text}</p></details></>}
       </div>
       {error && <button className="secondary outline" type="button" onClick={()=>{setFailure(null);setAttempt(n=>n+1)}}>Retry preview</button>}
       {changes.length>0 && <section className="draft-changes" aria-label="Proposed revision changes">
@@ -260,6 +266,7 @@ function Editor({session,current,close,requestLeave,notice}:{
           <dt>{change.label}</dt><dd>{change.before} <span aria-label="changes to">→</span> {change.after || "Not entered"}</dd>
         </div>)}</dl>
       </section>}
+      <p className="risk-note"><strong>Simulation risk</strong> The entire allocated simulated stake is at risk.</p>
       <p className="builder-effect">Saving records a draft revision. Existing Shadow runs keep their original revision.</p>
       <details><summary>What happens when I start Shadow?</summary><p>Each run follows one trader with simulated funds. Public monitoring starts when you enable it from the run.</p></details>
     </section></div>

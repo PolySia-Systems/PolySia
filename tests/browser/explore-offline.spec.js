@@ -95,6 +95,14 @@ for(const theme of ["dark","light"]) for(const [screen,width,height] of [["wide"
     const dimensions=await page.evaluate(()=>({body:document.documentElement.scrollWidth,viewport:innerWidth}));
     expect(dimensions.body).toBeLessThanOrEqual(dimensions.viewport);
     console.log("fixture first ranking",theme,screen,Date.now()-started,"ms");
+    if(screen==="wide"){
+      const tracks=page.locator(".leader-table .rank-track");
+      const widths=await tracks.evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().width));
+      expect(widths.length).toBe(rows.length);
+      expect(Math.max(...widths)-Math.min(...widths)).toBeLessThan(1);
+      const negative=page.locator(".leader-table .rank-fill[data-sign=loss]").first();
+      expect(await negative.evaluate(el=>el.getBoundingClientRect().left<=el.previousElementSibling.getBoundingClientRect().left)).toBe(true);
+    }
     await capture(page,info,"discovery");
     await page.getByRole("checkbox",{name:"Compare North Quay"}).check();
     await page.getByRole("checkbox",{name:"Compare CoffeeDespiser"}).check();
@@ -549,4 +557,85 @@ test("external profile follows exact current Predictions evidence",async({page})
   await page.getByRole("button",{name:"Refresh standing"}).click();
   await expect(page.getByText("Standing unavailable.",{exact:false})).toBeVisible();
   await expect(profile).toHaveCount(0);
+});
+
+for(const theme of ["light","dark"]) test("profile keeps comparison scope, metric basis and distinct evidence targets in "+theme,async({browser})=>{
+  const context=await browser.newContext({hasTouch:true,viewport:{width:390,height:844},colorScheme:theme});
+  try {
+    const page=await context.newPage();
+    await fixture(page,theme);
+    const chosen=[rows[1],rows[0]].map(row=>row.address);
+    await page.goto(base+"/trader?address="+rows[2].address+"&compare="+chosen.join(","));
+    const assessment=page.locator(".budget-check").first();
+    await assessment.locator("summary").click();
+    const assess=async(button,addresses)=>{
+      expect(await assessment.locator(".assessment-identities code").allTextContents()).toEqual(addresses);
+      const submitted=page.waitForRequest(r=>r.url().endsWith("/api/research-shortlist"));
+      await assessment.getByRole("button",{name:button,exact:true}).click();
+      expect((await submitted).postDataJSON().addresses).toEqual(addresses);
+      await expect(assessment.locator(".decision-row code")).toHaveText(addresses);
+    };
+    await assess("Check selected traders",chosen);
+    await expect(page.locator(".metric-strip")).toContainText(definitions.pnl.meaning);
+    await expect(page.locator(".history-figure figcaption")).toContainText("Public PnL");
+    await expect(page.locator(".detail-content")).toContainText("Daily observations");
+    const tabs=page.locator(".detail-tabs button");
+    await expect(tabs).toHaveCount(5);
+    for(const width of [320,390]){
+      await page.setViewportSize({width,height:844});
+      await tabs.first().scrollIntoViewIfNeeded();
+      for(const tab of await tabs.all()){
+        const hit=await tab.evaluate(button=>{
+          const rect=button.getBoundingClientRect(),range=document.createRange();
+          range.selectNodeContents(button);
+          const label=range.getBoundingClientRect();
+          return {exclusive:[label.left+1,(rect.left+rect.right)/2,label.right-1].every(x=>document.elementFromPoint(x,(rect.top+rect.bottom)/2)===button),
+            contained:label.left>=rect.left && label.right<=rect.right,visible:rect.left>=0 && rect.right<=innerWidth};
+        });
+        expect(hit).toEqual({exclusive:true,contained:true,visible:true});
+        await tab.tap();await expect(tab).toHaveAttribute("aria-pressed","true");
+      }
+      await tabs.first().focus();
+      for(let i=0;i<5;i++){
+        if(i)await page.keyboard.press("Tab");
+        await expect(tabs.nth(i)).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(tabs.nth(i)).toHaveAttribute("aria-pressed","true");
+      }
+    }
+    await page.goto(base+"/trader?address="+rows[2].address);
+    await assessment.getByText("Check this wallet’s simulation budget",{exact:true}).click();
+    await assess("Check this wallet",[rows[2].address]);
+  } finally {await context.close()}
+});
+
+test("profile presents each provider metric, reported units, and unavailable history",async({page})=>{
+  await fixture(page,"light");
+  const wallet=rows[0].address;
+  for(const [family,period,basis,pnlUnit,volumeUnit] of [
+    ["combos","all","Lifetime realized PnL. Combos category only.","USDC","unavailable"],
+    ["perps","week","Realized PnL after trading fees and including funding. Excludes unrealized gains.","USD","USD notional"],
+  ]){
+    const provider=family+" provider fixture";
+    await page.route("**/api/explore-wallet?**",route=>route.fulfill({json:{...general,family,category:null,period,address:wallet,source:provider,
+      definitions:{pnl:{id:family+".pnl",unit:pnlUnit,meaning:basis},volume:{id:family+".volume",unit:volumeUnit,meaning:"Volume coverage for "+family}},
+      rows:[{...rows[0],pnl:null,volume:null}],observation_id:null}}));
+    const coverage=family==="perps"?"Unavailable in the public account contract.":"One-month view, source fidelity 1d. Wallet cumulative realized Combos only.";
+    await page.route("**/api/explore-detail?**",route=>route.fulfill({json:{...stamp,family,address:wallet,panel:"history",coverage,source:provider,
+      reason:family==="perps"?"Authenticated account access required.":null,next_cursor:null,rows:family==="perps"?[]:
+        ["1.00","-0.18"].map((value,i)=>({label:"Cumulative realized PnL",at:"2026-12-0"+(i+1)+"T00:00:00Z",value,unit:pnlUnit,market:null,action:null}))}}));
+    await page.goto(base+"/trader?family="+family+"&period="+period+"&address="+wallet+"&compare="+wallet);
+    const standing=page.locator(".metric-strip"),compare=page.locator("#compare-traders"),history=page.locator(".detail-content");
+    await expect(standing).toContainText(basis);await expect(standing).toContainText("PnL · "+pnlUnit);
+    await expect(standing).toContainText("Volume · "+volumeUnit);await expect(standing).toContainText("Unavailable");
+    await expect(compare).toContainText(basis);await expect(compare).toContainText(provider);
+    await expect(history).toContainText(coverage);await expect(history).toContainText(provider);
+    await expect(page.locator(".budget-check")).toHaveCount(0);
+    if(family==="perps"){
+      await expect(history).toContainText("Authenticated account access required.");await expect(history.locator("figure")).toHaveCount(0);
+    }else{
+      await expect(history.locator("figcaption")).toContainText("Cumulative realized PnL · USDC");
+    }
+    await page.unroute("**/api/explore-wallet?**");await page.unroute("**/api/explore-detail?**");
+  }
 });

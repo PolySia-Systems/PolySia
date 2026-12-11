@@ -9,7 +9,7 @@ import type {ResearchShortlist,ResearchWorkspace} from "./generated/types";
 import type {Launch} from "./research";
 const outcomes={observed_fit:"Observed sample fit",no_match:"No match",insufficient_evidence:"Insufficient evidence"};
 const explain=(error:unknown)=>error instanceof Error ? error.message : "The request was interrupted. Read the current workspace before trying again.";
-export function BudgetCheck({workspace,selected,scope,launch}:{workspace:ResearchWorkspace;selected:string[];scope:Scope;launch:Launch}) {
+export function BudgetCheck({workspace,selected,scope,launch,profileOnly=false}:{workspace:ResearchWorkspace;selected:string[];scope:Scope;launch:Launch;profileOnly?:boolean}) {
   const client=useQueryClient();
   const [{budget_usd,entry_usd,policy},setBudget]=useState<Budget>(()=>{const {budget_usd,entry_usd,policy}=workspace.preferences;return {budget_usd,entry_usd,policy}});
   const [receipt,setReceipt]=useState<{key:string;result:ResearchShortlist}|null>(null),[busy,setBusy]=useState(""),[notice,setNotice]=useState("");
@@ -56,14 +56,14 @@ export function BudgetCheck({workspace,selected,scope,launch}:{workspace:Researc
       launch(origin,{address,name:reading.rows[0]?.name||address},undefined,"edit",{...workspace.preferences,budget_usd:result.budget_usd,entry_usd:result.entry_usd,policy:result.policy});
     } catch(error){setNotice(explain(error));void client.invalidateQueries({queryKey:workspaceQuery.queryKey})}finally{setBusy("")}
   }
-  return <details className="budget-check"><summary><SlidersHorizontal aria-hidden="true"/>Check a simulation budget</summary>
+  return <details className="budget-check"><summary><SlidersHorizontal aria-hidden="true"/>{profileOnly ? "Check this wallet’s simulation budget" : "Check a simulation budget"}</summary>
     <p>Rank alone cannot establish budget fit. Check recent sampled Predictions buys against these limits.</p>
     <div className="assessment-identities">{selected.length ? selected.map(wallet=><code key={wallet}>{wallet}</code>) : <p>Select a trader in the rankings to check a budget.</p>}</div><form onSubmit={e=>{e.preventDefault();void check()}}><div className="budget-fields">
       <label>Total simulation budget (USD)<input type="number" step=".01" min=".01" required value={budget_usd} onChange={e=>setBudget({...settings,budget_usd:e.target.value})}/></label>
       <label>Per-entry allowance (USD)<input type="number" step=".01" min=".01" required value={entry_usd} onChange={e=>setBudget({...settings,entry_usd:e.target.value})}/></label>
       <label>Simulation exit rule<select value={policy} onChange={e=>setBudget({...settings,policy:e.target.value==="exit_on_later_sale"?"exit_on_later_sale":"hold_to_resolution"})}><option value="hold_to_resolution">Hold through resolution</option><option value="exit_on_later_sale">Exit on a later observed sale</option></select></label></div>
-      <div className="research-actions"><Button type="submit" disabled={!selected.length || !!busy}>{busy==="check"?"Checking…":"Check selected traders"}</Button>
-      <Button type="button" variant="outline" disabled={!!busy} onClick={e=>{if(e.currentTarget.form?.reportValidity())void persist()}}>Save preferences</Button><span>{selected.length} selected</span></div></form>
+      <div className="research-actions"><Button type="submit" disabled={!selected.length || !!busy}>{busy==="check"?"Checking…":profileOnly?"Check this wallet":"Check selected traders"}</Button>
+      <Button type="button" variant="outline" disabled={!!busy} onClick={e=>{if(e.currentTarget.form?.reportValidity())void persist()}}>Save preferences</Button><span>{profileOnly ? "Profile wallet only" : selected.length+" selected"}</span></div></form>
     {notice && <p role="status">{notice}</p>}
     {result && <section aria-label="Budget assessment"><h3>{result.eligible ? "Observed budget fit" : result.unknown ? "Insufficient evidence" : "No match in this selection"}</h3>
       <p>{result.considered} assessed · {result.eligible} observed fit · {result.excluded} excluded · {result.unknown} unknown. {result.universe}</p>

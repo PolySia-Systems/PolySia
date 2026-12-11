@@ -3,10 +3,10 @@ import {ChartColumn} from "lucide-react";
 import {addressName,amount,type Row} from "./research-api";
 import {signedAmount} from "./display-format";
 
-type Props={rows:Row[];unit:string;active?:string;onInspect:(address:string)=>void};
+type Props={rows:Row[];unit:string;scopeLabel:string;meaning:string;active?:string;onInspect:(address:string)=>void};
 const limit=12;
 
-export function RankDistribution({rows,unit,active,onInspect}:Props) {
+export function RankDistribution({rows,unit,scopeLabel,meaning,active,onInspect}:Props) {
   const [pointer,setPointer]=useState<string|null>(null);
   const sample=rows.slice(0,limit);
   const known=sample.filter(row=>row.pnl!==null && Number.isFinite(Number(row.pnl)));
@@ -21,7 +21,9 @@ export function RankDistribution({rows,unit,active,onInspect}:Props) {
   const readout=sample.find(row=>row.address===pointer) ?? sample.find(row=>row.address===active) ?? known[0];
   return <section className="distribution" aria-labelledby="distribution-title">
     <header className="card-title"><ChartColumn aria-hidden="true"/><h2 id="distribution-title">PnL by ranking</h2></header>
-    <p className="chart-caption">First {sample.length} loaded · {unit}</p>
+    <p className="chart-caption">{scopeLabel} · First {sample.length} loaded · {unit}</p>
+    <div className="point-reading"><span>Rank {readout.rank??"unavailable"} · {addressName(readout)}</span>
+      <strong>{signedAmount(readout.pnl)} <small>{unit}</small></strong></div>
     <div className="distribution-plot" onMouseLeave={()=>setPointer(null)} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))setPointer(null)}} style={{"--zero":baseline+"%"} as CSSProperties}>
       <div aria-hidden="true" className="distribution-zero"/>
       {sample.map(row=>{
@@ -35,7 +37,8 @@ export function RankDistribution({rows,unit,active,onInspect}:Props) {
         </button>;
       })}
     </div>
-    <div className="plot-range">Scale · {amount(lo===0?"0":min.pnl)} to {amount(hi===0?"0":max.pnl)} {unit}</div>
-    <div className="point-reading"><span><i aria-hidden="true"/>Rank {readout.rank??"unavailable"} · {addressName(readout)}</span><strong>{signedAmount(readout.pnl)} {unit}</strong></div>
+    <div className="plot-ranks" aria-hidden="true"><span>Rank {sample[0].rank??"—"}</span><span>Rank {sample.at(-1)?.rank??"—"}</span></div>
+    <div className="plot-range"><p>{meaning}</p>Scale · {amount(lo===0?"0":min.pnl)} to {amount(hi===0?"0":max.pnl)} {unit}</div>
+
   </section>;
 }

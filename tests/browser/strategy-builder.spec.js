@@ -27,7 +27,9 @@ test("preview outage retains the verified rules, identity and draft inputs",asyn
   }
   outage=false;
   await page.getByRole("button",{name:"Retry preview"}).click();
-  await expect(page.locator("#preview")).toHaveText("Verified rules for 85.50 USD.");
+  await expect(page.locator(".preview-sheet")).toContainText("85.50 USD");
+  await page.getByText("Full strategy rules",{exact:true}).click();
+  await expect(page.locator(".rule-transcript p")).toHaveText("Verified rules for 85.50 USD.");
   await expect(page.locator("#editor")).toContainText(address);
   await page.getByRole("button",{name:"Close editor"}).click();
   const discard=page.getByRole("dialog",{name:"Discard draft changes?"});

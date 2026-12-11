@@ -11,8 +11,8 @@ import type {ResearchDetail,ResearchStanding,ResearchWorkspace} from "./generate
 import "./research.css";
 import {WalletMark} from "./wallet-mark";
 import {RankDistribution} from "./rank-distribution";
-import {signedAmount} from "./display-format";
-import {ChartNoAxesColumn,ChevronRight,Layers} from "lucide-react";
+import {amountSign,signedAmount} from "./display-format";
+import {ChartNoAxesColumn} from "lucide-react";
 import "./research-workspace.css";
 const HistoryChart=lazy(()=>import("./research-chart"));
 class ChartBoundary extends Component<{children:ReactNode},{failed:boolean}> {
@@ -64,6 +64,7 @@ function ProfileSearch({scope,selected,term}:{scope:Scope;selected:string[];term
 type Shared={scope:Scope;selected:string[];toggle:(address:string)=>void;zone:string};
 type Surface={workspace:Work;launch:Launch};
 const defaults=(period:Scope["period"]):Scope=>({family:"predictions",category:"overall",period,sort:"pnl"});
+const scopeLabel=(scope:Scope)=>[families[scope.family],scope.family==="predictions" && topics[scope.category??"overall"],periods[scope.period]].filter(Boolean).join(" · ");
 const searchTerm=(params:URLSearchParams)=>params.get("q")?.trim()??"";
 function Discovery({scope,selected,toggle,zone,workspace,launch,ready,term,filter,inspect}:Shared&Surface&{
   ready:boolean;term:string;inspect:(address:string)=>void;filter:(next:Scope)=>void;
@@ -90,9 +91,9 @@ function Discovery({scope,selected,toggle,zone,workspace,launch,ready,term,filte
       restored.current=true;
     }
   },[rows,returnWallet,pages.isPending,pages.isFetching]);
-  return <><div className="research-breadcrumb"><Layers aria-hidden="true"/>Workspace <ChevronRight aria-hidden="true"/> Discovery</div>
+  return <>
     <header className="discovery-heading"><div><h1>Trader discovery</h1>
-      <p>Inspect public standings and compare {families[scope.family]} traders.</p></div>
+      <p>{families[scope.family]} · {periods[scope.period]} · {scope.family==="predictions" ? topics[scope.category??"overall"]+" category" : "Public standings"}</p></div>
       <ProfileSearch scope={scope} selected={selected} term={term}/></header>
     <div className="research-layout"><section className="research-panel ranking-panel" aria-labelledby="rankings-title"><header className="panel-title">
       <div><h2 id="rankings-title" tabIndex={-1}><ChartNoAxesColumn aria-hidden="true"/>Public rankings</h2>{first && <p className="ranking-count">
@@ -112,18 +113,19 @@ function Discovery({scope,selected,toggle,zone,workspace,launch,ready,term,filte
       </button>
       {filtered && <Button variant="link" onClick={()=>filter(baseline)}>Reset filters</Button>}</div>
 
+      {first && <div className="source-line"><p className="coverage">{scopeLabel(scope)} · {first.definitions.pnl.meaning}</p><Stamp data={first} zone={zone}/></div>}
       {first && <BoardTable rows={rows} definitions={first.definitions} selected={selected} active={active?.address} change={toggle} inspect={inspect} href={href}/>}
       {pages.isLoading && <p className="loading-state" role="status">Loading public rankings…</p>}
       {first && !rows.length && <p className="panel-copy">No traders were returned for these filters. Change a filter or search for a public profile.</p>}
       {pages.isFetchNextPageError && pages.error && "status" in pages.error && [400,409].includes(Number(pages.error.status)) ?
         <div className="research-error" role="alert">{pages.error.message} <Button variant="outline" onClick={()=>void pages.refetch()}>Reload first page</Button></div> :
         <Notice error={pages.error} retry={()=>void (pages.isFetchNextPageError?pages.fetchNextPage():pages.refetch())}/>}
-      {first && <footer className="table-foot"><div><span>{first.coverage}</span><Stamp data={first} zone={zone}/></div>{pages.hasNextPage && <Button variant="outline" disabled={pages.isFetching} onClick={()=>void pages.fetchNextPage()}>Load more</Button>}</footer>}
+      {first && <footer className="table-foot"><div><span>{first.coverage}</span></div>{pages.hasNextPage && <Button variant="outline" disabled={pages.isFetching} onClick={()=>void pages.fetchNextPage()}>Load more</Button>}</footer>}
       {last && (last.stale || pages.isError) && <p className="panel-copy" role="status">Showing the last available rows for this scope.</p>}</section>
       <aside className="research-side">
-      {first && rows.length>0 && <RankDistribution rows={rows} unit={first.definitions.pnl.unit} active={active?.address} onInspect={inspect}/>}
-      <Comparison scope={scope} selected={selected} toggle={toggle} zone={zone}/>
-      {scope.family==="predictions" && workspace && <BudgetCheck workspace={workspace} selected={selected} scope={scope} launch={launch}/>}
+      {first && rows.length>0 && <RankDistribution rows={rows} scopeLabel={scopeLabel(scope)} meaning={first.definitions.pnl.meaning} unit={first.definitions.pnl.unit} active={active?.address} onInspect={inspect}/>}
+      <div className="research-decisions"><Comparison scope={scope} selected={selected} toggle={toggle} zone={zone}/>
+      {scope.family==="predictions" && workspace && <BudgetCheck workspace={workspace} selected={selected} scope={scope} launch={launch}/>}</div>
       {first && <details className="scope-notes"><summary>Scope and definitions</summary><dl><div><dt>PnL · {first.definitions.pnl.unit}</dt><dd>{first.definitions.pnl.meaning}</dd></div><div><dt>Volume · {first.definitions.volume.unit}</dt><dd>{first.definitions.volume.meaning}</dd></div></dl><p>{first.coverage}</p></details>}</aside></div>
       </>;
 
@@ -140,19 +142,19 @@ function Comparison({scope,selected,toggle,zone}:Shared) {
   const values=plotted.map(Number);
   const min=Math.min(0,...values),max=Math.max(0,...values),span=max-min;
   return <section className="compare-panel" id="compare-traders" tabIndex={-1} aria-labelledby="compare-title">
-    <h2 id="compare-title"><GitCompareArrows aria-hidden="true"/>Compare traders</h2>
-    {!selected.length ? <p>Use the checkboxes in the rankings to compare up to three traders.</p> : <>
-    <p>{families[scope.family]} · {scope.family==="predictions" && (topics[scope.category??"overall"]+" · ")}{periods[scope.period]} · Official PnL standing</p>
+    <header className="compare-heading"><h2 id="compare-title"><GitCompareArrows aria-hidden="true"/>Compare traders</h2><span aria-label={selected.length+" of 3 traders selected"}>{selected.length} / 3</span></header>
+    {!selected.length ? <p>Select up to three wallets to compare their standing and reported amounts.</p> : <>
+    <p>{scopeLabel(scope)} · Official PnL standing</p>{base && <p>{base.pnl.meaning}</p>}
     <div className="comparison-list">{selected.map((addr,i)=>{
       const q=data[i],s=q.data,r=s?.rows[0];
       const name=addressName(r??{address:addr,name:""});
       const compatible=s && comparable(s);
       return <article className="comparison-row" key={addr}>
-        <header><a href={link("/trader",scope,selected,{address:addr})}>{name}</a>
+        <header><div className="trader-identity"><WalletMark address={addr}/><a href={link("/trader",scope,selected,{address:addr})}>{name}</a></div>
           <Button variant="link" onClick={()=>toggle(addr)}>Remove<span className="sr-only"> {name}</span></Button></header>
         {compatible ? <><dl>
           <div><dt>PnL rank</dt><dd>{r?.rank ? "#"+r.rank : "Unranked"}</dd></div>
-          <div><dt>PnL · {s.definitions.pnl.unit}</dt><dd>{signedAmount(r?.pnl)}</dd></div>
+          <div><dt>PnL · {s.definitions.pnl.unit}</dt><dd data-sign={amountSign(r?.pnl)}>{signedAmount(r?.pnl)}</dd></div>
           <div><dt>Volume · {s.definitions.volume.unit}</dt><dd>{amount(r?.volume)}</dd></div>
         </dl>
           {values.length>1 && span>0 && r?.pnl!=null && Number.isFinite(Number(r.pnl)) &&
@@ -160,7 +162,7 @@ function Comparison({scope,selected,toggle,zone}:Shared) {
               <i className="zero" style={{left:(0-min)/span*100+"%"}}/>
               <i className="comparison-fill" data-negative={Number(r.pnl)<0} style={{left:(Math.min(0,Number(r.pnl))-min)/span*100+"%",width:Math.abs(Number(r.pnl))/span*100+"%"}}/>
             </div>}
-          <Stamp data={s} zone={zone}/></> : s && <p>These metric definitions differ. Compare each profile separately.</p>}
+          <p className="coverage">{s.coverage}</p>{r?.volume==null && <p className="coverage">{s.definitions.volume.meaning}</p>}<Stamp data={s} zone={zone}/></> : s && <p>These metric definitions differ. Compare each profile separately.</p>}
         {q.isLoading && <p role="status">Reading standing…</p>}<Notice error={q.error} retry={()=>void q.refetch()}/>
       </article>})}</div>{values.length>1 && span>0 && <p className="plot-scale">Shared PnL scale · {amount(min===0?"0":plotted[values.indexOf(min)])} to {amount(max===0?"0":plotted[values.indexOf(max)])} {base?.pnl.unit}</p>}</>}</section>;
 }
@@ -170,9 +172,9 @@ function DetailPanel({family,address,zone}:{family:Scope["family"];address:strin
     queryFn:({signal,pageParam})=>detail(family,address,panel,pageParam,signal),getNextPageParam:last=>last.next_cursor});
   const page=q.data?.pages[0],rows=q.data?.pages.flatMap(p=>p.rows)??[];
   return <section className="research-panel"><div className="panel-title"><h2>Trader evidence</h2></div>
-    <div className="detail-tabs" aria-label="Evidence type">{Object.entries(panels).map(([v,l])=><button type="button" key={v} aria-pressed={v===panel} onClick={()=>setPanel(v as typeof panel)}>{l}</button>)}</div>
+    <div className="detail-tabs" role="group" aria-label="Evidence type">{Object.entries(panels).map(([v,l])=><button type="button" key={v} aria-pressed={v===panel} onClick={()=>setPanel(v as typeof panel)}>{l}</button>)}</div>
     <Notice error={q.error} retry={()=>void (q.isFetchNextPageError?q.fetchNextPage():q.refetch())}/>{q.isLoading && <p className="loading-state" role="status">Reading {panels[panel].toLowerCase()}…</p>}
-    {page && <div className="detail-content"><p>{page.coverage}</p>{page.reason && <p>{page.reason}</p>}
+    {page && <div className="detail-content"><p>{families[family]} · {page.coverage}</p>{page.reason && <p>{page.reason}</p>}
       {panel==="history" && <ChartBoundary><Suspense fallback={<p>Loading chart…</p>}><HistoryChart rows={rows} zone={zone}/></Suspense></ChartBoundary>}
       {!rows.length && !page.reason && <p>No observations returned for this panel.</p>}
       {!!rows.length && <details open={panel!=="history"} key={panel}><summary>{panel==="history" ? "Exact observations" : "Reported records"} ({rows.length})</summary><div className="scroll-table"><table><thead><tr><th>Market or measure</th><th>Value</th><th>Time</th></tr></thead><tbody>{rows.map((r,i)=><tr key={i}><td>{r.label}{r.market && r.market!==r.label && <small>{r.market}</small>}{r.action && <small>{r.action}</small>}</td><td>{amount(r.value)} {r.unit}</td><td>{r.at ? localTime(r.at,zone) : "Unavailable"}</td></tr>)}</tbody></table></div></details>}
@@ -209,19 +211,21 @@ function Profile({scope,selected,toggle,zone,workspace,launch,params,back}:Surfa
   const identity=useRef<HTMLHeadingElement>(null);
   useEffect(()=>{if(history.state?.researchProfile)identity.current?.focus()},[address]);
   return <><a className="back-link" onClick={event=>{if(history.state?.researchProfile && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey){event.preventDefault();back()}}} href={fromSaved ? "/saved" : link("/",scope,selected,params.has("q")?{q:params.get("q")!}:{})}><ArrowLeft/>{fromSaved ? "Back to saved workspace" : "Back to discovery"}</a>
-    {!addressPattern.test(address) ? <p role="alert">This profile needs a valid public wallet address.</p> : <><header className="research-heading profile-heading"><WalletMark address={address}/><div><h1 tabIndex={-1} ref={identity}>{name}</h1><p>{families[scope.family]} trader · {periods[scope.period]} standing</p></div></header>
+    {!addressPattern.test(address) ? <p role="alert">This profile needs a valid public wallet address.</p> : <><header className="research-heading profile-heading"><WalletMark address={address}/><div><h1 tabIndex={-1} ref={identity}>{name}</h1><p>{scopeLabel(scope)} standing</p></div></header>
     <div className="identity-line"><code>{address}</code><Button variant="outline" onClick={()=>void copyAddress()}><Copy aria-hidden="true"/>Copy wallet address</Button>
     {providerProfile && <a href={providerProfile} rel="noreferrer" target="_blank">Public profile <ExternalLink/></a>}</div>
     <Notice error={q.error} retry={()=>void q.refetch()}/>{q.isLoading && <p className="loading-state" role="status">Reading the public standing…</p>}
-    {s && <><dl className="metric-strip"><div><dt>Official PnL rank</dt><dd>{r?.rank ? "#"+r.rank : "Unranked"}</dd></div><div><dt>PnL · {s.definitions.pnl.unit}</dt><dd className={r?.pnl?.startsWith("-") ? "loss" : r?.pnl && /[1-9]/.test(r.pnl) ? "gain" : ""}>{signedAmount(r?.pnl)}</dd></div><div><dt>Volume · {s.definitions.volume.unit}</dt><dd>{amount(r?.volume)}</dd></div></dl>
-    <p className="coverage">{s.coverage}</p><Stamp data={s} zone={zone}/><div className="research-actions">
+    {s && <><dl className="metric-strip"><div><dt>Official PnL rank</dt><dd>{r?.rank ? "#"+r.rank : "Unranked"}</dd></div><div><dt>PnL · {s.definitions.pnl.unit}</dt><dd><span data-sign={amountSign(r?.pnl)}>{signedAmount(r?.pnl)}</span><small>{s.definitions.pnl.meaning}</small></dd></div><div><dt>Volume · {s.definitions.volume.unit}</dt><dd>{amount(r?.volume)}<small>{s.definitions.volume.meaning}</small></dd></div></dl>
+    <div className="standing-tools"><div><p className="coverage">{s.coverage}</p><Stamp data={s} zone={zone}/></div><div className="research-actions">
       {!bookmark && <Button disabled={pending || !s.observation_id || !workspace} onClick={()=>void save(s)}><Bookmark/>{pending?"Saving…":"Save trader"}</Button>}
       {saved && <a className="saved-link" href={"/saved#"+bookmarkAnchor(scope.family,address)}><Check aria-hidden="true"/>View saved trader</a>}
       {saved && scope.family==="predictions" && (drafts.length>1 ? <a href="/saved">View {drafts.length} drafts</a> : <Button onClick={e=>launch(e.currentTarget,{address,name},drafts[0])}>{drafts.length ? "Edit draft" : "Open Strategy Builder"}<ArrowRight/></Button>)}
-      <Button variant="outline" disabled={!selected.includes(address) && selected.length>=3} onClick={()=>toggle(address)}><GitCompareArrows/>{selected.includes(address)?"Remove from comparison":"Add to comparison"}</Button></div></>}
-      {s && <Button variant="link" disabled={q.isFetching} onClick={()=>void q.refetch()}>Refresh standing</Button>}
+      <Button variant="outline" disabled={!selected.includes(address) && selected.length>=3} onClick={()=>toggle(address)}><GitCompareArrows/>{selected.includes(address)?"Remove from comparison":"Add to comparison"}</Button>
+      <Button variant="link" disabled={q.isFetching} onClick={()=>void q.refetch()}>Refresh standing</Button></div></div></>}
       <p role="status">{message}</p>
-      {s && workspace && scope.family==="predictions" && <BudgetCheck workspace={workspace} selected={[address]} scope={scope} launch={launch}/>}{bookmark && <BookmarkEditor item={bookmark} zone={zone}/>}<div className="research-layout"><DetailPanel family={scope.family} address={address} zone={zone}/><Comparison scope={scope} selected={selected} toggle={toggle} zone={zone}/></div></>}</>;
+      <div className="research-layout"><DetailPanel family={scope.family} address={address} zone={zone}/>
+      <aside className="research-side"><div className="research-decisions"><Comparison scope={scope} selected={selected} toggle={toggle} zone={zone}/>
+      {workspace && scope.family==="predictions" && (selected.length>0 || s) && <BudgetCheck key={selected.length ? "comparison" : address} workspace={workspace} profileOnly={!selected.length} selected={selected.length ? selected : [address]} scope={scope} launch={launch}/>}{bookmark && <BookmarkEditor item={bookmark} zone={zone}/>}</div></aside></div></>}</>;
 }
 const bookmarkAnchor=(family:Scope["family"],address:string)=>"saved-"+family+"-"+address;
 function Saved({workspace,launch}:Surface) {
