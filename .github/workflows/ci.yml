@@ -79,6 +79,14 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_NAME="$RUNNER_TEMP/executed.json" \
             npm test -- --grep-invert @public-provider --reporter=line,json
           node required-results.js "$RUNNER_TEMP/collected.json" "$RUNNER_TEMP/executed.json"
+      - name: Retain failed synthetic visual comparisons
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: research-visual-comparisons
+          path: ${{ runner.temp }}/polysia-release/tests/browser/test-results/explore-offline-*/**/standing-*.png
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Release CI resources
         if: always()
         run: |
