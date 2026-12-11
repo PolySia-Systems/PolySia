@@ -230,7 +230,7 @@ function Profile({scope,selected,toggle,zone,workspace,launch,params,back}:Surfa
       <p role="status">{message}</p>
       <div className="research-layout"><DetailPanel family={scope.family} address={address} zone={zone}/>
       <aside className="research-side"><div className="research-decisions"><Comparison scope={scope} selected={selected} toggle={toggle} zone={zone}/>
-      {workspace && scope.family==="predictions" && (selected.length>0 || s) && <BudgetCheck key={selected.length ? "comparison" : address} workspace={workspace} profileOnly={!selected.length} selected={selected.length ? selected : [address]} scope={scope} launch={launch}/>}{bookmark && <BookmarkEditor item={bookmark} zone={zone}/>}</div></aside></div></>}</>;
+      {workspace && scope.family==="predictions" && (selected.length>0 || s) && <BudgetCheck key={selected.length ? "comparison" : address} workspace={workspace} profileOnly={!selected.length} selected={selected.length ? selected : [address]} scope={scope} launch={launch}/>}{bookmark && <BookmarkEditor key={bookmark.family+bookmark.address} item={bookmark} zone={zone}/>}</div></aside></div></>}</>;
 }
 const bookmarkAnchor=(family:Scope["family"],address:string)=>"saved-"+family+"-"+address;
 function Saved({workspace,launch}:Surface) {

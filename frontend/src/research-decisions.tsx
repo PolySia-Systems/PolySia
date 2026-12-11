@@ -77,21 +77,35 @@ export function BudgetCheck({workspace,selected,scope,launch,profileOnly=false}:
   </details>;
 }
 export function BookmarkEditor({item,zone}:{item:ResearchWorkspace["selections"][number];zone:string}) {
-  const [label,setLabel]=useState(item.label),[note,setNote]=useState(item.note),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
+  const [edit,setEdit]=useState<Pick<typeof item,"label"|"note"|"revision">|null>(null);
+  const [busy,setBusy]=useState(false),[message,setMessage]=useState("");
+  const draft=edit??item, changed=draft.revision!==item.revision;
   const client=useQueryClient();
   async function save(visible:boolean) {
+    if (busy || changed) return;
     setBusy(true);setMessage("");
-    try{await editBookmark(item,{label,note,visible});await client.invalidateQueries({queryKey:workspaceQuery.queryKey});setMessage(visible?"Bookmark saved.":"Bookmark hidden. Existing drafts and runs are retained.")}
-    catch(error){setMessage(explain(error));await client.invalidateQueries({queryKey:workspaceQuery.queryKey})}finally{setBusy(false)}
+    try {
+      await editBookmark(item,{label:draft.label,note:draft.note,visible});
+      await client.invalidateQueries({queryKey:workspaceQuery.queryKey});
+      setEdit(null);
+      setMessage(visible?"Bookmark saved.":"Bookmark hidden. Existing drafts and runs are retained.");
+    } catch(error) {
+      setMessage(explain(error));
+      await client.invalidateQueries({queryKey:workspaceQuery.queryKey});
+    } finally {setBusy(false)}
   }
   return <details className="budget-check"><summary><Bookmark aria-hidden="true"/>{item.visible?"Saved observation and notes":"Hidden bookmark"}</summary>
     <p>First saved {localTime(item.saved_at,zone)} · {item.evidence.source}. {item.evidence.period} PnL rank {item.evidence.rank??"unranked"}, observed {localTime(item.evidence.observed_at,zone)}.</p>
     {[...(item.first_budget_review && item.first_budget_review.observation_id!==item.budget_review?.observation_id ? [{title:"First budget assessment",review:item.first_budget_review}] : []),...(item.budget_review?[{title:"Last saved budget assessment",review:item.budget_review}]:[])].map(({title,review})=><section key={title}><h3>{title}</h3>
       <p>{outcomes[review.status]} · {amount(review.budget_usd)} USD total · {amount(review.entry_usd)} USD per entry · {review.policy==="hold_to_resolution"?"Hold through resolution":"Exit on a later observed sale"}.</p>
       <p>{review.reason}</p><p>{review.source} · {localTime(review.observed_at,zone)}{review.market && " · "+review.market}{review.minimum_cost!==null && " · Estimated minimum "+amount(review.minimum_cost)+" USD"}</p></section>)}
-    <form onSubmit={e=>{e.preventDefault();void save(true)}}><label>Bookmark label<input value={label} maxLength={80} onChange={e=>setLabel(e.target.value)}/></label>
-    <label>Research notes<textarea rows={2} maxLength={1000} value={note} onChange={e=>setNote(e.target.value)}/></label><div className="research-actions"><Button disabled={busy} type="submit">{item.visible?"Save notes":"Restore bookmark"}</Button>
-    {item.visible && <Button variant="outline" type="button" disabled={busy} onClick={()=>void save(false)}>Hide bookmark</Button>}</div></form>{message && <p role="status">{message}</p>}
+    <form onSubmit={e=>{e.preventDefault();void save(true)}}><label>Bookmark label<input value={draft.label} disabled={busy} maxLength={80} onChange={e=>setEdit({...draft,label:e.target.value})}/></label>
+    <label>Research notes<textarea rows={2} maxLength={1000} value={draft.note} disabled={busy} onChange={e=>setEdit({...draft,note:e.target.value})}/></label><div className="research-actions">{changed && <section aria-label="Bookmark changed"><h3>Saved revision {item.revision}</h3>
+      <p>Label: {item.label || "None"}</p><p>Notes: {item.note || "None"}</p>
+      <Button type="button" variant="outline" onClick={()=>setEdit(null)}>Use saved version</Button>
+      <Button type="button" variant="outline" onClick={()=>setEdit({...draft,revision:item.revision})}>Keep my edits</Button></section>}
+    <Button disabled={busy || changed} type="submit">{item.visible?"Save notes":"Restore bookmark"}</Button>
+    {item.visible && <Button variant="outline" type="button" disabled={busy || changed} onClick={()=>void save(false)}>Hide bookmark</Button>}</div></form>{message && <p role="status">{message}</p>}
   </details>;
 }
 export function DisplaySettings({workspace}:{workspace:ResearchWorkspace}) {

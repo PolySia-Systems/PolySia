@@ -45,7 +45,8 @@ async function fixture(page,appearance) {
       return route.fulfill({json:{budget_usd,entry_usd,policy,universe:"Only the explicitly selected Predictions wallets.",considered:addresses.length,eligible:0,excluded:0,unknown:addresses.length,results:addresses.map(address=>({address,status:"insufficient_evidence",reason:"The sampled quote has expired.",sample:null}))}});
     }
     if(api==="selection-edit") {
-      const b=route.request().postDataJSON();const s=workspace.selections.find(s=>s.address===b.address && s.family===b.family);Object.assign(s,b,{revision:b.revision+1});
+      const b=route.request().postDataJSON();const s=workspace.selections.find(s=>s.address===b.address && s.family===b.family);if(s.revision!==b.revision) return route.fulfill({status:409,json:{error:"This saved selection changed. Reload the workspace."}});
+      Object.assign(s,b,{revision:b.revision+1});
       return route.fulfill({json:{address:s.address,family:s.family,name:s.name,visible:s.visible,revision:s.revision}});
     }
     if(api==="selection"){const b=route.request().postDataJSON();state.writes.push(api);const r=rows.find(v=>v.address===b.address);const saved={address:r.address,name:r.name,revision:1,visible:true,family:"predictions"};workspace.selections.push({...saved,label:"",note:"",evidence:{...stamp,...r,period:"week"},saved_at:stamp.observed_at});return route.fulfill({json:saved})}
@@ -374,6 +375,27 @@ test("rediscovery reflects visible bookmarks and names collapsed filters without
   await expect(standing).not.toContainText("Saved");
   await expect(result).not.toContainText("Saved");
   expect(state.writes).toEqual(["selection"]);
+});
+
+test("a conflicting bookmark edit retains both notes for deliberate reconciliation",async({page})=>{
+  const state=await fixture(page,"light");
+  await page.goto(base+"/trader?address="+rows[0].address);
+  await page.getByRole("button",{name:"Save trader",exact:true}).click();
+  await page.getByText("Saved observation and notes",{exact:true}).click();
+  const notes=page.getByLabel("Research notes");
+  await notes.fill("My retained draft");
+  Object.assign(state.workspace.selections[0],{revision:2,note:"Saved by the other editor",label:"Verified label"});
+  const save=page.getByRole("button",{name:"Save notes"});
+  await save.click();
+  await expect(save).toBeDisabled();
+  await expect(notes).toHaveValue("My retained draft");
+  await expect(page.getByRole("region",{name:"Bookmark changed"})).toContainText("Saved by the other editor");
+  await page.getByRole("button",{name:"Use saved version"}).click();
+  await expect(notes).toHaveValue("Saved by the other editor");
+  await notes.fill("Reconciled note");
+  await save.click();
+  await expect(page.getByText("Bookmark saved.",{exact:true})).toBeVisible();
+  expect(state.workspace.selections[0]).toMatchObject({revision:3,note:"Reconciled note",label:"Verified label"});
 });
 
 test("closing and switching protect edits; a lost save response verifies only its own revision",async({page})=>{
