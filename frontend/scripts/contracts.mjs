@@ -16,7 +16,7 @@ const directory = JSON.parse(await readFile("contracts/run-directory-v1.schema.j
 const savedDraft = JSON.parse(await readFile("contracts/strategy-draft-v1.schema.json", "utf8"));
 const jointForward = JSON.parse(await readFile("contracts/joint-forward-v1.schema.json", "utf8"));
 const jointPeriod = JSON.parse(await readFile("contracts/joint-period-v1.schema.json", "utf8"));
-const shared = {};
+const shared = {"wallet-position-page-v1.schema.json#/properties/items/items/properties/market_identity":walletPositions.properties.items.items.properties.market_identity};
 for (const file of ["observation-coverage-v1.schema.json", "entry-capacity-v1.schema.json", "entry-quote-v1.schema.json"]) {
   shared[file] = JSON.parse(await readFile("contracts/" + file, "utf8"));
 }

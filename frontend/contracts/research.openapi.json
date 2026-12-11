@@ -387,7 +387,7 @@
     "/api/explore-detail": {
       "get": {
         "operationId": "exploreDetail",
-        "description": "One independent wallet evidence panel. Monetary and quantity values are exact strings.",
+        "description": "One independent wallet evidence panel. Monetary and quantity values are exact strings. For Predictions open positions, X-PolySia-Position-Identity: 1 includes the position asset and the verified market identity when available.",
         "responses": {
           "200": {
             "description": "Current result",
@@ -515,6 +515,13 @@
           }
         },
         "parameters": [
+          {
+            "name": "X-PolySia-Position-Identity",
+            "in": "header",
+            "schema": {"type":"string","const":"1"},
+            "required": false,
+            "description": "Include market identity on supported Predictions open positions."
+          },
           {
             "name": "family",
             "in": "query",
@@ -2139,6 +2146,8 @@
                 "label": {
                   "type": "string"
                 },
+                "asset_id": {"type":"string","minLength":1,"maxLength":128},
+                "market_identity": {"$ref":"wallet-position-page-v1.schema.json#/properties/items/items/properties/market_identity"},
                 "event_kind": {
                   "type": "string",
                   "minLength": 1

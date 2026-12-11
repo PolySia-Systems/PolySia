@@ -104,6 +104,10 @@ class PositionPages(unittest.TestCase):
         profile = public_detail("predictions", self.wallet["address"], "positions", None, None)
         self.assertEqual(self.client.list_positions.call_count, 1)
         self.assertEqual(profile["observed_at"], saved["observed_at"])
+        self.assertNotIn("market_identity", profile["rows"][0])
+        scoped = public_detail("predictions", self.wallet["address"], "positions", None, None, position_identity=True)
+        for row, item in zip(scoped["rows"], saved["items"], strict=True):
+            self.assertEqual((row["asset_id"], row["market_identity"]), (item["asset_id"], item["market_identity"]))
         self.assertEqual(profile["rows"][0]["value"], saved["items"][0]["shares"])
         self.assertEqual(saved["wallet_id"], self.wallet["id"])
         with self.assertRaises(WorkspaceError):

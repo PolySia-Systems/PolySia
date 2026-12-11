@@ -64,7 +64,8 @@ export async function search(term:string,cursor:string|null,signal:AbortSignal) 
   return result;
 }
 export async function detail(family:Scope["family"],address:string,panel:ResearchDetail["panel"],cursor:string|null,signal:AbortSignal) {
-  const result=await checked("explore-detail?"+queryString({family,address,panel,...cursor && {cursor}}),isResearchDetail,{signal});
+  const result=await checked("explore-detail?"+queryString({family,address,panel,...cursor && {cursor}}),isResearchDetail,{signal,
+    headers:family==="predictions" && panel==="positions" ? {"X-PolySia-Position-Identity":"1"} : undefined});
   if(result.family!==family || result.address!==address || result.panel!==panel) throw mismatch();
   const next=result.next_cursor;
   const explainedOmission=panel==="activity" && Boolean(result.reason?.trim());

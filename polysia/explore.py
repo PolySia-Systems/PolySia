@@ -301,7 +301,7 @@ def shortlist(body, *, illustrations=False):
                 unknown=sum(r["status"]=="insufficient_evidence" for r in results),results=results)
 
 
-def dispatch(name,query):
+def dispatch(name,query, *, position_identity=False):
     fields = {"explore-board":{"family","period","sort","cursor","category"}, "explore-wallet":{"family","period","address","category"},
               "explore-search":{"term","cursor"}, "explore-detail":{"family","address","panel","cursor"}}
     if set(query)-fields[name]:
@@ -318,7 +318,8 @@ def dispatch(name,query):
     if family not in FAMILIES:
         raise WorkspaceError(400,"Choose Predictions, Perps or Combos.")
     if name=="explore-detail":
-        return public_detail(family,store.address_value(query.get("address")),query.get("panel"),cursor,perps_get)
+        return public_detail(family,store.address_value(query.get("address")),query.get("panel"),cursor,perps_get,
+                             position_identity=position_identity)
     period = store.period_value(query.get("period","week"))
     sort = query.get("sort","pnl")
     if sort not in ("pnl","volume") or (family=="combos" and sort!="pnl"):

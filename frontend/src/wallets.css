@@ -50,20 +50,6 @@
 .position-amount strong {font-size:.99rem;font-weight:650}
 .position-amount span,.position-market small {color:var(--ps-subtle);font-size:.85rem}
 .position-market {text-align:start}
-.position-market .market-link {padding-inline:0;color:var(--ps-iris);text-decoration:underline;text-underline-offset:.2em}
-.wallet-rules {position:fixed;inset:0;margin:auto;max-height:calc(100dvh - 2rem);width:min(37rem,calc(100% - 2rem));overflow:auto;padding:clamp(1.15rem,3vw,2rem);border:1px solid var(--ps-rule);border-radius:var(--ps-radius);background:var(--ps-surface);color:var(--ps-ink)}
-.wallet-rules::backdrop {background:var(--ps-overlay)}
-.rules-heading,.market-source {display:flex;align-items:center;gap:.45rem}
-.rules-heading {justify-content:space-between;font-size:.875rem;color:var(--ps-subtle);margin-block-end:.35rem}
-.rules-heading button {min-width:var(--ps-control-height)}
-.wallet-rules .rules-text {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;margin-block:.9rem 1.1rem}
-.market-facts>div {display:flex;align-items:baseline;justify-content:space-between;gap:1rem;border-block-start:1px solid var(--ps-rule);padding-block:.55rem;font-size:.875rem}
-.market-facts dd {min-width:0}
-.market-source,.wallet-rules summary {min-height:var(--ps-control-height);width:fit-content;color:var(--ps-iris);font-size:.875rem}
-.market-source {text-decoration:underline}.market-source svg {width:1rem;height:1rem}
-.wallet-rules summary {cursor:pointer;padding-block:.7rem}
-.wallet-rules details {margin-top:.75rem}
-.wallet-rules>button {margin-top:.6rem}
-.account-sheet .remove-wallet {margin-top:1.2rem;padding-inline:0;color:var(--color-muted-foreground)}
 @media(max-width:800px){.wallet-layout{grid-template-columns:1fr}.wallet-heading{align-items:flex-start}.account-sheet,.wallet-empty{padding:1rem 0 0;border-inline:0;border-block-start:1px solid var(--ps-rule)}.wallets .list-item{justify-content:flex-start}.wallets .row-value{margin-left:auto}}
-@media(max-width:560px){.wallet-heading{display:block}.wallet-mode{margin-top:.5rem}.position-list>div{grid-template-columns:1fr auto}.position-list dt{grid-column:1/-1}.position-amount{grid-column:1;text-align:start;padding-top:.45rem}.position-market{grid-column:2;align-self:end}.wallets .actions{gap:.4rem}.market-facts>div{display:block}.market-facts dd{text-align:start}}
+@media(max-width:560px){.wallet-heading{display:block}.wallet-mode{margin-top:.5rem}.position-list>div{grid-template-columns:1fr auto}.position-list dt{grid-column:1/-1}.position-amount{grid-column:1;text-align:start;padding-top:.45rem}.position-market{grid-column:2;align-self:end}.wallets .actions{gap:.4rem}}
+.account-sheet .remove-wallet {margin-top:1.2rem;padding-inline:0;color:var(--color-muted-foreground)}

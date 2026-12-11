@@ -1,12 +1,13 @@
 import {useEffect, useRef, useState} from "react";
 import {ExternalLink, X} from "lucide-react";
+import "./market-rules.css";
 import {Button} from "./components/ui/button";
 import type {MarketRules, WalletPositionPage} from "./generated/types";
 import {isMarketRules} from "./generated/validate.cjs";
 import {source, temporary} from "./wallet-api";
 import {workspaceJson, WorkspaceRequestError} from "./workspace-request";
 
-type Position = WalletPositionPage["items"][number];
+type Position = Pick<WalletPositionPage["items"][number],"title"|"asset_id"|"market_identity"|"outcome">;
 type Identity = NonNullable<Position["market_identity"]>;
 
 export function WalletMarketRules({row}:{row:Position}) {

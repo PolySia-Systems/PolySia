@@ -276,6 +276,29 @@ test("activity age follows attributable events and preserves submillisecond ties
   await expect(summary).toContainText("Records without a verified kind or time: 1");
 });
 
+test("open-position rules use the profile's exact condition and token",async({page})=>{
+  await fixture(page,"dark");
+  const address=rows[1].address, identity={slug:"sample-outcome",condition_id:"0x"+"7".repeat(64),asset_id:"82"};
+  const row={label:"Sample market",market:"Named outcome",unit:"shares",value:"1.25",action:"OPEN",at:null,asset_id:"82",market_identity:identity};
+  await page.route("**/api/explore-detail?**",route=>{
+    if(new URL(route.request().url()).searchParams.get("panel")!=="positions") return route.fallback();
+    expect(route.request().headers()["x-polysia-position-identity"]).toBe("1");
+    return route.fulfill({json:{...stamp,address,family:"predictions",panel:"positions",coverage:"Open positions",reason:null,next_cursor:null,rows:[row]}});
+  });
+  await page.route("**/api/market-rules?**",route=>{
+    expect(Object.fromEntries(new URL(route.request().url()).searchParams)).toEqual(identity);
+    return route.fulfill({json:{...identity,outcome:row.market,question:row.label,rules:"Named source exception.",closed:false,
+      scheduled_end:null,source_url:"https://gamma-api.polymarket.com/markets/slug/"+identity.slug,source:"Polymarket Gamma market",observed_at:stamp.observed_at,stale:false}});
+  });
+  await page.goto(base+"/trader?address="+address);
+  await page.getByRole("button",{name:"Open positions",exact:true}).click();
+  const opener=page.getByRole("button",{name:"Market rules for Sample market · Named outcome"});
+  await opener.click();
+  await expect(page.getByRole("dialog")).toContainText("Named source exception.");
+  await page.keyboard.press("Escape");
+  await expect(opener).toBeFocused();
+});
+
 test("unavailable chart chunk preserves exact values and save",async({page})=>{
   const state=await fixture(page,"dark");
   await page.route("**/ui/chunk-*.js",route=>route.abort("failed"));

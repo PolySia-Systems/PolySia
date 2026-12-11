@@ -76,7 +76,7 @@ def activity_coverage(total, rows, ceiling=False):
     return " ".join(notes) or None
 
 
-def public_detail(family, address, panel, cursor, perps_get):
+def public_detail(family, address, panel, cursor, perps_get, *, position_identity=False):
     if panel not in ("activity","positions","closed","history","statistics"):
         raise WorkspaceError(400, "Choose an activity, positions, closed positions or history panel.")
     scope = dict(family=family, address=address, panel=panel)
@@ -99,6 +99,9 @@ def public_detail(family, address, panel, cursor, perps_get):
         page = position_page({"id": "public-profile", "address":address}, cursor)
         rows = [detail_row(item["title"], item["shares"], "shares", market=item["outcome"], action=item["status"])
                 for item in page["items"]]
+        if position_identity:
+            for row, item in zip(rows, page["items"], strict=True):
+                row.update(asset_id=item["asset_id"], market_identity=item.get("market_identity"))
         return dict(scope, rows=rows, next_cursor=page["next_cursor"], coverage="Open outcome rows on this page.",
                     reason="Provider page ceiling reached." if page["limit_reached"] else None,
                     **{k: page[k] for k in ("source","observed_at","stale")})

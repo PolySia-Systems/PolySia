@@ -108,7 +108,7 @@ def _dispatch(handler, method, name):
         _fields(query, ())
         return release_request.notice()
     if name in explore.ROUTES:
-        return explore.dispatch(name, query)
+        return explore.dispatch(name, query, position_identity=handler.headers.get("X-PolySia-Position-Identity") == "1")
     if name == "market-rules":
         return wallet_positions.market_rules(query)
     if name == "selection-review":
