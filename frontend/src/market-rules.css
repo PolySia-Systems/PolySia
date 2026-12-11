@@ -7,6 +7,7 @@
 .wallet-rules .rules-text {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;margin-block:.9rem 1.1rem}
 .market-facts>div {display:flex;align-items:baseline;justify-content:space-between;gap:1rem;border-block-start:1px solid var(--ps-rule);padding-block:.55rem;font-size:.875rem}
 .market-facts dd {min-width:0}
+.market-facts dt {flex:none}
 .market-source,.wallet-rules summary {min-height:var(--ps-control-height);width:fit-content;color:var(--ps-iris);font-size:.875rem}
 .market-source {text-decoration:underline}.market-source svg {width:1rem;height:1rem}
 .wallet-rules summary {cursor:pointer;padding-block:.7rem}

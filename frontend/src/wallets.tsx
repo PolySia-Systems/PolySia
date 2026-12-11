@@ -42,7 +42,7 @@ function WalletDetails({wallet,onRemoved,onRemove,removing}:{wallet:Wallet;onRem
     {report && <div className="portfolio-value">
       <h3>Public position value</h3>
       <div>{report.portfolio ? <><strong>{report.portfolio.usdc} USDC</strong>
-        <time dateTime={report.portfolio.observed_at}>{source(report.portfolio)} · {report.portfolio.source}</time></> : "Value unavailable"}</div>
+        <small><time dateTime={report.portfolio.observed_at}>{source(report.portfolio)}</time> · {report.portfolio.source}</small></> : "Value unavailable"}</div>
       <p className="scope">Spendable cash and private orders require authenticated access.</p>
     </div>}
     <p role="status" className="detail-notice">{notice}</p>

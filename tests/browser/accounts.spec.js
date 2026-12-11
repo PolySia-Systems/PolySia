@@ -54,10 +54,11 @@ test("failed refresh retains wallet-specific timestamps and partial results", as
   await expect(page.locator("#wallet-detail")).toContainText("Some public data could not be refreshed");
   await expect(page.locator(".portfolio-value strong")).toHaveText("3.25 USDC");
   await expect(page.locator(".portfolio-value time")).toContainText("Last available result");
-  await expect(page.locator("#wallet-detail small time")).toHaveAttribute("datetime","2026-03-01T10:00:00Z");
+  await expect(page.locator(".positions small time")).toHaveAttribute("datetime","2026-03-01T10:00:00Z");
   await expect(page.locator(".portfolio-value strong")).toHaveText("3.25 USDC");
   await page.getByRole("button",{name:"Retry",exact:true}).click();
   await expect(page.locator(".portfolio-value time")).toHaveText("Observed 01 Mar 2026, 10:00:00 UTC");
+  await expect(page.locator(".portfolio-value small")).toContainText("Polymarket Predictions Data API v2");
 });
 
 test("late wallet save respects selection and removal survives a list outage", async ({page}) => {
