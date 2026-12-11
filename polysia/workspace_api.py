@@ -93,7 +93,7 @@ def _dispatch(handler, method, name):
         if name == "selection-edit":
             return store.edit_selection(body)
         if name == "research-shortlist":
-            return explore.shortlist(body)
+            return explore.shortlist(body, illustrations=handler.headers.get("X-PolySia-Entry-Illustrations") == "1")
         return store.update_settings(body)
     if name in joint_workspace.ROUTES:
         return joint_workspace.dispatch(name, query)

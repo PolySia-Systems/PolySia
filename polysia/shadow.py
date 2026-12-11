@@ -11,9 +11,20 @@ import psycopg
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES
 from polysia.foundation import connect, validate_mode
 from polysia.shadow_coverage import observation_coverage
-from polysia.shadow_cycle import control, observe, recover, timestamp
+from polysia.shadow_capacity import entry_capacity
+from polysia.shadow_cycle import MAX_INTENTS, control, observe, recover, timestamp
 from polysia.shadow_period import period_evidence
 from polysia.shadow_store import activate_draft, create, read, subscribe
+
+
+def run_entry_capacity(db, run_id, cfg, state, spendable):
+    if cfg["policy"] == EXIT_ON_LATER_SALE:
+        remaining = cfg["capacity"]["entry_intents"] - state["admission"]["entries"]
+    else:
+        used = db.execute("SELECT count(*) FROM shadow_intents WHERE run_id=%s", (run_id,)).fetchone()[0]
+        remaining = MAX_INTENTS - used
+    hold = next((key for key in ("disputes", "pending", "gap", "paused") if state.get(key)), None)
+    return entry_capacity("run_spendable", spendable, cfg["entry"], max(0, remaining), hold)
 
 
 def report(run_id, *, export=False, dates=None):
@@ -25,6 +36,7 @@ def report(run_id, *, export=False, dates=None):
         out = dict(run=str(run_id), config=cfg, state=state, spendable_usd="0" if state.get("disputes") else str(cash - reserve),
                    pending_settlement_usd=str(sum((Decimal(r["amount"]) for r in state["receivables"]), Decimal(0))),
                    valuation="Open shares are unmarked; cash changes alone are not portfolio returns.")
+        out["entry_capacity"] = run_entry_capacity(db, run_id, cfg, state, out["spendable_usd"])
         out["observation_coverage"] = observation_coverage(db, run_id, cfg["source"])
         for key, predicate in (("last_observation", "kind='observed'"),
                                ("latest_decision", "kind NOT IN ('observed', 'public_poll')"),

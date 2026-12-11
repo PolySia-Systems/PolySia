@@ -1,6 +1,7 @@
 """One bounded Shadow run. PostgreSQL owns approvals and cash, Nautilus owns matching."""
 
 from decimal import Decimal, ROUND_CEILING, ROUND_DOWN
+from typing import NamedTuple
 from uuid import UUID, uuid4
 import re
 
@@ -39,8 +40,19 @@ def timestamp(value):
     return value
 
 
-def journal_skip(db, run_id, event, reason):
-    append(db, run_id, "skipped", event["received_ms"], dict(source_id=event["id"], reason=reason))
+class CashShortfall(NamedTuple):
+    spendable_usd: str
+    required_entry_usd: str
+
+
+def journal_skip(db, run_id, event, decision):
+    evidence = dict(source_id=event["id"])
+    if isinstance(decision, CashShortfall):
+        reason = "fixed entry exceeds remaining spendable cash"
+        evidence.update(spendable_usd=decision.spendable_usd, required_entry_usd=decision.required_entry_usd)
+    else:
+        reason = decision
+    append(db, run_id, "skipped", event["received_ms"], dict(evidence, reason=reason))
     return reason
 
 
@@ -442,7 +454,7 @@ def decide(db, run_id, cfg, state, event, superseded):
         if lot is not None:
             return "first entry already attempted for outcome"
         if D(cfg["entry"]) > D(state["cash"]):
-            return "fixed entry exceeds remaining spendable cash"
+            return CashShortfall(state["cash"], cfg["entry"])
     elif not sale_trigger or not lot or D(lot["size"]) == 0:
         return "policy holds through resolution or has no copied exposure"
 

@@ -1,6 +1,7 @@
 """Operating envelope for new independent later-sale runs, saved at activation."""
 
 import json
+from decimal import Decimal
 from hashlib import sha256
 
 from polysia.public_identity import public_trade_key
@@ -9,6 +10,14 @@ from polysia.public_identity import public_trade_key
 # A 512-invalid-sale trial excluded 50 of 1,000 distinct controls at 31.45%
 # occupancy. Flag degraded exit coverage much earlier, at one eighth full.
 FUTURE_SALE_WARNING_BITS = 1024
+
+
+def entry_capacity(basis, spendable, entry, remaining_approvals, hold=None):
+    """Illustrate full fixed allowances before any cash returns or new commitments."""
+    whole = int(Decimal(spendable) // Decimal(entry))
+    return dict(basis=basis, spendable_usd=str(spendable), entry_usd=str(entry),
+                cash_allowances=whole, remaining_approvals=remaining_approvals, hold=hold,
+                full_allowance_entries=0 if hold else min(whole, remaining_approvals))
 
 
 def sale_capacity():

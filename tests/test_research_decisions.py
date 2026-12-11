@@ -40,14 +40,15 @@ class ResearchDecisions(unittest.TestCase):
             (sample(), "2.52", "no_match",
              ("2.52 USD", "4.99 shares", "5 shares", source_at)),
             (sample(depth="4.99", ask_size="4.99"), "5", "no_match",
-             ("4.99 shares", "5 shares", source_at)),
+             ("4.99 shares", "5 shares", "shortlist requires visible depth", "could fill partially", source_at)),
             (sample(source_ms=NOW-30001, received_ms=NOW+1), "5", "insufficient_evidence",
              ("Quote timestamp", "Receipt timestamp", "follows the decision", "30000 ms",
               *(datetime.fromtimestamp((NOW+offset)/1000, UTC).isoformat() for offset in (-30001, -1, 1)))),
         ):
             with self.subTest(state=state, entry=entry):
-                verdict, reason = explore.evaluate_sample(state, entry, "hold_to_resolution", NOW)
+                verdict, reason, quote = explore.evaluate_sample(state, entry, "hold_to_resolution", NOW)
                 self.assertEqual(verdict, status)
+                self.assertIsNone(quote)
                 for fact in facts:
                     self.assertIn(fact, reason)
 
@@ -93,6 +94,19 @@ class ResearchDecisions(unittest.TestCase):
                 self.assertEqual(explore.evaluate_sample(state,entry,"hold_to_resolution",NOW)[0],result)
         self.assertIn("9.90 shares",explore.evaluate_sample(sample(),"5","exit_on_later_sale",NOW)[1])
 
+    def test_quote_uses_rounded_size_and_fee_only_for_an_observed_fit(self):
+        quote = sample(ask="0.3999", tick="0.0001", bid="0.39", depth="5.00", ask_size="5.00")
+        status, _, entry = explore.evaluate_sample(quote, "2.03", "exit_on_later_sale", NOW)
+        self.assertEqual(status, "observed_fit")
+        self.assertEqual(entry, dict(ask_usd_per_share="0.3999",
+                                    source_at=datetime.fromtimestamp((NOW-60)/1000, UTC).isoformat(),
+                                    requested_shares="5.02", gross_usd="2.007498", assumed_fee_usd="0.020075",
+                                    reserve_usd="2.027573", minimum_shares="5", ask_depth_shares="5.00"))
+        for state, allowance in ((quote, "2.01"), (dict(quote, stale=True), "2.03"),
+                                 (dict(quote, book=None), "2.03")):
+            with self.subTest(state=state, allowance=allowance):
+                self.assertIsNone(explore.evaluate_sample(state, allowance, "exit_on_later_sale", NOW)[2])
+
     def test_invalid_budget_and_duplicate_scope_spend_no_reads(self):
         body = dict(addresses=[WALLET],budget_usd="50",entry_usd="5",policy="hold_to_resolution")
         for update in (dict(addresses=[WALLET,WALLET]), dict(policy="fast"),dict(entry_usd="50.01")):
@@ -107,10 +121,11 @@ class ResearchDecisions(unittest.TestCase):
                 raise WorkspaceError(503,"Unavailable")
             return dict(sample_size=0,more=False,book=None,stale=False,reason="No buy in the sampled activity.")
         with patch.object(explore,"market_sample",side_effect=read), patch.object(explore,"capture_if_available",return_value=None):
-            r=explore.shortlist(body)
+            r=explore.shortlist(body, illustrations=True)
         self.assertEqual((r["considered"],r["eligible"],r["unknown"],r["budget_usd"]),(2,0,2,"10.00"))
         self.assertEqual([x["address"] for x in r["results"]],body["addresses"])
         self.assertIn("recorded",r["results"][1]["reason"])
+        self.assertTrue(all(row["entry_quote"] is None for row in r["results"]))
 
     def test_shared_provider_read_and_foreign_cursor(self):
         key = ("test-read",uuid4().hex)

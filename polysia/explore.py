@@ -14,8 +14,9 @@ from polymarket.errors import RateLimitError, TransportError, UnexpectedResponse
 from polymarket.models.data.activity import TradeActivity
 
 from polysia import discovery_data as data, discovery_schema as store
-from polysia.strategy_policy import EXIT_POLICIES
-from polysia.shadow_cycle import MAX_DELAY_MS, executable_price, fee, fixed_entry
+from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES
+from polysia.shadow_capacity import entry_capacity, sale_capacity
+from polysia.shadow_cycle import MAX_DELAY_MS, MAX_INTENTS, executable_price, fee, fixed_entry
 from polysia.shadow_public import executable_book
 from polysia.public_identity import public_trade_key
 from polysia.discovery_detail import public_detail
@@ -187,8 +188,9 @@ def market_sample(address,policy):
 
 
 def evaluate_sample(sample,entry,policy,now):
+    """Evaluate one captured buy; only a qualifying book can illustrate a fixed entry."""
     if sample["stale"] or not sample["book"]:
-        return "insufficient_evidence", sample.get("reason") or "A cached quote cannot establish a current match."
+        return "insufficient_evidence", sample.get("reason") or "A cached quote cannot establish a current match.", None
     book = sample["book"]
     trade_ms = int(datetime.fromisoformat(sample["trade_at"]).timestamp()*1000)
     clocks = (("Leader trade", trade_ms), ("Quote", book["source_ms"]), ("Receipt", book["received_ms"]))
@@ -202,7 +204,7 @@ def evaluate_sample(sample,entry,policy,now):
                 until = datetime.fromtimestamp((stamp+MAX_DELAY_MS)/1000, UTC).isoformat()
                 outside.append(f"{label} timestamp {at} expired at {until}, before the decision.")
     if outside:
-        return "insufficient_evidence", " ".join([*outside, f"The allowed age for each is 0 to {MAX_DELAY_MS} ms."])
+        return "insufficient_evidence", " ".join([*outside, f"The allowed age for each is 0 to {MAX_DELAY_MS} ms."]), None
     limit,reason = executable_price(dict(side="BUY",received_ms=now,source_ms=trade_ms,price=sample["price"]),
                                     book,one_sided=policy=="exit_on_later_sale")
     quote_at = datetime.fromtimestamp(book["source_ms"]/1000, UTC).isoformat()
@@ -216,28 +218,40 @@ def evaluate_sample(sample,entry,policy,now):
                 ordering.append(f"{stamp-received} ms before the {label} at {at}")
         if ordering:
             return "insufficient_evidence", (f"The quote receipt at {received_at} was {' and '.join(ordering)}. "
-                                             "It must arrive at or after both the leader trade and the quote source time.")
+                                             "It must arrive at or after both the leader trade and the quote source time."), None
     if reason == "price exceeds zero adverse deviation from leader":
         adverse = Decimal(book["ask"]) - Decimal(sample["price"])
         return "no_match", (f"The follower ask was {book['ask']} USD/share at {quote_at}. "
                             f"The leader bought at {sample['price']} USD/share at {sample['trade_at']}. "
-                            f"The ask was higher by {adverse:f} USD/share. The allowed increase is 0 USD/share.")
+                            f"The ask was higher by {adverse:f} USD/share. The allowed increase is 0 USD/share."), None
     if reason:
-        return "insufficient_evidence", reason
+        return "insufficient_evidence", reason, None
     size,reserve = fixed_entry(Decimal(entry),limit)
     if size < Decimal(book["minimum"]):
         return "no_match", (f"At the {limit} USD/share ask at {quote_at}, the {entry} USD allowance covers "
                             f"{size} shares after rounding and the assumed Shadow fee. "
-                            f"The market requires at least {book['minimum']} shares.")
+                            f"The market requires at least {book['minimum']} shares."), None
     if Decimal(book["depth"]) < Decimal(book["minimum"]):
-        return "no_match", (f"At {quote_at}, executable ask depth was {book['depth']} shares. "
-                            f"The market requires at least {book['minimum']} shares.")
-    return "observed_fit", (f"The observed minimum fits the entry allowance. At {limit} the policy requests {size} shares "
-                            f"with {reserve} USD reserved including assumed fees. Available ask depth is {book['depth']} shares. "
-                            "This single observation cannot establish a fill, later exit or future performance.")
+        return "no_match", (f"At {quote_at}, the {limit} USD/share ask offered {book['depth']} shares. "
+                            f"The shortlist requires visible depth of at least {book['minimum']} shares. "
+                            f"The policy requests {size} shares. An eligible Shadow order of that size "
+                            "could fill partially at the visible ask."), None
+    gross = size * limit
+    quote = dict(ask_usd_per_share=format(limit, "f"), source_at=quote_at, requested_shares=format(size, "f"),
+                 gross_usd=format(gross, "f"), assumed_fee_usd=format(reserve-gross, "f"),
+                 reserve_usd=format(reserve, "f"), minimum_shares=book["minimum"], ask_depth_shares=book["depth"])
+    outcome = sample.get("outcome")
+    bought = f"bought {outcome}" if outcome else "bought"
+    return "observed_fit", (f"The leader {bought} at {sample['price']} USD/share at {sample['trade_at']}. "
+                            f"The follower ask was {limit} USD/share at {quote_at}. The ask minus the leader price "
+                            f"was {limit-Decimal(sample['price']):f} USD/share with an allowed increase of 0 USD/share. "
+                            f"The {entry} USD allowance requests {size} shares after rounding, "
+                            f"for {gross:f} USD plus a {reserve-gross:f} USD assumed fee, reserving {reserve:f} USD. "
+                            f"The order minimum was {book['minimum']} shares and {book['depth']} shares were offered. "
+                            "The actual fill can be smaller or absent."), quote
 
 
-def shortlist(body):
+def shortlist(body, *, illustrations=False):
     if set(body)!={"addresses","budget_usd","entry_usd","policy"}:
         raise WorkspaceError(400,"Supply the explicit research list, exact budget, entry allowance and holding policy.")
     addresses = body["addresses"]
@@ -252,23 +266,36 @@ def shortlist(body):
     if policy not in EXIT_POLICIES or Decimal(entry)>Decimal(budget):
         raise WorkspaceError(400,"Choose a supported holding policy and an entry within the stated budget.")
 
+    approvals = sale_capacity()["entry_intents"] if policy == EXIT_ON_LATER_SALE else MAX_INTENTS
+    capacity = entry_capacity("initial_budget", budget, entry, approvals)
+
     def check(address):
         try:
             sample = market_sample(address,policy)
         except WorkspaceError as error:
-            return dict(address=address,status="insufficient_evidence",reason=str(error),sample=None,observation_id=None)
+            return dict(address=address,status="insufficient_evidence",reason=str(error),sample=None,observation_id=None,
+                        entry_quote=None)
         now = int(datetime.now(UTC).timestamp()*1000)
-        status,reason = evaluate_sample(sample,entry,policy,now)
+        status,reason,quote = evaluate_sample(sample,entry,policy,now)
+        if quote:
+            reason += (f" The initial {budget} USD budget covers {capacity['full_allowance_entries']} full "
+                       f"{entry} USD allowances before cash returns, subject to {approvals} entry approvals "
+                       "and a distinct eligible opportunity for each.")
         captured = capture_if_available(dict(sample, family="predictions",address=address,policy=policy,
                                             budget_usd=budget,entry_usd=entry,status=status,reason=reason,
                                             definition="shadow-fixed-entry.v1"),"budget")
         if not captured:
             status,reason = "insufficient_evidence","The sampled decision could not be recorded. Retry after workspace recovery."
-        return dict(address=address,status=status,reason=reason,sample=sample,observation_id=captured)
+            quote = None
+        return dict(address=address,status=status,reason=reason,sample=sample,observation_id=captured,entry_quote=quote)
 
     with ThreadPoolExecutor(max_workers=len(addresses)) as pool:
         results = list(pool.map(check,addresses))
+    if not illustrations:
+        for result in results:
+            result.pop("entry_quote")
     return dict(budget_usd=budget,entry_usd=entry,policy=policy,considered=len(results),
+                **({"entry_capacity": capacity} if illustrations else {}),
                 universe="Only the explicitly selected Predictions wallets, in selection order. Other wallets were not assessed.",
                 eligible=sum(r["status"]=="observed_fit" for r in results),excluded=sum(r["status"]=="no_match" for r in results),
                 unknown=sum(r["status"]=="insufficient_evidence" for r in results),results=results)

@@ -46,6 +46,43 @@ class ShadowCycle(unittest.TestCase):
             return create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
                           policy=policy, source="replay", start_ms=START)
 
+    def test_capacity_follows_durable_reservation_then_recovered_cash(self):
+        for policy in ("hold_to_resolution", "exit_on_later_sale"):
+            with self.subTest(policy=policy):
+                with foundation.connect() as db:
+                    run = create(db, leader=LEADER, budget=Decimal("3.00"), entry=Decimal("2.02"),
+                                 policy=policy, source="replay", start_ms=START)
+                initial = report(run)["entry_capacity"]
+                self.assertEqual((initial["basis"], initial["spendable_usd"], initial["full_allowance_entries"]),
+                                 ("run_spendable", "3.00", 1))
+                self.assertEqual(observe(run, event("approve")), "recorded")
+                held = report(run, export=True)
+                self.assertEqual(held["entry_capacity"]["hold"], "pending")
+                self.assertEqual(held["entry_capacity"]["remaining_approvals"], initial["remaining_approvals"] - 1)
+                self.assertEqual(Decimal(held["state"]["reserved"]), Decimal("2.02"))
+                self.assertEqual(Decimal(held["entry_capacity"]["spendable_usd"]), Decimal("0.98"))
+                self.assertEqual(held["entry_capacity"]["full_allowance_entries"], 0)
+                recover(run)
+                after = report(run)
+                self.assertIsNone(after["entry_capacity"]["hold"])
+                self.assertEqual(after["state"]["reserved"], "0")
+                self.assertEqual(after["entry_capacity"]["spendable_usd"], after["spendable_usd"])
+                self.assertEqual(after["entry_capacity"]["full_allowance_entries"], 0)
+                skipped = event("next", asset="NO02", offset=2000)
+                reason = "fixed entry exceeds remaining spendable cash"
+                self.assertEqual(observe(run, skipped), reason)
+                at_skip = report(run)["latest_decision"]
+                self.assertEqual(at_skip, dict(kind="skipped", occurred_ms=skipped["received_ms"],
+                                              evidence=dict(source_id="next", reason=reason,
+                                                            spendable_usd=after["spendable_usd"], required_entry_usd="2.02")))
+                replay(run, [event("resolution", "RESOLVE", offset=3000, payout="1"),
+                             event("return", "TICK", offset=64000)])
+                settled = report(run, export=True)
+                self.assertGreater(Decimal(settled["spendable_usd"]), Decimal(after["spendable_usd"]))
+                saved_skip = next(row for row in settled["journal"] if row["kind"] == "skipped")
+                self.assertEqual(saved_skip["evidence"], at_skip["evidence"])
+                self.assertEqual(saved_skip["occurred_ms"], at_skip["occurred_ms"])
+
     def test_creation_records_installed_packages_and_preserves_earlier_receipt(self):
         earlier_versions = {"nautilus-trader": "2.0.0rc9", "polymarket-client": "0.20.0"}
         with patch("polysia.foundation.installed_release", return_value={"packages": earlier_versions}):

@@ -16,16 +16,18 @@ const directory = JSON.parse(await readFile("contracts/run-directory-v1.schema.j
 const savedDraft = JSON.parse(await readFile("contracts/strategy-draft-v1.schema.json", "utf8"));
 const jointForward = JSON.parse(await readFile("contracts/joint-forward-v1.schema.json", "utf8"));
 const jointPeriod = JSON.parse(await readFile("contracts/joint-period-v1.schema.json", "utf8"));
-const research = JSON.parse(await readFile("contracts/research.openapi.json", "utf8"));
+const shared = {};
+for (const file of ["observation-coverage-v1.schema.json", "entry-capacity-v1.schema.json", "entry-quote-v1.schema.json"]) {
+  shared[file] = JSON.parse(await readFile("contracts/" + file, "utf8"));
+}
+const resolveShared = (_key, value) => shared[value?.$ref] ?? value;
+const research = JSON.parse(await readFile("contracts/research.openapi.json", "utf8"), resolveShared);
 const schemas = {...components.schemas, ...research.components.schemas, JointPeriodReport: jointPeriod, JointForwardReport: jointForward, SavedDraft: savedDraft, RunDirectoryPage: directory, SelectionReview: selection, WalletLookup: walletLookup, WalletPositionPage: walletPositions, MarketRules: marketRules};
-const coverageFile = "observation-coverage-v1.schema.json";
-const coverage = JSON.parse(await readFile("contracts/" + coverageFile, "utf8"));
 for (const [type, name] of Object.entries({
   IndependentRun: "independent-run", IndependentPeriod: "independent-period",
   JointReplayReport: "joint-replay", RecordedSource: "recorded-source",
 })) {
-  schemas[type] = JSON.parse(await readFile("contracts/" + name + ".schema.json", "utf8"),
-    (_key, value) => value?.$ref === coverageFile ? coverage : value);
+  schemas[type] = JSON.parse(await readFile("contracts/" + name + ".schema.json", "utf8"), resolveShared);
 }
 const ajv = new Ajv2020({code:{source:true}});
 addFormats(ajv, ["date-time", "uuid"]);

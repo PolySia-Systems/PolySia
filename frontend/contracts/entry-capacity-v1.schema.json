@@ -1,0 +1,15 @@
+{
+  "type": "object",
+  "description": "Count of full fixed allowances on the stated simulated cash basis, assuming each consumes its entire allowance and no cash returns. Each entry still requires a distinct eligible opportunity.",
+  "properties": {
+    "basis": {"enum": ["initial_budget", "run_spendable"]},
+    "spendable_usd": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
+    "entry_usd": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
+    "cash_allowances": {"type": "integer", "minimum": 0},
+    "remaining_approvals": {"type": "integer", "minimum": 0},
+    "hold": {"enum": [null, "disputes", "pending", "gap", "paused"]},
+    "full_allowance_entries": {"type": "integer", "minimum": 0}
+  },
+  "required": ["basis", "spendable_usd", "entry_usd", "cash_allowances", "remaining_approvals", "hold", "full_allowance_entries"],
+  "additionalProperties": false
+}

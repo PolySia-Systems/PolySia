@@ -16,7 +16,8 @@ export const addressPattern=/^0x[0-9a-f]{40}$/;
 export function queryString(params:Record<string,string>) {return new URLSearchParams(params).toString()}
 export function addressName(row:{name:string;address:string}) {return row.name && row.name.toLowerCase()!==row.address ? row.name : row.address.slice(0,8)+"…"+row.address.slice(-6)}
 export {amount, localTime} from "./display-format";
-export async function checked<T>(path:string,guard:(v:unknown)=>v is T,options:{body?:unknown;signal?:AbortSignal}={}) {
+const illustrationHeaders={"X-PolySia-Entry-Illustrations":"1"};
+export async function checked<T>(path:string,guard:(v:unknown)=>v is T,options:{body?:unknown;signal?:AbortSignal;headers?:Record<string,string>}={}) {
   const value=await workspaceJson<unknown>(path,options);
   if (!guard(value)) throw new Error("The workspace response is incomplete. Refresh to check it again.");
   return value;
@@ -76,7 +77,7 @@ export async function saveSelection(data:ResearchStanding) {
 
 export type Budget=Pick<Preferences,"budget_usd"|"entry_usd"|"policy">;
 export async function checkBudget(addresses:string[],settings:Budget,signal:AbortSignal) {
-  const result=await checked("research-shortlist",isResearchShortlist,{body:{addresses,...settings},signal});
+  const result=await checked("research-shortlist",isResearchShortlist,{body:{addresses,...settings},signal,headers:illustrationHeaders});
   const counts=result.results.map(r=>r.status);
   if(result.policy!==settings.policy || decimalText(result.budget_usd)!==decimalText(settings.budget_usd)
     || decimalText(result.entry_usd)!==decimalText(settings.entry_usd) || result.considered!==addresses.length

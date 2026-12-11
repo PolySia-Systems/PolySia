@@ -2,6 +2,7 @@
   "type": "object",
   "properties": {
     "run": {"type": "string", "format": "uuid"},
+    "entry_capacity": {"$ref":"entry-capacity-v1.schema.json"},
     "config": {
       "type": "object",
       "properties": {
@@ -213,7 +214,9 @@
               "type": "object",
               "properties": {
                 "reason": {"type": ["string", "null"]},
-                "action": {"type": "string"}
+                "action": {"type": "string"},
+                "spendable_usd": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
+                "required_entry_usd": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"}
               },
               "required": []
             }
