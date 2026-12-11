@@ -10,13 +10,13 @@ body:has(#research){background:var(--ps-canvas);color:var(--ps-ink);font: .9375r
   h2{font-size:1.13rem;line-height:1.3}
   h3{font-size:.99rem;line-height:1.4}
   .research{min-width:0;width:100%;max-width:100rem;padding:var(--space-6) var(--ps-page-pad) 3rem;margin-inline:auto}
-  a{color:var(--ps-iris);text-underline-offset:.2em}
+  a:where(:not(.wallet-address *)){color:var(--ps-iris);text-underline-offset:.2em}
   a:hover{text-decoration:underline}
-  main a{display:inline-flex;align-items:center;min-height:var(--ps-control-height);min-width:var(--ps-control-height)}
+  main a:where(:not(.wallet-address *)){display:inline-flex;align-items:center;min-height:var(--ps-control-height);min-width:var(--ps-control-height)}
   main a.trader-link{align-items:flex-start}
   button:not(.distribution-point),select,summary{min-width:var(--ps-control-height)}
-  svg:not(.recharts-surface):not(.recharts-surface *){height:1.05rem;width:1.05rem;stroke-width:1.7;flex:none}
-  .card-title,.research-breadcrumb,.back-link,.comparison-jump,.saved-link,.identity-line a,.panel-title h2,.compare-panel h2{display:flex;align-items:center;gap:var(--space-2)}
+  svg:where(:not(.wallet-address *)):not(.recharts-surface):not(.recharts-surface *){height:1.05rem;width:1.05rem;stroke-width:1.7;flex:none}
+  .card-title,.research-breadcrumb,.back-link,.comparison-jump,.saved-link,.panel-title h2,.compare-panel h2{display:flex;align-items:center;gap:var(--space-2)}
   .research-breadcrumb{color:var(--ps-subtle);font-size:.79rem;margin:0 0 var(--space-5);min-height:24px}
   .research-breadcrumb svg{width:.9rem;height:.9rem}
   .discovery-heading{padding-bottom:var(--space-5);border-bottom:1px solid var(--ps-rule);display:grid;grid-template-columns:minmax(0,1fr) minmax(16rem,24rem);align-items:end;gap:var(--space-6);margin-bottom:var(--space-6)}
@@ -47,7 +47,7 @@ body:has(#research){background:var(--ps-canvas);color:var(--ps-ink);font: .9375r
   .panel-title{padding:var(--space-4) var(--space-5) var(--space-3);flex-wrap:wrap}
   .ranking-count,.stamp,.table-foot,.plot-scale,.chart-caption,.plot-range,.point-reading,.coverage,.subline,.profile-heading p{color:var(--ps-subtle);font-size:.8rem}
   .ranking-count{margin:.19rem 0 0}
-  .comparison-jump,.saved-link,.back-link,.identity-line a{width:fit-content;min-height:var(--ps-control-height);font-weight:620;font-size:.81rem}
+  .comparison-jump,.saved-link,.back-link{width:fit-content;min-height:var(--ps-control-height);font-weight:620;font-size:.81rem}
   label:not(.check-target){color:var(--ps-subtle);font-size:.78rem;font-weight:600}
   input:not([type=checkbox]),select,textarea{min-width:0;max-width:100%;min-height:var(--ps-control-height);border:1px solid var(--ps-input);border-radius:var(--control-radius);padding:.43rem .62rem;background:var(--ps-surface);color:var(--ps-ink);font:inherit}
   select{cursor:pointer}
@@ -126,7 +126,7 @@ body:has(#research){background:var(--ps-canvas);color:var(--ps-ink);font: .9375r
   .comparison-mark{position:relative;height:7px;background:var(--ps-muted);margin:.65rem 0}
   .comparison-mark i{position:absolute}.comparison-mark .zero{height:11px;top:-2px;border-inline-start:1px solid var(--ps-subtle)}
   .comparison-fill{height:100%;background:var(--ps-chart)}.comparison-fill[data-negative=true]{background:var(--ps-loss)}
-  code,.wallet{font:.78rem/1.5 var(--ps-mono);overflow-wrap:anywhere;user-select:all;min-width:0}
+  code:where(:not(.wallet-address *)),.wallet{font:.78rem/1.5 var(--ps-mono);overflow-wrap:anywhere;user-select:all;min-width:0}
   .budget-check,.scope-notes{padding:0 var(--space-4)}.budget-check[open],.scope-notes[open]{padding-bottom:var(--space-4)}
   summary{cursor:pointer;min-height:44px;align-content:center;color:var(--ps-ink);font-weight:625;font-size:.88rem}
   summary svg{display:inline;margin:0 .45rem;vertical-align:middle;color:var(--ps-iris)}
@@ -145,7 +145,6 @@ body:has(#research){background:var(--ps-canvas);color:var(--ps-ink);font: .9375r
   .profile-heading{display:flex;align-items:center;gap:.75rem}
   .profile-heading .wallet-mark{width:2.9rem;height:2.9rem}.profile-heading .wallet-mark svg{width:2.2rem;height:2.2rem}
   .identity-line{margin-bottom:var(--space-4)}
-  .identity-line code{padding:.37rem .6rem;border-radius:6px;background:var(--ps-muted)}
   .metric-strip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:var(--space-4);margin:var(--space-4) 0 .6rem}
   .metric-strip>div{padding-inline:var(--space-4);border-inline-start:1px solid var(--ps-rule)}.metric-strip>div:first-child{padding-inline-start:0;border:0}
   .metric-strip dd{font-size:clamp(1.14rem,2vw,1.66rem);font-weight:690;letter-spacing:-.037em}

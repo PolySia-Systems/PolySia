@@ -10,8 +10,8 @@
 .forward-workspace select:focus-visible,.forward-workspace input:focus-visible,.forward-workspace summary:focus-visible {outline:3px solid var(--ps-iris);outline-offset:2px}
 .forward-workspace label small {font-weight:400}
 .forward-pair {display:grid;grid-template-columns:1fr 1fr;gap:1rem}
-.forward-workspace a {color:var(--ps-iris);text-decoration:underline;text-underline-offset:.2rem}
-.forward-workspace a,.forward-details summary {display:inline-flex;align-items:center;min-height:var(--ps-control-height)}
+.forward-workspace a:where(:not(.wallet-address *)) {color:var(--ps-iris);text-decoration:underline;text-underline-offset:.2rem}
+.forward-workspace a:where(:not(.wallet-address *)),.forward-details summary {display:inline-flex;align-items:center;min-height:var(--ps-control-height)}
 .forward-workspace li {list-style:none;padding:.55rem 0;border-bottom:1px solid var(--ps-rule)}
 .forward-balance {background:var(--ps-instrument);border-radius:var(--ps-radius);min-width:0;padding:0 1.3rem 1.3rem;overflow:hidden}
 .forward-balance>div:first-child {margin:0 -1.3rem 1rem;border-bottom:1px solid var(--ps-instrument-grid);color:var(--ps-instrument-ink);padding:1rem 1.3rem}
