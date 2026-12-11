@@ -28,7 +28,7 @@ test("page the selected run's recorded skips and keep the last verified period o
     await expect(items).toHaveCount(end-start);
     for (const [i,row] of skips.slice(start,end).entries()) {
       const item=items.nth(i);
-      await expect(item).toContainText("Journal #"+row.seq+" Â· "+new Date(row.occurred_ms).toISOString());
+      await expect(item).toContainText("Journal #"+row.seq+" · "+new Date(row.occurred_ms).toISOString());
       await expect(item).toContainText(row.evidence.source_id ?? "Source event ID unavailable");
       await expect(item).toContainText(row.evidence.reason ?? "Reason unavailable");
     }
@@ -186,8 +186,8 @@ test("public poll evidence keeps historical unknowns and reconciles the selected
   const block=page.locator("#run-evidence > .observation-coverage");
   const value=(panel,label)=>panel.getByText(label,{exact:true}).locator("+ dd");
   await expect(value(block,"Completed public polls")).toHaveText("3");
-  await expect(value(block,"Incomplete activity pages")).toHaveText("1 Â· 3 of 3 polls reported");
-  await expect(value(block,"Duplicate deliveries")).toHaveText("2 Â· 2 of 3 polls reported");
+  await expect(value(block,"Incomplete activity pages")).toHaveText("1 · 3 of 3 polls reported");
+  await expect(value(block,"Duplicate deliveries")).toHaveText("2 · 2 of 3 polls reported");
   await expect(block).toContainText("Deferred attempts are not journaled");
   await expect(value(block,"Recorded gap declarations")).toHaveText("1");
   for (const width of [390,1366]) {
@@ -212,7 +212,7 @@ test("public poll evidence keeps historical unknowns and reconciles the selected
   expect(period.public_polls.completed).toBe(2);
   expect(period.public_polls.duplicate_receipts).toBe(1);
   expect(period.public_polls.deferred_attempts).toBeNull();
-  await expect(value(panel,"Duplicate deliveries")).toHaveText("2 Â· 1 of 2 polls reported");
+  await expect(value(panel,"Duplicate deliveries")).toHaveText("2 · 1 of 2 polls reported");
   const submit=panel.getByRole("button",{name:"Show period evidence"});
   for (const mutate of [
     r=>{r.period.observation_coverage.public_polls=null;},
