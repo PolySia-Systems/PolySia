@@ -29,7 +29,7 @@ def entry_tags():
 
 
 class Handler(BaseHTTPRequestHandler):
-    def reply(self, status_code: int, content_type: str, body: bytes, *, cache_control="no-store"):
+    def reply(self, status_code: int, content_type: str, body: bytes, *, cache_control="no-store", etag=None):
         diagnostics.http_result(status_code)
         self.send_response(status_code)
         reference = diagnostics.reference()
@@ -37,7 +37,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Server-Timing", f"app;dur={(monotonic() - self.request_started) * 1000:.3f}")
             self.send_header("X-PolySia-Reference", reference)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
+        if status_code != 304:
+            self.send_header("Content-Length", str(len(body)))
+        if etag is not None:
+            self.send_header("ETag", etag)
         self.send_header("Cache-Control", cache_control)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()

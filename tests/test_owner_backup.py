@@ -50,6 +50,44 @@ def request(port, path, body=None):
         connection.close()
 
 
+class PublicAssetCache(unittest.TestCase):
+    def test_returning_browser_revalidates_current_bytes_and_failures(self):
+        def get(path, condition=None):
+            connection = HTTPConnection("127.0.0.1", port, timeout=5)
+            try:
+                headers = {"If-None-Match": condition} if condition else {}
+                connection.request("GET", path, headers=headers)
+                response = connection.getresponse()
+                return response.status, response.headers, response.read()
+            finally:
+                connection.close()
+
+        with TemporaryDirectory() as directory, readiness_server() as port:
+            asset = Path(directory) / "appearance.js"
+            asset.write_bytes(b"first release")
+            with patch.object(discovery_web, "STATIC", asset.parent):
+                path = "/assets/appearance.js"
+                code, headers, body = get(path)
+                self.assertEqual((code, body), (200, b"first release"))
+                self.assertEqual(headers["Cache-Control"], "public, no-cache")
+                tag = headers["ETag"]
+                for condition in (tag, "*", f'"other,tag", W/{tag}'):
+                    code, headers, body = get(path, condition)
+                    self.assertEqual((code, body, headers["ETag"]), (304, b"", tag))
+                    self.assertEqual(headers["Cache-Control"], "public, no-cache")
+                    self.assertNotIn("Content-Length", headers)
+                asset.write_bytes(b"other release")
+                code, headers, body = get(path, tag)
+                self.assertEqual((code, body), (200, b"other release"))
+                self.assertNotEqual(headers["ETag"], tag)
+                asset.unlink()
+                code, headers, _ = get(path, "*")
+                self.assertEqual((code, headers["Cache-Control"]), (503, "no-store"))
+                code, headers, _ = get("/unavailable-route", "*")
+                self.assertEqual((code, headers["Cache-Control"]), (404, "no-store"))
+                self.assertNotIn("ETag", headers)
+
+
 @unittest.skipUnless(database_enabled("POLYSIA_BACKUP_TEST_DB"), "requires isolated PostgreSQL")
 class Archive(unittest.TestCase):
     def test_readiness_rejects_missing_table_and_wrong_column_type(self):
