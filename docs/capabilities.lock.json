@@ -19,7 +19,7 @@
     "installer": "npm ci --ignore-scripts",
     "lockfile": "tests/browser/package-lock.json",
     "license": "Apache-2.0",
-    "evidence": "Previously exercised on the installed discovery journey. See A01 and Q01 in docs/acceptance.md.",
+    "evidence": "The wallet transfer review at 6515da7 exercised all four shared identity consumers after a held-out style change, including clipboard, focus and a malformed refresh. See foundation-v25/wallet-independent/combined/6515da7/REVIEW.md.",
     "runtime": "Chrome channel on laptop; Chromium headless shell in CI"
   },
   {
@@ -35,7 +35,7 @@
     "installer": "Existing global installation, identified using the host skills lock",
     "evidence": "Pinned shadcn 4.23.1 info --json identified Vite, Tailwind v4, base-nova, Lucide and the installed button.",
     "security_advisory": "https://www.skills.sh/shadcn-ui/ui/shadcn/security/socket",
-    "foundation_trial": "The financial reference reused the locked base-nova button, native control behavior and local styling across the comparison and Builder. The matched working views are in foundation-v25/financial-design. The selected-wallet mismatch remains a product defect on e509995."
+    "foundation_trial": "The financial reference reused the locked base-nova button, native control behavior and local styling across the comparison and Builder. The matched working views are in foundation-v25/financial-design. At f81fa6f independent installed review verified both the compared group and individual wallet requests."
   },
   {
     "name": "find-skills",
@@ -139,7 +139,7 @@
     "version": "0.1.56",
     "installed_path": "openai-curated-remote/product-design/0.1.56/skills/index",
     "local_instruction_sha256": "8e9916d9e5dc3b6a394bedcaa38cd9c8833a1f3b0c4538b75647cf9f62f779fc",
-    "evidence": "Host inventory on 11 December resolved the managed package including audit, get-context, ideate and design-qa. The original structural comparisons and the later matched Orbit/Axis selection are historical. The current financial-product cycle uses the installed Orbit journey as its audit subject.",
+    "evidence": "Host inventory on 11 December resolved the managed package including audit, get-context, ideate and design-qa. The original structural comparison, Orbit and Axis are historical review subjects. The owner approved the corrected financial reference at f81fa6f after the installed comparison.",
     "foundation_trial": "Audit of the supplied boards, the installed Orbit journey and matched full-page captures identified repeated framing and the decision order hidden in the Builder paragraph. The reference now presents exact limits and exit policy before the full text. The 16 matched pairs, limits of the replay and installed-review evidence are in foundation-v25/financial-design and financial-independent."
   },
   {
