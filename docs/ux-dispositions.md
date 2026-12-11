@@ -2,12 +2,15 @@
 
 Foundation v2.5 FINAL §C6 owns this disposition of the 35 companion questions. The Master Plan IDs below identify the affected acceptance criteria. **Adopt** assigns implementation or qualification still due in Foundation. **Retain** identifies the verified behavior and its tested scope. Conditional work names its owner and trigger. This is an executor handoff. The [acceptance index](acceptance.md) owns independent and release verdicts.
 
-## Work due in order
+## Current qualification
 
-1. **Propagate the approved identity.** The independent installed review of `f81fa6f` verified the comparison request in selection order, the single-wallet action, distinct PnL bases and five narrow-screen evidence controls. The owner approved this executable on 11 December. Verify the exact identity, navigation and authoritative result on each affected surface. UX01–05, UX08.
-2. **Finish the B4 public evidence seams before freezing B.** The measured rejection reason can already survive save/reopen. Connect the position/rules lookup to the user decision, reconcile initial capacity and quote conversion against server owners, and show which facts remain unknown. Qualify through the composed research → saved draft → Shadow → reopen task on the integrated revision. UX22–26, UX28–30.
-3. **Finish operational and research comprehension in the owning views.** Expose the age of an attributable observed event, the identity behind a skipped decision and the time/meaning of a worker signal. Reuse the existing page, period export and operational instruments. Probe missing, stale and mixed evidence alongside normal cases. UX18, UX31–32.
-4. **Recheck changed presentation by task.** Use the frozen installed bundle in Light/Dark/System, with keyboard, touch and narrow/wide layouts. Preserve the observed one-wallet write/readback and exact saved revision. Propagate the owner-approved reference and independently qualify the resulting journeys. Protected release review, independent integration and actual human feedback have separate evidence. [Visual contract](design/identity.md#owner-visual-direction)
+The owner approved `f81fa6f` for propagation on 11 December. The date-specific observations below update the original per-question design decisions. The [acceptance index](acceptance.md#integrated-foundation-checkpoint) identifies the retained receipts.
+
+- UX01 and UX02 share the identity control. At `6515da7` the independent reviewer exercised four consumers, both themes, clipboard and focus recovery after malformed identity. UX04 retained two notes and their revisions through an installed backup and restore. The stale editor preserves both versions for a deliberate choice.
+- UX08 and UX10 have controlled browser coverage at `a301fa9`. UX13 at `9ff943b` checks distinct loaded identities across overlapping pages and distinguishes a known lower bound from missing totals. UX18 uses the latest attributable event, its exact timestamp and page scope. The installed readback included a tied REDEEM and SPLIT.
+- UX22 and UX23 share the same verified market tuple and resolution text across Wallets and Predictions. The `c9c9329` journey read 319 characters from an actual position and returned focus. Natural V2 destination verification remains open.
+- Independent financial review accepted the scoped capacity, quoted conversion and booked-fill payout illustrations (UX25 through UX27) and originating cash-skip evidence (part of UX30). UX28 and the decision-age portion of UX30 require independent recheck of the corrective candidate. The original observation and booked-run history have distinct owners.
+- UX31 links Saved to its selected UTC run report. The installed read and download agreed on the run and its two journal entries. Independent Operations review accepted the scoped activity and daily poll reports at `ee2e208` (UX32). Integrated workload and cross-workspace qualification remain open.
 
 ## Identity, discovery and continuity
 
