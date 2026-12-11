@@ -18,6 +18,7 @@
   padding:.45rem .75rem;border-radius:var(--control-radius);
   color:var(--ps-subtle);font-size:.84rem;font-weight:590;text-decoration:none;
 }
+.workspace-header .nav-compact {display:none}
 .workspace-header nav a:hover {background:var(--ps-muted);text-decoration:none}
 .workspace-header nav a[aria-current] {color:var(--ps-iris);background:var(--ps-lavender);font-weight:690}
 .appearance {margin-inline-start:auto;display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
@@ -41,4 +42,11 @@
   .workspace-header nav a {font-size:.78rem;padding:.38rem .55rem;white-space:nowrap}
   .workspace-header nav svg {display:none}
   .appearance {grid-area:1/2;margin:0}
+}
+
+@media(max-width:500px) {
+  .workspace-header nav {justify-content:space-between}
+  .workspace-header nav a {justify-content:center;min-width:44px;padding-inline:.23rem}
+  .workspace-header .nav-compact {display:inline}
+  .workspace-header .nav-full {display:none}
 }

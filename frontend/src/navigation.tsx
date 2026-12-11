@@ -6,8 +6,8 @@ import {workspaceQuery, setPreferences} from "./research-api";
 
 const routes = [
   {area:"discovery",label:"Discovery",href:"/",icon:Compass},
-  {area:"saved",label:"Saved workspace",href:"/saved",icon:Bookmark},
-  {area:"shadow",label:"Shadow runs",href:"/runs",icon:Activity},
+  {area:"saved",label:"Saved workspace",compact:"Saved",href:"/saved",icon:Bookmark},
+  {area:"shadow",label:"Shadow runs",compact:"Shadow",href:"/runs",icon:Activity},
   {area:"wallets",label:"Wallets",href:"/accounts",icon:Wallet},
   {area:"operations",label:"Operations",href:"/operations",icon:MonitorCog},
 ] as const;
@@ -32,9 +32,15 @@ export function Navigation({area}:{area:Area}) {
     <header className="workspace-header">
       <a className="workspace-brand" href="/" aria-label="PolySia home">
         <img className="brand-light" src="/assets/lockup-on-light.svg" alt="" width="114" height="40"/>
-          <img className="brand-dark" src="/assets/lockup-on-dark.svg" alt="" width="114" height="40"/>
+        <img className="brand-dark" src="/assets/lockup-on-dark.svg" alt="" width="114" height="40"/>
       </a>
-      <nav aria-label="Workspace">{routes.map(({href,label,icon:Icon,area:key})=><a key={key} href={href} aria-current={area===key ? "page" : undefined}><Icon aria-hidden="true"/>{label}</a>)}</nav>
+      <nav aria-label="Workspace">{routes.map(route=>{
+        const Icon=route.icon;
+        return <a key={route.area} href={route.href} aria-label={route.label} aria-current={area===route.area ? "page" : undefined}>
+          <Icon aria-hidden="true"/>
+          {"compact" in route ? <><span className="nav-full">{route.label}</span><span className="nav-compact">{route.compact}</span></> : route.label}
+        </a>;
+      })}</nav>
       <div className="appearance"><label htmlFor="workspace-appearance"><LayoutPanelLeft aria-hidden="true"/>Appearance</label>
       <select id="workspace-appearance" value={preference ?? document.documentElement.dataset.appearance ?? "system"} disabled={busy || !workspace.data} onChange={e=>void change(e.target.value)}>
       <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
