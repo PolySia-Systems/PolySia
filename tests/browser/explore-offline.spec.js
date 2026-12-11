@@ -743,3 +743,41 @@ test("profile presents each provider metric, reported units, and unavailable his
     await page.unroute("**/api/explore-wallet?**");await page.unroute("**/api/explore-detail?**");
   }
 });
+
+for(const policy of ["hold_to_resolution","exit_on_later_sale"]) test("server entry illustrations stay attached to their wallet for "+policy,async({page},info)=>{
+  await fixture(page,"light");
+  const [fit,miss]=rows;
+  const book={at:stamp.observed_at,ask:"0.3146",depth:"14.11",minimum:"13.42",minimum_cost:"4.264152"};
+  const sample={...stamp,book,sample_size:2,more:false,market:"Held-out binary",outcome:"No",price:"0.3182",trade_at:stamp.observed_at};
+  const quote={source_at:book.at,ask_usd_per_share:book.ask,requested_shares:"16.58",gross_usd:"5.216068",assumed_fee_usd:"0.052161",
+    reserve_usd:"5.268229",minimum_shares:book.minimum,ask_depth_shares:book.depth};
+  const cap={basis:"initial_budget",spendable_usd:"28.09",entry_usd:"5.27",cash_allowances:5,remaining_approvals:4,hold:null,full_allowance_entries:4};
+  let legacy=false;
+  await page.route("**/api/research-shortlist",async route=>{
+    expect(route.request().headers()["x-polysia-entry-illustrations"]).toBe("1");
+    const body=route.request().postDataJSON();expect(body).toEqual({addresses:[fit.address,miss.address],budget_usd:"28.09",entry_usd:"5.27",policy});
+    await route.fulfill({json:{budget_usd:body.budget_usd,entry_usd:body.entry_usd,policy,considered:2,eligible:1,excluded:1,unknown:0,
+      universe:"Only these two wallets.",...(!legacy && {entry_capacity:cap}),results:[
+        {address:fit.address,status:"observed_fit",observation_id:"a".repeat(64),reason:"Captured fit.",sample,...(!legacy && {entry_quote:quote})},
+        {address:miss.address,status:"no_match",observation_id:"b".repeat(64),reason:"Requested order below the market minimum.",sample:null,...(!legacy && {entry_quote:null})}
+      ]}});
+  });
+  await page.goto(base+"/?compare="+[fit.address,miss.address].join(","));
+  await page.getByText("Check a simulation budget",{exact:true}).click();
+  await page.getByLabel("Total simulation budget (USD)").fill("28.09");
+  await page.getByLabel("Per-entry allowance (USD)").fill("5.27");
+  await page.getByLabel("Simulation exit rule").selectOption(policy);
+  const check=page.getByRole("button",{name:"Check selected traders"});await check.click();
+  const assessment=page.getByRole("region",{name:"Budget assessment"});
+  await expect(assessment).toContainText("4 full-allowance entries");
+  const captured=assessment.locator("article").nth(0),rejected=assessment.locator("article").nth(1);
+  for(const field of ["16.58 shares requested","0.3146 USD/share","0.3182 USD/share","5.216068 USD","0.052161 USD","5.268229 USD",
+    "13.42 shares","14.11 shares",stamp.observed_at,fit.address]) await expect(captured).toContainText(field);
+  await expect(rejected).toContainText("Requested order below the market minimum.");
+  await expect(rejected).toContainText("Share conversion unavailable");
+  await capture(page,info,"entry-illustration");
+  legacy=true;await check.click();
+  await expect(assessment).toContainText("Initial entry capacity unavailable");
+  await expect(captured).toContainText("Share conversion unavailable");
+  await expect(captured).not.toContainText("5.268229");
+});

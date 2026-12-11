@@ -1,3 +1,4 @@
+import {EntryCapacity,EntryQuote} from "./entry-illustrations";
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {useQueryClient} from "@tanstack/react-query";
 import {Bookmark,SlidersHorizontal} from "lucide-react";
@@ -68,11 +69,12 @@ export function BudgetCheck({workspace,selected,scope,launch,profileOnly=false}:
     {result && <section aria-label="Budget assessment"><h3>{result.eligible ? "Observed budget fit" : result.unknown ? "Insufficient evidence" : "No match in this selection"}</h3>
       <p>{result.considered} assessed · {result.eligible} observed fit · {result.excluded} excluded · {result.unknown} unknown. {result.universe}</p>
       <p>These observations describe recent samples. A fit does not predict returns or confirm future fills.</p>
-      <p>{amount(result.budget_usd)} USD total · {amount(result.entry_usd)} USD per entry, including assumed costs.</p>
+      {!result.entry_capacity && <p>{amount(result.budget_usd)} USD total · {amount(result.entry_usd)} USD per entry, including assumed costs.</p>}
+      <EntryCapacity value={result.entry_capacity} basis="initial_budget"/>
       {result.results.map(item=><article key={item.address} className="decision-row" id={"assessment-"+item.address} tabIndex={-1}><strong>{outcomes[item.status]}</strong><code>{item.address}</code><p>{item.reason}</p>
         {!item.observation_id && <p>No recorded budget observation is available to attach. A same-budget draft is exploratory.</p>}
-        {item.sample && <p>{item.sample.sample_size} activity records inspected{item.sample.more ? " · more available" : ""} · {localTime(item.sample.observed_at,workspace.preferences.time_zone)}
-        {item.sample.book && <> · Minimum {amount(item.sample.book.minimum)} shares · Estimated cost {amount(item.sample.book.minimum_cost)} USD · Ask depth {amount(item.sample.book.depth)} shares</>}</p>}
+        {item.sample && <p>{item.sample.sample_size} activity records inspected{item.sample.more ? " · more available" : ""}</p>}
+        <EntryQuote item={item}/>
         {workspace.drafts.some(d=>d.address===item.address) ? <a href="/saved">Review existing drafts</a> : <Button variant="outline" disabled={!!busy} onClick={e=>void build(item.address,e.currentTarget)}>Save trader and open same-budget Builder</Button>}</article>)}</section>}
   </details>;
 }

@@ -1,3 +1,5 @@
+import {WalletAddress} from "./wallet-address";
+import {EntryCapacity} from "./entry-illustrations";
 import {useEffect, useRef, useState} from "react";
 import type {IndependentRun} from "./generated/types";
 import {isIndependentRun} from "./generated/validate.cjs";
@@ -60,7 +62,7 @@ function RunDetail({id,revision,onInspect}:{id:string;revision:number;onInspect:
       (receipt ? "Showing the last verified report, read at "+receipt.time+". " : "Could not read the selected run. ")+error}
       {error && <button ref={retry} onClick={onInspect}>Retry</button>}</p>}
     {r && s && c && <><h3 ref={heading} tabIndex={-1}>{c.draft?.name || "Replay"}</h3>
-      <button onClick={goBack}>Back to saved runs</button><p className="wallet">{c.leader}</p>
+      <button onClick={goBack}>Back to saved runs</button><div><strong>Leader wallet</strong><WalletAddress address={c.leader}/></div>
       <Ledger rows={[["Input",c.source],["Entry control",s.gap ? "Observation gap" : s.paused ? "Paused" : "Enabled"],
         ["Public monitoring",c.source==="public" ? (s.supervised ? "Subscribed" : "Off") : "Replay clock"],
         ["Run capacity",capacity(r)],...(s.admission?.entry_capture_closed ? [["Entry capture closed",s.admission.entry_capture_closed] as [string,string]] : []),
@@ -70,6 +72,7 @@ function RunDetail({id,revision,onInspect}:{id:string;revision:number;onInspect:
         ["Last source observation",r.last_observation ? utc(r.last_observation.occurred_ms)+" · "+(r.last_observation.evidence.action ?? "Unknown action") : "None observed"],
         ["Budget",c.budget],["Spendable cash",r.spendable_usd],["Reserved",s.reserved],["Pending settlement",r.pending_settlement_usd],["Simulated fees",s.fees],
         ["Open outcomes",Object.values(s.lots).filter(lot=>!/^0(?:\.0+)?$/.test(lot.size)).length]]}/>
+      <EntryCapacity value={r.entry_capacity} basis="run_spendable"/>
       <Coverage coverage={r.observation_coverage}/><h4>Outcome holdings</h4>
       {!Object.keys(s.lots).length && <p>No simulated fills.</p>}
       {Object.entries(s.lots).map(([asset,lot])=><section key={asset}><strong>{asset}</strong>
@@ -77,7 +80,11 @@ function RunDetail({id,revision,onInspect}:{id:string;revision:number;onInspect:
         {s.receivables.filter(x=>x.asset===asset).map((x,i)=><p key={i}>${x.amount} due {utc(x.due_ms)}</p>)}
         {lot.future_sale_coverage_limited && <p>Some distinct future-dated sales may be excluded. Settlement remains available.</p>}</section>)}
       {Object.entries(s.disputes ?? {}).map(([asset,d])=><p key={asset}>Payout disputed for {asset}. New entries are held. Previously returned: ${d.restricted_return_usd}.</p>)}
-      {r.latest_decision && <><h4>Latest decision</h4><p>{r.latest_decision.kind.replaceAll("_"," ")} · {r.latest_decision.evidence.reason} {utc(r.latest_decision.occurred_ms)}</p></>}
+      {r.latest_decision && <><h4>Latest decision</h4><p>{r.latest_decision.kind.replaceAll("_"," ")} · {r.latest_decision.evidence.reason} {utc(r.latest_decision.occurred_ms)}</p>
+        {(r.latest_decision.evidence.required_entry_usd!==undefined || r.latest_decision.evidence.spendable_usd!==undefined ||
+          r.latest_decision.evidence.reason==="fixed entry exceeds remaining spendable cash") &&
+          <Ledger rows={[["Spendable at decision",r.latest_decision.evidence.spendable_usd===undefined ? "Unavailable" : r.latest_decision.evidence.spendable_usd+" USD"],
+            ["Required at decision",r.latest_decision.evidence.required_entry_usd===undefined ? "Unavailable" : r.latest_decision.evidence.required_entry_usd+" USD"]]}/>}</>}
       {s.gap && r.last_gap && <p>Observation gap · {r.last_gap.evidence.reason || "Review required"}</p>}
       <p>Fixed entry ${c.entry} · {c.fee_model}. {c.settlement_model}.</p><p>Amounts in simulated USD. {r.valuation}</p>
       {c.source==="public" && <div id="run-control-effects">
