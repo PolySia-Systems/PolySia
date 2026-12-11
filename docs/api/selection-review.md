@@ -12,7 +12,7 @@ See the [scoped acceptance evidence](../acceptance.md#requirement-map).
 
 The first save for an address wins. Later saves, reads and reviews preserve the original selection, draft revisions and run configuration. To qualify the route in an isolated installation, run `python -m unittest -v tests.test_selection_review` using `POLYSIA_TEST_DATABASE=1` and the [isolated database environment and mount from CI](../../.github/workflows/ci.yml).
 
-Wire timestamps are RFC 3339 with an explicit timezone, ordinary seconds (00â€“59) and up to six fractional digits. Comparable rows require a baseline observed by selection time and a later read strictly after selection time. Waiting can reuse the same receipt. Changed rows must have the reported ordinal movement, while other states carry no change. Consumers reject inconsistent receipts before replacing the last confirmed result.
+Wire timestamps are RFC 3339 with an explicit timezone, ordinary seconds (00–59) and up to six fractional digits. Comparable rows require a baseline observed by selection time and a later read strictly after selection time. Waiting can reuse the same receipt. Changed rows must have the reported ordinal movement, while other states carry no change. Consumers reject inconsistent receipts before replacing the last confirmed result.
 
 ## Research evidence and selection
 
