@@ -96,9 +96,11 @@ class Terminal:
         self.current = None
         print(f"  {title}  ·  {monotonic()-started:.1f} s", file=sys.stderr, flush=True)
 
-    def report(self, title, action, facts, *, failed=False):
-        stream = sys.stderr if failed else sys.stdout
-        rows = [("Workspace", self.project), *facts, ("Elapsed", f"{monotonic()-self.start:.2f} s")]
+    def report(self, title, action, facts, *, failed=False, stream=None):
+        if stream is None:
+            stream = sys.stderr if failed else sys.stdout
+        rows = ([("Workspace", self.project)] if self.project else []) + [
+            *facts, ("Elapsed", f"{monotonic()-self.start:.2f} s")]
         if self.console:
             try:
                 from rich.console import Group

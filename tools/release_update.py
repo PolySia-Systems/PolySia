@@ -329,8 +329,11 @@ def main():
     args = parser.parse_args()
     check(os.geteuid() == 0, "Run this host operator command with installation privileges.")
     install = Installation(args.project,args.port)
+    human = sys.stdout.isatty() and sys.stderr.isatty() and args.action != "process"
     if args.action == "enable":
         install.enable()
+        if human:
+            print(f"Update service enabled for {install.project}. Stage an independently qualified image to offer it in Operations.", file=sys.stderr)
         return
     with install.lock():
         if args.action == "stage":
@@ -340,7 +343,24 @@ def main():
         elif args.action != "status":
             install.process(args.action)
         if args.action != "process" and install.manifest.exists():
-            print(json.dumps(json.loads(install.manifest.read_text()),sort_keys=True))
+            job = json.loads(install.manifest.read_text())
+            if human:
+                actions = {
+                    "staged": "Review the target in Operations. The owner can request this release there.",
+                    "applying": "Read status again after service replacement. The update hold fences writes.",
+                    "verified": "Open the workspace and confirm its installed release and readiness.",
+                    "failed": "Inspect the recorded detail and service state before choosing retry or rollback.",
+                    "rolling_back": "Read status after the prior image is verified.",
+                    "rolled_back": "Inspect restored service identity and reconcile retained obligations.",
+                    "rollback_failed": "Inspect the failure and current service state before retrying recovery.",
+                    "withdrawn": "The offer is closed. Review and stage a qualified image for a new offer.",
+                }
+                phase = job["phase"]
+                if phase in actions:
+                    print(f"{install.project}  /  recorded update phase: {phase}\n{actions[phase]}", file=sys.stderr)
+            print(json.dumps(job,sort_keys=True))
+        elif human and args.action == "status":
+            print(f"{install.project}  /  No staged release record.", file=sys.stderr)
 
 
 if __name__ == "__main__":

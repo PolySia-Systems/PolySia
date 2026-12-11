@@ -20,9 +20,6 @@ from time import monotonic
 ROOT = Path(__file__).resolve().parents[1]
 
 
-# Only human, unprivileged TTY commands use optional styling.
-STYLES = {"Running": "cyan", "OK": "green", "Warning": "yellow", "Failed": "red",
-          "Interrupted": "yellow"}
 HEALTH_ERRORS = {"unexpected_http_response", "app_unavailable", "unexpected_service",
                  "database_unavailable", "frontend_incomplete", "schema_missing", "schema_incompatible",
                  "schema_uninitialized", "schema_mismatch", "runtime_package_missing"}
@@ -93,20 +90,6 @@ def phase(view, title):
 def present(label, message, *, stream=None):
     stream = sys.stdout if stream is None else stream
     line = label + "  " + literal(message)
-    if stream.isatty() and interactive():
-        try:
-            from rich.console import Console
-            from rich.text import Text
-            from rich.theme import Theme
-            console = Console(file=stream, theme=Theme(STYLES), markup=False, highlight=False, emoji=False)
-            with console.capture() as result:
-                text = Text(line)
-                text.stylize(label, 0, len(label))
-                console.print(text, soft_wrap=True)
-            line = result.get().rstrip("\n")
-        except Exception:
-            # Only presentation can fail here. The original operation is never replayed.
-            pass
     encoding = stream.encoding or "utf-8"
     print(line.encode(encoding, errors="backslashreplace").decode(encoding), file=stream, flush=True)
 
@@ -269,6 +252,59 @@ def inspect_services(project):
     return f"From this release directory run docker compose --project-name {project} ps --all."
 
 
+def returning_command(args, project, port):
+    view = terminal(project)
+    repair = inspect_services(project)
+    facts = []
+    try:
+        if args.action == "monitoring":
+            from monitor import provision
+            stopped = args.operation == "stop"
+            repair = f"Inspect docker ps -a --filter label=com.docker.compose.project={project}-monitor."
+            with phase(view, "Stop private monitoring" if stopped else "Start and verify private monitoring"):
+                result = provision(project, port, stop=stopped, quiet=bool(view))
+            if stopped:
+                title, action = "Monitoring stopped", "Monitoring data is retained. Open Operations to inspect the workspace."
+            else:
+                monitor_port, _ = result
+                title, action = "Monitoring ready", "Open System Monitoring in Operations through the SSH tunnel."
+                facts.append(("Grafana", f"Loopback port {monitor_port}"))
+        elif args.action == "setup":
+            setup(project, view)
+            title, action = "Storage initialized", "Run python3 tools/ops.py start."
+        elif args.action == "stop":
+            with phase(view, "Stop workspace services"):
+                compose(project, "stop", quiet=bool(view))
+            title, action = "Workspace stopped", "Resume with python3 tools/ops.py start."
+            facts.append(("Storage", "Database volume retained"))
+        else:
+            with phase(view, "Start services and wait for readiness"):
+                compose(project, "up", "-d", "--wait", "--wait-timeout", "90", quiet=bool(view))
+            with phase(view, "Read workspace identity and protection"):
+                state = status(project, port)
+                if not state["ready"]:
+                    detail = state.get("error")
+                    repair, facts = incident(state, project) or (repair, [])
+                    reason = detail if isinstance(detail, str) and detail in HEALTH_ERRORS else "unavailable"
+                    raise InstallError(f"Readiness check failed ({reason}). {repair}")
+            title, action, facts = "Workspace ready", open_workspace(port), status_facts(state)
+    except (KeyboardInterrupt, InstallError, OSError, subprocess.SubprocessError, ValueError) as error:
+        if not view:
+            raise
+        interrupted = isinstance(error, KeyboardInterrupt)
+        if isinstance(error, InstallError):
+            repair = str(error)
+        if view.current:
+            facts.append(("Unfinished", view.current))
+        view.report("Operation interrupted" if interrupted else "Operation incomplete", repair, facts, failed=True)
+        return 130 if interrupted else 1
+    if view:
+        view.report(title, action, facts)
+    else:
+        present("OK", f"{title}. {action}")
+    return 0
+
+
 def install_entry(project, port):
     view = terminal(project, install=True)
     try:
@@ -354,27 +390,10 @@ def main():
         parser.error("Use POLYSIA_EXECUTION_MODE=shadow and POLYSIA_LIVE_ENABLED=false.")
 
     match args.action:
-        case "monitoring":
-            from monitor import provision
-            stopped = args.operation == "stop"
-            provision(project, port, stop=stopped)
-            if stopped:
-                present("OK", "Monitoring stopped. Its data is retained. The workspace remains available.")
-            else:
-                present("OK", "Monitoring is available. Open System Monitoring in Operations.")
+        case "setup" | "start" | "stop" | "monitoring":
+            return returning_command(args, project, port)
         case "install":
             return install_entry(project, port)
-        case "setup":
-            setup(project)
-            present("OK", "Storage initialized. Run python3 tools/ops.py start.")
-        case "start":
-            present("Running", "Starting services and waiting for readiness.", stream=sys.stderr)
-            compose(project, "up", "-d", "--wait", "--wait-timeout", "90")
-            present("OK", f"Ready at http://127.0.0.1:{port}/")
-        case "stop":
-            present("Running", "Stopping development services.", stream=sys.stderr)
-            compose(project, "stop")
-            present("OK", "Stopped. The database volume is retained.")
         case "status":
             view = None if args.json else terminal(project)
             with view.phase("Read workspace health") if view else nullcontext():

@@ -79,7 +79,7 @@ class OperatorContract(unittest.TestCase):
                     patch.dict(os.environ, {"TERM": "xterm"}, clear=True), \
                     patch.object(ops, "setup") as operation, patch.object(sys, "argv", ["ops", "setup"]):
                 self.assertEqual(ops.main(), 0)
-                operation.assert_called_once_with("polysia-dev")
+                operation.assert_called_once_with("polysia-dev", None)
                 self.assertEqual(stream.getvalue().strip(), "OK  Storage initialized. Run python3 tools/ops.py start.")
 
     def test_plain_terminal_is_literal_and_privileged_import_isolated(self):
@@ -116,6 +116,26 @@ class OperatorContract(unittest.TestCase):
                 self.assertIn("Workspace ready", out.getvalue())
                 self.assertIn("a" * 40, out.getvalue())
                 read.assert_called_once()
+
+    def test_returning_start_reports_observed_identity_and_failure_without_retry(self):
+        import operator_view
+        ready = dict(ready=True, release={"source_revision": "a" * 40}, database="18.7", schema=5)
+        refused = dict(ready=False, error="unexpected_service")
+        for state, expected in ((ready, 0), (refused, 1)):
+            with self.subTest(state=state), patch.object(operator_view, "load_renderer", return_value=None), \
+                    patch.object(ops, "interactive", return_value=True), patch.object(ops, "compose") as command, \
+                    patch.object(ops, "status", return_value=state) as read, patch.object(sys, "argv", ["ops", "start"]), \
+                    redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:
+                self.assertEqual(ops.main(), expected)
+                command.assert_called_once()
+                read.assert_called_once()
+                if expected:
+                    self.assertIn("unexpected_service", err.getvalue())
+                    self.assertIn("--project-name polysia-dev", err.getvalue())
+                    self.assertNotIn("Workspace ready", out.getvalue())
+                else:
+                    self.assertIn("a" * 40, out.getvalue())
+                    self.assertIn("Shadow / Live disabled", out.getvalue())
 
     def test_incident_reference_is_bound_to_matching_safe_observation(self):
         diagnostic = dict(scope="health", reason="database_unavailable", reference="8" * 32,
