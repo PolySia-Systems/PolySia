@@ -35,7 +35,7 @@
     "installer": "Existing global installation, identified using the host skills lock",
     "evidence": "Pinned shadcn 4.23.1 info --json identified Vite, Tailwind v4, base-nova, Lucide and the installed button.",
     "security_advisory": "https://www.skills.sh/shadcn-ui/ui/shadcn/security/socket",
-    "foundation_trial": "dashboard-01 rendered in Chromium. Its comparison rail/table was exercised in Workbench. Ledger reused the locked Base UI button and native disclosure and dialog; unrelated KPI cards had no source at the budget decision."
+    "foundation_trial": "The financial reference reused the locked base-nova button, native control behavior and local styling across the comparison and Builder. The matched working views are in foundation-v25/financial-design. The selected-wallet mismatch remains a product defect on e509995."
   },
   {
     "name": "find-skills",
@@ -84,7 +84,7 @@
     "scope": "Local UX guideline search and instruction use",
     "observed_at": "2026-12-03",
     "evidence": "The inspected local instruction hash is recorded in this entry. Local scripts/search.py with query 'keyboard focus async actions' and domain ux returned Loading Buttons and Focus States.",
-    "foundation_trial": "Two actual system-generation trials returned portfolio and sales compositions. Their proposed hierarchies did not serve the research task. Retained focus and accessible-input checks in the matched browser runs."
+    "foundation_trial": "The local financial product, chart, UX, typography and React/shadcn searches on 11 December led to a common zero baseline beside exact PnL and keyboard-accessible readings. The generated sales composition, radar chart and green action color were discarded. Inputs and outputs are in foundation-v25/financial-design/pro-max.txt."
   },
   {
     "name": "Impeccable",
@@ -100,7 +100,7 @@
     "scope": "Operate and craft-floor instructions",
     "observed_at": "2026-12-03",
     "evidence": "The inspected local instruction hash and version are recorded in this entry. The optional executable launcher and hooks are outside this evidence.",
-    "foundation_trial": "Applied the cognitive-load rubric to the working comparison and Builder. The wallet, observation uncertainty and budget consequence are adjacent. The installed-slice review owns judgment of the result."
+    "foundation_trial": "Operate, Shape and critique on the first rendered financial reference led to a flatter standings table and adjacent comparison and assessment. The source detector retained two active-row markers for current identity and forced colors. Browser qualification found a group-scope error and overlapping profile controls that the source detector and page-width check missed."
   },
   {
     "name": "@vitejs/plugin-react",
@@ -130,7 +130,8 @@
     "local_instruction_sha256": "dfd1190acb78995c35294bc8bdd36aa14ce54aee9b0707ce9d6d12524209721f",
     "copy_lint_git_blob": "dfa8980d9353635f2fc22186856e624d51f2b2d1",
     "license": "MIT",
-    "evidence": "Release-matched copy-lint ran on the matched reference directions and on the built Orbit Discovery and Builder HTML. The number-strip finding referred to actual ranking rows. See foundation-v25/visual-direction/product-qa/final-discovery-taste.json and final-builder-taste.json."
+    "evidence": "Release-matched copy-lint ran on the matched reference directions and on the built Orbit Discovery and Builder HTML. The number-strip finding referred to actual ranking rows. See foundation-v25/visual-direction/product-qa/final-discovery-taste.json and final-builder-taste.json.",
+    "foundation_trial": "Copy lint ran on rendered financial Discovery and Builder HTML. Exact source figures and the complete server preview survived review of the lint findings. See foundation-v25/financial-design/taste.json."
   },
   {
     "name": "Product Design",
@@ -138,7 +139,8 @@
     "version": "0.1.56",
     "installed_path": "openai-curated-remote/product-design/0.1.56/skills/index",
     "local_instruction_sha256": "8e9916d9e5dc3b6a394bedcaa38cd9c8833a1f3b0c4538b75647cf9f62f779fc",
-    "evidence": "Host inventory on 11 December resolved the managed package including audit, get-context, ideate and design-qa. The original structural comparisons and the later matched Orbit/Axis selection are historical. The current financial-product cycle uses the installed Orbit journey as its audit subject."
+    "evidence": "Host inventory on 11 December resolved the managed package including audit, get-context, ideate and design-qa. The original structural comparisons and the later matched Orbit/Axis selection are historical. The current financial-product cycle uses the installed Orbit journey as its audit subject.",
+    "foundation_trial": "Audit of the supplied boards, the installed Orbit journey and matched full-page captures identified repeated framing and the decision order hidden in the Builder paragraph. The reference now presents exact limits and exit policy before the full text. The 16 matched pairs, limits of the replay and installed-review evidence are in foundation-v25/financial-design and financial-independent."
   },
   {
     "name": "Build Web Apps",
@@ -146,6 +148,7 @@
     "version": "0.1.2",
     "installed_path": "openai-curated-remote/build-web-apps/0.1.2/skills/frontend-app-builder",
     "local_instruction_sha256": "9273de02827b29534be28fb2b37154c1571ac38b4e20d3ef5482b7e22af67394",
-    "evidence": "Host inventory on 11 December resolved the frontend-app-builder, frontend-testing-debugging, React and shadcn guidance. Earlier trials compared the scope, evidence and budget flow; the current execution uses the existing locked project and its normal routes."
+    "evidence": "Host inventory on 11 December resolved the frontend-app-builder, frontend-testing-debugging, React and shadcn guidance. Earlier trials compared the scope, evidence and budget flow; the current execution uses the existing locked project and its normal routes.",
+    "foundation_trial": "The frontend builder and testing guidance informed the flat financial table and scannable Builder. Tests on the real compiled workspace exercised failure and retry, keyboard flow and both themes. Independent installed review separately identified overlapping mobile evidence controls; the measured whole-page width alone missed the defect."
   }
 ]

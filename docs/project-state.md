@@ -19,6 +19,10 @@ The owner designated **Unified Engineering, Experience & Operational Foundation 
 - The terminal recheck accepted the two corrected Quick Install and status paths at `a16a398`, integrated at `24dc530`. Independent reviewers accepted the bounded B1/B2 proofs, the corrected C7 backend research timing receipt at `e9ba86a` (integrated at `9c54876`) and the tested operational corrections at `032604d` (integrated at `90be5fa`). The integrated B5 journey at `d0b3207` passed through research, exact draft, repeat-safe activation and reopened Shadow journal. Independent qualification of the subsequent B4 changes remains due. The [UX disposition register](ux-dispositions.md) assigns each of the 35 opportunities to its outcome and verification. The protected owner installation and release gates are recorded below.
 
 
+At the next installed checkpoint, the app and worker in the Helsinki research QA installation both served `e509995`, image `sha256:c63a32815048da7a11837c488698a35b1b5fbd5d6081123f42ba080660e02eca`. The independent reviewer found that assessing two selected wallets from a third wallet’s profile sent only the profile wallet. C5 requires a correction and a new installed review before the owner can judge the executable. The separate operational QA candidate `5b8dd43` also requires correction to the scope and evidence checks on skipped decisions. The integrated B5 journey remains a baseline for both corrections.
+
+The independent B4 review rejected `fb89a1f` for A17 compatibility and demonstrated a compatible storage design on the previous release. The corrected candidate must retain the exact historical decision after cache eviction and rollback, distinguish a venue order minimum from partial fill depth, and associate a cash rejection with the spendable amount at decision time. See the [acceptance evidence](acceptance.md#core-decisions-and-operating-limits).
+
 ## Closed Runbook 02
 
 Runbook 02 revision 1.7 closed on 10 December 2026. Work began on protected main at `25340369a983f552af707f40e4ff7b7ca327c698` from source package SHA-256 `a3e04b871c02bcd43cb6623f1ab07fd9f450344cd2639e04a65f13262bd762a2`.
