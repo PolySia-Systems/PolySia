@@ -12,7 +12,7 @@ test("the installed Operations view identifies the build, readiness and executio
     const revision = health.release.source_revision;
     if (revision !== null) expect(revision).toMatch(/^[a-f0-9]{40}$/);
     await expect(page.locator(".build-id code")).toHaveText(revision ?? "Unversioned working copy");
-    const geometry=await page.locator(".workspace-rail").evaluate(mast=>{
+    const geometry=await page.getByRole("banner").evaluate(mast=>{
       const bounds=mast.getBoundingClientRect();
       return [...mast.querySelectorAll("a")].every(link=>{
         const box=link.getBoundingClientRect();

@@ -8,7 +8,6 @@ import {BudgetCheck,BookmarkEditor,DisplaySettings,LinkedPeriods} from "./resear
 import {BoardTable} from "./research-table";
 import {StrategyBuilder,openBuilder} from "./strategy-builder";
 import type {ResearchDetail,ResearchStanding,ResearchWorkspace} from "./generated/types";
-import "./research.css";
 import {WalletMark} from "./wallet-mark";
 import {RankDistribution} from "./rank-distribution";
 import {amountSign,signedAmount} from "./display-format";
@@ -311,7 +310,7 @@ export function Research() {
   }
   const shared={scope,selected,toggle,zone:workspace?.preferences.time_zone??"UTC"};
   const surface={workspace,launch};
-  return <><Navigation research area={saved?"saved":"discovery"}/><main id="content" className="frame research" tabIndex={-1}>
+  return <><Navigation area={saved?"saved":"discovery"}/><main id="content" className="frame research" tabIndex={-1}>
     <Notice error={ws.error} retry={()=>void ws.refetch()}/>
     {saved ? <Saved {...surface}/> : profile ? <Profile {...shared} {...surface} params={params} back={()=>history.back()}/> :
       <Discovery {...shared} {...surface} inspect={inspect} term={searchTerm(params)} filter={filter} ready={params.has("period") || !ws.isLoading}/>}

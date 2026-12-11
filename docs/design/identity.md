@@ -6,7 +6,7 @@ The retained artwork comes byte-for-byte from the approved `PolySia Brand Final1
 
 ## Owner visual direction
 
-The owner approved the installed financial research reference at `f81fa6fe32f5b296a643a7bd61f0eff688ca358b` on 11 December 2026 and authorized propagation to the other product pages. Use the [reference board](board.html), the executable Discovery, profile, comparison and Builder, and the [approved theme roles](../../polysia/static/research-tokens.css). The official lockups, aligned tabular figures and independently tuned themes carry the identity across contexts.
+The owner approved the installed financial research reference at `f81fa6fe32f5b296a643a7bd61f0eff688ca358b` on 11 December 2026 and authorized propagation to the other product pages. Use the [reference board](board.html), the executable Discovery, profile, comparison and Builder, and the [approved theme roles](../../polysia/static/tokens.css). The official lockups, aligned tabular figures and independently tuned themes carry the identity across contexts.
 
 The desktop ranking aligns exact signed amounts and relative bars on a shared zero axis. The adjacent chart labels the subset it covers. On phones the amount follows the wallet, and evidence controls wrap with individually reachable touch targets. Assessment covers the explicitly compared wallets in order. With an empty comparison the profile names its individual assessment. Standing and chart labels expose their own financial basis, period, units, source and uncertainty. Builder distinguishes the reviewed limits, exit policy and risk and provides the full server rules.
 

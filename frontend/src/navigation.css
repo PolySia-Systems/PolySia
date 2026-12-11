@@ -1,0 +1,44 @@
+.workspace-header {
+  display:flex;
+  align-items:center;
+  gap:clamp(1rem,3vw,3rem);
+  padding:.55rem var(--ps-page-pad);
+  color:var(--ps-ink);
+  background:var(--ps-surface);
+  border-bottom:1px solid var(--ps-rule);
+}
+.workspace-header svg {width:1.05rem;height:1.05rem;stroke-width:1.7;flex:none}
+.workspace-brand {display:flex;align-items:center;width:fit-content;min-height:44px}
+.workspace-brand img {width:7.8rem;height:auto}
+.workspace-brand .brand-dark, [data-theme=dark] .workspace-brand .brand-light {display:none}
+[data-theme=dark] .workspace-brand .brand-dark {display:block}
+.workspace-header nav {display:flex;align-items:center;gap:.22rem}
+.workspace-header nav a {
+  display:flex;align-items:center;gap:.45rem;min-height:var(--ps-control-height);
+  padding:.45rem .75rem;border-radius:var(--control-radius);
+  color:var(--ps-subtle);font-size:.84rem;font-weight:590;text-decoration:none;
+}
+.workspace-header nav a:hover {background:var(--ps-muted);text-decoration:none}
+.workspace-header nav a[aria-current] {color:var(--ps-iris);background:var(--ps-lavender);font-weight:690}
+.appearance {margin-inline-start:auto;display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.appearance label {display:flex;align-items:center;gap:.5rem;font-size:.81rem;font-weight:600}
+.appearance select {
+  min-height:var(--ps-control-height);padding:.38rem .55rem;
+  font:inherit;font-size:.84rem;color:var(--ps-ink);background:var(--ps-surface);
+  border:1px solid var(--ps-input);border-radius:var(--control-radius);
+}
+.appearance [role=alert] {flex-basis:100%;color:var(--ps-loss);font-size:.875rem}
+.workspace-header :focus-visible {outline:3px solid var(--ps-ring);outline-offset:2px}
+@media(max-width:1020px) {
+  .workspace-header {gap:.65rem}
+  .workspace-header nav a {padding:.35rem .5rem}
+  .appearance label {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+}
+@media(max-width:800px) {
+  .workspace-header {display:grid;grid-template-columns:1fr auto;gap:.35rem .7rem;padding:.45rem var(--ps-page-pad) .35rem}
+  .workspace-brand img {width:6.25rem}
+  .workspace-header nav {grid-column:1/-1;flex-wrap:wrap;gap:.15rem}
+  .workspace-header nav a {font-size:.78rem;padding:.38rem .55rem;white-space:nowrap}
+  .workspace-header nav svg {display:none}
+  .appearance {grid-area:1/2;margin:0}
+}

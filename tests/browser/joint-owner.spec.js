@@ -75,7 +75,7 @@ test("launch, retry, reopen and control two saved revisions on one Shadow accoun
   expect(Number(evidence.state.fees_usd)).toBe(.02);
   for (const width of [320,390]) {
     await page.setViewportSize({width,height:844});
-    const layout = await page.locator(".workspace-rail").evaluate(mast => {
+    const layout = await page.getByRole("banner").evaluate(mast => {
       const header = mast.getBoundingClientRect();
       return {
         fitsPage:document.documentElement.scrollWidth <= innerWidth,
