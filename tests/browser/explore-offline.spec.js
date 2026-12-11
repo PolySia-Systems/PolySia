@@ -373,6 +373,29 @@ test("fast filter changes, browser Back and reset retain only compatible compari
   expect(state.writes).toEqual([]);
 });
 
+test("loaded counts deduplicate pages and retain the provider population and ceiling",async({page})=>{
+  const state=await fixture(page,"light");
+  await page.route("**/api/explore-board?**",route=>{
+    const params=new URL(route.request().url()).searchParams;
+    if(params.get("family")!=="perps") return route.fallback();
+    const continued=params.get("cursor")==="second";
+    return route.fulfill({json:{...general,family:"perps",category:null,total:1804,
+      rows:continued ? rows.slice(1,3) : rows.slice(0,2),next_cursor:continued ? null : "second",
+      coverage:"Top 1,000 accounts are browseable. Address lookup may reach beyond that ceiling."}});
+  });
+  await page.goto(base+"/");
+  const count=page.locator(".ranking-count");
+  await expect(count).toContainText("8 loaded · Total unknown");
+  await page.getByLabel("Instrument").selectOption("perps");
+  await expect(count).toHaveText("2 loaded of 1804");
+  await page.getByRole("button",{name:"Load more"}).click();
+  await expect(count).toHaveText("3 loaded of 1804");
+  await expect(page.locator(".leader-table tbody tr")).toHaveCount(3);
+  await expect(page.locator(".table-foot")).toContainText("Top 1,000 accounts are browseable");
+  await expect(page.getByRole("button",{name:"Load more"})).toHaveCount(0);
+  expect(state.writes).toEqual([]);
+});
+
 test("rediscovery reflects visible bookmarks and names collapsed filters without writing",async({page})=>{
   const state=await fixture(page,"light");
   await page.setViewportSize({width:390,height:844});
