@@ -94,6 +94,13 @@ jobs:
           cd "$RUNNER_TEMP/polysia-release"
           image=$(docker inspect -f '{{.Image}}' "$(docker compose ps -q app)")
           test "$image" = "$(docker image inspect -f '{{.Id}}' polysia-ci-tested-app)"
+          set -o pipefail
+          for asset in frontend/dist/*; do
+            name=${asset##*/}
+            # The public notice is served as plain text.
+            if [ "$name" = third-party-notices.md ]; then name=third-party-notices.txt; fi
+            curl --noproxy '*' -fsS --max-time 10 "$POLYSIA_TEST_URL/ui/$name" | cmp - "$asset"
+          done
           {
             printf 'run %s\nrevision %s\nimage %s\n' "$POLYSIA_TEST_RUN" "$POLYSIA_TEST_REVISION" "$image"
             sha256sum frontend/dist/* frontend/package-lock.json tests/browser/package-lock.json uv.lock
