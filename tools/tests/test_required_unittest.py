@@ -134,3 +134,29 @@ class RequiredUnittest(unittest.TestCase):
         ):
             with self.subTest(source=source):
                 self.run_module(source, 1)
+
+    def test_registration_preserves_the_executed_alternative(self):
+        failing = "class A(unittest.TestCase):\n def test_x(self): self.fail()\n"
+        generate = ("class A(unittest.TestCase): pass\n"
+                    "for name, fn in ((\"test_x\", lambda self: self.fail()), (\"test_x\", lambda self: None)):\n"
+                    " setattr(A, name, fn)\n")
+        for source in (
+            failing + "register = setattr\nregister(A, 'test_' + 'x', lambda self: None)",
+            failing + "A = type('A', (unittest.TestCase,), {'__module__': __name__, 'test_x': lambda self: None})",
+            generate,
+        ):
+            with self.subTest(source=source):
+                self.run_module(source, 1, "Duplicate")
+        self.run_module(generate.replace("self.fail()", "None").replace("test_x", "test_y", 1), 0, "Ran 2 tests")
+        self.run_module("class Helper:\n def testable(self): return False\n testable = lambda self: True\n"
+                        "class A(unittest.TestCase):\n if Helper().testable():\n  def test_x(self): pass\n"
+                        " else:\n  def test_x(self): self.fail()", 0, "Ran 1 test")
+
+    def test_bodies_must_actually_run(self):
+        plain = "class A(unittest.TestCase):\n"
+        for case in ("async def test_x(self): self.fail()", "def test_x(self): yield False",
+                     "async def test_x(self): yield False"):
+            self.run_module(plain + " " + case, 1, "Test body will not run")
+        isolated = "class A(unittest.IsolatedAsyncioTestCase):\n async def test_x(self): "
+        self.run_module(isolated + "pass", 0, "Ran 1 test")
+        self.run_module(isolated + "self.fail('body entered')", 1, "body entered")

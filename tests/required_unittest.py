@@ -1,7 +1,6 @@
-"""Run native unittest discovery and reject omitted or skipped required examples."""
+"""Verify registration, discovery and outcomes while unittest owns execution."""
 
-import ast
-from inspect import getattr_static
+import inspect
 from pathlib import Path
 import sys
 import unittest
@@ -11,7 +10,7 @@ PATTERN = "test*.py"
 
 
 def sources(directory):
-    """Include package bodies discovered by unittest, independent of the file pattern."""
+    """Native discovery visits package bodies in addition to matching files."""
     for path in directory.rglob(PATTERN):
         yield path, ".".join(path.relative_to(directory).with_suffix("").parts)
     for path in directory.rglob("__init__.py"):
@@ -21,107 +20,105 @@ def sources(directory):
             yield path, ".".join(parts)
 
 
-def bindings(node, value=None):
-    """Control-flow blocks share a namespace. Each function and class starts a new one."""
-    for child in ast.iter_child_nodes(node):
-        if isinstance(child, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-            yield child, child
-        elif isinstance(child, (ast.Name, ast.Attribute)) and isinstance(child.ctx, ast.Store):
-            yield child, value
-        elif isinstance(child, (ast.Tuple, ast.List, ast.Starred)) and isinstance(child.ctx, ast.Store):
-            yield from bindings(child, value)
-        elif isinstance(child, (ast.Assign, ast.AnnAssign)):
-            yield from bindings(child, child.value)
-        elif isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case)):
-            yield from bindings(child)
+class Registrations:
+    """Watch actual bindings while unittest imports local tests.
 
+    Observe between instructions so a registration loop cannot silently replace
+    its earlier case. Only methods contributing to a collected MRO matter.
+    This does not evaluate source, replace class construction or trace test runs.
+    """
 
-def base_type(node, namespace):
-    """Resolve imported base references without evaluating source or descriptors."""
-    if isinstance(node, ast.Name):
-        return namespace.get(node.id)
-    if isinstance(node, ast.Attribute):
-        return getattr_static(base_type(node.value, namespace), node.attr, None)
+    def __init__(self, directory):
+        self.files = {str(path) for path in directory.rglob("*.py") if str(path) != __file__}
+        self.classes = {}
+        self.methods = {}
 
+    def observe(self, owner, namespace, location):
+        recorded = self.methods.setdefault(owner, {})
+        for name, value in namespace.items():
+            if name.startswith("test") and (callable(value) or isinstance(value, classmethod)):
+                # Retain each distinct callable even if a later write restores
+                # the first binding. Reobserving the same object is harmless.
+                recorded.setdefault((name, id(value)), (value, location))
 
-def definitions(path, native=None, namespace=None):
-    """Audit bindings against native discovery. Coverage diffs use source only."""
-    native = native or {}
-    root = ast.parse(path.read_bytes(), filename=str(path))
-    cases = {"TestCase", "IsolatedAsyncioTestCase"}
-    for node in root.body:
-        if isinstance(node, ast.ImportFrom) and node.module == "unittest":
-            cases.update(item.asname for item in node.names if item.name in cases and item.asname)
-    classes = {}
-    seen = set()
+    def discover(self, loader, directory):
+        monitor = sys.monitoring
+        tool = next((i for i in (3, 4) if monitor.get_tool(i) is None), None)
+        if tool is None:
+            raise RuntimeError("No free CPython monitoring slot for test discovery")
+        watched = set()
 
-    def bind(owner, name, node, value):
-        if not name.startswith("test"):
+        def start(code, offset):
+            if code.co_filename in self.files and code not in watched:
+                monitor.set_local_events(tool, code, monitor.events.INSTRUCTION)
+                watched.add(code)
+
+        monitor.use_tool_id(tool, "unittest registrations")
+        try:
+            monitor.register_callback(tool, monitor.events.PY_START, start)
+            monitor.register_callback(tool, monitor.events.INSTRUCTION, self.update)
+            monitor.set_events(tool, monitor.events.PY_START)
+            return loader.discover(str(directory), pattern=PATTERN)
+        finally:
+            # Before 3.14, freeing an ID did not clear callbacks or local events.
+            monitor.set_events(tool, 0)
+            for code in watched:
+                monitor.set_local_events(tool, code, 0)
+            for event in (monitor.events.INSTRUCTION, monitor.events.PY_START):
+                monitor.register_callback(tool, event, None)
+            monitor.free_tool_id(tool)
+
+    def update(self, code, offset):
+        frame = sys._getframe(1)
+        module = frame.f_globals["__name__"]
+        location = f"{code.co_filename}:{frame.f_lineno}"
+        local = frame.f_locals
+        if "__qualname__" in local:
+            self.observe((module, local["__qualname__"]), local, location)
             return
-        methods = classes[owner]
-        declared = isinstance(value, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))
-        # A data field such as Config.test_file need not be a runnable test.
-        if (owner, name) in seen and (declared or name in methods or name in native.get(owner, ())):
-            raise ValueError(f"Duplicate test {owner}.{name} at {path}:{node.lineno}")
-        seen.add((owner, name))
-        if declared:
-            methods.add(name)
+        for name, cls in frame.f_globals.items():
+            if isinstance(cls, type) and cls.__module__ == module:
+                self.observe((module, cls.__qualname__), vars(cls), location)
+                if issubclass(cls, unittest.TestCase):
+                    self.classes.setdefault((module, name, id(cls)), (cls, location))
 
-    for cls, value in bindings(root):
-        if isinstance(cls, ast.Attribute) and isinstance(cls.value, ast.Name):
-            owner = cls.value.id
-            if owner in classes:
-                bind(owner, cls.attr, cls, value)
-        if not isinstance(cls, ast.ClassDef):
-            continue
-        bases = {base.id if isinstance(base, ast.Name) else base.attr
-                 for base in cls.bases if isinstance(base, (ast.Name, ast.Attribute))}
-        previous = classes.get(cls.name)
-        tests = classes[cls.name] = set()
-        for node, member in bindings(cls):
-            if isinstance(node, ast.Name):
-                bind(cls.name, node.id, node, member)
-            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                bind(cls.name, node.name, node, member)
-        for base in bases:
-            tests.update(classes.get(base, ()))
-            tests.update(native.get(base, ()))
-        # A later empty class can erase every inherited test. Remember the
-        # ancestry of *each* definition, including qualified imported bases.
-        resolved = (base_type(base, namespace or {}) for base in cls.bases)
-        if bases & cases or cls.name in native or any(
-                isinstance(base, type) and issubclass(base, unittest.TestCase) for base in resolved):
-            cases.add(cls.name)
-        if previous is not None and (tests or previous or cls.name in cases):
-            raise ValueError(f"Duplicate test class {cls.name} at {path}:{cls.lineno}")
-    # Mixins supply methods but only concrete TestCase identities execute.
-    # Native discovery also contributes imported bases and generated methods.
-    return {f"{cls}.{method}" for cls, methods in classes.items() if cls in cases for method in methods}
+    def verify(self, loader):
+        for (module, name, _), (cls, site) in self.classes.items():
+            if vars(sys.modules[module]).get(name) is not cls:
+                raise ValueError(f"Duplicate or removed test class {module}.{name} from {site}")
+        for cls in loader.cases:
+            for base in cls.__mro__:
+                owner = (base.__module__, base.__qualname__)
+                for (name, _), (value, site) in self.methods.get(owner, {}).items():
+                    if vars(base).get(name) is not value:
+                        raise ValueError(f"Duplicate or removed test {owner}.{name} from {site}")
 
 
 class RequiredLoader(unittest.TestLoader):
-    def __init__(self, required):
+    def __init__(self):
         super().__init__()
-        self.required = required
-        self.methods = {}
         self.modules = {}
+        self.cases = set()
+        self.required = set()
 
     def loadTestsFromModule(self, module, *args, **kwargs):
-        # Keep imported bases and aliases as seen before a custom load_tests runs.
-        self.modules[module.__name__] = vars(module).copy()
+        self.modules[module.__name__] = Path(module.__file__).resolve()
         return super().loadTestsFromModule(module, *args, **kwargs)
-
-    def inventory(self, module):
-        return {name: self.methods[cls] for name, cls in self.modules.get(module, {}).items()
-                if isinstance(cls, type) and cls in self.methods}
 
     def loadTestsFromTestCase(self, cls):
         suite = super().loadTestsFromTestCase(cls)
-        # Native discovery sees inherited and generated methods before load_tests
-        # can discard them. Keep the independent source check for earlier omissions.
+        self.cases.add(cls)
         self.required.update(test.id() for test in suite)
-        self.methods[cls] = {test.id().rsplit(".", 1)[-1] for test in suite}
         return suite
+
+    def getTestCaseNames(self, cls):
+        names = super().getTestCaseNames(cls)
+        for name in names:
+            method = getattr(cls, name)
+            if (inspect.isgeneratorfunction(method) or inspect.isasyncgenfunction(method)
+                    or inspect.iscoroutinefunction(method) and not issubclass(cls, unittest.IsolatedAsyncioTestCase)):
+                raise ValueError(f"Test body will not run: {cls.__qualname__}.{name}")
+        return names
 
 
 class Execution(unittest.TextTestResult):
@@ -135,35 +132,21 @@ class Execution(unittest.TextTestResult):
 
 
 def check(directory):
-    required = set()
+    directory = directory.resolve()
     paths = list(sources(directory))
-    loader = RequiredLoader(required)
-    suite = loader.discover(str(directory), pattern=PATTERN)
+    loader = RequiredLoader()
+    registrations = Registrations(directory)
+    suite = registrations.discover(loader, directory)
     for path, module in paths:
-        # A package load_tests hook can stop native recursion before an entire
-        # child module (including imported test bases) reaches the loader.
-        if module not in loader.modules:
+        if loader.modules.get(module) != path:
             print(f"Required module missing from discovery: {module}", file=sys.stderr)
             return False
-        declared = definitions(path, loader.inventory(module), loader.modules[module])
-        required.update(f"{module}.{name}" for name in declared)
-    # A discovered class can come from a support file outside the filename
-    # pattern. Audit its bindings without requiring every helper to execute.
-    audited = {path.resolve() for path, _ in paths}
-    for cls in loader.methods:
-        for base in cls.__mro__:
-            origin = sys.modules.get(base.__module__)
-            source = getattr(origin, "__file__", None)
-            if source and source.endswith(".py"):
-                path = Path(source).resolve()
-                if path.is_relative_to(directory.resolve()) and path not in audited:
-                    definitions(path, namespace=vars(origin))
-                    audited.add(path)
+    registrations.verify(loader)
     result = unittest.TextTestRunner(verbosity=2, resultclass=Execution).run(suite)
-    missing = required - result.passed
+    missing = loader.required - result.passed
     if missing:
         print("Required examples without a passing result:", *sorted(missing), sep="\n", file=sys.stderr)
-    return bool(required and result.wasSuccessful() and not missing and not result.skipped
+    return bool(loader.required and result.wasSuccessful() and not missing and not result.skipped
                 and not result.expectedFailures and result.testsRun == len(result.passed))
 
 

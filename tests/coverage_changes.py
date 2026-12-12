@@ -1,5 +1,7 @@
-"""Report coverage changes for independent review, including cases lost before discovery."""
+"""Report lexical Python declarations, Node titles and collected browser cases for review."""
 
+import ast
+from hashlib import sha256
 from io import BytesIO
 import json
 from pathlib import Path
@@ -9,7 +11,31 @@ import sys
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from .required_unittest import definitions, sources
+from .required_unittest import sources
+
+
+def python_declarations(source):
+    """Keep alternatives and body changes visible without importing either revision."""
+    declarations = {}
+
+    class Visitor(ast.NodeVisitor):
+        owner = ""
+
+        def visit_ClassDef(self, node):
+            parent = self.owner
+            self.owner += node.name + "."
+            self.generic_visit(node)
+            self.owner = parent
+
+        def visit_FunctionDef(self, node):
+            if node.name.startswith("test"):
+                digest = sha256(ast.dump(node).encode()).hexdigest()
+                declarations.setdefault(self.owner + node.name, []).append(digest)
+
+        visit_AsyncFunctionDef = visit_FunctionDef
+
+    Visitor().visit(ast.parse(source))
+    return declarations
 
 
 def browser_cases(suites, parents=()):
@@ -25,8 +51,8 @@ def inventory(root, cli):
     cases = {}
     for folder in ("tests", "tools/tests"):
         for path, _ in sources(root / folder):
-            for name in definitions(path):
-                cases[path.relative_to(root).as_posix(), name] = ()
+            for name, bodies in python_declarations(path.read_bytes()).items():
+                cases[path.relative_to(root).as_posix(), name] = bodies
     browser = root / "tests/browser"
     for path in browser.glob("*.test.js"):
         for name in re.findall(r'^test\("([^"\\]+)",', path.read_text(encoding="utf-8"), re.MULTILINE):
@@ -58,7 +84,7 @@ def revision(ref, browser):
         with ZipFile(BytesIO(archive)) as source:
             source.extractall(directory)
         cases = inventory(Path(directory), browser / "node_modules/@playwright/test/cli.js")
-    print(sha, len(cases), "source and collected identities")
+    print(sha, len(cases), "source and collected identities (Python declarations, Node titles, Playwright cases)")
     return sha, cases
 
 
@@ -69,6 +95,7 @@ if __name__ == "__main__":
     for key, previous, current in changes(before, after):
         print("REVIEW", key, previous, "->", current)
     print("Independently map removals, renames, exclusions and changed guarantees.")
+    print("Compare inherited and generated Python cases with native runner results.")
     print("Inspect assertions, fixtures, conditions, selection, validators and workflow:")
     print("git diff --find-renames", old, new)
     subprocess.run(["git", "diff", "--find-renames", "--stat", old, new], check=True)

@@ -2,10 +2,19 @@
 
 import unittest
 
-from tests.coverage_changes import browser_cases, changes
+from tests.coverage_changes import browser_cases, changes, python_declarations
 
 
 class CoverageChanges(unittest.TestCase):
+    def test_python_review_exposes_weaker_bodies_and_alternatives(self):
+        original = "class A:\n def test_limit(self): self.assertEqual(value, 2)\n"
+        before = python_declarations(original)
+        self.assertEqual(list(before), ["A.test_limit"])
+        for variant in ("class A: pass", original.replace("test_limit", "test_amount"),
+                        original.replace("self.assertEqual(value, 2)", "pass")):
+            self.assertTrue(list(changes(before, python_declarations(variant))))
+        self.assertEqual(len(python_declarations(original * 2)["A.test_limit"]), 2)
+
     def test_selection_changes(self):
         def receipt(name=None, tags=()):
             specs = [{"file":"one.spec.js", "title":title, "tags":list(tags) if title == name else [],
