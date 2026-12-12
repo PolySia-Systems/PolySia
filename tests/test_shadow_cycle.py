@@ -1,7 +1,9 @@
 """PostgreSQL and the real pinned Nautilus matching engine. Use an isolated test namespace."""
 
 import asyncio
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
+from io import StringIO
+import json
 from tests.qa_database import database_enabled
 from importlib.metadata import version
 from threading import Event
@@ -14,11 +16,10 @@ from uuid import uuid4
 
 import psycopg
 
-from polysia import foundation
+from polysia import foundation, shadow_worker
 from polysia.shadow import replay, report
 from polysia.shadow_cycle import control, observe, recover
 from polysia.shadow_store import activate_draft, create, now_ms, subscribe
-from polysia.shadow_worker import cycle
 
 
 START = 1_800_000_000_000
@@ -45,6 +46,29 @@ class ShadowCycle(unittest.TestCase):
         with foundation.connect() as db:
             return create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
                           policy=policy, source="replay", start_ms=START)
+
+    def test_workspace_controls_check_source_under_lock_before_reporting(self):
+        from polysia.shadow_workspace import dispatch
+        from polysia.workspace_http import WorkspaceError
+
+        replay_id = self.run_id()
+        with foundation.connect() as db:
+            public = create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
+                            policy="hold_to_resolution", source="public", start_ms=START)
+        with patch("polysia.shadow_workspace.report", wraps=report) as reports:
+            for action, paused in (("pause", True), ("resume", False)):
+                for uid, status in ((uuid4(), 404), (replay_id, 409)):
+                    with self.assertRaises(WorkspaceError) as error:
+                        dispatch(action, {"run": str(uid)})
+                    self.assertEqual(error.exception.status, status)
+                reports.assert_not_called()
+                result = dispatch(action, {"run": str(public)})
+                reports.assert_called_once()
+                reports.reset_mock()
+                self.assertIs(result["state"]["paused"], paused)
+                self.assertEqual(result["latest_decision"]["kind"], action)
+        self.assertFalse(report(replay_id)["state"]["paused"])
+        self.assertTrue(control(replay_id, "pause", START + 1)["paused"])
 
     def test_capacity_follows_durable_reservation_then_recovered_cash(self):
         for policy in ("hold_to_resolution", "exit_on_later_sale"):
@@ -194,7 +218,7 @@ class ShadowCycle(unittest.TestCase):
         self.assertEqual(Decimal(report(runs[0])["config"]["entry"]), 10)
 
     def test_bounded_worker_independent_progress_and_removal_fence(self):
-        self.assertEqual(cycle()["subscriptions"], 0)
+        self.assertEqual(shadow_worker.subscriptions(), [])
         runs = []
         for digit in "234":
             with foundation.connect() as db:
@@ -213,16 +237,20 @@ class ShadowCycle(unittest.TestCase):
             subscribe(fast, True)
             with self.assertRaisesRegex(ValueError, "Two supervised"):
                 subscribe(runs[2], True)
-            with patch("polysia.shadow_public.fetch", side_effect=bounded_fetch), ThreadPoolExecutor(1) as pool:
-                invocation = pool.submit(cycle)
+            with (patch("polysia.shadow_public.fetch", side_effect=bounded_fetch),
+                  redirect_stdout(StringIO()) as output, ThreadPoolExecutor(1) as pool):
+                invocation = pool.submit(shadow_worker.run, 1)
                 self.assertTrue(slow_started.wait(3))
                 deadline = monotonic() + 2
                 while report(fast)["state"]["last_poll_ms"] is None and monotonic() < deadline:
                     sleep(.02)
                 self.assertIsNotNone(report(fast)["state"]["last_poll_ms"])
                 self.assertFalse(invocation.done())
-                competing = cycle()
-                self.assertTrue(all("deferred" in row for row in competing["polls"]))
+                # Check admission before the scheduler can retry at the next deadline.
+                competing = [shadow_worker.poll_one(row) for row in shadow_worker.subscriptions()]
+                self.assertEqual([row["run"] for row in competing], [str(slow), str(fast)])
+                self.assertEqual(competing[0]["deferred"], "another poll is already running")
+                self.assertIn("deferred", competing[1])
                 self.assertEqual(report(fast)["observation_coverage"]["public_polls"]["completed"], 1)
                 self.assertEqual(report(slow)["observation_coverage"]["public_polls"]["completed"], 0)
                 stopped = subscribe(slow, False)
@@ -230,17 +258,22 @@ class ShadowCycle(unittest.TestCase):
                 rejoined = subscribe(slow, True)
                 self.assertTrue(rejoined["paused"])
                 release.set()
-                completed = invocation.result(timeout=3)
-                self.assertIn("subscription or worker ownership changed", [row.get("deferred") for row in completed["polls"]])
+                invocation.result(timeout=3)
+                scan, completed = map(json.loads, output.getvalue().splitlines())
+                self.assertEqual(scan["subscriptions"], 2)
+                polls = {row["run"]: row for row in completed["polls"]}
+                self.assertEqual(polls[str(slow)]["deferred"], "subscription or worker ownership changed")
+                self.assertEqual(polls[str(fast)]["observed"], 0)
                 self.assertIsNone(report(slow)["state"]["last_poll_ms"])
+                subscribe(fast, False)
                 cutoff = control(slow, "resume")["floor_ms"]
-                cycle()
+                shadow_worker.run(1)
                 self.assertGreaterEqual(report(slow)["state"]["last_poll_ms"], cutoff)
         finally:
             release.set()
             for run in runs[:2]:
                 subscribe(run, False)
-        self.assertEqual(cycle()["subscriptions"], 0)
+        self.assertEqual(shadow_worker.subscriptions(), [])
 
     def test_public_poll_releases_ownership_after_success_and_provider_failure(self):
         from polysia.shadow_public import poll

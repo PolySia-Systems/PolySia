@@ -1,10 +1,11 @@
 import {workspaceSource} from "./research-api";
 import {decimalText} from "./strategy-api";
 import {workspaceJson} from "./workspace-request";
-import {isJointForwardReport,isSavedDraft} from "./generated/validate.cjs";
+import {isJointForwardReport} from "./generated/isJointForwardReport.cjs";
+import {isSavedDraft} from "./generated/isSavedDraft.cjs";
 import type {JointForwardReport,SavedDraft} from "./generated/types";
 
-export const forwardMode="joint_shadow_forward";
+const forwardMode="joint_shadow_forward";
 export const accountUrl=(id:string)=>"/joint-shadow?forward="+encodeURIComponent(id);
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export const isAccountId=(id:unknown):id is string=>typeof id==="string" && uuid.test(id);

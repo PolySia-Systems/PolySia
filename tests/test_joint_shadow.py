@@ -1,9 +1,12 @@
 """Two real saved v1 drafts, one simulated account, PostgreSQL and the pinned Nautilus matcher."""
 
+import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from decimal import Decimal as D
 from importlib.metadata import version
+from io import BytesIO, TextIOWrapper
+import json
 from tests.qa_database import database_enabled
 import unittest
 from unittest.mock import patch
@@ -11,7 +14,7 @@ from uuid import uuid4
 
 import psycopg
 
-from polysia import foundation, joint_shadow as joint
+from polysia import foundation, joint_cli, joint_shadow as joint
 from tests.research_fixture import save_selection
 from polysia.discovery_schema import save_draft
 
@@ -180,8 +183,16 @@ class JointReplay(unittest.TestCase):
         revs = self.drafts()
         run = uuid4()
         event = observation()
-        joint.create(run, revs, "4.04", START, [event, event])
-        self.assertEqual(joint.advance(run), "approved")
+        parser = argparse.ArgumentParser()
+        joint_cli.arguments(parser.add_subparsers())
+        start = parser.parse_args(["joint", "start", str(run), "--cash", "4.04", "--start-ms", str(START),
+                                   "--draft", revs[0][0], "1", "--draft", revs[1][0], "1"])
+        with patch("sys.stdin", TextIOWrapper(BytesIO(json.dumps([event, event]).encode()))):
+            receipt = joint_cli.execute(start)
+        self.assertEqual(receipt["shared_account_id"], str(run))
+        self.assertEqual(receipt["starting_cash_usd"], "4.04")
+        self.assertEqual(joint_cli.execute(parser.parse_args(["joint", "step", str(run)])),
+                         dict(shared_account_id=str(run), decision="approved"))
         def fail(db, *_):
             db.execute("SELECT 1 / 0")
         with patch("polysia.joint_shadow._save", side_effect=fail):

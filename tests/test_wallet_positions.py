@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 from polymarket.errors import RequestRejectedError, TransportError
+from polymarket.models.gamma.market import Market
 from polysia import discovery_data as data, wallet_positions as positions, watch_accounts
 from polysia.workspace_http import WorkspaceError
 
@@ -19,6 +20,8 @@ class PositionPages(unittest.TestCase):
                                    title="Market", outcome="Yes", current_size=Decimal("3.0000000000000000001"),
                                    current_value=Decimal("1E-24"))
         self.query = MagicMock()
+        self.query.from_cursor.return_value.first_page = AsyncMock(
+            side_effect=AssertionError("Unissued position cursor reached the provider"))
         self.client = MagicMock()
         self.client.list_positions.return_value = self.query
         self.enterContext(patch.object(data, "_cache", OrderedDict()))
@@ -41,19 +44,20 @@ class PositionPages(unittest.TestCase):
         for i, row in enumerate(rows[:2]):
             identity = page["items"][i]["market_identity"]
             other_id = str(int(row.asset_id) + 1)
-            side = SimpleNamespace(token_id="99" if i else row.asset_id, position_id=row.asset_id if i else None, label="Yes")
-            other = SimpleNamespace(token_id="98" if i else other_id, position_id=other_id if i else None, label="No")
             rule = "Overtime counts." if i else "Excludes overtime."
-            market = SimpleNamespace(slug=row.slug, condition_id=row.condition_id, question="Cup final", version="v2" if i else None,
-                                     description=rule, state=SimpleNamespace(closed=True, end_date=None),
-                                     outcomes=SimpleNamespace(yes=side, no=other))
+            assets = [row.asset_id, other_id]
+            market = Market.model_validate(dict(
+                id=str(i+1), slug=row.slug, conditionId=row.condition_id, question="Cup final",
+                version="v2" if i else None, description=rule, closed=True, outcomes=["Yes", "No"],
+                clobTokenIds=["99", "98"] if i else assets, positionIds=assets if i else []))
             self.client.get_market = AsyncMock(return_value=market)
             result = positions.market_rules(identity)
             self.assertEqual((result["rules"], result["outcome"], result["closed"]), (rule, "Yes", True))
             self.assertEqual(result["source_url"], "https://gamma-api.polymarket.com/markets/slug/" + row.slug)
             self.assertEqual(result["condition_id"], row.condition_id + ("00" if i else ""))
             self.assertEqual(positions.market_rules(dict(identity, asset_id=other_id))["outcome"], "No")
-            for wrong in (dict(identity, asset_id="22"), dict(identity, condition_id="0x"+"c"*64)):
+            for wrong in (dict(identity, asset_id="99"), dict(identity, asset_id="22"),
+                          dict(identity, condition_id="0x"+"c"*64)):
                 with self.assertRaises(WorkspaceError) as mismatch:
                     positions.market_rules(wrong)
                 self.assertEqual(mismatch.exception.status, 409)
@@ -77,10 +81,9 @@ class PositionPages(unittest.TestCase):
             with self.assertRaises(WorkspaceError) as invalid:
                 positions.position_page(wallet, first["next_cursor"])
             self.assertEqual(invalid.exception.status,409)
-        for cursor, status in (("invented",409),("",400),("x"*4097,400)):
-            with self.assertRaises(WorkspaceError) as invalid:
-                positions.position_page(self.wallet,cursor)
-            self.assertEqual(invalid.exception.status,status)
+        with self.assertRaises(WorkspaceError) as invalid:
+            positions.position_page(self.wallet, "invented")
+        self.assertEqual(invalid.exception.status, 409)
         self.client.list_positions.assert_called_once_with(user=self.wallet["address"],status="OPEN",page_size=15)
         # The provider OPEN filter includes unredeemed, settled holdings.
         second = SimpleNamespace(items=[SimpleNamespace(**(vars(self.row)|{"status":"REDEEMABLE"}))],
@@ -97,6 +100,39 @@ class PositionPages(unittest.TestCase):
         self.assertEqual(self.client.list_positions.call_count,2)
         self.assertEqual(positions.position_page(self.wallet,"from-provider"),result)
         self.assertEqual(self.client.list_positions.call_count,2)
+
+    def test_position_cursor_bounds_and_provider_progress(self):
+        for cursor in (False, "", "a b", "\x1f", "\x7f", "\u00e9", "x"*4097):
+            with self.subTest(cursor=cursor):
+                with self.assertRaises(WorkspaceError) as invalid:
+                    positions.position_page(self.wallet, cursor)
+                self.assertEqual(invalid.exception.status, 400)
+                with self.assertRaises(WorkspaceError) as incompatible:
+                    self.first([self.row], cursor)
+                self.assertEqual(incompatible.exception.status, 502)
+        cursor = "!" + "~"*4095
+        self.assertEqual(self.first([self.row], cursor)["next_cursor"], cursor)
+        for following, ceiling in ((cursor, False), ("!", True)):
+            self.query.from_cursor.return_value.first_page = AsyncMock(return_value=SimpleNamespace(
+                items=[self.row], next_cursor=following, limit_reached=ceiling))
+            with self.assertRaises(WorkspaceError) as invalid:
+                positions.position_page(self.wallet, cursor)
+            self.assertEqual(invalid.exception.status, 502)
+        self.query.from_cursor.assert_called_with(cursor)
+
+    def test_shared_cursor_grant_expires_from_original_read(self):
+        other = dict(self.wallet, id=str(uuid4()))
+        with patch.object(data, "monotonic", return_value=100):
+            self.first([self.row], "!")
+        with patch.object(data, "monotonic", return_value=101):
+            self.assertEqual(positions.position_page(other)["next_cursor"], "!")
+        with patch.object(data, "monotonic", return_value=101 + data.MAX_STALE_SECONDS):
+            for wallet in (self.wallet, other):
+                with self.assertRaises(WorkspaceError) as expired:
+                    positions.position_page(wallet, "!")
+                self.assertEqual(expired.exception.status, 409)
+        self.client.list_positions.assert_called_once()
+        self.query.from_cursor.assert_not_called()
 
     def test_profile_and_saved_wallet_share_only_the_public_first_read(self):
         from polysia.discovery_detail import public_detail
@@ -166,15 +202,16 @@ class PositionPages(unittest.TestCase):
         query.first_page = AsyncMock(return_value=SimpleNamespace(items=[
             parse_activity(row), parse_activity(dict(type="UNATTRIBUTED", timestamp=1796896617)),
             parse_activity(dict(proxy_wallet=address, timestamp=1796896617)),
-            parse_activity(dict(proxy_wallet=address, type="UNDATED"))], next_cursor="next-tie", limit_reached=False))
+            parse_activity(dict(proxy_wallet=address, type="UNDATED"))], next_cursor="next tie", limit_reached=False))
         page = public_detail("predictions", address, "activity", None, None)
         self.assertEqual([(r["event_kind"], r["at"]) for r in page["rows"]],
                          [("NEW_LIFECYCLE","2026-12-10T09:56:57+00:00"),("UNDATED",None)])
-        self.assertEqual((page["address"],page["next_cursor"]), (address,"next-tie"))
+        self.assertEqual((page["address"],page["next_cursor"]), (address,"next tie"))
         self.assertIn("(2)", page["reason"])
         query.from_cursor.return_value.first_page = AsyncMock(return_value=SimpleNamespace(
             items=[parse_activity(row)], next_cursor=None, limit_reached=False))
-        next_page = public_detail("predictions", address, "activity", "next-tie", None)
+        next_page = public_detail("predictions", address, "activity", "next tie", None)
+        query.from_cursor.assert_called_once_with("next tie")
         self.assertEqual(next_page["rows"],page["rows"][:1])
 
     def test_perps_rejects_malformed_fills_and_keeps_mixed_page_positions(self):

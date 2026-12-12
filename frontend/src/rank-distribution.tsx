@@ -23,7 +23,7 @@ export function RankDistribution({rows,unit,scopeLabel,meaning,active,onInspect}
     <header className="card-title"><ChartColumn aria-hidden="true"/><h2 id="distribution-title">PnL by ranking</h2></header>
     <p className="chart-caption">{scopeLabel} · First {sample.length} loaded · {unit}</p>
     <div className="point-reading"><span>Rank {readout.rank??"unavailable"} · {addressName(readout)}</span>
-      <strong>{signedAmount(readout.pnl)} <small>{unit}</small></strong></div>
+      <strong dir="ltr">{signedAmount(readout.pnl)} <small>{unit}</small></strong></div>
     <div className="distribution-plot" onMouseLeave={()=>setPointer(null)} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))setPointer(null)}} style={{"--zero":baseline+"%"} as CSSProperties}>
       <div aria-hidden="true" className="distribution-zero"/>
       {sample.map(row=>{

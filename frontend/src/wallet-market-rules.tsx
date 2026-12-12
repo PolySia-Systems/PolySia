@@ -3,7 +3,7 @@ import {ExternalLink, X} from "lucide-react";
 import "./market-rules.css";
 import {Button} from "./components/ui/button";
 import type {MarketRules, WalletPositionPage} from "./generated/types";
-import {isMarketRules} from "./generated/validate.cjs";
+import {isMarketRules} from "./generated/isMarketRules.cjs";
 import {source, temporary} from "./wallet-api";
 import {workspaceJson, WorkspaceRequestError} from "./workspace-request";
 

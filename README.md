@@ -1,10 +1,12 @@
 # PolySia
 
-PolySia is a self-hosted workspace for researching Polymarket traders, saving strategy drafts and running simulations in NautilusTrader V2. The current development baseline supports public Predictions, Combos and Perps discovery, watched wallets and a simulated Predictions copy strategy. Funded trading is disabled. See the [acceptance index](docs/acceptance.md) for verified scope.
+PolySia is a self-hosted workspace for researching Polymarket traders, saving strategy drafts and running simulations in NautilusTrader V2. Discovery covers public Predictions, Combos and Perps standings. Saved keeps research and drafts. Wallets inspects and watches public addresses. Shadow runs, Shared Forward and Recorded Replay simulate Predictions strategies. Funded trading is disabled. [Verified product scope](docs/acceptance.md)
 
 For a simple Persian owner guide, read [START_HERE_FA.md](START_HERE_FA.md).
 
 ## Quick Install
+
+Use a fresh project with unused volumes and loopback ports for PostgreSQL 19. Keep existing PostgreSQL 18 installations on their matching release. Follow [recovery and update boundaries](docs/recovery.md) before touching a populated workspace.
 
 On the supported Linux x86_64 host, open the trusted release directory exported with `git archive` from the qualified commit. The host needs Python 3.10 or later, Docker Engine with the Compose plugin, and an operator who can access that daemon. Run:
 
@@ -28,11 +30,11 @@ In **Saved workspace → Saved traders → Review saved rank**, compare the save
 
 The installed release serves its bundled frontend dependency notices at `/ui/third-party-notices.txt`.
 
-The release image builds one React and TypeScript workspace with the locked Node LTS toolchain. Python serves the generated assets for Discovery, saved research, independent Shadow, shared Replay, Wallets and Operations. If Operations fails to load, open `/health` or run `python3 tools/ops.py status --json` on the host. For a local client build, run `npm ci --ignore-scripts` followed by `npm run build` inside `frontend/`. [Product architecture](docs/architecture.md)
+The release image bundles the React and TypeScript workspace. The installed Python development HTTP service serves the bundle and loopback API. If Operations fails to load, open `/health` or run `python3 tools/ops.py status --json` on the host. For a local client build, run `npm ci --engine-strict --ignore-scripts --no-audit --no-fund` followed by `npm run build` inside `frontend/`. [Product architecture](docs/architecture.md)
 
 ## Run the development release
 
-Use the Linux x86_64 checkout on the designated host with Docker Compose and host Python 3.10+ for operator commands. Docker builds the pinned standard CPython 3.14.10 environment. PostgreSQL 18.7 uses a local Unix socket. The HTTP service binds to host loopback.
+Use the Linux x86_64 checkout on the designated host with Docker Compose and host Python 3.10+ for operator commands. Docker builds the [locked runtime](docs/technical-baseline.md). PostgreSQL uses a local Unix socket. Compose publishes the installed development HTTP service on host loopback.
 
 ```sh
 python3 tools/ops.py setup
@@ -44,17 +46,17 @@ Quick Install, setup, start, stop, status and monitoring use the verified displa
 
 On Windows, run `.\tools\connect.ps1 -Server YOUR_HELSINKI_ALIAS` in PowerShell to keep the owner SSH tunnel connected. Leave that terminal open and use Ctrl+C to disconnect. The launcher retries transient disconnects and checks an existing local workspace. For a single SSH session, forward port 18765 with `ssh -NT -L 127.0.0.1:18765:127.0.0.1:18765 YOUR_HELSINKI_ALIAS`. Open [the local workspace](http://127.0.0.1:18765/) or [operations](http://127.0.0.1:18765/operations). Run `python3 tools/ops.py stop` on the host to stop services and retain data. For diagnosis, use `docker compose ps`, `docker compose logs --tail 60 app` and `python3 tools/ops.py --help` in the same checkout.
 
-Open **Wallets** to inspect public Predictions positions and valuation. If you have a public signer or profile address, open **Find a trading wallet**. Choose **Use this trading wallet** to fill the address, then enter a private label and choose **Save wallet** to keep it. You can also import the public-only laptop record with `python tools/import_watch.py` over the owner SSH tunnel. The view and its source/authority limits are documented in [the account boundary](docs/architecture.md#public-wallets-and-account-authority).
+Open **Wallets** to inspect public Predictions positions and valuation. Watching an address keeps a local label and public view. Linked venue accounts and the simulated shared cash balance are separate. If you have a public signer or profile address, open **Find a trading wallet**. Choose **Use this trading wallet** to fill the address, then enter a private label and choose **Save wallet** to keep it. You can also import the public-only laptop record with `python tools/import_watch.py` over the owner SSH tunnel. The view and its source/authority limits are documented in [the account boundary](docs/architecture.md#public-wallets-and-account-authority).
 
-The Operations screen and `python3 tools/ops.py status --json` report the installed engine and SDK versions. Builds from `git archive <commit>` also report their embedded source revision. A direct working-copy build displays an unversioned status. Use the actual image digest and trusted deployment receipt when qualifying a release.
+Operations and `python3 tools/ops.py status --json` show the installed engine and SDK versions. Release archives embed the source revision. Direct working-copy builds report an unversioned state. [Verify the running revisions and image IDs](docs/project-state.md#foundation-v25-release)
 
 Build disposable deployments against a fresh database. Use the [operator guide](docs/recovery.md) for product backup, restore and supported updates.
 
-Open a saved draft and select **Start Shadow**. To sample future public activity, select **Monitor public activity** for that run. **Pause new entries** preserves simulated obligations. Inspect an outcome and its ledger through **Shadow runs** and **Download evidence**. For controlled replay and recovery, use the [Shadow operator commands](#shadow-operator-commands).
+For an independent Shadow run, open a saved draft and select **Start Shadow**. To sample future public activity, select **Monitor public activity** for that run. **Pause new entries** preserves simulated obligations. Inspect an outcome and its ledger through **Shadow runs** and **Download evidence**. For controlled replay and recovery, use the [Shadow operator commands](#shadow-operator-commands).
 
-Open **Shadow runs → Shared Shadow accounts** to follow public Predictions activity with two saved **Exit on a later observed sale** strategies. Enter their shared simulated starting cash and per-outcome limit. Creating the account saves those revisions with both strategies paused. **Enable public monitoring** starts observation. Use **Resume entries** separately for each strategy you choose. **Refresh account** shows the recorded poll, positions, recent decisions, fees and available funds. **Stop monitoring and pause entries** stops public observation.
+For Shared Forward, open **Shadow runs → Shared Shadow accounts** to follow public Predictions activity with two saved **Exit on a later observed sale** strategies. Enter their shared simulated starting cash and per-outcome limit. Creating the account saves those revisions with both strategies paused. **Enable public monitoring** starts observation. Use **Resume entries** separately for each strategy you choose. **Refresh account** shows the recorded poll, positions, recent decisions, fees and available funds. **Stop monitoring and pause entries** stops public observation.
 
-Open **Shadow runs**, select **Shared-account replays**, choose two saved strategy revisions, enter one shared starting balance in simulated USD and select the UTC replay start. Upload a local JSON observation file of up to 64 events (256 KiB). Use **Step once** to inspect each reservation and match, or **Run remaining tape** to advance until complete. Each saved replay has a bookmarkable URL. Reopening its page preserves controls and obligations. For the tape format and operator commands, use the [Shadow operator commands](#shadow-operator-commands).
+For Recorded Replay, open **Shadow runs → Shared-account replays**, choose two saved strategy revisions, enter one shared starting balance in simulated USD and select the UTC replay start. Upload a local JSON observation file of up to 64 events (256 KiB). Use **Step once** to inspect each reservation and match, or **Run remaining tape** to advance until complete. Each saved replay has a bookmarkable URL. Reopening its page preserves controls and obligations. For the tape format and operator commands, use the [Shadow operator commands](#shadow-operator-commands).
 
 ## Reuse observations and review a simulated period
 
@@ -120,16 +122,7 @@ Third-party skill bodies are not included. Install reviewed, pinned, stage-relev
 
 ## Delivery order
 
-| Milestone | Visible outcome |
-| --- | --- |
-| M0 | Proven small foundation: exact runtime/engine/database combination and usable engineering feedback/handoff loop |
-| M1 | Real discovery → trader inspection → saved selection → saved/editable strategy draft and faithful preview |
-| M2 | One complete realistic Shadow copy cycle, controls and recovery |
-| M3 | Intended existing-account connection and authorization lifecycle; may progress alongside M2 |
-| M4 | Separately authorized bounded funded proof, only after applicable gates |
-| M5 | Remaining intended discovery/account/parallel-run and maintenance coverage |
-
-M1 is a useful increment, not a redefinition of full completion. An unavailable live qualification need not block independent M5 work. Read the Master Plan for the actual dependencies and evidence.
+The [Master Plan](POLYSIA_MASTER_PLAN.md#10-delivery-sequence-and-engineering-harness) owns the dependency order and acceptance scope. Start from the owner-authorized assignment in [project state](docs/project-state.md).
 
 ## Project truth and operating state
 

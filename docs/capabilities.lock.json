@@ -14,7 +14,7 @@
   },
   {
     "name": "Playwright Test",
-    "version": "1.65.2",
+    "trial_version": "1.65.2",
     "source": "https://github.com/microsoft/playwright",
     "installer": "npm ci --ignore-scripts",
     "lockfile": "tests/browser/package-lock.json",
@@ -104,7 +104,7 @@
   },
   {
     "name": "@vitejs/plugin-react",
-    "version": "6.3.1",
+    "trial_version": "6.3.1",
     "source": "https://github.com/vitejs/vite-plugin-react",
     "license": "MIT",
     "lockfile": "frontend/package-lock.json",
@@ -113,7 +113,7 @@
   },
   {
     "name": "oxlint",
-    "version": "1.96.0",
+    "trial_version": "1.96.0",
     "source": "https://github.com/oxc-project/oxc",
     "license": "MIT",
     "lockfile": "frontend/package-lock.json",

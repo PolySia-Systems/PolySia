@@ -9,14 +9,15 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from polymarket import AsyncPublicClient
-from polysia import foundation, shadow_public
+from polysia import discovery_data, explore, foundation, shadow_public
+from polysia.strategy_policy import EXIT_ON_LATER_SALE, HOLD_TO_RESOLUTION
 from polysia.shadow import report
 from polysia.shadow_store import create, now_ms
 from tests.test_shadow_burst import LEADER, feed
 
 
 @contextmanager
-def overlapping_buys():
+def overlapping_buys(*, ask_only=False):
     """Two distinct production SDK clients and loops, one controlled public trade."""
     data = feed(21)
     trade = asyncio.run(data.list_activity(page_size=64).first_page()).items[0]
@@ -28,12 +29,15 @@ def overlapping_buys():
 
     async def page():
         await asyncio.sleep(.2)
-        return SimpleNamespace(items=[trade], next_cursor=None)
+        return SimpleNamespace(items=[trade], next_cursor=None, limit_reached=False)
 
     def delayed(method):
         async def read(**query):
             await asyncio.sleep(.2)
-            return await method(**query)
+            result = await method(**query)
+            if ask_only and method is data.get_order_book:
+                result.bids = []
+            return result
         return AsyncMock(side_effect=read)
 
     activity = MagicMock(return_value=SimpleNamespace(first_page=page))
@@ -65,6 +69,55 @@ class SharedReceipts(unittest.TestCase):
                 self.assertIsNot(a, b)
                 self.assertIsNot(a["book"], b["book"])
                 previous = a["activity_arrival_ms"]
+
+
+class ShortlistReceipts(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(discovery_data._cache, clear=True))
+        self.enterContext(patch.dict(discovery_data._retry_after, clear=True))
+
+    def test_simultaneous_policies_share_reads_but_decide_and_record_separately(self):
+        def assess(policy):
+            body = dict(addresses=[LEADER], budget_usd="50", entry_usd="2.02", policy=policy)
+            return explore.shortlist(body, illustrations=True)["results"][0]
+
+        def record(evidence, kind):
+            self.assertEqual(kind, "budget")
+            return evidence["policy"]
+
+        policies = (HOLD_TO_RESOLUTION, EXIT_ON_LATER_SALE)
+        with overlapping_buys(ask_only=True) as (activity, market, book), ThreadPoolExecutor(2) as pool, \
+                patch.object(explore, "capture_if_available", side_effect=record) as capture:
+            hold, sale = pool.map(assess, policies)
+        self.assertEqual((activity.call_count, market.await_count, book.await_count), (1, 1, 1))
+        self.assertEqual(capture.call_count, 2)
+        self.assertEqual((hold["observation_id"], sale["observation_id"]), policies)
+        self.assertEqual((hold["status"], sale["status"]), ("insufficient_evidence", "observed_fit"))
+        self.assertIsNone(hold["entry_quote"])
+        self.assertEqual(sale["entry_quote"]["reserve_usd"], "2.020000")
+        self.assertEqual(hold["sample"]["trade_at"], sale["sample"]["trade_at"])
+        self.assertEqual(hold["sample"]["book"], sale["sample"]["book"])
+        self.assertIsNot(hold["sample"]["book"], sale["sample"]["book"])
+
+    def test_completed_policy_samples_keep_separate_clocks_through_backoff(self):
+        client = feed(21)
+        with patch.object(discovery_data, "AsyncPublicClient", return_value=client), \
+                patch.object(discovery_data, "monotonic", return_value=100) as clock:
+            hold = explore.market_sample(LEADER, HOLD_TO_RESOLUTION)
+            # The first policy's 60 s cache can outlive the 30 s decision limit.
+            clock.return_value += 30.001
+            sale = explore.market_sample(LEADER, EXIT_ON_LATER_SALE)
+            self.assertEqual(client.list_activity.call_count, 2)
+            clock.return_value += 61
+            with patch.object(client, "list_activity", side_effect=explore.RateLimitError("busy", retry_after=60)) as limited:
+                for policy, original in ((HOLD_TO_RESOLUTION, hold), (EXIT_ON_LATER_SALE, sale)):
+                    stale = explore.market_sample(LEADER, policy)
+                    self.assertEqual(stale, dict(original, stale=True))
+                    self.assertEqual(explore.evaluate_sample(stale, "2.02", policy, now_ms())[0], "insufficient_evidence")
+                limited.assert_called_once()
+            clock.return_value += 61
+            self.assertFalse(explore.market_sample(LEADER, EXIT_ON_LATER_SALE)["stale"])
+            self.assertEqual(client.list_activity.call_count, 3)
 
 
 class InFlightLifecycle(unittest.IsolatedAsyncioTestCase):

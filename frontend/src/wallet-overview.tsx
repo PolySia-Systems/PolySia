@@ -1,12 +1,9 @@
 import {useEffect, useRef, useState} from "react";
-import {isWalletOverview} from "./generated/validate.cjs";
+import {isWalletOverview} from "./generated/isWalletOverview.cjs";
 import {Button} from "./components/ui/button";
 import {message, temporary, type Overview, type Wallet} from "./wallet-api";
 import {workspaceJson, WorkspaceRequestError} from "./workspace-request";
-
-function stamp(value:string) {
-  return new Date(value).toISOString().replace("T"," ").replace(/\.\d{3}Z$/," UTC");
-}
+import {utcSeconds} from "./display-format";
 
 export function WalletList({wallets,selected,onSelect,onMembers,listError}:{wallets:Wallet[];selected:string|null;
   onSelect:(wallet:Wallet)=>void;onMembers:(wallets:Wallet[])=>void;listError:boolean}) {
@@ -68,7 +65,7 @@ export function WalletList({wallets,selected,onSelect,onMembers,listError}:{wall
           <div><button type="button" className="wallet-choice" aria-pressed={selected === wallet.id} onClick={()=>onSelect(wallet)}>{wallet.label}</button>
             <code title={wallet.address}>{wallet.address.slice(0,6)}…{wallet.address.slice(-4)}</code></div>
           {row && <div className="row-value">{row.usdc != null && row.observed_at ? <>
-              <strong>{row.usdc} USDC</strong><small>{row.status === "stale" || historical ? "Last available" : "Read"} · {stamp(row.observed_at)}</small>
+              <strong>{row.usdc} USDC</strong><small>{row.status === "stale" || historical ? "Last available" : "Read"} · {utcSeconds(row.observed_at)}</small>
             </> : <small>{row.status === "incompatible" ? "Provider value unverified" : row.status === "deferred" ? "Outside this read" : "Temporarily unavailable"}</small>}</div>}
         </div>;
       })}
@@ -80,8 +77,8 @@ export function WalletList({wallets,selected,onSelect,onMembers,listError}:{wall
         {overview && <>
           <strong>{overview.subtotal_usdc == null ? "Position value unavailable" : (historical ? "Last report · " : "")
             +(overview.complete ? "Total" : "Partial")+" public position value · "+overview.subtotal_usdc+" USDC"}</strong>
-          <p>{overview.fresh_count} of {overview.wallet_count} wallets covered at {stamp(overview.read_at)}.</p>
-          {overview.oldest_observed_at && <small>Provider reads {stamp(overview.oldest_observed_at)}{overview.newest_observed_at && overview.newest_observed_at !== overview.oldest_observed_at && " to "+stamp(overview.newest_observed_at)}.</small>}
+          <p>{overview.fresh_count} of {overview.wallet_count} wallets covered at {utcSeconds(overview.read_at)}.</p>
+          {overview.oldest_observed_at && <small>Provider reads {utcSeconds(overview.oldest_observed_at)}{overview.newest_observed_at && overview.newest_observed_at !== overview.oldest_observed_at && " to "+utcSeconds(overview.newest_observed_at)}.</small>}
           {(overview.pages ?? 1)>1 && <p>Group {overview.page} of {overview.pages} · up to {overview.limit} wallets per read, in address order. Other groups contribute while their readings are fresh.</p>}
         </>}
         {notice && <p>{notice}</p>}

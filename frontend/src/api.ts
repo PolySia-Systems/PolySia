@@ -1,4 +1,7 @@
-import {isDiagnostic, isHealth, isReleaseNotice, isOperationError} from "./generated/validate.cjs";
+import {isDiagnostic} from "./generated/isDiagnostic.cjs";
+import {isHealth} from "./generated/isHealth.cjs";
+import {isReleaseNotice} from "./generated/isReleaseNotice.cjs";
+import {isOperationError} from "./generated/isOperationError.cjs";
 import type {Diagnostic, RequestRelease} from "./generated/types";
 
 function usableDiagnostic(value: unknown): unknown {

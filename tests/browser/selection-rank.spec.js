@@ -17,8 +17,12 @@ const evidence = {
 
 test("a saved trader opens its rank receipts and survives a failed refresh", async ({page},info) => {
   let payload=evidence, fail=false;
-  const mutations=[];
-  page.on("request",req=>{if(req.method()==="POST") mutations.push(new URL(req.url()).pathname);});
+  const mutations=[],scripts=[];
+  page.on("request",req=>{
+    const path=new URL(req.url()).pathname;
+    if(req.method()==="POST") mutations.push(path);
+    if(path.endsWith(".js")) scripts.push(path);
+  });
   await page.route("**/api/workspace",r=>r.fulfill({json:{period:"week",revision:1,preferences,selections:[bookmark(address,"Sample trader")],drafts:[]}}));
   await page.route("**/api/selection-review?**",r=>fail
     ? r.fulfill({status:503,json:{error:"Offline"}}) : r.fulfill({json:payload}));
@@ -42,7 +46,7 @@ test("a saved trader opens its rank receipts and survives a failed refresh", asy
   fail=true;
   const refresh=page.getByRole("button",{name:"Refresh comparison"});
   await refresh.focus();await refresh.press("Enter");
-  await expect(page.getByRole("status")).toContainText("last successful comparison");
+  await expect(page.getByRole("status")).toHaveText("Showing the last successful comparison. The workspace could not read this selection.");
   await expect(page.getByText("3 places closer to first")).toBeVisible();
   fail=false;
   payload={...evidence,current:{rank:null,observed_at:"2026-01-02T10:16:00+00:00"},status:"missing_evidence",
@@ -54,6 +58,7 @@ test("a saved trader opens its rank receipts and survives a failed refresh", asy
   await page.goBack();
   await expect(page.getByRole("link",{name:"Review saved rank"})).toBeVisible();
   expect(mutations).toEqual([]);
+  expect(scripts.filter(path=>!path.startsWith("/ui/") && !path.startsWith("/assets/"))).toEqual([]);
 });
 
 test("incompatible evidence and invalid saved selection links cannot show another trader's rank",async({page})=>{
@@ -98,7 +103,21 @@ test("inconsistent status, movement and clocks retain the last verified receipt"
     rank_change:null,status:"unchanged",reason:"rank_unchanged",next_action:"none",explanation:"The later observation has the same numerical PnL rank."};
   await refresh.click();
   await expect(page.getByRole("heading",{name:"Rank unchanged"})).toBeVisible();
+  await expect(page.locator("time").filter({hasText:".001002 UTC"})).toHaveCount(1);
+  await expect(page.locator("time").filter({hasText:".001001 UTC"})).toHaveCount(1);
   await expect(page.getByRole("status")).toBeEmpty();
+});
+
+test("an unreadable rank receipt never displays response fragments and can be retried", async({page})=>{
+  let malformed=true;
+  await page.route("**/api/selection-review?**",route=>route.fulfill(malformed
+    ? {body:"private provider detail",contentType:"application/json"} : {json:evidence}));
+  await page.goto(url);
+  await expect(page.getByRole("status")).toHaveText("The workspace could not read this selection.");
+  await expect(page.getByRole("heading",{name:"Rank changed",exact:true})).toHaveCount(0);
+  malformed=false;
+  await page.getByRole("button",{name:"Refresh comparison"}).press("Enter");
+  await expect(page.getByRole("heading",{name:"Rank changed",exact:true})).toBeVisible();
 });
 
 test("an offline refresh preserves the comparison until a confirmed removal", async({page,context})=>{

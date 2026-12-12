@@ -9,7 +9,9 @@ import {WalletList} from "./wallet-overview";
 import {Positions} from "./wallet-positions";
 import {message, readReport, source, type PublicReport, type Wallet} from "./wallet-api";
 import {workspaceJson, WorkspaceRequestError} from "./workspace-request";
-import {isSavedWallet, isWalletDirectory, isWalletRemoval} from "./generated/validate.cjs";
+import {isSavedWallet} from "./generated/isSavedWallet.cjs";
+import {isWalletDirectory} from "./generated/isWalletDirectory.cjs";
+import {isWalletRemoval} from "./generated/isWalletRemoval.cjs";
 import "./wallets.css";
 
 const viewedWalletKey = "polysia.wallets.viewed";
@@ -178,7 +180,16 @@ export function Wallets() {
             <Button disabled={saving} type="submit">{saving ? "Saving wallet…" : "Save wallet"}</Button></form>
         </details><p id="feedback" role="status">{feedback}</p>
         <WalletList key={overviewVersion} wallets={members ?? []} selected={selected} listError={!!listError}
-          onSelect={w=>{setFeedback("");choose(w,true);requestAnimationFrame(()=>document.getElementById("selected-wallet")?.focus())}}
+          onSelect={w=>{
+            const origin=document.activeElement;
+            setFeedback("");
+            choose(w,true);
+            requestAnimationFrame(()=>{
+              // A newer keyboard action, including manual copy, owns its focus.
+              if (selectedRef.current===w.id && document.activeElement===origin)
+                document.getElementById("selected-wallet")?.focus();
+            });
+          }}
           onMembers={rows=>{++listRead.current;apply(rows,true);setListError("");observed.current=new Date().toISOString()}}/>
       </section>
       {wallet ? <WalletDetails key={wallet.id+wallet.address} wallet={wallet} onRemoved={forget}

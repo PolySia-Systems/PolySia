@@ -3,7 +3,7 @@ import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {useQueryClient} from "@tanstack/react-query";
 import {Bookmark,SlidersHorizontal} from "lucide-react";
 import {RunPeriod} from "./run-evidence";
-import {isResearchSelectionReceipt} from "./generated/validate.cjs";
+import {isResearchSelectionReceipt} from "./generated/isResearchSelectionReceipt.cjs";
 import {Button} from "./components/ui/button";
 import {checked,amount,checkBudget,editBookmark,localTime,saveSelection,setPreferences,standingQuery,workspaceQuery,type Budget,type Scope} from "./research-api";
 import type {ResearchShortlist,ResearchWorkspace} from "./generated/types";

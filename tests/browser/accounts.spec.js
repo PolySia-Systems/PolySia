@@ -3,9 +3,15 @@ import {test, expect} from "@playwright/test";
 test("public wallet remains view only across rename, reload and removal", {tag:"@public-provider"}, async ({page}) => {
   const title="Wallet QA "+Date.now();
   // Read an unrelated current public board participant in this disposable namespace.
-  const board=await page.request.get("/api/leaderboard?period=week");
+  const board=await page.request.get("/api/explore-board?family=predictions&period=week&sort=pnl");
   expect(board.ok()).toBe(true);
-  const address=(await board.json()).rows[0].address;
+  const pageData=await board.json();
+  expect(pageData).toMatchObject({family:"predictions",category:"overall",period:"week",sort:"pnl",stale:false});
+  const watched=await page.request.get("/api/watched");
+  expect(watched.ok()).toBe(true);
+  const existing=new Set((await watched.json()).wallets.map(wallet=>wallet.address));
+  const address=pageData.rows.find(row=>!existing.has(row.address))?.address;
+  expect(address,"A fresh board participant outside the watched list is required").toMatch(/^0x[0-9a-f]{40}$/);
   await page.goto("/accounts");
   await page.getByText("Add or rename a wallet").click();
   await page.getByLabel("Trading wallet address").fill(address);

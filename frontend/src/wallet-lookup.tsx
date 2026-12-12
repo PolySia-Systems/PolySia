@@ -6,7 +6,7 @@ import {WalletAddress} from "./wallet-address";
 import type {WalletLookup as Observation} from "./generated/types";
 import {temporary} from "./wallet-api";
 import {workspaceJson, WorkspaceRequestError} from "./workspace-request";
-import {isWalletLookup} from "./generated/validate.cjs";
+import {isWalletLookup} from "./generated/isWalletLookup.cjs";
 
 class LookupFailure extends Error {
   constructor(message:string, readonly temporary:boolean) { super(message); }

@@ -1,4 +1,4 @@
-import {isSelectionReview} from "./generated/validate.cjs";
+import {isSelectionReview} from "./generated/isSelectionReview.cjs";
 import type {SelectionReview} from "./generated/types";
 
 import {instant} from "./observed-time";

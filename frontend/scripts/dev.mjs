@@ -1,6 +1,4 @@
 import {build,createServer} from "vite";
-import {writeFile} from "node:fs/promises";
-import {createRequire} from "node:module";
 import {resolve} from "node:path";
 import react from "@vitejs/plugin-react";
 
@@ -12,18 +10,15 @@ await verifyOrigin(target);
 // for Vite's native-ESM development server, including its format and Unicode helpers.
 // Vite’s library build sets a default NODE_ENV. Keep the subsequent QA server in development mode.
 process.env.NODE_ENV="development";
-const validators=resolve("src/generated/validate.cjs");
-const names=Object.keys(createRequire(import.meta.url)(validators));
 const facade="virtual:polysia-guards";
-const entry=resolve("src/generated/guard-entry.mjs");
-await writeFile(entry,"export {"+names.join(",")+"} from './validate.cjs';");
+const entry=resolve("src/generated/validate.mjs");
 const built=await build({configFile:false,logLevel:"warn",build:{write:false,minify:false,lib:{entry,formats:["es"]}}});
 const guardCode=built[0].output.find(item=>item.type==="chunk").code;
 const server=await createServer({
   plugins:[react(),{
     name:"polysia-qa-pages",
     enforce:"pre",
-    resolveId(id){if(id.endsWith("/generated/validate.cjs"))return "\0"+facade},
+    resolveId(id){if(/\/generated\/is\w+\.cjs$/.test(id))return "\0"+facade},
     load(id){if(id==="\0"+facade)return guardCode},
     configureServer(vite) {
       vite.middlewares.use(async(req,res,next)=>{

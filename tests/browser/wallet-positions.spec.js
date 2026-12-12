@@ -117,14 +117,27 @@ test("copy and manual selection belong to the displayed watched wallet",async({p
   await copy.press("Enter");
   await expect(detail).toContainText("Wallet address copied.");
   expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(wallets[0].address);
+  // A second keyboard action can arrive before the wallet selection paints.
+  await page.evaluate(()=>{
+    const frame=window.requestAnimationFrame, pending=[];
+    window.requestAnimationFrame=callback=>-pending.push(callback);
+    window.finishWalletFrame=()=>{
+      window.requestAnimationFrame=frame;
+      for (const callback of pending) callback(performance.now());
+      delete window.finishWalletFrame;
+    };
+  });
   await page.getByRole("button",{name:"Elm",exact:true}).press("Enter");
   await expect(detail).not.toContainText("Wallet address copied.");
   await expect(detail.getByRole("link",{name:"PolygonScan"})).toHaveCount(0);
   await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:undefined}));
   await copy.press("Enter");
   await expect(detail).toContainText("Address selected. Use your device’s Copy command.");
+  await page.evaluate(()=>window.finishWalletFrame());
   expect(await page.evaluate(()=>window.getSelection().toString())).toBe(wallets[1].address);
   await expect(detail.locator(".wallet-address code")).toBeFocused();
+  await page.getByRole("button",{name:"Birch",exact:true}).press("Enter");
+  await expect(detail.getByRole("heading",{name:"Birch",exact:true})).toBeFocused();
 });
 
 test("market rules stay with the exact held outcome through failure, retry and wallet change",async({page},info)=>{

@@ -1,6 +1,13 @@
 import {queryOptions,type QueryClient} from "@tanstack/react-query";
 import type {ResearchBoard,ResearchDetail,ResearchStanding,ResearchWorkspace} from "./generated/types";
-import {isResearchShortlist,isResearchBoard,isResearchDetail,isResearchStanding,isResearchWorkspace,isResearchProfileSearch,isResearchSettings,isResearchSelectionReceipt} from "./generated/validate.cjs";
+import {isResearchShortlist} from "./generated/isResearchShortlist.cjs";
+import {isResearchBoard} from "./generated/isResearchBoard.cjs";
+import {isResearchDetail} from "./generated/isResearchDetail.cjs";
+import {isResearchStanding} from "./generated/isResearchStanding.cjs";
+import {isResearchWorkspace} from "./generated/isResearchWorkspace.cjs";
+import {isResearchProfileSearch} from "./generated/isResearchProfileSearch.cjs";
+import {isResearchSettings} from "./generated/isResearchSettings.cjs";
+import {isResearchSelectionReceipt} from "./generated/isResearchSelectionReceipt.cjs";
 import {decimalText} from "./strategy-api";
 import {workspaceJson} from "./workspace-request";
 
@@ -13,7 +20,7 @@ export type Preferences=ResearchWorkspace["preferences"];
 export const periods={day:"Day",week:"Week",month:"Month",all:"Lifetime"};
 export const families={predictions:"Predictions",perps:"Perps",combos:"Combos"};
 export const addressPattern=/^0x[0-9a-f]{40}$/;
-export function queryString(params:Record<string,string>) {return new URLSearchParams(params).toString()}
+function queryString(params:Record<string,string>) {return new URLSearchParams(params).toString()}
 export function addressName(row:{name:string;address:string}) {return row.name && row.name.toLowerCase()!==row.address ? row.name : row.address.slice(0,8)+"…"+row.address.slice(-6)}
 export {amount, localTime} from "./display-format";
 const illustrationHeaders={"X-PolySia-Entry-Illustrations":"1"};

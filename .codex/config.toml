@@ -2,7 +2,7 @@
 # Project model preferences; permissions and authenticated access are inherited.
 # This file neither grants external/financial authority nor installs plugins.
 
-model = "gpt-6.2-astra"
+model = "gpt-6.3-astra"
 model_reasoning_effort = "high"
 
 [agents]

@@ -3,7 +3,7 @@
 from uuid import UUID
 
 from polysia.shadow import report
-from polysia.shadow_cycle import control
+from polysia.shadow_cycle import RunMissing, control
 from polysia.shadow_directory import read_page
 from polysia.foundation import connect
 from polysia.shadow_store import activate_draft, subscribe
@@ -69,16 +69,15 @@ def dispatch(name, fields):
             return report(run)
         except ValueError as exc:
             raise WorkspaceError(409, str(exc)) from exc
+    if name in ("pause", "resume"):
+        try:
+            control(run, name, public_only=True)
+            return report(run)
+        except RunMissing as exc:
+            raise WorkspaceError(404, str(exc)) from exc
+        except ValueError as exc:
+            raise WorkspaceError(409, str(exc)) from exc
     try:
-        result = report(run, export=name == "run-export", dates=dates)
+        return report(run, export=name == "run-export", dates=dates)
     except ValueError as exc:
         raise WorkspaceError(404, str(exc)) from exc
-    try:
-        if name in ("pause","resume"):
-            if result["config"]["source"] != "public":
-                raise WorkspaceError(409,"Use the explicit replay clock in the operator command for replay runs.")
-            control(run,name)
-            result = report(run)
-        return result
-    except ValueError as exc:
-        raise WorkspaceError(409, str(exc)) from exc

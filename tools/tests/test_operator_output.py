@@ -26,7 +26,7 @@ class Terminal(StringIO):
 class OperatorContract(unittest.TestCase):
     def test_real_loopback_status_and_json(self):
         state = dict(application="polysia", environment="polysia-qa", live_enabled=False,
-                     mode="shadow", ready=True, database="18.7 (fixture)", schema=4)
+                     mode="shadow", ready=True, database="19.0 (fixture)", schema=5)
         requests = []
         class Health(BaseHTTPRequestHandler):
             def do_GET(handler):
@@ -49,7 +49,7 @@ class OperatorContract(unittest.TestCase):
                                   capture_output=True, text=True, timeout=5)
         human = run("status")
         self.assertEqual(human.returncode, 0)
-        self.assertEqual(human.stdout.strip(), "OK  Ready | Shadow | PostgreSQL 18.7 | schema 4")
+        self.assertEqual(human.stdout.strip(), "OK  Ready | Shadow | PostgreSQL 19.0 | schema 5")
         state.update(ready=False, error="database_unavailable", components=["private-fixture"])
         machine = run("status", "--json")
         self.assertEqual(machine.returncode, 1)
@@ -77,7 +77,7 @@ class OperatorContract(unittest.TestCase):
                     patch("builtins.__import__", side_effect=imports), \
                     patch.object(os, "geteuid", create=True, return_value=1000), \
                     patch.dict(os.environ, {"TERM": "xterm"}, clear=True), \
-                    patch.object(ops, "setup") as operation, patch.object(sys, "argv", ["ops", "setup"]):
+                    patch("workspace.claim"), patch.object(ops, "setup") as operation, patch.object(sys, "argv", ["ops", "setup"]):
                 self.assertEqual(ops.main(), 0)
                 operation.assert_called_once_with("polysia-dev", None)
                 self.assertEqual(stream.getvalue().strip(), "OK  Storage initialized. Run python3 tools/ops.py start.")
@@ -107,7 +107,7 @@ class OperatorContract(unittest.TestCase):
 
     def test_broken_renderer_cannot_repeat_or_fail_a_healthy_read(self):
         import operator_view
-        state = dict(ready=True, release={"source_revision": "a" * 40}, database="18.7", schema=5)
+        state = dict(ready=True, release={"source_revision": "a" * 40}, database="19.0", schema=5)
         for renderer in (None, lambda **kwargs: (_ for _ in ()).throw(RuntimeError("renderer failure"))):
             with self.subTest(renderer=renderer), patch.object(operator_view, "load_renderer", return_value=renderer), \
                     patch.object(ops, "interactive", return_value=True), patch.object(ops, "status", return_value=state) as read, \
@@ -119,11 +119,12 @@ class OperatorContract(unittest.TestCase):
 
     def test_returning_start_reports_observed_identity_and_failure_without_retry(self):
         import operator_view
-        ready = dict(ready=True, release={"source_revision": "a" * 40}, database="18.7", schema=5)
+        ready = dict(ready=True, release={"source_revision": "a" * 40}, database="19.0", schema=5)
         refused = dict(ready=False, error="unexpected_service")
         for state, expected in ((ready, 0), (refused, 1)):
             with self.subTest(state=state), patch.dict(os.environ, {"POLYSIA_PROJECT": "polysia-operator-qa"}), \
                     patch.object(operator_view, "load_renderer", return_value=None), \
+                    patch("workspace.claim"), patch("workspace.preflight"), patch("ops.check_install", return_value="a" * 40), \
                     patch.object(ops, "interactive", return_value=True), patch.object(ops, "compose") as command, \
                     patch.object(ops, "status", return_value=state) as read, patch.object(sys, "argv", ["ops", "start"]), \
                     redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:

@@ -3,12 +3,24 @@
 from polysia.storage_schema import SCHEMA_VERSION, STRATEGY_CONSTRAINT, TABLES
 
 MAX_BYTES = 256 * 1024 * 1024
-HEADER = b"-- PolySia Shadow workspace backup v1\n"
+POSTGRES_MAJOR = 19
+HEADER = f"-- PolySia Shadow workspace backup v1 PostgreSQL {POSTGRES_MAJOR}\n".encode("ascii")
+
+# Run in the importing session, before psql consumes any archive statements.
+CHECK_SERVER = f"""
+DO $guard$
+BEGIN
+    IF current_setting('server_version_num')::integer / 10000 <> {POSTGRES_MAJOR}
+    THEN RAISE EXCEPTION 'Unsupported PostgreSQL server major';
+    END IF;
+END
+$guard$;
+"""
 
 CHECK = f"""
 DO $guard$
 BEGIN
-    IF current_setting('server_version_num')::integer / 10000 <> 18
+    IF current_setting('server_version_num')::integer / 10000 <> {POSTGRES_MAJOR}
        OR (SELECT array_agg(revision) FROM public.schema_metadata)
            IS DISTINCT FROM ARRAY[{SCHEMA_VERSION}]
        OR (SELECT array_agg(n.nspname || '.' || c.relname ORDER BY n.nspname, c.relname)

@@ -25,5 +25,18 @@ test("reuse saved observations in two drafts without preparing a file", async ({
   const original = await (await request.get("/api/run-export?run=" + data.request.recorded.run)).json();
   expect(data.request.events).toEqual(original.observations.map(row => row.event));
   expect(data.request.events[0].book).toBeNull();
+
+  const invalid=structuredClone(data);
+  invalid.request.recorded.coverage.observations=-1;
+  const refresh=page.getByRole("button",{name:"Refresh evidence"});
+  await page.route("/api/joint-report?*",route=>route.fulfill({json:invalid}));
+  await refresh.click();
+  await expect(page.locator("#feedback")).toContainText("Showing the last loaded evidence");
+  await expect(page.locator("#source-origin")).not.toContainText("-1 recorded");
+  await page.unroute("/api/joint-report?*");
+  await refresh.click();
+  await expect(page.locator("#feedback")).toHaveText("Evidence refreshed.");
+  await expect(page.locator("#source-origin")).toContainText("Source at selection");
+
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

@@ -8,15 +8,17 @@ The coordinator sets the observable outcome, due acceptance criteria, exact base
 
 | Responsibility | Model and reasoning | Route |
 | --- | --- | --- |
-| Routine coordination | GPT-6.2 Astra high | Default root session; ordinary dispatch, progress and handoff. |
-| Consequential planning and coordination decisions | GPT-6.2 Astra xhigh | Explicitly select xhigh for the consequential decision; use Max when it adds value for an identified consequential decision. |
+| Routine coordination | GPT-6.3 Astra high | Default root session; ordinary dispatch, progress and handoff. |
+| Consequential planning and coordination decisions | GPT-6.3 Astra xhigh | Select xhigh explicitly. Reserve Max for a named consequential decision with a recorded reason. |
 | Routine implementation | GPT-6.2 Sol xhigh | [Routine executor](.codex/agents/polysia-routine-executor.toml); bounded features, fixes, UI and tests within understood, settled contracts. |
-| Complex or high-risk implementation | GPT-6.2 Astra high | [Core executor](.codex/agents/polysia-executor.toml); consequential architecture, protected financial/authority, security, recovery, shared schema/contracts, or uncertain cross-component work. Route here directly when the risk warrants it; do not require a failed Sol attempt. |
-| Independent review, including consequential and final acceptance | GPT-6.2 Astra xhigh | [Reviewer](.codex/agents/polysia-reviewer.toml); one role, fresh independent context for each due review, depth proportional to risk and evidence. |
+| Complex or high-risk implementation | GPT-6.3 Astra high | [Core executor](.codex/agents/polysia-executor.toml); consequential architecture, protected financial/authority, security, recovery, shared schema/contracts, or uncertain cross-component work. Route here directly when the risk warrants it; do not require a failed Sol attempt. |
+| Independent review, including consequential and final acceptance | GPT-6.3 Astra xhigh | [Reviewer](.codex/agents/polysia-reviewer.toml); one role, fresh independent context for each due review, depth proportional to risk and evidence. |
 | Cleanup and evidence collection | GPT-6.2 Sol xhigh (default) | Suitable built-in support agent; scoped hygiene, dependency/reference tracing, or evidence acquisition, not independent acceptance. Lighter supported effort only as justified below. |
 | Deep audit | GPT-6.2 Sol xhigh | Suitable support agent for substantial investigation or analysis; use the reviewer for independent acceptance. |
 
-The [project config](.codex/config.toml) owns defaults; named executor and reviewer roles pin their approved model/effort. Keep these pins and model choices. Use the supported Astra xhigh/Max coordination route for consequential decisions. For low-risk, bounded built-in Sol support, the coordinator may explicitly select a lower supported effort when sufficient (e.g. high or medium for a simple scan); retain xhigh for substantial audits, uncertainty or demanding support. This is not permission to lower named execution/review pins, substitute models or weaken acceptance. Verify effective settings in the actual client: a pinned custom role can take precedence over a spawn override. Use supported controls, not ad hoc config edits. If dispatch/settings are unavailable, use a separate fresh session with the same scope, revision and approved settings when supported; otherwise record the affected limitation and continue eligible work.
+Before dispatch, compare the effective [project defaults](.codex/config.toml), named role files and live role mappings in the trusted checkout with the table and available model efforts. Check the coordinator launch override separately. A configuration can parse with an unavailable effort, and a pinned role can override a spawn request. Suspend dispatch on a stale, conflicting or unknown mapping. Reload the trusted checkout in a fresh session without launching the suspect route. After a routing or checkout change, verify the effective model, effort, context origin and checkout from client invocation metadata before relying on an agent.
+
+For low-risk, bounded built-in Sol support, the coordinator may explicitly select a lower supported effort when sufficient (e.g. high or medium for a simple scan); retain xhigh for substantial audits, uncertainty or demanding support. This is not permission to lower named execution/review pins, substitute models or weaken acceptance. If dispatch/settings are unavailable, use a separate fresh session with the same scope, revision and approved settings when supported; otherwise record the affected limitation and continue eligible work.
 
 If routine implementation reveals a consequential decision, protected boundary or repeated no-progress attempts, route only the affected scope to the core executor as warranted; preserve useful work, evidence and cumulative allowance. Do not require a failed routine attempt before routing difficult work. One reviewer role serves every due independent gate, not one shared review session: give it the applicable exact candidate and scope, permit deeper investigation when the risk changes, and use another fresh review only when required by the gate, changed scope/evidence or unresolved independent judgment. No automatic routine-to-consequential handoff, duplicate full review, or self-acceptance. Preserve valid evidence; recheck affected changes against the new candidate. This section owns routing; reconcile active assignment references against the approved policy without changing product scope, authority or required gates.
 
@@ -39,13 +41,25 @@ Before enabling database fixtures or server-backed browser tests, verify physica
 From the repository root, use the Node and npm versions in `frontend/package.json`. These commands build the generated validators and production bundle and exercise the offline research fixture.
 
 ```sh
-npm --prefix frontend ci --ignore-scripts
+npm --prefix frontend ci --engine-strict --ignore-scripts --no-audit --no-fund
 npm --prefix frontend run lint:hooks
 npm --prefix frontend run build
-npm --prefix tests/browser ci --ignore-scripts
+npm --prefix tests/browser ci --engine-strict --ignore-scripts --no-audit --no-fund
 (cd tests/browser && npx --no-install playwright install chromium --only-shell)
 npm --prefix tests/browser run test:offline
 ```
+
+For warm correction runs after locked setup use `npm --prefix tests/browser run feedback -- host` from the root. Replace `host` with `offline` or `builder` to rerun the previous failure and related risks. Each run checks tracked edits against HEAD and prints timings. Host runs the native Node and Python host checks. Offline regenerates validators, lints hooks, builds the production bundle and runs every intercepted Research case. Builder runs the deterministic Builder and editor suites on the **verified isolated release** with the QA variables below. Rebuild and reverify the intended revision after changes. Keep Fast Refresh and installed evidence separate.
+
+Run every affected scope. For unknown impact or delivery, require the complete Repository check including backend, seeded browser journeys and inventory reconciliation. A focused pass cannot qualify delivery. Preserve the first failure. Group repeats by assertion, revision, environment and evidence under one owner. Compare matched browser, OS, fonts, viewport, scale and locale before diagnosing pixels. The failed-run artifact retains synthetic Research PNG diffs up to 2 MiB each and numeric layout deltas for Research and Builder for seven days. Keep traces and private content out of uploads.
+
+For seven days after browser reconciliation, retrieve `release-receipt-<run>-<attempt>` from that run. Match the attempt, tested revision, application image and shipped UI and lockfile hashes to independent evidence. Verify the trusted check source, required step conclusions and test inventories separately. A receipt can exist before cleanup completes.
+
+Define required Python tests in unconditional module-level classes with distinct, explicit test methods. Generate inputs inside methods with subtests or Hypothesis. Use native fixtures, ordinary inheritance and IsolatedAsyncioTestCase for async bodies. The required command checks direct duplicate definitions, module discovery and native case outcomes. The coverage report lists Python declarations and body changes, Node titles and collected browser cases.
+
+Independently compare source with the protected base and the actual run. Reject conditional or generated registrations, rebinding, hidden cases and custom selection. Verify inherited cases, wrappers, fixtures and assertions in source even when names match. Map each deletion, rename, exclusion and weaker assertion to a verified successor or justified retirement. Inspect tags, validators and workflow changes.
+
+On Linux, verify the loaded DM Sans and the monospace fallback used for wallet addresses. DejaVu Sans Mono (`fc-match monospace`) matched the Linux references in the pinned Chromium shell. Preserve the failed comparison before changing the environment.
 
 For Fast Refresh, start or forward the loopback HTTP port of a disposable Shadow QA installation. In the example, the service at port 18767 must identify itself as `polysia-ui-qa` in `/health`. Substitute the actual QA project name and port. The dev server verifies its identity before proxying workspace reads and writes.
 
@@ -58,6 +72,8 @@ npm --prefix frontend run dev
 Open the loopback URL printed by Vite (default port 5173). Edit a mounted component under `frontend/src/` or the shared tokens under `polysia/static/tokens.css`. Check the live page and its browser console. Rebuild and run the offline suite before accepting a visual change. The installed qualification uses the immutable production bundle. The [design system](docs/design/identity.md) owns appearance and reference captures.
 
 ## Qualify the harness
+
+For the isolated restart and restore drill, follow the [recovery test prerequisites](tools/tests/recovery.py) on a fresh credential-free QA installation with only its database running.
 
 After changing an architectural rule, recovery policy or engineering practice, give a new agent a neutral practical task. Supply the immutable revision, authorized environment, need and success criteria. Have it find the responsible source, execute the smallest meaningful check and explain the evidence and remaining limits. Keep the initiator's transcript, preferred implementation and expected findings out of the brief.
 

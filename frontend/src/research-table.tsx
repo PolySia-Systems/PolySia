@@ -32,7 +32,7 @@ export function BoardTable({bookmarks,rows,definitions,selected,active,change,in
           if(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button!==0)return;
           event.preventDefault();inspect(trader.address);
         }}>{addressName(trader)}{trader.name && trader.name.toLowerCase()!==trader.address && <small>{trader.address.slice(0,8)}…{trader.address.slice(-6)}</small>}{bookmarks.has(trader.address) && <small>Saved</small>}</a></div>
-        <span className="mobile-pnl" data-sign={amountSign(trader.pnl)}>{signedAmount(trader.pnl)} {definitions.pnl.unit}</span></>;
+        <span className="mobile-pnl" data-sign={amountSign(trader.pnl)}><bdi dir="ltr">{signedAmount(trader.pnl)} {definitions.pnl.unit}</bdi></span></>;
     }}),
     column.accessor("pnl",{header:()=><div className="rank-reading"><span className="rank-scale-label">Relative PnL</span><span>PnL · {definitions.pnl.unit}</span></div>,cell:({getValue})=>{
       const value=getValue();
@@ -41,7 +41,7 @@ export function BoardTable({bookmarks,rows,definitions,selected,active,change,in
         <i className="rank-zero" style={{left:(span ? -scale.low/span*100 : 0)+"%"}}/>
         {value!=null && span>0 && Number.isFinite(number) && <i className="rank-fill" data-sign={amountSign(value)}
           style={{left:(Math.min(0,number)-scale.low)/span*100+"%",width:Math.abs(number)/span*100+"%"}}/>}
-        </span><span className="pnl-number" data-sign={amountSign(value)}>{signedAmount(value)}</span></div>;
+        </span><span dir="ltr" className="pnl-number" data-sign={amountSign(value)}>{signedAmount(value)}</span></div>;
     }}),
     column.accessor("volume",{header:"Volume · "+definitions.volume.unit,cell:({getValue})=>amount(getValue())}),
     column.display({id:"compare",header:"Compare",cell:({row})=><label className="check-target"><input type="checkbox" aria-label={"Compare "+addressName(row.original)} checked={selected.includes(row.original.address)} disabled={!selected.includes(row.original.address) && selected.length>=3} onChange={()=>change(row.original.address)}/></label>}),

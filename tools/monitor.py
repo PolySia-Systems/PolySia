@@ -77,7 +77,7 @@ def set_marker(project, image, port):
 
 
 
-def provision(project, port, *, stop=False, quiet=False):
+def provision(project, port, image, *, stop=False, quiet=False):
     monitor_port = os.getenv("POLYSIA_MONITOR_PORT") or str(int(port) + 1)
     if not monitor_port.isascii() or not monitor_port.isdecimal() or not 1 <= int(monitor_port) <= 65535 or int(monitor_port) == int(port):
         raise InstallError("Choose a distinct available loopback POLYSIA_MONITOR_PORT between 1 and 65535.")
@@ -104,7 +104,7 @@ def provision(project, port, *, stop=False, quiet=False):
                str(DIRECTORY / "compose.yaml"), "--project-name", monitor]
     if stop:
         subprocess.run(command + ["down"], env=env, check=True, timeout=120)
-        set_marker(project, project + "-app", 0)
+        set_marker(project, image, 0)
         return
     if not quiet:
         present("Running", "Preparing the private monitoring services and Grafana overview.", stream=sys.stderr)
@@ -128,5 +128,5 @@ def provision(project, port, *, stop=False, quiet=False):
             raise InstallError("Grafana could not read its provisioned data source. Inspect the monitoring services.")
     finally:
         connection.close()
-    set_marker(project, project + "-app", monitor_port)
+    set_marker(project, image, monitor_port)
     return int(monitor_port), password

@@ -1,0 +1,276 @@
+"""Read-only checks for a local, single-release Compose workspace."""
+
+from contextlib import contextmanager
+import io
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+from ops import ROOT, InstallError, compose
+
+
+PREFIX = "com.docker.compose."
+VOLUMES = {"database", "socket", "update-state", "update-inbox"}
+IMAGE = r"sha256:[0-9a-f]{64}"
+REVISION = r"[0-9a-f]{40}"
+RECOVER = "Inspect the project from its matching release before retrying. Keep existing storage intact."
+
+
+def require(condition, reason):
+    if not condition:
+        raise InstallError(f"{reason} {RECOVER}")
+
+
+@contextmanager
+def claim(project):
+    """Serialize local commands, including different checkouts and operator accounts."""
+    require(sys.platform == "linux", "Use the supported Linux Docker host.")
+    with socket.socket(socket.AF_UNIX) as lock:
+        try:
+            lock.bind("\0polysia-ops-" + project)
+        except OSError as exc:
+            raise InstallError("Cannot claim this project. Check for another operation before retrying.") from exc
+        yield
+
+
+def docker(*args):
+    return subprocess.check_output(["docker", *args], text=True, timeout=15,
+                                   stderr=subprocess.DEVNULL).strip()
+
+
+def inspect(kind, name):
+    return json.loads(docker(kind, "inspect", name))[0]
+
+
+def small_file(container, path):
+    # Also works on stopped services. Never extract files into the host checkout.
+    copied = subprocess.check_output(["docker", "cp", container + ":" + path, "-"],
+                                     stderr=subprocess.DEVNULL, timeout=10)
+    with tarfile.open(fileobj=io.BytesIO(copied)) as archive:
+        item = archive.next()
+        require(item and item.isfile() and item.size <= 64, "Unexpected release or storage marker.")
+        return archive.extractfile(item).read().decode("ascii").strip()
+
+
+def verify_image(image, revision):
+    # A database-only installation has no app container to inspect. Read the
+    # embedded revision from a stopped, unmounted image without running its code.
+    container = docker("create", "--network", "none", "--read-only", "--pull", "never", image)
+    try:
+        require(small_file(container, "/app/polysia/release.txt") == revision,
+                "The local application image belongs to a different release.")
+    finally:
+        docker("rm", "--volumes", container)
+
+
+def postgres_major(release):
+    # The privileged updater also runs this check from its installed copy.
+    # Read the protected contract as data. Never load code from a release.
+    source = (release / "polysia/backup_contract.py").read_bytes()
+    versions = re.findall(rb"^POSTGRES_MAJOR = ([1-9][0-9]*)\r?$", source, re.MULTILINE)
+    require(len(versions) == 1, "Missing or ambiguous PostgreSQL major.")
+    return int(versions[0])
+
+
+def database_release(project, directory, release):
+    if directory == release:
+        return
+    # The supported updater replaces only app and worker. The original DB
+    # container retains its init-script bind and its original checkout label.
+    from release_update import COMPATIBLE
+    base = Path("/opt") / project
+    require(release.parent == directory.parent == base / "releases"
+            and re.fullmatch(REVISION, directory.name)
+            and (base / "current").resolve() == release
+            and (directory / "polysia/release.txt").read_text().strip() == directory.name
+            and all((directory / f).read_bytes() == (release / f).read_bytes() for f in COMPATIBLE),
+            "The database belongs to another installation.")
+
+
+def check_database(info, reference, major, *, initialized):
+    config = info["Config"]
+    directory = f"/var/lib/postgresql/{major}/docker"
+    require(config["Image"] == reference
+            and info["Image"] == inspect("image", reference)["Id"]
+            and config["Cmd"] == ["postgres", "-c", "listen_addresses="]
+            and info["HostConfig"]["NetworkMode"] == "none"
+            and not any(value.startswith(("PGHOST", "PGSERVICE", "PGUSER=")) for value in config["Env"])
+            and f"PGDATA={directory}" in config["Env"], "Unexpected PostgreSQL image or configuration.")
+    if not initialized:
+        return
+    require(small_file(info["Id"], directory + "/PG_VERSION") == str(major),
+            "Unexpected PostgreSQL data directory or major.")
+    if info["State"]["Running"]:
+        actual = docker("exec", "--user", "postgres", info["Id"], "psql", "-XqAt",
+                        "-v", "ON_ERROR_STOP=1", "-d", "polysia", "-c",
+                        "SELECT current_setting('server_version_num')::integer / 10000, "
+                        "current_setting('data_directory')")
+        require(actual == f"{major}|{directory}", "The running PostgreSQL server differs.")
+
+
+def check_service(project, info, volumes, port, release, applications):
+    config = info["Config"]
+    labels = config.get("Labels") or {}
+    service = labels.get(PREFIX + "service")
+    directory = Path(labels.get(PREFIX + "project.working_dir", ""))
+    require(service in ("app", "shadow-worker", "db")
+            and info["Name"] == f"/{project}-{service}-1"
+            and labels.get(PREFIX + "project") == project
+            and labels.get(PREFIX + "oneoff", "").lower() == "false"
+            and directory.is_absolute() and directory.resolve() == directory,
+            "Unexpected container or competing operator.")
+    mounts = {m["Destination"]: (m["Type"], m.get("Name") or m["Source"], m["RW"])
+              for m in info["Mounts"]}
+    expected = {"/var/run/postgresql": ("volume", project + "_socket", service == "db")}
+    if service == "db":
+        database_release(project, directory, release)
+        expected["/var/lib/postgresql"] = ("volume", project + "_database", True)
+        expected["/docker-entrypoint-initdb.d/001-owner.sql"] = (
+            "bind", str(directory / "deploy/001-owner.sql"), False)
+    else:
+        require(directory in applications, "The service belongs to another release directory.")
+        expected["/run/polysia-update/state"] = ("volume", project + "_update-state", False)
+        if service == "app":
+            expected["/run/polysia-update/inbox"] = ("volume", project + "_update-inbox", True)
+        ports = info["HostConfig"].get("PortBindings") or {}
+        bindings = {"8000/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(port)}]}
+        require(ports == (bindings if service == "app" else {})
+                and info["HostConfig"]["NetworkMode"] == project + "_default"
+                and not any(value.startswith(("PGHOSTADDR=", "PGSERVICE")) for value in config["Env"])
+                and {"PGHOST=/var/run/postgresql", "PGDATABASE=polysia", "PGUSER=nobody",
+                     "POLYSIA_ENVIRONMENT_NAME=" + project, "POLYSIA_EXECUTION_MODE=shadow",
+                     "POLYSIA_LIVE_ENABLED=false"}.issubset(config["Env"]),
+                "Unexpected service port or runtime environment.")
+    require(mounts == expected and all(m["Name"] in volumes for m in info["Mounts"]
+                                       if m["Type"] == "volume"), "Storage mounts differ.")
+    return service
+
+
+def inventory(project):
+    names = {project + "_" + key for key in VOLUMES}
+    label = "label=" + PREFIX + "project=" + project
+    volumes = {}
+    found = set(docker("volume", "ls", "-q", "--filter", label).splitlines())
+    found.update(docker("volume", "ls", "-q", "--filter", f"name=^{project}_").splitlines())
+    require(found <= names, "Unexpected project volumes.")
+    for name in sorted(found):
+        data = inspect("volume", name)
+        labels = data.get("Labels") or {}
+        require(data["Driver"] == "local" and not data.get("Options")
+                and labels.get(PREFIX + "project") == project
+                and labels.get(PREFIX + "volume") == name[len(project) + 1:],
+                "Unknown storage owner or nonlocal volume.")
+        volumes[name] = (data["CreatedAt"], data["Mountpoint"])
+    ids = set(docker("container", "ls", "-aq", "--no-trunc", "--filter", label).splitlines())
+    ids.update(docker("container", "ls", "-aq", "--no-trunc", "--filter",
+                      f"name=^/{project}-(app|db|shadow-worker)-1$").splitlines())
+    if volumes:
+        filters = [item for name in volumes for item in ("--filter", "volume=" + name)]
+        ids.update(docker("container", "ls", "-aq", "--no-trunc", *filters).splitlines())
+    network = project + "_default"
+    networks = set(docker("network", "ls", "--format", "{{.Name}}", "--filter", label).splitlines())
+    networks.update(docker("network", "ls", "--format", "{{.Name}}", "--filter",
+                           f"name=^{network}$").splitlines())
+    require(networks <= {network}, "Unexpected project network.")
+    net = inspect("network", network) if networks else None
+    if net:
+        labels = net.get("Labels") or {}
+        require(net["Driver"] == "bridge" and labels.get(PREFIX + "project") == project
+                and labels.get(PREFIX + "network") == "default", "Unexpected network owner.")
+    return volumes, ids, net
+
+
+def local_docker():
+    require(os.getenv("DOCKER_HOST", "unix://").startswith("unix://")
+            and docker("context", "inspect", "--format", "{{.Endpoints.docker.Host}}").startswith("unix://"),
+            "Use the local Docker daemon.")
+
+
+def resources(project, action, port, release, applications, config):
+    """Check local resources for an operator command or the installed updater."""
+    major = postgres_major(release)
+    reference = config["services"]["db"]["image"]
+    require(re.fullmatch(rf"postgres:{major}\.[^@]+@{IMAGE}", reference)
+            and config["services"]["app"]["image"] == project + "-app"
+            and config["services"]["shadow-worker"]["image"] == project + "-app",
+            "The release image references differ.")
+    volumes, ids, network = inventory(project)
+    image = docker("image", "ls", "--no-trunc", "-q", project + "-app:latest")
+    require(not image or re.fullmatch(IMAGE, image), "The application image is ambiguous.")
+    if action == "new-clone":
+        require(not (volumes or ids or network or image), "The generated restore project is in use.")
+        return image, volumes, network, {}
+    services = {}
+    for cid in ids:
+        info = inspect("container", cid)
+        name = check_service(project, info, volumes, port, release, applications)
+        require(name not in services, "Duplicate workspace service.")
+        services[name] = info
+    if network:
+        for cid, peer in (network.get("Containers") or {}).items():
+            require(cid in ids or peer["Name"] == project + "-monitor-collector-1",
+                    "Unexpected workspace network peer.")
+    require(network or not (services.keys() - {"db"}), "Missing workspace network.")
+    db = services.get("db")
+    if not db:
+        require(action == "setup" and not (volumes or ids or network),
+                "Missing database or unverifiable remaining resources.")
+    else:
+        check_database(db, reference, major, initialized=action not in ("acquired", "stop"))
+        if action in ("clone", "backup", "shadow", "initialize", "running", "update"):
+            require(db["State"]["Running"], "Start the matching database first.")
+    return image, volumes, network, services
+
+
+def preflight(project, action, port=None):
+    """Return the immutable application image and a fingerprint for restore cleanup."""
+    local_docker()
+    revision = (ROOT / "polysia/release.txt").read_text(encoding="ascii").strip()
+    require(re.fullmatch(REVISION, revision), "Use a trusted Git archive of the qualified commit.")
+    base = Path("/opt") / project
+    if ROOT.parent == base / "releases" and (base / "current").is_symlink():
+        require((base / "current").resolve() == ROOT, "Use the currently selected release.")
+    port = port or os.getenv("POLYSIA_PORT", "18765")
+    config = json.loads(compose(project, "config", "--format", "json", capture=True))
+    image, volumes, network, services = resources(project, action, port, ROOT, {ROOT}, config)
+    if action == "new-clone":
+        return
+    if action in ("clone", "acquired"):
+        require(set(services) == {"db"} and not image and not (network and network.get("Containers")),
+                "Unexpected restore project resources.")
+        return services["db"]["Id"], volumes, network and network["Id"]
+    if action == "stop":
+        return
+    if action == "running":
+        require(all(name in services and services[name]["State"]["Running"]
+                    for name in ("app", "shadow-worker")), "Both workspace services must be running.")
+    for service in ("app", "shadow-worker"):
+        if service in services:
+            info = services[service]
+            require(info["Image"] == image
+                    and small_file(info["Id"], "/app/polysia/release.txt") == revision,
+                    "The app, worker or local image differs. Inspect the staged update.")
+    if image and not (services.keys() - {"db"}):
+        verify_image(image, revision)
+    if action != "setup":
+        require(image, "The application image is unavailable. Use setup from the matching release.")
+    return image
+
+
+@contextmanager
+def one_off(project, image, module, *args):
+    # Preserve the release's mounts, environment and stdin. A retag after
+    # preflight cannot change which image the temporary container executes.
+    with tempfile.TemporaryDirectory() as directory:
+        override = Path(directory) / "image.yaml"
+        override.write_text(f"services:\n  app:\n    image: {image}\n    build: !reset null\n")
+        yield ["docker", "compose", "--ansi", "never", "--env-file", os.devnull,
+               "--file", str(ROOT / "compose.yaml"), "--file", str(override),
+               "--project-name", project, "run", "--rm", "--no-deps", "--pull", "never",
+               "-T", "app", "python", "-m", "polysia." + module, *args]

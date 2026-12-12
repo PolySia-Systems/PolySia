@@ -1,18 +1,20 @@
 [project]
 name = "polysia"
 version = "0.1.0"
-requires-python = "==3.14.10"
+requires-python = "==3.14.11"
 dependencies = [
     "nautilus-trader==2.0.0rc10",
     "polymarket-client==0.23.0",
+    "pydantic==2.14.4",
+    "opentelemetry-api==1.46.1",
     "opentelemetry-exporter-otlp-proto-http==1.46.1",
     "opentelemetry-sdk==1.46.1",
     "structlog==26.1.0",
-    "psycopg[binary]==3.3.9",
+    "psycopg[binary]==3.3.10",
 ]
 
 [dependency-groups]
-test = ["hypothesis==6.170.40"]
+test = ["hypothesis==6.173.2"]
 operator = ["rich==15.0.0"]
 
 [tool.uv]

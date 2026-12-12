@@ -104,6 +104,7 @@ function Editor({session,current,close,requestLeave,notice}:{
   const [leave,setLeave]=useState<Leave|null>(null);
   const leaveDialog=useRef<HTMLDialogElement>(null);
   const fromReceipt=useRef<Definition|null>(null);
+  const confirmation=useRef<HTMLParagraphElement>(null);
   const heading=useRef<HTMLHeadingElement>(null);
   const editorDialog=useRef<HTMLDialogElement>(null);
   const activeWrite=useRef(false);
@@ -135,6 +136,10 @@ function Editor({session,current,close,requestLeave,notice}:{
   useLayoutEffect(()=>{
     if (leave && !leaveDialog.current?.open) leaveDialog.current?.showModal();
   },[leave]);
+  useLayoutEffect(()=>{
+    // Saving disables its trigger. Put the verified result before the next action.
+    if (!busy && fromReceipt.current===draft) confirmation.current?.focus();
+  },[busy,draft]);
   function endLeave(confirmed:boolean) {
     leaveDialog.current?.close();
     setLeave(null);
@@ -281,7 +286,7 @@ function Editor({session,current,close,requestLeave,notice}:{
           onClick={()=>void submit("activate")}>{busy==="activate" ? "Opening run…" : "Start Shadow"}</Button>}
       </div>
     </footer>
-    {notice && <p role="status" className="builder-notice">{notice}</p>}
+    {notice && <p role="status" className="builder-notice" ref={confirmation} tabIndex={-1}>{notice}</p>}
     {writeError && <div className="builder-error builder-write-error"><p role="alert">{writeError}</p>
       <Button type="button" variant="outline" disabled={!!busy} onClick={async()=>{
         if (activeWrite.current) return;

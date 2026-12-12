@@ -3,7 +3,6 @@
 import argparse
 from contextlib import contextmanager, nullcontext
 from http.client import HTTPConnection, HTTPException
-import io
 import json
 import os
 from pathlib import Path
@@ -11,7 +10,6 @@ import platform
 import re
 import shutil
 import subprocess
-import tarfile
 import sys
 import unicodedata
 from time import monotonic
@@ -105,16 +103,27 @@ def compose(project, *args, capture=False, timeout=180, quiet=False, stderr=None
     return result.stdout
 
 
-def application(project, module, *args, capture=False, quiet=False, stderr=None):
-    return compose(project, "run", "--rm", "--no-deps", "-T", "app", "python", "-m",
-                   "polysia." + module, *args, capture=capture, quiet=quiet, stderr=stderr)
+def application(project, image, *, quiet=False, stderr=None):
+    from workspace import one_off
+    with one_off(project, image, "foundation") as command:
+        subprocess.run(command, cwd=ROOT, timeout=180, check=True,
+                       stdout=subprocess.DEVNULL if quiet else sys.stderr, stderr=stderr)
 
 
 def setup(project, view=None):
-    with phase(view, "Build the locked application"):
-        compose(project, "build", "app", timeout=900, quiet=bool(view))
+    from workspace import preflight
+    with phase(view, "Check host and release ownership"):
+        revision = check_install(project, os.getenv("POLYSIA_PORT", "18765"))
+        image = preflight(project, "setup")
+    if not image:
+        with phase(view, "Build the locked application"):
+            compose(project, "build", "app", timeout=900, quiet=bool(view))
+            if not preflight(project, "setup"):
+                raise InstallError("The build did not produce the expected image. Check Docker image status.")
     with phase(view, "Initialize workspace storage"):
-        compose(project, "up", "-d", "--wait", "--wait-timeout", "90", "db", quiet=bool(view))
+        compose(project, "up", "-d", "--no-recreate", "--wait", "--wait-timeout", "90", "db",
+                quiet=bool(view))
+        image = preflight(project, "initialize")
         psql = ("exec", "-T", "--user", "postgres", "db", "psql", "-X", "-v", "ON_ERROR_STOP=1",
                 "-d", "polysia")
         owner = compose(project, *psql, "-Atc",
@@ -126,11 +135,12 @@ def setup(project, view=None):
             from operator_diagnostics import diagnostic_tail, initializer_failure
             try:
                 with diagnostic_tail() as (stderr, tail):
-                    application(project, "foundation", quiet=True, stderr=stderr)
+                    application(project, image, quiet=True, stderr=stderr)
             except subprocess.CalledProcessError as exc:
                 raise InstallError(initializer_failure(project, tail)) from exc
         else:
-            application(project, "foundation")
+            application(project, image)
+    return revision, image
 
 
 class InstallError(Exception):
@@ -153,27 +163,6 @@ def check_install(project, port):
     revision = (ROOT / "polysia/release.txt").read_text(encoding="ascii").strip()
     if not re.fullmatch(r"[a-f0-9]{40}", revision):
         raise InstallError("Use the trusted git archive of the qualified commit for Quick Install.")
-    # An existing installation belongs to its release. The staged updater owns version changes.
-    containers = compose(project, "ps", "--all", "--quiet", capture=True).splitlines()
-    for container in containers:
-        service = subprocess.check_output(
-            ["docker", "inspect", "--format", '{{index .Config.Labels "com.docker.compose.service"}}',
-             container], text=True, timeout=10).strip()
-        if service in ("app", "shadow-worker"):
-            # Docker copy also inspects a stopped service, before building or retagging anything.
-            copied = subprocess.check_output(["docker", "cp", container + ":/app/polysia/release.txt", "-"],
-                                            timeout=10)
-            with tarfile.open(fileobj=io.BytesIO(copied)) as archive:
-                item = archive.next()
-                if not item or not item.isfile() or item.size > 64:
-                    raise InstallError("Cannot verify the existing release. Inspect its recovery state.")
-                if archive.extractfile(item).read().decode("ascii").strip() != revision:
-                    raise InstallError("The installed release differs. Use Operations and the staged update route.")
-        directory = subprocess.check_output(
-            ["docker", "inspect", "--format", '{{index .Config.Labels "com.docker.compose.project.working_dir"}}',
-             container], text=True, timeout=10).strip()
-        if Path(directory).resolve() != ROOT:
-            raise InstallError("This project belongs to another installation. Use its staged update or recovery route.")
     state = status(project, port)
     if state.get("error") in ("unexpected_service", "unexpected_http_response"):
         raise InstallError("This port serves another workspace. Check the project and its loopback port.")
@@ -185,19 +174,17 @@ def check_install(project, port):
 
 def install(project, port, view):
     started = monotonic()
-    with phase(view, "Check host and release ownership"):
-        revision = check_install(project, port)
-    setup(project, view)
+    revision, image = setup(project, view)
     from monitor import provision
     monitoring_failure = None
     try:
         with phase(view, "Provision private monitoring"):
-            monitor_port, sign_in = provision(project, port, quiet=bool(view))
+            monitor_port, sign_in = provision(project, port, image, quiet=bool(view))
     except (OSError, ValueError, subprocess.SubprocessError, InstallError) as exc:
         monitoring_failure = str(exc) if isinstance(exc, InstallError) else (
             f"Monitoring setup failed ({type(exc).__name__}). Read its status and repeat Quick Install.")
     with phase(view, "Start workspace and Shadow worker"):
-        compose(project, "up", "-d", "--wait", "--wait-timeout", "90", "app", "shadow-worker", quiet=bool(view))
+        start(project, port, view)
     with phase(view, "Verify both images and workspace readiness"):
         state = verify_install(project, port, revision)
     if view:
@@ -214,21 +201,20 @@ def install(project, port, view):
         raise InstallError(monitoring_failure)
 
 
-def verify_install(project, port, revision):
-    state = status(project, port)
+def start(project, port, view):
+    from workspace import preflight
+    preflight(project, "start", port)
+    compose(project, "up", "-d", "--no-build", "--pull", "never", "--no-recreate",
+            "--wait", "--wait-timeout", "90", quiet=bool(view))
+
+
+def verify_install(project, port, revision, state=None):
+    from workspace import preflight
+    if state is None:
+        state = status(project, port)
     if not state.get("ready") or state.get("release", {}).get("source_revision") != revision:
         raise InstallError("Workspace readiness or release identity failed. Run python3 tools/ops.py status --json.")
-    images = []
-    for service in ("app", "shadow-worker"):
-        embedded = compose(project, "exec", "-T", service, "cat", "/app/polysia/release.txt",
-                           capture=True).strip()
-        container = compose(project, "ps", "--quiet", service, capture=True).strip()
-        if embedded != revision or not container:
-            raise InstallError(f"The {service} release check failed. Inspect its Compose status.")
-        images.append(subprocess.check_output(
-            ["docker", "inspect", "--format", "{{.Image}}", container], text=True, timeout=10).strip())
-    if images[0] != images[1] or not re.fullmatch(r"sha256:[0-9a-f]{64}", images[0]):
-        raise InstallError("The app and worker images differ. Inspect the release before retrying.")
+    preflight(project, "running", port)
     return state
 
 
@@ -262,7 +248,9 @@ def returning_command(args, project, port):
             stopped = args.operation == "stop"
             repair = f"Inspect docker ps -a --filter label=com.docker.compose.project={project}-monitor."
             with phase(view, "Stop private monitoring" if stopped else "Start and verify private monitoring"):
-                result = provision(project, port, stop=stopped, quiet=bool(view))
+                from workspace import preflight
+                image = preflight(project, "monitoring", port)
+                result = provision(project, port, image, stop=stopped, quiet=bool(view))
             if stopped:
                 title, action = "Monitoring stopped", "Monitoring data is retained. Open Operations to inspect the workspace."
             else:
@@ -274,12 +262,15 @@ def returning_command(args, project, port):
             title, action = "Storage initialized", "Run python3 tools/ops.py start."
         elif args.action == "stop":
             with phase(view, "Stop workspace services"):
+                from workspace import preflight
+                preflight(project, "stop", port)
                 compose(project, "stop", quiet=bool(view))
             title, action = "Workspace stopped", "Resume with python3 tools/ops.py start."
             facts.append(("Storage", "Database volume retained"))
         else:
             with phase(view, "Start services and wait for readiness"):
-                compose(project, "up", "-d", "--wait", "--wait-timeout", "90", quiet=bool(view))
+                revision = check_install(project, port)
+                start(project, port, view)
             with phase(view, "Read workspace identity and protection"):
                 state = status(project, port)
                 if not state["ready"]:
@@ -287,6 +278,7 @@ def returning_command(args, project, port):
                     repair, facts = incident(state, project) or (repair, [])
                     reason = detail if isinstance(detail, str) and detail in HEALTH_ERRORS else "unavailable"
                     raise InstallError(f"Readiness check failed ({reason}). {repair}")
+                verify_install(project, port, revision, state)
             title, action, facts = "Workspace ready", open_workspace(port), status_facts(state)
     except (KeyboardInterrupt, InstallError, OSError, subprocess.SubprocessError, ValueError) as error:
         if not view:
@@ -389,6 +381,15 @@ def main():
             or os.getenv("POLYSIA_LIVE_ENABLED", "false").lower() != "false"):
         parser.error("Use POLYSIA_EXECUTION_MODE=shadow and POLYSIA_LIVE_ENABLED=false.")
 
+    # The separately installed updater imports status from this file alone.
+    if args.action == "status":
+        return dispatch(args, project, port)
+    from workspace import claim
+    with claim(project):
+        return dispatch(args, project, port)
+
+
+def dispatch(args, project, port):
     match args.action:
         case "setup" | "start" | "stop" | "monitoring":
             return returning_command(args, project, port)
@@ -420,10 +421,11 @@ def main():
                         print(f"{label}  {value}")
             return int(not state["ready"])
         case "shadow":
-            subprocess.run(["docker", "compose", "--ansi", "never", "--project-name", project,
-                            "run", "--rm", "--no-deps", "-T", "app", "python", "-m", "polysia.shadow",
-                            *args.arguments], cwd=ROOT, check=True,
-                           timeout=None if args.arguments[:2] == ["worker", "--serve"] else 900)
+            from workspace import one_off, preflight
+            image = preflight(project, "shadow", port)
+            with one_off(project, image, "shadow", *args.arguments) as command:
+                subprocess.run(command, cwd=ROOT, check=True,
+                               timeout=None if args.arguments[:2] == ["worker", "--serve"] else 900)
     return 0
 
 

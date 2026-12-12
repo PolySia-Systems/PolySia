@@ -3,6 +3,10 @@ import AxeBuilder from "@axe-core/playwright";
 import {forwardRecoveryReport} from "./research-fixtures.js";
 import {readFile,readdir,writeFile} from "node:fs/promises";
 import path from "node:path";
+import {retainFailure} from "./failure-geometry.js";
+
+test.afterEach(async ({page},info) => retainFailure(page,info,"research"));
+
 const base="http://127.0.0.1:14732",root=path.resolve(import.meta.dirname,"../..");
 const names=["North Quay","River Ledger","CoffeeDespiser","Westlake Market Observer","Meridian","Field Notes","Public Market Desk","Harbour Line"];
 const rows=names.map((name,i)=>({name,address:"0x"+(i+1).toString(16).repeat(40),rank:i===2 ? 2 : i+1,pnl:["18392.20","9745.51","1974378.4921179006","3199.85","825.14","0.00","-192.68","-0.75"][i],volume:["83001.00","52134.08","259193.07188199993","17501.06","9328.25","307.45","8178.83","2290.00"][i]}));
@@ -139,6 +143,7 @@ for(const theme of ["dark","light"]) for(const [screen,width,height] of [["wide"
     }
     await page.getByRole("button",{name:"Save draft",exact:true}).click();
     await expect(page.getByRole("button",{name:"Start Shadow"})).toBeEnabled();
+    await expect(page.locator("#editor .builder-notice")).toBeFocused();
     await expect(page.locator("#preview")).toContainText("Verified fixture revision for 17.23 USD.");
     expect(state.requests.filter(([,op])=>op==="/api/preview")).toHaveLength(1);
     expect(state.workspace.drafts).toHaveLength(1);
@@ -157,6 +162,33 @@ for(const theme of ["dark","light"]) for(const [screen,width,height] of [["wide"
     }
   });
 }
+test("RTL profile keeps the sign and every digit of a long exact standing together",async({page},info)=>{
+  await page.setViewportSize({width:390,height:844});
+  await page.addInitScript(()=>{
+    document.addEventListener("readystatechange",()=>{
+      document.documentElement.lang="fa-IR";
+      document.documentElement.dir="rtl";
+    },{once:true});
+  });
+  await fixture(page,"dark");
+  await page.goto(base+"/");
+  await page.getByRole("link",{name:/^CoffeeDespiser 0x/}).click();
+  const reading=page.locator(".metric-strip [data-sign=gain]");
+  await expect(reading).toHaveText("+۱٬۹۷۴٬۳۷۸٫۴۹۲۱۱۷۹۰۰۶");
+  await capture(page,info,"rtl-standing");
+  const [sign,first,last]=await reading.evaluate(node=>{
+    const text=node.firstChild,range=document.createRange();
+    return [0,1,text.length-1].map(i=>{
+      range.setStart(text,i); range.setEnd(text,i+1);
+      const {x,y}=range.getBoundingClientRect();
+      return {x,y};
+    });
+  });
+  expect(sign.x).toBeLessThan(first.x);
+  expect(last.y).toBe(first.y);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
 test("failed ranking recovers; retained scope and appearance survive direct navigation",async({page},info)=>{
   const state=await fixture(page,"system");state.fail=true;
   await page.emulateMedia({colorScheme:"dark"});await page.goto(base+"/");
@@ -445,6 +477,7 @@ test("a conflicting bookmark edit retains both notes for deliberate reconciliati
 });
 
 test("closing and switching protect edits; a lost save response verifies only its own revision",async({page})=>{
+  await page.setViewportSize({width:390,height:844});
   const state=await fixture(page,"dark");
   await page.goto(base+"/trader?address="+rows[0].address);
   await page.getByRole("button",{name:"Save trader",exact:true}).click();
@@ -478,6 +511,11 @@ test("closing and switching protect edits; a lost save response verifies only it
   state.loseDraftReply=true;
   await editor.getByRole("button",{name:"Save draft",exact:true}).click();
   await expect(page.locator("#feedback")).toContainText("Confirmed revision 1");
+  const confirmation=editor.locator(".builder-notice");
+  await expect(confirmation).toBeFocused();
+  await expect(confirmation).toBeInViewport({ratio:1});
+  await page.keyboard.press("Tab");
+  await expect(editor.getByRole("button",{name:"Start Shadow"})).not.toBeFocused();
   await expect(editor.getByRole("button",{name:"Start Shadow"})).toBeEnabled();
   expect(state.workspace.drafts[0]).toMatchObject({address:rows[0].address,revision:1,budget_usd:"25.40"});
   await page.getByLabel("Per entry (USD)").fill("4.10");

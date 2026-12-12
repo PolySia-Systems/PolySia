@@ -58,12 +58,6 @@ def subscriptions():
                           "AND state->>'restore_hold'='false' ORDER BY id LIMIT 2").fetchall()
 
 
-def cycle():
-    rows = subscriptions()
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        return dict(subscriptions=len(rows), polls=list(pool.map(poll_one, rows)))
-
-
 def serve(cycles, enable_monitoring):
     stopping = Event()
     previous = signal.signal(signal.SIGTERM, lambda *_: stopping.set())

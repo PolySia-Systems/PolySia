@@ -2,6 +2,12 @@
 
 Run these commands from the trusted release on the supported Linux Docker Compose host. Product recovery uses an owner-created backup of supported workspace data. For disposable development or QA, create a fresh database from the current release and recreate only needed fixtures.
 
+## Match the release before recovery
+
+New workspaces use PostgreSQL 19. The server and dump client come from the same pinned image. Schema revision 5, backup format v1 and server major are independent checks. Current archives identify PostgreSQL 19 in their first line. The older v1 header lacks a server major. For a known 18 backup use its original trusted 18 release, tools, receipt and independent destination. Stop if provenance is unknown.
+
+Never attach an old database or socket volume to another major, edit an archive header, or stage a database switch as an application update. A Git revert cannot restore the database. Keep the original release and storage available for recovery. Use a distinct project and free ports for new installations. If setup encounters resources of uncertain ownership, verify the original project, release, mounts and writers before proceeding.
+
 ## Create and keep a recoverable copy
 
 ```sh
@@ -12,7 +18,7 @@ python3 tools/maintenance.py backup "$HOME/polysia-backups/workspace-001.dump" -
 
 The command writes a new owner-only file and prints one JSON receipt with its SHA-256, byte count and source project. Keep the receipt and matching application revision in protected owner records. The format is a PostgreSQL plain SQL logical dump under a versioned header. Transfer product backups over protected SSH to owner-controlled encrypted storage independent of the host and verify the copied file against the original receipt.
 
-The snapshot includes workspace settings, selections, strategy drafts, watched wallets, Shadow run state, intents, results, observations, journal, shared accounts and database sequences. It excludes OS accounts, SSH keys, Docker configuration, provider credentials and PostgreSQL roles. Treat the archive as sensitive, including names and associated public wallet addresses. The command accepts the supported schema and Shadow mode, caps the file at 256 MiB and refuses to replace an existing filename.
+The snapshot includes workspace settings, selections, strategy drafts, watched wallets, Shadow run state, intents, results, observations, journal, shared accounts and database sequences. It excludes OS accounts, SSH keys, Docker configuration, provider credentials and PostgreSQL roles. Treat the archive as sensitive, including names and associated public wallet addresses. The command accepts the supported schema and Shadow mode, requires an archive smaller than 256 MiB and refuses to replace an existing filename.
 
 A verified snapshot of 224 MiB or more displays a capacity warning in Operations and on the backup command's stderr. The reported bytes measure remaining room in the archive format. Host free space, write rate and time until intervention need separate measurement. The 32 MiB margin accommodates two increments like the measured 24,000-observation and journal fixture. A different payload or faster growth can consume that room sooner. Keep the receipt and verified copy, restore it in a separate project, and review projected growth before adding runs.
 
@@ -46,11 +52,14 @@ The operator commands cover logical recovery for the supported stored schema. Co
 
 For compatible updates with product data, use the staged update on a supported installation. Qualify the exact target application image on isolated representative fixtures. Place its trusted Git archive under `/opt/<project>/releases/<revision>`. The installation uses an archive build and a matching `current` symlink. The owner screen can request one operator-staged release.
 
-On the designated installation, substitute its actual project and loopback port below. Install the root-controlled host service once, then stage the qualified image. The service uses the local Docker installation. The web application receives read-only release status and a separate request volume. It has no access to the Docker socket. Run the initial setup from the reviewed operator checkout. A later host-agent replacement requires an explicit operator installation.
+Substitute the installation’s project and loopback port below. Run `enable` once from the reviewed operator checkout on a healthy workspace. It checks the selected release and copies `ops.py`, `workspace.py` and `release_update.py` into the root-controlled agent directory. Verify their hashes against the reviewed files and check the service’s executable path before staging. The web application receives read-only release status and a separate request volume. It has no access to the Docker socket.
+
+Use the installed agent for every subsequent command, even when the product has moved to a different release. An application update leaves the host agent in place. If the agent predates storage identity checks, finish any outstanding request with its matching operator tools. A change to the installed agent requires a separately authorized operator installation. Never transfer an in-flight approval to a different agent.
 
 ```sh
 python3 tools/release_update.py --project polysia-dev --port 18765 enable
-python3 tools/release_update.py --project polysia-dev --port 18765 stage "$TARGET_REVISION" "$TESTED_IMAGE_ID"
+agent=/opt/polysia-dev/maintenance/agent/release_update.py
+python3 "$agent" --project polysia-dev --port 18765 stage "$TARGET_REVISION" "$TESTED_IMAGE_ID"
 ```
 
 In **Operations → Software update**, verify the target and select **Install staged release**. The host persists the request. Systemd watches for new requests and also rechecks persisted work every 30 seconds if a filesystem notification is missed. Reopening Operations shows its progress. The application briefly disconnects during replacement. A completed update checks that both services use the staged image, that HTTP/SQL readiness succeeds, and that the running application reports the expected commit.
@@ -58,11 +67,11 @@ In **Operations → Software update**, verify the target and select **Install st
 Before applying, pause monitoring and reconcile pending work. The host controller supports compatible application updates. Accepted requests keep their identity on retry, and the update hold fences writes until the result is verified. For a failed or interrupted update, inspect the recorded phase and readiness, resolve the reported blocker and retry the same release through the operator path.
 
 ```sh
-python3 tools/release_update.py --project polysia-dev --port 18765 status
-python3 tools/release_update.py --project polysia-dev --port 18765 retry
+python3 "$agent" --project polysia-dev --port 18765 status
+python3 "$agent" --project polysia-dev --port 18765 retry
 ```
 
-If the compatible target cannot start, the operator can use `python3 tools/release_update.py --project polysia-dev --port 18765 rollback` to return to the previously verified application when the current product data remains compatible. Recovery must preserve work committed after an update. Reconcile any external financial obligations against their source before resuming activity. Release requests are host-specific and are excluded from workspace backups.
+If the compatible target cannot start, the operator can use `python3 "$agent" --project polysia-dev --port 18765 rollback` to return to the previously verified application when the current product data remains compatible. Keep both archives, the original database release directory, qualified images, network and volumes intact. Changed storage can block publication of a failure notice. Inspect host status and preserve the hold until the original identities and accepted request are reconciled. Recovery must preserve work committed after an update. Reconcile any external financial obligations against their source before resuming activity. Release requests are host-specific and are excluded from workspace backups.
 
 ## Reconstruct disposable deployments
 

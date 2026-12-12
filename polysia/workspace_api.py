@@ -123,7 +123,7 @@ def _dispatch(handler, method, name):
         return data.trader(store.address_value(query["address"]), period)
     _fields(query, ("period", "cursor"))
     cursor = query.get("cursor")
-    if cursor is not None and (not 1 <= len(cursor) <= 4096 or not cursor.isascii() or not cursor.isprintable()):
+    if cursor is not None and not data.valid_cursor(cursor):
         raise WorkspaceError(400, "The continuation cursor is invalid. Reload the first page.")
     return data.leaderboard(period, cursor)
 

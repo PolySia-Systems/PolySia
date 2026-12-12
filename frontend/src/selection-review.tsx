@@ -2,6 +2,8 @@ import {useQuery} from "@tanstack/react-query";
 import {ArrowLeft, RefreshCw} from "lucide-react";
 import {Button} from "./components/ui/button";
 import {Navigation} from "./navigation";
+import {observationTime} from "./display-format";
+import {workspaceResponse} from "./workspace-request";
 import {acceptsEvidence} from "./selection-evidence";
 import type {SelectionReview as Review} from "./generated/types";
 
@@ -10,20 +12,23 @@ const titles: Record<Review["status"], string> = {
   waiting: "Waiting for a new observation", missing_evidence: "Comparison unavailable",
 };
 const periods = {day:"Daily", week:"Weekly", month:"Monthly", all:"Lifetime"};
-const utc = new Intl.DateTimeFormat("en-GB", {timeZone:"UTC", year:"numeric", month:"short", day:"2-digit",
-  hour:"2-digit", minute:"2-digit", second:"2-digit", hourCycle:"h23"});
 
 function Time({value}:{value:string | null}) {
-  return value ? <time dateTime={value}>{utc.format(new Date(value))}{value.match(/\.\d+/)?.[0]} UTC</time> : <>Time unavailable</>;
+  return value ? <time dateTime={value}>{observationTime(value,"source")}</time> : <>Time unavailable</>;
 }
 
 async function readReview(address: string, signal: AbortSignal) {
-  const response = await fetch("/api/selection-review?address=" + encodeURIComponent(address), {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]), cache:"no-store",
+  // Removal is conclusive at the headers. Do not wait for or display an error body.
+  const response = await workspaceResponse("selection-review?address=" + encodeURIComponent(address), {
+    signal, timeoutMs:15000,
   });
   if (response.status === 404) return null;
-  if (!response.ok) throw new Error("The workspace could not read this selection.");
-  const value: unknown = await response.json();
+  const failure = "The workspace could not read this selection.";
+  if (!response.ok) throw new Error(failure);
+  const value: unknown = await response.json().catch(error=>{
+    if (error instanceof SyntaxError) throw new Error(failure);
+    throw error;
+  });
   if (!acceptsEvidence(value, address)) throw new Error("The response did not match this saved selection.");
   return value;
 }
