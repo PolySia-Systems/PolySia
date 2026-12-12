@@ -6,6 +6,37 @@ import sys
 import unittest
 
 
+def definitions(path):
+    """Check identities before Python binds the last definition to a name."""
+    classes = {}
+    for cls in ast.parse(path.read_bytes(), filename=str(path)).body:
+        if not isinstance(cls, ast.ClassDef):
+            continue
+        tests = set()
+        for method in cls.body:
+            if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)) and method.name.startswith("test"):
+                if method.name in tests:
+                    raise ValueError(f"Duplicate test {cls.name}.{method.name} at {path}:{method.lineno}")
+                tests.add(method.name)
+        if cls.name in classes and (tests or classes[cls.name]):
+            raise ValueError(f"Duplicate test class {cls.name} at {path}:{cls.lineno}")
+        classes[cls.name] = tests
+    return {f"{cls}.{method}" for cls, methods in classes.items() for method in methods}
+
+
+class RequiredLoader(unittest.TestLoader):
+    def __init__(self, required):
+        super().__init__()
+        self.required = required
+
+    def loadTestsFromTestCase(self, cls):
+        suite = super().loadTestsFromTestCase(cls)
+        # Native discovery sees inherited and generated methods before load_tests
+        # can discard them. Keep the independent source check for earlier omissions.
+        self.required.update(test.id() for test in suite)
+        return suite
+
+
 class Execution(unittest.TextTestResult):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -17,17 +48,11 @@ class Execution(unittest.TextTestResult):
 
 
 def check(directory):
-    # Compare against source, independent of discovery filters and load_tests.
-    # Additional generated examples still run and must pass.
     required = set()
     for path in directory.rglob("test_*.py"):
         module = ".".join(path.relative_to(directory).with_suffix("").parts)
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for cls in (node for node in tree.body if isinstance(node, ast.ClassDef)):
-            required.update(f"{module}.{cls.name}.{method.name}" for method in cls.body
-                            if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef))
-                            and method.name.startswith("test_"))
-    suite = unittest.defaultTestLoader.discover(str(directory))
+        required.update(f"{module}.{name}" for name in definitions(path))
+    suite = RequiredLoader(required).discover(str(directory))
     result = unittest.TextTestRunner(verbosity=2, resultclass=Execution).run(suite)
     missing = required - result.passed
     if missing:

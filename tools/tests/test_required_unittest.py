@@ -1,0 +1,44 @@
+"""Check the real required command against disposable modules and unittest loaders."""
+
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+class RequiredUnittest(unittest.TestCase):
+    def run_module(self, source, expected, message=""):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "test_sample.py").write_text("import unittest\n" + source, encoding="utf-8")
+            result = subprocess.run([sys.executable, "-m", "tests.required_unittest", directory],
+                                    capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, expected, result.stderr)
+            self.assertIn(message, result.stderr)
+
+    def test_shadowed_definitions(self):
+        for source in (
+            "class A(unittest.TestCase):\n def test_x(self): self.fail()\n def test_x(self): pass",
+            "class A(unittest.IsolatedAsyncioTestCase):\n async def test_x(self): self.fail()\n"
+            " async def test_x(self): pass",
+            "class A(unittest.TestCase):\n def test_x(self): self.fail()\n"
+            "class A(unittest.TestCase):\n def test_x(self): pass",
+        ):
+            with self.subTest(source=source):
+                self.run_module(source, 1, "Duplicate")
+
+    def test_discovery_and_outcomes(self):
+        valid = ("class Helper: pass\nclass A(unittest.TestCase):\n def test_x(self): pass\n"
+                 "class B(A): pass\nB.test_generated = lambda self: None\n")
+        self.run_module(valid, 0, "Ran 3 tests")
+        for source in (
+            "",
+            valid + "del A.test_x",
+            valid + "def load_tests(loader, suite, pattern): return unittest.TestSuite([A('test_x')])",
+            valid + "def load_tests(loader, suite, pattern): return unittest.TestSuite([suite, A('test_x')])",
+            "class A(unittest.TestCase):\n def test_x(self): self.skipTest('skip')",
+            "class A(unittest.TestCase):\n @unittest.expectedFailure\n def test_x(self): self.fail()",
+            "class A(unittest.TestCase):\n def test_x(self): self.fail()",
+        ):
+            with self.subTest(source=source):
+                self.run_module(source, 1)
