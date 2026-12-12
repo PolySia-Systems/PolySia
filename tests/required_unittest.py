@@ -130,7 +130,12 @@ def check(directory):
     suite = loader.discover(str(directory), pattern=PATTERN)
     for path in paths:
         module = ".".join(path.relative_to(directory).with_suffix("").parts)
-        declared = definitions(path, loader.inventory(module), loader.modules.get(module))
+        # A package load_tests hook can stop native recursion before an entire
+        # child module (including imported test bases) reaches the loader.
+        if module not in loader.modules:
+            print(f"Required module missing from discovery: {module}", file=sys.stderr)
+            return False
+        declared = definitions(path, loader.inventory(module), loader.modules[module])
         required.update(f"{module}.{name}" for name in declared)
     result = unittest.TextTestRunner(verbosity=2, resultclass=Execution).run(suite)
     missing = required - result.passed

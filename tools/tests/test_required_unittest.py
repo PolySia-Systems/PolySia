@@ -8,15 +8,38 @@ import unittest
 
 
 class RequiredUnittest(unittest.TestCase):
+    def run_directory(self, directory, expected, message):
+        result = subprocess.run([sys.executable, "-B", "-m", "tests.required_unittest", directory],
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, expected, result.stderr)
+        self.assertIn(message, result.stderr)
+
     def run_module(self, source, expected, message="", filename="test_sample.py", support=""):
         with tempfile.TemporaryDirectory() as directory:
             Path(directory, filename).write_text("import unittest\n" + source, encoding="utf-8")
             if support:
                 Path(directory, "support.py").write_text("import unittest\n" + support, encoding="utf-8")
-            result = subprocess.run([sys.executable, "-m", "tests.required_unittest", directory],
-                                    capture_output=True, text=True, timeout=15)
-            self.assertEqual(result.returncode, expected, result.stderr)
-            self.assertIn(message, result.stderr)
+            self.run_directory(directory, expected, message)
+
+    def test_package_selection_cannot_hide_a_module(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "testHealth.py").write_text("import unittest\nclass Health(unittest.TestCase):\n"
+                                                " def test_ok(self): pass\n", encoding="utf-8")
+            (root / "contracts.py").write_text("import unittest\nclass Base(unittest.TestCase):\n"
+                                               " def test_exact(self): self.assertTrue(self.exact)\n", encoding="utf-8")
+            package = root / "settlement"
+            package.mkdir()
+            init = package / "__init__.py"
+            init.write_text("", encoding="utf-8")
+            child = package / "testCash.py"
+            source = "import contracts as m\nclass Transfer(m.Base):\n exact = "
+            child.write_text(source + "True\n", encoding="utf-8")
+            self.run_directory(directory, 0, "Ran 2 tests")
+            child.write_text(source + "False\n", encoding="utf-8")
+            self.run_directory(directory, 1, "test_exact")
+            init.write_text("def load_tests(loader, tests, pattern): return tests\n", encoding="utf-8")
+            self.run_directory(directory, 1, "settlement.testCash")
 
     def test_shadowed_definitions(self):
         for source in (
