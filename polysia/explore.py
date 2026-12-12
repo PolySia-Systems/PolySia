@@ -13,11 +13,10 @@ from urllib.parse import urlencode
 from polymarket.errors import RateLimitError, TransportError, UnexpectedResponseError
 from polymarket.models.data.activity import TradeActivity
 
-from polysia import discovery_data as data, discovery_schema as store
+from polysia import discovery_data as data, discovery_schema as store, shadow_public
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES
 from polysia.shadow_capacity import entry_capacity, sale_capacity
 from polysia.shadow_cycle import MAX_DELAY_MS, MAX_INTENTS, executable_price, fee, fixed_entry
-from polysia.shadow_public import executable_book
 from polysia.public_identity import public_trade_key
 from polysia.discovery_detail import public_detail
 from polysia.workspace_http import WorkspaceError
@@ -163,7 +162,9 @@ def capture_if_available(evidence, kind):
 
 def market_sample(address,policy):
     async def fetch(client):
-        page = await client.list_activity(user=address,sort_direction="DESC",page_size=10).first_page()
+        # Share only overlapping SDK reads. A completed policy sample can outlive
+        # the decision window and must not suppress a new policy's acquisition.
+        page, _ = await shadow_public.public_read(client, "list_activity", user=address, sort_direction="DESC", page_size=10)
         if len(page.items)>10 or any(row.wallet.lower()!=address for row in page.items):
             raise UnexpectedResponseError("Activity includes another participant or exceeds the requested page.")
         sample = dict(sample_size=len(page.items),more=bool(page.next_cursor or page.limit_reached),book=None)
@@ -178,7 +179,7 @@ def market_sample(address,policy):
                       condition=buy.condition_id,outcome=buy.outcome,outcome_index=buy.outcome_index)
         # Keep verified levels even if this policy cannot use them. The policy
         # matcher below decides eligibility independently of evidence collection.
-        book,issue = await executable_book(client,buy,allow_one_sided=True)
+        book,issue = await shadow_public.executable_book(client,buy,allow_one_sided=True)
         if not book:
             return dict(sample,reason=issue or "No verified open order book was available for the sampled buy.")
         if "ask" not in book:

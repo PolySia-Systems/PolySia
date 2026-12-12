@@ -52,6 +52,17 @@ class ResearchDecisions(unittest.TestCase):
                 for fact in facts:
                     self.assertIn(fact, reason)
 
+    def test_each_policy_checks_original_clocks_at_its_own_decision(self):
+        state = sample(source_ms=NOW, received_ms=NOW)
+        state["trade_at"] = explore.time_at(NOW)
+        for policy in ("hold_to_resolution", "exit_on_later_sale"):
+            for age, expected in ((-1, "insufficient_evidence"), (30_000, "observed_fit"),
+                                  (30_001, "insufficient_evidence")):
+                with self.subTest(policy=policy, age=age):
+                    status, _, quote = explore.evaluate_sample(state, "5", policy, NOW + age)
+                    self.assertEqual(status, expected)
+                    self.assertEqual(quote is not None, age == 30_000)
+
     def test_expired_observation_records_its_original_decision_clock_and_measured_age(self):
         state = sample(source_ms=NOW-30001)
         first = explore.evaluate_sample(state, "5", "hold_to_resolution", NOW)
