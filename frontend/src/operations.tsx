@@ -174,7 +174,7 @@ export function Operations({state}: {state: ReturnType<typeof startupHealth>}) {
             <div className="build-id"><dt>Source revision</dt><dd><code>{state.release.source_revision || "Unversioned working copy"}</code></dd></div>
           </dl>
           <Diagnostics diagnostic={state.diagnostic} state={state.ready ? "Workspace ready at page load" : "Readiness check failed"}
-            release={state.release.source_revision} environment={state.environment === "polysia-dev" ? "Owner workspace" : "Shadow workspace"}/>
+            release={state.release.source_revision} environment={state.environment || "Unavailable"}/>
         </section>
       </div>
     </main></>;
