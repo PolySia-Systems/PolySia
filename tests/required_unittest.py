@@ -10,6 +10,17 @@ import unittest
 PATTERN = "test*.py"
 
 
+def sources(directory):
+    """Include package bodies discovered by unittest, independent of the file pattern."""
+    for path in directory.rglob(PATTERN):
+        yield path, ".".join(path.relative_to(directory).with_suffix("").parts)
+    for path in directory.rglob("__init__.py"):
+        parts = path.parent.relative_to(directory).parts
+        if parts and all(directory.joinpath(*parts[:i], "__init__.py").is_file()
+                         for i in range(1, len(parts))):
+            yield path, ".".join(parts)
+
+
 def bindings(node, value=None):
     """Control-flow blocks share a namespace. Each function and class starts a new one."""
     for child in ast.iter_child_nodes(node):
@@ -125,11 +136,10 @@ class Execution(unittest.TextTestResult):
 
 def check(directory):
     required = set()
-    paths = list(directory.rglob(PATTERN))
+    paths = list(sources(directory))
     loader = RequiredLoader(required)
     suite = loader.discover(str(directory), pattern=PATTERN)
-    for path in paths:
-        module = ".".join(path.relative_to(directory).with_suffix("").parts)
+    for path, module in paths:
         # A package load_tests hook can stop native recursion before an entire
         # child module (including imported test bases) reaches the loader.
         if module not in loader.modules:
@@ -137,6 +147,18 @@ def check(directory):
             return False
         declared = definitions(path, loader.inventory(module), loader.modules[module])
         required.update(f"{module}.{name}" for name in declared)
+    # A discovered class can come from a support file outside the filename
+    # pattern. Audit its bindings without requiring every helper to execute.
+    audited = {path.resolve() for path, _ in paths}
+    for cls in loader.methods:
+        for base in cls.__mro__:
+            origin = sys.modules.get(base.__module__)
+            source = getattr(origin, "__file__", None)
+            if source and source.endswith(".py"):
+                path = Path(source).resolve()
+                if path.is_relative_to(directory.resolve()) and path not in audited:
+                    definitions(path, namespace=vars(origin))
+                    audited.add(path)
     result = unittest.TextTestRunner(verbosity=2, resultclass=Execution).run(suite)
     missing = required - result.passed
     if missing:

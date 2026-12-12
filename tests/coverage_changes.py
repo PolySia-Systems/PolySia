@@ -9,7 +9,7 @@ import sys
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from .required_unittest import PATTERN, definitions
+from .required_unittest import definitions, sources
 
 
 def browser_cases(suites, parents=()):
@@ -24,7 +24,7 @@ def browser_cases(suites, parents=()):
 def inventory(root, cli):
     cases = {}
     for folder in ("tests", "tools/tests"):
-        for path in (root / folder).rglob(PATTERN):
+        for path, _ in sources(root / folder):
             for name in definitions(path):
                 cases[path.relative_to(root).as_posix(), name] = ()
     browser = root / "tests/browser"

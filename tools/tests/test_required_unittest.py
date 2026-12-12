@@ -41,6 +41,26 @@ class RequiredUnittest(unittest.TestCase):
             init.write_text("def load_tests(loader, tests, pattern): return tests\n", encoding="utf-8")
             self.run_directory(directory, 1, "settlement.testCash")
 
+    def test_nested_package_is_a_native_test_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory, "market")
+            package.mkdir()
+            (package / "__init__.py").write_text("", encoding="utf-8")
+            orders = package / "orders"
+            orders.mkdir()
+            init = orders / "__init__.py"
+            header = "import unittest\nclass PackageProof(unittest.TestCase):\n"
+            valid = " def test_replay(self): pass\n"
+            failing = header + " def test_replay(self): self.fail()\n"
+            init.write_text(header + valid, encoding="utf-8")
+            self.run_directory(directory, 0, "market.orders.PackageProof")
+            init.write_text(failing, encoding="utf-8")
+            self.run_directory(directory, 1, "test_replay")
+            for shadow in (valid, header + valid):
+                with self.subTest(shadow=shadow):
+                    init.write_text(failing + shadow, encoding="utf-8")
+                    self.run_directory(directory, 1, "Duplicate")
+
     def test_shadowed_definitions(self):
         for source in (
             "class A(unittest.TestCase):\n def test_x(self): self.fail()\n def test_x(self): pass",
@@ -79,6 +99,8 @@ class RequiredUnittest(unittest.TestCase):
 
     def test_imported_cases_and_helper_data(self):
         support = "class Base(unittest.TestCase):\n ok = True\n def test_x(self): self.assertTrue(self.ok)"
+        self.run_module("from support import Base", 1, "Duplicate",
+                        support=support + "\n def test_x(self): pass")
         with self.subTest("inherited"):
             self.run_module("from support import Base\nclass Child(Base): ok = False\n"
                             "class Child(Base): ok = True", 1, "Duplicate", support=support)
