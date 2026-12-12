@@ -19,6 +19,26 @@ from polysia import backup, discovery_web, foundation, web
 
 
 class BackupHeadroom(unittest.TestCase):
+    def test_limit_includes_header_and_rejects_an_exactly_full_dump(self):
+        limit = 256 * 1024**2
+
+        def finish_dump(command, *, stdout, **options):
+            self.assertIn(f"--fsize={limit}", command)
+            self.assertEqual(stdout.tell(), len(backup.HEADER))
+            # Simulate the resulting file offset without allocating a large buffer.
+            stdout.seek(size)
+
+        for size in (limit - 1, limit, limit + 1):
+            with self.subTest(size=size), patch.object(backup, "connect"), \
+                    patch.object(backup.subprocess, "run", side_effect=finish_dump):
+                if size < limit:
+                    with backup.archive() as (stream, measured):
+                        self.assertEqual(measured, size)
+                        self.assertEqual(stream.readline(), backup.HEADER)
+                else:
+                    with self.assertRaisesRegex(ValueError, "256 MiB"), backup.archive():
+                        self.fail("An oversized dump became available for download.")
+
     def test_operator_warning_uses_completed_archive_bytes(self):
         from polysia.backup_capacity import capacity_warning
 
