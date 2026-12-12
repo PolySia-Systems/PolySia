@@ -64,13 +64,11 @@ def cycle():
         return dict(subscriptions=len(rows), polls=list(pool.map(poll_one, rows)))
 
 
-def serve(cycles):
-    from polysia.monitoring import enable
-
+def serve(cycles, enable_monitoring):
     stopping = Event()
     previous = signal.signal(signal.SIGTERM, lambda *_: stopping.set())
     try:
-        providers = enable("polysia-shadow-worker")
+        providers = enable_monitoring("polysia-shadow-worker")
         try:
             return run(cycles, stopping=stopping)
         finally:
