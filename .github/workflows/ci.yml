@@ -20,7 +20,7 @@ jobs:
       POLYSIA_TEST_IMAGE: polysia-ci-tests
       POLYSIA_TEST_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -33,12 +33,14 @@ jobs:
           mkdir "$RUNNER_TEMP/polysia-release"
           git archive HEAD | tar -x -C "$RUNNER_TEMP/polysia-release"
           test "$(cat "$RUNNER_TEMP/polysia-release/polysia/release.txt")" = "$POLYSIA_TEST_REVISION"
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.14.0
+          node-version: 26.15.0
           package-manager-cache: false
       - name: Check QA target guard and host operator commands
         run: |
+          test "$(node --version)" = v26.15.0
+          test "$(npm --version)" = 11.21.3
           node --test tests/browser/*.test.js
           python3 -m tests.required_unittest tools/tests
       - name: Install the release through the ordinary entry
@@ -72,7 +74,7 @@ jobs:
         run: |
           mkdir -p ../../frontend/dist
           docker compose --project-directory ../.. cp app:/app/polysia/ui/. ../../frontend/dist/
-          npm ci --ignore-scripts --no-audit
+          npm ci --engine-strict --ignore-scripts --no-audit
           npx --no-install playwright install --with-deps chromium --only-shell
           PLAYWRIGHT_JSON_OUTPUT_NAME="$RUNNER_TEMP/collected.json" \
             npx --no-install playwright test --list --grep '.*' --grep-invert '(?!)' --reporter json

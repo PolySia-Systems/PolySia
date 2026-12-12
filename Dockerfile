@@ -1,7 +1,7 @@
-FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS frontend
+FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS frontend
 WORKDIR /ui
 COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci --ignore-scripts --no-audit --no-fund
+RUN test "$(node --version)" = v26.15.0 && test "$(npm --version)" = 11.21.3 && npm ci --engine-strict --ignore-scripts --no-audit --no-fund
 COPY docs/api/selection-review-v1.schema.json /docs/api/selection-review-v1.schema.json
 COPY polysia/static/tokens.css polysia/static/dm-sans-license.txt /polysia/static/
 COPY frontend/ ./
