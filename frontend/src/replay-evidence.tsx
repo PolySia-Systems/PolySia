@@ -11,7 +11,7 @@ function plainDecimal(value:string) {
   const expanded=point<=0 ? "0."+"0".repeat(-point)+digits : digits.slice(0,point)+"."+digits.slice(point);
   return (mantissa.startsWith("-") ? "-" : "")+expanded;
 }
-export const usd=(v:string|undefined)=>v===undefined ? "Unknown" : "$"+plainDecimal(v).replace(/(\.\d*?[1-9])0+$|\.0+$/,"$1");
+const usd=(v:string|undefined)=>v===undefined ? "Unknown" : "$"+plainDecimal(v).replace(/(\.\d*?[1-9])0+$|\.0+$/,"$1");
 export const windowText=(w:{count:number;first_ms:number;last_ms:number})=>
   w.count+(w.count===1 ? " observation · " : " observations · ")+utc(w.first_ms)+(w.last_ms!==w.first_ms ? " – "+utc(w.last_ms) : "");
 export const sourceLabel=(s:string)=>s==="public" ? "Recorded public observations" : "Recorded replay inputs";

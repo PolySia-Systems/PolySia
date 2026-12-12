@@ -13,7 +13,7 @@ export type Preferences=ResearchWorkspace["preferences"];
 export const periods={day:"Day",week:"Week",month:"Month",all:"Lifetime"};
 export const families={predictions:"Predictions",perps:"Perps",combos:"Combos"};
 export const addressPattern=/^0x[0-9a-f]{40}$/;
-export function queryString(params:Record<string,string>) {return new URLSearchParams(params).toString()}
+function queryString(params:Record<string,string>) {return new URLSearchParams(params).toString()}
 export function addressName(row:{name:string;address:string}) {return row.name && row.name.toLowerCase()!==row.address ? row.name : row.address.slice(0,8)+"…"+row.address.slice(-6)}
 export {amount, localTime} from "./display-format";
 const illustrationHeaders={"X-PolySia-Entry-Illustrations":"1"};

@@ -16,7 +16,11 @@ const directory = JSON.parse(await readFile("contracts/run-directory-v1.schema.j
 const savedDraft = JSON.parse(await readFile("contracts/strategy-draft-v1.schema.json", "utf8"));
 const jointForward = JSON.parse(await readFile("contracts/joint-forward-v1.schema.json", "utf8"));
 const jointPeriod = JSON.parse(await readFile("contracts/joint-period-v1.schema.json", "utf8"));
-const shared = {"wallet-position-page-v1.schema.json#/properties/items/items/properties/market_identity":walletPositions.properties.items.items.properties.market_identity};
+const recordedSource = JSON.parse(await readFile("contracts/recorded-source.schema.json", "utf8"));
+const shared = {
+  "wallet-position-page-v1.schema.json#/properties/items/items/properties/market_identity": walletPositions.properties.items.items.properties.market_identity,
+  "recorded-source.schema.json#/properties/windows/items": recordedSource.properties.windows.items,
+};
 for (const file of ["observation-coverage-v1.schema.json", "entry-capacity-v1.schema.json", "entry-quote-v1.schema.json"]) {
   shared[file] = JSON.parse(await readFile("contracts/" + file, "utf8"));
 }
@@ -25,10 +29,11 @@ const research = JSON.parse(await readFile("contracts/research.openapi.json", "u
 const schemas = {...components.schemas, ...research.components.schemas, JointPeriodReport: jointPeriod, JointForwardReport: jointForward, SavedDraft: savedDraft, RunDirectoryPage: directory, SelectionReview: selection, WalletLookup: walletLookup, WalletPositionPage: walletPositions, MarketRules: marketRules};
 for (const [type, name] of Object.entries({
   IndependentRun: "independent-run", IndependentPeriod: "independent-period",
-  JointReplayReport: "joint-replay", RecordedSource: "recorded-source",
+  JointReplayReport: "joint-replay",
 })) {
   schemas[type] = JSON.parse(await readFile("contracts/" + name + ".schema.json", "utf8"), resolveShared);
 }
+schemas.RecordedSource = recordedSource;
 const ajv = new Ajv2020({code:{source:true}});
 addFormats(ajv, ["date-time", "uuid"]);
 const names = {};

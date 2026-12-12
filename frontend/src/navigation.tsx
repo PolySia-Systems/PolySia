@@ -11,7 +11,7 @@ const routes = [
   {area:"wallets",label:"Wallets",href:"/accounts",icon:Wallet},
   {area:"operations",label:"Operations",href:"/operations",icon:MonitorCog},
 ] as const;
-export type Area = typeof routes[number]["area"];
+type Area = typeof routes[number]["area"];
 export function Navigation({area}:{area:Area}) {
   const client=useQueryClient();
   const workspace=useQuery(workspaceQuery);

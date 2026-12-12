@@ -7,22 +7,30 @@ const initial = ["A", "B"].map((name,index)=>({
   revision:1, budget_usd:"50.00", entry_usd:"5.00", policy:"hold_to_resolution", preview:name
 }));
 
+test.beforeEach(async({page,baseURL})=>{
+  await page.route("**/*",route=>{
+    const url=new URL(route.request().url());
+    if(url.origin!==new URL(baseURL).origin || url.pathname.startsWith("/api/"))
+      throw new Error("Unexpected editor request: "+route.request().method()+" "+url.pathname);
+    return route.fallback();
+  });
+});
+
 test("late save for draft A does not alter draft B",async ({page})=>{
   const sent = [];
   let release, arrive;
   const pending = new Promise(resolve=>{release=resolve;});
   const started = new Promise(resolve=>{arrive=resolve;});
-  await page.route("**/api/**",async route=>{
-    const op=new URL(route.request().url()).pathname;
+  await page.route("/api/**",async route=>{
+    const op=route.request().method()+" "+new URL(route.request().url()).pathname;
     let payload;
-    if(op==="/api/workspace") payload={preferences,revision:0,period:"week",selections:[],drafts:initial};
-    else if(op==="/api/leaderboard") payload={rows:[],next_cursor:null};
-    else if(op==="/api/preview") payload={preview:route.request().postDataJSON().name};
-    else if(op==="/api/draft") {
+    if(op==="GET /api/workspace") payload={preferences,revision:0,period:"week",selections:[],drafts:initial};
+    else if(op==="POST /api/preview") payload={preview:route.request().postDataJSON().name};
+    else if(op==="POST /api/draft") {
       const body=route.request().postDataJSON(); sent.push(body);
       if(sent.length===1){arrive(); await pending;}
       payload={...body,revision:body.revision+1,preview:body.name};
-    }
+    } else return route.fallback();
     await route.fulfill({json:payload});
   });
   await page.goto("/saved");
@@ -47,8 +55,8 @@ test("late save for draft A does not alter draft B",async ({page})=>{
 
 test("expired cursor can return to page one without changing the period",async ({page})=>{
   let firstPages=0;
-  await page.route("**/api/workspace",route=>route.fulfill({json:{preferences,period:"month",revision:1,selections:[],drafts:[]}}));
-  await page.route("**/api/explore-board?*",async route=>{
+  await page.route("/api/workspace",route=>route.fulfill({json:{preferences,period:"month",revision:1,selections:[],drafts:[]}}));
+  await page.route("/api/explore-board?*",async route=>{
     const params=new URL(route.request().url()).searchParams;
     if(params.get("cursor")) return route.fulfill({status:409,json:{error:"Cursor expired."}});
     firstPages++;
