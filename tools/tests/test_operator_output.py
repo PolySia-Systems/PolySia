@@ -77,7 +77,7 @@ class OperatorContract(unittest.TestCase):
                     patch("builtins.__import__", side_effect=imports), \
                     patch.object(os, "geteuid", create=True, return_value=1000), \
                     patch.dict(os.environ, {"TERM": "xterm"}, clear=True), \
-                    patch.object(ops, "setup") as operation, patch.object(sys, "argv", ["ops", "setup"]):
+                    patch("workspace.claim"), patch.object(ops, "setup") as operation, patch.object(sys, "argv", ["ops", "setup"]):
                 self.assertEqual(ops.main(), 0)
                 operation.assert_called_once_with("polysia-dev", None)
                 self.assertEqual(stream.getvalue().strip(), "OK  Storage initialized. Run python3 tools/ops.py start.")
@@ -124,6 +124,7 @@ class OperatorContract(unittest.TestCase):
         for state, expected in ((ready, 0), (refused, 1)):
             with self.subTest(state=state), patch.dict(os.environ, {"POLYSIA_PROJECT": "polysia-operator-qa"}), \
                     patch.object(operator_view, "load_renderer", return_value=None), \
+                    patch("workspace.claim"), patch("workspace.preflight"), patch("ops.check_install", return_value="a" * 40), \
                     patch.object(ops, "interactive", return_value=True), patch.object(ops, "compose") as command, \
                     patch.object(ops, "status", return_value=state) as read, patch.object(sys, "argv", ["ops", "start"]), \
                     redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err:

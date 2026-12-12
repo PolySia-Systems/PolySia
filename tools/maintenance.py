@@ -10,14 +10,16 @@ import stat
 import subprocess
 import sys
 import tempfile
+from threading import Timer
 from uuid import uuid4
 
-from ops import ROOT, phase, progress, terminal
+from ops import ROOT, InstallError, phase, progress, terminal
+from workspace import claim, one_off, preflight
 
 
 sys.path.insert(0, str(ROOT))
 from polysia.backup_capacity import capacity_warning
-from polysia.backup_contract import CHECK, HEADER, MAX_BYTES
+from polysia.backup_contract import CHECK, CHECK_SERVER, HEADER, MAX_BYTES
 
 PSQL = ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-d", "polysia"]
 
@@ -50,10 +52,33 @@ def compose(project, *args, **kwargs):
     return subprocess.run(command, cwd=ROOT, timeout=300, check=True, **kwargs)
 
 
-def db(project, *args, **kwargs):
-    # Query errors can include the contents of a private record.
-    return compose(project, "exec", "-T", "--user", "nobody", "db", *args,
-                   stderr=subprocess.DEVNULL, **kwargs)
+def import_archive(container, stream, expected):
+    # Handshake with this exact unprivileged session before sending any bytes.
+    # An interrupted input stream must roll back, even at a valid SQL boundary.
+    command = ["docker", "exec", "-i", "--user", "nobody", container, *PSQL,
+               "-c", "BEGIN", "-c", CHECK_SERVER, "-c", "SELECT 'verified'",
+               "-c", r"\o /dev/null", "-f", "-"]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL) as client:
+        deadline = Timer(300, client.kill)
+        deadline.start()
+        try:
+            if client.stdout.readline(32) != b"verified\n":
+                raise ValueError("Restore session failed its PostgreSQL version check.")
+            actual = hashlib.sha256()
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                actual.update(chunk)
+                client.stdin.write(chunk)
+            if actual.hexdigest() != expected:
+                raise ValueError("The archive changed during restore. Retrieve the verified owner copy.")
+            client.stdin.write(f"\n{CHECK}\n{FENCE}\nCOMMIT;\n\\o\nSELECT 'restored';\n".encode())
+            client.stdin.close()
+            if client.stdout.readline(32) != b"restored\n" or client.wait() != 0:
+                raise ValueError("Archive import failed. Verify the trusted archive and storage contract.")
+        finally:
+            deadline.cancel()
+            if client.poll() is None:
+                client.kill()
 
 
 def private_path(path):
@@ -85,10 +110,10 @@ def backup(project, path, view=None):
     path = private_path(path)
     if os.path.lexists(path):
         raise ValueError("The destination exists. Choose a new backup filename.")
+    image = preflight(project, "backup")
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".backup-", mode="w+b") as staging:
-        with phase(view, "Take a consistent PostgreSQL snapshot"):
-            compose(project, "run", "--rm", "--no-deps", "-T", "app", "python", "-m", "polysia.backup",
-                    stdout=staging, preexec_fn=limit_dump_size)
+        with phase(view, "Take a consistent PostgreSQL snapshot"), one_off(project, image, "backup") as command:
+            subprocess.run(command, cwd=ROOT, timeout=300, check=True, stdout=staging, preexec_fn=limit_dump_size)
         size = os.fstat(staging.fileno()).st_size
         if not len(HEADER) < size < MAX_BYTES:
             raise ValueError("Archive size outside the supported 256 MiB limit.")
@@ -123,19 +148,34 @@ def restore(path, expected, view=None):
         project = "polysia-r-" + uuid4().hex[:30]
         if view:
             view.project = project
-        progress(f"Creating isolated database {project}. Application and worker stay stopped.")
-        try:
-            compose(project, "up", "-d", "--wait", "--wait-timeout", "90", "--no-deps", "db",
-                    stdout=sys.stderr)
-            with phase(view, "Restore records and pause entries in one transaction"):
-                db(project, *PSQL, "--single-transaction", "-f", "-", "-c", CHECK, "-c", FENCE,
-                   stdin=stream, stdout=subprocess.DEVNULL)
-        except (OSError, subprocess.SubprocessError, KeyboardInterrupt):
-            progress(f"Restore interrupted or rejected. Removing only its generated project {project}.")
-            compose(project, "down", "--volumes", stdout=sys.stderr)
-            raise
+        restore_project(project, stream, expected.lower(), view)
     return dict(project=project, sha256=expected.lower(), services=["db"], mode="shadow",
                 entries_paused=True, supervised_runs=0)
+
+
+def restore_project(project, stream, expected, view=None):
+    with claim(project):
+        preflight(project, "new-clone")
+        progress(f"Creating isolated database {project}. Application and worker stay stopped.")
+        identity = None
+        try:
+            # Capture resources before starting PostgreSQL. A failed initialization
+            # can still be cleaned up without trusting an unready server.
+            compose(project, "create", "--no-build", "--no-recreate", "db", stdout=sys.stderr)
+            identity = preflight(project, "acquired")
+            compose(project, "up", "-d", "--no-recreate", "--wait", "--wait-timeout", "90",
+                    "--pull", "never", "--no-deps", "db", stdout=sys.stderr)
+            if preflight(project, "clone") != identity:
+                raise InstallError("The restore project changed. Inspect its resources before retrying.")
+            with phase(view, "Restore records and pause entries in one transaction"):
+                import_archive(identity[0], stream, expected)
+        except (OSError, ValueError, InstallError, subprocess.SubprocessError, KeyboardInterrupt):
+            if identity is None or preflight(project, "acquired") != identity:
+                progress(f"Ownership unconfirmed. Inspect {project} before cleanup.")
+            else:
+                progress(f"Restore interrupted or rejected. Removing its verified project {project}.")
+                compose(project, "down", "--volumes", stdout=sys.stderr)
+            raise
 
 
 def main():
@@ -158,7 +198,8 @@ def main():
     if args.action == "backup":
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,40}", args.project):
             parser.error("Choose a lowercase Compose project name of up to 41 characters.")
-        result = backup(args.project, args.archive, view)
+        with claim(args.project):
+            result = backup(args.project, args.archive, view)
         if view:
             view.report("Backup written", "Keep the archive and its original receipt in protected storage.",
                         [("Bytes", str(result["bytes"])), ("SHA-256", result["sha256"])], stream=sys.stderr)
@@ -175,7 +216,7 @@ if __name__ == "__main__":
         main()
     except KeyboardInterrupt:
         sys.exit(130)
-    except ValueError as exc:
+    except (ValueError, InstallError) as exc:
         sys.exit(str(exc))
     except (OSError, subprocess.SubprocessError) as exc:
         sys.exit(f"Maintenance failed ({type(exc).__name__}). Check the archive permissions, database "
