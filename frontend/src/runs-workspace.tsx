@@ -3,7 +3,7 @@ import {PayoutExample} from "./payout-example";
 import {EntryCapacity} from "./entry-illustrations";
 import {useEffect, useRef, useState} from "react";
 import type {IndependentRun} from "./generated/types";
-import {isIndependentRun} from "./generated/validate.cjs";
+import {isIndependentRun} from "./generated/isIndependentRun.cjs";
 import {api,isAccountId} from "./joint-forward-api";
 import {Navigation} from "./navigation";
 import {Coverage,Ledger,RunPeriod,utc} from "./run-evidence";

@@ -38,24 +38,28 @@ const ajv = new Ajv2020({code:{source:true}});
 addFormats(ajv, ["date-time", "uuid"]);
 const names = {};
 const types = [];
-const guards = [];
 for (const [name, schema] of Object.entries(schemas)) {
   ajv.addSchema(schema, name);
-  names["is" + name] = name;
+  names[name] = name;
   types.push(await compile({...schema, title:name}, name, {bannerComment:"", additionalProperties:true}));
-  guards.push("export function is" + name + "(input: unknown): input is " + name + ";");
 }
 const walletWorkspace = JSON.parse(await readFile("contracts/wallet-workspace-v1.schema.json", "utf8"));
 ajv.addSchema(walletWorkspace, "WalletWorkspace");
 types.push(await compile(walletWorkspace, "WalletWorkspace", {bannerComment:""}));
 const walletTypes = ["SavedWallet","WalletDirectory","WalletRemoval","WalletPortfolio","WalletOverview"];
 for (const name of walletTypes) {
-  names["is" + name] = "WalletWorkspace#/$defs/" + name;
-  guards.push("export function is" + name + "(input: unknown): input is " + name + ";");
+  names[name] = "WalletWorkspace#/$defs/" + name;
 }
 const dir = "src/generated/";
 await mkdir(dir, {recursive:true});
 await writeFile(dir + "types.ts", types.join("\n"));
-await writeFile(dir + "validate.cjs", standalone.default(ajv, names));
-await writeFile(dir + "validate.d.cts",
-  "import type {" + [...Object.keys(schemas), ...walletTypes].join(",") + "} from './types';\n" + guards.join("\n") + "\n");
+// Each route imports only its own guards. The dev server prebundles the same modules.
+const exports = [];
+for (const [type, schema] of Object.entries(names)) {
+  const guard = "is" + type;
+  await writeFile(dir + guard + ".cjs", standalone.default(ajv, {[guard]:schema}));
+  await writeFile(dir + guard + ".d.cts", "import type {" + type + "} from './types';\n" +
+    "export function " + guard + "(input: unknown): input is " + type + ";\n");
+  exports.push("export {" + guard + "} from './" + guard + ".cjs';");
+}
+await writeFile(dir + "validate.mjs", exports.join("\n") + "\n");

@@ -1,7 +1,8 @@
 import {useEffect,useRef,useState} from "react";
 import {useInfiniteQuery,useQuery} from "@tanstack/react-query";
 import {api,directory,replayDraftsQuery,isAccountId} from "./joint-forward-api";
-import {isJointReplayReport,isRecordedSource} from "./generated/validate.cjs";
+import {isJointReplayReport} from "./generated/isJointReplayReport.cjs";
+import {isRecordedSource} from "./generated/isRecordedSource.cjs";
 import type {JointReplayReport as Report} from "./generated/types";
 import {Navigation} from "./navigation";
 import {WorkspaceRequestError} from "./workspace-request";

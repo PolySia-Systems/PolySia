@@ -1,5 +1,5 @@
 import {workspaceJson} from "./workspace-request";
-import {isSavedDraft} from "./generated/validate.cjs";
+import {isSavedDraft} from "./generated/isSavedDraft.cjs";
 import type {SavedDraft} from "./generated/types";
 
 export type Definition = Pick<SavedDraft,"id"|"revision"|"address"|"name"|"budget_usd"|"entry_usd"|"policy">;

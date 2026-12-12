@@ -9,7 +9,9 @@ import {WalletList} from "./wallet-overview";
 import {Positions} from "./wallet-positions";
 import {message, readReport, source, type PublicReport, type Wallet} from "./wallet-api";
 import {workspaceJson, WorkspaceRequestError} from "./workspace-request";
-import {isSavedWallet, isWalletDirectory, isWalletRemoval} from "./generated/validate.cjs";
+import {isSavedWallet} from "./generated/isSavedWallet.cjs";
+import {isWalletDirectory} from "./generated/isWalletDirectory.cjs";
+import {isWalletRemoval} from "./generated/isWalletRemoval.cjs";
 import "./wallets.css";
 
 const viewedWalletKey = "polysia.wallets.viewed";

@@ -2,7 +2,7 @@ import {utcSeconds} from "./display-format";
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {useQueryClient} from "@tanstack/react-query";
 import {workspaceJson} from "./workspace-request";
-import {isRunDirectoryPage} from "./generated/validate.cjs";
+import {isRunDirectoryPage} from "./generated/isRunDirectoryPage.cjs";
 import type {RunDirectoryPage} from "./generated/types";
 
 type Cursor = string|null;

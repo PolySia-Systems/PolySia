@@ -1,7 +1,8 @@
 import {workspaceSource} from "./research-api";
 import {decimalText} from "./strategy-api";
 import {workspaceJson} from "./workspace-request";
-import {isJointForwardReport,isSavedDraft} from "./generated/validate.cjs";
+import {isJointForwardReport} from "./generated/isJointForwardReport.cjs";
+import {isSavedDraft} from "./generated/isSavedDraft.cjs";
 import type {JointForwardReport,SavedDraft} from "./generated/types";
 
 const forwardMode="joint_shadow_forward";

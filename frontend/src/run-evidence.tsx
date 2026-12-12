@@ -4,7 +4,7 @@ import {Button} from "./components/ui/button";
 import {api} from "./joint-forward-api";
 import {periodSkips} from "./period-decisions";
 import type {IndependentPeriod, IndependentRun} from "./generated/types";
-import {isIndependentPeriod} from "./generated/validate.cjs";
+import {isIndependentPeriod} from "./generated/isIndependentPeriod.cjs";
 
 export const utc = (ms:number) => new Date(ms).toISOString();
 const dollars = (v:string) => "$"+v;

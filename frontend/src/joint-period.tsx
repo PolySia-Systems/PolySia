@@ -3,7 +3,7 @@ import {useMutation} from "@tanstack/react-query";
 import {Button} from "./components/ui/button";
 import {Navigation} from "./navigation";
 import {api,isAccountId} from "./joint-forward-api";
-import {isJointPeriodReport} from "./generated/validate.cjs";
+import {isJointPeriodReport} from "./generated/isJointPeriodReport.cjs";
 import type {JointPeriodReport} from "./generated/types";
 import {usd,utcSeconds} from "./display-format";
 import "./joint-forward.css";

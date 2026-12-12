@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from "react";
-import {isWalletOverview} from "./generated/validate.cjs";
+import {isWalletOverview} from "./generated/isWalletOverview.cjs";
 import {Button} from "./components/ui/button";
 import {message, temporary, type Overview, type Wallet} from "./wallet-api";
 import {workspaceJson, WorkspaceRequestError} from "./workspace-request";

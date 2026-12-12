@@ -1,6 +1,13 @@
 import {queryOptions,type QueryClient} from "@tanstack/react-query";
 import type {ResearchBoard,ResearchDetail,ResearchStanding,ResearchWorkspace} from "./generated/types";
-import {isResearchShortlist,isResearchBoard,isResearchDetail,isResearchStanding,isResearchWorkspace,isResearchProfileSearch,isResearchSettings,isResearchSelectionReceipt} from "./generated/validate.cjs";
+import {isResearchShortlist} from "./generated/isResearchShortlist.cjs";
+import {isResearchBoard} from "./generated/isResearchBoard.cjs";
+import {isResearchDetail} from "./generated/isResearchDetail.cjs";
+import {isResearchStanding} from "./generated/isResearchStanding.cjs";
+import {isResearchWorkspace} from "./generated/isResearchWorkspace.cjs";
+import {isResearchProfileSearch} from "./generated/isResearchProfileSearch.cjs";
+import {isResearchSettings} from "./generated/isResearchSettings.cjs";
+import {isResearchSelectionReceipt} from "./generated/isResearchSelectionReceipt.cjs";
 import {decimalText} from "./strategy-api";
 import {workspaceJson} from "./workspace-request";
 

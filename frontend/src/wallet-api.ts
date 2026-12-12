@@ -1,7 +1,8 @@
 import {observationTime} from "./display-format";
 import {WorkspaceRequestError,workspaceJson} from "./workspace-request";
 import type {WalletPositionPage, SavedWallet, WalletOverview, WalletPortfolio} from "./generated/types";
-import {isWalletPositionPage, isWalletPortfolio} from "./generated/validate.cjs";
+import {isWalletPositionPage} from "./generated/isWalletPositionPage.cjs";
+import {isWalletPortfolio} from "./generated/isWalletPortfolio.cjs";
 
 export type Wallet = SavedWallet;
 type Unavailable = {unavailable:true; temporary?:boolean};
