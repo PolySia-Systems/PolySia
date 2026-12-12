@@ -1,6 +1,7 @@
 """Run native unittest discovery and reject omitted or skipped required examples."""
 
 import ast
+from inspect import getattr_static
 from pathlib import Path
 import sys
 import unittest
@@ -24,7 +25,15 @@ def bindings(node, value=None):
             yield from bindings(child)
 
 
-def definitions(path, native=None):
+def base_type(node, namespace):
+    """Resolve imported base references without evaluating source or descriptors."""
+    if isinstance(node, ast.Name):
+        return namespace.get(node.id)
+    if isinstance(node, ast.Attribute):
+        return getattr_static(base_type(node.value, namespace), node.attr, None)
+
+
+def definitions(path, native=None, namespace=None):
     """Audit bindings against native discovery. Coverage diffs use source only."""
     native = native or {}
     root = ast.parse(path.read_bytes(), filename=str(path))
@@ -66,10 +75,14 @@ def definitions(path, native=None):
         for base in bases:
             tests.update(classes.get(base, ()))
             tests.update(native.get(base, ()))
-        if previous is not None and (tests or previous or native.get(cls.name)):
-            raise ValueError(f"Duplicate test class {cls.name} at {path}:{cls.lineno}")
-        if bases & cases or cls.name in native:
+        # A later empty class can erase every inherited test. Remember the
+        # ancestry of *each* definition, including qualified imported bases.
+        resolved = (base_type(base, namespace or {}) for base in cls.bases)
+        if bases & cases or cls.name in native or any(
+                isinstance(base, type) and issubclass(base, unittest.TestCase) for base in resolved):
             cases.add(cls.name)
+        if previous is not None and (tests or previous or cls.name in cases):
+            raise ValueError(f"Duplicate test class {cls.name} at {path}:{cls.lineno}")
     # Mixins supply methods but only concrete TestCase identities execute.
     # Native discovery also contributes imported bases and generated methods.
     return {f"{cls}.{method}" for cls, methods in classes.items() if cls in cases for method in methods}
@@ -84,13 +97,12 @@ class RequiredLoader(unittest.TestLoader):
 
     def loadTestsFromModule(self, module, *args, **kwargs):
         # Keep imported bases and aliases as seen before a custom load_tests runs.
-        self.modules[module.__name__] = {name: cls for name, cls in vars(module).items()
-                                         if isinstance(cls, type) and issubclass(cls, unittest.TestCase)}
+        self.modules[module.__name__] = vars(module).copy()
         return super().loadTestsFromModule(module, *args, **kwargs)
 
     def inventory(self, module):
         return {name: self.methods[cls] for name, cls in self.modules.get(module, {}).items()
-                if cls in self.methods}
+                if isinstance(cls, type) and cls in self.methods}
 
     def loadTestsFromTestCase(self, cls):
         suite = super().loadTestsFromTestCase(cls)
@@ -118,7 +130,8 @@ def check(directory):
     suite = loader.discover(str(directory), pattern=PATTERN)
     for path in paths:
         module = ".".join(path.relative_to(directory).with_suffix("").parts)
-        required.update(f"{module}.{name}" for name in definitions(path, loader.inventory(module)))
+        declared = definitions(path, loader.inventory(module), loader.modules.get(module))
+        required.update(f"{module}.{name}" for name in declared)
     result = unittest.TextTestRunner(verbosity=2, resultclass=Execution).run(suite)
     missing = required - result.passed
     if missing:

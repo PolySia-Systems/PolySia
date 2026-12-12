@@ -62,6 +62,16 @@ class RequiredUnittest(unittest.TestCase):
         with self.subTest("helper"):
             self.run_module("from support import Base\nclass Config:\n test_file = 'a'\n"
                             " if True: test_file = 'b'\nclass Child(Base): pass", 0, "Ran 2 tests", support=support)
+        health = "import support\nclass Health(unittest.TestCase):\n def test_green(self): pass\n"
+        for original, replacement in (
+            ("support.Base", "(unittest.TestCase)"),
+            ("support.Base", ""),
+            ("support.Mixin, unittest.TestCase", "(unittest.TestCase)"),
+        ):
+            with self.subTest(original=original, replacement=replacement):
+                self.run_module(health + f"class Replay({original}): ok=False\nclass Replay{replacement}: pass",
+                                1, "Duplicate", filename="testSettlement.py",
+                                support=support + "\nclass Mixin:\n def test_x(self): self.assertTrue(self.ok)")
 
     def test_discovery_and_outcomes(self):
         valid = ("class Helper: pass\nclass A(unittest.TestCase):\n def test_x(self): pass\n"
