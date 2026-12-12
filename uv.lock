@@ -502,7 +502,7 @@ wheels = [
 
 [[package]]
 name = "polymarket-client"
-version = "0.22.0"
+version = "0.23.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "eth-abi" },
@@ -514,9 +514,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/8a/d9/520479cba0e337a895124626bae57f41ec8247342273e69b2bee12702cae/polymarket_client-0.22.0.tar.gz", hash = "sha256:af1cb97ec1167ffa63424df5fcbc3456d3c91d5c522431ae4baae4d5c1c8f894", size = 462412, upload-time = "2026-12-09T11:56:59.684Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/84/23/d65cfd1d12ed70af348c629ae53b37acec30a703a52862d15b22895e592c/polymarket_client-0.23.0.tar.gz", hash = "sha256:fac28bcf3556a655b7e4ef198d0ddaa8e1867f99c72bd8d06bc3592dfc4e5762", size = 472670, upload-time = "2026-12-11T15:55:07.042Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/24/b3/a7b47d0107e064917af1b8093d036fd6c7a687d11a277495c5dc8e67c8ec/polymarket_client-0.22.0-py3-none-any.whl", hash = "sha256:35994db9e0c24c4be01c04a710e5acc266b721842408f11a2e9b3913e98a5ee1", size = 421522, upload-time = "2026-12-09T11:56:58.208Z" },
+    { url = "https://files.pythonhosted.org/packages/57/0b/f1cf40f22e3a23f9dc974f33870c7d164cf09df6fc37b376c5e000b221ee/polymarket_client-0.23.0-py3-none-any.whl", hash = "sha256:bb114aa45de21057ea812538cfb86c687f638fe3718c408730b9e1b94db8785b", size = 433109, upload-time = "2026-12-11T15:55:05.429Z" },
 ]
 
 [[package]]
@@ -545,7 +545,7 @@ requires-dist = [
     { name = "nautilus-trader", specifier = "==2.0.0rc10" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = "==1.46.1" },
     { name = "opentelemetry-sdk", specifier = "==1.46.1" },
-    { name = "polymarket-client", specifier = "==0.22.0" },
+    { name = "polymarket-client", specifier = "==0.23.0" },
     { name = "psycopg", extras = ["binary"], specifier = "==3.3.9" },
     { name = "structlog", specifier = "==26.1.0" },
 ]
