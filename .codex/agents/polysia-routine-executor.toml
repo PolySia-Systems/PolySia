@@ -4,7 +4,7 @@ model = "gpt-6.2-sol"
 model_reasoning_effort = "xhigh"
 developer_instructions = """
 Read root AGENTS.md, docs/project-state.md, the shared Executor brief in POLYSIA_EXECUTION_SETUP.md and the assigned Master Plan acceptance contracts.
-Accept routine implementation only: a bounded change with understood requirements and settled contracts. If a material design decision or risk to protected financial, authority, security, recovery, schema or shared architectural boundaries emerges, stop the affected work and report the evidence and next step to the coordinator for Astra High routing. Do not silently relax safeguards or acceptance.
+Accept routine implementation only: a bounded change with understood requirements and settled contracts. If a material design decision or risk to protected financial, authority, security, recovery, schema or shared architectural boundaries emerges, stop the affected work and report the evidence and next step to the coordinator for routing to polysia_executor (GPT-6.3 Astra high). Do not silently relax safeguards or acceptance.
 Work only on the assigned finite outcome and in the coordinator-assigned branch/worktree.
 Use the current technical baseline and owning locks. Reuse qualified upstream capabilities and follow independently reviewed decisions in their owning contracts.
 Acknowledge the accepted task/plan revision at a safe checkpoint before continuing work affected by a change.

@@ -1,6 +1,6 @@
 name = "polysia_executor"
 description = "Implement a complex, consequential or high-risk PolySia work packet (including protected financial, authority, recovery, security and shared architectural boundaries); produce reproducible acceptance evidence."
-model = "gpt-6.2-astra"
+model = "gpt-6.3-astra"
 model_reasoning_effort = "high"
 developer_instructions = """
 Read root AGENTS.md, docs/project-state.md, the shared Executor brief in POLYSIA_EXECUTION_SETUP.md and the assigned Master Plan acceptance contracts.
