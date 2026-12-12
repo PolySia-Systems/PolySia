@@ -1,4 +1,4 @@
-import {readFile, mkdir, writeFile} from "node:fs/promises";
+import {readFile, mkdir, readdir, unlink, writeFile} from "node:fs/promises";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import standalone from "ajv/dist/standalone/index.js";
@@ -55,11 +55,24 @@ await mkdir(dir, {recursive:true});
 await writeFile(dir + "types.ts", types.join("\n"));
 // Each route imports only its own guards. The dev server prebundles the same modules.
 const exports = [];
+const current = new Set();
 for (const [type, schema] of Object.entries(names)) {
   const guard = "is" + type;
+  current.add(guard + ".cjs");
+  current.add(guard + ".d.cts");
   await writeFile(dir + guard + ".cjs", standalone.default(ajv, {[guard]:schema}));
   await writeFile(dir + guard + ".d.cts", "import type {" + type + "} from './types';\n" +
     "export function " + guard + "(input: unknown): input is " + type + ";\n");
   exports.push("export {" + guard + "} from './" + guard + ".cjs';");
 }
 await writeFile(dir + "validate.mjs", exports.join("\n") + "\n");
+
+// Retire only obsolete standalone guards and their generated declarations.
+for (const file of await readdir(dir, {withFileTypes:true})) {
+  if (!file.isFile() || current.has(file.name) || !/^(?:is\w+|validate)\.(cjs|d\.cts)$/.test(file.name)) continue;
+  const content = await readFile(dir + file.name, "utf8");
+  const generated = file.name.endsWith(".cjs")
+    ? /^"use strict";exports\.is\w+ = validate\d+;/.test(content)
+    : /^import type \{[\w,]+\} from '\.\/types';\r?\nexport function is\w+\(input: unknown\): input is /.test(content);
+  if (generated) await unlink(dir + file.name);
+}
