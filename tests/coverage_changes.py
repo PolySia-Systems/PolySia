@@ -95,7 +95,7 @@ if __name__ == "__main__":
     for key, previous, current in changes(before, after):
         print("REVIEW", key, previous, "->", current)
     print("Independently map removals, renames, exclusions and changed guarantees.")
-    print("Compare inherited and generated Python cases with native runner results.")
+    print("Reconcile explicit and inherited cases with native results. Reject dynamic registration or selection.")
     print("Inspect assertions, fixtures, conditions, selection, validators and workflow:")
     print("git diff --find-renames", old, new)
     subprocess.run(["git", "diff", "--find-renames", "--stat", old, new], check=True)

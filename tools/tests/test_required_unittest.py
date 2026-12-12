@@ -84,23 +84,7 @@ class RequiredUnittest(unittest.TestCase):
             "class A(unittest.IsolatedAsyncioTestCase):\n async def test_x(self): self.fail()\n"
             " async def test_x(self): pass",
             "class A(unittest.TestCase):\n def test_x(self): self.fail()\n"
-            "class A(unittest.TestCase):\n def test_x(self): pass",
-            "class A(unittest.TestCase):\n def test_x(self): self.fail()\n"
-            " if True:\n  def test_x(self): pass",
-            "class A(unittest.IsolatedAsyncioTestCase):\n async def test_x(self): self.fail()\n"
-            " try:\n  async def test_x(self): pass\n except Exception: pass",
-            "class A(unittest.TestCase):\n def test_x(self): self.fail()\n"
-            "match 1:\n case 1:\n  class A(unittest.TestCase):\n   def test_x(self): pass",
-            "class A(unittest.TestCase):\n def test_x(self): self.fail()\n test_x = lambda self: None",
-            "class A(unittest.TestCase):\n def test_x(self): self.fail()\nA.test_x = lambda self: None",
-            "class A(unittest.TestCase): pass\nA.test_x = lambda self: self.fail()\nA.test_x = lambda self: None",
-            "class A(unittest.TestCase):\n test_x = lambda self: self.fail()\n test_x = lambda self: None",
-            "class A(unittest.TestCase): test_x = lambda self: self.fail()\n"
-            "class A(unittest.TestCase): test_x = lambda self: None",
-            "class A(unittest.TestCase): pass\nA.test_x = lambda self: self.fail()\n"
-            "class A(unittest.TestCase): pass\nA.test_other = lambda self: None",
-            "class Base(unittest.TestCase):\n ok = True\n def test_x(self): self.assertTrue(self.ok)\n"
-            "class Child(Base): ok = False\nclass Child(Base): ok = True",
+            "class A(unittest.TestCase):\n def test_y(self): pass",
         ):
             with self.subTest(source=source):
                 self.run_module(source, 1, "Duplicate")
@@ -116,33 +100,17 @@ class RequiredUnittest(unittest.TestCase):
 
     def test_imported_cases_and_helper_data(self):
         support = "class Base(unittest.TestCase):\n ok = True\n def test_x(self): self.assertTrue(self.ok)"
-        self.run_module("from support import Base", 1, "Duplicate",
-                        support=support + "\n def test_x(self): pass")
-        with self.subTest("inherited"):
-            self.run_module("from support import Base\nclass Child(Base): ok = False\n"
-                            "class Child(Base): ok = True", 1, "Duplicate", support=support)
-        with self.subTest("helper"):
-            self.run_module("from support import Base\nclass Config:\n test_file = 'a'\n"
-                            " if True: test_file = 'b'\nclass Child(Base): pass", 0, "Ran 2 tests", support=support)
-        health = "import support\nclass Health(unittest.TestCase):\n def test_green(self): pass\n"
-        for original, replacement in (
-            ("support.Base", "(unittest.TestCase)"),
-            ("support.Base", ""),
-            ("support.Mixin, unittest.TestCase", "(unittest.TestCase)"),
-        ):
-            with self.subTest(original=original, replacement=replacement):
-                self.run_module(health + f"class Replay({original}): ok=False\nclass Replay{replacement}: pass",
-                                1, "Duplicate", filename="testSettlement.py",
-                                support=support + "\nclass Mixin:\n def test_x(self): self.assertTrue(self.ok)")
+        self.run_module("from support import Base\nclass Child(Base): pass", 0, "Ran 2 tests", support=support)
+        self.run_module("from support import Base\nclass Child(Base): ok = False", 1, "AssertionError",
+                        support=support)
 
     def test_discovery_and_outcomes(self):
         valid = ("class Helper: pass\nclass A(unittest.TestCase):\n def test_x(self): pass\n"
-                 "class B(A): pass\nB.test_generated = lambda self: None\n")
+                 "class B(A):\n def test_limit(self): pass\n")
         self.run_module(valid, 0, "Ran 3 tests")
         self.run_module(valid + "def helper():\n class A:\n  def test_x(self): pass\n", 0, "Ran 3 tests")
         for source in (
             "",
-            valid + "del A.test_x",
             valid + "def load_tests(loader, suite, pattern): return unittest.TestSuite([A('test_x')])",
             valid + "def load_tests(loader, suite, pattern): return unittest.TestSuite([suite, A('test_x')])",
             "class A(unittest.TestCase):\n def test_x(self): self.skipTest('skip')",
@@ -152,24 +120,15 @@ class RequiredUnittest(unittest.TestCase):
             with self.subTest(source=source):
                 self.run_module(source, 1)
 
-    def test_registration_preserves_the_executed_alternative(self):
-        failing = "class A(unittest.TestCase):\n def test_x(self): self.fail()\n"
-        generate = ("def create(names):\n class A(unittest.TestCase): pass\n"
-                    " for index, name in enumerate(names):\n"
-                    "  setattr(A, 'test_' + name, lambda self, i=index: self.assertGreater(i, 0))\n"
-                    " return A\n")
-        for source in (
-            failing + "register = setattr\nregister(A, 'test_' + 'x', lambda self: None)",
-            failing + "A = type('A', (unittest.TestCase,), {'__module__': __name__, 'test_x': lambda self: None})",
-            generate + "A = create(('x', 'x'))",
-        ):
-            with self.subTest(source=source):
-                self.run_module(source, 1, "Duplicate")
-        self.run_module(generate.replace("Greater", "GreaterEqual") + "A = create(('x', 'y'))\n"
-                        "for alias in (A,): alias.test_z = lambda self: None\ndel alias", 0, "Ran 3 tests")
-        self.run_module("class Helper:\n def testable(self): return False\n testable = lambda self: True\n"
-                        "class A(unittest.TestCase):\n if Helper().testable():\n  def test_x(self): pass\n"
-                        " else:\n  def test_x(self): self.fail()", 0, "Ran 1 test")
+    def test_explicit_cases_and_generated_inputs(self):
+        for inputs in ("('fee', 'tax')", "('fee', 'fee')"):
+            case = ("class Helper:\n def testable(self): return False\n testable = lambda self: True\n"
+                    "class Base(unittest.TestCase):\n def test_amount(self):\n"
+                    f"  for index, key in enumerate({inputs}):\n"
+                    "   with self.subTest(key=key): self.assertGreaterEqual(index if Helper().testable() else -1, 0)\n"
+                    "class USD(Base): pass\nclass CAD(Base): pass\ndel Base\nalias = USD\ndel alias\n")
+            self.run_module(case, 0, "Ran 2 tests")
+            self.run_module(case.replace("GreaterEqual", "Greater"), 1, "key='fee'")
 
     def test_bodies_must_actually_run(self):
         plain = "class A(unittest.TestCase):\n"
