@@ -7,7 +7,7 @@ COPY polysia/static/tokens.css polysia/static/dm-sans-license.txt /polysia/stati
 COPY frontend/ ./
 RUN npm run lint:hooks && npm run build
 
-FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
+FROM ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 AS uv
 FROM postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 AS pgclient
 # Only pg_dump and the client libraries absent from the pinned Trixie Python runtime.
 RUN set -eu; mkdir -p /pgclient/lib /pgclient/licenses; \
@@ -19,7 +19,7 @@ RUN set -eu; mkdir -p /pgclient/lib /pgclient/licenses; \
       pkg=$(dpkg-query -S "$path" | cut -d: -f1); cp "/usr/share/doc/$pkg/copyright" "/pgclient/licenses/$pkg"; \
     done
 
-FROM python:3.14.10-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604
+FROM python:3.14.11-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv,ro uv sync --locked --no-dev --no-build --no-cache
