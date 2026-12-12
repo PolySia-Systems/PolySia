@@ -13,6 +13,14 @@ The first save for a Predictions address preserves its original selection. Later
 
 Wire timestamps are RFC 3339 with an explicit timezone, ordinary seconds (00–59) and up to six fractional digits. Comparable rows require a baseline observed by selection time and a later read strictly after selection time. Waiting can reuse the same receipt. Changed rows must have the reported ordinal movement, while other states carry no change. Consumers reject inconsistent receipts before replacing the last confirmed result.
 
+## Compatible Predictions reads
+
+The loopback API still supports `GET /api/leaderboard?period=week` and `GET /api/trader?address=0x…&period=week`. Both default to the weekly overall Predictions window. The board accepts its issued `cursor`. New clients can read the same page through `GET /api/explore-board?family=predictions&period=week&sort=pnl`, which also reports the scope and units.
+
+The trader response combines a PnL standing and lifetime profile statistics. An unavailable source can leave a partial result. A missing rank or count stays null and a measured zero stays zero. When neither source supplies evidence, the response is 404 for confirmed absence or 503 if a read failed. New clients can request `explore-wallet` and the `statistics` panel of `explore-detail` independently. Only the scoped standing supplies a reference for saving a new selection.
+
+Clients that need market rules request `X-PolySia-Position-Identity: 1` on the Predictions positions panel. An older response can omit identity fields. A null market identity means the lookup is unavailable. Use the returned identity as a unit. The V2 lookup checks the outcome position ID, while earlier markets use the token ID.
+
 ## Research evidence and selection
 
 The [research operation document](../../frontend/contracts/research.openapi.json) describes the private loopback workspace endpoints, exact units, read scope and mutation receipts. A first-party client chooses a family and window, then requests individual panels as needed. A Predictions topic is separate from the instrument family. Overall includes Combos. Each scoped standing carries a server-owned observation reference. Saving passes that reference, wallet, period, family and category. A later receipt for that scope or ten minutes of age requires inspection again. Repeating an already committed save returns the original selection. Labels, notes and visibility are revision-controlled. Hiding a bookmark keeps the first evidence, draft and simulation records. A Predictions draft can reference only a saved Predictions wallet.

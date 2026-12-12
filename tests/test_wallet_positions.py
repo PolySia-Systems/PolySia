@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 from polymarket.errors import RequestRejectedError, TransportError
+from polymarket.models.gamma.market import Market
 from polysia import discovery_data as data, wallet_positions as positions, watch_accounts
 from polysia.workspace_http import WorkspaceError
 
@@ -43,19 +44,20 @@ class PositionPages(unittest.TestCase):
         for i, row in enumerate(rows[:2]):
             identity = page["items"][i]["market_identity"]
             other_id = str(int(row.asset_id) + 1)
-            side = SimpleNamespace(token_id="99" if i else row.asset_id, position_id=row.asset_id if i else None, label="Yes")
-            other = SimpleNamespace(token_id="98" if i else other_id, position_id=other_id if i else None, label="No")
             rule = "Overtime counts." if i else "Excludes overtime."
-            market = SimpleNamespace(slug=row.slug, condition_id=row.condition_id, question="Cup final", version="v2" if i else None,
-                                     description=rule, state=SimpleNamespace(closed=True, end_date=None),
-                                     outcomes=SimpleNamespace(yes=side, no=other))
+            assets = [row.asset_id, other_id]
+            market = Market.model_validate(dict(
+                id=str(i+1), slug=row.slug, conditionId=row.condition_id, question="Cup final",
+                version="v2" if i else None, description=rule, closed=True, outcomes=["Yes", "No"],
+                clobTokenIds=["99", "98"] if i else assets, positionIds=assets if i else []))
             self.client.get_market = AsyncMock(return_value=market)
             result = positions.market_rules(identity)
             self.assertEqual((result["rules"], result["outcome"], result["closed"]), (rule, "Yes", True))
             self.assertEqual(result["source_url"], "https://gamma-api.polymarket.com/markets/slug/" + row.slug)
             self.assertEqual(result["condition_id"], row.condition_id + ("00" if i else ""))
             self.assertEqual(positions.market_rules(dict(identity, asset_id=other_id))["outcome"], "No")
-            for wrong in (dict(identity, asset_id="22"), dict(identity, condition_id="0x"+"c"*64)):
+            for wrong in (dict(identity, asset_id="99"), dict(identity, asset_id="22"),
+                          dict(identity, condition_id="0x"+"c"*64)):
                 with self.assertRaises(WorkspaceError) as mismatch:
                     positions.market_rules(wrong)
                 self.assertEqual(mismatch.exception.status, 409)

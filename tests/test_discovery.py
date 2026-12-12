@@ -4,18 +4,20 @@ from concurrent.futures import ThreadPoolExecutor
 from email.message import Message
 from io import BytesIO
 import json
-from tests.qa_database import database_enabled
-from tests.research_fixture import save_selection
+from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 from psycopg import sql
 from polymarket.errors import TransportError
+from polymarket.models.data.leaderboard import TraderLeaderboardEntry
 
 from polysia import workspace_api as api, discovery_data as data, discovery_schema as store
 from polysia.foundation import connect
 from polysia.workspace_http import WorkspaceError
+from tests.qa_database import database_enabled
+from tests.research_fixture import save_selection
 
 
 ADDRESS = "0x" + "1" * 40
@@ -94,10 +96,31 @@ class DiscoveryTests(unittest.TestCase):
         with patch.object(data, "monotonic", return_value=4000), self.assertRaises(WorkspaceError):
             data.public_read(key, unavailable)
 
+    def test_compatible_board_and_discovery_share_the_same_public_page(self):
+        entry = TraderLeaderboardEntry.model_validate(dict(
+            wallet=ADDRESS, rank=7, pnl="0", volume="5.10", verified=False))
+        page = SimpleNamespace(items=[entry], next_cursor="next page", limit_reached=False)
+        with patch.dict(data._cache, clear=True), patch.object(data, "AsyncPublicClient") as session:
+            client = session.return_value.__aenter__.return_value
+            client.list_trader_leaderboard = Mock()
+            client.list_trader_leaderboard.return_value.first_page = AsyncMock(return_value=page)
+            status, old = self.request("GET", "/api/leaderboard?period=week")
+            self.assertEqual(status, 200)
+            status, new = self.request("GET", "/api/explore-board?family=predictions&period=week&sort=pnl")
+            self.assertEqual(status, 200)
+            self.assertEqual({key: new[key] for key in old}, old)
+            self.assertEqual((new["rows"][0]["address"], new["category"], new["stale"]), (ADDRESS, "overall", False))
+            self.assertEqual(self.request("GET", "/api/leaderboard?cursor=next%0Apage")[0], 400)
+            self.assertEqual(self.request("GET", "/api/leaderboard?period=day&cursor=next+page")[0], 409)
+            client.list_trader_leaderboard.assert_called_once_with(
+                category="overall", window="week", sort_by="PNL", page_size=data.PAGE_SIZE)
+
     def test_partial_profile_preserves_unknown_and_zero(self):
         stats = {"available": True, "markets_traded": 0, "trade_count": 0, "observed_at": "2026-01-01T12:00:00Z"}
         with patch.object(data, "public_read", side_effect=[WorkspaceError(503, "outage"), stats]):
-            detail = data.trader(ADDRESS, "week")
+            status, detail = self.request("GET", "/api/trader?address=" + ADDRESS)
+        self.assertEqual(status, 200)
+        self.assertIsNone(detail["standing_available"])
         self.assertTrue(detail["partial"])
         self.assertEqual(detail["stats"]["trade_count"], 0)
         self.assertIsNone(detail["pnl"])
