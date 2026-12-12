@@ -125,12 +125,16 @@ for (const change of ["address","bookmark","removed"]) {
     const browserData=await page.evaluate(()=>JSON.stringify([sessionStorage,localStorage]));
     expect(browserData).not.toContain("Birch");
     await page.getByRole("link",{name:"Operations",exact:true}).click();
+    // Observe the mounted destination before accessing browser history.
+    await expect(page.getByRole("link",{name:"Operations",exact:true})).toHaveAttribute("aria-current","page");
     await page.goBack();
     await expect(detail).toHaveText("Birch");
     available=[wallets[0]];
     if(change==="address") available.push({...wallets[1],address:"0x"+"9".repeat(40)});
     if(change==="bookmark") available.push({...wallets[1],id:"00000000-0000-4000-9000-000000000003"});
     await page.getByRole("link",{name:"Operations",exact:true}).click();
+    // Observe the mounted destination before accessing browser history.
+    await expect(page.getByRole("link",{name:"Operations",exact:true})).toHaveAttribute("aria-current","page");
     const before=reads.length;
     await page.goBack();
     await expect(page.locator("#feedback")).toContainText("previously viewed wallet");
