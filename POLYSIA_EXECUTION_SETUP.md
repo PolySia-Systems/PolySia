@@ -55,7 +55,9 @@ Run every affected scope. For unknown impact or delivery, require the complete R
 
 For seven days after browser reconciliation, retrieve `release-receipt-<run>-<attempt>` from that run. Match the attempt, tested revision, application image and shipped UI and lockfile hashes to independent evidence. Verify the trusted check source, required step conclusions and test inventories separately. A receipt can exist before cleanup completes.
 
-Review the coverage report and source diff against the protected base. Discovery and execution can agree after losing the same test. The independent reviewer must account for each deletion, rename, exclusion and weaker assertion, linking the original guarantee to its successor or proven retirement. Check registration conditions, tags, fixtures, validators and workflow changes even when titles match.
+The Python check uses CPython 3.12+ monitoring only during native discovery in the local test tree. It observes executed test bindings, including generated registrations, before selection. Keep registration in the test sources and use distinct identities. Compare discovered modules and actual successful cases with the native results. The coverage report lists Python source declarations and body changes, Node titles and collected browser cases. Inspect inherited and generated cases in the run log.
+
+Review against the protected base. Discovery and execution can agree after losing a guarantee. Map each deletion, rename, exclusion and weaker assertion to a verified successor or justified retirement. Inspect registration, tags, fixtures, validators and workflow changes even when titles match.
 
 On Linux, verify the loaded DM Sans and the monospace fallback used for wallet addresses. DejaVu Sans Mono (`fc-match monospace`) matched the Linux references in the pinned Chromium shell. Preserve the failed comparison before changing the environment.
 

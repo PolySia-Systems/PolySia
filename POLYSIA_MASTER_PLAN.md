@@ -445,7 +445,7 @@ When an accepted requirement or foundational decision changes, the coordinator u
 
 At each task, specify the observable outcome, due acceptance IDs, included/deferred scope, base revision, owner, relevant skills/tools, effort/consumption allowance and next action on blockage. Baseline defaults are a checkpoint after 30 minutes and a 90-minute cumulative allowance for each uncertain integration investigation; change these with a recorded reason when actual workload justifies it. After three same-cause attempts without new evidence, change method, isolate the dependency or escalate. Renaming a task or starting a new session does not reset consumed allowance. No external paid-use budget is implied.
 
-Make progress limits operational through available harness limits and bounded commands; record limitations if automatic enforcement is absent. Observe meaningful results during implementation. For recurring defects, repair the shared cause and add the smallest useful safeguard. Stop polishing when outcomes are evidenced and further work lacks material value.
+Make progress limits operational through available harness limits and bounded commands. Record limits that need manual enforcement. When a review exposes the same mechanism again, reassess the boundary and remaining allowance before another patch. Test the alternatives against grouped healthy and deficient cases, including an unseen variation. Change method when the current one cannot distinguish them. Compare the result with both the baseline and interim attempts. Retire superseded paths and their exclusive consumers once the surviving guarantees are verified. Preserve this decision and its invalidators at handoff.
 
 ### Review, integration and continuation
 
