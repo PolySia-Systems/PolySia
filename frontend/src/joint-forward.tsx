@@ -4,10 +4,9 @@ import {Button} from "./components/ui/button";
 import {Navigation} from "./navigation";
 import {accountUrl,control,createAccount,directory,forwardDraftsQuery,readAccount,isAccountId,type Control,type CreateInput} from "./joint-forward-api";
 import type {JointForwardReport,SavedDraft} from "./generated/types";
+import {usd,utcSeconds} from "./display-format";
 import "./joint-forward.css";
 
-const utc=(n:number)=>new Date(n).toISOString().slice(0,19).replace("T"," ")+" UTC";
-const usd=(n:string)=>n+" USD";
 const errorText=(e:unknown)=>e instanceof Error ? e.message : "The request was interrupted.";
 
 function creationKey(input:CreateInput) {
@@ -104,19 +103,19 @@ function Evidence({report}:{report:JointForwardReport}) {
   const receipt=state.receipts.at(-1);
   return <>
     <section className="forward-panel"><h2>Public observations</h2>
-      <p>{state.last_poll_ms===null ? "Awaiting the first public poll." : "Last public poll "+utc(state.last_poll_ms)+"."}
+      <p>{state.last_poll_ms===null ? "Awaiting the first public poll." : "Last public poll "+utcSeconds(state.last_poll_ms)+"."}
         {" "}{state.poll_count} completed polls · {coverage.recent_receipts} recent receipts available.</p>
       {coverage.earlier_unknown>0 && <p>Observation quality is unknown for {coverage.earlier_unknown} earlier completed polls.</p>}
       {coverage.partial_receipts>0 && <p>{coverage.partial_receipts} partial poll receipts recorded.</p>}
       {Object.entries(coverage.wallets).map(([wallet,gap])=><p key={wallet}>
         {Object.values(config.members).filter(m=>m.leader===wallet).map(m=>m.name).join(" + ") || wallet}
-        {" · "}{gap.affected_receipts===1 ? "1 receipt with an observation gap" : gap.affected_receipts+" receipts with observation gaps"}. First {utc(gap.first_ms)}.
-        {" "}Latest {utc(gap.last_ms)} · {gap.last_reason}.
+        {" · "}{gap.affected_receipts===1 ? "1 receipt with an observation gap" : gap.affected_receipts+" receipts with observation gaps"}. First {utcSeconds(gap.first_ms)}.
+        {" "}Latest {utcSeconds(gap.last_ms)} · {gap.last_reason}.
       </p>)}
-      {receipt && <><p>{receipt.new} new observations at {utc(receipt.received_ms)}.</p>
+      {receipt && <><p>{receipt.new} new observations at {utcSeconds(receipt.received_ms)}.</p>
         {Object.entries(receipt.readers).map(([leader,read])=><div className="forward-evidence" key={leader}>
           <strong>{Object.values(config.members).filter(m=>m.leader===leader).map(m=>m.name).join(" + ") || leader}</strong>
-          <p>{read.rows} rows · {read.clipped ? "Partial page" : "Page read"} · {utc(read.received_ms)}</p>
+          <p>{read.rows} rows · {read.clipped ? "Partial page" : "Page read"} · {utcSeconds(read.received_ms)}</p>
           {(receipt.issues[leader] || read.error) && <p className="forward-warning">{receipt.issues[leader] || read.error}</p>}
         </div>)}</>}
     </section>
@@ -124,7 +123,7 @@ function Evidence({report}:{report:JointForwardReport}) {
       {!state.journal.length && <p>No strategy decision recorded yet.</p>}
       <ol>{state.journal.slice(-12).reverse().map((entry,i)=><li key={i}>
         <strong>{entry.kind.replaceAll("_"," ")}</strong>
-        <span>{entry.member && config.members[entry.member]?.name} {entry.received_ms!==undefined && utc(entry.received_ms)}</span>
+        <span>{entry.member && config.members[entry.member]?.name} {entry.received_ms!==undefined && utcSeconds(entry.received_ms)}</span>
         {entry.reason && <small>{entry.reason}</small>}
         {entry.result && <small>{entry.order?.side} · {entry.result.fills.map(f=>f.size+" shares at "+usd(f.price)).join(", ") || "No fill"}{entry.fee_usd && " · Fees "+usd(entry.fee_usd)}</small>}
       </li>)}</ol>
@@ -157,7 +156,7 @@ function Detail({id}:{id:string}) {
     <div className="forward-toolbar"><a href={accountUrl("")}>All shared accounts</a>
       <Button variant="outline" disabled={busy || query.isFetching} onClick={()=>void refresh()}>{query.isFetching ? "Reading account…" : "Refresh account"}</Button></div>
     {(query.isError || error) && <div role="alert" className="forward-warning">{query.isError ? errorText(query.error) : error}
-      {report && " Showing the last verified account read at "+utc(query.dataUpdatedAt)+"."} Refresh the account before changing controls.</div>}
+      {report && " Showing the last verified account read at "+utcSeconds(query.dataUpdatedAt)+"."} Refresh the account before changing controls.</div>}
     {report && state && <>
       <section className="forward-balance"><div><h2>{state.restore_hold ? "Restored account on hold" : Object.keys(state.disputes || {}).length ? "Settlement disputed" : state.capacity_reached ? "Observation capacity reached" :
         state.supervised ? "Public monitoring enabled" : "Public monitoring off"}</h2><p>{id}</p></div>
@@ -202,7 +201,7 @@ function Detail({id}:{id:string}) {
       </div>
       <div className="forward-columns equal"><Evidence report={report}/></div>
       <details className="forward-panel forward-details"><summary>Account limits and valuation</summary>
-        <p>Started {utc(report.request.start_ms)} with {usd(report.request.starting_cash_usd)}.
+        <p>Started {utcSeconds(report.request.start_ms)} with {usd(report.request.starting_cash_usd)}.
           {" "}{report.config.reader_slots} public reader {report.config.reader_slots===1 ? "slot" : "slots"} required when monitoring is enabled.</p>
         <p>After 512 observations, entries close. Up to 64 further receipts are shared. Each held wallet and outcome can then process one sale at a time.
           New attempts close when an allocation has retained 64 KiB of further sale evidence for that outcome. Settlement checks continue while monitoring is enabled.</p>

@@ -1,3 +1,4 @@
+import {utcSeconds} from "./display-format";
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {useQueryClient} from "@tanstack/react-query";
 import {workspaceJson} from "./workspace-request";
@@ -88,7 +89,7 @@ export function RunDirectory({onInspect}:{onInspect:(id:string)=>void}) {
       return <div key={run.id} className="list-item" data-run={run.id}>
         <div><strong>{run.name}</strong>
           <span className="subline">{run.source} · {run.gap ? "Observation gap" : run.paused ? "Entries paused" : "Entries enabled"}</span>
-          <small className="subline"><time dateTime={date}>{date.slice(0,19).replace("T"," ")} UTC</time> · <abbr title={run.id}>{run.id.slice(0,8)}</abbr></small></div>
+          <small className="subline"><time dateTime={date}>{utcSeconds(run.started_ms)}</time> · <abbr title={run.id}>{run.id.slice(0,8)}</abbr></small></div>
         <button id={"inspect-"+run.id} className="secondary outline" type="button" onClick={()=>onInspect(run.id)}>Inspect</button>
       </div>;
     })}</div>

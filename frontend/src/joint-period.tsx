@@ -5,13 +5,12 @@ import {Navigation} from "./navigation";
 import {api,isAccountId} from "./joint-forward-api";
 import {isJointPeriodReport} from "./generated/validate.cjs";
 import type {JointPeriodReport} from "./generated/types";
+import {usd,utcSeconds} from "./display-format";
 import "./joint-forward.css";
 
 type Period = JointPeriodReport["period"];
 type Balance = NonNullable<Period["closing"]>;
 const unknown="Unavailable";
-const dateText=(value:number)=>new Date(value).toISOString().slice(0,19).replace("T"," ")+" UTC";
-const usd=(value:string|null|undefined)=>value==null ? unknown : value+" USD";
 const phase:Record<string,string>={unresolved:"Unresolved",awaiting_return:"Awaiting return",returned:"Settled",disputed:"Settlement disputed"};
 
 function validDay(day:string) {
@@ -102,7 +101,7 @@ function Result({data}:{data:JointPeriodReport}) {
   return <div aria-label="Period results">
     <h2>{period.from} through {period.through} UTC</h2>
     <p>{period.status==="reconciled" ? "Reconciled from the simulated account." : "Some period evidence is incomplete."}
-      {" "}As of {dateText(period.as_of_ms)}.</p>
+      {" "}As of {utcSeconds(period.as_of_ms)}.</p>
     {period.limitations.map((text,index)=><p key={index} className="forward-warning">{text}</p>)}
     <div className="forward-columns equal"><Statement opening={period.opening} closing={period.closing}/>
       <section className="forward-panel"><h2>Cash activity</h2>

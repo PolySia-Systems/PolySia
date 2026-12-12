@@ -1,3 +1,4 @@
+import {observationTime} from "./display-format";
 import {WorkspaceRequestError,workspaceJson} from "./workspace-request";
 import type {WalletPositionPage, SavedWallet, WalletOverview, WalletPortfolio} from "./generated/types";
 import {isWalletPositionPage, isWalletPortfolio} from "./generated/validate.cjs";
@@ -22,10 +23,8 @@ export function acceptsPage(page:unknown, wallet:Wallet, cursor:string|null):pag
     && new Set(page.items.map(row=>row.asset_id)).size === page.items.length;
 }
 
-const utc = new Intl.DateTimeFormat("en-GB",{timeZone:"UTC",day:"2-digit",month:"short",year:"numeric",
-  hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
 export function source(part:{stale?:boolean;observed_at:string}) {
-  return (part.stale ? "Last available result · " : "Observed ") + utc.format(new Date(part.observed_at))+" UTC";
+  return (part.stale ? "Last available result · " : "Observed ") + observationTime(part.observed_at,"seconds");
 }
 
 function unavailable(part:unknown):part is Unavailable {

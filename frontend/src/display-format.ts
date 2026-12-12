@@ -39,6 +39,23 @@ export function signedAmount(value: string | null | undefined) {
   return prefix+amount(value);
 }
 
+// Account statements show the exact saved decimal scale with an explicit USD unit.
+export function usd(value: string | null | undefined) {
+  return value == null ? "Unavailable" : value + " USD";
+}
+
+export function utcSeconds(value: number | string) {
+  return new Date(value).toISOString().replace("T", " ").replace(/\.\d{3}Z$/, " UTC");
+}
+
+const utc = new Intl.DateTimeFormat("en-GB", {timeZone:"UTC", year:"numeric", month:"short", day:"2-digit",
+  hour:"2-digit", minute:"2-digit", second:"2-digit", hourCycle:"h23"});
+
+export function observationTime(iso: string, precision: "source" | "seconds") {
+  const fraction = precision === "source" ? iso.match(/\.\d+/)?.[0] ?? "" : "";
+  return utc.format(new Date(iso)) + fraction + " UTC";
+}
+
 export function localTime(iso: string, zone = "UTC", locale = documentLocale()) {
   const formatter = new Intl.DateTimeFormat(locale, {dateStyle:"medium", timeStyle:"short", timeZone:zone});
   return formatter.format(new Date(iso)) + " " + zone;

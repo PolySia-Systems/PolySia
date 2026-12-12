@@ -7,6 +7,7 @@ import {isIndependentRun} from "./generated/validate.cjs";
 import {api,isAccountId} from "./joint-forward-api";
 import {Navigation} from "./navigation";
 import {Coverage,Ledger,RunPeriod,utc} from "./run-evidence";
+import {usd} from "./display-format";
 import {RunDirectory} from "./run-directory";
 
 function capacity({config,state}:IndependentRun) {
@@ -87,8 +88,8 @@ function RunDetail({id,revision,onInspect}:{id:string;revision:number;onInspect:
       {r.latest_decision && <><h4>Latest decision</h4><p>{r.latest_decision.kind.replaceAll("_"," ")} · {r.latest_decision.evidence.reason} {utc(r.latest_decision.occurred_ms)}</p>
         {(r.latest_decision.evidence.required_entry_usd!==undefined || r.latest_decision.evidence.spendable_usd!==undefined ||
           r.latest_decision.evidence.reason==="fixed entry exceeds remaining spendable cash") &&
-          <Ledger rows={[["Spendable at decision",r.latest_decision.evidence.spendable_usd===undefined ? "Unavailable" : r.latest_decision.evidence.spendable_usd+" USD"],
-            ["Required at decision",r.latest_decision.evidence.required_entry_usd===undefined ? "Unavailable" : r.latest_decision.evidence.required_entry_usd+" USD"]]}/>}</>}
+          <Ledger rows={[["Spendable at decision",usd(r.latest_decision.evidence.spendable_usd)],
+            ["Required at decision",usd(r.latest_decision.evidence.required_entry_usd)]]}/>}</>}
       {s.gap && r.last_gap && <p>Observation gap · {r.last_gap.evidence.reason || "Review required"}</p>}
       <p>Fixed entry ${c.entry} · {c.fee_model}. {c.settlement_model}.</p><p>Amounts in simulated USD. {r.valuation}</p>
       {c.source==="public" && <div id="run-control-effects">
