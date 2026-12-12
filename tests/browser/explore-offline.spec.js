@@ -157,6 +157,33 @@ for(const theme of ["dark","light"]) for(const [screen,width,height] of [["wide"
     }
   });
 }
+test("RTL profile keeps the sign and every digit of a long exact standing together",async({page},info)=>{
+  await page.setViewportSize({width:390,height:844});
+  await page.addInitScript(()=>{
+    document.addEventListener("readystatechange",()=>{
+      document.documentElement.lang="fa-IR";
+      document.documentElement.dir="rtl";
+    },{once:true});
+  });
+  await fixture(page,"dark");
+  await page.goto(base+"/");
+  await page.getByRole("link",{name:/^CoffeeDespiser 0x/}).click();
+  const reading=page.locator(".metric-strip [data-sign=gain]");
+  await expect(reading).toHaveText("+۱٬۹۷۴٬۳۷۸٫۴۹۲۱۱۷۹۰۰۶");
+  await capture(page,info,"rtl-standing");
+  const [sign,first,last]=await reading.evaluate(node=>{
+    const text=node.firstChild,range=document.createRange();
+    return [0,1,text.length-1].map(i=>{
+      range.setStart(text,i); range.setEnd(text,i+1);
+      const {x,y}=range.getBoundingClientRect();
+      return {x,y};
+    });
+  });
+  expect(sign.x).toBeLessThan(first.x);
+  expect(last.y).toBe(first.y);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
 test("failed ranking recovers; retained scope and appearance survive direct navigation",async({page},info)=>{
   const state=await fixture(page,"system");state.fail=true;
   await page.emulateMedia({colorScheme:"dark"});await page.goto(base+"/");

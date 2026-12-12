@@ -158,7 +158,7 @@ function Comparison({scope,selected,toggle,zone}:Shared) {
           <Button variant="link" onClick={()=>toggle(addr)}>Remove<span className="sr-only"> {name}</span></Button></header>
         {compatible ? <><dl>
           <div><dt>PnL rank</dt><dd>{r?.rank ? "#"+r.rank : "Unranked"}</dd></div>
-          <div><dt>PnL · {s.definitions.pnl.unit}</dt><dd data-sign={amountSign(r?.pnl)}>{signedAmount(r?.pnl)}</dd></div>
+          <div><dt>PnL · {s.definitions.pnl.unit}</dt><dd dir="ltr" data-sign={amountSign(r?.pnl)}>{signedAmount(r?.pnl)}</dd></div>
           <div><dt>Volume · {s.definitions.volume.unit}</dt><dd>{amount(r?.volume)}</dd></div>
         </dl>
           {values.length>1 && span>0 && r?.pnl!=null && Number.isFinite(Number(r.pnl)) &&
@@ -215,7 +215,7 @@ function Profile({scope,selected,toggle,zone,workspace,launch,params,back}:Surfa
       {providerProfile && <a href={providerProfile} rel="noreferrer" target="_blank">Public profile <ExternalLink/></a>}
     </WalletAddress></div>
     <Notice error={q.error} retry={()=>void q.refetch()}/>{q.isLoading && <p className="loading-state" role="status">Reading the public standing…</p>}
-    {s && <><dl className="metric-strip"><div><dt>Official PnL rank</dt><dd>{r?.rank ? "#"+r.rank : "Unranked"}</dd></div><div><dt>PnL · {s.definitions.pnl.unit}</dt><dd><span data-sign={amountSign(r?.pnl)}>{signedAmount(r?.pnl)}</span><small>{s.definitions.pnl.meaning}</small></dd></div><div><dt>Volume · {s.definitions.volume.unit}</dt><dd>{amount(r?.volume)}<small>{s.definitions.volume.meaning}</small></dd></div></dl>
+    {s && <><dl className="metric-strip"><div><dt>Official PnL rank</dt><dd>{r?.rank ? "#"+r.rank : "Unranked"}</dd></div><div><dt>PnL · {s.definitions.pnl.unit}</dt><dd><span dir="ltr" data-sign={amountSign(r?.pnl)}>{signedAmount(r?.pnl)}</span><small>{s.definitions.pnl.meaning}</small></dd></div><div><dt>Volume · {s.definitions.volume.unit}</dt><dd>{amount(r?.volume)}<small>{s.definitions.volume.meaning}</small></dd></div></dl>
     <div className="standing-tools"><div><p className="coverage">{s.coverage}</p><Stamp data={s} zone={zone}/></div><div className="research-actions">
       {!bookmark && <Button disabled={pending || !s.observation_id || !workspace} onClick={()=>void save(s)}><Bookmark/>{pending?"Saving…":"Save trader"}</Button>}
       {saved && <a className="saved-link" href={"/saved#"+bookmarkAnchor(scope.family,address)}><Check aria-hidden="true"/>View saved trader</a>}
