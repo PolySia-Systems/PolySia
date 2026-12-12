@@ -1,5 +1,6 @@
 import contextlib
 from io import StringIO
+import json
 from threading import Event
 from time import monotonic
 import unittest
@@ -9,6 +10,13 @@ from polysia import shadow_worker
 
 
 class RollingPolling(unittest.TestCase):
+    def test_idle_scan_reports_no_work(self):
+        with (patch.object(shadow_worker, "subscriptions", return_value=[]),
+              patch.object(shadow_worker, "poll_one") as attempt, contextlib.redirect_stdout(StringIO()) as output):
+            shadow_worker.run(1)
+        self.assertEqual(json.loads(output.getvalue()), {"subscriptions": 0, "in_flight": 0, "polls": []})
+        attempt.assert_not_called()
+
     def test_scheduled_round_rechecks_an_early_admission_at_most_once(self):
         row = ("run", 7, False)
         early = {"run": row[0], "deferred": "poll cadence", "retry_after_ms": 3}

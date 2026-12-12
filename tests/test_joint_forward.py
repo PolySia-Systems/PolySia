@@ -1,6 +1,9 @@
 """Forward public-reader, PostgreSQL and native IOC boundaries of a shared account."""
 
 import asyncio
+from contextlib import redirect_stdout
+from io import StringIO
+import json
 from tests.qa_database import database_enabled
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +20,6 @@ from tests.research_fixture import save_selection
 from polysia.discovery_schema import save_draft
 from polysia.shadow_public import fetch as sdk_fetch
 from polysia.shadow_store import ObsoletePoll, create, now_ms, subscribe
-from polysia.shadow_worker import cycle
 
 
 A, B = "0x" + "1" * 40, "0x" + "2" * 40
@@ -300,9 +302,13 @@ class Forward(unittest.TestCase):
             subscribe(single, True)
         self.clock += 10_001
         self.feed = {A:TimeoutError(), B:[trade(1,"BUY",B,self.clock,"4")]}
-        result = cycle()
-        self.assertEqual(result["subscriptions"],1)
-        self.assertEqual(result["polls"][0]["issues"],{A:"TimeoutError"})
+        with redirect_stdout(StringIO()) as output:
+            shadow_worker.run(1)
+        scan, completed = map(json.loads, output.getvalue().splitlines())
+        self.assertEqual(scan["subscriptions"], 1)
+        [poll] = completed["polls"]
+        self.assertEqual(poll["run"], str(run))
+        self.assertEqual(poll["issues"], {A: "TimeoutError"})
         snap = joint.report(run)
         for key, cfg in snap["config"]["members"].items():
             member = snap["state"]["members"][key]
