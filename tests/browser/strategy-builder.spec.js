@@ -11,6 +11,12 @@ async function expectFit(page) {
     expect(box.overflow,selector+" horizontal overflow").toBe(0);
 }
 
+async function resizeDraft(page,width,budget) {
+  await page.setViewportSize({width,height:900});
+  await expectFit(page);
+  await expect(budget).toHaveValue("85.50");
+}
+
 const outageTitle="preview outage retains the verified rules, identity and draft inputs";
 test.afterEach(async ({page},info) => {
   if (info.title.startsWith(outageTitle)) await retainFailure(page,info,"builder");
@@ -56,6 +62,12 @@ for (const width of [1366,390,320]) {
     await expectFit(page);
     expect((await new AxeBuilder({page}).include("#editor").analyze()).violations).toEqual([]);
     await page.locator("#editor").screenshot({path:info.outputPath("outage-"+width+".png")});
+    if (width===1366) {
+      for (const resized of [390,320,1366]) {
+        await resizeDraft(page,resized,budget);
+        await expect(save).toBeDisabled();
+      }
+    }
     outage=false;
     const retry=page.getByRole("button",{name:"Retry preview"});
     await retry.focus();await expect(retry).toBeFocused();
@@ -68,6 +80,7 @@ for (const width of [1366,390,320]) {
     await expect(page.locator(".rule-transcript p")).toHaveText("Verified rules for 85.50 USD.");
     await expect(page.locator("#editor")).toContainText(address);
     await expectFit(page);
+    if (width===1366) await resizeDraft(page,390,budget);
     await page.getByRole("button",{name:"Close editor"}).click();
     const discard=page.getByRole("dialog",{name:"Discard draft changes?"});
     await expect(discard.getByRole("button",{name:"Keep editing"})).toBeFocused();

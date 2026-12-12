@@ -1,6 +1,6 @@
 """Operator lifecycle, before any Docker effect or private SQL is allowed."""
 
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 from io import BytesIO, StringIO
 import json
@@ -154,6 +154,32 @@ class OperatorOwnership(unittest.TestCase):
 
 
 class OperatorRecovery(unittest.TestCase):
+    def test_backup_and_restore_commands_require_the_receipt_and_keep_identity_private(self):
+        path, digest = Path("archive.sql"), "b" * 64
+        receipt = dict(sha256=digest, bytes=123, backup=str(path), source=PROJECT)
+        restored = dict(project="polysia-r-" + "c" * 30, entries_paused=True, supervised_runs=0)
+
+        def invoke(*args):
+            with patch.object(sys, "argv", ["maintenance.py", *args]), redirect_stdout(StringIO()) as out:
+                maintenance.main()
+            return json.loads(out.getvalue())
+
+        with (patch.object(sys, "platform", "linux"),
+              patch.dict(os.environ, POLYSIA_EXECUTION_MODE="shadow", POLYSIA_LIVE_ENABLED="false"),
+              patch.object(maintenance, "terminal", return_value=None),
+              patch.object(maintenance, "claim") as claim,
+              patch.object(maintenance, "backup", return_value=receipt) as backup,
+              patch.object(maintenance, "restore_with_identity", return_value=(restored, "private")) as restore):
+            self.assertEqual(invoke("backup", str(path), "--project", PROJECT), receipt)
+            claim.assert_called_once_with(PROJECT)
+            backup.assert_called_once_with(PROJECT, path, None)
+            with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as missing:
+                invoke("restore", str(path))
+            self.assertEqual(missing.exception.code, 2)
+            restore.assert_not_called()
+            self.assertEqual(invoke("restore", str(path), "--sha256", digest), restored)
+            restore.assert_called_once_with(path, digest, None)
+
     def test_no_sql_before_the_restore_session_confirms_its_version(self):
         with patch("maintenance.subprocess.Popen") as launch:
             client = launch.return_value.__enter__.return_value
