@@ -11,74 +11,74 @@ async function expectFit(page) {
     expect(box.overflow,selector+" horizontal overflow").toBe(0);
 }
 
-test.describe(() => {
-  test.afterEach(async ({page},info) => retainFailure(page,info,"builder"));
-
-  for (const width of [1366,390,320]) {
-    const title="preview outage retains the verified rules, identity and draft inputs";
-    test(width===1366 ? title : title+" at "+width+"px",async ({page,baseURL},info)=>{
-      const address="0x"+"7".repeat(40);
-      let outage=false;
-      const unexpected=[];
-      await page.setViewportSize({width,height:900});
-      await page.route("**/*",route=>{
-        const request=route.request(), url=new URL(request.url());
-        if (url.origin===new URL(baseURL).origin) {
-          if (url.pathname==="/api/workspace" && request.method()==="GET")
-            return route.fulfill({json:{period:"week",revision:1,preferences,selections:[bookmark(address,"Selected trader")],drafts:[]}});
-          if (url.pathname==="/api/preview" && request.method()==="POST")
-            return outage ? route.fulfill({status:503,json:{error:"Preview service unavailable."}}) :
-              route.fulfill({json:{preview:"Verified rules for "+request.postDataJSON().budget_usd+" USD."}});
-          if (!url.pathname.startsWith("/api/") && request.method()==="GET") return route.fallback();
-        }
-        unexpected.push(request.method());
-        return route.abort();
-      });
-      await verifyOrigin(baseURL);
-      await page.goto("/saved");
-      const origin=page.getByRole("button",{name:"Build draft"});
-      const budget=page.getByLabel("Budget (USD)");
-      const save=page.getByRole("button",{name:"Save draft",exact:true});
-      const preview=page.locator("#preview");
-      await origin.focus();await page.keyboard.press("Enter");
-      await expect(page.getByRole("heading",{name:"Strategy builder"})).toBeFocused();
-      await expect(preview).toContainText("100.00 USD");
-      outage=true;
-      await budget.fill("85.50");
-      await expect(preview).toContainText("Previous preview");
-      await expect(preview).toContainText("100.00 USD");
-      await expect(preview).toContainText("Preview service unavailable.");
-      await expect(budget).toHaveValue("85.50");
-      await expect(budget).toBeFocused();
-      await expect(save).toBeDisabled();
-      await expect(page.getByRole("button",{name:"Start Shadow"})).toHaveCount(0);
-      await expectFit(page);
-      expect((await new AxeBuilder({page}).include("#editor").analyze()).violations).toEqual([]);
-      await page.locator("#editor").screenshot({path:info.outputPath("outage-"+width+".png")});
-      outage=false;
-      const retry=page.getByRole("button",{name:"Retry preview"});
-      await retry.focus();await expect(retry).toBeFocused();
-      await page.keyboard.press("Enter");
-      await expect(page.locator(".preview-sheet")).toContainText("85.50 USD");
-      await expect(budget).toHaveValue("85.50");
-      await expect(save).toBeEnabled();
-      await expect(retry).toHaveCount(0);
-      await page.getByText("Full strategy rules",{exact:true}).click();
-      await expect(page.locator(".rule-transcript p")).toHaveText("Verified rules for 85.50 USD.");
-      await expect(page.locator("#editor")).toContainText(address);
-      await expectFit(page);
-      await page.getByRole("button",{name:"Close editor"}).click();
-      const discard=page.getByRole("dialog",{name:"Discard draft changes?"});
-      await expect(discard.getByRole("button",{name:"Keep editing"})).toBeFocused();
-      await discard.getByRole("button",{name:"Discard changes"}).click();
-      await expect(origin).toBeFocused();
-      await page.keyboard.press("Enter");
-      await expect(budget).toHaveValue("100.00");
-      await expect(preview).toContainText("100.00 USD");
-      expect(unexpected).toEqual([]);
-    });
-  }
+const outageTitle="preview outage retains the verified rules, identity and draft inputs";
+test.afterEach(async ({page},info) => {
+  if (info.title.startsWith(outageTitle)) await retainFailure(page,info,"builder");
 });
+
+for (const width of [1366,390,320]) {
+  test(width===1366 ? outageTitle : outageTitle+" at "+width+"px",async ({page,baseURL},info)=>{
+    const address="0x"+"7".repeat(40);
+    let outage=false;
+    const unexpected=[];
+    await page.setViewportSize({width,height:900});
+    await page.route("**/*",route=>{
+      const request=route.request(), url=new URL(request.url());
+      if (url.origin===new URL(baseURL).origin) {
+        if (url.pathname==="/api/workspace" && request.method()==="GET")
+          return route.fulfill({json:{period:"week",revision:1,preferences,selections:[bookmark(address,"Selected trader")],drafts:[]}});
+        if (url.pathname==="/api/preview" && request.method()==="POST")
+          return outage ? route.fulfill({status:503,json:{error:"Preview service unavailable."}}) :
+            route.fulfill({json:{preview:"Verified rules for "+request.postDataJSON().budget_usd+" USD."}});
+        if (!url.pathname.startsWith("/api/") && request.method()==="GET") return route.fallback();
+      }
+      unexpected.push(request.method());
+      return route.abort();
+    });
+    await verifyOrigin(baseURL);
+    await page.goto("/saved");
+    const origin=page.getByRole("button",{name:"Build draft"});
+    const budget=page.getByLabel("Budget (USD)");
+    const save=page.getByRole("button",{name:"Save draft",exact:true});
+    const preview=page.locator("#preview");
+    await origin.focus();await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading",{name:"Strategy builder"})).toBeFocused();
+    await expect(preview).toContainText("100.00 USD");
+    outage=true;
+    await budget.fill("85.50");
+    await expect(preview).toContainText("Previous preview");
+    await expect(preview).toContainText("100.00 USD");
+    await expect(preview).toContainText("Preview service unavailable.");
+    await expect(budget).toHaveValue("85.50");
+    await expect(budget).toBeFocused();
+    await expect(save).toBeDisabled();
+    await expect(page.getByRole("button",{name:"Start Shadow"})).toHaveCount(0);
+    await expectFit(page);
+    expect((await new AxeBuilder({page}).include("#editor").analyze()).violations).toEqual([]);
+    await page.locator("#editor").screenshot({path:info.outputPath("outage-"+width+".png")});
+    outage=false;
+    const retry=page.getByRole("button",{name:"Retry preview"});
+    await retry.focus();await expect(retry).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".preview-sheet")).toContainText("85.50 USD");
+    await expect(budget).toHaveValue("85.50");
+    await expect(save).toBeEnabled();
+    await expect(retry).toHaveCount(0);
+    await page.getByText("Full strategy rules",{exact:true}).click();
+    await expect(page.locator(".rule-transcript p")).toHaveText("Verified rules for 85.50 USD.");
+    await expect(page.locator("#editor")).toContainText(address);
+    await expectFit(page);
+    await page.getByRole("button",{name:"Close editor"}).click();
+    const discard=page.getByRole("dialog",{name:"Discard draft changes?"});
+    await expect(discard.getByRole("button",{name:"Keep editing"})).toBeFocused();
+    await discard.getByRole("button",{name:"Discard changes"}).click();
+    await expect(origin).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(budget).toHaveValue("100.00");
+    await expect(preview).toContainText("100.00 USD");
+    expect(unexpected).toEqual([]);
+  });
+}
 
 test("saved selection leads to a sale-exit revision, independent copy and Shadow run",
   {tag:"@public-provider"},async ({page,request},info)=>{
