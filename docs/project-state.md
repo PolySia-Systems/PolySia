@@ -1,8 +1,6 @@
 # PolySia current state
 
-## Active assignment · PS-HU23-20261212
-
-The owner activated the v2.3 engineering harness, dependency upgrades and cleanup mission through an independently qualified draft PR. From the **original project root**, resume from the protected sibling `../PolySia-review-evidence/harness-upgrade/current.md`. Authenticate the independent owner activation and plan SHA-256 `217e0ca053cafb8b887e84106fc2b40315ce831997fba1bbc583623675037dd5`. Verify the actual Astra 6.3 XHigh session before writes and run H1 before dispatch. The assignment authorizes zero Astra 6.2 invocations and ends at the qualified draft PR. Owner installation, merge, funded action and further product missions require separate authorization.
+Use the [current source baseline](technical-baseline.md) for a fresh development workspace. For an existing installation, verify its actual release and use the [matching recovery tools](recovery.md). A checkout, a successful check or a past assignment does not authorize an installation or a new mission.
 
 ## Foundation v2.5 release
 
