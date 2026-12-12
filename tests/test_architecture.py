@@ -2,6 +2,7 @@
 
 import ast
 from pathlib import Path
+import tomllib
 import unittest
 
 
@@ -64,6 +65,14 @@ def violations(sources):
 
 
 class Architecture(unittest.TestCase):
+    def test_release_requires_v2_and_direct_validation_and_telemetry_dependencies(self):
+        manifest = tomllib.loads((PACKAGE.parent / "pyproject.toml").read_text(encoding="utf-8"))
+        pins = dict(requirement.split("==") for requirement in manifest["project"]["dependencies"])
+        self.assertRegex(pins["nautilus-trader"], r"^2\.")
+        # Imported by application modules even when supplied transitively by SDKs.
+        self.assertIn("pydantic", pins)
+        self.assertIn("opentelemetry-api", pins)
+
     def test_application_graph_and_single_submission_boundary(self):
         sources = {p.stem: p.read_text(encoding="utf-8") for p in PACKAGE.glob("*.py")}
         self.assertEqual(violations(sources), [])
