@@ -1,5 +1,9 @@
 # PolySia current state
 
+## Active assignment · PS-HU23-20261212
+
+The owner activated the v2.3 engineering harness, dependency upgrades and cleanup mission through an independently qualified draft PR. Resume from `../PolySia-review-evidence/harness-upgrade/current.md` relative to the **original project root**, with the independent activation receipt. Verify the plan SHA-256 `217e0ca053cafb8b887e84106fc2b40315ce831997fba1bbc583623675037dd5` and the actual Astra 6.3 XHigh session before writes. Repeat H1 preflight before dispatch. No Astra 6.2 invocation, merge, owner installation, funded action or next product mission.
+
 ## Foundation v2.5 release
 
 [PR #51](https://github.com/PolySia-Systems/PolySia/pull/51) is the release record for Foundation v2.5 FINAL. Its validation section identifies the frozen candidate, independent verdict, protected merge and Helsinki installation as each is verified. For the actual installed revision check Operations or `/health` and compare the app and worker images to that receipt. The previous installation is documented below. A candidate or merged revision alone does not establish installation.
