@@ -17,8 +17,12 @@ const evidence = {
 
 test("a saved trader opens its rank receipts and survives a failed refresh", async ({page},info) => {
   let payload=evidence, fail=false;
-  const mutations=[];
-  page.on("request",req=>{if(req.method()==="POST") mutations.push(new URL(req.url()).pathname);});
+  const mutations=[],scripts=[];
+  page.on("request",req=>{
+    const path=new URL(req.url()).pathname;
+    if(req.method()==="POST") mutations.push(path);
+    if(path.endsWith(".js")) scripts.push(path);
+  });
   await page.route("**/api/workspace",r=>r.fulfill({json:{period:"week",revision:1,preferences,selections:[bookmark(address,"Sample trader")],drafts:[]}}));
   await page.route("**/api/selection-review?**",r=>fail
     ? r.fulfill({status:503,json:{error:"Offline"}}) : r.fulfill({json:payload}));
@@ -54,6 +58,7 @@ test("a saved trader opens its rank receipts and survives a failed refresh", asy
   await page.goBack();
   await expect(page.getByRole("link",{name:"Review saved rank"})).toBeVisible();
   expect(mutations).toEqual([]);
+  expect(scripts.filter(path=>!path.startsWith("/ui/") && !path.startsWith("/assets/"))).toEqual([]);
 });
 
 test("incompatible evidence and invalid saved selection links cannot show another trader's rank",async({page})=>{
