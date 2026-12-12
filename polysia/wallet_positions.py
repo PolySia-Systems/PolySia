@@ -68,16 +68,12 @@ def position_amount(amount):
     return format(amount.copy_abs() if amount.is_zero() else amount, "f")
 
 
-def valid_cursor(cursor):
-    return isinstance(cursor, str) and 1 <= len(cursor) <= 4096 and cursor.isascii() and cursor.isprintable() and " " not in cursor
-
-
 def position_page(wallet, cursor=None):
     address = wallet["address"]
     prefix = ("watch-positions", wallet["id"], address)
     first = ("open-positions", address, None)
     if cursor is not None:
-        if not valid_cursor(cursor):
+        if not discovery_data.valid_cursor(cursor) or " " in cursor:
             raise WorkspaceError(400, "Invalid position cursor. Start again at the first page.")
         if not discovery_data.issued_continuation(prefix, cursor):
             raise WorkspaceError(409, "This position cursor has expired or changed. Start again at the first page.")
@@ -91,11 +87,11 @@ def position_page(wallet, cursor=None):
                 discovery_data.discard_rejected_continuation(prefix, cursor, shared_first=first)
                 raise WorkspaceError(409, "This position cursor has changed. Start again at the first page.") from error
             raise
-        following = page.next_cursor
+        following = discovery_data.page_cursor(page, cursor)
         ids = {p.asset_id for p in page.items}
         if (len(page.items) > 15 or len(ids) != len(page.items)
                 or any(p.wallet.lower() != address or p.status not in ("OPEN","REDEEMABLE") for p in page.items)
-                or (following is not None and (not valid_cursor(following) or following == cursor or not page.items or page.limit_reached))):
+                or (following is not None and " " in following)):
             raise UnexpectedResponseError("Invalid public position page or continuation.")
         return {"address":address, "currency":"USDC", "cursor":cursor,
                 "next_cursor":following, "limit_reached":page.limit_reached, "more":bool(following), "items":[

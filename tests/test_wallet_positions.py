@@ -19,6 +19,8 @@ class PositionPages(unittest.TestCase):
                                    title="Market", outcome="Yes", current_size=Decimal("3.0000000000000000001"),
                                    current_value=Decimal("1E-24"))
         self.query = MagicMock()
+        self.query.from_cursor.return_value.first_page = AsyncMock(
+            side_effect=AssertionError("Unissued position cursor reached the provider"))
         self.client = MagicMock()
         self.client.list_positions.return_value = self.query
         self.enterContext(patch.object(data, "_cache", OrderedDict()))
@@ -77,10 +79,9 @@ class PositionPages(unittest.TestCase):
             with self.assertRaises(WorkspaceError) as invalid:
                 positions.position_page(wallet, first["next_cursor"])
             self.assertEqual(invalid.exception.status,409)
-        for cursor, status in (("invented",409),("",400),("x"*4097,400)):
-            with self.assertRaises(WorkspaceError) as invalid:
-                positions.position_page(self.wallet,cursor)
-            self.assertEqual(invalid.exception.status,status)
+        with self.assertRaises(WorkspaceError) as invalid:
+            positions.position_page(self.wallet, "invented")
+        self.assertEqual(invalid.exception.status, 409)
         self.client.list_positions.assert_called_once_with(user=self.wallet["address"],status="OPEN",page_size=15)
         # The provider OPEN filter includes unredeemed, settled holdings.
         second = SimpleNamespace(items=[SimpleNamespace(**(vars(self.row)|{"status":"REDEEMABLE"}))],
@@ -97,6 +98,39 @@ class PositionPages(unittest.TestCase):
         self.assertEqual(self.client.list_positions.call_count,2)
         self.assertEqual(positions.position_page(self.wallet,"from-provider"),result)
         self.assertEqual(self.client.list_positions.call_count,2)
+
+    def test_position_cursor_bounds_and_provider_progress(self):
+        for cursor in (False, "", "a b", "\x1f", "\x7f", "\u00e9", "x"*4097):
+            with self.subTest(cursor=cursor):
+                with self.assertRaises(WorkspaceError) as invalid:
+                    positions.position_page(self.wallet, cursor)
+                self.assertEqual(invalid.exception.status, 400)
+                with self.assertRaises(WorkspaceError) as incompatible:
+                    self.first([self.row], cursor)
+                self.assertEqual(incompatible.exception.status, 502)
+        cursor = "!" + "~"*4095
+        self.assertEqual(self.first([self.row], cursor)["next_cursor"], cursor)
+        for following, ceiling in ((cursor, False), ("!", True)):
+            self.query.from_cursor.return_value.first_page = AsyncMock(return_value=SimpleNamespace(
+                items=[self.row], next_cursor=following, limit_reached=ceiling))
+            with self.assertRaises(WorkspaceError) as invalid:
+                positions.position_page(self.wallet, cursor)
+            self.assertEqual(invalid.exception.status, 502)
+        self.query.from_cursor.assert_called_with(cursor)
+
+    def test_shared_cursor_grant_expires_from_original_read(self):
+        other = dict(self.wallet, id=str(uuid4()))
+        with patch.object(data, "monotonic", return_value=100):
+            self.first([self.row], "!")
+        with patch.object(data, "monotonic", return_value=101):
+            self.assertEqual(positions.position_page(other)["next_cursor"], "!")
+        with patch.object(data, "monotonic", return_value=101 + data.MAX_STALE_SECONDS):
+            for wallet in (self.wallet, other):
+                with self.assertRaises(WorkspaceError) as expired:
+                    positions.position_page(wallet, "!")
+                self.assertEqual(expired.exception.status, 409)
+        self.client.list_positions.assert_called_once()
+        self.query.from_cursor.assert_not_called()
 
     def test_profile_and_saved_wallet_share_only_the_public_first_read(self):
         from polysia.discovery_detail import public_detail
@@ -166,15 +200,16 @@ class PositionPages(unittest.TestCase):
         query.first_page = AsyncMock(return_value=SimpleNamespace(items=[
             parse_activity(row), parse_activity(dict(type="UNATTRIBUTED", timestamp=1796896617)),
             parse_activity(dict(proxy_wallet=address, timestamp=1796896617)),
-            parse_activity(dict(proxy_wallet=address, type="UNDATED"))], next_cursor="next-tie", limit_reached=False))
+            parse_activity(dict(proxy_wallet=address, type="UNDATED"))], next_cursor="next tie", limit_reached=False))
         page = public_detail("predictions", address, "activity", None, None)
         self.assertEqual([(r["event_kind"], r["at"]) for r in page["rows"]],
                          [("NEW_LIFECYCLE","2026-12-10T09:56:57+00:00"),("UNDATED",None)])
-        self.assertEqual((page["address"],page["next_cursor"]), (address,"next-tie"))
+        self.assertEqual((page["address"],page["next_cursor"]), (address,"next tie"))
         self.assertIn("(2)", page["reason"])
         query.from_cursor.return_value.first_page = AsyncMock(return_value=SimpleNamespace(
             items=[parse_activity(row)], next_cursor=None, limit_reached=False))
-        next_page = public_detail("predictions", address, "activity", "next-tie", None)
+        next_page = public_detail("predictions", address, "activity", "next tie", None)
+        query.from_cursor.assert_called_once_with("next tie")
         self.assertEqual(next_page["rows"],page["rows"][:1])
 
     def test_perps_rejects_malformed_fills_and_keeps_mixed_page_positions(self):
