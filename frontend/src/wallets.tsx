@@ -180,7 +180,16 @@ export function Wallets() {
             <Button disabled={saving} type="submit">{saving ? "Saving wallet…" : "Save wallet"}</Button></form>
         </details><p id="feedback" role="status">{feedback}</p>
         <WalletList key={overviewVersion} wallets={members ?? []} selected={selected} listError={!!listError}
-          onSelect={w=>{setFeedback("");choose(w,true);requestAnimationFrame(()=>document.getElementById("selected-wallet")?.focus())}}
+          onSelect={w=>{
+            const origin=document.activeElement;
+            setFeedback("");
+            choose(w,true);
+            requestAnimationFrame(()=>{
+              // A newer keyboard action, including manual copy, owns its focus.
+              if (selectedRef.current===w.id && document.activeElement===origin)
+                document.getElementById("selected-wallet")?.focus();
+            });
+          }}
           onMembers={rows=>{++listRead.current;apply(rows,true);setListError("");observed.current=new Date().toISOString()}}/>
       </section>
       {wallet ? <WalletDetails key={wallet.id+wallet.address} wallet={wallet} onRemoved={forget}
