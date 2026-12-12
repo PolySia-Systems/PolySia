@@ -22,14 +22,14 @@ PROJECT = "polysia-operator-qa"
 REVISION = "a" * 40
 IMAGE = "sha256:" + "b" * 64
 DB_IMAGE = "sha256:" + "c" * 64
-MAJOR = workspace.POSTGRES_MAJOR
+MAJOR = workspace.postgres_major(ops.ROOT)
 DB_REF = f"postgres:{MAJOR}.0-trixie@{DB_IMAGE}"
 PGDATA = f"/var/lib/postgresql/{MAJOR}/docker"
 
 
-def service(name):
+def service(name, directory=ops.ROOT):
     db = name == "db"
-    labels = {"project": PROJECT, "project.working_dir": str(ops.ROOT), "service": name, "oneoff": "False"}
+    labels = {"project": PROJECT, "project.working_dir": str(directory), "service": name, "oneoff": "False"}
     mounts = []
     def volume(key, target, writable):
         mounts.append(dict(Destination=target, Type="volume", Name=PROJECT + "_" + key, RW=writable))
@@ -39,7 +39,7 @@ def service(name):
         host["NetworkMode"] = "none"
         volume("database", "/var/lib/postgresql", True)
         mounts.append(dict(Destination="/docker-entrypoint-initdb.d/001-owner.sql", Type="bind",
-                           Source=str(ops.ROOT / "deploy/001-owner.sql"), RW=False))
+                           Source=str(directory / "deploy/001-owner.sql"), RW=False))
         env = ["PGDATA=" + PGDATA]
     else:
         host["NetworkMode"] = PROJECT + "_default"
@@ -245,10 +245,167 @@ class OperatorRecovery(unittest.TestCase):
                 self.assertEqual(command[-1], "polysia." + module)
             self.assertFalse(override.exists())
 
-    def test_copied_updater_needs_only_its_two_host_files(self):
+    def test_copied_updater_needs_only_its_host_files(self):
         with tempfile.TemporaryDirectory() as directory:
-            for name in ("ops.py", "release_update.py"):
+            for name in ("ops.py", "workspace.py", "release_update.py"):
                 (Path(directory) / name).write_bytes((ops.ROOT / "tools" / name).read_bytes())
-            # Linux-only fcntl is imported by the updater, not by status.
-            subprocess.run([sys.executable, "-B", "-S", "-c",
-                            "import ops; assert callable(ops.status)"], cwd=directory, check=True, timeout=5)
+            code = ("import sys; sys.modules['fcntl'] = object(); import release_update as agent; "
+                    "assert callable(agent.status) and callable(agent.workspace.resources); "
+                    "assert set(agent.AGENT_FILES) == {'ops.py', 'workspace.py', 'release_update.py'}; "
+                    "assert 'polysia' not in sys.modules")
+            subprocess.run([sys.executable, "-B", "-S", "-c", code], cwd=directory, check=True, timeout=5)
+
+
+class UpdaterOwnership(unittest.TestCase):
+    target = "e" * 40
+    candidate = "sha256:" + "f" * 64
+
+    def setUp(self):
+        with patch.dict(sys.modules, {"fcntl": object()}):
+            import release_update as agent
+        self.agent = agent
+        install = self.install = object.__new__(agent.Installation)
+        install.project, install.port = PROJECT, 18765
+        install.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        install.state, install.inbox = install.root / "update-state", install.root / "update-inbox"
+        install.state.mkdir()
+        install.inbox.mkdir()
+        install.manifest = install.root / "approved.json"
+        self.old = install.root / "releases" / REVISION
+        self.new = install.root / "releases" / self.target
+        for directory in (self.old, self.new):
+            for name in agent.COMPATIBLE:
+                path = directory / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes((ops.ROOT / name).read_bytes())
+            (directory / "polysia/release.txt").write_text(directory.name)
+            (directory / "polysia/update-contract.txt").write_text("1")
+        # No Windows symlink privilege is needed for this fixture.
+        resolve = Path.resolve
+        self.enterContext(patch.object(Path, "resolve", lambda path: (
+            self.old if path == install.root / "current" else resolve(path))))
+        self.volumes = {PROJECT + "_" + n: ("created", str(install.root / n)) for n in workspace.VOLUMES}
+        self.services = {name: service(name, self.old) for name in ("db", *agent.SERVICES)}
+        self.tag, self.server = IMAGE, f"{MAJOR}|{PGDATA}"
+        self.enterContext(patch.dict(os.environ, {"DOCKER_HOST": "unix:///var/run/docker.sock"}))
+        self.enterContext(patch("workspace.inventory", side_effect=lambda project: (
+            self.volumes, set(self.services), dict(Id="net", Containers={}))))
+        self.enterContext(patch("workspace.inspect", side_effect=lambda kind, key: (
+            {"Id": DB_IMAGE} if kind == "image" else self.services[key])))
+        self.enterContext(patch("workspace.small_file", side_effect=lambda cid, path: (
+            str(MAJOR) if path.endswith("PG_VERSION") else
+            Path(self.services[cid]["Config"]["Labels"][workspace.PREFIX + "project.working_dir"]).name)))
+        self.enterContext(patch("workspace.docker", side_effect=lambda *args: {
+            "context": "unix:///var/run/docker.sock", "image": self.tag, "exec": self.server}[args[0]]))
+        self.enterContext(patch.object(install, "image_revision", side_effect={
+            IMAGE: REVISION, self.candidate: self.target}.__getitem__))
+        self.healthy = self.enterContext(patch.object(agent, "status", return_value={
+            "ready": True, "live_enabled": False, "mode": "shadow", "release": {"source_revision": REVISION}}))
+        self.host = self.enterContext(patch.object(agent, "command"))
+        self.publish = self.enterContext(patch.object(install, "publish"))
+        self.hold = self.enterContext(patch.object(agent, "write_json"))
+        self.chown = self.enterContext(patch.object(os, "chown", create=True))
+        self.enterContext(patch.object(os, "chmod"))
+        self.compose = self.enterContext(patch.object(install, "compose", side_effect=self.run_compose))
+
+    def run_compose(self, directory, action, *args):
+        if action == "config":
+            return json.dumps({"services": {name: {"image": DB_REF if name == "db" else PROJECT + "-app"}
+                                            for name in ("db", *self.agent.SERVICES)}})
+        if action == "up":
+            self.tag = self.candidate if directory == self.new else IMAGE
+            self.healthy.return_value["release"]["source_revision"] = directory.name
+            for name in self.agent.SERVICES:
+                self.services[name] = dict(service(name, directory), Image=self.tag)
+        return "t"
+
+    def stage(self):
+        self.install.stage(self.target, self.candidate)
+        job = self.publish.call_args.args[0]
+        self.assertEqual(job["phase"], "staged")
+        self.assertEqual(len([c for c in self.host.call_args_list if c.args[:3] == ("docker", "image", "tag")]), 2)
+        for mock in (self.host, self.publish, self.compose, self.chown):
+            mock.reset_mock()
+        return job
+
+    def no_effect(self):
+        self.assertTrue(all(c.args[0] == "systemctl" for c in self.host.call_args_list))
+        self.assertTrue(all(c.args[1] == "config" for c in self.compose.call_args_list))
+        self.chown.assert_not_called()
+        self.publish.assert_not_called()
+        self.hold.assert_not_called()
+
+    def test_protected_comparison_precedes_runtime_and_offer(self):
+        self.assertEqual(len(self.agent.COMPATIBLE), 10)
+        self.server = "18|" + PGDATA
+        for name in self.agent.COMPATIBLE:
+            path = self.new / name
+            original = path.read_bytes()
+            path.write_bytes(original + b"changed")
+            with self.subTest(name=name), self.assertRaisesRegex(self.agent.UpdateError, "matching deployment"):
+                self.stage()
+            path.write_bytes(original)
+        self.compose.assert_not_called()
+        self.no_effect()
+
+    def test_stage_rejects_mismatched_runtime_before_tags_or_offer(self):
+        self.server = "18|" + PGDATA
+        with self.assertRaisesRegex(self.agent.UpdateError, "running PostgreSQL"):
+            self.stage()
+        self.server = f"{MAJOR}|{PGDATA}"
+        for item, replacement in ((self.services["db"], {"Image": IMAGE}),
+                                  (self.services["db"]["Mounts"][0], {"Name": "foreign_socket"}),
+                                  (self.services["app"]["Mounts"][0], {"Name": "foreign_socket"}),
+                                  (self.services["shadow-worker"], {"Image": self.candidate})):
+            with patch.dict(item, replacement), self.assertRaises(self.agent.UpdateError):
+                self.stage()
+        self.assertFalse((self.install.state / "offer.lock").exists())
+        self.no_effect()
+
+    def test_recheck_on_apply_and_partial_recovery_preserves_hold(self):
+        job = self.stage()
+        hold = self.install.state / "workspace-hold.json"
+        hold.write_text(json.dumps({"id": job["id"]}))
+        for phase in ("staged", "applying", "failed", "rolling_back", "rollback_failed"):
+            if phase == "applying":
+                del self.services["shadow-worker"]
+            if phase == "failed":
+                del self.services["app"]
+            for item, replacement in ((self.services["db"], {"Id": "replaced"}),
+                                      (self.services["db"]["Mounts"][0], {"Name": "foreign_socket"}),
+                                      (self.volumes, {PROJECT + "_database": ("changed", "different")}),
+                                      (self.services["db"]["Config"], {"Image": "postgres:18"})):
+                with self.subTest(phase=phase), patch.dict(item, replacement), self.assertRaises(self.agent.UpdateError):
+                    self.install.replace_services(dict(job, phase=phase), rollback=phase != "staged")
+                self.assertEqual(json.loads(hold.read_text()), {"id": job["id"]})
+                self.no_effect()
+
+    def test_process_never_republishes_or_clears_a_hold_on_changed_storage(self):
+        job = self.stage()
+        (self.install.inbox / job["id"]).mkdir()
+        hold = self.install.state / "workspace-hold.json"
+        hold.write_text(json.dumps({"id": job["id"]}))
+        self.services["db"]["Mounts"][0]["Name"] = "foreign_socket"
+        for phase, action in (("applying", "process"), ("failed", "rollback"), ("rolled_back", "process")):
+            data = json.dumps(dict(job, phase=phase))
+            self.install.manifest.write_text(data)
+            (self.install.state / "notice.json").write_text(data)
+            with self.subTest(phase=phase), patch.object(self.install, "apply", self.install.replace_services), \
+                    self.assertRaisesRegex(self.agent.UpdateError, "Storage mounts"):
+                self.install.process(action)
+            self.assertTrue(hold.is_file())
+            self.no_effect()
+
+    def test_supported_update_then_partial_rollback_with_target_tag(self):
+        job = self.stage()
+        with patch.object(Path, "symlink_to"), patch.object(os, "replace"):
+            self.install.replace_services(job)
+            self.assertEqual(self.publish.call_args.args[0]["phase"], "verified")
+            del self.services["app"]
+            self.install.replace_services(dict(job, phase="failed"), rollback=True)
+            self.assertEqual(self.publish.call_args.args[0]["phase"], "rolled_back")
+            self.assertEqual(self.tag, IMAGE)
+            for name in self.agent.SERVICES:
+                del self.services[name]
+            self.install.replace_services(dict(job, phase="applying"))
+            self.assertEqual(self.publish.call_args.args[0]["phase"], "verified")

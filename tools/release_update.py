@@ -2,6 +2,7 @@
 import argparse
 from contextlib import contextmanager
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,8 @@ import sys
 import tempfile
 from uuid import uuid4
 
-from ops import status
+from ops import InstallError, status
+import workspace
 
 
 SHA = r"[a-f0-9]{40}"
@@ -23,6 +25,7 @@ COMPATIBLE = ("compose.yaml", "deploy/001-owner.sql", "polysia/foundation.py",
               "polysia/watch_accounts.py", "polysia/storage_schema.py", "polysia/strategy_policy.py",
               "polysia/backup_contract.py")
 SERVICES = ("app", "shadow-worker")
+AGENT_FILES = ("ops.py", "workspace.py", "release_update.py")
 # Only read control flags. An operator must resolve in-flight work before changing code.
 QUIET = """SELECT NOT EXISTS(SELECT FROM shadow_runs WHERE state->>'supervised' = 'true'
 OR state->>'pending' IS NOT NULL OR state->>'poll_token' IS NOT NULL)
@@ -118,19 +121,50 @@ class Installation:
         return command("docker","run","--rm","--network","none","--read-only","--cap-drop","ALL",
                        "--entrypoint","cat",image,"/app/polysia/release.txt")
 
-    def services(self, *, resuming=False):
-        images = []
-        for name in SERVICES:
-            container = self.project+"-"+name+"-1"
-            if resuming and not command("docker","container","ls","-aq","--filter","name=^/"+container+"$"):
-                # Compose can be interrupted between removal and creation.
-                continue
-            info = inspect("container", container)
-            labels = info["Config"]["Labels"]
-            check(labels.get("com.docker.compose.project") == self.project
-                  and labels.get("com.docker.compose.service") == name, "Unexpected service identity.")
-            images.append(info["Image"])
-        return images
+    def snapshot(self, releases, *, resuming=False, previous=None):
+        """Bind the application pair to verified storage, including between Compose replacements."""
+        current = (self.root / "current").resolve()
+        check(current in releases or current == previous, "Another installation replaced this release.")
+        try:
+            workspace.local_docker()
+            config = json.loads(self.compose(current, "config", "--format", "json"))
+            tag, volumes, network, services = workspace.resources(
+                self.project, "update", self.port, current, releases, config)
+            check(network and set(volumes) == {self.project + "_" + name for name in workspace.VOLUMES}
+                  and Path(volumes[self.project + "_update-state"][1]) == self.state
+                  and Path(volumes[self.project + "_update-inbox"][1]) == self.inbox,
+                  "Incomplete or changed workspace storage.")
+            check(tag and (not any(releases.values()) or tag in releases.values()),
+                  "The local application tag differs from the staged images.")
+            for name in SERVICES:
+                if resuming and name not in services:
+                    continue
+                info = services.get(name)
+                check(info and (resuming or info["State"]["Running"]), "Missing or stopped application service.")
+                directory = Path(info["Config"]["Labels"][workspace.PREFIX + "project.working_dir"])
+                check(info["Image"] == (releases[directory] or tag)
+                      and workspace.small_file(info["Id"], "/app/polysia/release.txt") == directory.name,
+                      "The running application differs from the expected release.")
+        except InstallError as exc:
+            raise UpdateError(str(exc)) from exc
+        identity = json.dumps([services["db"]["Id"], volumes, network["Id"]], sort_keys=True)
+        return tag, hashlib.sha256(identity.encode()).hexdigest()
+
+    def compatible(self, old, target):
+        check(all((old/f).read_bytes() == (target/f).read_bytes() for f in COMPATIBLE),
+              "Staged updates require matching deployment and storage definitions.")
+
+    def verify_job(self, job):
+        old, target = self.release(job["base"]), self.release(job["target"])
+        self.compatible(old, target)
+        resuming = job["phase"] in ("failed", "applying", "rolling_back", "rollback_failed")
+        releases = {old: job["before"], target: job["image"]}
+        if not resuming:
+            expected = target if job["phase"] == "verified" else old
+            releases = {expected: releases[expected]}
+        _, identity = self.snapshot(releases, resuming=resuming)
+        check(job.get("storage") == identity, "The staged workspace storage identity differs.")
+        return old, target
 
     def publish(self, job):
         write_json(self.manifest, job, 0o600)
@@ -149,7 +183,7 @@ class Installation:
         self.offer_lock()
         agent = self.control/"agent"
         agent.mkdir(mode=0o700, exist_ok=True)
-        for name in ("ops.py", "release_update.py"):
+        for name in AGENT_FILES:
             shutil.copyfile(Path(__file__).with_name(name), agent/name)
         unit = self.project+"-update"
         definitions = {
@@ -202,14 +236,12 @@ WantedBy=multi-user.target
         lock.chmod(0o644)
 
     def stage(self, revision, image):
-        self.offer_lock()
         for suffix in ("path","timer"):
             command("systemctl", "is-active", self.project+"-update."+suffix)
         if self.manifest.exists():
             last = json.loads(self.manifest.read_text())
             check(last["phase"] in ("verified", "rolled_back", "withdrawn"),
                   "Finish or recover the existing staged release before offering another.")
-            self.release_hold(last)
         health = status(self.project,self.port)
         check(health.get("ready") and health.get("mode") == "shadow" and health.get("live_enabled") is False,
               "The current Shadow installation must be healthy.")
@@ -218,18 +250,19 @@ WantedBy=multi-user.target
         check(all((p/"polysia/update-contract.txt").read_text().strip() == "1"
                   for p in (old,target)), "Both releases must support the workspace update interlock.")
         check(previous != revision and (self.root/"current").resolve() == old, "Current release mismatch.")
-        check(all((old/f).read_bytes() == (target/f).read_bytes() for f in COMPATIBLE),
-              "Staged updates require matching deployment and storage definitions.")
-        before = self.services()
-        check(before[0] == before[1] and self.image_revision(before[0]) == previous
-              and self.image_revision(image) == revision, "Installed or qualified image identity differs.")
+        self.compatible(old, target)
+        before, storage = self.snapshot({old: None})
+        check(self.image_revision(before) == previous and self.image_revision(image) == revision,
+              "Installed or qualified image identity differs.")
+        check(not (self.state / "workspace-hold.json").exists(), "Recover the existing workspace hold first.")
+        self.offer_lock()
         # Keep both exact images reachable during a partially completed rollout.
-        command("docker","image","tag",before[0],self.project+"-qualified:"+previous)
+        command("docker","image","tag",before,self.project+"-qualified:"+previous)
         command("docker","image","tag",image,self.project+"-qualified:"+revision)
         os.chown(self.inbox, 65534, 65534)
         os.chmod(self.inbox, 0o700)
         self.publish(dict(id=uuid4().hex, phase="staged", detail="", base=previous, target=revision,
-                          before=before[0], image=image))
+                          before=before, image=image, storage=storage))
 
     def apply(self, job, *, rollback=False):
         fd = os.open(self.state, os.O_RDONLY | os.O_DIRECTORY)
@@ -243,10 +276,19 @@ WantedBy=multi-user.target
             os.close(fd)
 
     def replace_services(self, job, *, rollback=False):
-        old, target = self.release(job["base"]), self.release(job["target"])
-        check((self.root/"current").resolve() in (old,target), "Another installation replaced this release.")
-        check(all(x in (job["before"],job["image"]) for x in self.services(resuming=job["phase"] in ("failed","applying","rolling_back","rollback_failed"))),
-              "The running application differs from the staged images.")
+        old, target = self.verify_job(job)
+        hold = self.state / "workspace-hold.json"
+        check(not hold.exists() or json.loads(hold.read_text()).get("id") == job["id"],
+              "Another operation holds this workspace.")
+        # Never publish even a failure notice into storage that failed identity checks.
+        try:
+            self.rollout(job, old, target, rollback)
+        except (UpdateError, OSError, subprocess.SubprocessError) as error:
+            detail = str(error) if isinstance(error, UpdateError) else "Host operation interrupted. Inspect and retry."
+            self.publish(dict(job,phase="rollback_failed" if rollback else "failed",detail=detail))
+            raise
+
+    def rollout(self, job, old, target, rollback):
         destination, image, revision = (old, job["before"], job["base"]) if rollback else (target, job["image"], job["target"])
         check(self.image_revision(image) == revision, "Recovery image identity mismatch.")
         self.publish(dict(job,phase="rolling_back" if rollback else "applying",detail=""))
@@ -258,14 +300,17 @@ WantedBy=multi-user.target
         self.compose(old,"stop",*reversed(SERVICES))
         if self.compose(old,"exec","-T","--user","nobody","db","psql","-XqAt","-v","ON_ERROR_STOP=1",
                         "-d","polysia","-c",QUIET) != "t":
+            check(job["phase"] == "staged", "Activity changed during recovery. Inspect the held workspace.")
             self.compose(old,"start",*SERVICES)
+            self.verify_job(job)
             self.release_hold(job)
             raise UpdateError("Activity changed during update. Previous services were restarted.")
         command("docker","image","tag",image,self.project+"-app")
         self.compose(destination,"up","--no-deps","--no-build","--pull","never","-d","--wait",
                      "--wait-timeout","90",*SERVICES)
         health = status(self.project,self.port)
-        check(self.services() == [image]*2 and health.get("ready") and health.get("live_enabled") is False
+        _, identity = self.snapshot({destination: image}, previous=target if rollback else old)
+        check(identity == job["storage"] and health.get("ready") and health.get("live_enabled") is False
               and health.get("release",{}).get("source_revision") == revision,
               "The updated services have not verified the target image and revision.")
         link = self.root/(".current-"+job["id"])
@@ -286,9 +331,12 @@ WantedBy=multi-user.target
         except (FileNotFoundError, ValueError):
             published = {}
         if (published.get("id"), published.get("phase")) != (job["id"], job["phase"]):
+            self.verify_job(job)
             self.publish(job)
         if job["phase"] in ("verified","rolled_back","withdrawn"):
-            self.release_hold(job)
+            if (self.state / "workspace-hold.json").is_file():
+                self.verify_job(job)
+                self.release_hold(job)
             return
         marker = self.inbox / job["id"]
         if job["phase"] == "staged" and not marker.exists():
@@ -301,12 +349,7 @@ WantedBy=multi-user.target
             return
         rollback = action == "rollback" or job["phase"] in ("rolling_back","rollback_failed")
         check(stat.S_ISDIR(marker.lstat().st_mode), "Invalid release request marker.")
-        try:
-            self.apply(job,rollback=rollback)
-        except (UpdateError, OSError, subprocess.SubprocessError) as error:
-            detail = str(error) if isinstance(error, UpdateError) else "Host operation interrupted. Inspect and retry."
-            self.publish(dict(job,phase="rollback_failed" if rollback else "failed",detail=detail))
-            raise
+        self.apply(job,rollback=rollback)
         self.release_hold(job)
         marker.rmdir()
 
@@ -335,7 +378,7 @@ def main():
         if human:
             print(f"Update service enabled for {install.project}. Stage an independently qualified image to offer it in Operations.", file=sys.stderr)
         return
-    with install.lock():
+    with install.lock(), workspace.claim(install.project):
         if args.action == "stage":
             install.stage(args.revision,args.image)
         elif args.action == "withdraw":
@@ -366,5 +409,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (UpdateError, OSError, ValueError, subprocess.SubprocessError) as exc:
-        sys.exit(str(exc) if isinstance(exc,UpdateError) else "Release operation interrupted. Inspect local status.")
+    except (UpdateError, InstallError, OSError, ValueError, subprocess.SubprocessError) as exc:
+        sys.exit(str(exc) if isinstance(exc,(UpdateError, InstallError)) else "Release operation interrupted. Inspect local status.")
