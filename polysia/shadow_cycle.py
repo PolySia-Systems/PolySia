@@ -84,10 +84,19 @@ def cancel_unsent(db, run_id, state, reason, when, *, include_sale=False):
     append(db, run_id, kind, when, dict(intent_id=pending, reason=reason))
 
 
-def control(run_id, action, replay_ms=None, reason=None, *, generation=None):
+class RunMissing(ValueError):
+    """The control target was absent at the locked read."""
+
+
+def control(run_id, action, replay_ms=None, reason=None, *, generation=None, public_only=False):
     validate_mode()
     with connect() as db:
-        cfg, state = read(db, run_id, locked=True)
+        try:
+            cfg, state = read(db, run_id, locked=True)
+        except ValueError as exc:
+            raise RunMissing("Shadow run not found") from exc
+        if public_only and cfg["source"] != "public":
+            raise ValueError("Use the explicit replay clock in the operator command for replay runs.")
         check_generation(state, generation)
         if cfg["source"] == "public" and replay_ms is not None:
             raise ValueError("Public runs use the receiver clock")

@@ -46,6 +46,29 @@ class ShadowCycle(unittest.TestCase):
             return create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
                           policy=policy, source="replay", start_ms=START)
 
+    def test_workspace_controls_check_source_under_lock_before_reporting(self):
+        from polysia.shadow_workspace import dispatch
+        from polysia.workspace_http import WorkspaceError
+
+        replay_id = self.run_id()
+        with foundation.connect() as db:
+            public = create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
+                            policy="hold_to_resolution", source="public", start_ms=START)
+        with patch("polysia.shadow_workspace.report", wraps=report) as reports:
+            for action, paused in (("pause", True), ("resume", False)):
+                for uid, status in ((uuid4(), 404), (replay_id, 409)):
+                    with self.assertRaises(WorkspaceError) as error:
+                        dispatch(action, {"run": str(uid)})
+                    self.assertEqual(error.exception.status, status)
+                reports.assert_not_called()
+                result = dispatch(action, {"run": str(public)})
+                reports.assert_called_once()
+                reports.reset_mock()
+                self.assertIs(result["state"]["paused"], paused)
+                self.assertEqual(result["latest_decision"]["kind"], action)
+        self.assertFalse(report(replay_id)["state"]["paused"])
+        self.assertTrue(control(replay_id, "pause", START + 1)["paused"])
+
     def test_capacity_follows_durable_reservation_then_recovered_cash(self):
         for policy in ("hold_to_resolution", "exit_on_later_sale"):
             with self.subTest(policy=policy):
