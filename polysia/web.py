@@ -1,8 +1,11 @@
 """Loopback development service. The host publishes this through an SSH tunnel."""
 
 import json
+import os
+import signal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Timer
 from time import monotonic
 from urllib.parse import parse_qs, urlsplit
 
@@ -10,6 +13,7 @@ from polysia import diagnostics, discovery_web, workspace_api
 from polysia.foundation import initialize_schema, status
 
 
+STOP_BUDGET = 8.0  # Leave headroom before the container runtime sends KILL.
 OPERATIONS_SHELL = Path(__file__).with_name("operations_app.html")
 WORKSPACE_SHELL = Path(__file__).with_name("workspace_app.html")
 PAGES = {
@@ -29,6 +33,9 @@ def entry_tags():
 
 
 class Handler(BaseHTTPRequestHandler):
+    # A browser can open a socket without ever sending its request headers.
+    timeout = 4
+
     def reply(self, status_code: int, content_type: str, body: bytes, *, cache_control="no-store", etag=None):
         diagnostics.http_result(status_code)
         self.send_response(status_code)
@@ -60,6 +67,7 @@ class Handler(BaseHTTPRequestHandler):
         self.dispatch("POST")
 
     def dispatch(self, method):
+        self.connection.settimeout(None)  # Body reads and backup transfers own their deadlines.
         path = urlsplit(self.path).path
         self.request_started = monotonic()
         with diagnostics.operation("request", diagnostics.http_scope(path)):
@@ -116,10 +124,49 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(code, "text/html; charset=utf-8", page)
 
 
+class Server(ThreadingHTTPServer):
+    # server_close waits for accepted handlers before their last records are drained.
+    daemon_threads = False
+    timeout = 0.2
+    stopping = False
+
+    def stop(self, *_):
+        self.stopping = True
+
+    def verify_request(self, request, client_address):
+        return not self.stopping
+
+
+def interrupted():
+    # The installed app is PID 1 in its own PID namespace. Exiting also stops
+    # a wedged matcher or dump child. Never infer rollback from a lost response.
+    try:
+        os.write(2, b"HTTP stop deadline exceeded. Diagnostics may be incomplete. "
+                    b"Read back saved state before retrying interrupted requests.\n")
+    finally:
+        os._exit(1)
+
+
+def serve(server, providers):
+    """Run the HTTP process through shutdown, including the final diagnostic drain."""
+    with server:
+        signal.signal(signal.SIGTERM, server.stop)
+        print(f"PolySia development HTTP service listening on port {server.server_port}. "
+              "Check /health for readiness.", flush=True)
+        # shutdown() would deadlock on the serving thread. Check TERM between accepts.
+        while not server.stopping:
+            server.handle_request()
+        # One deadline across handler joins, optional export and interpreter pool joins.
+        drain_by = monotonic() + STOP_BUDGET - 0.5
+        deadline = Timer(STOP_BUDGET, interrupted)
+        deadline.daemon = True
+        deadline.start()
+    # An optional sink must not consume the time needed to exit after a late response.
+    diagnostics.flush_before_exit(providers or (), timeout=max(0, min(3, drain_by - monotonic())))
+
+
 if __name__ == "__main__":
     from polysia.monitoring import enable
-    enable("polysia-app")
+    providers = enable("polysia-app")
     initialize_schema()
-    with ThreadingHTTPServer(("0.0.0.0", 8000), Handler) as server:
-        print("PolySia development HTTP service listening on port 8000. Check /health for readiness.", flush=True)
-        server.serve_forever()
+    serve(Server(("0.0.0.0", 8000), Handler), providers)
