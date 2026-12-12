@@ -60,6 +60,7 @@ function Backup() {
         <ArrowDownToLine aria-hidden="true"/>Download SQL backup
       </a>
       <p>Prepared <time id="backup-time" dateTime={receipt.time}>{new Date(receipt.time).toLocaleString()}</time></p>
+      {receipt.warning && <p role="status">{receipt.warning}</p>}
       <p>Keep this SHA-256 receipt separately for recovery.</p>
       <code id="backup-sha">{receipt.checksum}</code>
     </div>}
@@ -155,7 +156,18 @@ export function Operations({state}: {state: ReturnType<typeof startupHealth>}) {
         </div>
       </section>
       <div className="ops-columns">
-        <div className="operation-actions"><Backup/><Release/></div>
+        <div className="operation-actions">
+          <section className="maintenance-action" aria-labelledby="monitor-title">
+            <h2 id="monitor-title">System Monitoring</h2>
+            {state.monitoring_port ? <>
+              <p>Inspect service timing, worker activity and collection gaps in Grafana.</p>
+              <a href={`http://127.0.0.1:${state.monitoring_port}/d/polysia-overview/workspace?from=now-30m&to=now`}
+                target="_blank" rel="noopener noreferrer">Open Grafana in a new tab</a>
+              <p>Keep this tab to return. If Grafana is unavailable, check the monitoring tunnel and service.</p>
+            </> : <p>Monitoring is unconfigured for this installation. Service diagnostics are available here.</p>}
+          </section>
+          <Backup/><Release/>
+        </div>
         <section className="runtime" aria-labelledby="runtime-title">
           <h2 id="runtime-title"><Boxes aria-hidden="true"/>Installed runtime</h2>
           <dl>{runtime.map(([label, value]) => <div key={String(label)}><dt>{label}</dt><dd>{value ?? "Unavailable"}</dd></div>)}

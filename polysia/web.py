@@ -3,6 +3,7 @@
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from time import monotonic
 from urllib.parse import parse_qs, urlsplit
 
 from polysia import diagnostics, discovery_web, workspace_api
@@ -28,14 +29,18 @@ def entry_tags():
 
 
 class Handler(BaseHTTPRequestHandler):
-    def reply(self, status_code: int, content_type: str, body: bytes, *, cache_control="no-store"):
+    def reply(self, status_code: int, content_type: str, body: bytes, *, cache_control="no-store", etag=None):
         diagnostics.http_result(status_code)
         self.send_response(status_code)
         reference = diagnostics.reference()
         if reference:
+            self.send_header("Server-Timing", f"app;dur={(monotonic() - self.request_started) * 1000:.3f}")
             self.send_header("X-PolySia-Reference", reference)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
+        if status_code != 304:
+            self.send_header("Content-Length", str(len(body)))
+        if etag is not None:
+            self.send_header("ETag", etag)
         self.send_header("Cache-Control", cache_control)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
@@ -56,6 +61,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self, method):
         path = urlsplit(self.path).path
+        self.request_started = monotonic()
         with diagnostics.operation("request", diagnostics.http_scope(path)):
             self.route(method, path)
 
@@ -100,6 +106,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(code, "application/json", json.dumps(state).encode())
         if missing_entries or not shell:
             return self.frontend_unavailable()
+        from polysia.monitoring import configuration
+        monitoring = configuration()
+        if monitoring:
+            state["monitoring_port"] = monitoring["port"]
         # JSON inside a script element must never form an HTML closing tag.
         initial = json.dumps(state).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
         page = shell.replace(b"{{ASSETS}}", entry_tags().encode()).replace(b"{{INITIAL_HEALTH}}", initial.encode())
@@ -107,6 +117,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    from polysia.monitoring import enable
+    enable("polysia-app")
     initialize_schema()
     with ThreadingHTTPServer(("0.0.0.0", 8000), Handler) as server:
         print("PolySia development HTTP service listening on port 8000. Check /health for readiness.", flush=True)

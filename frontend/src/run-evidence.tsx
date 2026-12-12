@@ -1,6 +1,8 @@
 import {Fragment, useEffect, useRef, useState} from "react";
 import type {ReactNode} from "react";
+import {Button} from "./components/ui/button";
 import {api} from "./joint-forward-api";
+import {periodSkips} from "./period-decisions";
 import type {IndependentPeriod, IndependentRun} from "./generated/types";
 import {isIndependentPeriod} from "./generated/validate.cjs";
 
@@ -34,7 +36,28 @@ export function Coverage({coverage}:{coverage:IndependentRun["observation_covera
   </section>;
 }
 
-function Statement({period:p}:{period:IndependentPeriod["period"]}) {
+const skipPageSize = 5;
+type SkippedRows = ReturnType<typeof periodSkips>;
+
+function SkippedJournal({rows, page, setPage}:{rows:SkippedRows;page:number;setPage:(page:number)=>void}) {
+  const first = page * skipPageSize;
+  return <section aria-label="Skipped decision journal">
+    <h5>Skipped decision journal</h5>
+    {!rows.length ? <p>No skipped decisions recorded in this period.</p> : <>
+      <p aria-live="polite">Showing {first+1}–{Math.min(first+skipPageSize, rows.length)} of {rows.length} recorded skips.</p>
+      <ol start={first+1}>{rows.slice(first,first+skipPageSize).map(row=><li key={row.seq}>
+        <strong>{row.reason}</strong><br/>Journal #{row.seq} · <time dateTime={utc(row.occurred_ms)}>{utc(row.occurred_ms)}</time><br/>
+        {row.source_id ? <>Source event <code>{row.source_id}</code></> : "Source event ID unavailable"}
+      </li>)}</ol>
+      {rows.length>skipPageSize && <div className="run-actions">
+        <Button type="button" variant="outline" disabled={page===0} onClick={()=>setPage(page-1)}>Previous skips</Button>
+        <Button type="button" variant="outline" disabled={first+skipPageSize>=rows.length} onClick={()=>setPage(page+1)}>Next skips</Button>
+      </div>}
+    </>}
+  </section>;
+}
+
+function Statement({period:p, children}:{period:IndependentPeriod["period"];children:ReactNode}) {
   const f=p.activity;
   const decisions=p.decision_summary;
   const labels={unresolved:"Unresolved",awaiting_return:"Awaiting return",returned:"Settled",disputed:"Settlement disputed"};
@@ -47,7 +70,7 @@ function Statement({period:p}:{period:IndependentPeriod["period"]}) {
         ["Orders with fills",decisions.filled_orders],["Orders without fills",decisions.unfilled_orders]]}/>
       <p>{decisions.result_basis}</p>
       {decisions.skipped.length>0 && <><h5>Skipped decisions</h5><ul>{decisions.skipped.map(item=>
-        <li key={item.reason}>{item.reason} · {item.count}</li>)}</ul></>}</section>}
+        <li key={item.reason}>{item.reason} · {item.count}</li>)}</ul></>}{children}</section>}
     {f && <><h5>Activity during the period</h5><Ledger rows={[["Capital allocated",dollars(f.allocated_usd)],
       ["Buy notional",dollars(f.buy_gross_usd)],["Sale proceeds before fees",dollars(f.sale_gross_usd)],
       ["Fees paid",dollars(f.fees_usd)],["Settlement cash returned",dollars(f.returned_usd)],["Net cash change",dollars(f.cash_usd)]]}/></>}
@@ -62,9 +85,11 @@ function Statement({period:p}:{period:IndependentPeriod["period"]}) {
     <Coverage coverage={p.observation_coverage}/><p>{p.corrections}</p></section>;
 }
 
-export function RunPeriod({id,day}:{id:string;day:string}) {
+export function RunPeriod({id,source,day}:{id:string;source:"public"|"replay";day:string}) {
   const [first,setFirst]=useState(day), [last,setLast]=useState(day);
-  const [data,setData]=useState<IndependentPeriod|null>(null), [url,setUrl]=useState("");
+  const [receipt,setReceipt]=useState<{data:IndependentPeriod;skips:SkippedRows}|null>(null);
+  const [page,setPage]=useState(0), [url,setUrl]=useState("");
+  const data=receipt?.data;
   const [status,setStatus]=useState(""), [pending,setPending]=useState(false);
   const read=useRef<AbortController|null>(null);
   useEffect(()=>()=>read.current?.abort(),[]);
@@ -83,9 +108,12 @@ export function RunPeriod({id,day}:{id:string;day:string}) {
     setPending(true);setStatus("Reading period evidence…");
     try {
       const value=await api("run-export?"+new URLSearchParams({run:id,from:first,through:last}),undefined,controller.signal);
-      if (!isIndependentPeriod(value) || value.run!==id || value.period.first_utc!==first || value.period.last_utc!==last)
+      if (!isIndependentPeriod(value))
         throw new Error("The returned report does not match this run and UTC range.");
-      if (!controller.signal.aborted) {setData(value);setStatus("Report ready. All amounts are simulated USD.");}
+      const skips=periodSkips(value,id,source,first,last);
+      if (!controller.signal.aborted) {
+        setReceipt({data:value,skips});setPage(0);setStatus("Report ready. All amounts are simulated USD.");
+      }
     } catch (e) {
       if (!controller.signal.aborted) setStatus((e instanceof Error ? e.message : "Report unavailable.")+
         (data ? " The previous report is still available." : " Try again."));
@@ -99,5 +127,5 @@ export function RunPeriod({id,day}:{id:string;day:string}) {
         onChange={e=>{setLast(e.target.value);change()}}/></label></div>
       <button disabled={pending}>Show period evidence</button></form>
     <p role="status">{status}</p>{data && <>{url && <a href={url} download={"polysia-shadow-"+id+"-"+data.period.first_utc+"-"+data.period.last_utc+".json"}>Download this period report</a>}
-      <Statement period={data.period}/></>}</details>;
+      <Statement period={data.period}><SkippedJournal rows={receipt.skips} page={page} setPage={setPage}/></Statement></>}</details>;
 }

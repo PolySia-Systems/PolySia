@@ -9,6 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $port = 18765
 $forward = "127.0.0.1:${port}:127.0.0.1:${port}"
+$monitorForward = "127.0.0.1:18766:127.0.0.1:18766"
 $ssh = (Get-Command ssh.exe -CommandType Application -ErrorAction Stop).Source
 $retry = 0
 
@@ -29,7 +30,7 @@ while ($true) {
     $started = [DateTime]::UtcNow
     Write-Output "Running  Connecting the owner workspace at http://127.0.0.1:$port/. Press Ctrl+C to disconnect."
     & $ssh -NT -o BatchMode=yes -o ConnectTimeout=10 -o ExitOnForwardFailure=yes `
-        -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -L $forward $Server
+        -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -L $forward -L $monitorForward $Server
     if ($LASTEXITCODE -eq 0) { exit 0 }
     if (([DateTime]::UtcNow - $started).TotalSeconds -ge 60) { $retry = 0 }
     $retry++

@@ -1,13 +1,118 @@
 import {test, expect} from "@playwright/test";
 import {readFile} from "node:fs/promises";
 
+test("page the selected run's recorded skips and keep the last verified period on bad evidence", async ({page},info) => {
+  const exports = [];
+  page.on("request", r=>{if (new URL(r.url()).pathname==="/api/run-export") exports.push(r.url())});
+  await page.setViewportSize({width:390,height:844});
+  await page.goto("/runs");
+  await page.locator("#runs-list .list-item").filter({hasText:"Skipped journal fixture"}).first()
+    .getByRole("button",{name:"Inspect"}).click();
+  const panel=page.locator("#run-evidence details").filter({has:page.getByText("Inspect or download a UTC date range",{exact:true})});
+  await panel.locator("summary").click();
+  const setDay=async day=>{
+    for (const label of ["First UTC date","Last UTC date"]) await panel.getByLabel(label).fill(day);
+  };
+  await setDay("2027-01-16");
+  const button=panel.getByRole("button",{name:"Show period evidence"});
+  const response=page.waitForResponse(r=>r.url().includes("/api/run-export?"));
+  await button.click();
+  const raw=await (await response).json();
+  const skips=raw.journal.filter(entry=>entry.kind==="skipped");
+  expect(skips).toHaveLength(7);
+  expect(raw.period.decision_summary.filled_orders).toBe(1);
+  expect(raw.journal.some(entry=>entry.kind==="observed")).toBe(true);
+  const journal=panel.getByRole("region",{name:"Skipped decision journal"});
+  async function checkRows(start,end) {
+    const items=journal.getByRole("listitem");
+    await expect(items).toHaveCount(end-start);
+    for (const [i,row] of skips.slice(start,end).entries()) {
+      const item=items.nth(i);
+      await expect(item).toContainText("Journal #"+row.seq+" · "+new Date(row.occurred_ms).toISOString());
+      await expect(item).toContainText(row.evidence.source_id ?? "Source event ID unavailable");
+      await expect(item).toContainText(row.evidence.reason ?? "Reason unavailable");
+    }
+  }
+  await checkRows(0,5);
+  for (const control of await journal.getByRole("button").all()) {
+    const box=await control.boundingBox();
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(box.width).toBeGreaterThanOrEqual(44);
+  }
+  await journal.getByRole("button",{name:"Next skips"}).press("Enter");
+  await checkRows(5,7);
+  await expect(journal.getByRole("button",{name:"Next skips"})).toBeDisabled();
+  await expect(journal).not.toContainText("simulated-buy");
+  expect(exports).toHaveLength(1);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await journal.screenshot({path:info.outputPath("skips-narrow.png")});
+  await journal.getByRole("button",{name:"Previous skips"}).press("Enter");
+  await checkRows(0,5);
+  await page.setViewportSize({width:1366,height:900});
+  await journal.screenshot({path:info.outputPath("skips-wide.png")});
+  const download=panel.getByRole("link",{name:"Download this period report"});
+  const original=await download.getAttribute("href");
+  const firstSkip=r=>r.journal.find(entry=>entry.kind==="skipped").evidence;
+  for (const corrupt of [
+    r=>{r.run="a5a18a20-fca5-42ec-b29c-920b5899c86a";},
+    r=>{r.journal[0].occurred_ms=r.period.end_exclusive_ms;},
+    r=>{r.journal[1].seq=r.journal[0].seq;},
+    r=>{r.period.journal_through_seq=0;},
+    r=>{r.period.decision_summary.skipped[0].count++;},
+    r=>{delete r.journal[1].evidence;},
+    r=>{firstSkip(r).source_id={id:"object"};},
+    r=>{firstSkip(r).source_id="  ";},
+    r=>{
+      const {reason}=firstSkip(r);
+      for (const row of r.journal.filter(x=>x.evidence.reason===reason)) row.evidence.reason=" ";
+      r.period.decision_summary.skipped.find(group=>group.reason===reason).reason=" ";
+    },
+    r=>{r.snapshot_at_export.run="35f29165-c417-467a-9b26-c65382574fd7";},
+    r=>{r.period.observation_coverage.source="public";},
+    r=>{r.snapshot_at_export.config.source="public";},
+    r=>{r.snapshot_at_export.observation_coverage.source="public";},
+    r=>{r.config.source="public";}
+  ]) {
+    const bad=structuredClone(raw);corrupt(bad);
+    await page.route("**/api/run-export?**",route=>route.fulfill({json:bad}),{times:1});
+    await button.click();
+    await expect(panel.getByRole("status")).toContainText("previous report");
+    await expect(download).toHaveAttribute("href",original);
+    await checkRows(0,5);
+  }
+  const compatible=structuredClone(raw);
+  const extended=firstSkip(compatible);
+  const previousReason=extended.reason;
+  const group=compatible.period.decision_summary.skipped.find(item=>item.reason===previousReason);
+  group.count--;
+  extended.reason="fixed entry exceeds remaining spendable cash";
+  extended.spendable_usd="0.00000001";extended.required_entry_usd="5";
+  compatible.period.decision_summary.skipped.push({reason:extended.reason,count:1});
+  const legacy=compatible.journal.find(entry=>entry.kind==="skipped" && !entry.evidence.reason);
+  legacy.evidence={reason:null,source_id:null};
+  await page.route("**/api/run-export?**",route=>route.fulfill({json:compatible}),{times:1});
+  await button.click();
+  await expect(journal).toContainText(extended.reason);
+  const blob=await download.getAttribute("href");
+  expect(await page.evaluate(async url=>(await fetch(url)).json(),blob)).toEqual(compatible);
+  await setDay("2027-01-17");
+  await button.click();
+  await expect(journal.getByRole("listitem")).toHaveCount(1);
+  await expect(journal).toContainText("following-skip");
+  await expect(journal).not.toContainText("skipped-0");
+  await setDay("2027-01-18");
+  await button.click();
+  await expect(journal).toContainText("No skipped decisions recorded in this period.");
+  await expect(journal.getByRole("listitem")).toHaveCount(0);
+});
+
 test("inspect historical positions and download the displayed UTC ledger, including after a retry", async ({page}, testInfo) => {
   await page.setViewportSize({width:390, height:844});
   await page.goto("/runs");
   await page.locator("#runs-list .list-item").filter({hasText:"UTC period fixture"}).first()
     .getByRole("button", {name:"Inspect"}).click();
   await page.locator("summary").filter({hasText:"UTC date range"}).click();
-  const panel = page.locator("#run-evidence details");
+  const panel = page.locator("#run-evidence details").filter({has:page.getByText("Inspect or download a UTC date range",{exact:true})});
   const button = panel.getByRole("button", {name:"Show period evidence"});
   const dates = [panel.getByLabel("First UTC date"), panel.getByLabel("Last UTC date")];
   const setDay = async day => {for (const date of dates) await date.fill(day);};
@@ -92,7 +197,7 @@ test("public poll evidence keeps historical unknowns and reconciles the selected
     if(width>850) expect((await block.boundingBox()).width).toBeGreaterThan((await page.locator("#runs-list").boundingBox()).width);
     await block.screenshot({path:info.outputPath("coverage-"+width+".png")});
   }
-  const panel=page.locator("#run-evidence details");
+  const panel=page.locator("#run-evidence details").filter({has:page.getByText("Inspect or download a UTC date range",{exact:true})});
   await panel.locator("summary").press("Enter");
   for (const input of ["First UTC date","Last UTC date"]) await panel.getByLabel(input).fill("2027-01-15");
   const response=page.waitForResponse(r=>r.url().includes("/api/run-export?"));
@@ -108,6 +213,24 @@ test("public poll evidence keeps historical unknowns and reconciles the selected
   expect(period.public_polls.duplicate_receipts).toBe(1);
   expect(period.public_polls.deferred_attempts).toBeNull();
   await expect(value(panel,"Duplicate deliveries")).toHaveText("2 · 1 of 2 polls reported");
+  const submit=panel.getByRole("button",{name:"Show period evidence"});
+  for (const mutate of [
+    r=>{r.period.observation_coverage.public_polls=null;},
+    r=>{r.snapshot_at_export.observation_coverage.public_polls.provider="Different provider";},
+    r=>{r.period.observation_coverage.public_polls.time_basis="source_event_time";},
+    r=>{r.period.observation_coverage.public_polls=structuredClone(r.snapshot_at_export.observation_coverage.public_polls);},
+    r=>{r.period.observation_coverage.public_polls.last_receipt_ms++;},
+    r=>{r.period.observation_coverage.public_polls.completed++;},
+    r=>{r.period.observation_coverage.public_polls.page_receipts--;},
+    r=>{r.period.observation_coverage.public_polls.duplicate_deliveries++;},
+    r=>{r.period.observation_coverage.gap_declarations++;},
+    r=>{r.period.observation_coverage.recorded_observations++;}
+  ]) {
+    const bad=structuredClone(data);mutate(bad);
+    await page.route("**/api/run-export?**",route=>route.fulfill({json:bad}),{times:1});
+    await submit.click();
+    await expect(panel.getByRole("status")).toContainText("previous report");
+  }
   const download=page.waitForEvent("download");
   await panel.getByRole("link",{name:"Download this period report"}).press("Enter");
   expect(JSON.parse(await readFile(await (await download).path(),"utf8"))).toEqual(data);

@@ -2,6 +2,31 @@
   "type": "object",
   "properties": {
     "run": {"type": "string", "format": "uuid"},
+    "config": {
+      "type":"object", "properties":{"source":{"enum":["public","replay"]}}, "required":["source"]
+    },
+    "snapshot_at_export": {
+      "type":"object",
+      "properties":{
+        "run":{"type":"string","format":"uuid"},
+        "config":{"type":"object","properties":{"source":{"enum":["public","replay"]}},"required":["source"]},
+        "observation_coverage":{"$ref":"observation-coverage-v1.schema.json"}
+      },
+      "required":["run","config","observation_coverage"]
+    },
+    "journal": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "seq": {"type":"integer","minimum":1,"maximum":9007199254740991},
+          "kind": {"type":"string","minLength":1},
+          "occurred_ms": {"type":"integer","minimum":0,"maximum":9007199254740991},
+          "evidence": {"type":"object"}
+        },
+        "required": ["seq","kind","occurred_ms","evidence"]
+      }
+    },
     "period": {
       "type": "object",
       "properties": {
@@ -16,6 +41,8 @@
           },
           "required": ["filled_orders","unfilled_orders","skipped","follower_result_usd","result_basis"]
         },
+        "start_ms": {"type":"integer","minimum":0},
+        "end_exclusive_ms": {"type":"integer","minimum":1},
         "first_utc": {"type": "string"},
         "last_utc": {"type": "string"},
         "exported_at_utc": {"type": "string"},
@@ -186,89 +213,13 @@
             {"type": "null"}
           ]
         },
-        "observation_coverage": {
-          "type": "object",
-          "properties": {
-            "source": {
-              "enum": [
-                "public",
-                "replay"
-              ]
-            },
-            "recorded_observations": {"type": "integer", "minimum": 0},
-            "gap_declarations": {"type": "integer", "minimum": 0},
-            "public_polls": {
-              "anyOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "provider": {"type": "string"},
-                    "time_basis": {"type": "string"},
-                    "completed": {"type": "integer", "minimum": 0},
-                    "first_receipt_ms": {
-                      "anyOf": [
-                        {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 8640000000000000
-                        },
-                        {"type": "null"}
-                      ]
-                    },
-                    "last_receipt_ms": {
-                      "anyOf": [
-                        {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 8640000000000000
-                        },
-                        {"type": "null"}
-                      ]
-                    },
-                    "page_receipts": {"type": "integer", "minimum": 0},
-                    "incomplete_pages": {
-                      "anyOf": [
-                        {"type": "integer", "minimum": 0},
-                        {"type": "null"}
-                      ]
-                    },
-                    "duplicate_receipts": {"type": "integer", "minimum": 0},
-                    "duplicate_deliveries": {
-                      "anyOf": [
-                        {"type": "integer", "minimum": 0},
-                        {"type": "null"}
-                      ]
-                    },
-                    "deferred_attempts": {"type": "null"}
-                  },
-                  "required": [
-                    "provider",
-                    "time_basis",
-                    "completed",
-                    "first_receipt_ms",
-                    "last_receipt_ms",
-                    "page_receipts",
-                    "incomplete_pages",
-                    "duplicate_receipts",
-                    "duplicate_deliveries",
-                    "deferred_attempts"
-                  ]
-                },
-                {"type": "null"}
-              ]
-            }
-          },
-          "required": [
-            "source",
-            "recorded_observations",
-            "gap_declarations",
-            "public_polls"
-          ]
-        },
+        "observation_coverage": {"$ref":"observation-coverage-v1.schema.json"},
         "corrections": {"type": "string"}
       },
       "required": [
         "decision_summary",
+        "start_ms",
+        "end_exclusive_ms",
         "first_utc",
         "last_utc",
         "exported_at_utc",
@@ -286,6 +237,9 @@
   },
   "required": [
     "run",
+    "config",
+    "snapshot_at_export",
+    "journal",
     "period"
   ],
   "$schema": "https://json-schema.org/draft/2020-12/schema"

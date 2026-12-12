@@ -1,14 +1,17 @@
 """Serve only the installed workspace's named public assets."""
 
+import hashlib
 import re
 from pathlib import Path
 
 
 STATIC = Path(__file__).with_name("static")
 ASSETS = {
+    "/assets/lockup-on-light.svg": ("lockup-on-light.svg", "image/svg+xml"),
+    "/assets/lockup-on-dark.svg": ("lockup-on-dark.svg", "image/svg+xml"),
     "/assets/appearance.js": ("appearance.js", "text/javascript; charset=utf-8"),
     "/assets/dm-sans.woff2": ("dm-sans.woff2", "font/woff2"),
-    "/assets/mark.svg": ("mark.svg", "image/svg+xml"),
+    "/assets/favicon-32.png": ("favicon-32.png", "image/png"),
 }
 
 
@@ -69,6 +72,16 @@ def handle(handler, method, path):
     content = read_asset(asset)
     if not content:
         handler.frontend_unavailable()
+        return True
+    if path in ASSETS:
+        # Stable public URLs can change at release time. Validate the actual served bytes.
+        tag = '"' + hashlib.sha256(content).hexdigest() + '"'
+        condition = ",".join(handler.headers.get_all("If-None-Match", [])).strip()
+        # Opaque tags may contain commas. GET uses weak comparison (RFC 9110 §13.1.2).
+        tags = re.finditer(r'(?:^|,)\s*(?:W/)?("[!#-~\x80-\xff]*")\s*(?=,|$)', condition)
+        unchanged = condition == "*" or any(match[1] == tag for match in tags)
+        handler.reply(304 if unchanged else 200, mime, b"" if unchanged else content,
+                      cache_control="public, no-cache", etag=tag)
         return True
     handler.reply(200, mime, content, cache_control=cache)
     return True

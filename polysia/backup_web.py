@@ -1,7 +1,7 @@
 """Download a private database archive through the loopback owner workspace."""
 
+import hashlib
 import json
-import re
 import subprocess
 from threading import BoundedSemaphore
 from time import monotonic
@@ -9,6 +9,8 @@ from time import monotonic
 import psycopg
 
 from polysia.backup import BackupBusy, archive
+from polysia.backup_capacity import capacity_warning
+from polysia.workspace_http import local_host, same_workspace_origin
 
 DOWNLOAD = BoundedSemaphore(1)
 
@@ -20,10 +22,7 @@ def reply_error(handler, status, message):
 def download(handler, method):
     if method != "POST":
         return reply_error(handler, 405, "Use Download backup in Operations.")
-    hosts = handler.headers.get_all("Host", [])
-    origins = handler.headers.get_all("Origin", [])
-    if (len(hosts) != 1 or not re.fullmatch(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", hosts[0], re.I)
-            or len(origins) != 1 or origins[0].lower() != "http://" + hosts[0].lower()):
+    if not same_workspace_origin(handler.headers, local_host(handler.headers)):
         return reply_error(handler, 403, "Use the same local PolySia workspace to download a backup.")
     if (handler.path != "/operations/backup" or handler.headers.get("Transfer-Encoding")
             or handler.headers.get_all("Content-Length", []) != ["0"]):
@@ -32,13 +31,18 @@ def download(handler, method):
         return reply_error(handler, 409, "A backup download is in progress. Try again after it finishes.")
     sent = False
     try:
-        with archive() as (stream, size, checksum):
+        with archive() as (stream, size):
+            checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+            stream.seek(0)
             handler.send_response(200)
             handler.send_header("Content-Type", "application/octet-stream")
             handler.send_header("Content-Disposition", f'attachment; filename="polysia-{checksum}.sql"')
             handler.send_header("X-Backup-SHA256", checksum)
             handler.send_header("Cache-Control", "private, no-store")
             handler.send_header("X-Content-Type-Options", "nosniff")
+            warning = capacity_warning(size)
+            if warning:
+                handler.send_header("X-Backup-Capacity-Warning", warning)
             handler.send_header("Content-Length", str(size))
             sent = True
             handler.end_headers()

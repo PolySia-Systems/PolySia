@@ -45,6 +45,7 @@ test("create, reconcile and explicitly control two revisioned strategies on one 
   await expect(stop).toBeDisabled();
   await page.getByRole("button",{name:"Refresh account"}).click();
   await expect(stop).toBeEnabled();
+  await expect(page.getByText("Stopping monitoring pauses both strategies",{exact:false})).toBeVisible();
   await stop.click();
   await expect(page.getByRole("heading",{name:"Public monitoring off"})).toBeVisible();
   const stopped=await report();

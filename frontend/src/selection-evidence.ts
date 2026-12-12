@@ -1,14 +1,7 @@
 import {isSelectionReview} from "./generated/validate.cjs";
 import type {SelectionReview} from "./generated/types";
 
-// Preserve the provider's microseconds when two observations fall in the same display millisecond.
-function instant(value: string | null): bigint | null {
-  if (!value) return null;
-  const milliseconds = Date.parse(value);
-  if (!Number.isFinite(milliseconds)) return null;
-  const fraction = /\.(\d+)/.exec(value)?.[1] ?? "";
-  return BigInt(milliseconds) * 1000n + BigInt(fraction.padEnd(6, "0").slice(3));
-}
+import {instant} from "./observed-time";
 
 export function acceptsEvidence(input: unknown, address: string): input is SelectionReview {
   if (!isSelectionReview(input) || input.address !== address) return false;

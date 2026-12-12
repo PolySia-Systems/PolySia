@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from decimal import Decimal as D
 from importlib.metadata import version
-import os
+from tests.qa_database import database_enabled
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -28,7 +28,7 @@ def observation(source="entry", leader=A, received=100, **changes):
                          ask_size="5", source_ms=when - 5, received_ms=when)), **changes)
 
 
-@unittest.skipUnless(os.getenv("POLYSIA_SHADOW_TEST_DB") == "1", "requires explicitly isolated PostgreSQL")
+@unittest.skipUnless(database_enabled("POLYSIA_SHADOW_TEST_DB"), "requires explicitly isolated PostgreSQL")
 class JointReplay(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

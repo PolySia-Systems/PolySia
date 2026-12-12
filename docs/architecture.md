@@ -38,6 +38,8 @@ PostgreSQL starts from the canonical schema on fresh deployments. Reconstruct di
 
 ## Shadow execution and reporting
 
+Independent run reports can illustrate binary resolution for a filled outcome held through settlement. The read-only projection uses the same payout multiplication as the modeled resolution posting, the actual open filled shares, and the recorded purchase cost including fees. It adds no reservation or order. Both exit policies support this conditional example until shares are sold. A prior partial sale leaves the remaining purchase-cost allocation unavailable. A dispute suppresses both scenarios. Recorded resolution and later capital return determine receivable and spendable balances.
+
 The CI [architecture checks](../tests/test_architecture.py) trace runtime imports from financial decisions and workers, and reject a second known order-submission route. A compliant tree and a deliberately deficient in-memory dependency graph exercise the check. Standard-library AST inspection covers these Python edges without another dependency. The native normalization and independent/shared fill tests exercise the actual financial effects, including over-approved aggregate fills.
 
 The [strategy policy module](../polysia/strategy_policy.py) owns the allowed Predictions exit rules. `hold_to_resolution` uses executable two-sided quotes. `exit_on_later_sale` uses observed executable depth and requests the remaining copied shares only after an eligible strictly later sale of the same outcome. Price, timing, outcome identity, depth and reservations constrain the result. A partial/nonfill leaves exposure. Establish an attributable denominator before any future proportional reduction method is offered.

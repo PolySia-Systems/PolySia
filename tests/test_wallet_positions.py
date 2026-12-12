@@ -30,6 +30,47 @@ class PositionPages(unittest.TestCase):
         self.query.first_page = AsyncMock(return_value=SimpleNamespace(items=items,next_cursor=following,limit_reached=False))
         return positions.position_page(self.wallet)
 
+    def test_exact_market_rules_for_similar_positions_share_one_read_per_market(self):
+        condition = "0x" + "a" * 64
+        rows = [SimpleNamespace(**(vars(self.row) | {"slug": slug, "condition_id": cid, "asset_id": asset}))
+                for slug, cid, asset in (("cup-final-1", condition, "12"), ("cup-final-2", "0x02" + "b"*60, "32"))]
+        rows.append(SimpleNamespace(**(vars(self.row) | {"slug": "../absent", "asset_id": "51"})))
+        page = self.first(rows)
+        self.assertIsNone(page["items"][2]["market_identity"])
+        self.client.get_market.assert_not_called()
+        for i, row in enumerate(rows[:2]):
+            identity = page["items"][i]["market_identity"]
+            other_id = str(int(row.asset_id) + 1)
+            side = SimpleNamespace(token_id="99" if i else row.asset_id, position_id=row.asset_id if i else None, label="Yes")
+            other = SimpleNamespace(token_id="98" if i else other_id, position_id=other_id if i else None, label="No")
+            rule = "Overtime counts." if i else "Excludes overtime."
+            market = SimpleNamespace(slug=row.slug, condition_id=row.condition_id, question="Cup final", version="v2" if i else None,
+                                     description=rule, state=SimpleNamespace(closed=True, end_date=None),
+                                     outcomes=SimpleNamespace(yes=side, no=other))
+            self.client.get_market = AsyncMock(return_value=market)
+            result = positions.market_rules(identity)
+            self.assertEqual((result["rules"], result["outcome"], result["closed"]), (rule, "Yes", True))
+            self.assertEqual(result["source_url"], "https://gamma-api.polymarket.com/markets/slug/" + row.slug)
+            self.assertEqual(result["condition_id"], row.condition_id + ("00" if i else ""))
+            self.assertEqual(positions.market_rules(dict(identity, asset_id=other_id))["outcome"], "No")
+            for wrong in (dict(identity, asset_id="22"), dict(identity, condition_id="0x"+"c"*64)):
+                with self.assertRaises(WorkspaceError) as mismatch:
+                    positions.market_rules(wrong)
+                self.assertEqual(mismatch.exception.status, 409)
+            self.client.get_market.assert_awaited_once_with(slug=row.slug)
+
+    def test_unavailable_market_and_invalid_selectors_preserve_position(self):
+        identity = {"slug": "closed-final", "condition_id": "0x"+"1"*64, "asset_id": "12"}
+        self.client.get_market = AsyncMock(side_effect=RequestRejectedError("removed", status=404))
+        with self.assertRaises(WorkspaceError) as rejected:
+            positions.market_rules(dict(identity, slug="a/b"))
+        self.assertEqual(rejected.exception.status, 400)
+        self.client.get_market.assert_not_awaited()
+        with self.assertRaises(WorkspaceError) as missing:
+            positions.market_rules(identity)
+        self.assertEqual(missing.exception.status, 404)
+        self.assertEqual(self.first([self.row])["items"][0]["asset_id"], "12")
+
     def test_scoped_one_page_reads_and_exact_values(self):
         first = self.first([self.row], "from-provider")
         for wallet in (dict(self.wallet,id=str(uuid4())),dict(self.wallet,address="0x"+"2"*40)):
@@ -56,6 +97,179 @@ class PositionPages(unittest.TestCase):
         self.assertEqual(self.client.list_positions.call_count,2)
         self.assertEqual(positions.position_page(self.wallet,"from-provider"),result)
         self.assertEqual(self.client.list_positions.call_count,2)
+
+    def test_profile_and_saved_wallet_share_only_the_public_first_read(self):
+        from polysia.discovery_detail import public_detail
+        saved = self.first([self.row], "continue")
+        profile = public_detail("predictions", self.wallet["address"], "positions", None, None)
+        self.assertEqual(self.client.list_positions.call_count, 1)
+        self.assertEqual(profile["observed_at"], saved["observed_at"])
+        self.assertNotIn("market_identity", profile["rows"][0])
+        scoped = public_detail("predictions", self.wallet["address"], "positions", None, None, position_identity=True)
+        for row, item in zip(scoped["rows"], saved["items"], strict=True):
+            self.assertEqual((row["asset_id"], row["market_identity"]), (item["asset_id"], item["market_identity"]))
+        self.assertEqual(profile["rows"][0]["value"], saved["items"][0]["shares"])
+        self.assertEqual(saved["wallet_id"], self.wallet["id"])
+        with self.assertRaises(WorkspaceError):
+            positions.position_page(dict(self.wallet, id=str(uuid4())), "continue")
+
+    def test_activity_preserves_source_kind_side_time_and_wallet_scope(self):
+        from datetime import UTC, datetime
+        from polysia.discovery_detail import public_detail
+
+        address = self.wallet["address"]
+        when = datetime(2026, 12, 1, tzinfo=UTC)
+        trade = SimpleNamespace(wallet=address, timestamp=when, type="TRADE", side="BUY", title="Example")
+        redeem = SimpleNamespace(wallet=address, timestamp=when, type="REDEEM", side=None)
+        self.client.list_activity.return_value.first_page = AsyncMock(return_value=SimpleNamespace(
+            items=[trade, redeem], next_cursor="next", limit_reached=False))
+        page = public_detail("predictions", address, "activity", None, None)
+        self.assertEqual((page["address"], page["next_cursor"]), (address, "next"))
+        self.assertEqual([(row["event_kind"], row["action"], row["at"]) for row in page["rows"]],
+                         [("TRADE", "BUY", when.isoformat()), ("REDEEM", "REDEEM", when.isoformat())])
+        with self.assertRaises(WorkspaceError):
+            public_detail("predictions", "0x"+"2"*40, "activity", None, None)
+
+        def fills(params, *, path):
+            self.assertEqual((params, path), ({"address":address}, "fills"))
+            return {"data":[dict(instrument_id="5", timestamp=int(when.timestamp()*1000), price="0.5",
+                                 side="sell")], "more":False}
+
+        perps = public_detail("perps", address, "activity", None, fills)
+        self.assertEqual((perps["rows"][0]["event_kind"], perps["rows"][0]["action"], perps["rows"][0]["at"]),
+                         ("fill", "sell", when.isoformat()))
+
+    def test_wallet_history_shares_the_observation_and_preserves_family_values(self):
+        from datetime import UTC, datetime
+        from polysia.discovery_detail import public_detail
+        address = self.wallet["address"]
+        point = SimpleNamespace(timestamp=datetime(2026, 12, 1, tzinfo=UTC),
+                                realized_pnl=Decimal("3.10000000000001"), realized_combo_pnl=Decimal("-1.09"))
+        series = SimpleNamespace(wallet=address, interval="1m", fidelity="1d", points=[point], source_fidelity="1d")
+        self.client.get_user_pnl = AsyncMock(return_value=series)
+        first = public_detail("predictions", address, "history", None, None)
+        second = public_detail("combos", address, "history", None, None)
+        self.client.get_user_pnl.assert_awaited_once_with(user=address, interval="1m", fidelity="1d")
+        self.assertEqual(first["observed_at"], second["observed_at"])
+        self.assertEqual(first["rows"][0]["value"], "3.10000000000001")
+        self.assertEqual(second["rows"][0]["value"], "-1.09")
+        self.assertIn("including Combos", first["coverage"])
+        self.assertIn("Combos only", second["coverage"])
+
+    def test_partial_activity_keeps_attributable_unknown_kinds_and_issued_cursor(self):
+        from polymarket.models.data.activity import parse_activity
+        from polysia.discovery_detail import public_detail
+
+        address = self.wallet["address"]
+        row = dict(proxy_wallet=address, timestamp=1796896617, type="NEW_LIFECYCLE")
+        query = self.client.list_activity.return_value
+        query.first_page = AsyncMock(return_value=SimpleNamespace(items=[
+            parse_activity(row), parse_activity(dict(type="UNATTRIBUTED", timestamp=1796896617)),
+            parse_activity(dict(proxy_wallet=address, timestamp=1796896617)),
+            parse_activity(dict(proxy_wallet=address, type="UNDATED"))], next_cursor="next-tie", limit_reached=False))
+        page = public_detail("predictions", address, "activity", None, None)
+        self.assertEqual([(r["event_kind"], r["at"]) for r in page["rows"]],
+                         [("NEW_LIFECYCLE","2026-12-10T09:56:57+00:00"),("UNDATED",None)])
+        self.assertEqual((page["address"],page["next_cursor"]), (address,"next-tie"))
+        self.assertIn("(2)", page["reason"])
+        query.from_cursor.return_value.first_page = AsyncMock(return_value=SimpleNamespace(
+            items=[parse_activity(row)], next_cursor=None, limit_reached=False))
+        next_page = public_detail("predictions", address, "activity", "next-tie", None)
+        self.assertEqual(next_page["rows"],page["rows"][:1])
+
+    def test_perps_rejects_malformed_fills_and_keeps_mixed_page_positions(self):
+        from polysia.discovery_detail import public_detail
+        address = self.wallet["address"]
+        good = dict(timestamp=1796896617123, instrument_id=7, side="buy", price="1.25")
+        bad = [good|change for change in (dict(timestamp=True),dict(timestamp=-1),dict(timestamp=1.5),
+               dict(timestamp=10**30),dict(side=None),dict(side=""),dict(instrument_id=None),
+               dict(instrument_id=True),dict(price=None),dict(price=False),dict(price="-1"))]
+        def fetch(params, *, path):
+            self.assertEqual((params["address"],path),(address,"fills"))
+            if params.get("cursor")=="after-invalid":
+                return dict(data=[good,*bad,good|dict(side="sell")],more=False)
+            return dict(data=bad, more=True, cursor="after-invalid")
+        page=public_detail("perps",address,"activity",None,fetch)
+        self.assertEqual((page["rows"],page["next_cursor"]),([],"after-invalid"))
+        self.assertIn(f"({len(bad)})",page["reason"])
+        mixed=public_detail("perps",address,"activity",page["next_cursor"],fetch)
+        self.assertEqual([(r["action"],r["at"],r["market"]) for r in mixed["rows"]],
+                         [(s,"2026-12-10T09:56:57.123000+00:00","7") for s in ("buy","sell")])
+        self.assertIn(f"({len(bad)})",mixed["reason"])
+
+    def test_fill_continuations_are_transportable_or_null(self):
+        from polysia.discovery_detail import public_detail
+        fill = dict(timestamp=1796896617123,instrument_id=7,side="buy",price="0.5")
+        for more, cursor in ((False,0),(False,""),(True,False),(True,"next\npage"),(True,"\x7f"),(True,"a"*4097)):
+            with self.subTest(more=more,cursor=cursor), self.assertRaises(WorkspaceError) as failed:
+                public_detail("perps",self.wallet["address"],"activity",None,
+                              lambda *args,**kwargs:dict(data=[fill],more=more,cursor=cursor))
+            self.assertEqual(failed.exception.status,502)
+
+    def test_retry_incompatible_history_preserves_the_other_family_during_an_outage(self):
+        from datetime import UTC, datetime
+        from polysia.discovery_detail import public_detail
+
+        def series(address, predictions, combos):
+            point = SimpleNamespace(timestamp=datetime(2026, 12, 1, tzinfo=UTC),
+                                    realized_pnl=predictions, realized_combo_pnl=combos)
+            return SimpleNamespace(wallet=address, interval="1m", fidelity="1d", points=[point], source_fidelity="1d")
+
+        for failed, good, digit in (("predictions", "combos", "1"), ("combos", "predictions", "2")):
+            with self.subTest(failed=failed):
+                address = "0x" + digit * 40
+                initial = [Decimal("-1.09")] * 2
+                initial[int(failed == "combos")] = Decimal("1e129")
+                self.client.get_user_pnl = AsyncMock(side_effect=[
+                    series(address, *initial), TransportError("Unavailable"),
+                    series(address, Decimal("3.25"), Decimal("3.25"))])
+                first = public_detail(good, address, "history", None, None)
+                with self.assertRaises(WorkspaceError) as rejected:
+                    public_detail(failed, address, "history", None, None)
+                self.assertEqual(rejected.exception.status, 502)
+                with self.assertRaises(WorkspaceError) as offline:
+                    public_detail(failed, address, "history", None, None)
+                self.assertEqual(offline.exception.status, 503)
+                self.assertEqual(offline.exception.reason, "provider_unavailable")
+                sibling = public_detail(good, address, "history", None, None)
+                self.assertEqual(first, sibling)
+                self.assertFalse(sibling["stale"])
+                self.assertEqual(sibling["rows"][0]["value"], "-1.09")
+                corrected = public_detail(failed, address, "history", None, None)
+                self.assertEqual(corrected["rows"][0]["value"], "3.25")
+                self.assertEqual(self.client.get_user_pnl.await_count, 3)
+
+    def test_shared_provider_failure_preserves_each_callers_stale_history(self):
+        from concurrent.futures import Future, ThreadPoolExecutor
+        from threading import Event
+        from time import monotonic
+
+        key = ("wallet-pnl", self.wallet["address"], "1m", "1d", None)
+        data._cache[key] = (monotonic() - 70, {
+            "points": [], "observed_at": "2026-12-01T00:00:00Z", "stale": False,
+            "retry_projections": frozenset({"predictions"})})
+        entered, joined = Event(), Event()
+
+        class ObservedFlight(Future):
+            def result(self, timeout=None):
+                joined.set()
+                return super().result(timeout)
+
+        async def offline(_):
+            entered.set()
+            self.assertTrue(joined.wait(5))
+            raise TransportError("Unavailable")
+
+        with patch.object(data, "Future", ObservedFlight), ThreadPoolExecutor(2) as pool:
+            first = pool.submit(data.public_read, key, offline, projection="predictions")
+            self.assertTrue(entered.wait(5))
+            second = pool.submit(data.public_read, key, offline, projection="combos")
+            with self.assertRaises(WorkspaceError) as failed:
+                first.result(timeout=6)
+            self.assertEqual(failed.exception.status, 503)
+            result = second.result(timeout=6)
+            self.assertTrue(result["stale"])
+            self.assertEqual(result["observed_at"], "2026-12-01T00:00:00Z")
 
     def test_bad_rows_do_not_issue_a_continuation(self):
         for change in ({"wallet":"0x"+"2"*40},{"status":"CLOSED"},{"current_size":Decimal("NaN")},

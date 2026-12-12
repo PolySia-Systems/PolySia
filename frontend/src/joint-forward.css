@@ -1,21 +1,21 @@
 .forward-workspace {padding-block:2rem 3rem;overflow-wrap:anywhere}
 .forward-workspace h1 {margin-bottom:1.35rem}
-.forward-columns {display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:1rem;margin:1rem 0;align-items:start}
+.forward-columns {display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:clamp(1.25rem,4vw,3rem);margin:1rem 0;align-items:start}
 .forward-columns.equal {grid-template-columns:repeat(2,minmax(0,1fr))}
-.forward-panel,.forward-balance {background:var(--ps-paper);border:1px solid var(--ps-rule);border-radius:.8rem;padding:1.3rem;min-width:0}
+.forward-panel {border-top:1px solid var(--ps-rule);padding:1.25rem 0;min-width:0}
 .forward-workspace p {line-height:1.5;margin:.5rem 0 1rem}
 .forward-workspace small,.forward-panel li span {display:block;color:var(--ps-subtle);font-size:.875rem}
 .forward-workspace label {display:grid;gap:.3rem;margin-bottom:.85rem;font-weight:600}
-.forward-workspace select,.forward-workspace input {font:inherit;font-weight:400;background:var(--ps-paper);border:1px solid var(--ps-subtle);border-radius:.45rem;min-height:var(--ps-control-height);padding:.45rem .65rem;width:100%;min-width:0}
+.forward-workspace select,.forward-workspace input {font:inherit;font-weight:400;background:var(--ps-surface);border:1px solid var(--ps-subtle);border-radius:.45rem;min-height:var(--ps-control-height);padding:.45rem .65rem;width:100%;min-width:0}
 .forward-workspace select:focus-visible,.forward-workspace input:focus-visible,.forward-workspace summary:focus-visible {outline:3px solid var(--ps-iris);outline-offset:2px}
 .forward-workspace label small {font-weight:400}
 .forward-pair {display:grid;grid-template-columns:1fr 1fr;gap:1rem}
-.forward-workspace a {color:var(--ps-iris);text-decoration:underline;text-underline-offset:.2rem}
-.forward-workspace a,.forward-details summary {display:inline-flex;align-items:center;min-height:var(--ps-control-height)}
+.forward-workspace a:where(:not(.wallet-address *)) {color:var(--ps-iris);text-decoration:underline;text-underline-offset:.2rem}
+.forward-workspace a:where(:not(.wallet-address *)),.forward-details summary {display:inline-flex;align-items:center;min-height:var(--ps-control-height)}
 .forward-workspace li {list-style:none;padding:.55rem 0;border-bottom:1px solid var(--ps-rule)}
-.forward-balance {border:1px solid var(--ps-plum);padding:0 1.3rem 1.3rem;overflow:hidden}
-.forward-balance>div:first-child {margin:0 -1.3rem 1rem;background:var(--ps-plum);color:var(--ps-paper);padding:1rem 1.3rem}
-.forward-balance>div:first-child p {color:var(--ps-on-plum-muted);margin:.2rem 0 0;font-size:.85rem}
+.forward-balance {background:var(--ps-instrument);border-radius:var(--ps-radius);min-width:0;padding:0 1.3rem 1.3rem;overflow:hidden}
+.forward-balance>div:first-child {margin:0 -1.3rem 1rem;border-bottom:1px solid var(--ps-instrument-grid);color:var(--ps-instrument-ink);padding:1rem 1.3rem}
+.forward-balance>div:first-child p {color:var(--ps-instrument-subtle);margin:.2rem 0 0;font-size:.85rem}
 .forward-balance>p {max-width:70ch}
 .forward-ledger {display:flex;flex-wrap:wrap;gap:.8rem 2rem;margin:1rem 0}
 .forward-ledger dt {font-size:.87rem;color:var(--ps-subtle)}
@@ -26,7 +26,7 @@
 .forward-warning {background:var(--ps-caution-surface);color:var(--ps-caution);border-radius:.45rem;padding:.65rem .85rem;margin:.5rem 0}
 .forward-evidence {padding:.6rem 0;border-top:1px solid var(--ps-rule)}
 .forward-details summary {cursor:pointer;font-weight:600}
-@media(max-width:760px){.forward-columns,.forward-columns.equal,.forward-pair{grid-template-columns:1fr}.forward-pair{gap:0}.forward-panel{padding:1rem}}
+@media(max-width:760px){.forward-columns,.forward-columns.equal,.forward-pair{grid-template-columns:1fr}.forward-pair{gap:0}.forward-panel{padding:1rem 0}}
 
 .period-filters {display:flex;align-items:end;gap:1rem;flex-wrap:wrap;margin:1rem 0 1.5rem}
 .period-filters label {margin:0;min-width:0}
@@ -41,3 +41,8 @@
 .evidence-layout fieldset{border:0;min-width:0;padding:0}
 .evidence-layout fieldset legend{font-weight:600;margin-block:.6rem}
 .evidence-layout dd,.evidence-layout .wallet{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+
+.forward-workspace .run-actions {display:flex;align-items:center;gap:.7rem;flex-wrap:wrap}
+.forward-workspace .subline,.forward-workspace .hint {display:block;color:var(--ps-subtle);font-size:.875rem}
+.forward-workspace button:not([data-slot]) {min-height:var(--ps-control-height);padding:.45rem .8rem;border:1px solid var(--ps-input);border-radius:var(--control-radius);background:var(--ps-surface);cursor:pointer}
+.forward-workspace button:disabled {opacity:.55;cursor:default}

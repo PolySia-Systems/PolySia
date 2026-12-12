@@ -27,9 +27,14 @@ test("preview outage retains the verified rules, identity and draft inputs",asyn
   }
   outage=false;
   await page.getByRole("button",{name:"Retry preview"}).click();
-  await expect(page.locator("#preview")).toHaveText("Verified rules for 85.50 USD.");
+  await expect(page.locator(".preview-sheet")).toContainText("85.50 USD");
+  await page.getByText("Full strategy rules",{exact:true}).click();
+  await expect(page.locator(".rule-transcript p")).toHaveText("Verified rules for 85.50 USD.");
   await expect(page.locator("#editor")).toContainText(address);
   await page.getByRole("button",{name:"Close editor"}).click();
+  const discard=page.getByRole("dialog",{name:"Discard draft changes?"});
+  await expect(discard.getByRole("button",{name:"Keep editing"})).toBeFocused();
+  await discard.getByRole("button",{name:"Discard changes"}).click();
   await expect(origin).toBeFocused();
 });
 
@@ -62,6 +67,7 @@ test("saved selection leads to a sale-exit revision, independent copy and Shadow
   const copy=workspace.drafts.find(d=>d.name===name+" copy");
   expect([original.policy,copy.policy]).toEqual(["exit_on_later_sale","hold_to_resolution"]);
   expect(original.id).not.toBe(copy.id);
+  await page.getByRole("button",{name:"Close editor"}).click();
   await saved.getByRole("button",{name:"Edit"}).click();
   await expect(page.getByLabel("Exit rule")).toHaveValue("exit_on_later_sale");
   await expect(preview).toContainText("Partial fills");

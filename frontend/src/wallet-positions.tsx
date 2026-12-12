@@ -3,6 +3,7 @@ import type {WalletPositionPage} from "./generated/types";
 import {acceptsPage, source, type Wallet} from "./wallet-api";
 import {workspaceJson, WorkspaceRequestError} from "./workspace-request";
 import {Button} from "./components/ui/button";
+import {WalletMarketRules} from "./wallet-market-rules";
 
 type Destination = {index:number; cursor:string|null};
 export function Positions({wallet,first,disabled,onRemoved}:{wallet:Wallet;first:WalletPositionPage;disabled:boolean;onRemoved:()=>void}) {
@@ -47,10 +48,11 @@ export function Positions({wallet,first,disabled,onRemoved}:{wallet:Wallet;first
   return <section className="positions" aria-label="Open Predictions positions">
     <h3 ref={heading} tabIndex={-1}>Open Predictions positions · Page {index+1}</h3>
     <p className="scope">Polymarket shows active, non-archived markets with a 0.1-share minimum, highest current value first.</p>
-    <small><time dateTime={page.observed_at}>{source(page)}</time></small>
-    <dl>{page.items.map(row=><div key={row.asset_id} data-asset={row.asset_id}>
+    <small><time dateTime={page.observed_at}>{source(page)}</time> · {page.source}</small>
+    <dl className="position-list">{page.items.map(row=><div key={row.asset_id} data-asset={row.asset_id}>
       <dt>{row.title} · {row.outcome || "Unknown outcome"}{row.status === "REDEEMABLE" && " · Redeemable"}</dt>
-      <dd>{row.shares} shares · {row.value_usdc} USDC</dd>
+      <dd className="position-amount"><strong>{row.value_usdc} USDC</strong><span>{row.shares} shares</span></dd>
+      <dd className="position-market"><WalletMarketRules row={row}/></dd>
     </div>)}</dl>
     <p className="scope">{count} {count===1 ? "position" : "positions"} on this page. {page.limit_reached ? "The source limit was reached. More positions may exist."
       : page.more ? "More positions are available." : !index && !count ? "No positions matched this public view." : "The source returned no further page."}

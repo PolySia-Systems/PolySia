@@ -7,8 +7,8 @@ from urllib.parse import parse_qsl, urlsplit
 import psycopg
 
 from polysia import discovery_data as data, discovery_schema as store
-from polysia import diagnostics, explore, joint_workspace, release_request, selection_review, shadow_workspace, watch_accounts
-from polysia.workspace_http import WorkspaceError, unique_pairs
+from polysia import diagnostics, explore, joint_workspace, release_request, selection_review, shadow_workspace, wallet_positions, watch_accounts
+from polysia.workspace_http import WorkspaceError, local_host, same_workspace_origin, unique_pairs
 
 
 ROUTES = {"selection-review": "GET", "leaderboard": "GET", "trader": "GET", "workspace": "GET", "selection": "POST",
@@ -18,6 +18,7 @@ ROUTES = {"selection-review": "GET", "leaderboard": "GET", "trader": "GET", "wor
 WATCH_ROUTES = {"resolve-wallet":"GET", "watched":"GET", "watch-view":"GET", "watch-positions":"GET",
                 "watch":"POST", "unwatch":"POST"}
 ROUTES.update({"release-status":"GET", "release-request":"POST"})
+ROUTES["market-rules"] = "GET"
 ROUTES.update(WATCH_ROUTES)
 ROUTES.update(joint_workspace.ROUTES)
 ROUTES.update(shadow_workspace.ROUTES)
@@ -60,8 +61,8 @@ def _dispatch(handler, method, name):
         raise WorkspaceError(404, "Unknown API route.")
     if method != ROUTES[name]:
         raise WorkspaceError(405, "This method is unsupported for the requested resource.")
-    hosts = handler.headers.get_all("Host", [])
-    if len(hosts) != 1 or not re.fullmatch(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", hosts[0], re.I):
+    host = local_host(handler.headers)
+    if host is None:
         raise WorkspaceError(403, "Use the local PolySia SSH tunnel to reach the workspace.")
     if len(handler.path) > 8192:
         raise WorkspaceError(414, "The query is too long.")
@@ -70,8 +71,7 @@ def _dispatch(handler, method, name):
     except ValueError:
         raise WorkspaceError(400, "The query is invalid.")
     if method == "POST":
-        origins = handler.headers.get_all("Origin", [])
-        if len(origins) != 1 or origins[0].lower() != "http://" + hosts[0].lower():
+        if not same_workspace_origin(handler.headers, host):
             raise WorkspaceError(403, "Save changes from the same PolySia workspace tab.")
         _fields(query, ())
         body = _body(handler, 790528 if name == "joint-start" else 4096)
@@ -93,7 +93,7 @@ def _dispatch(handler, method, name):
         if name == "selection-edit":
             return store.edit_selection(body)
         if name == "research-shortlist":
-            return explore.shortlist(body)
+            return explore.shortlist(body, illustrations=handler.headers.get("X-PolySia-Entry-Illustrations") == "1")
         return store.update_settings(body)
     if name in joint_workspace.ROUTES:
         return joint_workspace.dispatch(name, query)
@@ -108,7 +108,9 @@ def _dispatch(handler, method, name):
         _fields(query, ())
         return release_request.notice()
     if name in explore.ROUTES:
-        return explore.dispatch(name, query)
+        return explore.dispatch(name, query, position_identity=handler.headers.get("X-PolySia-Position-Identity") == "1")
+    if name == "market-rules":
+        return wallet_positions.market_rules(query)
     if name == "selection-review":
         _fields(query, ("address",), ("address",))
         return selection_review.review(store.address_value(query["address"]))

@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import {useInfiniteQuery,useQuery} from "@tanstack/react-query";
-import {api,directory,drafts,isAccountId} from "./joint-forward-api";
+import {api,directory,replayDraftsQuery,isAccountId} from "./joint-forward-api";
 import {isJointReplayReport,isRecordedSource} from "./generated/validate.cjs";
 import type {JointReplayReport as Report} from "./generated/types";
 import {Navigation} from "./navigation";
@@ -53,7 +53,7 @@ export function JointReplay() {
   const list=useInfiniteQuery({queryKey:["shared-directory",replayMode],initialPageParam:null as string|null,
     queryFn:({signal,pageParam})=>directory(pageParam,signal,replayMode),getNextPageParam:p=>p.next});
   const accounts=list.data?.pages.flatMap(p=>p.accounts) || [];
-  const strategies=useQuery({queryKey:["replay-drafts"],queryFn:({signal})=>drafts(signal,true)});
+  const strategies=useQuery(replayDraftsQuery);
   const origin=useQuery({queryKey:["recorded-source",source],enabled:!!source,queryFn:async({signal})=>{
     if (!isAccountId(source)) throw new Error("Select a saved source run.");
     const value=await api("joint-source?run="+source,undefined,signal);

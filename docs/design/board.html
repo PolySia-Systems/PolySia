@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PolySia workspace identity</title>
+  <link rel="icon" href="../../polysia/static/favicon-32.png" type="image/png" sizes="32x32">
   <link rel="stylesheet" href="../../polysia/static/tokens.css">
   <style>
     @font-face { font-family:"DM Sans"; src:url(../../polysia/static/dm-sans.woff2); font-weight:100 1000 }
@@ -13,7 +14,8 @@
     header, .appearance, .wordmark { display:flex; flex-wrap:wrap; align-items:center; gap:.65rem }
     header { justify-content:space-between; border-bottom:1px solid var(--ps-rule); padding-bottom:1.2rem }
     h1,h2,p,figure { margin:0 }
-    h1 { font-size:clamp(1.7rem,5vw,2.4rem); letter-spacing:-.04em }
+    .wordmark img { width:9.5rem; height:auto }
+    [data-theme=dark] .wordmark-light, :root:not([data-theme=dark]) .wordmark-dark { display:none }
     h2 { font-size:1.3rem; letter-spacing:-.025em; margin-bottom:.65rem }
     section { margin:1.75rem 0 }
     .appearance, figcaption, footer { font-size:.875rem; color:var(--ps-subtle) }
@@ -31,14 +33,17 @@
 </head>
 <body><main>
   <header>
-    <div class="wordmark"><img src="../../polysia/static/mark.svg" width="36" height="36" alt=""><h1>PolySia</h1></div>
+    <h1 class="wordmark">
+      <img class="wordmark-light" src="../../polysia/static/lockup-on-light.svg" width="190" height="66" alt="PolySia">
+      <img class="wordmark-dark" src="../../polysia/static/lockup-on-dark.svg" width="190" height="66" alt="PolySia">
+    </h1>
     <label class="appearance">Board appearance
       <select id="theme"><option value="system">System</option><option value="dark">Dark</option><option value="light">Light</option></select>
     </label>
   </header>
   <section><h2>Workspace palette</h2>
     <ul>
-      <li><i style="--swatch:var(--ps-sidebar)"></i>Navigation</li>
+      <li><i style="--swatch:var(--ps-surface)"></i>Surface</li>
       <li><i style="--swatch:var(--ps-ink)"></i>Text</li>
       <li><i style="--swatch:var(--ps-iris)"></i>Action</li>
       <li><i style="--swatch:var(--ps-ring)"></i>Focus</li>
@@ -49,12 +54,12 @@
   </section>
   <section><h2>Discovery reference</h2>
     <div class="screens">
-      <figure><a href="evidence/discovery-dark-desktop.png"><img src="evidence/discovery-dark-desktop.png" width="1440" height="900" alt="Dark desktop Discovery with scoped rankings, metric definitions and comparison"></a><figcaption>Dark · 1440 × 900</figcaption></figure>
-      <figure><a href="evidence/discovery-light-phone.png"><img src="evidence/discovery-light-phone.png" width="375" height="812" alt="Light phone Discovery with wrapped navigation and a horizontally scrollable ranking table"></a><figcaption>Light · 375 × 812</figcaption></figure>
+      <figure><a href="evidence/discovery-dark-desktop.png"><img src="evidence/discovery-dark-desktop.png" width="1440" alt="Dark desktop Discovery with scoped rankings, a signed PnL distribution and trader comparison"></a><figcaption>Dark · 1440 × 950</figcaption></figure>
+      <figure><a href="evidence/discovery-light-phone.png"><img src="evidence/discovery-light-phone.png" width="390" alt="Light phone Discovery with compact navigation and exact identity and PnL in a stacked table row"></a><figcaption>Light · 390 × 844</figcaption></figure>
     </div>
   </section>
-  <footer>Approved early composition with controlled data on the installed research screen.
-    <a href="direction-dark.png">Owner’s Dark direction</a> · <a href="identity.md">Identity, evidence and asset sources</a>
+  <footer>Reference captures from the built workspace replaying public weekly Predictions standings captured with the same public responses as the earlier reference.
+    <a href="identity.md">Identity, evidence and asset sources</a>
   </footer>
 </main>
 <script>

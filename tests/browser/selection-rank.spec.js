@@ -131,10 +131,10 @@ test("opening a saved workspace defers leaderboard reads until Discovery is visi
   await expect(page.getByText("Open Strategy Builder from a saved Predictions trader to create a draft.")).toBeVisible();
   expect(reads).toEqual([]);
   await page.getByRole("link", { name: "Discovery", exact: true }).click();
-  await expect(page.getByText("No ranked traders returned for this scope. Search for a public profile above.")).toBeVisible();
+  await expect(page.getByRole("region",{name:"Public rankings"}).getByText("No traders were returned for these filters. Change a filter or search for a public profile.")).toBeVisible();
   expect(reads).toEqual(["month"]);
   await page.getByRole("link", { name: "Saved workspace", exact: true }).click();
   await page.getByRole("link", { name: "Discovery", exact: true }).click();
-  await expect(page.getByText("No ranked traders returned for this scope. Search for a public profile above.")).toBeVisible();
+  await expect(page.getByRole("region",{name:"Public rankings"}).getByText("No traders were returned for these filters. Change a filter or search for a public profile.")).toBeVisible();
   expect(reads).toEqual(["month","month"]);
 });

@@ -1,0 +1,16 @@
+{
+  "type": ["object", "null"],
+  "description": "One captured fixed-entry conversion at a matching executable ask. Requested shares round down to hundredths and assumed fees round up to millionths of a simulated USD. Visible depth can limit a fill.",
+  "properties": {
+    "source_at": {"type": "string", "format": "date-time"},
+    "ask_usd_per_share": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
+    "requested_shares": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
+    "gross_usd": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
+    "assumed_fee_usd": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
+    "reserve_usd": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
+    "minimum_shares": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
+    "ask_depth_shares": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"}
+  },
+  "required": ["source_at", "ask_usd_per_share", "requested_shares", "gross_usd", "assumed_fee_usd", "reserve_usd", "minimum_shares", "ask_depth_shares"],
+  "additionalProperties": false
+}

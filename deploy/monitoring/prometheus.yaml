@@ -1,0 +1,16 @@
+global:
+  scrape_interval: 30s
+  scrape_timeout: 4s
+otlp:
+  promote_resource_attributes: [service.name, service.version, deployment.environment.name, polysia.mode]
+scrape_configs:
+  - job_name: monitoring
+    static_configs:
+      - targets: ["metrics:9090", "logs:9428", "traces:10428"]
+  - job_name: collector
+    static_configs:
+      - targets: ["collector-diagnostics:8888"]
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'otelcol_exporter_(queue_(size|capacity)|(enqueue_failed|send_failed|sent)_(spans|log_records|metric_points))'
+        action: keep

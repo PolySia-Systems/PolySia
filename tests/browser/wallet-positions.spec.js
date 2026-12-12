@@ -45,7 +45,9 @@ test("Wallet positions retain the prior page through failure and navigate by key
     await expect(panel).toContainText("Birch market 3");
     await expect(panel).toContainText("0.1-share minimum, highest current value first");
     await expect(panel).toContainText("Birch market 2 · Yes · Redeemable");
-    await expect(panel).toContainText("200.0000000000000000001 shares · 0.00000000000000000017 USDC");
+    const amount=panel.locator(".position-amount").first();
+    await expect(amount.locator("strong")).toHaveText("0.00000000000000000017 USDC");
+    await expect(amount.locator("span")).toHaveText("200.0000000000000000001 shares");
     await expect(next).toHaveCount(0);
     expect(attempts).toBe(2);
     for(const width of [320,390,1366]) {
@@ -104,6 +106,102 @@ test("a late continuation cannot overwrite a newly selected wallet",async({page}
   await expect(page.getByRole("heading",{name:"Elm",exact:true})).toBeVisible();
   await expect(panel).toContainText("Elm market 1");
   await expect(panel).not.toContainText("Birch");
+});
+
+test("copy and manual selection belong to the displayed watched wallet",async({page})=>{
+  await setup(page);
+  await page.setViewportSize({width:390,height:844});
+  await page.goto("/accounts");
+  const detail=page.locator("#wallet-detail"),copy=detail.getByRole("button",{name:"Copy wallet address"});
+  await page.context().grantPermissions(["clipboard-read","clipboard-write"]);
+  await copy.press("Enter");
+  await expect(detail).toContainText("Wallet address copied.");
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(wallets[0].address);
+  await page.getByRole("button",{name:"Elm",exact:true}).press("Enter");
+  await expect(detail).not.toContainText("Wallet address copied.");
+  await expect(detail.getByRole("link",{name:"PolygonScan"})).toHaveCount(0);
+  await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:undefined}));
+  await copy.press("Enter");
+  await expect(detail).toContainText("Address selected. Use your device’s Copy command.");
+  expect(await page.evaluate(()=>window.getSelection().toString())).toBe(wallets[1].address);
+  await expect(detail.locator(".wallet-address code")).toBeFocused();
+});
+
+test("market rules stay with the exact held outcome through failure, retry and wallet change",async({page},info)=>{
+  const identity=(n)=>({slug:"close-vote-"+n,asset_id:String(n),condition_id:"0x"+String(n).repeat(64)});
+  const items=receipt(wallets[0]).items.map((row,i)=>({...row,title:"Will the vote pass?",market_identity:identity(i+1),outcome:i?"No":"Yes"}));
+  const exact="Resolves under the final certified vote.\n\nA tie resolves 50–50.";
+  await setup(page);
+  await page.route("**/api/watch-view?*",r=>{
+    const wallet=wallets.find(w=>w.id===new URL(r.request().url()).searchParams.get("id"));
+    return r.fulfill({json:{...wallet,portfolio:{unavailable:true},positions:{...receipt(wallet),items:wallet===wallets[0]?items:[
+      {...items[0],title:"Other wallet’s holding",market_identity:{...identity(1),asset_id:"2"}}
+    ]}}});
+  });
+  let fault="",release,started;
+  const held=new Promise(resolve=>{release=resolve}),arrived=new Promise(resolve=>{started=resolve});
+  const requests=[],writes=[];
+  page.on("request",r=>{if(r.method()==="POST")writes.push(r.url())});
+  await page.route("**/api/market-rules?*",async r=>{
+    const tuple=Object.fromEntries(new URL(r.request().url()).searchParams);
+    requests.push(tuple);
+    const row=items.find(i=>i.asset_id===tuple.asset_id);
+    expect(tuple).toEqual(row.market_identity);
+    if(fault==="delay"){started();await held}
+    if(fault==="outage" || fault==="missing")return r.fulfill({status:fault==="outage"?503:404,json:{error:"Source unavailable"}});
+    const result={...tuple,outcome:row.outcome,question:row.title,rules:exact,closed:false,scheduled_end:stamp,
+      source_url:"https://gamma-api.polymarket.com/markets/slug/"+tuple.slug,source:"Polymarket Gamma market",observed_at:stamp,stale:false};
+    if(fault==="outcome") result.outcome="No";
+    if(fault==="token") result.asset_id="2";
+    if(fault==="link") result.source_url="https://gamma-api.polymarket.com/markets/slug/other";
+    if(fault==="stale") result.stale=true;
+    return r.fulfill({json:result});
+  });
+  await page.goto("/accounts");
+  const panel=page.getByRole("region",{name:"Open Predictions positions"});
+  const first=panel.getByRole("button",{name:"Market rules for Will the vote pass? · Yes",exact:true});
+  await expect(first).toBeVisible();
+  expect(requests).toEqual([]);
+  await first.press("Enter");
+  const dialog=page.getByRole("dialog",{name:items[0].title});
+  await expect(dialog.locator(".rules-text")).toHaveText(exact);
+  await expect(dialog.getByRole("link",{name:"Polymarket Gamma market"})).toHaveAttribute("href","https://gamma-api.polymarket.com/markets/slug/close-vote-1");
+  await dialog.getByText("Market identifiers",{exact:true}).click();
+  await expect(dialog).toContainText(identity(1).condition_id);
+  for(const [width,theme] of [[1440,"light"],[390,"dark"],[320,"light"]]){
+    await page.setViewportSize({width,height:844});
+    await page.emulateMedia({colorScheme:theme,reducedMotion:"reduce"});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    const audit=await new AxeBuilder({page}).include("dialog").withTags(["wcag2a","wcag2aa","wcag21aa"]).analyze();
+    expect(audit.violations).toEqual([]);
+    await page.screenshot({path:info.outputPath("rules-"+theme+"-"+width+".png")});
+  }
+  fault="outage";
+  await dialog.getByRole("button",{name:"Refresh market rules"}).click();
+  await expect(dialog).toContainText("temporarily unavailable");
+  await expect(dialog).toContainText("Last available result");
+  await expect(dialog.locator(".rules-text")).toHaveText(exact);
+  for(const failure of ["outcome","token","link","missing"]){
+    fault=failure;await dialog.getByRole("button",{name:"Retry market rules"}).press("Enter");
+    await expect(dialog).toContainText(failure==="missing"?"no longer supplies":"did not verify");
+    await expect(dialog.locator(".rules-text")).toHaveCount(0);
+    await expect(dialog.getByRole("link")).toHaveCount(0);
+  }
+  fault="stale";await dialog.getByRole("button",{name:"Retry market rules"}).press("Enter");
+  await expect(dialog).toContainText("Last available result");await expect(dialog.locator(".rules-text")).toHaveText(exact);
+  await page.keyboard.press("Escape");await expect(first).toBeFocused();
+  fault="delay";
+  await panel.getByRole("button",{name:"Market rules for Will the vote pass? · No"}).press("Enter");await arrived;
+  await expect(page.getByRole("dialog")).not.toContainText(exact);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button",{name:wallets[1].label,exact:true}).press("Enter");
+  release();
+  await expect(panel).toContainText("Other wallet’s holding");
+  await expect(panel.getByRole("button",{name:/Market rules/})).toHaveCount(0);
+  await expect(panel).toContainText("Market identity unavailable");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(requests.at(-1)).toEqual(identity(2));
+  expect(writes).toEqual([]);
 });
 
 test("returning viewer opens two real Predictions position pages", {tag:"@public-provider"}, async({page},info)=>{

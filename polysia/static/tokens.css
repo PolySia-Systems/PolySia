@@ -1,23 +1,23 @@
 :root {
-  color-scheme: light;
-  --ps-canvas:#f3f5f8; --ps-surface:#fff; --ps-ink:#17263a;
-  --ps-subtle:#4e6073; --ps-rule:#cbd4df; --ps-muted:#eaf0f6;
-  --ps-iris:#314eaa; --ps-on-action:#fff; --ps-lavender:#e4ebff;
-  --ps-sidebar:#142337; --ps-sidebar-ink:#e7eefb; --ps-sidebar-muted:#bdcbe1; --ps-sidebar-current:#2c4363;
-  --ps-success:#146447; --ps-success-surface:#def1e9; --ps-caution:#76450c; --ps-caution-surface:#fff0d6;
-  --ps-danger:#aa303e; --ps-gain:#12694e; --ps-loss:#a42e40; --ps-chart:#245eac;
-  --ps-overlay:rgb(10 23 38 / 50%); --ps-ring:#3757cf; --ps-input:#8898ab;
-  --ps-paper:var(--ps-surface); --ps-plum:var(--ps-sidebar); --ps-on-plum-muted:var(--ps-sidebar-muted);
-  --ps-font:"DM Sans",system-ui,sans-serif; --ps-mono:ui-monospace,Consolas,monospace;
-  --ps-control-height:2.75rem; --ps-radius:.65rem; --ps-rail:12.75rem;
+  color-scheme:light; --ps-mono:ui-monospace,Consolas,monospace;
+  --ps-success:var(--ps-gain); --ps-danger:var(--ps-loss); --ps-success-surface:#e3f3eb;
+  --ps-canvas:#fdfdfe; --ps-surface:#fff; --ps-muted:#f1f2f7; --ps-ink:#202038;
+  --ps-subtle:#58596f; --ps-rule:#dadae5; --ps-input:#828297; --ps-iris:#543eb6;
+  --ps-on-action:#fff; --ps-lavender:#eae6fa; --ps-chart:#7052c7; --ps-ring:#6045bd;
+  --ps-gain:#08704e; --ps-loss:#aa3650; --ps-caution:#754709; --ps-caution-surface:#fff2d6;
+  --ps-overlay:rgb(8 19 39 /.56);  --ps-radius:12px;
+  --space-1:.25rem; --space-2:.5rem; --space-3:.75rem; --space-4:1rem; --space-5:1.25rem;
+  --space-6:1.5rem; --ps-page-pad:clamp(1rem,3.8vw,4.2rem); --control-radius:8px;
+  --ps-instrument-negative:#ae4d65; --ps-instrument:#eeebf7; --ps-instrument-ink:#30233f; --ps-instrument-subtle:#61556d;
+  --ps-instrument-grid:#d9d3e6; --ps-instrument-bar:#9781c0; --ps-instrument-active:#57388e;
+  --ps-control-height:44px; --ps-font:"DM Sans",system-ui,sans-serif;
 }
 :root[data-theme=dark] {
-  color-scheme:dark;
-  --ps-canvas:#0f1822; --ps-surface:#16222f; --ps-ink:#ecf2f8;
-  --ps-subtle:#adc0d3; --ps-rule:#34465a; --ps-muted:#202f40;
-  --ps-iris:#a5bdff; --ps-on-action:#142443; --ps-lavender:#283c5a;
-  --ps-sidebar:#0d1520; --ps-sidebar-ink:#eef4fc; --ps-sidebar-muted:#a8bbce; --ps-sidebar-current:#243b58;
-  --ps-success:#86dcb6; --ps-success-surface:#1c3b34; --ps-caution:#ffd28a; --ps-caution-surface:#3d3224;
-  --ps-danger:#ff9ba7; --ps-gain:#7addb1; --ps-loss:#ffa1b2; --ps-chart:#8fbcff;
-  --ps-overlay:rgb(0 6 14 / 70%); --ps-ring:#a8c8ff; --ps-input:#70869c;
+  color-scheme:dark; --ps-success-surface:#1c342e;
+  --ps-canvas:#11121b; --ps-surface:#191b27; --ps-muted:#232533; --ps-ink:#f3f2fb;
+  --ps-subtle:#b2b1c6; --ps-rule:#38394c; --ps-input:#717188; --ps-iris:#c3b4ff;
+  --ps-on-action:#231748; --ps-lavender:#33294d; --ps-chart:#b19bff; --ps-ring:#ccbdff;
+  --ps-gain:#82dfb8; --ps-loss:#ff9daf; --ps-caution:#ffdb99; --ps-caution-surface:#3a3123;
+  --ps-overlay:rgb(4 4 14 /.76); --ps-instrument-negative:#ffafbe; --ps-instrument:#282237; --ps-instrument-ink:#faf6ff;
+  --ps-instrument-subtle:#d0c8e2; --ps-instrument-grid:#51465e; --ps-instrument-bar:#b59bdb; --ps-instrument-active:#f5e4ff;
 }

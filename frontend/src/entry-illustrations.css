@@ -1,0 +1,7 @@
+.entry-illustration {margin-block:.85rem;padding-block:.7rem;border-block-start:1px solid var(--ps-rule);min-width:0}
+.entry-illustration dl {display:grid;gap:.22rem}
+.entry-illustration dl>div {display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:.65rem;align-items:baseline}
+.entry-illustration dt,.entry-illustration dd {margin:0;overflow-wrap:anywhere}
+.entry-illustration dd {font-variant-numeric:tabular-nums}
+.entry-illustration p {overflow-wrap:anywhere}
+.assessment-reason { white-space: pre-line; }

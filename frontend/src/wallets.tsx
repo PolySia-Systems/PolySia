@@ -4,6 +4,7 @@ import {Eye, RefreshCw} from "lucide-react";
 import {Navigation} from "./navigation";
 import {Button} from "./components/ui/button";
 import {WalletLookup} from "./wallet-lookup";
+import {WalletAddress} from "./wallet-address";
 import {WalletList} from "./wallet-overview";
 import {Positions} from "./wallet-positions";
 import {message, readReport, source, type PublicReport, type Wallet} from "./wallet-api";
@@ -36,12 +37,12 @@ function WalletDetails({wallet,onRemoved,onRemove,removing}:{wallet:Wallet;onRem
   const notice = query.isError ? message(query.error) : query.isFetching ? "Reading the public portfolio…" : report?.notice;
   return <section id="wallet-detail" className="account-sheet" aria-labelledby="selected-wallet">
     <h2 id="selected-wallet" tabIndex={-1}>{wallet.label}</h2>
-    <code className="full-address">{wallet.address}</code>
+    <WalletAddress address={wallet.address}/>
     <p className="scope authority">Ownership unverified · Trading disabled</p>
     {report && <div className="portfolio-value">
       <h3>Public position value</h3>
       <div>{report.portfolio ? <><strong>{report.portfolio.usdc} USDC</strong>
-        <time dateTime={report.portfolio.observed_at}>{source(report.portfolio)}</time></> : "Value unavailable"}</div>
+        <small><time dateTime={report.portfolio.observed_at}>{source(report.portfolio)}</time> · {report.portfolio.source}</small></> : "Value unavailable"}</div>
       <p className="scope">Spendable cash and private orders require authenticated access.</p>
     </div>}
     <p role="status" className="detail-notice">{notice}</p>

@@ -1,7 +1,7 @@
 """On-demand, independent public wallet panels. No account session or private portfolio access."""
 
-from datetime import UTC, datetime
-from decimal import Decimal
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal, DecimalException
 import re
 
 from polymarket.errors import UnexpectedResponseError
@@ -27,7 +27,56 @@ def detail_row(label, value=None, unit=None, at=None, market=None, action=None):
                 at=at.isoformat() if at else None, market=market, action=action)
 
 
-def public_detail(family, address, panel, cursor, perps_get):
+def activity_row(item, address):
+    wallet = getattr(item, "wallet", None)
+    if not isinstance(wallet, str) or not wallet.strip():
+        return None
+    if wallet.lower() != address:
+        raise UnexpectedResponseError("Activity belongs to a different wallet")
+    kind = getattr(item, "type", None)
+    if not isinstance(kind, str) or not kind.strip():
+        return None
+    stamp = getattr(item, "timestamp", None)
+    if stamp is not None and (not isinstance(stamp, datetime) or stamp.utcoffset() is None):
+        return None
+    cash = getattr(item, "amount", None)
+    market = getattr(item, "outcome", None) or getattr(item, "condition_id", None)
+    row = detail_row(getattr(item, "title", None) or kind, cash, "USDC" if cash is not None else None,
+                     stamp, str(market) if market else None, getattr(item, "side", None) or kind)
+    return dict(row, event_kind=kind)
+
+
+def fill_row(item):
+    if not isinstance(item, dict):
+        return None
+    stamp, side, instrument = item.get("timestamp"), item.get("side"), item.get("instrument_id")
+    if (type(stamp) is not int or stamp < 0 or not isinstance(side, str) or side.lower() not in ("buy", "sell")
+            or not ((type(instrument) is int and instrument >= 0) or (isinstance(instrument, str) and instrument.strip()))):
+        return None
+    price = item.get("price")
+    if type(price) not in (int, float, str, Decimal):
+        return None
+    try:
+        value = amount(price)
+        if Decimal(value) <= 0:
+            return None
+        at = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=stamp)
+    except (DecimalException, OverflowError, UnexpectedResponseError):
+        return None
+    return dict(label="Perps fill", value=value, unit="USD", at=at.isoformat(), market=str(instrument),
+                action=side, event_kind="fill")
+
+
+def activity_coverage(total, rows, ceiling=False):
+    notes = []
+    if total > len(rows):
+        notes.append(f"Activity records with incomplete source evidence omitted from this page ({total-len(rows)}).")
+    if ceiling:
+        notes.append("Provider page ceiling reached.")
+    return " ".join(notes) or None
+
+
+def public_detail(family, address, panel, cursor, perps_get, *, position_identity=False):
     if panel not in ("activity","positions","closed","history","statistics"):
         raise WorkspaceError(400, "Choose an activity, positions, closed positions or history panel.")
     scope = dict(family=family, address=address, panel=panel)
@@ -50,6 +99,9 @@ def public_detail(family, address, panel, cursor, perps_get):
         page = position_page({"id": "public-profile", "address":address}, cursor)
         rows = [detail_row(item["title"], item["shares"], "shares", market=item["outcome"], action=item["status"])
                 for item in page["items"]]
+        if position_identity:
+            for row, item in zip(rows, page["items"], strict=True):
+                row.update(asset_id=item["asset_id"], market_identity=item.get("market_identity"))
         return dict(scope, rows=rows, next_cursor=page["next_cursor"], coverage="Open outcome rows on this page.",
                     reason="Provider page ceiling reached." if page["limit_reached"] else None,
                     **{k: page[k] for k in ("source","observed_at","stale")})
@@ -57,20 +109,30 @@ def public_detail(family, address, panel, cursor, perps_get):
     if family == "perps":
         return perps_detail(scope, cursor, prefix, perps_get)
 
-    async def fetch(client):
-        if panel == "history":
+    if panel == "history":
+        async def fetch_history(client):
             series = await client.get_user_pnl(user=address, interval="1m", fidelity="1d")
             if series.wallet.lower() != address or series.interval != "1m" or series.fidelity != "1d":
                 raise UnexpectedResponseError("PnL time series identity or interval mismatch")
-            points = series.points
-            if len(points) > 35 or len({p.timestamp for p in points}) != len(points):
+            if len(series.points) > 35 or len({p.timestamp for p in series.points}) != len(series.points):
                 raise UnexpectedResponseError("Cumulative series contains duplicate or excess time points")
-            field = "realized_combo_pnl" if family == "combos" else "realized_pnl"
-            rows = [detail_row("Cumulative realized PnL", getattr(p,field), "USDC", p.timestamp)
-                    for p in sorted(points,key=lambda p:p.timestamp)]
-            coverage = (f"One-month view, source fidelity {series.source_fidelity}. Wallet cumulative realized "
-                        + ("Combos only." if family == "combos" else "PnL including Combos."))
-            return dict(rows=rows, next_cursor=None, coverage=coverage, reason=None)
+            return dict(points=sorted(series.points, key=lambda p: p.timestamp), fidelity=series.source_fidelity)
+
+        key = ("wallet-pnl", address, "1m", "1d", None)
+        series = data.public_read(key, fetch_history, projection=family)
+        field = "realized_combo_pnl" if family == "combos" else "realized_pnl"
+        try:
+            rows = [detail_row("Cumulative realized PnL", getattr(p, field), "USDC", p.timestamp)
+                    for p in series["points"]]
+        except UnexpectedResponseError as error:
+            data.retry_pnl_projection(key, series, family)
+            raise WorkspaceError(502, "The provider returned an unsupported public PnL amount.") from error
+        coverage = (f"One-month view, source fidelity {series['fidelity']}. Wallet cumulative realized "
+                    + ("Combos only." if family == "combos" else "PnL including Combos."))
+        return dict(scope, rows=rows, next_cursor=None, coverage=coverage, reason=None,
+                    **{k: series[k] for k in ("source", "observed_at", "stale")})
+
+    async def fetch(client):
         if panel == "activity":
             if family == "combos":
                 query = client.list_combo_activity(user=address, page_size=data.PAGE_SIZE)
@@ -86,17 +148,17 @@ def public_detail(family, address, panel, cursor, perps_get):
             query = client.list_positions(user=address,status="CLOSED",page_size=data.PAGE_SIZE)
             coverage = "Closed outcome rows on this page. Values are realized position PnL."
         page = await (query.from_cursor(cursor) if cursor else query).first_page()
-        if len(page.items) > data.PAGE_SIZE or any(p.wallet.lower() != address for p in page.items):
+        if len(page.items) > data.PAGE_SIZE:
+            raise UnexpectedResponseError("Invalid wallet evidence page")
+        if panel == "activity":
+            rows = [row for item in page.items if (row := activity_row(item, address)) is not None]
+            return dict(rows=rows, next_cursor=data.page_cursor(page,cursor), coverage=coverage,
+                        reason=activity_coverage(len(page.items), rows, page.limit_reached))
+        if any(p.wallet.lower() != address for p in page.items):
             raise UnexpectedResponseError("Invalid wallet evidence page")
         rows = []
         for p in page.items:
-            if panel == "activity":
-                cash = getattr(p,"amount",None)
-                kind = str(p.type)
-                action = str(getattr(p,"side",kind))
-                rows.append(detail_row(getattr(p,"title",None) or kind, cash, "USDC" if cash is not None else None,
-                                       p.timestamp, getattr(p,"outcome",None) or str(getattr(p,"condition_id","")) or None, action))
-            elif family == "combos":
+            if family == "combos":
                 if p.status not in statuses:
                     raise UnexpectedResponseError("Combo lifecycle state differs from requested filter")
                 rows.append(detail_row(p.outcome_label,p.current_size,"shares",p.updated_at,p.condition_id,str(p.status)))
@@ -130,12 +192,16 @@ def perps_detail(scope, cursor, prefix, perps_get):
                 rows = [detail_row(p["symbol"],p["unrealized_pnl"],"USD",stamp,str(p["instrument_id"]),"Open position")
                         for p in raw["positions"]]
                 return dict(rows=rows,next_cursor=None,coverage="Public open positions at the provider snapshot. Values are unrealized PnL.",reason=None)
-            rows = [detail_row("Perps fill",p["price"],"USD",datetime.fromtimestamp(p["timestamp"]/1000,UTC),
-                               str(p["instrument_id"]),p["side"]) for p in raw["data"]]
+            items = raw["data"]
+            if not isinstance(items, list):
+                raise ValueError("Invalid fill page")
+            rows = [row for item in items if (row := fill_row(item)) is not None]
             following = raw.get("cursor")
-            if type(raw["more"]) is not bool or bool(following) != raw["more"] or (following and (following==cursor or not rows)):
+            if (type(raw["more"]) is not bool or (following is not None) != raw["more"] or
+                    (following is not None and (not data.valid_cursor(following) or following==cursor or not items))):
                 raise ValueError("Invalid continuation")
-            return dict(rows=rows,next_cursor=following,coverage="Public fill history for this address. Values are fill prices per instrument unit.",reason=None)
+            return dict(rows=rows,next_cursor=following,coverage="Public fill history for this address. Values are fill prices per instrument unit.",
+                        reason=activity_coverage(len(items), rows))
         except (ValueError,TypeError,KeyError,OverflowError,OSError) as exc:
             raise UnexpectedResponseError("Incompatible Perps wallet details") from exc
 

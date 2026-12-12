@@ -4,13 +4,15 @@ version = "0.1.0"
 requires-python = "==3.14.10"
 dependencies = [
     "nautilus-trader==2.0.0rc10",
-    "polymarket-client==0.21.0",
+    "polymarket-client==0.23.0",
+    "opentelemetry-exporter-otlp-proto-http==1.46.1",
     "opentelemetry-sdk==1.46.1",
     "structlog==26.1.0",
     "psycopg[binary]==3.3.9",
 ]
 
 [dependency-groups]
+test = ["hypothesis==6.170.40"]
 operator = ["rich==15.0.0"]
 
 [tool.uv]

@@ -1,6 +1,6 @@
 """The public-sale trigger uses follower holdings and observed native L2 liquidity."""
 
-import os
+from tests.qa_database import database_enabled
 import unittest
 from decimal import Decimal
 from unittest.mock import patch
@@ -27,7 +27,7 @@ def trade(i, side, *, source=None, asset="11", liquidity="10", shares="0.01", **
             "source_ms": observed, "received_ms": arrived, "book": book, **changes}
 
 
-@unittest.skipUnless(os.getenv("POLYSIA_SHADOW_TEST_DB") == "1", "requires isolated PostgreSQL")
+@unittest.skipUnless(database_enabled("POLYSIA_SHADOW_TEST_DB"), "requires isolated PostgreSQL")
 class LaterSale(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

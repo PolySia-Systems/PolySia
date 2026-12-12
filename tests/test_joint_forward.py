@@ -1,7 +1,7 @@
 """Forward public-reader, PostgreSQL and native IOC boundaries of a shared account."""
 
 import asyncio
-import os
+from tests.qa_database import database_enabled
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -32,7 +32,7 @@ def trade(i, side, wallet, when, depth, asset="11"):
                      "hash":f"book-{i}", "source_ms":when-20, "received_ms":when}}
 
 
-@unittest.skipUnless(os.getenv("POLYSIA_SHADOW_TEST_DB") == "1", "requires isolated PostgreSQL")
+@unittest.skipUnless(database_enabled("POLYSIA_SHADOW_TEST_DB"), "requires isolated PostgreSQL")
 class Forward(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

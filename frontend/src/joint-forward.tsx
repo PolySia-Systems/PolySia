@@ -2,7 +2,7 @@ import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
 import {useInfiniteQuery,useQuery,useQueryClient} from "@tanstack/react-query";
 import {Button} from "./components/ui/button";
 import {Navigation} from "./navigation";
-import {accountUrl,control,createAccount,directory,drafts,readAccount,isAccountId,type Control,type CreateInput} from "./joint-forward-api";
+import {accountUrl,control,createAccount,directory,forwardDraftsQuery,readAccount,isAccountId,type Control,type CreateInput} from "./joint-forward-api";
 import type {JointForwardReport,SavedDraft} from "./generated/types";
 import "./joint-forward.css";
 
@@ -36,7 +36,7 @@ function Setup() {
     focusAfterLoad.current={offset:accounts.length,trigger};
     void list.fetchNextPage();
   }
-  const options=useQuery({queryKey:["forward-drafts"],queryFn:({signal})=>drafts(signal)});
+  const options=useQuery(forwardDraftsQuery);
   const [picked,setPicked]=useState(["",""]);
   const [cash,setCash]=useState("");
   const [cap,setCap]=useState("");
@@ -163,7 +163,7 @@ function Detail({id}:{id:string}) {
         state.supervised ? "Public monitoring enabled" : "Public monitoring off"}</h2><p>{id}</p></div>
         <p>{state.restore_hold ? "Review the allocations and pending commitments below before releasing this account."
           : !state.supervised ? "Enable monitoring to read new public activity. Each strategy requires a separate decision to resume entries."
-          : "The worker checks new public activity. Review each strategy’s entry status below."}</p>
+          : "The worker checks new public activity. Stopping monitoring pauses both strategies and cancels any pending simulated buy. Existing positions stay open."}</p>
         <Summary entries={[["Shared cash",usd(state.cash_usd)],["Spendable",usd(report.shared_spendable_usd)],["Reserved",usd(report.reserved_usd)],
           ["Fees paid",usd(state.fees_usd)],["Per-outcome limit",usd(report.request.asset_cap_usd)]]}/>
         {Object.entries(state.disputes || {}).map(([asset, dispute])=><p className="forward-warning" key={asset}>

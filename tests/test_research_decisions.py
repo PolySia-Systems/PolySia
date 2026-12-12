@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from threading import Event
 from types import SimpleNamespace
-import os
+from tests.qa_database import database_enabled
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -31,6 +31,84 @@ def sample(**book):
 
 
 class ResearchDecisions(unittest.TestCase):
+    def test_rejection_reports_measured_values_and_source_clocks(self):
+        source_at = datetime.fromtimestamp((NOW-60)/1000, UTC).isoformat()
+        for state, entry, status, facts in (
+            (sample(ask="0.51"), "5", "no_match",
+             ("0.51 USD/share", "0.5 USD/share", "0.01 USD/share", "0 USD/share",
+              sample()["trade_at"], source_at)),
+            (sample(), "2.52", "no_match",
+             ("2.52 USD", "4.99 shares", "5 shares", source_at)),
+            (sample(depth="4.99", ask_size="4.99"), "5", "no_match",
+             ("4.99 shares", "5 shares", "shortlist requires visible depth", "could fill partially", source_at)),
+            (sample(source_ms=NOW-30001, received_ms=NOW+1), "5", "insufficient_evidence",
+             ("Quote timestamp", "Receipt timestamp", "follows the decision", "30000 ms",
+              *(datetime.fromtimestamp((NOW+offset)/1000, UTC).isoformat() for offset in (-30001, -1, 1)))),
+        ):
+            with self.subTest(state=state, entry=entry):
+                verdict, reason, quote = explore.evaluate_sample(state, entry, "hold_to_resolution", NOW)
+                self.assertEqual(verdict, status)
+                self.assertIsNone(quote)
+                for fact in facts:
+                    self.assertIn(fact, reason)
+
+    def test_expired_observation_records_its_original_decision_clock_and_measured_age(self):
+        state = sample(source_ms=NOW-30001)
+        first = explore.evaluate_sample(state, "5", "hold_to_resolution", NOW)
+        second = explore.evaluate_sample(state, "5", "hold_to_resolution", NOW+1000)
+        self.assertEqual(first[0], "insufficient_evidence")
+        self.assertIn("age 30001 ms", first[1])
+        self.assertIn("age 31001 ms", second[1])
+        self.assertNotEqual(first[1],second[1])
+        self.assertEqual(first,explore.evaluate_sample(state, "5", "hold_to_resolution", NOW))
+
+    def test_fresh_clocks_explain_each_failed_receipt_order(self):
+        for source, received, trade, expected in (
+            (-15, -9, -3, ("6 ms before the leader trade",)),
+            (-7, -9, -14, ("2 ms before the quote source",)),
+            (-7, -9, -3, ("6 ms before the leader trade", "2 ms before the quote source")),
+        ):
+            with self.subTest(source=source, received=received, trade=trade):
+                def at(offset):
+                    return datetime.fromtimestamp((NOW+offset)/1000, UTC).isoformat()
+                state = dict(sample(source_ms=NOW+source, received_ms=NOW+received), trade_at=at(trade))
+                first = explore.evaluate_sample(state, "5", "hold_to_resolution", NOW)
+                self.assertEqual(first[0], "insufficient_evidence")
+                self.assertNotEqual(explore.evaluate_sample(state, "5", "hold_to_resolution", NOW+100)[1], first[1])
+                for fact in (*expected, at(received), "at or after"):
+                    self.assertIn(fact, first[1])
+                if received < trade:
+                    self.assertIn(at(trade), first[1])
+                if received < source:
+                    self.assertIn(at(source), first[1])
+
+    def test_decision_records_spread_separately_from_adverse_price_and_fee(self):
+        state = dict(sample(ask="0.9980", bid="0.9920", ask_size="2.73", depth="2.73", tick="0.0001"),
+                     outcome="No",price="0.9962")
+        status, reason, quote = explore.evaluate_sample(state,"4.18","hold_to_resolution",NOW)
+        self.assertEqual((status,quote),("no_match",None))
+        for fact in ("Leader buy · No", "bid 0.9920", "ask 0.9980 USD/share (2.73 shares)",
+                     "spread 0.0060 USD/share", "Ask minus leader 0.0018 USD/share",
+                     "Allowed increase 0 USD/share", "fee unavailable"):
+            self.assertIn(fact,reason)
+
+    def test_partial_and_absent_book_retain_only_observed_levels(self):
+        state = sample()
+        book = state["book"]
+        del book["bid"],book["bid_size"]
+        for policy, expected in (("hold_to_resolution","insufficient_evidence"),("exit_on_later_sale","observed_fit")):
+            status, reason, _ = explore.evaluate_sample(state,"5",policy,NOW)
+            self.assertEqual(status,expected)
+            for fact in ("bid unavailable","ask 0.5 USD/share (20 shares)","spread unavailable"):
+                self.assertIn(fact,reason)
+        for levels, known in ((dict(bid="0.39",bid_size="3.00"),"bid 0.39 USD/share (3.00 shares)"),
+                              ({},"bid unavailable")):
+            status,reason,quote = explore.evaluate_sample(dict(state,book=None,observed_levels=levels),
+                                                         "5","exit_on_later_sale",NOW)
+            self.assertEqual((status,quote),("insufficient_evidence",None))
+            for fact in (known,"ask unavailable","spread unavailable","Ask minus leader unavailable"):
+                self.assertIn(fact,reason)
+
     def test_scoped_budget_checks(self):
         for state,entry,result in (
             (sample(),"5","observed_fit"),
@@ -46,6 +124,19 @@ class ResearchDecisions(unittest.TestCase):
                 self.assertEqual(explore.evaluate_sample(state,entry,"hold_to_resolution",NOW)[0],result)
         self.assertIn("9.90 shares",explore.evaluate_sample(sample(),"5","exit_on_later_sale",NOW)[1])
 
+    def test_quote_uses_rounded_size_and_fee_only_for_an_observed_fit(self):
+        quote = sample(ask="0.3999", tick="0.0001", bid="0.39", depth="5.00", ask_size="5.00")
+        status, _, entry = explore.evaluate_sample(quote, "2.03", "exit_on_later_sale", NOW)
+        self.assertEqual(status, "observed_fit")
+        self.assertEqual(entry, dict(ask_usd_per_share="0.3999",
+                                    source_at=datetime.fromtimestamp((NOW-60)/1000, UTC).isoformat(),
+                                    requested_shares="5.02", gross_usd="2.007498", assumed_fee_usd="0.020075",
+                                    reserve_usd="2.027573", minimum_shares="5", ask_depth_shares="5.00"))
+        for state, allowance in ((quote, "2.01"), (dict(quote, stale=True), "2.03"),
+                                 (dict(quote, book=None), "2.03")):
+            with self.subTest(state=state, allowance=allowance):
+                self.assertIsNone(explore.evaluate_sample(state, allowance, "exit_on_later_sale", NOW)[2])
+
     def test_invalid_budget_and_duplicate_scope_spend_no_reads(self):
         body = dict(addresses=[WALLET],budget_usd="50",entry_usd="5",policy="hold_to_resolution")
         for update in (dict(addresses=[WALLET,WALLET]), dict(policy="fast"),dict(entry_usd="50.01")):
@@ -60,10 +151,11 @@ class ResearchDecisions(unittest.TestCase):
                 raise WorkspaceError(503,"Unavailable")
             return dict(sample_size=0,more=False,book=None,stale=False,reason="No buy in the sampled activity.")
         with patch.object(explore,"market_sample",side_effect=read), patch.object(explore,"capture_if_available",return_value=None):
-            r=explore.shortlist(body)
+            r=explore.shortlist(body, illustrations=True)
         self.assertEqual((r["considered"],r["eligible"],r["unknown"],r["budget_usd"]),(2,0,2,"10.00"))
         self.assertEqual([x["address"] for x in r["results"]],body["addresses"])
         self.assertIn("recorded",r["results"][1]["reason"])
+        self.assertTrue(all(row["entry_quote"] is None for row in r["results"]))
 
     def test_shared_provider_read_and_foreign_cursor(self):
         key = ("test-read",uuid4().hex)
@@ -88,7 +180,7 @@ class ResearchDecisions(unittest.TestCase):
             data.page_cursor(SimpleNamespace(items=[1],next_cursor="x",limit_reached=False),"x")
 
 
-@unittest.skipUnless(os.getenv("POLYSIA_TEST_DATABASE")=="1","requires a disposable PostgreSQL workspace")
+@unittest.skipUnless(database_enabled("POLYSIA_TEST_DATABASE"),"requires a disposable PostgreSQL workspace")
 class ResearchPersistence(unittest.TestCase):
     def test_bind_save_replay_edit_hide_and_preferences(self):
         schema=sql.Identifier("research_test_"+uuid4().hex)

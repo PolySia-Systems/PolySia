@@ -1,6 +1,21 @@
 """Shared validation for the local workspace HTTP boundary."""
 
 
+import re
+
+
+def local_host(headers):
+    hosts = headers.get_all("Host", [])
+    if len(hosts) == 1 and re.fullmatch(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", hosts[0], re.I):
+        return hosts[0].lower()
+    return None
+
+
+def same_workspace_origin(headers, host):
+    origins = headers.get_all("Origin", [])
+    return host is not None and len(origins) == 1 and origins[0].lower() == "http://" + host
+
+
 class WorkspaceError(Exception):
     """A safe message and HTTP status for a workspace request that cannot complete."""
 

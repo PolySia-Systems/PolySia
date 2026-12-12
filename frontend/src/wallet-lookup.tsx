@@ -1,6 +1,8 @@
 import {useEffect, useRef, useState} from "react";
 import {useMutation} from "@tanstack/react-query";
 import {Button} from "./components/ui/button";
+import {ExternalLink} from "lucide-react";
+import {WalletAddress} from "./wallet-address";
 import type {WalletLookup as Observation} from "./generated/types";
 import {temporary} from "./wallet-api";
 import {workspaceJson, WorkspaceRequestError} from "./workspace-request";
@@ -68,7 +70,13 @@ export function WalletLookup({onUse}:{onUse:(wallet:string)=>void}) {
     <div id="lookup-result" aria-live="polite">
       {pending && <p>Reading the Polymarket profile…</p>}
       {evidence && <section aria-label="Public wallet evidence" className="lookup-evidence">
-        <strong>Public trading wallet</strong><p className="wallet">{evidence.trading_wallet}</p>
+        <strong>Public trading wallet</strong>
+        <WalletAddress address={evidence.trading_wallet}>
+          {!evidence.stale && <a href={"https://polymarket.com/profile/"+evidence.trading_wallet}
+            target="_blank" rel="noreferrer">Public profile <ExternalLink aria-hidden="true"/></a>}
+          {!evidence.stale && evidence.wallet_type && <a href={"https://polygonscan.com/address/"+evidence.trading_wallet}
+            target="_blank" rel="noreferrer">PolygonScan <ExternalLink aria-hidden="true"/></a>}
+        </WalletAddress>
         <p>{evidence.wallet_type ? "SDK address match · "+({DEPOSIT_WALLET:"Deposit wallet",POLY_PROXY:"Proxy wallet",
           GNOSIS_SAFE:"Safe wallet"}[evidence.wallet_type]) : "Signer relationship unverified"}</p>
         <p className="hint">{evidence.stale ? "Last available result · " : "Observed "}<time dateTime={evidence.observed_at}>

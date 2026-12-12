@@ -47,23 +47,59 @@ def issued_continuation(prefix, cursor):
                    for key, (stamp, result) in _cache.items())
 
 
-def discard_rejected_continuation(prefix, cursor):
+def retry_pnl_projection(key, receipt, family):
+    """Keep the other series available at its original observation time."""
+    with _lock:
+        item = _cache.get(key)
+        if item and item[1]["observed_at"] == receipt["observed_at"] and item[1]["points"] is receipt["points"]:
+            item[1]["retry_projections"] = item[1].get("retry_projections", frozenset()) | {family}
+
+
+def remember_first_page(scope, shared_key, page):
+    """Issue a shared first page's cursor only to a caller that received that page."""
+    with _lock:
+        item = _cache.get(shared_key)
+        if item and item[1]["observed_at"] == page["observed_at"]:
+            # Both issuer and observation expire from the original capture time.
+            _cache[(*scope, None)] = (item[0], {"next_cursor": page["next_cursor"]})
+            _cache.move_to_end((*scope, None))
+            if len(_cache) > 160:
+                _cache.popitem(last=False)
+
+
+def discard_rejected_continuation(prefix, cursor, *, shared_first=None):
     with _lock:
         issuers = [key for key, (_, result) in _cache.items()
-                   if key[:-1] == prefix and result.get("next_cursor") == cursor]
+                   if (key[:-1] == prefix or key == shared_first) and result.get("next_cursor") == cursor]
         for key in issuers:
             del _cache[key]
 
 
-def public_read(key, operation, *, source=SOURCE, provider="data"):
+def public_read(key, operation, *, source=SOURCE, provider="data", projection=None):
     with diagnostics.operation("provider", "public_read") as observation:
-        return _shared_read(key, operation, source, provider, observation)
+        try:
+            return _shared_read(key, operation, source, provider, observation, projection)
+        except _AcquisitionUnavailable as error:
+            # One failed provider request can affect callers with different usable evidence.
+            with _lock:
+                cached = _cache.get(key)
+                if (cached and projection not in cached[1].get("retry_projections", ())
+                        and monotonic() - cached[0] <= MAX_STALE_SECONDS):
+                    observation.stale_after(error.reason)
+                    return dict(cached[1], stale=True)
+            raise
 
 
-def _shared_read(key, operation, source, provider, observation):
+def _shared_read(key, operation, source, provider, observation, projection):
     # Call sites own their normalization, so only matching operations may share a receipt.
     flight_key = (key, operation.__code__)
     with _lock:
+        cached = _cache.get(key)
+        if (cached and monotonic() - cached[0] < FRESH_SECONDS
+                and projection not in cached[1].get("retry_projections", ())):
+            _cache.move_to_end(key)
+            observation.result("cache_hit")
+            return cached[1]
         deferred = _flights.get(flight_key)
         if deferred is None:
             current = _flights[flight_key] = Future()
@@ -75,7 +111,12 @@ def _shared_read(key, operation, source, provider, observation):
             observation.result("timeout")
             raise WorkspaceError(503, "This public read is still in progress. Retry shortly.")
     try:
-        result = _read(key, operation, source, provider, observation)
+        with diagnostics.operation("provider", "public_acquisition") as acquisition:
+            try:
+                result = _read(key, operation, source, provider, acquisition)
+            except WorkspaceError:
+                observation.result(acquisition.reason)
+                raise
         current.set_result(result)
         return result
     except BaseException as error:
@@ -86,28 +127,22 @@ def _shared_read(key, operation, source, provider, observation):
             del _flights[flight_key]
 
 
+class _AcquisitionUnavailable(WorkspaceError):
+    def __init__(self, reason):
+        super().__init__(503, "Public data is temporarily unavailable. Please try again shortly.", reason)
+
+
 def _read(key, operation, source, provider, observation):
-    def stale_or_error(reason="provider_unavailable"):
+    def unavailable(reason="provider_unavailable"):
         observation.result(reason)
-        # Caller holds the lock. A later definitive failure may have removed the entry.
-        current = _cache.get(key)
-        if current and monotonic() - current[0] <= MAX_STALE_SECONDS:
-            observation.result("stale")
-            return dict(current[1], stale=True)
-        raise WorkspaceError(503, "Public data is temporarily unavailable. Please try again shortly.", reason)
+        return _AcquisitionUnavailable(reason)
 
     token = object()
     with _lock:
-        cached = _cache.get(key)
-        if cached:
-            _cache.move_to_end(key)
-            if monotonic() - cached[0] < FRESH_SECONDS:
-                observation.result("cache_hit")
-                return cached[1]
         if monotonic() < _retry_after.get(provider, 0):
-            return stale_or_error("rate_limited")
+            raise unavailable("rate_limited")
         if not _capacity.acquire(blocking=False):
-            return stale_or_error("capacity")
+            raise unavailable("capacity")
         _latest_read[key] = token
 
     def invalidate():
@@ -124,7 +159,7 @@ def _read(key, operation, source, provider, observation):
         result = dict(payload, source=source, observed_at=datetime.now(UTC).isoformat(), stale=False)
         with _lock:
             if _latest_read.get(key) is not token:
-                return stale_or_error()
+                raise unavailable()
             _cache[key] = (monotonic(), result)
             _cache.move_to_end(key)
             if len(_cache) > 160:
@@ -133,7 +168,7 @@ def _read(key, operation, source, provider, observation):
     except RateLimitError as error:
         with _lock:
             _retry_after[provider] = max(_retry_after.get(provider, 0), monotonic() + (error.retry_after or 30))
-            return stale_or_error("rate_limited")
+            raise unavailable("rate_limited")
     except UserInputError:
         observation.result("rejected")
         if key[0] in ("board","profile-search","detail") and key[-1]:
@@ -147,7 +182,7 @@ def _read(key, operation, source, provider, observation):
             observation.result("rejected")
             raise WorkspaceError(409, "This cursor expired or changed. Reload the first page.")
         with _lock:
-            return stale_or_error()
+            raise unavailable()
     except WorkspaceError as error:
         if error.status in (400, 404, 409, 502):
             invalidate()
@@ -158,7 +193,7 @@ def _read(key, operation, source, provider, observation):
         raise WorkspaceError(502, "The provider response is incompatible with the expected public data contract.") from error
     except (TimeoutError, PolymarketError) as error:
         with _lock:
-            return stale_or_error("timeout" if isinstance(error,TimeoutError) else "provider_unavailable")
+            raise unavailable("timeout" if isinstance(error,TimeoutError) else "provider_unavailable")
     finally:
         with _lock:
             if _latest_read.get(key) is token:
@@ -171,9 +206,13 @@ def continuation(prefix, cursor):
         raise WorkspaceError(409, "This continuation expired or belongs to another query. Reload the first page.")
 
 
+def valid_cursor(cursor):
+    return isinstance(cursor, str) and 1 <= len(cursor) <= 4096 and cursor.isascii() and cursor.isprintable()
+
+
 def page_cursor(page, cursor):
     following = page.next_cursor
-    if following and (not page.items or page.limit_reached or following == cursor or len(following)>4096):
+    if following is not None and (not valid_cursor(following) or not page.items or page.limit_reached or following == cursor):
         raise UnexpectedResponseError("Provider continuation made no progress.")
     return following
 

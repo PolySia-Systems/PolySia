@@ -69,10 +69,10 @@ test("retain verified control states and recover a failed same-run refresh", asy
   await page.route(/\/api\/runs(?:\?|$)/, route=>route.fulfill({json:{
     runs:[{...a,gap:false,paused:false},b],next_cursor:null
   }}));
-  let fail = false;
+  let fail = false, abbreviated=false;
   await page.route("**/api/run?run="+a.id,route=>fail
     ? route.fulfill({status:503,json:{error:"Limited test outage"}})
-    : route.fulfill({json:paused}));
+    : route.fulfill({json:abbreviated ? {...paused,config:{...paused.config,leader:"0x…81"}} : paused}));
   await page.goto("/runs");
   const inspect = id=>page.locator('[data-run="'+id+'"]').getByRole("button",{name:"Inspect"});
   const row = page.locator('[data-run="'+a.id+'"]');
@@ -92,7 +92,42 @@ test("retain verified control states and recover a failed same-run refresh", asy
   await expect(page.getByRole("button",{name:"Back to saved runs"})).toBeVisible();
   const retry=page.locator("#run-evidence").getByRole("button",{name:"Retry",exact:true});
   await expect(retry).toBeFocused();
-  fail=false;
+  fail=false;abbreviated=true;
+  await retry.press("Enter");
+  await expect(page.locator("#run-evidence [data-read-status]")).toContainText("incomplete");
+  await expect(page.locator("#run-evidence .wallet-address code")).toHaveText(detail.config.leader);
+  abbreviated=false;
   await retry.press("Enter");
   await expect(heading).toBeFocused();
+});
+
+test("run capacity and skip amounts retain their own readback basis",async({page,request})=>{
+  const [seed]=await seededRuns(request,"UTC period fixture");
+  const original=await (await request.get("/api/run?run="+seed.id)).json();
+  const rejected={kind:"skipped",occurred_ms:original.config.start_ms+2000,
+    evidence:{reason:"fixed entry exceeds remaining spendable cash",spendable_usd:"2.769026",required_entry_usd:"5.27"}};
+  const capacity={basis:"run_spendable",entry_usd:"5.27",spendable_usd:"16.179026",remaining_approvals:12,
+    cash_allowances:3,full_allowance_entries:0,hold:"paused"};
+  let legacy=false;
+  await page.route(/\/api\/run\?/,route=>{
+    const report={...original,config:{...original.config,entry:"5.27"},state:{...original.state,paused:true},
+      spendable_usd:capacity.spendable_usd,latest_decision:rejected,entry_capacity:capacity};
+    if(legacy){
+      delete report.entry_capacity;
+      report.latest_decision={...rejected,evidence:{reason:rejected.evidence.reason}};
+    }
+    return route.fulfill({json:report});
+  });
+  await page.goto("/runs?run="+seed.id);
+  const run=page.getByRole("region",{name:"Run evidence"});
+  await expect(run).toContainText("0 full-allowance entries");
+  await expect(run).toContainText("Entries paused");
+  await expect(run.getByText("Spendable at decision").locator("..")).toContainText("2.769026 USD");
+  await expect(run.getByText("Required at decision").locator("..")).toContainText("5.27 USD");
+  await expect(run.getByText("Spendable after reservations").locator("..")).toContainText("16.179026 USD");
+  await expect(run.getByRole("button",{name:"Copy wallet address"})).toBeVisible();
+  legacy=true;await run.getByRole("button",{name:"Refresh",exact:true}).click();
+  await expect(run).toContainText("Current entry capacity unavailable");
+  await expect(run.getByText("Spendable at decision").locator("..")).toContainText("Unavailable");
+  await expect(run.getByText("Required at decision").locator("..")).toContainText("Unavailable");
 });

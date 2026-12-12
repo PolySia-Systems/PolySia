@@ -1,7 +1,7 @@
 """Seed historical report fixtures for installed browser qualification in an isolated database."""
 
 from decimal import Decimal
-import os
+from tests.qa_database import database_enabled
 
 from polysia import foundation
 from polysia.shadow import replay
@@ -10,7 +10,7 @@ from tests.test_shadow_cycle import START, LEADER, event
 
 
 if __name__ == "__main__":
-    if os.environ.get("POLYSIA_SHADOW_TEST_DB") != "1":
+    if not database_enabled("POLYSIA_SHADOW_TEST_DB"):
         raise SystemExit("Set POLYSIA_SHADOW_TEST_DB=1 for the isolated fixture database.")
     with foundation.connect() as db:
         run = create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"), policy="exit_on_later_sale",
@@ -29,3 +29,15 @@ if __name__ == "__main__":
         append(db, public, "public_poll", START+10000, dict(count=4, clipped=True, duplicates=2, floor_ms=START))
         append(db, public, "public_poll", START+86_400_000, dict(count=0, clipped=False, duplicates=0, floor_ms=START))
     print(public)
+
+    with foundation.connect() as db:
+        skipped = create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("5"), policy="hold_to_resolution",
+                         source="replay", start_ms=START, draft={"name":"Skipped journal fixture", "revision":1})
+    replay(skipped, [event("earlier-skip", "UNSUPPORTED", offset=1000),
+                     event("simulated-buy", offset=86_401_000),
+                     *[event("skipped-"+str(i), "UNSUPPORTED", offset=86_402_000+i) for i in range(6)],
+                     event("following-skip", "UNSUPPORTED", offset=2*86_400_000+1000)])
+    # Historical records can lack a source reference and reason.
+    with foundation.connect() as db:
+        append(db, skipped, "skipped", START+86_403_000, {})
+    print(skipped)

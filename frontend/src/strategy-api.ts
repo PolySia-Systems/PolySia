@@ -27,15 +27,20 @@ export function decimalText(value:string) {
   return whole.replace(/^0+(?=\d)/,"")+"."+fraction.padEnd(2,"0");
 }
 
+export function confirmedRevision(draft:Definition,value:unknown) {
+  if (!isSavedDraft(value) || value.id!==draft.id || value.revision!==draft.revision+1 ||
+      value.address!==draft.address || value.name!==draft.name.trim() ||
+      value.policy!==draft.policy || !value.preview.trim() ||
+      decimalText(value.budget_usd)!==decimalText(draft.budget_usd) ||
+      decimalText(value.entry_usd)!==decimalText(draft.entry_usd)) return undefined;
+  const {id,revision,address,name,budget_usd,entry_usd,policy,preview}=value;
+  return {definition:{id,revision,address,name,budget_usd,entry_usd,policy},preview};
+}
+
 export async function saveDraft(draft:Definition) {
-  const result=await post("draft",draft);
-  if (!isSavedDraft(result) || result.id!==draft.id || result.revision!==draft.revision+1 ||
-      result.address!==draft.address || result.name!==draft.name.trim() ||
-      result.policy!==draft.policy ||
-      decimalText(result.budget_usd)!==decimalText(draft.budget_usd) ||
-      decimalText(result.entry_usd)!==decimalText(draft.entry_usd))
-    throw new Error("Could not verify the saved revision. Reopen Saved workspace to check it before retrying.");
-  return readDraft(result);
+  const receipt=confirmedRevision(draft,await post("draft",draft));
+  if (!receipt) throw new Error("Could not verify the saved revision.");
+  return receipt;
 }
 
 export async function activateDraft(draft:Definition) {

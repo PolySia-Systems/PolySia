@@ -2,17 +2,28 @@ import {test, expect} from "@playwright/test";
 
 const destinations = ["Discovery", "Saved workspace", "Shadow runs", "Wallets", "Operations"];
 
+async function checkDestinations(links,width) {
+  const labels=width<=500 ? ["Discovery","Saved","Shadow","Wallets","Operations"] : destinations;
+  await expect(links).toHaveText(labels,{useInnerText:true});
+  for (const [index,name] of destinations.entries()) await expect(links.nth(index)).toHaveAccessibleName(name);
+}
+
 test("workspace destinations, keyboard entry and operator controls survive narrow layouts", async ({page}) => {
   for (const width of [320, 390, 768, 1366]) {
     await page.setViewportSize({width, height: 844});
     await page.goto("/operations");
     const workspace = page.getByRole("navigation", {name: "Workspace"});
-    await expect(workspace.getByRole("link")).toHaveText(destinations);
+    await checkDestinations(workspace.getByRole("link"),width);
     await expect(page.getByRole("link", {name: "Operations", exact: true})).toHaveAttribute("aria-current", "page");
     await page.keyboard.press("Tab");
     await expect(page.getByRole("link", {name: "Skip to operations"})).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("main")).toBeFocused();
+    const grafana = page.getByRole("link", {name: "Open Grafana in a new tab"});
+    if (await grafana.count()) {
+      await page.keyboard.press("Tab");
+      await expect(grafana).toBeFocused();
+    }
     await page.keyboard.press("Tab");
     await expect(page.getByRole("button", {name: "Prepare backup"})).toBeFocused();
     const layout = await workspace.evaluate(nav => ({
@@ -27,7 +38,7 @@ test("workspace destinations, keyboard entry and operator controls survive narro
   for (const name of ["Wallets", "Saved workspace", "Shadow runs", "Discovery", "Operations"]) {
     await header.getByRole("link", {name, exact: true}).click();
     await expect(header.getByRole("link", {name, exact: true})).toHaveAttribute("aria-current", "page");
-    await expect(header.getByRole("navigation").getByRole("link")).toHaveText(destinations);
+    await checkDestinations(header.getByRole("navigation").getByRole("link"),1366);
   }
 });
 

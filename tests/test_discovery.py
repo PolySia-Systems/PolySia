@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from email.message import Message
 from io import BytesIO
 import json
-import os
+from tests.qa_database import database_enabled
 from tests.research_fixture import save_selection
 import unittest
 from unittest.mock import Mock, patch
@@ -104,7 +104,7 @@ class DiscoveryTests(unittest.TestCase):
         self.assertIsNone(detail["rank"])
 
 
-@unittest.skipUnless(os.getenv("POLYSIA_TEST_DATABASE") == "1", "Requires PostgreSQL test workspace")
+@unittest.skipUnless(database_enabled("POLYSIA_TEST_DATABASE"), "Requires PostgreSQL test workspace")
 class PostgresTests(unittest.TestCase):
     """Create and drop only this test's newly generated disposable schema."""
 
