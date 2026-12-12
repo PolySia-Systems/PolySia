@@ -28,7 +28,7 @@ In **Saved workspace → Saved traders → Review saved rank**, compare the save
 
 The installed release serves its bundled frontend dependency notices at `/ui/third-party-notices.txt`.
 
-The release image bundles the React and TypeScript workspace. The installed Python development HTTP service serves the bundle and loopback API. If Operations fails to load, open `/health` or run `python3 tools/ops.py status --json` on the host. For a local client build, run `npm ci --ignore-scripts` followed by `npm run build` inside `frontend/`. [Product architecture](docs/architecture.md)
+The release image bundles the React and TypeScript workspace. The installed Python development HTTP service serves the bundle and loopback API. If Operations fails to load, open `/health` or run `python3 tools/ops.py status --json` on the host. For a local client build, run `npm ci --engine-strict --ignore-scripts --no-audit --no-fund` followed by `npm run build` inside `frontend/`. [Product architecture](docs/architecture.md)
 
 ## Run the development release
 

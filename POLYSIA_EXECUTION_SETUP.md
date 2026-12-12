@@ -41,10 +41,10 @@ Before enabling database fixtures or server-backed browser tests, verify physica
 From the repository root, use the Node and npm versions in `frontend/package.json`. These commands build the generated validators and production bundle and exercise the offline research fixture.
 
 ```sh
-npm --prefix frontend ci --ignore-scripts
+npm --prefix frontend ci --engine-strict --ignore-scripts --no-audit --no-fund
 npm --prefix frontend run lint:hooks
 npm --prefix frontend run build
-npm --prefix tests/browser ci --ignore-scripts
+npm --prefix tests/browser ci --engine-strict --ignore-scripts --no-audit --no-fund
 (cd tests/browser && npx --no-install playwright install chromium --only-shell)
 npm --prefix tests/browser run test:offline
 ```
@@ -52,6 +52,10 @@ npm --prefix tests/browser run test:offline
 For warm correction runs after locked setup use `npm --prefix tests/browser run feedback -- host` from the root. Replace `host` with `offline` or `builder` to rerun the previous failure and related risks. Each run checks tracked edits against HEAD and prints timings. Host runs the native Node and Python host checks. Offline regenerates validators, lints hooks, builds the production bundle and runs every intercepted Research case. Builder runs the deterministic Builder and editor suites on the **verified isolated release** with the QA variables below. Rebuild and reverify the intended revision after changes. Keep Fast Refresh and installed evidence separate.
 
 Run every affected scope. For unknown impact or delivery, require the complete Repository check including backend, seeded browser journeys and inventory reconciliation. A focused pass cannot qualify delivery. Preserve the first failure. Group repeats by assertion, revision, environment and evidence under one owner. Compare matched browser, OS, fonts, viewport, scale and locale before diagnosing pixels. The failed-run artifact retains synthetic Research PNG diffs up to 2 MiB each and numeric layout deltas for Research and Builder for seven days. Keep traces and private content out of uploads.
+
+Review the coverage report and source diff against the protected base. Discovery and execution can agree after losing the same test. The independent reviewer must account for each deletion, rename, exclusion and weaker assertion, linking the original guarantee to its successor or proven retirement. Check registration conditions, tags, fixtures, validators and workflow changes even when titles match.
+
+On Linux, verify the loaded DM Sans and the monospace fallback used for wallet addresses. DejaVu Sans Mono (`fc-match monospace`) matched the Linux references in the pinned Chromium shell. Preserve the failed comparison before changing the environment.
 
 For Fast Refresh, start or forward the loopback HTTP port of a disposable Shadow QA installation. In the example, the service at port 18767 must identify itself as `polysia-ui-qa` in `/health`. Substitute the actual QA project name and port. The dev server verifies its identity before proxying workspace reads and writes.
 
