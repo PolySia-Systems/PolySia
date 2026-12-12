@@ -5,7 +5,7 @@
 | Application | Standard CPython 3.14 on Linux x86_64 | [Dockerfile](../Dockerfile), [Python manifest](../pyproject.toml) and [lock](../uv.lock) |
 | Execution | Released NautilusTrader 2.x candidate, native Shadow IOC simulation | [Python lock](../uv.lock) |
 | Polymarket reads | Compatible official unified SDK for public discovery, wallet identity and public observation | [Python lock](../uv.lock) |
-| Workspace storage | PostgreSQL 18 with local Unix socket | [Compose](../compose.yaml), [workspace schema](../polysia/storage_schema.py) |
+| Workspace storage | PostgreSQL 19 for fresh installations, peer authentication over a local Unix socket | [Database image](../compose.yaml), [dump client](../Dockerfile), [schema](../polysia/storage_schema.py), [archive contract](../polysia/backup_contract.py) |
 | Frontend | React, strict TypeScript and prebuilt assets served by Python | [Dockerfile](../Dockerfile) and [npm lock](../frontend/package-lock.json) |
 
 Use the pinned artifact and its API. Default dependency resolution can select Nautilus V1 while V2 is a prerelease. A nightly from the development index is a separate artifact. The V2 wheels used here target standard CPython. Honor the supported host and runtime in the installation guide even if the wheel tag admits other combinations. Refresh official evidence on a justified upgrade and qualify the affected workflow. [Nautilus releases](https://github.com/nautechsystems/nautilus_trader/releases) · [Installation and release channels](https://nautilustrader.io/docs/latest/getting_started/installation/)

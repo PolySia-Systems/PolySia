@@ -2,6 +2,12 @@
 
 Run these commands from the trusted release on the supported Linux Docker Compose host. Product recovery uses an owner-created backup of supported workspace data. For disposable development or QA, create a fresh database from the current release and recreate only needed fixtures.
 
+## Match the release before recovery
+
+New workspaces use PostgreSQL 19. The server and dump client come from the same pinned image. Schema revision 5, backup format v1 and server major are independent checks. Current archives identify PostgreSQL 19 in their first line. The older v1 header lacks a server major. For a known 18 backup use its original trusted 18 release, tools, receipt and independent destination. Stop if provenance is unknown.
+
+Never attach an old database or socket volume to another major, edit an archive header, or stage a database switch as an application update. A Git revert cannot restore the database. Keep the original release and storage available for recovery. Use a distinct project and free ports for new installations. If setup encounters resources of uncertain ownership, verify the original project, release, mounts and writers before proceeding.
+
 ## Create and keep a recoverable copy
 
 ```sh
@@ -12,7 +18,7 @@ python3 tools/maintenance.py backup "$HOME/polysia-backups/workspace-001.dump" -
 
 The command writes a new owner-only file and prints one JSON receipt with its SHA-256, byte count and source project. Keep the receipt and matching application revision in protected owner records. The format is a PostgreSQL plain SQL logical dump under a versioned header. Transfer product backups over protected SSH to owner-controlled encrypted storage independent of the host and verify the copied file against the original receipt.
 
-The snapshot includes workspace settings, selections, strategy drafts, watched wallets, Shadow run state, intents, results, observations, journal, shared accounts and database sequences. It excludes OS accounts, SSH keys, Docker configuration, provider credentials and PostgreSQL roles. Treat the archive as sensitive, including names and associated public wallet addresses. The command accepts the supported schema and Shadow mode, caps the file at 256 MiB and refuses to replace an existing filename.
+The snapshot includes workspace settings, selections, strategy drafts, watched wallets, Shadow run state, intents, results, observations, journal, shared accounts and database sequences. It excludes OS accounts, SSH keys, Docker configuration, provider credentials and PostgreSQL roles. Treat the archive as sensitive, including names and associated public wallet addresses. The command accepts the supported schema and Shadow mode, requires an archive smaller than 256 MiB and refuses to replace an existing filename.
 
 A verified snapshot of 224 MiB or more displays a capacity warning in Operations and on the backup command's stderr. The reported bytes measure remaining room in the archive format. Host free space, write rate and time until intervention need separate measurement. The 32 MiB margin accommodates two increments like the measured 24,000-observation and journal fixture. A different payload or faster growth can consume that room sooner. Keep the receipt and verified copy, restore it in a separate project, and review projected growth before adding runs.
 

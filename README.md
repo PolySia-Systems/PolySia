@@ -6,6 +6,8 @@ For a simple Persian owner guide, read [START_HERE_FA.md](START_HERE_FA.md).
 
 ## Quick Install
 
+Use a fresh project with unused volumes and loopback ports for PostgreSQL 19. Keep existing PostgreSQL 18 installations on their matching release. Follow [recovery and update boundaries](docs/recovery.md) before touching a populated workspace.
+
 On the supported Linux x86_64 host, open the trusted release directory exported with `git archive` from the qualified commit. The host needs Python 3.10 or later, Docker Engine with the Compose plugin, and an operator who can access that daemon. Run:
 
 ```sh

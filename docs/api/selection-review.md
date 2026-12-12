@@ -47,7 +47,7 @@ A separate 110.34-second public observation used twelve manual polls of an indep
 
 ### Reproduction and recovery
 
-Use a fresh nontrading PostgreSQL 18 project on the qualified host. Prepare the derivative image from the exact installed app, stop its isolated worker and verify the project and revision. The [required check](../../.github/workflows/ci.yml) and [fixture Compose override](../../tests/ci.compose.yaml) own the test environment, network isolation, test flags and mount. Run the affected backend cases through that fixture boundary.
+Use a fresh nontrading PostgreSQL 19 project on the qualified host. Prepare the derivative image from the exact installed app, stop its isolated worker and verify the project and revision. The [required check](../../.github/workflows/ci.yml) and [fixture Compose override](../../tests/ci.compose.yaml) own the test environment, network isolation, test flags and mount. Run the affected backend cases through that fixture boundary.
 
 ```sh
 docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app \
