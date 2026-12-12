@@ -122,11 +122,17 @@ class RecoveryTarget(unittest.TestCase):
     def test_partial_cleanup_rechecks_identity_and_is_repeatable(self):
         self.docker.return_value = ""
         key = CLONE + "_database"
-        for remaining in (({}, {"other"}, None), ({key: ("changed", "different")}, set(), None),
-                          ({}, set(), dict(Id="new", Containers={}))):
+        created, mount = self.acquired[1][key]
+        network = dict(Id="recovery", Containers={})
+        acquired = (*self.acquired[:2], network["Id"])
+        mismatches = (({}, {"other"}, None), ({key: ("changed", mount)}, set(), network),
+                      ({key: (created, "/replacement")}, set(), network),
+                      ({}, set(), dict(Id="new", Containers={})))
+        for remaining in mismatches:
             self.inventory.return_value = remaining
-            with self.assertRaises(drill.InstallError):
-                drill.cleanup(CLONE, self.acquired)
+            with self.subTest(remaining=remaining), self.assertRaises(drill.InstallError):
+                drill.cleanup(CLONE, acquired)
+        self.assertFalse(any("rm" in call.args for call in self.docker.call_args_list))
         self.inventory.return_value = ({key: self.acquired[1][key]}, set(), None)
         drill.cleanup(CLONE, self.acquired)
         self.inventory.return_value = ({}, set(), None)
@@ -134,7 +140,7 @@ class RecoveryTarget(unittest.TestCase):
         self.assertEqual([call.args for call in self.docker.call_args_list if "rm" in call.args],
                          [("volume", "rm", key)])
         self.assertEqual(self.preflight.call_count, 2)
-        self.assertEqual(self.claim.call_count, 5)
+        self.assertEqual(self.claim.call_count, len(mismatches) + 2)
 
     def test_only_the_expected_fences_may_change_the_snapshot(self):
         before = dict(workspace=dict(period="month"), watched=["fixture"], runs=[],
