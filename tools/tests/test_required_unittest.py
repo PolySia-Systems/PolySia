@@ -8,9 +8,9 @@ import unittest
 
 
 class RequiredUnittest(unittest.TestCase):
-    def run_module(self, source, expected, message=""):
+    def run_module(self, source, expected, message="", filename="test_sample.py"):
         with tempfile.TemporaryDirectory() as directory:
-            Path(directory, "test_sample.py").write_text("import unittest\n" + source, encoding="utf-8")
+            Path(directory, filename).write_text("import unittest\n" + source, encoding="utf-8")
             result = subprocess.run([sys.executable, "-m", "tests.required_unittest", directory],
                                     capture_output=True, text=True, timeout=15)
             self.assertEqual(result.returncode, expected, result.stderr)
@@ -29,9 +29,24 @@ class RequiredUnittest(unittest.TestCase):
             " try:\n  async def test_x(self): pass\n except Exception: pass",
             "class A(unittest.TestCase):\n def test_x(self): self.fail()\n"
             "match 1:\n case 1:\n  class A(unittest.TestCase):\n   def test_x(self): pass",
+            "class A(unittest.TestCase):\n def test_x(self): self.fail()\n test_x = lambda self: None",
+            "class A(unittest.TestCase):\n def test_x(self): self.fail()\nA.test_x = lambda self: None",
+            "class A(unittest.TestCase): pass\nA.test_x = lambda self: self.fail()\nA.test_x = lambda self: None",
+            "class A(unittest.TestCase):\n test_x = lambda self: self.fail()\n test_x = lambda self: None",
+            "class Base(unittest.TestCase):\n ok = True\n def test_x(self): self.assertTrue(self.ok)\n"
+            "class Child(Base): ok = False\nclass Child(Base): ok = True",
         ):
             with self.subTest(source=source):
                 self.run_module(source, 1, "Duplicate")
+
+    def test_native_filenames_and_support_classes(self):
+        shadow = "class A(unittest.TestCase):\n def test_x(self): self.fail()\n def test_x(self): pass"
+        for filename in ("test.py", "testSample.py"):
+            with self.subTest(filename=filename):
+                self.run_module(shadow, 1, "Duplicate", filename)
+        self.run_module("class Helper:\n def testable(self): return True\n"
+                        "class Mixin:\n def test_x(self): self.assertTrue(Helper().testable())\n"
+                        "class Actual(Mixin, unittest.TestCase): pass", 0, "Ran 1 test")
 
     def test_discovery_and_outcomes(self):
         valid = ("class Helper: pass\nclass A(unittest.TestCase):\n def test_x(self): pass\n"
