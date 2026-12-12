@@ -6,18 +6,15 @@ import json
 import sys
 from uuid import UUID
 
-import psycopg
-
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES
-from polysia.foundation import connect, validate_mode
 from polysia.shadow_coverage import observation_coverage
 from polysia.shadow_capacity import entry_capacity
-from polysia.shadow_cycle import MAX_INTENTS, control, observe, recover, settlement_scenarios, timestamp
 from polysia.shadow_period import period_evidence
-from polysia.shadow_store import activate_draft, create, read, subscribe
 
 
 def run_entry_capacity(db, run_id, cfg, state, spendable):
+    from polysia.shadow_cycle import MAX_INTENTS
+
     if cfg["policy"] == EXIT_ON_LATER_SALE:
         remaining = cfg["capacity"]["entry_intents"] - state["admission"]["entries"]
     else:
@@ -28,6 +25,10 @@ def run_entry_capacity(db, run_id, cfg, state, spendable):
 
 
 def report(run_id, *, export=False, dates=None):
+    from polysia.foundation import connect
+    from polysia.shadow_cycle import settlement_scenarios
+    from polysia.shadow_store import read
+
     with connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         cfg, state = read(db, run_id)
@@ -75,6 +76,10 @@ def report(run_id, *, export=False, dates=None):
 
 
 def replay(run_id, events):
+    from polysia.foundation import connect
+    from polysia.shadow_cycle import observe, recover
+    from polysia.shadow_store import read
+
     if not isinstance(events, list) or not 1 <= len(events) <= 64:
         raise ValueError("Supply a finite array of 1â€“64 observations")
     # Later reliable sales already in the same delivered batch can supersede an unsent entry.
@@ -96,6 +101,10 @@ def replay(run_id, events):
 
 
 def main(argv=None):
+    from polysia.foundation import connect, validate_mode
+    from polysia.shadow_cycle import control, recover, timestamp
+    from polysia.shadow_store import activate_draft, create, read, subscribe
+
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
     from polysia import joint_cli
@@ -189,6 +198,8 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    import psycopg
+
     try:
         main()
     except psycopg.Error as error:
