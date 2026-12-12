@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "feedback": "node feedback.js",
     "test": "playwright test",
     "test:offline": "playwright test --config explore-offline.config.js"
   },

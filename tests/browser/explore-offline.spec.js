@@ -3,6 +3,10 @@ import AxeBuilder from "@axe-core/playwright";
 import {forwardRecoveryReport} from "./research-fixtures.js";
 import {readFile,readdir,writeFile} from "node:fs/promises";
 import path from "node:path";
+import {retainFailure} from "./failure-geometry.js";
+
+test.afterEach(async ({page},info) => retainFailure(page,info,"research"));
+
 const base="http://127.0.0.1:14732",root=path.resolve(import.meta.dirname,"../..");
 const names=["North Quay","River Ledger","CoffeeDespiser","Westlake Market Observer","Meridian","Field Notes","Public Market Desk","Harbour Line"];
 const rows=names.map((name,i)=>({name,address:"0x"+(i+1).toString(16).repeat(40),rank:i===2 ? 2 : i+1,pnl:["18392.20","9745.51","1974378.4921179006","3199.85","825.14","0.00","-192.68","-0.75"][i],volume:["83001.00","52134.08","259193.07188199993","17501.06","9328.25","307.45","8178.83","2290.00"][i]}));

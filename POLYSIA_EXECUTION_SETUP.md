@@ -49,6 +49,10 @@ npm --prefix tests/browser ci --ignore-scripts
 npm --prefix tests/browser run test:offline
 ```
 
+For warm correction runs after locked setup use `npm --prefix tests/browser run feedback -- host` from the root. Replace `host` with `offline` or `builder` to rerun the previous failure and related risks. Each run checks tracked edits against HEAD and prints timings. Host runs the native Node and Python host checks. Offline regenerates validators, lints hooks, builds the production bundle and runs every intercepted Research case. Builder runs the deterministic Builder and editor suites on the **verified isolated release** with the QA variables below. Rebuild and reverify the intended revision after changes. Keep Fast Refresh and installed evidence separate.
+
+Run every affected scope. For unknown impact or delivery, require the complete Repository check including backend, seeded browser journeys and inventory reconciliation. A focused pass cannot qualify delivery. Preserve the first failure. Group repeats by assertion, revision, environment and evidence under one owner. Compare matched browser, OS, fonts, viewport, scale and locale before diagnosing pixels. The failed-run artifact retains synthetic Research PNG diffs up to 2 MiB each and numeric layout deltas for Research and Builder for seven days. Keep traces and private content out of uploads.
+
 For Fast Refresh, start or forward the loopback HTTP port of a disposable Shadow QA installation. In the example, the service at port 18767 must identify itself as `polysia-ui-qa` in `/health`. Substitute the actual QA project name and port. The dev server verifies its identity before proxying workspace reads and writes.
 
 ```sh
