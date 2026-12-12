@@ -27,7 +27,7 @@ test("prepare, retry and independently verify the downloaded owner backup", asyn
   const file = process.env.POLYSIA_OWNER_BACKUP_FILE || testInfo.outputPath("private-owner.sql");
   await download.saveAs(file);
   const bytes = await readFile(file);
-  expect(bytes.subarray(0, 38).toString()).toContain("PolySia Shadow workspace backup v1");
+  expect(bytes.subarray(0, bytes.indexOf(10) + 1).toString()).toBe("-- PolySia Shadow workspace backup v1 PostgreSQL 19\n");
   const checksum = createHash("sha256").update(bytes).digest("hex");
   await expect(page.locator("#backup-sha")).toHaveText(checksum);
   expect(download.suggestedFilename()).toBe("polysia-" + checksum + ".sql");

@@ -1,4 +1,4 @@
-"""Exercise the installed pg_dump 18, the exported snapshot and HTTP resource controls."""
+"""Exercise the installed pg_dump, the exported snapshot and HTTP resource controls."""
 
 from contextlib import contextmanager
 from http.client import HTTPConnection
@@ -249,6 +249,8 @@ class Archive(unittest.TestCase):
             with patch.object(backup.subprocess, "run", side_effect=concurrent_write), backup.archive() as (f, n):
                 data = f.read()
                 self.assertEqual(len(data), n)
+                self.assertEqual(data.splitlines()[0], b"-- PolySia Shadow workspace backup v1 PostgreSQL 19")
+                self.assertIn(b"-- Dumped by pg_dump version 19.", data)
                 self.assertIn(str(before).encode(), data)
                 self.assertNotIn(str(after).encode(), data)
         finally:

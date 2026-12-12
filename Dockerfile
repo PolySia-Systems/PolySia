@@ -8,11 +8,11 @@ COPY frontend/ ./
 RUN npm run lint:hooks && npm run build
 
 FROM ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 AS uv
-FROM postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 AS pgclient
+FROM postgres:19.0-trixie@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e AS pgclient
 # Only pg_dump and the client libraries absent from the pinned Trixie Python runtime.
 RUN set -eu; mkdir -p /pgclient/lib /pgclient/licenses; \
-    cp /usr/lib/postgresql/18/bin/pg_dump /pgclient/; \
-    cp /usr/share/doc/postgresql-client-18/copyright /pgclient/licenses/postgresql-client-18; \
+    cp /usr/lib/postgresql/19/bin/pg_dump /pgclient/; \
+    cp /usr/share/doc/postgresql-client-19/copyright /pgclient/licenses/postgresql-client-19; \
     for lib in libpq.so.5 libgssapi_krb5.so.2 libldap.so.2 libkrb5.so.3 libk5crypto.so.3 \
                libcom_err.so.2 libkrb5support.so.0 liblber.so.2 libsasl2.so.2 libkeyutils.so.1; do \
       path=$(readlink -f "/usr/lib/x86_64-linux-gnu/$lib"); cp "$path" "/pgclient/lib/$lib"; \
@@ -24,9 +24,9 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv,ro uv sync --locked --no-dev --no-build --no-cache
 COPY --from=pgclient /pgclient /opt/pgclient
-RUN LD_LIBRARY_PATH=/opt/pgclient/lib /opt/pgclient/pg_dump --version | grep -F '18.7'
 COPY polysia ./polysia
 COPY --from=frontend /ui/dist/ ./polysia/ui/
 ENV PATH="/app/.venv/bin:${PATH}" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER 65534:65534
+RUN LD_LIBRARY_PATH=/opt/pgclient/lib /opt/pgclient/pg_dump --version | grep -F 'pg_dump (PostgreSQL) 19.0 '
 CMD ["python", "-m", "polysia.web"]
