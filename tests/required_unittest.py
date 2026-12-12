@@ -6,14 +6,23 @@ import sys
 import unittest
 
 
+def bindings(node):
+    """Control-flow blocks share a namespace. Each function and class starts a new one."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield child
+        elif isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case)):
+            yield from bindings(child)
+
+
 def definitions(path):
     """Check identities before Python binds the last definition to a name."""
     classes = {}
-    for cls in ast.parse(path.read_bytes(), filename=str(path)).body:
+    for cls in bindings(ast.parse(path.read_bytes(), filename=str(path))):
         if not isinstance(cls, ast.ClassDef):
             continue
         tests = set()
-        for method in cls.body:
+        for method in bindings(cls):
             if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)) and method.name.startswith("test"):
                 if method.name in tests:
                     raise ValueError(f"Duplicate test {cls.name}.{method.name} at {path}:{method.lineno}")

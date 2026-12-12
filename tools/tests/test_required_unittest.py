@@ -23,6 +23,12 @@ class RequiredUnittest(unittest.TestCase):
             " async def test_x(self): pass",
             "class A(unittest.TestCase):\n def test_x(self): self.fail()\n"
             "class A(unittest.TestCase):\n def test_x(self): pass",
+            "class A(unittest.TestCase):\n def test_x(self): self.fail()\n"
+            " if True:\n  def test_x(self): pass",
+            "class A(unittest.IsolatedAsyncioTestCase):\n async def test_x(self): self.fail()\n"
+            " try:\n  async def test_x(self): pass\n except Exception: pass",
+            "class A(unittest.TestCase):\n def test_x(self): self.fail()\n"
+            "match 1:\n case 1:\n  class A(unittest.TestCase):\n   def test_x(self): pass",
         ):
             with self.subTest(source=source):
                 self.run_module(source, 1, "Duplicate")
@@ -31,6 +37,7 @@ class RequiredUnittest(unittest.TestCase):
         valid = ("class Helper: pass\nclass A(unittest.TestCase):\n def test_x(self): pass\n"
                  "class B(A): pass\nB.test_generated = lambda self: None\n")
         self.run_module(valid, 0, "Ran 3 tests")
+        self.run_module(valid + "def helper():\n class A:\n  def test_x(self): pass\n", 0, "Ran 3 tests")
         for source in (
             "",
             valid + "del A.test_x",
