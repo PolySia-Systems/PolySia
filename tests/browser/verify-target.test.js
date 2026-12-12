@@ -1,10 +1,9 @@
-import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import test from "node:test";
 import verifyTarget from "./verify-target.js";
 
-test("the installed-suite entry reads only the intended ready Shadow release", async t => {
+test("the installed-suite entry reads only the intended ready Shadow release", {plan:16}, async t => {
   const project = "polysia-gates-qa", revision = "a".repeat(40);
   // Node runs this test file in an isolated child process.
   process.env.POLYSIA_TEST_PROJECT = project;
@@ -29,17 +28,17 @@ test("the installed-suite entry reads only the intended ready Shadow release", a
     ["ready", false, /unavailable/], ["release", {source_revision:"f".repeat(40)}, /release revision/],
   ]) {
     body = JSON.stringify({...healthy, [field]:value});
-    await assert.rejects(verifyTarget(config), reason);
+    await t.assert.rejects(verifyTarget(config), reason);
   }
   body = "{";
-  await assert.rejects(verifyTarget(config), SyntaxError);
+  await t.assert.rejects(verifyTarget(config), SyntaxError);
   status = 503;
-  await assert.rejects(verifyTarget(config), /readiness request failed/);
+  await t.assert.rejects(verifyTarget(config), /readiness request failed/);
   const before = requests.length;
   for (const protectedProject of ["polysia-dev", "polysia-r-fixture-qa", "polysia-private", ""]) {
     process.env.POLYSIA_TEST_PROJECT = protectedProject;
-    await assert.rejects(verifyTarget(config), /exact disposable QA project/);
+    await t.assert.rejects(verifyTarget(config), /exact disposable QA project/);
   }
-  assert.equal(requests.length, before);
-  assert.ok(requests.every(([method, path]) => method === "GET" && path === "/health"));
+  t.assert.equal(requests.length, before);
+  t.assert.ok(requests.every(([method, path]) => method === "GET" && path === "/health"));
 });

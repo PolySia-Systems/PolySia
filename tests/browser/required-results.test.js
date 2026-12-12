@@ -31,7 +31,7 @@ async function receipts(t, projects) {
     run:report("run", ["--grep-invert", "@public-provider"])};
 }
 
-test("locked Playwright reports bind an unnamed project to one real pass", async t => {
+test("locked Playwright reports bind an unnamed project to one real pass", {plan:30}, async t => {
   const {verify, list, run} = await receipts(t);
   t.assert.deepEqual(verify(list, run), {required:1, excluded:1});
   for (const change of [
@@ -78,7 +78,7 @@ test("locked Playwright reports bind an unnamed project to one real pass", async
   t.assert.throws(() => verify(list, {...run, suites:[...run.suites, ...list.suites]}));
 });
 
-test("locked Playwright preserves two configured project identities", async t => {
+test("locked Playwright preserves two configured project identities", {plan:1}, async t => {
   const {verify, list, run} = await receipts(t, [{name:"one"}, {name:"two"}]);
   t.assert.deepEqual(verify(list, run), {required:2, excluded:2});
 });
