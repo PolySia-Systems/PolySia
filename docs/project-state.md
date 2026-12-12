@@ -1,8 +1,14 @@
 # PolySia current state
 
-## Active Foundation assignment
+## Foundation v2.5 release
 
-The owner designated **Unified Engineering, Experience & Operational Foundation v2.5 FINAL** as the sole active execution specification on 10 December 2026 and renewed execution on [draft PR #51](https://github.com/PolySia-Systems/PolySia/pull/51). The independent proposal reviewer accepted the exact inputs at candidate `92c0afe3685ee1283f6f10fcb8519c2d24edc33e` (tree `becc22f3d35c19ced00c21714bd919e542ecd7b7`). Protected base is `fc92c9d70994c84548bac43baf2a3bdfcae19718`. The owner's binding visual direction and craftsmanship supplement govern the web reference and require explicit owner visual approval before broad propagation. Block and release acceptance remain open.
+[PR #51](https://github.com/PolySia-Systems/PolySia/pull/51) is the release record for Foundation v2.5 FINAL. Its validation section identifies the frozen candidate, independent verdict, protected merge and Helsinki installation as each is verified. For the actual installed revision check Operations or `/health` and compare the app and worker images to that receipt. The previous installation is documented below. A candidate or merged revision alone does not establish installation.
+
+Use the [acceptance index](acceptance.md#integrated-foundation-checkpoint) for the combined engineering evidence, [R01–R32 decisions](acceptance.md#core-decisions-and-operating-limits) and [UX01–UX35 dispositions](ux-dispositions.md). The owner approved the independently qualified executable `f81fa6f` on 11 December 2026 for propagation. The [visual contract](design/identity.md#owner-visual-direction) owns subsequent interface decisions. The references and the approval do not establish human task comprehension.
+
+### Input provenance
+
+The owner selected v2.5 FINAL as the sole Foundation execution specification on 10 December 2026. A fresh reviewer accepted these inputs at `92c0afe` against protected base `fc92c9d`. They are preserved for verification. The repository's canonical contracts and evidence govern maintenance.
 
 | Owner input in the protected evidence collection `PolySia-review-evidence/foundation-v24/assignment` | SHA-256 |
 | --- | --- |
@@ -10,28 +16,17 @@ The owner designated **Unified Engineering, Experience & Operational Foundation 
 | [Product UX Refinement Specification](https://github.com/PolySia-Systems/PolySia/blob/04307cfcd70aedf950b638aef4682672167b3294/docs/plans/POLYSIA_PRODUCT_UX_REFINEMENT_SPEC.md) | `720d207f4a30c0478542a37b9b4b25d6e95838590f6ca2e32f37d3e7dad1aa22` |
 | PolySia Brand Final1.zip | `b7e7acfa85e49b1596099df939345a584c6516ef9da15744b4fde0182daf5081` |
 
-### Transition checkpoint
-
-- Continue on `codex/foundation-v24`. The branch and storage names identify the original mission. The predecessor specification and earlier visual receipts are historical evidence. Use the approved [routing policy](../POLYSIA_EXECUTION_SETUP.md#assign-work), one integration writer, local development and isolated Helsinki Shadow QA. Only an independently accepted protected release may reach the owner installation. PR #48 and Runbooks 03/04 are outside this assignment.
-- The [acceptance index](acceptance.md#foundation-qualification-in-progress) and owner-held raw receipts retain scoped engineering evidence. The coordinator and fresh reviewer reconcile A/B/C, R01–R32 and UX01–UX35 against the exact specification. Only the affected proofs need repeating. The research, settings, monitoring and recovery mechanics have prior fixtures. New web and terminal directions require matched working comparisons, independent running-slice qualification and then selective propagation and retirement. Previous presentation choices have no creative authority. Human comprehension remains unobserved (participant unavailable).
-- The owner renewed the allowance; the original native Goal reports usageLimited. The client exposes no numeric remaining token balance. Continue authorized work from this checkpoint while the native limit applies. Keep cumulative 30-minute checkpoints, 90-minute investigation and same-cause/correction limits, and reserve capacity for independent qualification, integration, recovery and release.
-- The owner approved the corrected installed reference at `f81fa6f` on 11 December and explicitly authorized propagation. Its Helsinki app and worker used image `sha256:c220d992efdd21a27c4a92e03a180d5e29da673e3fe591d3ba2e31f1b5a34b48`. Start new interface work from the [approved visual contract](design/identity.md#owner-visual-direction) and the [UX disposition register](ux-dispositions.md). The shared header and theme now serve the other workspace routes. The isolated Wallets extension, remaining journeys, visual regressions and full retirement verification are in qualification.
-- The B4 server scope passed independent review at `d15995e` and was integrated at `fb84911`. Independent review accepted the staged update, reservation refusal, recovery and return on Helsinki, and the returning terminal workflows on `1146e63`. See the [acceptance index](acceptance.md#foundation-qualification-in-progress).
-- Independent review accepted the corrected activity and daily poll reports at `ee2e208` and the four shared wallet identity controls at `6515da7`. On isolated Helsinki installation `polysia-combined-workspace-qa` (remote loopback 21989), `c9c9329` linked a real public position to its full rules, retained two private notes through restore, and reopened the same paused run's UTC report. The matching readbacks and limits are in the [acceptance index](acceptance.md#integrated-foundation-checkpoint).
-- At `31e4bf4`, the required check passed 9 host, 161 deterministic backend and 85 Chromium cases. The installed combined journey completed in 28.188 seconds. Independent review accepted the corrected C6 financial receipts on integration `7cc2eec`, then accepted C7 artwork retirement and navigation on `31e4bf4`. Two worker diagnostic records immediately preceding a restart did not reach the collector during the sustained trial. The journal and reserved cash reconciled. The A3.6/A6 corrective candidate `8493532` stops scheduling new polls and drains the completed local/SDK batches during ordinary termination.
-- The independent core qualifier owns the corrected restart trial on isolated Helsinki `polysia-integrated-qa` (19882/19883). The closure reviewer owns the cumulative exact-candidate verdict. The coordinator owns protected integration, release and installation. The protected owner installation remains on `4fbd5db` at this checkpoint.
-
 ## Closed Runbook 02
 
 Runbook 02 revision 1.7 closed on 10 December 2026. Work began on protected main at `25340369a983f552af707f40e4ff7b7ca327c698` from source package SHA-256 `a3e04b871c02bcd43cb6623f1ab07fd9f450344cd2639e04a65f13262bd762a2`.
 
-## Release and installation
+## Runbook 02 installation history
 
 The first release passed independent review at `ed533c2` and was installed in Helsinki on 5 December from protected revision `1988e9c`. The 5 December post-installation census found an empty workspace. The owner subsequently restored the pre-installation snapshot and updated the server. Workspace changes between that census and the reset are outside the verified history. [Original delivery](https://github.com/PolySia-Systems/PolySia/pull/46) · [Qualification and retained evidence](acceptance.md#runbook-02-research-strategy-and-interface-qualification)
 
 On 10 December the independent reviewer accepted the saved-run correction at `5eb6164028f1cebf5979b333f66e6e389ce81847`. Its complete source tree matches protected revision `4fbd5db8897e78ee6cbe2ce3ccdf52b5a2a815be`. [Delivery PR](https://github.com/PolySia-Systems/PolySia/pull/47) · [Required check](https://github.com/PolySia-Systems/PolySia/actions/runs/48503215820)
 
-The owner installation runs that protected revision on the app and worker, both using image `sha256:228e563efc4b8fe96bd64f8e72f078a718b0230ccbe2c53c01af263c86ece585`. The three services passed readiness on PostgreSQL 18.7 and schema 5 in Shadow mode with Live disabled. The two root updater helpers matched the release, and the systemd path and timer were active and enabled. [Owner access and startup](../START_HERE_FA.md)
+The 10 December owner installation ran that protected revision on the app and worker, both using image `sha256:228e563efc4b8fe96bd64f8e72f078a718b0230ccbe2c53c01af263c86ece585`. The three services passed readiness on PostgreSQL 18.7 and schema 5 in Shadow mode with Live disabled. The two root updater helpers matched the release, and the systemd path and timer were active and enabled. [Owner access and startup](../START_HERE_FA.md)
 
 After the owner browser checks, the isolated QA services, volumes, network, temporary image tags and release staging directory were retired. A final SSH check confirmed owner readiness at `127.0.0.1:18765`, the four owner volumes and the separately managed `3x-ui` service.
 
@@ -46,8 +41,8 @@ After the owner browser checks, the isolated QA services, volumes, network, temp
 
 | Gate | Owner and trigger |
 | --- | --- |
-| Human usability | Owner feedback from using the installed research workflow. The independent agent and browser observations are recorded separately. |
-| Natural activity and coverage | A separately assigned bounded public observation can verify a natural eligible entry and exit, longer cadence and an attributable provider correction. Twelve sampled Forward polls observed no eligible entry. In the contention test the first cold poll took 15.212 seconds against a ten-second target. |
+| Human usability | Representative installation, recovery and research comprehension remain unobserved. Record actual human outcomes separately from agent and browser checks. |
+| Natural activity and coverage | A separately assigned bounded public observation can verify a natural eligible entry and exit, longer cadence and an attributable provider correction. Twelve sampled Forward polls observed no eligible entry. The earlier Runbook 02 contention test exceeded ten seconds on its first poll. The [controlled Foundation trial](acceptance.md#integrated-foundation-checkpoint) covers the corrected worker within its measured envelope. |
 | Historical estimates | Public samples lacked the causal price, depth and follower receipts necessary to establish historical fills. Recorded Replay and prospective Shadow are available. |
 | Private account and funded gate | Provider support, relevant qualification and explicit authority for the intended wallet and limits are due before private or funded execution. |
 
