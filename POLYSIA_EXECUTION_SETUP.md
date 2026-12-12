@@ -61,6 +61,8 @@ Open the loopback URL printed by Vite (default port 5173). Edit a mounted compon
 
 ## Qualify the harness
 
+For the isolated restart and restore drill, follow the [recovery test prerequisites](tools/tests/recovery.py) on a fresh credential-free QA installation with only its database running.
+
 After changing an architectural rule, recovery policy or engineering practice, give a new agent a neutral practical task. Supply the immutable revision, authorized environment, need and success criteria. Have it find the responsible source, execute the smallest meaningful check and explain the evidence and remaining limits. Keep the initiator's transcript, preferred implementation and expected findings out of the brief.
 
 For high-impact changes, sample a real acceptable case and a deliberately deficient variant in a disposable checkout or intercepted browser response. Keep the expected outcome with the coordinator. Record what the evaluator detected, any missed defect and the correction. Preserve a decisive input and rerun command. If the verifier misses a material discrepancy, correct the source of the failure and rerun with a fresh context. Protect valid individual regression cases when consolidating suites.

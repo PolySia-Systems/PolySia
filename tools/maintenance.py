@@ -132,6 +132,11 @@ def backup(project, path, view=None):
 
 
 def restore(path, expected, view=None):
+    return restore_with_identity(path, expected, view)[0]
+
+
+def restore_with_identity(path, expected, view=None):
+    """Keep the acquired resource identity separate from the public receipt."""
     path = private_path(path)
     if not re.fullmatch(r"[a-fA-F0-9]{64}", expected):
         raise ValueError("Supply the SHA-256 from the original backup receipt.")
@@ -148,9 +153,9 @@ def restore(path, expected, view=None):
         project = "polysia-r-" + uuid4().hex[:30]
         if view:
             view.project = project
-        restore_project(project, stream, expected.lower(), view)
+        identity = restore_project(project, stream, expected.lower(), view)
     return dict(project=project, sha256=expected.lower(), services=["db"], mode="shadow",
-                entries_paused=True, supervised_runs=0)
+                entries_paused=True, supervised_runs=0), identity
 
 
 def restore_project(project, stream, expected, view=None):
@@ -169,6 +174,7 @@ def restore_project(project, stream, expected, view=None):
                 raise InstallError("The restore project changed. Inspect its resources before retrying.")
             with phase(view, "Restore records and pause entries in one transaction"):
                 import_archive(identity[0], stream, expected)
+            return identity
         except (OSError, ValueError, InstallError, subprocess.SubprocessError, KeyboardInterrupt):
             if identity is None or preflight(project, "acquired") != identity:
                 progress(f"Ownership unconfirmed. Inspect {project} before cleanup.")

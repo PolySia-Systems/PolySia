@@ -1,0 +1,167 @@
+"""Synthetic refusal and recovery controls. Never contact Docker or an installation."""
+
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from copy import deepcopy
+import errno
+from io import BytesIO, StringIO
+import os
+import subprocess
+import unittest
+from unittest.mock import patch
+
+from tools.tests import recovery as drill
+
+PROJECT = "polysia-recovery-qa-deadbeef0001"
+CLONE = "polysia-r-" + "7" * 30
+IMAGE = "sha256:" + "a" * 64
+REVISION = "b" * 40
+DB = "c" * 64
+ENV = dict(POLYSIA_PROJECT=PROJECT, POLYSIA_TEST_PROJECT=PROJECT, POLYSIA_PORT="19236",
+           POLYSIA_TEST_IMAGE=IMAGE, POLYSIA_TEST_REVISION=REVISION, POLYSIA_TEST_DB_ID=DB,
+           POLYSIA_RECOVERY_TEST_DB="1")
+
+
+class RecoveryTarget(unittest.TestCase):
+    def setUp(self):
+        def replace(name, **options):
+            return self.enterContext(patch(name, **options))
+        self.enterContext(patch.dict(os.environ, ENV, clear=True))
+        replace("pathlib.Path.read_text", return_value=REVISION)
+        self.claim = replace("workspace.claim")
+        self.preflight = replace("workspace.preflight", return_value=IMAGE)
+        self.docker = replace("workspace.docker", return_value="0")
+        self.run = replace("subprocess.run")
+        self.backup = replace("maintenance.backup")
+        self.ids = {DB, "app", "shadow-worker"}
+        self.volumes = {PROJECT + "_" + n: ("created", n) for n in drill.ws.VOLUMES}
+        self.network = dict(Id="net", Containers={})
+        self.inventory = replace("workspace.inventory", return_value=(self.volumes, self.ids, self.network))
+        self.services = {key: dict(State=dict(Running=key == DB), Image=IMAGE,
+                                   Config=dict(Labels={drill.ws.PREFIX + "service": "db" if key == DB else key},
+                                               Env=[])) for key in self.ids}
+        replace("workspace.inspect", side_effect=lambda kind, key: (
+            {"Config": {"Env": []}} if kind == "image" else self.services[key]))
+        self.acquired = ("restored", {CLONE + "_" + n: ("fresh", "/clone/" + n)
+                                      for n in ("database", "socket")}, None)
+
+    def test_explicit_target_before_any_access(self):
+        for key, value in (("POLYSIA_RECOVERY_TEST_DB", ""), ("POLYSIA_PROJECT", "polysia-dev"),
+                           ("POLYSIA_TEST_REVISION", "a" * 40), ("POLYSIA_TEST_IMAGE", "latest"),
+                           ("POLYSIA_TEST_DB_ID", "short"), ("POLYSIA_LIVE_ENABLED", "true")):
+            with self.subTest(key=key), patch.dict(os.environ, {key: value}), self.assertRaises(drill.InstallError):
+                drill.main()
+        with patch.dict(os.environ, dict(POLYSIA_TEST_PROJECT=CLONE, POLYSIA_PROJECT=CLONE)), \
+                self.assertRaises(drill.InstallError):
+            drill.main()
+        self.claim.assert_not_called()
+        self.inventory.assert_not_called()
+        self.run.assert_not_called()
+
+    def test_only_real_contention_counts_as_an_exclusive_claim(self):
+        def refused(code):
+            error = drill.InstallError("Claim refused.")
+            error.__cause__ = OSError(code, "Synthetic refusal")
+            return error
+        with patch.object(drill, "drill") as exercise:
+            self.claim.side_effect = [nullcontext(), refused(errno.EACCES)]
+            with self.assertRaises(drill.InstallError):
+                drill.main()
+            exercise.assert_not_called()
+            self.claim.side_effect = [nullcontext(), refused(errno.EADDRINUSE)]
+            drill.main()
+            exercise.assert_called_once_with()
+
+    def test_competing_writers_peer_credentials_and_db_client_block_seed(self):
+        def refused():
+            with self.assertRaises(drill.InstallError):
+                drill.drill()
+            self.run.assert_not_called()
+            self.backup.assert_not_called()
+            self.assertTrue(all(call.args[0] == "exec" for call in self.docker.call_args_list))
+        with patch.dict(self.services["app"]["State"], {"Running": True}):
+            refused()
+        with patch.dict(self.network, {"Containers": {"other": {}}}):
+            refused()
+        with patch.dict(self.services["shadow-worker"]["Config"], {"Env": ["SIGNER=fixture"]}):
+            refused()
+        with patch.dict(os.environ, {"POLYSIA_TEST_DB_ID": "f" * 64}):
+            refused()
+        self.docker.return_value = "1"
+        refused()
+
+    def test_failed_private_command_does_not_export_a_snapshot(self):
+        output = StringIO()
+        self.run.return_value = subprocess.CompletedProcess([], 1, b"private", b"private")
+        with redirect_stdout(output), redirect_stderr(output), self.assertRaises(drill.InstallError) as failure:
+            drill.drill()
+        self.assertNotIn("private", output.getvalue() + str(failure.exception))
+        command = self.run.call_args.args[0]
+        self.assertEqual(command[command.index("--network") + 1], "none")
+        self.assertEqual(command[command.index("--log-driver") + 1], "none")
+        self.assertIn(IMAGE, command)
+        self.assertTrue(self.run.call_args.kwargs["capture_output"])
+        self.backup.assert_not_called()
+
+    def test_acquired_identity_and_source_separation_before_clone_read(self):
+        original = (self.ids, self.volumes, "net")
+        self.preflight.return_value = self.acquired
+        with patch("maintenance.compose"), patch("maintenance.import_archive"), \
+                patch("maintenance.preflight", side_effect=[None, self.acquired, self.acquired]), \
+                patch("maintenance.claim"), redirect_stderr(StringIO()):
+            self.assertEqual(drill.maintenance.restore_project(CLONE, BytesIO(), ""), self.acquired)
+        drill.clone_identity(CLONE, self.acquired, original)
+        self.docker.reset_mock()
+        shared = deepcopy(self.acquired)
+        shared[1][CLONE + "_socket"] = self.volumes[PROJECT + "_socket"]
+        for acquired in (None, shared, (DB, self.acquired[1], None), ("replaced", self.acquired[1], None)):
+            self.preflight.return_value = shared if acquired is shared else self.acquired
+            with self.subTest(acquired=acquired), self.assertRaises(drill.InstallError):
+                drill.clone_identity(CLONE, acquired, original)
+        self.docker.assert_not_called()
+
+    def test_partial_cleanup_rechecks_identity_and_is_repeatable(self):
+        self.docker.return_value = ""
+        key = CLONE + "_database"
+        for remaining in (({}, {"other"}, None), ({key: ("changed", "different")}, set(), None),
+                          ({}, set(), dict(Id="new", Containers={}))):
+            self.inventory.return_value = remaining
+            with self.assertRaises(drill.InstallError):
+                drill.cleanup(CLONE, self.acquired)
+        self.inventory.return_value = ({key: self.acquired[1][key]}, set(), None)
+        drill.cleanup(CLONE, self.acquired)
+        self.inventory.return_value = ({}, set(), None)
+        drill.cleanup(CLONE, self.acquired)
+        self.assertEqual([call.args for call in self.docker.call_args_list if "rm" in call.args],
+                         [("volume", "rm", key)])
+        self.assertEqual(self.preflight.call_count, 2)
+        self.assertEqual(self.claim.call_count, 5)
+
+    def test_only_the_expected_fences_may_change_the_snapshot(self):
+        before = dict(workspace=dict(period="month"), watched=["fixture"], runs=[],
+                      joint=dict(state=dict(pending="ioc", restore_hold=False), reserved_usd="2.02"))
+        restored = deepcopy(before)
+        restored["joint"]["state"]["restore_hold"] = True
+        for public in (True, False):
+            pending = None if public else "intent"
+            old = dict(config=dict(source="public" if public else "replay"), journal=[dict(kind="activated")],
+                       state=dict(supervised=public, generation=1, pending=pending, reserved="10.00",
+                                  lots={"YES01": {"size": "5"}}), pending_settlement_usd="4",
+                       entry_capacity=dict(full_allowance_entries=1, hold=None))
+            before["runs"].append(old)
+            audit = dict(kind="restored_paused", occurred_ms=100, evidence=dict(pending=pending, generation=2))
+            new = deepcopy(old)
+            new.update(latest_decision=audit, entry_capacity=dict(full_allowance_entries=0,
+                                                                  hold="gap" if public else "pending"))
+            new["journal"].append(dict(audit, seq=2))
+            new["state"].update(generation=2, supervised=False, paused=True, gap=True,
+                                poll_token=None, last_attempt_ms=None)
+            restored["runs"].append(new)
+        drill.compare(before, restored)
+        for obj, change in ((restored["joint"]["state"], dict(restore_hold=False)),
+                            (restored["runs"][0]["state"], dict(generation=1)),
+                            (restored["runs"][1]["state"], dict(reserved="0")),
+                            (restored["runs"][1], dict(pending_settlement_usd="0")),
+                            (restored["runs"][0]["journal"][0], dict(kind="modified")),
+                            (restored, dict(watched=[]))):
+            with self.subTest(change=change), patch.dict(obj, change), self.assertRaises(drill.InstallError):
+                drill.compare(before, restored)
