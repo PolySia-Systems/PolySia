@@ -11,7 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from .required_unittest import sources
+from .required_unittest import sources, test_name
 
 
 def python_declarations(source):
@@ -28,7 +28,7 @@ def python_declarations(source):
             self.owner = parent
 
         def visit_FunctionDef(self, node):
-            if node.name.startswith("test"):
+            if test_name(node.name):
                 digest = sha256(ast.dump(node).encode()).hexdigest()
                 declarations.setdefault(self.owner + node.name, []).append(digest)
 

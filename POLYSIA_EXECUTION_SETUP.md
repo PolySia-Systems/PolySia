@@ -57,7 +57,7 @@ For seven days after browser reconciliation, retrieve `release-receipt-<run>-<at
 
 The Python check uses CPython 3.12+ monitoring only during native discovery in the local test tree. It observes executed test bindings, including generated registrations, before selection. Keep registration in the test sources and use distinct identities. Compare discovered modules and actual successful cases with the native results. The coverage report lists Python source declarations and body changes, Node titles and collected browser cases. Inspect inherited and generated cases in the run log.
 
-Review against the protected base. Discovery and execution can agree after losing a guarantee. Map each deletion, rename, exclusion and weaker assertion to a verified successor or justified retirement. Inspect registration, tags, fixtures, validators and workflow changes even when titles match.
+Review against the protected base. Discovery and execution can agree after losing a guarantee. Map each deletion, rename, exclusion and weaker assertion to a verified successor or justified retirement. The Python check observes local class registrations and reconciles native case names with successful executions. Inspect generator inputs before registration, decorator behavior, tags, fixtures, validators and workflow changes even when titles match.
 
 On Linux, verify the loaded DM Sans and the monospace fallback used for wallet addresses. DejaVu Sans Mono (`fc-match monospace`) matched the Linux references in the pinned Chromium shell. Preserve the failed comparison before changing the environment.
 

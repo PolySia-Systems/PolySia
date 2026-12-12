@@ -4,9 +4,14 @@ import inspect
 from pathlib import Path
 import sys
 import unittest
+import warnings
 
 
 PATTERN = "test*.py"
+
+
+def test_name(name):
+    return name.startswith(unittest.TestLoader.testMethodPrefix) or name == "runTest"
 
 
 def sources(directory):
@@ -36,7 +41,7 @@ class Registrations:
     def observe(self, owner, namespace, location):
         recorded = self.methods.setdefault(owner, {})
         for name, value in namespace.items():
-            if name.startswith("test") and (callable(value) or isinstance(value, classmethod)):
+            if test_name(name) and (callable(value) or isinstance(value, classmethod)):
                 # Retain each distinct callable even if a later write restores
                 # the first binding. Reobserving the same object is harmless.
                 recorded.setdefault((name, id(value)), (value, location))
@@ -94,7 +99,9 @@ class Registrations:
             for base in cls.__mro__:
                 owner = (base.__module__, base.__qualname__)
                 for (name, _), (value, site) in self.methods.get(owner, {}).items():
-                    if vars(base).get(name) is not value:
+                    # A class decorator can wrap the installed method in place.
+                    current = vars(base).get(name)
+                    if inspect.unwrap(current, stop=lambda fn: fn is value) is not value:
                         raise ValueError(f"Duplicate or removed test {owner}.{name} from {site}")
 
 
@@ -109,35 +116,26 @@ class RequiredLoader(unittest.TestLoader):
         self.modules[module.__name__] = Path(module.__file__).resolve()
         return super().loadTestsFromModule(module, *args, **kwargs)
 
-    def loadTestsFromTestCase(self, cls):
-        self.cases.add(cls)
-        suite = super().loadTestsFromTestCase(cls)
-        self.required.update(test.id() for test in suite)
-        return suite
-
     def getTestCaseNames(self, cls):
-        names = super().getTestCaseNames(cls)
-        # A parent's load_tests can filter a child before it is discovered.
-        standard = unittest.TestLoader().getTestCaseNames(cls)
-        missing = set(standard).difference(names)
-        if missing:
-            raise ValueError(f"Filtered required tests in {cls.__qualname__}: {sorted(missing)}")
-        for name in names or (["runTest"] if hasattr(cls, "runTest") else []):
-            method = getattr(cls, name)
-            if (inspect.isgeneratorfunction(method) or inspect.isasyncgenfunction(method)
-                    or inspect.iscoroutinefunction(method) and not issubclass(cls, unittest.IsolatedAsyncioTestCase)):
-                raise ValueError(f"Test body will not run: {cls.__qualname__}.{name}")
-        return names
+        # Record obligations before any parent filter or suite factory runs.
+        self.cases.add(cls)
+        names = unittest.TestLoader().getTestCaseNames(cls)
+        if not names and hasattr(cls, "runTest"):
+            names = ["runTest"]
+        self.required.update((cls, name) for name in names)
+        return super().getTestCaseNames(cls)
 
 
 class Execution(unittest.TextTestResult):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.passed = set()
+        self.identities = set()
 
     def addSuccess(self, test):
         super().addSuccess(test)
-        self.passed.add(test.id())
+        self.passed.add((type(test), test._testMethodName))
+        self.identities.add(test.id())
 
 
 def check(directory):
@@ -151,12 +149,16 @@ def check(directory):
             print(f"Required module missing from discovery: {module}", file=sys.stderr)
             return False
     registrations.verify(loader)
-    result = unittest.TextTestRunner(verbosity=2, resultclass=Execution).run(suite)
+    with warnings.catch_warnings():
+        # Native unittest sees the actual return, including through wrappers.
+        warnings.filterwarnings("error", ".*deprecated to return a value that is not None", DeprecationWarning)
+        result = unittest.TextTestRunner(verbosity=2, resultclass=Execution).run(suite)
     missing = loader.required - result.passed
     if missing:
-        print("Required examples without a passing result:", *sorted(missing), sep="\n", file=sys.stderr)
+        labels = sorted(f"{cls.__module__}.{cls.__qualname__}.{name}" for cls, name in missing)
+        print("Required examples without a passing result:", *labels, sep="\n", file=sys.stderr)
     return bool(loader.required and result.wasSuccessful() and not missing and not result.skipped
-                and not result.expectedFailures and result.testsRun == len(result.passed))
+                and not result.expectedFailures and result.testsRun == len(result.identities) == len(result.passed))
 
 
 if __name__ == "__main__":

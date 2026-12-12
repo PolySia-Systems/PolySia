@@ -43,7 +43,13 @@ class RequiredUnittest(unittest.TestCase):
                        " loader.testNamePatterns = ['*']\n"
                        " return loader.discover(str(Path(__file__).parent), pattern=pattern)\n")
             init.write_text(recurse.replace("'*'", "'*other'"), encoding="utf-8")
-            self.run_directory(directory, 1, "Filtered required tests")
+            self.run_directory(directory, 1, "without a passing result")
+            filtered = ("import unittest\nclass Selection(unittest.TestSuite):\n"
+                        " def addTest(self, case):\n"
+                        "  if getattr(case, 'exact', True): super().addTest(case)\n")
+            init.write_text(filtered + recurse.replace("loader.testNamePatterns = ['*']",
+                                                       "loader.suiteClass = Selection"), encoding="utf-8")
+            self.run_directory(directory, 1, "without a passing result")
             init.write_text(recurse, encoding="utf-8")
             self.run_directory(directory, 1, "test_exact")
             child.write_text(source + "True\n", encoding="utf-8")
@@ -73,6 +79,7 @@ class RequiredUnittest(unittest.TestCase):
 
     def test_shadowed_definitions(self):
         for source in (
+            "class A(unittest.TestCase):\n def runTest(self): self.fail()\n def runTest(self): pass",
             "class A(unittest.TestCase):\n def test_x(self): self.fail()\n def test_x(self): pass",
             "class A(unittest.IsolatedAsyncioTestCase):\n async def test_x(self): self.fail()\n"
             " async def test_x(self): pass",
@@ -169,8 +176,17 @@ class RequiredUnittest(unittest.TestCase):
         for case in ("async def test_x(self): self.fail()", "async def runTest(self): self.fail()",
                      "def test_x(self): yield False",
                      "async def test_x(self): yield False"):
-            self.run_module(plain + " " + case, 1, "Test body will not run")
+            self.run_module(plain + " " + case, 1, "without a passing result")
+        self.run_module("from unittest.mock import patch\n@patch('os.getenv', return_value='shadow')\n"
+                        + plain + " def test_mode(self, mock): self.assertEqual(mock('x'), 'shadow')",
+                        0, "Ran 1 test")
         isolated = "class A(unittest.IsolatedAsyncioTestCase):\n async def test_x(self): "
+        wrapper = ("from functools import wraps\ndef log(fn):\n @wraps(fn)\n"
+                   " def invoke(*args): return fn(*args)\n return invoke\n")
+        decorated = isolated.replace(" async def", " @log\n async def")
+        self.run_module(wrapper + decorated + "self.fail()", 1, "without a passing result")
+        awaited = wrapper.replace("def invoke", "async def invoke").replace("return fn", "return await fn")
+        self.run_module(awaited + decorated + "pass", 0, "Ran 1 test")
         self.run_module(isolated + "pass", 0, "Ran 1 test")
         self.run_module(isolated.replace("test_x", "runTest") + "pass", 0, "Ran 1 test")
         self.run_module(isolated + "self.fail('body entered')", 1, "body entered")

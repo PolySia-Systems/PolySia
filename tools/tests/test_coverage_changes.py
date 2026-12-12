@@ -14,6 +14,8 @@ class CoverageChanges(unittest.TestCase):
                         original.replace("self.assertEqual(value, 2)", "pass")):
             self.assertTrue(list(changes(before, python_declarations(variant))))
         self.assertEqual(len(python_declarations(original * 2)["A.test_limit"]), 2)
+        fallback = original.replace("test_limit", "runTest")
+        self.assertIn("A.runTest", python_declarations(fallback))
 
     def test_selection_changes(self):
         def receipt(name=None, tags=()):
