@@ -46,11 +46,14 @@ The operator commands cover logical recovery for the supported stored schema. Co
 
 For compatible updates with product data, use the staged update on a supported installation. Qualify the exact target application image on isolated representative fixtures. Place its trusted Git archive under `/opt/<project>/releases/<revision>`. The installation uses an archive build and a matching `current` symlink. The owner screen can request one operator-staged release.
 
-On the designated installation, substitute its actual project and loopback port below. Install the root-controlled host service once, then stage the qualified image. The service uses the local Docker installation. The web application receives read-only release status and a separate request volume. It has no access to the Docker socket. Run the initial setup from the reviewed operator checkout. A later host-agent replacement requires an explicit operator installation.
+Substitute the installation’s project and loopback port below. Run `enable` once from the reviewed operator checkout on a healthy workspace. It checks the selected release and copies `ops.py`, `workspace.py` and `release_update.py` into the root-controlled agent directory. Verify their hashes against the reviewed files and check the service’s executable path before staging. The web application receives read-only release status and a separate request volume. It has no access to the Docker socket.
+
+Use the installed agent for every subsequent command, even when the product has moved to a different release. An application update leaves the host agent in place. If the agent predates storage identity checks, finish any outstanding request with its matching operator tools. A change to the installed agent requires a separately authorized operator installation. Never transfer an in-flight approval to a different agent.
 
 ```sh
 python3 tools/release_update.py --project polysia-dev --port 18765 enable
-python3 tools/release_update.py --project polysia-dev --port 18765 stage "$TARGET_REVISION" "$TESTED_IMAGE_ID"
+agent=/opt/polysia-dev/maintenance/agent/release_update.py
+python3 "$agent" --project polysia-dev --port 18765 stage "$TARGET_REVISION" "$TESTED_IMAGE_ID"
 ```
 
 In **Operations → Software update**, verify the target and select **Install staged release**. The host persists the request. Systemd watches for new requests and also rechecks persisted work every 30 seconds if a filesystem notification is missed. Reopening Operations shows its progress. The application briefly disconnects during replacement. A completed update checks that both services use the staged image, that HTTP/SQL readiness succeeds, and that the running application reports the expected commit.
@@ -58,11 +61,11 @@ In **Operations → Software update**, verify the target and select **Install st
 Before applying, pause monitoring and reconcile pending work. The host controller supports compatible application updates. Accepted requests keep their identity on retry, and the update hold fences writes until the result is verified. For a failed or interrupted update, inspect the recorded phase and readiness, resolve the reported blocker and retry the same release through the operator path.
 
 ```sh
-python3 tools/release_update.py --project polysia-dev --port 18765 status
-python3 tools/release_update.py --project polysia-dev --port 18765 retry
+python3 "$agent" --project polysia-dev --port 18765 status
+python3 "$agent" --project polysia-dev --port 18765 retry
 ```
 
-If the compatible target cannot start, the operator can use `python3 tools/release_update.py --project polysia-dev --port 18765 rollback` to return to the previously verified application when the current product data remains compatible. Recovery must preserve work committed after an update. Reconcile any external financial obligations against their source before resuming activity. Release requests are host-specific and are excluded from workspace backups.
+If the compatible target cannot start, the operator can use `python3 "$agent" --project polysia-dev --port 18765 rollback` to return to the previously verified application when the current product data remains compatible. Keep both archives, the original database release directory, qualified images, network and volumes intact. Changed storage can block publication of a failure notice. Inspect host status and preserve the hold until the original identities and accepted request are reconciled. Recovery must preserve work committed after an update. Reconcile any external financial obligations against their source before resuming activity. Release requests are host-specific and are excluded from workspace backups.
 
 ## Reconstruct disposable deployments
 

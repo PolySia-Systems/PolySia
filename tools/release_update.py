@@ -52,6 +52,14 @@ def inspect(kind, name):
     return json.loads(command("docker", kind, "inspect", name))[0]
 
 
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def write_json(path, data, mode):
     with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as tmp:
         name = Path(tmp.name)
@@ -61,11 +69,7 @@ def write_json(path, data, mode):
         os.fsync(tmp.fileno())
     try:
         os.replace(name, path)
-        fd = os.open(path.parent, os.O_DIRECTORY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        sync_directory(path.parent)
     finally:
         name.unlink(missing_ok=True)
 
@@ -175,11 +179,18 @@ class Installation:
         with (self.state/"offer.lock").open("rb") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             job = json.loads(self.manifest.read_text())
+            self.verify_job(job)
             check(job["phase"] == "staged" and not (self.inbox/job["id"]).exists(),
                   "Cannot withdraw an accepted release.")
+            # Close admission before advancing the host record. If interrupted
+            # first, process can republish the still-staged offer.
+            (self.state / "notice.json").unlink(missing_ok=True)
+            sync_directory(self.state)
             self.publish(dict(job, phase="withdrawn", detail="Offer withdrawn by operator."))
 
     def enable(self):
+        selected = self.release((self.root / "current").resolve().name)
+        self.snapshot({selected: None})
         self.offer_lock()
         agent = self.control/"agent"
         agent.mkdir(mode=0o700, exist_ok=True)
@@ -285,7 +296,13 @@ WantedBy=multi-user.target
             self.rollout(job, old, target, rollback)
         except (UpdateError, OSError, subprocess.SubprocessError) as error:
             detail = str(error) if isinstance(error, UpdateError) else "Host operation interrupted. Inspect and retry."
-            self.publish(dict(job,phase="rollback_failed" if rollback else "failed",detail=detail))
+            failed = dict(job, phase="rollback_failed" if rollback else "failed", detail=detail)
+            try:
+                self.verify_job(failed)
+            except (UpdateError, OSError, ValueError, subprocess.SubprocessError):
+                write_json(self.manifest, failed, 0o600)
+                raise
+            self.publish(failed)
             raise
 
     def rollout(self, job, old, target, rollback):
@@ -333,12 +350,16 @@ WantedBy=multi-user.target
         if (published.get("id"), published.get("phase")) != (job["id"], job["phase"]):
             self.verify_job(job)
             self.publish(job)
-        if job["phase"] in ("verified","rolled_back","withdrawn"):
-            if (self.state / "workspace-hold.json").is_file():
-                self.verify_job(job)
-                self.release_hold(job)
-            return
         marker = self.inbox / job["id"]
+        if job["phase"] in ("verified","rolled_back","withdrawn"):
+            if (self.state / "workspace-hold.json").is_file() or marker.exists():
+                self.verify_job(job)
+                check(job["phase"] != "withdrawn" or not marker.exists(),
+                      "A withdrawn release has a request. Inspect the installation.")
+                self.release_hold(job)
+                if marker.exists():
+                    marker.rmdir()
+            return
         if job["phase"] == "staged" and not marker.exists():
             check(action == "process", "No accepted release is ready for recovery.")
             return
@@ -373,12 +394,12 @@ def main():
     check(os.geteuid() == 0, "Run this host operator command with installation privileges.")
     install = Installation(args.project,args.port)
     human = sys.stdout.isatty() and sys.stderr.isatty() and args.action != "process"
-    if args.action == "enable":
-        install.enable()
-        if human:
-            print(f"Update service enabled for {install.project}. Stage an independently qualified image to offer it in Operations.", file=sys.stderr)
-        return
     with install.lock(), workspace.claim(install.project):
+        if args.action == "enable":
+            install.enable()
+            if human:
+                print(f"Update service enabled for {install.project}. Stage an independently qualified image to offer it in Operations.", file=sys.stderr)
+            return
         if args.action == "stage":
             install.stage(args.revision,args.image)
         elif args.action == "withdraw":

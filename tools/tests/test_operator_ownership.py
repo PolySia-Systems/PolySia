@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import maintenance
@@ -409,3 +409,56 @@ class UpdaterOwnership(unittest.TestCase):
                 del self.services[name]
             self.install.replace_services(dict(job, phase="applying"))
             self.assertEqual(self.publish.call_args.args[0]["phase"], "verified")
+
+    def test_enable_and_withdraw_refuse_an_unverified_workspace(self):
+        self.install.control = self.install.root / "maintenance"
+        with patch.object(self.install, "offer_lock") as lock, patch.dict(
+                self.services["db"], {"Image": self.candidate}), self.assertRaises(self.agent.UpdateError):
+            self.install.enable()
+        lock.assert_not_called()
+        job = self.stage()
+        self.install.manifest.write_text(json.dumps(job))
+        notice = self.install.state / "notice.json"
+        notice.write_text(json.dumps(job))
+        with patch.object(self.agent, "fcntl", Mock()), patch.object(self.agent, "sync_directory"):
+            key = PROJECT + "_update-inbox"
+            with patch.dict(self.volumes, {key: ("different", self.volumes[key][1])}), \
+                    self.assertRaisesRegex(self.agent.UpdateError, "storage identity"):
+                self.install.withdraw()
+            self.no_effect()
+            self.assertTrue(notice.exists())
+            self.publish.side_effect = OSError("interrupted publication")
+            with self.assertRaises(OSError):
+                self.install.withdraw()
+            self.assertFalse(notice.exists())
+        self.publish.side_effect = None
+        self.install.process("process")
+        self.publish.assert_called_with(job)
+
+    def test_lost_storage_during_replacement_records_failure_only_on_host(self):
+        job = self.stage()
+
+        def replace_state(*args):
+            key = PROJECT + "_update-state"
+            self.volumes[key] = ("different", self.volumes[key][1])
+            raise self.agent.UpdateError("interrupted")
+
+        with patch.object(self.install, "rollout", side_effect=replace_state), \
+                self.assertRaisesRegex(self.agent.UpdateError, "storage identity"):
+            self.install.replace_services(job)
+        self.publish.assert_not_called()
+        self.hold.assert_called_once_with(self.install.manifest, dict(job, phase="failed", detail="interrupted"), 0o600)
+
+    def test_terminal_restart_only_retires_its_verified_request(self):
+        job = dict(self.stage(), phase="rolled_back")
+        self.install.manifest.write_text(json.dumps(job))
+        marker = self.install.inbox / job["id"]
+        marker.mkdir()
+        other = self.install.inbox / "unrelated"
+        other.mkdir()
+        with patch.dict(self.services["db"], {"Id": "different"}), self.assertRaises(self.agent.UpdateError):
+            self.install.process("process")
+        self.assertTrue(marker.exists())
+        self.install.process("process")
+        self.assertFalse(marker.exists())
+        self.assertTrue(other.is_dir())
