@@ -38,11 +38,16 @@ jobs:
           node-version: 26.15.0
           package-manager-cache: false
       - name: Check QA target guard and host operator commands
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           test "$(node --version)" = v26.15.0
           test "$(npm --version)" = 11.21.3
-          node --test tests/browser/*.test.js
+          browser="$RUNNER_TEMP/polysia-release/tests/browser"
+          npm --prefix "$browser" ci --engine-strict --ignore-scripts --no-audit
+          node "$browser/required-host.js"
           python3 -m tests.required_unittest tools/tests
+          python3 -m tests.coverage_changes "$BASE_SHA" HEAD "$browser"
       - name: Install the release through the ordinary entry
         working-directory: ${{ runner.temp }}/polysia-release
         run: |
@@ -74,7 +79,6 @@ jobs:
         run: |
           mkdir -p ../../frontend/dist
           docker compose --project-directory ../.. cp app:/app/polysia/ui/. ../../frontend/dist/
-          npm ci --engine-strict --ignore-scripts --no-audit
           npx --no-install playwright install --with-deps chromium --only-shell
           PLAYWRIGHT_JSON_OUTPUT_NAME="$RUNNER_TEMP/collected.json" \
             npx --no-install playwright test --list --grep '.*' --grep-invert '(?!)' --reporter json
