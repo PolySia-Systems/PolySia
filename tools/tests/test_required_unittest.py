@@ -8,9 +8,11 @@ import unittest
 
 
 class RequiredUnittest(unittest.TestCase):
-    def run_module(self, source, expected, message="", filename="test_sample.py"):
+    def run_module(self, source, expected, message="", filename="test_sample.py", support=""):
         with tempfile.TemporaryDirectory() as directory:
             Path(directory, filename).write_text("import unittest\n" + source, encoding="utf-8")
+            if support:
+                Path(directory, "support.py").write_text("import unittest\n" + support, encoding="utf-8")
             result = subprocess.run([sys.executable, "-m", "tests.required_unittest", directory],
                                     capture_output=True, text=True, timeout=15)
             self.assertEqual(result.returncode, expected, result.stderr)
@@ -33,6 +35,10 @@ class RequiredUnittest(unittest.TestCase):
             "class A(unittest.TestCase):\n def test_x(self): self.fail()\nA.test_x = lambda self: None",
             "class A(unittest.TestCase): pass\nA.test_x = lambda self: self.fail()\nA.test_x = lambda self: None",
             "class A(unittest.TestCase):\n test_x = lambda self: self.fail()\n test_x = lambda self: None",
+            "class A(unittest.TestCase): test_x = lambda self: self.fail()\n"
+            "class A(unittest.TestCase): test_x = lambda self: None",
+            "class A(unittest.TestCase): pass\nA.test_x = lambda self: self.fail()\n"
+            "class A(unittest.TestCase): pass\nA.test_other = lambda self: None",
             "class Base(unittest.TestCase):\n ok = True\n def test_x(self): self.assertTrue(self.ok)\n"
             "class Child(Base): ok = False\nclass Child(Base): ok = True",
         ):
@@ -47,6 +53,15 @@ class RequiredUnittest(unittest.TestCase):
         self.run_module("class Helper:\n def testable(self): return True\n"
                         "class Mixin:\n def test_x(self): self.assertTrue(Helper().testable())\n"
                         "class Actual(Mixin, unittest.TestCase): pass", 0, "Ran 1 test")
+
+    def test_imported_cases_and_helper_data(self):
+        support = "class Base(unittest.TestCase):\n ok = True\n def test_x(self): self.assertTrue(self.ok)"
+        with self.subTest("inherited"):
+            self.run_module("from support import Base\nclass Child(Base): ok = False\n"
+                            "class Child(Base): ok = True", 1, "Duplicate", support=support)
+        with self.subTest("helper"):
+            self.run_module("from support import Base\nclass Config:\n test_file = 'a'\n"
+                            " if True: test_file = 'b'\nclass Child(Base): pass", 0, "Ran 2 tests", support=support)
 
     def test_discovery_and_outcomes(self):
         valid = ("class Helper: pass\nclass A(unittest.TestCase):\n def test_x(self): pass\n"
