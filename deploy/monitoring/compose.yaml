@@ -10,7 +10,7 @@ x-bounded: &bounded
 services:
   collector:
     <<: *bounded
-    image: otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
+    image: otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
     command: [--config=/etc/collector.yaml]
     mem_limit: 128m
     read_only: true
@@ -24,7 +24,7 @@ services:
       signals: {aliases: [collector-diagnostics]}
   metrics:
     <<: *bounded
-    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     mem_limit: 176m
     read_only: true
     command: [--config.file=/etc/prometheus/polysia.yaml, --web.enable-otlp-receiver, --storage.tsdb.path=/prometheus, --storage.tsdb.retention.time=48h, --storage.tsdb.retention.size=128MB, --query.max-concurrency=2, --query.max-samples=50000, --query.timeout=5s, --storage.tsdb.wal-compression]
@@ -32,7 +32,7 @@ services:
     networks: [signals]
   logs:
     <<: *bounded
-    image: victoriametrics/victoria-logs:v1.55.0@sha256:7bec543b83cbff641e4b568c6f28d8e9cd779e4eab3add9f8806c32af23ea1e1
+    image: victoriametrics/victoria-logs:v1.56.0@sha256:66f069eca6c23ac2480e4344df62e70875834d90659d54897ab8ab46380ab673
     mem_limit: 144m
     read_only: true
     command: [-storageDataPath=/storage, -retentionPeriod=2d, -retention.maxDiskSpaceUsageBytes=192MiB, -storage.minFreeDiskSpaceBytes=2GiB, -search.maxConcurrentRequests=2, -search.maxQueryDuration=5s, -memory.allowedBytes=64MiB]
