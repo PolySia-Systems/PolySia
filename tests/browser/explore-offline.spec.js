@@ -143,6 +143,7 @@ for(const theme of ["dark","light"]) for(const [screen,width,height] of [["wide"
     }
     await page.getByRole("button",{name:"Save draft",exact:true}).click();
     await expect(page.getByRole("button",{name:"Start Shadow"})).toBeEnabled();
+    await expect(page.locator("#editor .builder-notice")).toBeFocused();
     await expect(page.locator("#preview")).toContainText("Verified fixture revision for 17.23 USD.");
     expect(state.requests.filter(([,op])=>op==="/api/preview")).toHaveLength(1);
     expect(state.workspace.drafts).toHaveLength(1);
@@ -476,6 +477,7 @@ test("a conflicting bookmark edit retains both notes for deliberate reconciliati
 });
 
 test("closing and switching protect edits; a lost save response verifies only its own revision",async({page})=>{
+  await page.setViewportSize({width:390,height:844});
   const state=await fixture(page,"dark");
   await page.goto(base+"/trader?address="+rows[0].address);
   await page.getByRole("button",{name:"Save trader",exact:true}).click();
@@ -509,6 +511,11 @@ test("closing and switching protect edits; a lost save response verifies only it
   state.loseDraftReply=true;
   await editor.getByRole("button",{name:"Save draft",exact:true}).click();
   await expect(page.locator("#feedback")).toContainText("Confirmed revision 1");
+  const confirmation=editor.locator(".builder-notice");
+  await expect(confirmation).toBeFocused();
+  await expect(confirmation).toBeInViewport({ratio:1});
+  await page.keyboard.press("Tab");
+  await expect(editor.getByRole("button",{name:"Start Shadow"})).not.toBeFocused();
   await expect(editor.getByRole("button",{name:"Start Shadow"})).toBeEnabled();
   expect(state.workspace.drafts[0]).toMatchObject({address:rows[0].address,revision:1,budget_usd:"25.40"});
   await page.getByLabel("Per entry (USD)").fill("4.10");
