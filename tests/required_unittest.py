@@ -76,16 +76,20 @@ class Registrations:
         if "__qualname__" in local:
             self.observe((module, local["__qualname__"]), local, location)
             return
-        for name, cls in frame.f_globals.items():
-            if isinstance(cls, type) and cls.__module__ == module:
-                self.observe((module, cls.__qualname__), vars(cls), location)
-                if issubclass(cls, unittest.TestCase):
-                    self.classes.setdefault((module, name, id(cls)), (cls, location))
+        # A factory may populate a class before exporting it. Temporary loop
+        # aliases are not distinct cases. Reconcile exported class objects.
+        scopes = (local,) if local is frame.f_globals else (local, frame.f_globals)
+        for scope in scopes:
+            for cls in scope.values():
+                if isinstance(cls, type) and cls.__module__ == module:
+                    self.observe((module, cls.__qualname__), vars(cls), location)
+                    if scope is frame.f_globals and issubclass(cls, unittest.TestCase):
+                        self.classes.setdefault(cls, location)
 
     def verify(self, loader):
-        for (module, name, _), (cls, site) in self.classes.items():
-            if vars(sys.modules[module]).get(name) is not cls:
-                raise ValueError(f"Duplicate or removed test class {module}.{name} from {site}")
+        for cls, site in self.classes.items():
+            if cls.__module__ in loader.modules and cls not in loader.cases and not inspect.isabstract(cls):
+                raise ValueError(f"Duplicate or removed test class {cls.__qualname__} from {site}")
         for cls in loader.cases:
             for base in cls.__mro__:
                 owner = (base.__module__, base.__qualname__)
@@ -106,14 +110,19 @@ class RequiredLoader(unittest.TestLoader):
         return super().loadTestsFromModule(module, *args, **kwargs)
 
     def loadTestsFromTestCase(self, cls):
-        suite = super().loadTestsFromTestCase(cls)
         self.cases.add(cls)
+        suite = super().loadTestsFromTestCase(cls)
         self.required.update(test.id() for test in suite)
         return suite
 
     def getTestCaseNames(self, cls):
         names = super().getTestCaseNames(cls)
-        for name in names:
+        # A parent's load_tests can filter a child before it is discovered.
+        standard = unittest.TestLoader().getTestCaseNames(cls)
+        missing = set(standard).difference(names)
+        if missing:
+            raise ValueError(f"Filtered required tests in {cls.__qualname__}: {sorted(missing)}")
+        for name in names or (["runTest"] if hasattr(cls, "runTest") else []):
             method = getattr(cls, name)
             if (inspect.isgeneratorfunction(method) or inspect.isasyncgenfunction(method)
                     or inspect.iscoroutinefunction(method) and not issubclass(cls, unittest.IsolatedAsyncioTestCase)):
