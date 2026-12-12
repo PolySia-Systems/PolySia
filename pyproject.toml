@@ -5,6 +5,8 @@ requires-python = "==3.14.10"
 dependencies = [
     "nautilus-trader==2.0.0rc10",
     "polymarket-client==0.23.0",
+    "pydantic==2.14.4",
+    "opentelemetry-api==1.46.1",
     "opentelemetry-exporter-otlp-proto-http==1.46.1",
     "opentelemetry-sdk==1.46.1",
     "structlog==26.1.0",
