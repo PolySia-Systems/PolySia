@@ -28,5 +28,7 @@ COPY polysia ./polysia
 COPY --from=frontend /ui/dist/ ./polysia/ui/
 ENV PATH="/app/.venv/bin:${PATH}" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER 65534:65534
+RUN --mount=from=frontend,source=/ui/dist,target=/tmp/clean-ui,ro \
+    test -s polysia/ui/third-party-notices.md && diff -qr /tmp/clean-ui polysia/ui
 RUN LD_LIBRARY_PATH=/opt/pgclient/lib /opt/pgclient/pg_dump --version | grep -F 'pg_dump (PostgreSQL) 19.0 '
 CMD ["python", "-m", "polysia.web"]

@@ -4,6 +4,7 @@
 !uv.lock
 !polysia/
 !polysia/**
+polysia/ui/
 **/__pycache__/
 
 !frontend/
