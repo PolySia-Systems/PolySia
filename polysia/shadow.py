@@ -151,11 +151,8 @@ def main(argv=None):
                          pending=state["pending"], supervised=bool(state.get("supervised"))) for run, cfg, state in rows]
             result = dict(runs=runs,next_cursor=following) if args.page or args.cursor is not None else runs
         case "worker":
-            from polysia.shadow_worker import run
-            if args.serve:
-                from polysia.monitoring import enable
-                enable("polysia-shadow-worker")
-            return run(args.cycles, serve=args.serve)
+            from polysia.shadow_worker import run, serve
+            return serve(args.cycles) if args.serve else run(args.cycles)
         case "supervise" | "unsupervise":
             result = subscribe(args.run, args.action == "supervise")
         case "activate":

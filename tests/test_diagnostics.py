@@ -7,7 +7,7 @@ from queue import Full
 import subprocess
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
@@ -78,6 +78,19 @@ class DiagnosticContract(unittest.TestCase):
                     raise ValueError("domain failure")
         self.assertIsNone(d.reference())
 
+    def test_shutdown_delivers_local_records_before_flushing_sdk(self):
+        provider = Mock()
+        delivered = []
+        with patch.object(d, "_export_record", delivered.append):
+            with d.operation("worker", "shadow_poll") as poll:
+                poll.result("deferred")
+            provider.force_flush.side_effect = lambda **_: any(
+                event["reference"] == poll.reference for event in delivered)
+            with patch.object(d, "report_degraded") as degraded:
+                d.flush_before_exit([provider])
+        provider.force_flush.assert_called_once()
+        degraded.assert_not_called()
+
     def test_blocked_sink_drops_events_without_delaying_process_exit(self):
         # The child's writer is deliberately stuck; core work and shutdown must finish.
         program = """
@@ -97,6 +110,7 @@ for i in range(d._queue.maxsize + 8):
     with d.operation("provider", "public_read"):
         pass
 assert d._queue.full()
+d.flush_before_exit((), timeout=0.1)
 print(d.health_observation({"ready":True})["telemetry"])
 """
         out = subprocess.run([sys.executable, "-c", program], check=True, text=True,

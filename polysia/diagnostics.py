@@ -91,6 +91,25 @@ def _enqueue(event):
         _degraded = True
 
 
+def flush_before_exit(providers, timeout=3.0):
+    """Drain completed local records before flushing the optional SDK batches."""
+    def drain():
+        try:
+            _queue.join()
+            for provider in providers:
+                if not provider.force_flush(timeout_millis=int(timeout * 1000)):
+                    report_degraded()
+        except Exception:
+            report_degraded()
+
+    # A stalled local sink or exporter cannot hold the worker past its stop budget.
+    thread = Thread(target=drain, name="polysia-diagnostics-flush", daemon=True)
+    thread.start()
+    thread.join(timeout)
+    if thread.is_alive():
+        report_degraded()
+
+
 def instruments(traces, metrics):
     meter = metrics.get_meter("polysia.operations")
     return (traces.get_tracer("polysia.operations"),

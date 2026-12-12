@@ -69,6 +69,7 @@ def enable(service):
         meter.create_observable_gauge(
             "polysia.runtime.collecting", callbacks=[_heartbeat], unit="1",
             description="The instrumented process can collect metrics. Independently verify its useful progress.")
+        return logs, trace, metrics
     except Exception:
         diagnostics.report_degraded()
 
