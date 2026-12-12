@@ -53,6 +53,8 @@ For warm correction runs after locked setup use `npm --prefix tests/browser run 
 
 Run every affected scope. For unknown impact or delivery, require the complete Repository check including backend, seeded browser journeys and inventory reconciliation. A focused pass cannot qualify delivery. Preserve the first failure. Group repeats by assertion, revision, environment and evidence under one owner. Compare matched browser, OS, fonts, viewport, scale and locale before diagnosing pixels. The failed-run artifact retains synthetic Research PNG diffs up to 2 MiB each and numeric layout deltas for Research and Builder for seven days. Keep traces and private content out of uploads.
 
+For seven days after browser reconciliation, retrieve `release-receipt-<run>-<attempt>` from that run. Match the attempt, tested revision, application image and shipped UI and lockfile hashes to independent evidence. Verify the trusted check source, required step conclusions and test inventories separately. A receipt can exist before cleanup completes.
+
 Review the coverage report and source diff against the protected base. Discovery and execution can agree after losing the same test. The independent reviewer must account for each deletion, rename, exclusion and weaker assertion, linking the original guarantee to its successor or proven retirement. Check registration conditions, tags, fixtures, validators and workflow changes even when titles match.
 
 On Linux, verify the loaded DM Sans and the monospace fallback used for wallet addresses. DejaVu Sans Mono (`fc-match monospace`) matched the Linux references in the pinned Chromium shell. Preserve the failed comparison before changing the environment.

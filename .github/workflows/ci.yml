@@ -89,6 +89,22 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_NAME="$RUNNER_TEMP/executed.json" \
             npm test -- --grep-invert @public-provider --reporter=line,json
           node required-results.js "$RUNNER_TEMP/collected.json" "$RUNNER_TEMP/executed.json"
+      - name: Record the tested release and shipped files
+        run: |
+          cd "$RUNNER_TEMP/polysia-release"
+          image=$(docker inspect -f '{{.Image}}' "$(docker compose ps -q app)")
+          test "$image" = "$(docker image inspect -f '{{.Id}}' polysia-ci-tested-app)"
+          {
+            printf 'run %s\nrevision %s\nimage %s\n' "$POLYSIA_TEST_RUN" "$POLYSIA_TEST_REVISION" "$image"
+            sha256sum frontend/dist/* frontend/package-lock.json tests/browser/package-lock.json uv.lock
+          } > "$RUNNER_TEMP/release-receipt.txt"
+      - name: Retain the release receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-receipt.txt
+          if-no-files-found: error
+          retention-days: 7
       - name: Retain bounded synthetic failure diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
