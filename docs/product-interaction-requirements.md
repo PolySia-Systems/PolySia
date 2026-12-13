@@ -14,7 +14,7 @@ Graphical qualification is open. The [Master Plan](../POLYSIA_MASTER_PLAN.md) ow
 | UX06 | Handle supported names, handles, approved HTTPS profile URLs and addresses. Keep ambiguous matches distinct, and exercise invalid input and fixed provider destinations. |
 | UX07 | Recent history is deferred. If selected, make recording deliberate and test bounded scope, deduplication and clear actions without affecting bookmarks. |
 | UX08 | Create one deliberate bookmark per family and address. Verify existing, hidden, restored and unsaved records and same-name drafts without duplicate writes. |
-| UX09 | External account onboarding is outside this scope. RB03 owns any later eligibility, destination and consent checks. Public use stays independent. |
+| UX09 | External account onboarding is outside this scope. Any later onboarding requires separate authorization and eligibility, destination and consent checks. Public use stays independent. |
 | UX10 | Remove each provider filter independently and expose the effective scope. Verify remaining filters and keyboard and touch access. |
 | UX11 | Reset to the supported family, category and sort defaults and saved period while retaining compatible selections and all durable records. Verify incompatible selections are explained. |
 | UX12 | Distinguish no result, missing, stale and failed data. Confirm retries preserve input, scope and last verified evidence without widening risk. |

@@ -1,0 +1,67 @@
+"""Validate the public host notice before reading or requesting an update."""
+
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from polysia import release_request
+from polysia.workspace_http import WorkspaceError
+
+
+class ReleaseNotice(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (self.root / "state").mkdir()
+        (self.root / "inbox").mkdir()
+        (self.root / "state" / "offer.lock").touch()
+        self.path = self.root / "state" / "notice.json"
+        self.enterContext(patch.object(release_request, "ROOT", self.root))
+        self.valid = dict(id="a" * 32, target="b" * 40, phase="staged", detail="")
+
+    def test_missing_notice_and_valid_host_phases(self):
+        self.assertEqual(release_request.notice(), {"phase": "unconfigured"})
+        with self.assertRaises(WorkspaceError) as error:
+            release_request.request({"id": self.valid["id"]})
+        self.assertEqual(error.exception.status, 409)
+        for phase in ("staged", "applying", "verified", "failed", "rolling_back",
+                      "rolled_back", "rollback_failed", "withdrawn"):
+            with self.subTest(phase=phase):
+                expected = dict(self.valid, phase=phase)
+                self.path.write_text(json.dumps(expected), encoding="utf-8")
+                self.assertEqual(release_request.notice(), expected)
+
+    def test_malformed_notices_fail_closed(self):
+        invalid = [None, [], {}, dict(self.valid, id=1), dict(self.valid, id="../outside"),
+                   dict(self.valid, target="short"), dict(self.valid, target=None),
+                   dict(self.valid, phase="unknown"), dict(self.valid, phase=[]),
+                   dict(self.valid, detail=None), dict(self.valid, extra="unexpected"),
+                   dict(self.valid, phase="requested")]
+        for field in self.valid:
+            invalid.append({k: v for k, v in self.valid.items() if k != field})
+        raw = json.dumps(self.valid).encode()
+        duplicate = raw[:-1] + b', "phase": "staged"}'
+        payloads = [json.dumps(value).encode() for value in invalid]
+        payloads += [b"{", b"\xff", duplicate, raw + b" " * 4096, raw + b"garbage"]
+        for payload in payloads:
+            with self.subTest(payload=payload[:120]):
+                self.path.write_bytes(payload)
+                for call in (release_request.notice,
+                             lambda: release_request.request({"id": self.valid["id"]})):
+                    with self.assertRaises(WorkspaceError) as error:
+                        call()
+                    self.assertEqual(error.exception.status, 503)
+                self.assertEqual(list((self.root / "inbox").iterdir()), [])
+
+    def test_exact_staged_request_and_idempotent_readback(self):
+        self.path.write_text(json.dumps(self.valid), encoding="utf-8")
+        with self.assertRaises(WorkspaceError) as error:
+            release_request.request({"id": "c" * 32})
+        self.assertEqual(error.exception.status, 409)
+        self.assertEqual(list((self.root / "inbox").iterdir()), [])
+        expected = dict(self.valid, phase="requested")
+        self.assertEqual(release_request.request({"id": self.valid["id"]}), expected)
+        self.assertEqual(release_request.request({"id": self.valid["id"]}), expected)
+        self.assertEqual(release_request.notice(), expected)
+        self.assertEqual([p.name for p in (self.root / "inbox").iterdir()], [self.valid["id"]])

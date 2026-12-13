@@ -118,7 +118,7 @@ def draft_definition(body):
     try:
         draft_id = str(UUID(str(body["id"])))
     except ValueError:
-        raise WorkspaceError(400, "The draft ID is invalid. Open the builder again.")
+        raise WorkspaceError(400, "The draft ID is invalid. Read back the draft identity before retrying.")
     name = body["name"]
     if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80 or not name.isprintable():
         raise WorkspaceError(400, "Give the draft a name between 1 and 80 printable characters.")

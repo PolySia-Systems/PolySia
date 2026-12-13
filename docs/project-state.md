@@ -30,4 +30,4 @@ The 5 December Runbook 02 installation census found an empty workspace. The owne
 | Historical estimates | Public samples lacked causal price, depth and follower receipts for historical fill claims. [Coverage limits](api/selection-review.md#historical-feasibility-and-natural-forward) |
 | Private account and funded gate | Provider support, relevant qualification and explicit authority for the intended wallet and limits are due before private or funded execution. [Account authority](architecture.md#public-wallets-and-account-authority) |
 
-Runbooks 03 and 04 require a new owner assignment.
+Further account integration and funded execution work requires a separate owner assignment and the applicable authority and qualification gates.

@@ -149,3 +149,16 @@ class RequiredUnittest(unittest.TestCase):
         self.run_module(isolated + "pass", 0, "Ran 1 test")
         self.run_module(isolated.replace("test_x", "runTest") + "pass", 0, "Ran 1 test")
         self.run_module(isolated + "self.fail('body entered')", 1, "body entered")
+
+    def test_source_declarations_cannot_disappear(self):
+        valid = "class A(unittest.TestCase):\n def test_ok(self): pass\n"
+        for source in (
+            valid + " if False:\n  def test_hidden(self): self.fail()\n",
+            valid + " def test_hidden(self): self.fail()\ndel A.test_hidden\n",
+            valid + "if False:\n class Hidden(unittest.TestCase):\n  def test_hidden(self): self.fail()\n",
+            valid + "class Hidden(unittest.TestCase):\n def test_hidden(self): self.fail()\ndel Hidden\n",
+            valid + " def test_hidden(self): self.fail()\nclass B(A):\n test_hidden = None\n",
+        ):
+            with self.subTest(source=source):
+                self.run_module(source, 1, "without a passing result")
+        self.run_module(valid + " if True:\n  def test_visible(self): pass\n", 0, "Ran 2 tests")

@@ -4,24 +4,39 @@ import os
 from pathlib import Path
 import re
 
-from polysia.workspace_http import WorkspaceError
+from polysia.workspace_http import WorkspaceError, unique_pairs
 
 
 ROOT = Path("/run/polysia-update")
+HOST_PHASES = ("staged", "applying", "verified", "failed", "rolling_back", "rolled_back",
+               "rollback_failed", "withdrawn")
 
 
 def notice():
     try:
         with (ROOT / "state" / "notice.json").open("rb") as stream:
-            data = json.loads(stream.read(4096))
+            raw = stream.read(4097)
     except FileNotFoundError:
         return {"phase": "unconfigured"}
-    except (OSError, ValueError):
+    except OSError:
         raise WorkspaceError(503, "Release information is unavailable. Try again.")
-    if not isinstance(data, dict) or not re.fullmatch(r"[a-f0-9]{32}", str(data.get("id", ""))):
+    try:
+        if len(raw) > 4096:
+            raise ValueError("Oversized notice")
+        data = json.loads(raw, object_pairs_hook=unique_pairs)
+    except (ValueError, RecursionError, WorkspaceError):
         raise WorkspaceError(503, "Invalid release information. Contact the operator.")
-    if data["phase"] == "staged" and (ROOT / "inbox" / data["id"]).is_dir():
-        return dict(data, phase="requested")
+    # The host publishes only these four fields; requested is derived from its marker.
+    if (not isinstance(data, dict) or data.keys() != {"id", "target", "phase", "detail"}
+            or not isinstance(data["id"], str) or not re.fullmatch(r"[a-f0-9]{32}", data["id"])
+            or not isinstance(data["target"], str) or not re.fullmatch(r"[a-f0-9]{40}", data["target"])
+            or data["phase"] not in HOST_PHASES or not isinstance(data["detail"], str)):
+        raise WorkspaceError(503, "Invalid release information. Contact the operator.")
+    try:
+        if data["phase"] == "staged" and (ROOT / "inbox" / data["id"]).is_dir():
+            return dict(data, phase="requested")
+    except OSError:
+        raise WorkspaceError(503, "Release information is unavailable. Try again.")
     return data
 
 
