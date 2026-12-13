@@ -142,6 +142,11 @@ export function BookmarkView({
                         Recorded decision
                       </summary>
                       <p className="whitespace-pre-line">{item.reason}</p>
+                      <p>
+                        {item.minimum_cost === null
+                          ? "Minimum cost unavailable"
+                          : "Minimum cost · " + item.minimum_cost + " USD"}
+                      </p>
                       <p>{item.source}</p>
                       <code>{item.observation_id}</code>
                     </details>

@@ -3,7 +3,7 @@ import { queryOptions, replaceEqualDeep, type QueryClient } from "@tanstack/reac
 import * as workspace from "@/generated/workspace.cjs"
 import { read, ReadError } from "@/platform/transport/read"
 import { validOriginal, sampleSource } from "@/domain/ranking"
-import { amounts } from "@/domain/strategy"
+import { amounts, exact } from "@/domain/strategy"
 import { instant } from "@/domain/instant"
 export type ResearchWorkspace = workspace.Result
 type Stored = ResearchWorkspace["drafts"][number]
@@ -87,15 +87,21 @@ function validLinks(
     return !known || (known.address === r.address && known.name === r.name)
   })
 }
-function checkSnapshot(data: ResearchWorkspace, previous?: ResearchWorkspace) {
+function checkSnapshot(client: QueryClient, data: ResearchWorkspace, previous?: ResearchWorkspace) {
   const drafts = new Map(data.drafts.map((d) => [d.id, d]))
-  const observations = new Set<string>()
-  const repeated = (id?: string) => {
-    if (!id) return false
-    if (observations.has(id)) return true
-    observations.add(id)
-    return false
+  const owners = new Map<string, string>()
+  function associated(s: Selection) {
+    for (const review of [s.evidence, s.first_budget_review, s.budget_review]) {
+      const id = review?.observation_id
+      if (!id) continue
+      const owner = key(s) + (review === s.evidence ? ":standing" : ":budget")
+      if (owners.has(id) && owners.get(id) !== owner) return false
+      owners.set(id, owner)
+    }
+    return true
   }
+  // Replacing a latest decision cannot free its ID for a different record or use.
+  previous?.selections.forEach(associated)
   const selections = new Map(data.selections.map((s) => [key(s), s]))
   if (
     !amounts(data.preferences) ||
@@ -115,15 +121,12 @@ function checkSnapshot(data: ResearchWorkspace, previous?: ResearchWorkspace) {
         !selections.has("predictions:" + d.address)
     ) ||
     data.selections.some((s) => {
-      const e = s.evidence,
-        first = s.first_budget_review,
+      const first = s.first_budget_review,
         latest = s.budget_review
       return (
         !positive(s.revision) ||
         !validOriginal(s) ||
-        repeated(e.observation_id) ||
-        repeated(first?.observation_id) ||
-        (first?.observation_id !== latest?.observation_id && repeated(latest?.observation_id)) ||
+        !associated(s) ||
         !!first !== !!latest ||
         [first, latest].some(
           (b) =>
@@ -131,9 +134,10 @@ function checkSnapshot(data: ResearchWorkspace, previous?: ResearchWorkspace) {
             (s.family !== "predictions" ||
               !amounts(b) ||
               b.source !== sampleSource ||
-              (b.minimum_cost !== null &&
-                (!/^\d+(?:\.\d+)?$/.test(b.minimum_cost) || !/[1-9]/.test(b.minimum_cost))) ||
-              (b.status !== "insufficient_evidence" && b.minimum_cost === null) ||
+              (b.minimum_cost === null
+                ? b.status !== "insufficient_evidence"
+                : exact(b.minimum_cost) === 0n ||
+                  (b.status === "observed_fit" && exact(b.minimum_cost) > exact(b.entry_usd))) ||
               !b.reason.trim() ||
               instant(b.observed_at) === undefined)
         ) ||
@@ -165,11 +169,12 @@ function checkSnapshot(data: ResearchWorkspace, previous?: ResearchWorkspace) {
   } catch {
     throw new ReadError("The saved time zone is unavailable in this browser.")
   }
+  for (const check of checks.get(client) ?? []) check(data)
   return data
 }
 // Consult the currently reviewed and dispatched evidence at publication, even
 // for reads started by focus or reconnect. The feature keeps the observation.
-type Check = (records: Selection[]) => void
+type Check = (workspace: ResearchWorkspace) => void
 const checks = new WeakMap<QueryClient, Set<Check>>()
 export function useWorkspaceEvidence(client: QueryClient, check: Check) {
   useLayoutEffect(() => {
@@ -198,8 +203,7 @@ export const workspaceQuery = queryOptions({
     reads.set(data, {
       number,
       validate: () => {
-        checkSnapshot(data, client.getQueryData<ResearchWorkspace>(queryKey))
-        for (const check of checks.get(client) ?? []) check(data.selections)
+        checkSnapshot(client, data, client.getQueryData<ResearchWorkspace>(queryKey))
       },
     })
     return data
@@ -240,6 +244,7 @@ export function publishPreferences(client: QueryClient, value: Defaults) {
     (old) =>
       old &&
       checkSnapshot(
+        client,
         { ...old, period: value.period, preferences: value.preferences, revision: value.revision },
         old
       )
@@ -253,6 +258,7 @@ export function publishDraft(client: QueryClient, draft: Stored) {
     (old) =>
       old &&
       checkSnapshot(
+        client,
         { ...old, drafts: [draft, ...old.drafts.filter((d) => d.id !== draft.id)] },
         old
       )

@@ -4,19 +4,15 @@ import * as shortlist from "@/generated/researchShortlist.cjs"
 import * as preview from "@/generated/preview.cjs"
 import * as draft from "@/generated/draft.cjs"
 import { read, ReadError } from "@/platform/transport/read"
-import { samePlan, type Draft, type Plan } from "@/domain/strategy"
+import { exact, unit, samePlan, type Draft, type Plan } from "@/domain/strategy"
 export type Assessment = shortlist.Result
 export type Saved = draft.Result
 export type Proposal = { input: Draft; preview: string }
 
 // Check supplied identities and arithmetic. Never size, price or approve an entry here.
-const unit = 10n ** 18n
-function exact(text: unknown) {
-  if (typeof text !== "string" || !/^\d{1,20}(?:\.\d{1,18})?$/.test(text))
-    throw new ReadError("Unverified decimal in sample.")
-  const [whole, fraction = ""] = text.split(".")
-  return BigInt(whole + fraction.padEnd(18, "0"))
-}
+// explore.timing_failures checks all three clocks at the server decision.
+// Observation completion supplies a lower bound for that unseen instant.
+const maximumAgeMs = 30_000n
 const validMilliseconds = (n: number) =>
   Number.isSafeInteger(n) && n >= 0 && Number.isFinite(new Date(n).valueOf())
 function consistent(
@@ -80,6 +76,8 @@ function consistent(
             BigInt(book.received_ms) < trade / ms ||
             book.received_ms < book.source_ms ||
             BigInt(book.received_ms) * ms > observed ||
+            observed / ms - trade / ms > maximumAgeMs ||
+            observed / ms - BigInt(book.source_ms) > maximumAgeMs ||
             (policy === "hold_to_resolution" &&
               (bid === undefined || exact(book.bid_size) === 0n)))))) ||
     (qualifying && !sample) ||
@@ -147,13 +145,9 @@ export async function assess({ addresses, plan }: { addresses: string[]; plan: P
   if (
     !samePlan(result, plan) ||
     !capacity ||
-    capacity.basis !== "initial_budget" ||
-    capacity.hold !== null ||
     capacity.spendable_usd !== plan.budget_usd ||
     capacity.entry_usd !== plan.entry_usd ||
     !Number.isSafeInteger(capacity.cash_allowances) ||
-    !Number.isSafeInteger(capacity.remaining_approvals) ||
-    capacity.remaining_approvals < 0 ||
     capacity.cash_allowances < 1 ||
     capacity.full_allowance_entries !==
       Math.min(capacity.cash_allowances, capacity.remaining_approvals) ||
@@ -184,13 +178,13 @@ export async function describe(input: Draft): Promise<Proposal> {
   if (!result.preview.trim()) throw new ReadError("The preview is empty. Request a new preview.")
   return { input, preview: result.preview }
 }
-export function confirmed(proposal: Proposal, value: Saved) {
-  const expected = {
-    ...proposal.input,
-    revision: proposal.input.revision + 1,
-    preview: proposal.preview,
-  }
-  return Object.entries(expected).every(([key, field]) => value[key] === field)
+export function confirmed({ input, preview }: Proposal, value: Saved) {
+  const expected = { ...input, revision: input.revision + 1 }
+  if (!Object.entries(expected).every(([key, field]) => value[key] === field)) return false
+  // The server derives this text from the same inputs in this release. A
+  // different writer can change the inputs, but cannot change only the preview.
+  if (value.preview !== preview) throw new ReadError("Inconsistent draft preview.")
+  return true
 }
 export async function save(proposal: Proposal) {
   const result = await read(draft, { body: proposal.input })

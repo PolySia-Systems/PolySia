@@ -237,8 +237,28 @@ test("verified observations can advance independently without losing first decis
   const last = { ...first, observation_id: "2".repeat(64) }
   const row = { ...original, first_budget_review: first, budget_review: last, revision: 4 }
   const latest = { ...initial, selections: [row], drafts: [draft] }
+  const other = "0x" + "c".repeat(40)
+  const moved = { ...original, address: other, evidence: { ...original.evidence, address: other } }
+  const newer = { ...row, revision: 5, budget_review: { ...last, observation_id: "3".repeat(64) } }
   for (const [json, ok] of [
     [latest, true],
+    [
+      {
+        ...latest,
+        selections: [newer, { ...moved, first_budget_review: last, budget_review: last }],
+      },
+      false,
+    ],
+    [
+      {
+        ...latest,
+        selections: [
+          newer,
+          { ...moved, evidence: { ...moved.evidence, observation_id: last.observation_id } },
+        ],
+      },
+      false,
+    ],
     [{ ...latest, drafts: [{ ...draft, name: "Other" }] }, false],
     [{ ...latest, drafts: [] }, false],
     [
@@ -371,8 +391,47 @@ test("quote, budget and capacity relationships through generated contracts", asy
     { reserve_usd: "4.99" },
     { assumed_fee_usd: "0.0000001", reserve_usd: "4.9500001" },
   ]
+  // The producer checks age in whole milliseconds at decision time.
+  // Even the earliest possible decision cannot precede sample completion.
+  const timings = [30_000, 30_001].flatMap((age) => {
+    const time = new Date(receipt - age).toISOString()
+    const oldBook = { ...book, source_ms: receipt - age, at: time }
+    return [
+      { ...row, sample: { ...sample, trade_at: time } },
+      { ...row, sample: { ...sample, book: oldBook }, entry_quote: { ...quote, source_at: time } },
+      { ...row, sample: { ...sample, observed_at: new Date(book.source_ms + age).toISOString() } },
+    ].flatMap((value) => [
+      [{ ...result, results: [value] }, age === 30_000],
+      [
+        {
+          ...result,
+          eligible: 0,
+          excluded: 1,
+          results: [
+            {
+              ...value,
+              status: "no_match",
+              entry_quote: null,
+              sample: { ...value.sample, price: "0.45" },
+            },
+          ],
+        },
+        age === 30_000,
+      ],
+      [
+        {
+          ...result,
+          eligible: 0,
+          unknown: 1,
+          results: [{ ...value, status: "insufficient_evidence", entry_quote: null }],
+        },
+        true,
+      ],
+    ])
+  })
   for (const [json, ok] of [
     [result, true],
+    ...timings,
     [
       { ...result, results: [{ ...row, sample: { ...sample, trade_at: "2026-12-01T09:59:59Z" } }] },
       true,
@@ -388,6 +447,16 @@ test("quote, budget and capacity relationships through generated contracts", asy
       true,
     ],
     [{ ...result, entry_capacity: { ...capacity, full_allowance_entries: 0 } }, false],
+    [
+      {
+        ...result,
+        entry_capacity: { ...capacity, remaining_approvals: 0, full_allowance_entries: 0 },
+      },
+      false,
+    ],
+    [{ ...result, entry_capacity: { ...capacity, remaining_approvals: 65 } }, false],
+    [{ ...result, entry_capacity: { ...capacity, hold: "pending" } }, false],
+    [{ ...result, entry_capacity: { ...capacity, basis: "run_spendable" } }, false],
     ...invalid.map((change) => [
       { ...result, results: [{ ...row, entry_quote: { ...quote, ...change } }] },
       false,

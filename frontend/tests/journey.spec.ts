@@ -105,7 +105,7 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
               spendable_usd: "50.00",
               entry_usd: "5.00",
               cash_allowances: 10,
-              remaining_approvals: 12,
+              remaining_approvals: 64,
               hold: null,
               full_allowance_entries: 10,
             },

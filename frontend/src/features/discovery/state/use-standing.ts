@@ -15,7 +15,7 @@ export function useStanding(scope: Scope, build?: (intent: Target) => void) {
   const [inspected, setInspected] = useState("")
   const [pending, setPending] = useState<Pending[]>([])
   const [status, setStatus] = useState<{ key: string; text: string }>()
-  useWorkspaceEvidence(client, (rows) => {
+  useWorkspaceEvidence(client, ({ selections: rows }) => {
     if (receipt) associated(receipt, rows)
     for (const entry of pending) if (entry.data !== receipt) associated(entry.data, rows)
   })

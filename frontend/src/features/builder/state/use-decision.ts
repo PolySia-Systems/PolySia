@@ -23,7 +23,7 @@ export function useDecision(reviewed?: Assessment) {
     )
       throw new Error("The saved decision conflicts with this assessment.")
   }
-  useWorkspaceEvidence(client, (records) => {
+  useWorkspaceEvidence(client, ({ selections: records }) => {
     if (reviewed) verify(reviewed, records)
     for (const entry of pending)
       if (entry.value.assessment !== reviewed) verify(entry.value.assessment, records)

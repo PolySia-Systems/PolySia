@@ -1,4 +1,4 @@
-// Form normalization only. The server owns acceptance and all calculations.
+// The server owns acceptance and all calculations.
 export type Plan = Pick<
   import("@/generated/draft.cjs").Result,
   "budget_usd" | "entry_usd" | "policy"
@@ -8,6 +8,14 @@ export const policies = {
   hold_to_resolution: "Hold to resolution",
   exit_on_later_sale: "Exit on a later sale",
 } satisfies Record<Plan["policy"], string>
+// Keep supplied quote and retained minimum precision when checking consistency.
+export const unit = 10n ** 18n
+export function exact(text: unknown) {
+  if (typeof text !== "string" || !/^\d{1,20}(?:\.\d{1,18})?$/.test(text))
+    throw new Error("Unverified decimal in sample.")
+  const [whole, fraction = ""] = text.split(".")
+  return BigInt(whole + fraction.padEnd(18, "0"))
+}
 function dollars(raw: string) {
   if (!/^[0-9]{1,7}(?:\.[0-9]{1,2})?$/.test(raw)) return
   const [whole, fraction = ""] = raw.split(".")

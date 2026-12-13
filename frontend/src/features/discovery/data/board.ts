@@ -1,7 +1,6 @@
-import { instant } from "@/domain/instant"
 import * as boardOperation from "@/generated/exploreBoard.cjs"
 import { read, ReadError } from "@/platform/transport/read"
-import { validDefinitions, validStanding } from "@/domain/ranking"
+import { validDefinitions, validStanding, validOrigin } from "@/domain/ranking"
 import { type Page } from "../model/scope"
 export async function fetchBoard(page: Page, signal: AbortSignal) {
   const { category: topic, ...rest } = page
@@ -31,13 +30,11 @@ export function checkRanking(
   const { family, category, sort, period, cursor } = page
   const next = "next_cursor" in board ? board.next_cursor : null
   if (
-    instant(board.observed_at) === undefined ||
-    (board.provider_at !== null && instant(board.provider_at) === undefined) ||
+    !validOrigin(family, board) ||
     family !== board.family ||
     category !== (board.category ?? null) ||
     sort !== board.sort ||
     period !== board.period ||
-    !board.source.trim() ||
     !board.coverage.trim() ||
     !validDefinitions(family, category, period, board.definitions) ||
     board.rows.some((r) => !validStanding(family, r)) ||

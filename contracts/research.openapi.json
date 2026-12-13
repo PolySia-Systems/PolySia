@@ -1632,7 +1632,18 @@
         "type": "object",
         "properties": {
           "entry_capacity": {
-            "$ref": "entry-capacity-v1.schema.json"
+            "allOf": [
+              { "$ref": "entry-capacity-v1.schema.json" },
+              {
+                "type": "object",
+                "description": "Initial illustration before any commitments under either supported policy.",
+                "properties": {
+                  "basis": { "const": "initial_budget" },
+                  "remaining_approvals": { "const": 64 },
+                  "hold": { "type": "null" }
+                }
+              }
+            ]
           },
           "budget_usd": {
             "type": "string",

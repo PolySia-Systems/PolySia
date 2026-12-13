@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { readBack, publishDraft } from "@/platform/workspace/query"
+import { readBack, publishDraft, useWorkspaceEvidence } from "@/platform/workspace/query"
 import { refused, useAction, useProtect } from "@/platform/workspace/action"
 import { sameDraftInput, type Draft } from "@/domain/strategy"
 import { save, confirmed, type Proposal, type Saved } from "../data/requests"
@@ -9,11 +9,20 @@ type OpenSave = { intent: Proposal; conflict: boolean; retry: boolean; message: 
 export function useDraftSave(
   input: Draft,
   drafts: Saved[],
+  reviewed: Proposal | undefined,
   accept: (saved: Saved, message: string) => void
 ) {
   const client = useQueryClient()
   const [open, setOpen] = useState<OpenSave[]>([])
   const [notice, setNotice] = useState("")
+  useWorkspaceEvidence(client, ({ drafts }) => {
+    function verify(intent: Proposal) {
+      const value = drafts.find((d) => d.id === intent.input.id)
+      if (value) confirmed(intent, value)
+    }
+    if (reviewed) verify(reviewed)
+    for (const { intent } of open) if (intent !== reviewed) verify(intent)
+  })
   const action = useAction(
     async ({
       intent,

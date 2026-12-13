@@ -62,7 +62,7 @@ export function useBuilder(request?: Target) {
   const plan = amounts(input)
   const selected = wallets.find((w) => w.address === input.address)
   const [preview, setPreview] = useState<{ target: typeof target; data: Proposal }>()
-  const effects = useDraftSave(input, drafts, (saved, text) => {
+  const effects = useDraftSave(input, drafts, preview?.data, (saved, text) => {
     const confirmed = edit(saved)
     setBase(confirmed)
     setInput(confirmed)

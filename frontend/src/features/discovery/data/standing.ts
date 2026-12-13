@@ -1,4 +1,4 @@
-import { matchingDefinitions, standingSource } from "@/domain/ranking"
+import { matchingDefinitions } from "@/domain/ranking"
 import { sameTime } from "@/domain/instant"
 import * as wallet from "@/generated/exploreWallet.cjs"
 import * as save from "@/generated/selection.cjs"
@@ -14,7 +14,6 @@ export async function inspect({ scope, address }: { scope: Scope; address: strin
   checkRanking(data, { ...scope, sort: "pnl" })
   if (
     data.address !== address ||
-    data.source !== standingSource(family) ||
     data.rows.length > 1 ||
     data.rows.some((r) => r.address !== address) ||
     (data.stale && data.observation_id)

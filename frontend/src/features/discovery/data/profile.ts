@@ -3,10 +3,11 @@ import type * as detail from "@/generated/exploreDetail.cjs"
 import type * as rules from "@/generated/marketRules.cjs"
 import { read, ReadError } from "@/platform/transport/read"
 import { instant } from "@/domain/instant"
+import { publicPredictions } from "@/domain/ranking"
 type List = { source: string; observed_at: string; next_cursor: string | null }
-function checkPage(data: List, cursor?: string) {
+function checkPage(data: List, source: string, cursor?: string) {
   if (
-    !data.source.trim() ||
+    data.source !== source ||
     instant(data.observed_at) === undefined ||
     (data.next_cursor !== null &&
       (data.next_cursor === cursor || !/^[ -~]{1,4096}$/.test(data.next_cursor)))
@@ -15,11 +16,8 @@ function checkPage(data: List, cursor?: string) {
 }
 export async function searchProfiles(query: search.Request["query"], signal: AbortSignal) {
   const data = await read(await import("@/generated/exploreSearch.cjs"), { query }, signal)
-  checkPage(data, query.cursor)
-  if (
-    data.source !== "Polymarket Gamma public profile search" ||
-    data.profiles.some((r) => !r.name.trim())
-  )
+  checkPage(data, "Polymarket Gamma public profile search", query.cursor)
+  if (data.profiles.some((r) => !r.name.trim()))
     throw new ReadError("These profiles could not be verified.")
   return data
 }
@@ -32,9 +30,9 @@ export async function loadPanel(query: PanelQuery, signal: AbortSignal) {
     { query, header: options },
     signal
   )
-  checkPage(data, query.cursor)
   const { panel, family } = query
   const perps = family === "perps"
+  checkPage(data, perps ? "Polymarket Perps public info v1" : publicPredictions, query.cursor)
   if (
     data.family !== family ||
     data.address !== query.address ||
@@ -80,6 +78,7 @@ export async function loadRules(query: Identity, outcome: string, signal: AbortS
     data.slug !== query.slug ||
     data.condition_id !== query.condition_id ||
     data.outcome !== outcome ||
+    data.source !== "Polymarket Gamma market" ||
     data.source_url !== "https://gamma-api.polymarket.com/markets/slug/" + query.slug ||
     instant(data.observed_at) === undefined ||
     (data.scheduled_end !== null && instant(data.scheduled_end) === undefined)

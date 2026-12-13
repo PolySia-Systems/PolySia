@@ -6,8 +6,20 @@ type Family = Board["family"]
 export const hasVolume = (family: Family) => family !== "combos"
 export const publicPredictions = "Polymarket Predictions Data API v2"
 export const sampleSource = "Polymarket Predictions Data API v2 and CLOB order book"
-export function standingSource(family: Family) {
+function rankingSource(family: Family) {
   return family === "perps" ? "Polymarket Perps leaderboard v1" : publicPredictions
+}
+export function validOrigin(
+  family: Family,
+  row: { source: string; observed_at: string; provider_at?: string | null }
+) {
+  const observed = instant(row.observed_at)
+  const provider = instant(row.provider_at)
+  return (
+    row.source === rankingSource(family) &&
+    observed !== undefined &&
+    (row.provider_at == null || (provider !== undefined && provider <= observed))
+  )
 }
 export function supportedCategory(family: Family, category: string | null | undefined) {
   if (category === undefined) return true
@@ -65,15 +77,13 @@ export function matchingScope(
   )
 }
 export function validOriginal({ family, address, name, saved_at, evidence: e }: Saved) {
-  const observed = instant(e.observed_at),
-    provider = instant(e.provider_at)
+  const observed = instant(e.observed_at)
   const standing = instant(e.standing_observed_at),
     stats = instant(e.stats_observed_at)
   const category = e.category === undefined ? e.standing_scope?.category : e.category
   if (
     observed === undefined ||
     instant(saved_at) === undefined ||
-    (e.provider_at != null && (provider === undefined || provider > observed)) ||
     (e.standing_observed_at != null && standing === undefined) ||
     (e.stats_observed_at != null && stats === undefined)
   )
@@ -89,7 +99,7 @@ export function validOriginal({ family, address, name, saved_at, evidence: e }: 
     address === e.address &&
     name === e.name &&
     (!e.family || family === e.family) &&
-    e.source === standingSource(family) &&
+    validOrigin(family, e) &&
     supportedCategory(family, category) &&
     (e.standing_available !== false || (e.rank === null && e.pnl === null && e.volume === null)) &&
     (!e.standing_stale || e.stale) &&

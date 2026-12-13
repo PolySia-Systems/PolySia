@@ -233,14 +233,21 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                   <p className="whitespace-pre-line leading-relaxed">{row.reason}</p>
                   {sample && sample.trade_at && sample.price && (
                     <p>
-                      Leader buy · {sample.price} USD/share at{" "}
+                      Leader buy · {sample.shares && <>{sample.shares} shares at </>}
+                      {sample.price} USD/share at{" "}
                       {observationTime(sample.trade_at, preferences.time_zone, true)}
+                    </p>
+                  )}
+                  {sample?.transaction && (
+                    <p className="text-caption">
+                      Transaction <code>{sample.transaction}</code>
                     </p>
                   )}
                   {sample?.condition && (
                     <p className="text-caption">
                       Condition <code>{sample.condition}</code> · Token{" "}
                       <code>{sample.asset ?? "unavailable"}</code>
+                      {sample.outcome_index != null && <> · Outcome index {sample.outcome_index}</>}
                     </p>
                   )}
                   {received !== undefined && (
