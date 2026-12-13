@@ -28,6 +28,18 @@ export default {
     doNotFollow: { path: "node_modules" },
   },
   forbidden: [
+    {
+      name: "one-operation-owner",
+      severity: "error",
+      from: { path: clients },
+      module: { path: "^src/generated/.*\\.cjs$", numberOfDependentsMoreThan: 1 },
+    },
+    {
+      name: "operation-runtime-at-boundary",
+      severity: "error",
+      from: { path: "^src/", pathNot: clients },
+      to: { path: "^src/generated/.*\\.cjs$", dependencyTypesNot: ["type-only"] },
+    },
     { name: "no-cycle", severity: "error", from: {}, to: { circular: true } },
     { name: "resolve-every-import", severity: "error", from: {}, to: { couldNotResolve: true } },
     {

@@ -59,6 +59,17 @@ test("features can move views and share navigation while peer, history and hook 
   put("src/features/ledger/index.tsx", 'import "./navigation/filter"; import "./ui/compact/total"')
   const moved = graph()
   assert.equal(moved.code, 0, moved.log)
+  put("src/generated/receipt.cjs", 'exports.method="POST"')
+  put("src/features/report/index.tsx", 'import "./state/save";import "@/domain/count"')
+  put("src/features/report/state/save.ts", 'import "../data/save"')
+  put("src/features/report/data/save.ts", 'import "@/generated/receipt.cjs"')
+  const owned = graph()
+  assert.equal(owned.code, 0, owned.log)
+  put("src/features/report/state/save.ts", 'import "../data/save";import "../data/second"')
+  put("src/features/report/data/second.ts", 'import "@/generated/receipt.cjs"')
+  const duplicate = graph()
+  assert.notEqual(duplicate.code, 0)
+  assert.match(duplicate.log, /one-operation-owner/)
   put(
     "src/features/report/index.tsx",
     'import("@/features/ledger/ui/compact/total"); history.back()'
