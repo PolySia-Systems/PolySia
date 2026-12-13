@@ -30,9 +30,25 @@
 | A19 | Trusted acceptance and input boundaries | M0 harness; financial effect boundary before M4 | partial | Provider text remained outside authority in controlled checks; protected GitHub check and owner scope. Private consent and funded action remain separate gates. |
 
 
+## Research to draft
+
+The [owner's 4.1 assignment](project-state.md#current-source-and-continuation) applies to Q01, A01, A02, A06, A07, A09, A10 and the applicable A11, A15, A16, A18 and A19 checks. Retain the [interaction requirements](product-interaction-requirements.md), including receipt controls, optional and deferred status. Each row remains open until its observed scope, exact candidate and independent verdict are recorded.
+
+| ID | Deciding observation | Initial evidence |
+| --- | --- | --- |
+| B02.1 | Integrated source, scope, authority and verified app, worker, schema, credentials, writers, network, volumes and socket before mutable QA. | Merge and assignment verified. Helsinki foundation app and worker still match the accepted image. Verify each new target separately. |
+| B02.2 | Match methods, paths, parameters, flags, request, status, error and result schemas to dispatch, including external references, market rules, selection review, preview and distinct draft inputs and receipts. Check wallet, clock, units, revision, membership and effect independently. | Preview and draft routes exist in dispatch but lack OpenAPI operations at the base. |
+| B02.3 | UX01–03, 05–06, 10–13, 15, 18, 22–23. Unknown and known wallet, search and profile detail, exact filtered scope, cross-page ordered selection and return. Compare common, unequal and incompatible observations. Match real public evidence to the installed result. | Two fresh weekly Predictions pages reached Helsinki. Candidate comparison still due. |
+| B02.4 | UX04, 08, 12, 30. Verify original standing, retained budget summaries, a later observation, hidden and existing selections, conflicting notes, privacy, no effect and storage readback. | Open |
+| B02.5 | UX25–30 where supported by assessment and preview. Preserve exact ordered picks and inputs, show allowance origin, explain conditional capacity, sampled fit, no match and incomplete evidence. Retain known quote facets. Verify flags, coverage, age, policy and distinct text preview. | Open |
+| B02.6 | UX04, 05, 29, 34. Verify settings and inactive draft create, edit, reopen and discard. Exercise overlap in both orders, offline and repeated actions, lost reply after commit, denial, conflict and exact recovery. Confirm database effects and unchanged protected state. | Open |
+| B02.7 | Verify actual decisions, meanings and limits at desktop and phone sizes in both themes and System. Exercise keyboard, touch, text resize, reflow, focus, recovery and alternate composition. Record human and assistive evidence separately. | Open |
+| B02.8 | [R03–R08 and R24](#core-decisions-and-operating-limits), measured scoped requests, useful result, assets, failures, deadlines, cache and receipt reuse. Require both isolated and installed browser suites, privacy-safe evidence, architecture, host, detached core and recovery in Repository check. | Open |
+| B02.9 | Independent review of the exact running candidate, raw evidence, structured API and adverse tasks. Obtain owner visual approval before broader use. Record residual limits, reassessment and owner decision separately. | Open |
+
 ## Discovery foundation
 
-The owner-adopted graphical directive §§1–4 and 8.3 (input SHA-256 `13cce9e11e5d113874fd0671537f1413db8dbe21768478ae9480d0d8f3c68346`) supplies these Q01/A10 observations. Use the [current grant](project-state.md#current-source-and-continuation). The [browser cases](../frontend/tests/discovery.spec.ts) and installed Repository check supply reproducible evidence. Judge the actual running product and raw evidence independently. An automated pass alone cannot close these rows.
+[PR 57](https://github.com/PolySia-Systems/PolySia/pull/57) closed B01.1–9 on `713c6541bb0591d490a5515a75ac19d1bc4bbb52` after two correction rounds. The independent reviewer accepted the installed reference. The owner confirmed all four desktop and phone Light and Dark views. [Repository check](https://github.com/PolySia-Systems/PolySia/actions/runs/49161837194) passed on the same tree, including 27 browser cases, four architecture checks, 49 host checks, 12 detached-core tests, 177 backend tests and physical recovery. Artifact `16695494165` matched all 17 shipped files, manifest SHA-256 `b93d9f91abe93f6610361dae7b216e7f214285cbfc57ebe2922e70e1fcfa06bc`. Helsinki QA image `sha256:961ae6f0307644f44f3be4f0daf367bb443513a323e75a185803f4b13fabf83a` is separate from the owner installation. The [browser cases](../frontend/tests/discovery.spec.ts) used labeled observations. The original directive input SHA-256 was `13cce9e11e5d113874fd0671537f1413db8dbe21768478ae9480d0d8f3c68346`.
 
 | ID | Deciding evidence and limits |
 | --- | --- |
@@ -44,7 +60,7 @@ The owner-adopted graphical directive §§1–4 and 8.3 (input SHA-256 `13cce9e1
 | B01.6 | Keyboard, Escape, return focus, forced colors, motion, touch, theme, target and axe checks cover the exercised paths. No physical-device, screen reader, representative human or full conformance claim. Appearance reads the workspace default and offers a tab override. Delayed startup checks compare actual canvas pixels and frame colors before the bundle, while settings load and through the rendered table for saved Light, Dark and System. Installed tests check the saved value in the document and the database failure fallback. Durable writes and preference reconciliation belong to Block 02. |
 | B01.7 | Practical skill use and limits below. |
 | B01.8 | Record independent review of the exact running candidate, raw artifacts, failure recovery and source in [PR 57](https://github.com/PolySia-Systems/PolySia/pull/57). Reconcile CI, immutable target and detached core evidence below. |
-| B01.9 | The owner approved the visual direction shown at [4fbafa0](project-state.md#current-source-and-continuation). Verify the current desktop and phone views in both themes against that direction. Only the owner can confirm personal viewing. B01.8 remains mandatory. Approval alone grants no later assignment. |
+| B01.9 | Owner approval at [4fbafa0](https://github.com/PolySia-Systems/PolySia/commit/4fbafa0cee0020ecad3e7bd533c3b6fb74089dab) preceded the final four-view approval above. Representative human task comprehension remains open. |
 
 ### Source and decisions
 
