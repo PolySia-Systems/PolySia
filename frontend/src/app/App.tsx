@@ -47,7 +47,7 @@ export function App() {
   }, [route])
   function navigate(tool: "library" | "builder" | "discovery", intent?: Target) {
     if (route === tool) return
-    if (tool === "discovery" && entry.state?.fromDiscovery) {
+    if (tool === "discovery" && entry.state?.backTo === "discovery") {
       back()
       return
     }
@@ -63,7 +63,7 @@ export function App() {
     }
     if (tool === "discovery") params.delete("tool")
     else params.set("tool", tool)
-    push("?" + params.toString(), { ...entry.state, research, fromDiscovery: discovering })
+    push("?" + params.toString(), { ...entry.state, research, backTo: route })
   }
   const open = (intent?: Target) => navigate("builder", intent)
   const returnToDiscovery = () => navigate("discovery")
