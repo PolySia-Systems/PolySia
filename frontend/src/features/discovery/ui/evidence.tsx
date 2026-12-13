@@ -1,5 +1,6 @@
-import { comparisonLimit, type Selection } from "@/comparison"
-import { observationTime } from "@/format"
+import { nameOf } from "@/domain/wallet"
+import { comparisonLimit, type Selection } from "../state/comparison"
+import { observationTime } from "@/platform/format/time"
 import { ArrowUpRight, CircleHelp, Info, Plus, Check, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -10,18 +11,11 @@ import {
   SheetHeader,
   SheetTrigger,
 } from "@/components/ui/sheet"
-import { MetricValue } from "@/components/metrics"
-import { WalletAddress, Identity } from "@/components/identity"
+import { rankingLabel } from "../model/scope"
+import { MetricValue } from "@/financial/values"
+import { WalletAddress, Identity } from "@/financial/identity"
 import type { ReactNode } from "react"
-import {
-  rankingLabel,
-  metrics,
-  metricNames,
-  metricOptions,
-  nameOf,
-  type Board,
-  type Trader,
-} from "@/market"
+import { metrics, metricNames, metricOptions, type Board, type Trader } from "@/domain/markets"
 
 function TraderEvidence({ board, row, action }: { board: Board; row: Trader; action?: ReactNode }) {
   const visible = metricOptions(board.family)

@@ -1,9 +1,9 @@
 // Build-time substitution for one isolated test. No production import, switch or route.
-import { Workspace } from "@/components/workspace"
-import { TraderDetails } from "@/components/evidence"
-import { Rankings } from "@/components/rankings"
-import { useRankings } from "@/use-rankings"
-import type { Period } from "@/market"
+import { Workspace } from "@/workspace/shell"
+import { TraderDetails } from "@/features/discovery/ui/evidence"
+import { Rankings } from "@/features/discovery/ui/rankings"
+import { useRankings } from "@/features/discovery/state/use-rankings"
+import type { Period } from "@/domain/markets"
 
 export function Discovery({ savedPeriod }: { savedPeriod: Period }) {
   const {

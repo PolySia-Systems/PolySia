@@ -1,4 +1,5 @@
-import type { Metric } from "@/market"
+import { Fragment } from "react"
+import type { Metric } from "@/domain/markets"
 // Preserve the signed decimal and all trailing zeros. Only chart geometry uses Number.
 const formatter = new Intl.NumberFormat("en-US")
 function amount(value: string | null, positive: boolean) {
@@ -21,6 +22,7 @@ export function MetricValue({ value, metric }: { value: string | null; metric: M
       : value.startsWith("-")
         ? "loss"
         : "gain"
+  const formatted = amount(value, tone === "gain")
   return (
     <bdi
       data-metric={metric}
@@ -30,7 +32,14 @@ export function MetricValue({ value, metric }: { value: string | null; metric: M
         (tone === "gain" ? "text-gain" : tone === "loss" ? "text-loss" : "")
       }
     >
-      {amount(value, tone === "gain")}
+      {formatted.length <= 12
+        ? formatted
+        : formatted.split(/(?<=,)/).map((group, index) => (
+            <Fragment key={index}>
+              {index > 0 && <wbr />}
+              {group}
+            </Fragment>
+          ))}
     </bdi>
   )
 }

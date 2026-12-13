@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react"
-import { metricKeys, type Board, type Trader } from "@/market"
+import { metricKeys, type Board, type Trader } from "@/domain/markets"
 
 export const comparisonLimit = 3
 

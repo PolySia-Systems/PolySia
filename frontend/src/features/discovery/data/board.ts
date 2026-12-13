@@ -1,43 +1,7 @@
-import { isBoard } from "./generated/contracts.cjs"
-import {
-  marketScope,
-  markets,
-  periods,
-  metrics,
-  metricKeys,
-  hasVolume,
-  type Period,
-  type Market,
-  type Metric,
-  type Page,
-} from "./market"
-import { read, ReadError } from "./api"
-export function readScope(period: Period): Page {
-  const params = new URLSearchParams(location.search)
-  const family = params.get("family") as Market
-  const interval = params.get("period") as Period
-  const topic = params.get("category") ?? "overall"
-  const cursor = params.get("cursor")
-  const sort = params.get("sort") as Metric
-  const market = Object.hasOwn(markets, family) ? family : "predictions"
-  return {
-    ...marketScope(
-      market,
-      Object.hasOwn(periods, interval) ? interval : period,
-      Object.hasOwn(metrics, sort) ? sort : "pnl",
-      topic
-    ),
-    ...(cursor ? { cursor } : {}),
-  }
-}
-
-export function search(page: Page) {
-  const query = new URLSearchParams({ family: page.family, period: page.period, sort: page.sort })
-  if (page.category) query.set("category", page.category)
-  if (page.cursor) query.set("cursor", page.cursor)
-  return query.toString()
-}
-
+import { isBoard } from "@/generated/contracts.cjs"
+import { read, ReadError } from "@/platform/transport/read"
+import { hasVolume, metricKeys } from "@/domain/markets"
+import { search, type Page } from "../model/scope"
 export async function fetchBoard(page: Page, signal: AbortSignal) {
   const board = await read("/api/explore-board?" + search(page), isBoard, signal).catch((error) => {
     if (error instanceof ReadError) {

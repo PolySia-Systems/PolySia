@@ -1,15 +1,21 @@
-// Default-deny local edges. The same rules cover aliases, lazy and type imports.
-const ui = "components/ui/"
-const controls = "components/controls\\.tsx$"
-const blocks = "components/(metrics|identity)\\.tsx$"
-const domain = "(market|format)\\.ts$"
-const generated = "generated/"
-const workspace = "components/workspace\\.tsx$"
-const preferences = "preferences\\.ts$"
-const feature = "components/(rankings|evidence|rank-chart)\\.tsx$"
-const page = "discovery\\.tsx$"
-const entry = "^src/main\\.tsx$"
-const src = (...names) => "^src/(" + names.join("|") + ")"
+import { readFileSync } from "node:fs"
+
+// Resolve the application entry from Vite's HTML instead of naming a source file.
+const [, entry] = readFileSync("index.html", "utf8").match(
+  /<script\b[^>]*\bsrc="\/(src\/app\/[^"]+)"/
+)
+const root = "^" + entry.replaceAll(".", "\\.") + "$"
+const feature = "^src/features/([^/]+)/"
+const page = feature + "[^/]+\\.tsx$"
+const view = "^src/(?:components/|financial/|workspace/|features/[^/]+/(?:ui/|[^/]+\\.tsx$))"
+const state = "^src/features/[^/]+/(?:state|navigation)/"
+const platform = "^src/platform/"
+const clients = "^src/(?:platform/preferences|features/[^/]+/data)/"
+const ui = "^src/components/ui/"
+const design = "^src/components/"
+const shared = "^src/(?:components/|financial/|domain/|platform/format/)"
+const modules = "^node_modules/"
+const edge = (path, target) => ({ from: { path }, to: { path: target } })
 
 export default {
   options: {
@@ -23,107 +29,60 @@ export default {
   },
   forbidden: [
     { name: "no-cycle", severity: "error", from: {}, to: { circular: true } },
-    { name: "no-unresolved", severity: "error", from: {}, to: { couldNotResolve: true } },
+    { name: "resolve-every-import", severity: "error", from: {}, to: { couldNotResolve: true } },
     {
       name: "no-dead-modules",
       severity: "error",
-      from: { path: entry },
-      to: { reachable: false, path: "^src/", pathNot: [entry, "\\.d\\.cts$"] },
+      from: { path: root },
+      to: { reachable: false, path: "^src/", pathNot: [root, "\\.d\\.[cm]?ts$"] },
     },
     {
-      name: "no-orphans",
+      name: "feature-isolation",
       severity: "error",
-      from: { path: "^src/", pathNot: [entry, "\\.d\\.cts$"], orphan: true },
-      to: {},
-    },
-  ],
-  required: [
-    {
-      name: "shared-financial-display",
-      severity: "error",
-      module: { path: src(feature) },
-      to: { path: src("components/metrics\\.tsx$") },
-    },
-    {
-      name: "generated-validation",
-      severity: "error",
-      module: { path: src(preferences, "research\\.ts$") },
-      to: { path: src("generated/contracts\\.cjs$") },
-    },
-    {
-      name: "single-transport",
-      severity: "error",
-      module: { path: src(preferences, "research\\.ts$") },
-      to: { path: src("api\\.ts$") },
+      from: { path: feature },
+      to: { path: "^src/features/", pathNot: "^src/features/$1/" },
     },
   ],
   allowedSeverity: "error",
   allowed: [
-    { from: { path: entry }, to: { path: src("App\\.tsx$", "index\\.css$") } },
-    {
-      from: { path: src("App\\.tsx$") },
-      to: { path: src(workspace, controls, ui, preferences, page) },
-    },
-    {
-      from: { path: src(page) },
-      to: {
-        path: src(ui, controls, workspace, domain, feature, "(comparison|use-rankings)\\.ts$"),
-      },
-    },
-    {
-      from: { path: src(feature) },
-      to: { path: src(ui, controls, blocks, domain, "comparison\\.ts$") },
-    },
-    { from: { path: src(blocks) }, to: { path: src(ui, domain) } },
-    {
-      from: { path: src(workspace) },
-      to: { path: [src(controls, "preferences\\.ts$"), "^\\.\\./brand/"] },
-    },
-    { from: { path: src(ui, controls) }, to: { path: src(ui) } },
-    {
-      from: { path: src("use-rankings\\.ts$") },
-      to: { path: src(domain, "(comparison|research)\\.ts$") },
-    },
-    { from: { path: src("comparison\\.ts$") }, to: { path: src(domain) } },
-    { from: { path: src("research\\.ts$") }, to: { path: src(domain, "api\\.ts$", generated) } },
-    { from: { path: src("preferences\\.ts$") }, to: { path: src("api\\.ts$", generated) } },
-    { from: { path: src(domain) }, to: { path: src(generated) } },
-    { from: { path: entry }, to: { path: "^node_modules/react-dom/" } },
-    {
-      from: { path: src(ui) },
-      to: { path: "^node_modules/(@base-ui/react|cn|class-variance-authority)/" },
-    },
-    {
-      from: { path: src(ui, controls, blocks, feature, page, workspace) },
-      to: { path: "^node_modules/lucide-react/" },
-    },
-    {
-      from: {
-        path: src(
-          ui,
-          controls,
-          blocks,
-          feature,
-          page,
-          workspace,
-          preferences,
-          "(comparison|use-rankings)\\.ts$"
-        ),
-      },
-      to: { path: "^node_modules/react/" },
-    },
-    {
-      from: { path: [entry, src(preferences, "use-rankings\\.ts$")] },
-      to: { path: "^node_modules/@tanstack/react-query/" },
-    },
-    {
-      from: { path: src("components/rankings\\.tsx$") },
-      to: { path: "^node_modules/@tanstack/react-table/" },
-    },
-    {
-      from: { path: src("components/(rank-chart|ui/chart)\\.tsx$") },
-      to: { path: "^node_modules/recharts/" },
-    },
-    { from: { path: src(generated) }, to: { path: "^node_modules/ajv(-formats)?/" } },
+    // Composition roots import public features. Each feature controls its own layout.
+    edge("^src/app/", [
+      "^src/(?:app|workspace|components|platform/(?:preferences|navigation))/",
+      page,
+    ]),
+    edge(page, [shared, "^src/workspace/", "^src/features/[^/]+/(?:model|state|ui|navigation)/"]),
+    edge(feature + "ui/", [shared, feature + "(?:model|ui|state)/"]),
+    edge(feature + "state/", [feature + "(?:model|state|navigation|data)/", "^src/domain/"]),
+    edge(feature + "navigation/", [
+      feature + "(?:navigation|model)/",
+      "^src/(?:domain|platform/navigation)/",
+    ]),
+    edge(feature + "data/", [feature + "(?:data|model)/", "^src/domain/"]),
+    edge(feature + "model/", [feature + "model/", "^src/domain/"]),
+    edge(clients, ["^src/generated/", platform + "transport/"]),
+    edge(platform + "([^/]+)/", platform + "$1/"),
+    edge("^src/workspace/", [
+      "^src/workspace/",
+      design,
+      platform + "(?:preferences|format|navigation)/",
+      "^\\.\\./brand/",
+    ]),
+    edge("^src/financial/", shared),
+    edge("^src/domain/", "^src/(?:generated|domain)/"),
+    edge(ui, ui),
+    edge("^src/components/(?!ui/)", design),
+
+    // External capabilities belong only to the roles that use them.
+    edge("^src/app/", modules + "react-dom/"),
+    edge(ui, modules + "(?:@base-ui/react|cn|class-variance-authority)/"),
+    edge(view, modules + "lucide-react/"),
+    edge([view, state, "^src/app/", platform + "(?:preferences|navigation)/"], modules + "react/"),
+    edge(
+      ["^src/app/", feature + "state/", platform + "preferences/"],
+      modules + "@tanstack/react-query/"
+    ),
+    edge(feature + "ui/", modules + "@tanstack/react-table/"),
+    edge([ui, feature + "ui/"], modules + "recharts/"),
+    edge("^src/generated/", modules + "ajv(?:-formats)?/"),
   ],
 }

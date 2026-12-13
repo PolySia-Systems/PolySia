@@ -1,8 +1,8 @@
-import { Workspace } from "@/components/workspace"
+import { Workspace } from "@/workspace/shell"
 import { ReadFailure } from "@/components/controls"
 import { Skeleton } from "@/components/ui/skeleton"
-import { usePreferences } from "@/preferences"
-import { Discovery } from "@/discovery"
+import { usePreferences } from "@/platform/preferences/settings"
+import { Discovery } from "@/features/discovery"
 
 export function App() {
   const settings = usePreferences()

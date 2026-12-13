@@ -1,9 +1,10 @@
-import { MetricValue } from "@/components/metrics"
+import { nameOf } from "@/domain/wallet"
+import { MetricValue } from "@/financial/values"
 import { useState } from "react"
 import { Bar, BarChart, CartesianGrid, ReferenceLine, XAxis, YAxis } from "recharts"
 import { ChartContainer, ChartTooltip } from "@/components/ui/chart"
 import { Segments } from "@/components/controls"
-import { hasVolume, metrics, nameOf, type Board, type Metric, type Trader } from "@/market"
+import { hasVolume, metrics, type Board, type Metric, type Trader } from "@/domain/markets"
 const shortTick = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 })
 
 export default function RankChart({

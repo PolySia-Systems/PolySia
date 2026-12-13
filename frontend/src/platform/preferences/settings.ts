@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { isWorkspace, type ResearchWorkspace } from "./generated/contracts.cjs"
-import { read, ReadError } from "./api"
+import { isWorkspace, type ResearchWorkspace } from "@/generated/contracts.cjs"
+import { read, ReadError } from "@/platform/transport/read"
 
 type Appearance = ResearchWorkspace["preferences"]["appearance"]
 export const modes = { system: "System", light: "Light", dark: "Dark" } satisfies Record<

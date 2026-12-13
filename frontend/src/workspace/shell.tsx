@@ -1,7 +1,7 @@
 import type { ReactNode } from "react"
 import { Monitor, Moon, Sun, Database } from "lucide-react"
 import { ChoiceMenu } from "@/components/controls"
-import { useAppearance, modes } from "@/preferences"
+import { useAppearance, modes } from "@/platform/preferences/settings"
 import lightLogo from "../../../brand/lockup-on-light.svg"
 import darkLogo from "../../../brand/lockup-on-dark.svg"
 import lightMark from "../../../brand/symbol-on-light.svg"

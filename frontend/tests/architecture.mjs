@@ -1,12 +1,74 @@
 import assert from "node:assert/strict"
-import { globSync, readFileSync } from "node:fs"
+import {
+  globSync,
+  readFileSync,
+  mkdirSync,
+  mkdtempDisposableSync,
+  writeFileSync,
+  copyFileSync,
+  renameSync,
+} from "node:fs"
+import { spawnSync } from "node:child_process"
+import { tmpdir } from "node:os"
+import { dirname, join, resolve } from "node:path"
 import { test } from "node:test"
 import postcss from "postcss"
 
 const source = (path) => readFileSync(path, "utf8")
-const css = postcss.parse(source("src/index.css"))
+const css = postcss.parse(source(JSON.parse(source("components.json")).tailwind.css))
 const refs = (value) => Array.from(value.matchAll(/var\((--[\w-]+)/g), (match) => match[1])
 const rawColor = /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(/i
+
+test("a new feature can own history and move its views but cannot couple to a peer", () => {
+  using dir = mkdtempDisposableSync(join(tmpdir(), "polysia-modules-"))
+  function put(path, body) {
+    const target = join(dir.path, path)
+    mkdirSync(dirname(target), { recursive: true })
+    writeFileSync(target, body)
+  }
+  for (const name of ["tsconfig.app.json", ".oxlintrc.json", ".dependency-cruiser.mjs"])
+    copyFileSync(name, join(dir.path, name))
+  put("index.html", '<script type="module" src="/src/app/start.ts"></script>')
+  put("src/app/start.ts", 'import "@/features/ledger"; import "@/features/report"')
+  put("src/features/ledger/index.tsx", 'import "./navigation/filter"; import "./ui/total"')
+  put("src/features/ledger/navigation/filter.ts", "history.pushState(null,'','?week')")
+  put("src/features/ledger/ui/total.tsx", 'import "@/financial/currency"')
+  put("src/financial/currency.tsx", "export const decimal = 1")
+  put("src/features/report/index.tsx", 'import "@/financial/currency"')
+  function check(tool, ...args) {
+    const result = spawnSync(process.execPath, [resolve("node_modules", tool), ...args, "src"], {
+      cwd: dir.path,
+      encoding: "utf8",
+    })
+    assert.ifError(result.error)
+    return { code: result.status, log: result.stdout + result.stderr }
+  }
+  const graph = () =>
+    check("dependency-cruiser/bin/dependency-cruiser.mjs", "--config", ".dependency-cruiser.mjs")
+  const lint = () => check("oxlint/bin/oxlint", "--deny-warnings")
+  for (const result of [graph(), lint()]) assert.equal(result.code, 0, result.log)
+  const views = join(dir.path, "src/features/ledger/ui")
+  mkdirSync(join(views, "compact"))
+  renameSync(join(views, "total.tsx"), join(views, "compact", "total.tsx"))
+  put("src/features/ledger/index.tsx", 'import "./navigation/filter"; import "./ui/compact/total"')
+  const moved = graph()
+  assert.equal(moved.code, 0, moved.log)
+  put(
+    "src/features/report/index.tsx",
+    'import("@/features/ledger/ui/compact/total"); history.back()'
+  )
+  put(
+    "src/financial/currency.tsx",
+    'import type { Leak } from "../features/ledger/navigation/filter"'
+  )
+  const invalid = graph()
+  assert.notEqual(invalid.code, 0)
+  assert.match(invalid.log, /feature-isolation/)
+  assert.match(invalid.log, /not-in-allowed: .*src\/financial\//)
+  const misplaced = lint()
+  assert.notEqual(misplaced.code, 0)
+  assert.match(misplaced.log, /no-restricted-globals/)
+})
 
 test("tokens flow from primitives through roles to component decisions", () => {
   const tokens = new Map()
@@ -40,7 +102,7 @@ test("shared CSS and product code keep control styling and financial presentatio
   css.walkAtRules("import", (rule) =>
     assert.match(
       rule.params,
-      /^"(tailwindcss|tw-animate-css|shadcn\/tailwind.css|@fontsource-variable\/inter)"(?: source\("\.\/"\))?$/
+      /^"(tailwindcss|tw-animate-css|shadcn\/tailwind.css|@fontsource-variable\/inter)"(?: source\("(?:\.\.?\/)+"\))?$/
     )
   )
   css.walkRules((rule) => {
@@ -55,31 +117,29 @@ test("shared CSS and product code keep control styling and financial presentatio
     )
     rule.walkDecls((d) => assert.doesNotMatch(d.value, rawColor, d.prop))
   })
-  for (const file of globSync("src/**/*.{ts,tsx,js,jsx,mjs,cjs}", {
+  const renderers = new Set()
+  for (const path of globSync("src/**/*.{ts,tsx,js,jsx,mjs,cjs}", {
     exclude: ["src/generated/**"],
   })) {
-    const code = source(file)
+    const file = path.replaceAll("\\", "/")
+    const code = source(path)
     assert.doesNotMatch(code, rawColor, file)
     assert.doesNotMatch(
       code,
       /--base-|\[data-slot=|\.innerHTML\b|dangerouslySetInnerHTML|import\(\s*[^"'\x60\s]/,
       file
     )
-    if (!file.endsWith("metrics.tsx"))
-      assert.doesNotMatch(
-        code,
-        /\btext-(gain|loss)\b|data-metric=|\.toFixed\(|\.toLocaleString\(/,
-        file
-      )
-    if (!file.endsWith("preferences.ts"))
-      assert.doesNotMatch(
-        code,
-        /\b(?:sessionStorage|localStorage)\b|prefers-color-scheme|polysia\.appearance/,
-        file
-      )
-    if (!file.endsWith("use-rankings.ts"))
-      assert.doesNotMatch(code, /\bhistory\.(?:state|pushState|replaceState|back|forward)\b/, file)
-    if (!file.endsWith("api.ts"))
+    if (/\btext-(gain|loss)\b|data-metric\s*=/.test(code)) {
+      assert.match(file, /^src\/financial\//)
+      renderers.add(file)
+    }
+    if (!file.startsWith("src/financial/"))
+      assert.doesNotMatch(code, /\.toFixed\(|\.toLocaleString\(|\bBigInt\(/, file)
+    if (!file.startsWith("src/platform/preferences/"))
+      assert.doesNotMatch(code, /prefers-color-scheme|polysia\.appearance/, file)
+    if (!/^(?:src\/platform\/preferences|src\/features\/[^/]+\/data)\//.test(file))
+      assert.doesNotMatch(code, /["'` ]\/api\//, file)
+    if (!file.startsWith("src/platform/transport/"))
       assert.doesNotMatch(
         code,
         /\bfetch\s*\(|\bnew (?:XMLHttpRequest|EventSource|WebSocket)\b/,
@@ -88,10 +148,11 @@ test("shared CSS and product code keep control styling and financial presentatio
     if (file.endsWith("tsx"))
       assert.doesNotMatch(
         code,
-        /["'](?:PnL|Volume|USDC|USD notional|shares)["']|\/api\/|\.rows\[[^\]]+\]\.(?:pnl|volume)/,
+        /["'](?:PnL|Volume|USDC|USD notional|shares)["']|\.(?:pnl|volume)\b(?!\.)/,
         file
       )
   }
+  assert.equal(renderers.size, 1, "A single financial display must drive all surfaces")
   assert.doesNotMatch(source("index.html"), /<style\b|<script(?![^>]*\bsrc=)/i)
 })
 

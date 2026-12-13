@@ -2,14 +2,7 @@
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "overrides": [
     {
-      "files": ["src/**/*.{ts,tsx}"],
-      "excludeFiles": ["src/api.ts"],
-      "rules": {
-        "no-restricted-globals": ["error", "fetch", "XMLHttpRequest", "WebSocket", "EventSource"]
-      }
-    },
-    {
-      "files": ["src/**/*.tsx"],
+      "files": ["src/**/*.{ts,tsx,js,jsx,mjs,cjs}"],
       "rules": {
         "no-restricted-globals": [
           "error",
@@ -19,6 +12,44 @@
           "EventSource",
           "history",
           "location",
+          "sessionStorage",
+          "localStorage"
+        ]
+      }
+    },
+    {
+      "files": ["src/platform/transport/**/*.{ts,tsx,js,jsx,mjs,cjs}"],
+      "rules": {
+        "no-restricted-globals": ["error", "history", "location", "sessionStorage", "localStorage"]
+      }
+    },
+    {
+      "files": ["src/platform/preferences/**/*.{ts,tsx,js,jsx,mjs,cjs}"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          "fetch",
+          "XMLHttpRequest",
+          "WebSocket",
+          "EventSource",
+          "history",
+          "location"
+        ]
+      }
+    },
+    {
+      "files": [
+        "src/platform/navigation/**/*.{ts,tsx,js,jsx,mjs,cjs}",
+        "src/app/navigation/**/*.{ts,tsx,js,jsx,mjs,cjs}",
+        "src/features/*/navigation/**/*.{ts,tsx,js,jsx,mjs,cjs}"
+      ],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          "fetch",
+          "XMLHttpRequest",
+          "WebSocket",
+          "EventSource",
           "sessionStorage",
           "localStorage"
         ]

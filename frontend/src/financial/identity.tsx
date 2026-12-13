@@ -1,16 +1,10 @@
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { useState, type CSSProperties } from "react"
 import { Check, Copy } from "lucide-react"
-import { nameOf, shortAddress, type Trader } from "@/market"
+import { nameOf, shortAddress, type WalletIdentity } from "@/domain/wallet"
 import { Button } from "@/components/ui/button"
 
-export function Identity({
-  row,
-  compact = false,
-}: {
-  row: Pick<Trader, "address" | "name">
-  compact?: boolean
-}) {
+export function Identity({ row, compact = false }: { row: WalletIdentity; compact?: boolean }) {
   const name = nameOf(row)
   const initials =
     name === shortAddress(row.address)

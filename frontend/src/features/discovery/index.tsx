@@ -1,6 +1,6 @@
 import { Alert } from "@/components/ui/alert"
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "@/components/ui/empty"
-import { observationTime } from "@/format"
+import { observationTime } from "@/platform/format/time"
 import { lazy, Suspense, useState } from "react"
 import {
   ArrowLeft,
@@ -30,12 +30,13 @@ import {
 } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ChoiceMenu, Segments, ReadFailure } from "@/components/controls"
-import { Rankings } from "@/components/rankings"
-import { Comparison, EvidenceSheet, TraderDetails } from "@/components/evidence"
-import { hasVolume, rankingLabel, markets, metrics, periods, topics, type Period } from "@/market"
-import { useRankings } from "./use-rankings"
-import { Workspace, navigationItem } from "@/components/workspace"
-import { comparisonLimit } from "@/comparison"
+import { Rankings } from "./ui/rankings"
+import { Comparison, EvidenceSheet, TraderDetails } from "./ui/evidence"
+import { hasVolume, metrics, type Period } from "@/domain/markets"
+import { rankingLabel, markets, periods, topics } from "./model/scope"
+import { useRankings } from "./state/use-rankings"
+import { Workspace, navigationItem } from "@/workspace/shell"
+import { comparisonLimit } from "./state/comparison"
 const families = {
   predictions: <ChartNoAxesCombined />,
   combos: <Layers3 />,
@@ -43,7 +44,7 @@ const families = {
 }
 const views = { table: "Rankings", chart: "Chart" }
 type View = keyof typeof views
-const RankChart = lazy(() => import("@/components/rank-chart"))
+const RankChart = lazy(() => import("./ui/rank-chart"))
 const boardLayout =
   "grid grid-cols-[minmax(0,2fr)_minmax(21rem,1fr)] items-start gap-(--gap) max-[1150px]:gap-4 max-[960px]:grid-cols-1"
 function Loading() {

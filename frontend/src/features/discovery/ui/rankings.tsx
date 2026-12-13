@@ -1,4 +1,5 @@
-import { comparisonLimit, type Selection } from "@/comparison"
+import { nameOf } from "@/domain/wallet"
+import { comparisonLimit, type Selection } from "../state/comparison"
 import { useMemo } from "react"
 import { ArrowDown, ArrowDownUp, ChevronRight } from "lucide-react"
 import {
@@ -17,9 +18,9 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Identity } from "@/components/identity"
-import { MetricValue } from "@/components/metrics"
-import { metricOptions, metrics, nameOf, type Board, type Trader, type Metric } from "@/market"
+import { Identity } from "@/financial/identity"
+import { MetricValue } from "@/financial/values"
+import { metricOptions, metrics, type Board, type Trader, type Metric } from "@/domain/markets"
 
 const columnLayout: Record<string, string> = {
   pick: "w-[3.375rem] p-0 max-[1150px]:w-target",

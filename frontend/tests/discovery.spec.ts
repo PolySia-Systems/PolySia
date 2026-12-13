@@ -60,9 +60,7 @@ test.beforeEach(async ({ page, baseURL }) => {
     return route.fulfill({ response })
   })
 })
-test("recompose inspection first, swap the avatar and brand, retain the same reads and interactions", async ({
-  page,
-}, info) => {
+async function substitute(page: Page, info: TestInfo, isolated: boolean) {
   const { build } = await import("vite")
   const dir = info.outputPath("substitution")
   await build({
@@ -70,12 +68,19 @@ test("recompose inspection first, swap the avatar and brand, retain the same rea
     build: { outDir: dir },
     resolve: {
       alias: [
-        { find: "@/discovery", replacement: resolve("tests/recompose.tsx") },
-        { find: "@/components/ui/avatar", replacement: resolve("tests/initials.tsx") },
         {
-          find: "../../../brand/lockup-on-light.svg",
-          replacement: resolve("../brand/symbol-on-light.svg"),
+          find: /^@\/features\/discovery$/,
+          replacement: resolve(isolated ? "tests/preferences-only.tsx" : "tests/recompose.tsx"),
         },
+        ...(isolated
+          ? [{ find: "@/features", replacement: resolve(dir, "absent") }]
+          : [
+              { find: "@/components/ui/avatar", replacement: resolve("tests/initials.tsx") },
+              {
+                find: "../../../brand/lockup-on-light.svg",
+                replacement: resolve("../brand/symbol-on-light.svg"),
+              },
+            ]),
       ],
     },
   })
@@ -86,6 +91,27 @@ test("recompose inspection first, swap the avatar and brand, retain the same rea
     return route.fulfill({ path: resolve(dir, url.pathname.slice(1) || "index.html") })
   })
   await page.goto("/")
+}
+
+test("replace the entire feature without a ranking read or an appearance dependency", async ({
+  page,
+}, info) => {
+  const reads: string[] = []
+  page.on("request", (r) => {
+    const path = new URL(r.url()).pathname
+    if (path.startsWith("/api/")) reads.push(path)
+  })
+  await substitute(page, info, true)
+  await expect(page.getByText("Time zone UTC")).toBeVisible()
+  await option(page, "Appearance for this tab", "Dark")
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark")
+  await expect(page.getByRole("heading", { name: "Workspace preferences" })).toBeVisible()
+  expect(reads).toEqual(["/api/workspace"])
+})
+test("recompose inspection first, swap the avatar and brand, retain the same reads and interactions", async ({
+  page,
+}, info) => {
+  await substitute(page, info, false)
   await expect(page.getByRole("heading", { name: "Wallet inspection" })).toBeVisible()
   await expect(page.locator("header img:visible")).toHaveJSProperty("complete", true)
   await expect
