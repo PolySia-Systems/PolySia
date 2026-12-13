@@ -112,15 +112,21 @@ jobs:
           set -o pipefail
           app=$(docker compose ps -q app)
           worker=$(docker compose ps -aq shadow-worker)
-          db=$(docker compose ps -q db)
-          export POLYSIA_TEST_IMAGE=$(docker inspect -f '{{.Image}}' "$app")
-          export POLYSIA_TEST_DB_ID=$(docker inspect -f '{{.Id}}' "$db")
-          export POLYSIA_RECOVERY_TEST_DB=1
+          image=$(docker inspect -f '{{.Image}}' "$app")
           python3 tools/ops.py monitoring stop
           docker compose stop app
           test "$(docker inspect -f '{{.State.ExitCode}}' "$app")" = 0
           test "$(docker inspect -f '{{.State.ExitCode}}' "$worker")" = 0
-          python3 -B tools/tests/recovery.py | tee "$RUNNER_TEMP/recovery-receipt.txt"
+          # Backend fixtures persist simulated records. The recovery drill requires fresh storage.
+          test "$POLYSIA_PROJECT" = "polysia-recovery-qa-${POLYSIA_TEST_REVISION:0:12}"
+          test "$POLYSIA_PROJECT" = "$POLYSIA_TEST_PROJECT"
+          docker compose --env-file /dev/null --project-name "$POLYSIA_PROJECT" down --volumes
+          python3 tools/ops.py setup
+          docker compose up --no-start --no-deps --no-build --pull never app shadow-worker
+          db=$(docker compose ps -q db)
+          db_id=$(docker inspect -f '{{.Id}}' "$db")
+          POLYSIA_TEST_IMAGE="$image" POLYSIA_TEST_DB_ID="$db_id" POLYSIA_RECOVERY_TEST_DB=1 \
+            python3 -B tools/tests/recovery.py | tee "$RUNNER_TEMP/recovery-receipt.txt"
       - name: Retain the release receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
