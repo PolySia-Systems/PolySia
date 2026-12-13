@@ -1,6 +1,6 @@
 # Working on PolySia
 
-Start with [current work and installed revision](docs/project-state.md). The [Master Plan](POLYSIA_MASTER_PLAN.md) owns requirements and baselines. The [acceptance index](docs/acceptance.md) maps each requirement to observed evidence. [Architecture](docs/architecture.md) identifies implementation owners and release boundaries. For a fresh interface design assignment, use only the authorized clean tree, current product and interaction requirements, and owner-provided references. Do not consult earlier interface source, screenshots, design reviews, archives or historical branch/PR content for design decisions. Separately authorized core recovery may use the matching release evidence.
+Start with [current work and installed revision](docs/project-state.md). The [Master Plan](POLYSIA_MASTER_PLAN.md) owns requirements and baselines. The [acceptance index](docs/acceptance.md) maps each requirement to observed evidence. [Architecture](docs/architecture.md) identifies implementation owners and release boundaries. For a fresh interface design assignment, use only the authorized clean tree, current product and interaction requirements, and owner-provided references. Do not consult earlier interface source, visual identity assets, screenshots, design reviews, archives or historical branch/PR content for design decisions. Separately authorized core recovery may use the matching release evidence.
 
 ## Execution
 
