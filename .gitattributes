@@ -1,1 +1,4 @@
 polysia/release.txt export-subst
+brand/*.svg -text
+frontend/* text=auto eol=lf
+frontend/** text=auto eol=lf

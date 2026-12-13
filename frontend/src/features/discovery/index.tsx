@@ -1,0 +1,384 @@
+import { Alert } from "@/components/ui/alert"
+import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "@/components/ui/empty"
+import { observationTime } from "@/platform/format/time"
+import { lazy, Suspense, useState, useCallback } from "react"
+import {
+  ArrowLeft,
+  ArrowRight,
+  CalendarDays,
+  ChartCandlestick,
+  ChartColumn,
+  ChartNoAxesCombined,
+  Info,
+  CircleAlert,
+  GitCompareArrows,
+  Layers3,
+  RefreshCw,
+  RotateCcw,
+  SlidersHorizontal,
+  Table2,
+} from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
+import {
+  Sheet,
+  SheetContent,
+  SheetTitle,
+  SheetDescription,
+  SheetHeader,
+} from "@/components/ui/sheet"
+import { Skeleton } from "@/components/ui/skeleton"
+import { ChoiceMenu, Segments, ReadFailure } from "@/components/controls"
+import { Rankings } from "./ui/rankings"
+import { Comparison, EvidenceSheet, TraderDetails } from "./ui/evidence"
+import { hasVolume, metrics, type Period } from "@/features/discovery/model/markets"
+import { rankingLabel, markets, periods, topics } from "./model/scope"
+import { useRankings } from "./state/use-rankings"
+import { Workspace } from "@/workspace/shell"
+import { navigationItem } from "@/workspace/navigation"
+import { comparisonLimit } from "./state/comparison"
+const families = {
+  predictions: <ChartNoAxesCombined />,
+  combos: <Layers3 />,
+  perps: <ChartCandlestick />,
+}
+const views = { table: "Rankings", chart: "Chart" }
+type View = keyof typeof views
+const RankChart = lazy(() => import("./ui/rank-chart"))
+const boardLayout =
+  "grid grid-cols-[minmax(0,2fr)_minmax(21rem,1fr)] items-start gap-(--gap) @max-[68rem]:gap-4 @max-[57rem]:grid-cols-1"
+function Loading() {
+  return (
+    <div className={boardLayout} aria-hidden="true">
+      <Card className="p-4 gap-5 [&>div]:flex [&>div]:items-center [&>div]:gap-3">
+        {Array.from({ length: 9 }, (_, i) => (
+          <div key={i}>
+            <Skeleton className="size-9 rounded-full" />
+            <Skeleton className="h-4 w-1/4" />
+            <Skeleton className="ms-auto h-4 w-1/3" />
+          </div>
+        ))}
+      </Card>
+      <Skeleton className="h-80" />
+    </div>
+  )
+}
+
+export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: string }) {
+  const [view, setView] = useState<View>("table")
+  const [narrow, setNarrow] = useState(true)
+  // The container query owns the breakpoint, including changes to root text size.
+  const observeViewControls = useCallback((element: HTMLDivElement) => {
+    const update = () => setNarrow(element.getClientRects().length > 0)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  const {
+    rankStart,
+    page: { family, category, period, sort, cursor },
+    active,
+    missingWallet,
+    returnFocus,
+    scope,
+    query,
+    comparison,
+    isStale,
+    changed,
+    inspect,
+    highlight,
+    market,
+    sortBy,
+    adjust,
+    reset,
+    paging,
+    panel,
+    close,
+    compare,
+  } = useRankings(savedPeriod, narrow)
+  const { data: board } = query
+  const { rows, hidden, toggle, clear } = comparison
+  const hasRows = !!board?.rows.length
+  const missing = missingWallet && (
+    <Alert role="alert">
+      <span className="min-w-0 wrap-anywhere">
+        The inspected wallet is no longer on this page. <code>{missingWallet}</code>
+      </span>
+    </Alert>
+  )
+  const freshness = query.isError ? (
+    <ReadFailure error={query.error} retry={() => query.refetch()} retained={!!board}>
+      {cursor && (
+        <Button variant="outline" onClick={() => adjust({})}>
+          First page
+        </Button>
+      )}
+    </ReadFailure>
+  ) : board?.stale ? (
+    <Alert role="status">
+      <CircleAlert /> Stale evidence. The latest ranking could not be confirmed.
+    </Alert>
+  ) : null
+  return (
+    <Workspace
+      source={board?.source}
+      actions={
+        <button
+          className={navigationItem}
+          onClick={(event) => compare(event.currentTarget)}
+          disabled={!hasRows}
+        >
+          <GitCompareArrows /> Compare{" "}
+          <span className="bg-muted min-w-5.5 rounded-full text-xs leading-5.5">{rows.length}</span>
+          <span className="sr-only">selected {rows.length === 1 ? "trader" : "traders"}</span>
+        </button>
+      }
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-6 @max-[36rem]:mb-4 @max-[26rem]:gap-1">
+        <div className="min-w-0 wrap-anywhere">
+          <h1
+            className="@max-[36rem]:text-2xl @max-[26rem]:text-[1.3rem]"
+            ref={rankStart}
+            tabIndex={-1}
+          >
+            Trader discovery
+          </h1>
+          <div
+            className="mt-2 flex items-center gap-2 text-caption text-muted-foreground @max-[26rem]:text-xs"
+            role="status"
+          >
+            {board && (
+              <>
+                <span
+                  className={
+                    "size-1.5 shrink-0 rounded-full " + (isStale ? "bg-warning" : "bg-primary")
+                  }
+                />
+                <span>
+                  {query.isFetching ? "Refreshing" : isStale ? "Last observed" : "Observed"}{" "}
+                  <time dateTime={board.observed_at}>
+                    {observationTime(board.observed_at, zone)}
+                  </time>
+                </span>
+              </>
+            )}
+            {!board && (query.isPending ? "Loading rankings" : "Rankings unavailable")}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-1 @max-[36rem]:gap-0">
+          {changed && (
+            <Button
+              variant="ghost"
+              size="responsive"
+              aria-label="Reset filters"
+              title="Reset filters"
+              onClick={reset}
+            >
+              <RotateCcw />
+              <span>Reset</span>
+            </Button>
+          )}
+          {board && <EvidenceSheet board={board} zone={zone} />}
+          <Button
+            size="icon"
+            variant="outline"
+            aria-label="Refresh rankings"
+            title="Refresh rankings"
+            disabled={query.isFetching}
+            onClick={() => query.refetch()}
+          >
+            <RefreshCw className={query.isFetching ? "animate-spin" : ""} />
+          </Button>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-3 justify-between items-center mb-5 @max-[46rem]:gap-2 @max-[46rem]:mb-2">
+        <Segments
+          className="@max-[46rem]:w-full"
+          label="Market"
+          options={markets}
+          value={family}
+          icons={families}
+          onChange={market}
+        />
+        <div className="flex flex-wrap min-w-0 items-center gap-2 @max-[46rem]:w-full @max-[18rem]:flex-col @max-[18rem]:items-stretch">
+          {family === "predictions" && (
+            <ChoiceMenu
+              className="@max-[46rem]:flex-1 @max-[36rem]:text-xs @max-[18rem]:w-full @max-[18rem]:[&>svg:first-child]:hidden"
+              label="Category"
+              icon={<SlidersHorizontal />}
+              options={topics}
+              value={category as keyof typeof topics}
+              onChange={(category) => adjust({ category })}
+            />
+          )}
+          <ChoiceMenu
+            className="@max-[46rem]:flex-1 @max-[36rem]:text-xs @max-[18rem]:w-full @max-[18rem]:[&>svg:first-child]:hidden"
+            label="Period"
+            icon={<CalendarDays />}
+            options={periods}
+            value={period}
+            onChange={(period) => adjust({ period })}
+          />
+        </div>
+      </div>
+      {hidden > 0 && (
+        <Alert role="status">
+          {hidden} selected {hidden === 1 ? "trader belongs" : "traders belong"} to another scope or
+          observation. Choosing a new trader replaces that selection.
+          <Button variant="outline" onClick={clear}>
+            Clear selection
+          </Button>
+        </Alert>
+      )}
+      {freshness}
+      {missing}
+      {query.isPending && <Loading />}
+      {board && !hasRows && (
+        <Empty className="bg-surface border">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <ChartColumn />
+            </EmptyMedia>
+            <EmptyTitle>No traders in this ranking</EmptyTitle>
+            <EmptyDescription>Try a different category or period.</EmptyDescription>
+          </EmptyHeader>
+          <Button variant="outline" onClick={reset}>
+            Reset filters
+          </Button>
+        </Empty>
+      )}
+      {board && hasRows && (
+        <>
+          <div
+            ref={observeViewControls}
+            className="flex flex-wrap gap-2 items-center mb-3 @min-[57rem]:hidden"
+          >
+            <Segments
+              className="flex-1 @max-[18rem]:basis-full"
+              label="View"
+              options={views}
+              value={view}
+              onChange={setView}
+              icons={{ table: <Table2 />, chart: <ChartColumn /> }}
+            />
+            {hasVolume(family) && (
+              <ChoiceMenu
+                label="Rank by"
+                options={metrics}
+                prefix="By "
+                className="min-w-[6.25rem] @max-[36rem]:text-xs @max-[18rem]:w-full"
+                value={sort}
+                onChange={sortBy}
+              />
+            )}
+          </div>
+          <div className={boardLayout}>
+            <div hidden={narrow && view === "chart"}>
+              <Card>
+                <Rankings
+                  board={board}
+                  selection={comparison}
+                  active={active?.address}
+                  inspect={inspect}
+                  sortBy={sortBy}
+                />
+                <footer className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-t text-caption text-muted-foreground @max-[36rem]:px-2 @max-[36rem]:text-xs [&>div]:flex [&>div]:gap-2">
+                  <span>
+                    {board.rows.length} {board.rows.length === 1 ? "trader" : "traders"}{" "}
+                    {paging.number === null ? "on this page" : "on page " + paging.number} ·{" "}
+                    {board.total === null ? "Total unknown" : board.total + " total"}
+                  </span>
+                  <div>
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      disabled={!cursor}
+                      aria-label="Previous page"
+                      onClick={paging.previous}
+                    >
+                      <ArrowLeft />
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      disabled={!paging.canAdvance}
+                      aria-label="Next page"
+                      onClick={paging.advance}
+                    >
+                      <ArrowRight />
+                    </Button>
+                  </div>
+                </footer>
+              </Card>
+              {paging.cycle && (
+                <Alert role="alert">The next page repeats. Return to the first page.</Alert>
+              )}
+              <div className="mt-4 px-1 text-caption text-muted-foreground wrap-anywhere">
+                <span>{board.coverage}</span>
+              </div>
+            </div>
+            <aside
+              className={
+                narrow && view === "table"
+                  ? "hidden"
+                  : "grid min-w-0 gap-4 @min-[57rem]:sticky @min-[57rem]:top-4"
+              }
+              aria-label="Rank profile and inspected trader"
+            >
+              {active ? (
+                <Card className="p-5 @max-[36rem]:p-3.5">
+                  <h2 className="sr-only">Inspected trader</h2>
+                  <TraderDetails board={board} row={active} selection={comparison}>
+                    {(!narrow || view === "chart") && (
+                      <Suspense fallback={<Skeleton className="h-80" />}>
+                        <RankChart
+                          key={scope}
+                          board={board}
+                          active={active.address}
+                          inspect={highlight}
+                        />
+                      </Suspense>
+                    )}
+                  </TraderDetails>
+                </Card>
+              ) : (
+                <p>Select a trader in the rankings to inspect their details.</p>
+              )}
+              <p className="flex items-start gap-2 wrap-anywhere text-caption text-muted-foreground [&>svg]:shrink-0 [&>svg]:mt-0.5">
+                <Info size={16} />
+                Rank reflects {metrics[sort]}. It does not measure copy suitability.
+              </p>
+            </aside>
+          </div>
+        </>
+      )}
+      {board && (
+        <Sheet open={panel !== null} onOpenChange={close}>
+          <SheetContent className="w-full max-w-[30rem]" side="right" finalFocus={returnFocus}>
+            {freshness}
+            {panel === "compare" ? (
+              <Comparison board={board} rows={rows} toggle={toggle} zone={zone} />
+            ) : (
+              <>
+                <SheetHeader>
+                  <SheetTitle>Trader details</SheetTitle>
+                  <SheetDescription>{rankingLabel(board)}</SheetDescription>
+                </SheetHeader>
+                {active ? (
+                  <TraderDetails board={board} row={active} selection={comparison} />
+                ) : (
+                  missing
+                )}
+              </>
+            )}
+          </SheetContent>
+        </Sheet>
+      )}
+      <span className="sr-only" aria-live="polite">
+        {rows.length} of {comparisonLimit} traders selected
+      </span>
+    </Workspace>
+  )
+}

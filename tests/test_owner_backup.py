@@ -111,7 +111,8 @@ class Archive(unittest.TestCase):
             code, raw = request(port, "/api/release-status")
             self.assertEqual((code, json.loads(raw)), (200, {"phase": "unconfigured"}))
             self.assertEqual(request(port, "/api/release-request")[0], 405)
-            for path in ("/", "/trader", "/saved", "/runs", "/selection-review", "/accounts",
+            for path in ("/assets/missing-12345678.js", "/assets/../release.txt", "/trader",
+                         "/saved", "/runs", "/selection-review", "/accounts",
                          "/joint-period", "/joint-shadow", "/joint-shadow?forward", "/operations",
                          "/assets/appearance.js", "/ui/third-party-notices.txt", "/static/tokens.css"):
                 with self.subTest(path=path):

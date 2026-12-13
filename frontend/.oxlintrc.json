@@ -1,0 +1,78 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["unicorn", "typescript", "oxc", "react"],
+  "rules": { "react/rules-of-hooks": "error", "react/exhaustive-deps": "error" },
+  "overrides": [
+    {
+      "files": ["src/**/*.{ts,tsx,js,jsx,mjs,cjs}"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "checkGlobalObject": true,
+            "globals": [
+              "fetch",
+              "XMLHttpRequest",
+              "WebSocket",
+              "EventSource",
+              "history",
+              "location",
+              "sessionStorage",
+              "localStorage"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/platform/transport/**/*.{ts,tsx,js,jsx,mjs,cjs}"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "checkGlobalObject": true,
+            "globals": ["history", "location", "sessionStorage", "localStorage"]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/platform/preferences/**/*.{ts,tsx,js,jsx,mjs,cjs}"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "checkGlobalObject": true,
+            "globals": [
+              "fetch",
+              "XMLHttpRequest",
+              "WebSocket",
+              "EventSource",
+              "history",
+              "location"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/platform/navigation/**/*.{ts,tsx,js,jsx,mjs,cjs}"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "checkGlobalObject": true,
+            "globals": [
+              "fetch",
+              "XMLHttpRequest",
+              "WebSocket",
+              "EventSource",
+              "sessionStorage",
+              "localStorage"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

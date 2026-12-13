@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from polysia import diagnostics, workspace_api
 from polysia.foundation import initialize_schema, status
+from polysia.graphical import serve_asset
 
 
 STOP_BUDGET = 8.0  # Leave headroom before the container runtime sends KILL.
@@ -19,7 +20,7 @@ class Handler(BaseHTTPRequestHandler):
     # A client can open a socket without ever sending its request headers.
     timeout = 4
 
-    def reply(self, status_code: int, content_type: str, body: bytes):
+    def reply(self, status_code: int, content_type: str, body: bytes, *, etag=None):
         diagnostics.http_result(status_code)
         self.send_response(status_code)
         reference = diagnostics.reference()
@@ -27,8 +28,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Server-Timing", f"app;dur={(monotonic() - self.request_started) * 1000:.3f}")
             self.send_header("X-PolySia-Reference", reference)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        if status_code != 304:
+            self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "public, no-cache" if etag else "no-store")
+        if etag:
+            self.send_header("ETag", etag)
+        if content_type.startswith("text/html"):
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(body)
@@ -62,6 +69,8 @@ class Handler(BaseHTTPRequestHandler):
             state["diagnostic"] = diagnostics.health_observation(state)
             return self.reply(200 if state["ready"] else 503, "application/json", json.dumps(state).encode())
         if workspace_api.handle(self, method, path):
+            return
+        if method == "GET" and serve_asset(self, path, appearance=workspace_api.initial_appearance):
             return
         self.reply(404, "text/plain; charset=utf-8", b"Page not found.")
 

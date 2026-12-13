@@ -1,0 +1,87 @@
+import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { useState, type CSSProperties } from "react"
+import { Check, Copy } from "lucide-react"
+import { nameOf, shortAddress, type WalletIdentity } from "@/domain/wallet"
+import { Button } from "@/components/ui/button"
+
+export function Identity({ row, compact = false }: { row: WalletIdentity; compact?: boolean }) {
+  const name = nameOf(row)
+  const initials =
+    name === shortAddress(row.address)
+      ? row.address.slice(2, 4)
+      : name
+          .split(/[ ._-]/)
+          .filter(Boolean)
+          .slice(0, 2)
+          .map((s) => Array.from(s)[0])
+          .join("")
+          .toUpperCase()
+  const hue = [265, 180, 49, 230, 323, 140, 75][parseInt(row.address.slice(-4), 16) % 7]
+  return (
+    <span className="flex items-center min-w-0 gap-3 @max-[36rem]:gap-2">
+      <Avatar
+        aria-hidden="true"
+        className={
+          compact
+            ? "size-[2.125rem] text-compact @max-[36rem]:size-7 @max-[26rem]:hidden"
+            : "size-[2.625rem] text-base @max-[18rem]:hidden"
+        }
+        style={{ "--hue": hue } as CSSProperties}
+      >
+        <AvatarFallback>{initials}</AvatarFallback>
+      </Avatar>
+      <span className="grid min-w-0 gap-px text-start">
+        <b
+          dir="auto"
+          className={
+            compact
+              ? "truncate @max-[18rem]:whitespace-normal @max-[18rem]:wrap-anywhere font-[570] tracking-[-.012em]"
+              : "wrap-anywhere text-lg font-semibold tracking-tight"
+          }
+        >
+          {name}
+        </b>
+        {compact && name !== shortAddress(row.address) && (
+          <span className="font-mono text-xs text-muted-foreground wrap-anywhere @max-[36rem]:text-[.6875rem]">
+            {shortAddress(row.address)}
+          </span>
+        )}
+      </span>
+    </span>
+  )
+}
+
+export function WalletAddress({ address }: { address: string }) {
+  const [message, setMessage] = useState("")
+  return (
+    <div>
+      <div className="my-2.5 flex items-center justify-between gap-2">
+        <code
+          className="select-all font-mono text-xs text-muted-foreground wrap-anywhere"
+          dir="ltr"
+        >
+          {address}
+        </code>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Copy full wallet address"
+          title="Copy full wallet address"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(address)
+              setMessage("Address copied.")
+            } catch {
+              setMessage("Copy unavailable. Select the full address above to copy it.")
+            }
+          }}
+        >
+          {message === "Address copied." ? <Check /> : <Copy />}
+        </Button>
+      </div>
+      <span className="text-caption text-muted-foreground empty:hidden" role="status">
+        {message}
+      </span>
+    </div>
+  )
+}

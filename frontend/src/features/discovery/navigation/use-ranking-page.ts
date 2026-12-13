@@ -1,0 +1,115 @@
+import { useLocation } from "@/platform/navigation/location"
+import { useCallback, useMemo, useRef, useState } from "react"
+import {
+  defaultScope,
+  marketScope,
+  markets,
+  periods,
+  search,
+  type Page,
+  type Scope,
+} from "../model/scope"
+import {
+  metrics,
+  type Trader,
+  type Market,
+  type Period,
+  type Metric,
+} from "@/features/discovery/model/markets"
+function readScope(period: Period, query: string): Page {
+  const params = new URLSearchParams(query)
+  const family = params.get("family") as Market
+  const interval = params.get("period") as Period
+  const topic = params.get("category") ?? "overall"
+  const cursor = params.get("cursor")
+  const sort = params.get("sort") as Metric
+  const market = Object.hasOwn(markets, family) ? family : "predictions"
+  return {
+    ...marketScope(
+      market,
+      Object.hasOwn(periods, interval) ? interval : period,
+      Object.hasOwn(metrics, sort) ? sort : "pnl",
+      topic
+    ),
+    ...(cursor ? { cursor } : {}),
+  }
+}
+
+export function useRankingPage(savedPeriod: Period, narrow: boolean) {
+  const [panel, setPanel] = useState<"trader" | "compare" | null>(null)
+  const close = useCallback(() => setPanel(null), [setPanel])
+  const { entry, push, replace, back } = useLocation(close)
+  const focus: string = entry.state?.inspected ?? ""
+  const opener = useRef<HTMLButtonElement | null>(null)
+  const rankStart = useRef<HTMLHeadingElement>(null)
+
+  // A new selection changes history state, but must not remount focused table cells.
+  const { navigate, ...route } = useMemo(() => {
+    const initial = defaultScope(savedPeriod)
+    const page = readScope(initial.period, entry.search)
+    const { cursor, ...filters } = page
+    const scope = search(filters)
+    function navigate(next: Page, trail: string[] = []) {
+      push("?" + search(next), { trail })
+      close()
+      if (cursor || next.cursor) rankStart.current?.focus()
+    }
+    function adjust(update: Partial<Scope>) {
+      navigate({ ...filters, ...update })
+    }
+    return {
+      page,
+      scope,
+      adjust,
+      navigate,
+      market(next: Market) {
+        if (filters.family !== next) adjust(marketScope(next, filters.period, filters.sort))
+      },
+      sortBy: (sort: Metric) => adjust({ sort }),
+      changed: scope !== search(initial) || Boolean(cursor),
+      reset: () => navigate(initial),
+    }
+  }, [savedPeriod, entry.search, push, close])
+
+  const highlight = useCallback(
+    (row: Trader) => {
+      replace({ inspected: row.address })
+    },
+    [replace]
+  )
+  const inspect = useCallback(
+    (row: Trader, trigger: HTMLButtonElement) => {
+      highlight(row)
+      if (narrow) {
+        opener.current = trigger
+        setPanel("trader")
+      }
+    },
+    [highlight, narrow, setPanel]
+  )
+  const trail: string[] = entry.state?.trail ?? []
+
+  return {
+    ...route,
+    focus,
+    panel,
+    rankStart,
+    highlight,
+    inspect,
+    close,
+    compare: (trigger: HTMLButtonElement) => {
+      opener.current = trigger
+      setPanel("compare")
+    },
+    returnFocus: () => {
+      const trigger = opener.current
+      return trigger?.isConnected && !trigger.disabled && trigger.getClientRects().length
+        ? trigger
+        : rankStart.current
+    },
+    trail,
+    previous: () => (trail.length ? back() : route.adjust({})),
+    advance: (next: string) =>
+      navigate({ ...route.page, cursor: next }, [...trail, route.page.cursor ?? ""]),
+  }
+}

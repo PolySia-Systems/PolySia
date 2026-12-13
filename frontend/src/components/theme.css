@@ -1,0 +1,213 @@
+@import "tailwindcss" source("../");
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/inter";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Raw values. Tailwind supplies the standard spacing, font scale and geometry. */
+:root {
+  --base-white: #fff;
+  --base-mist: #f5f7fa;
+  --base-silver: #aab4c3;
+  --base-slate: #566578;
+  --base-cloud: #eff2f6;
+  --base-haze: #dfe5ec;
+  --base-fog: #798798;
+  --base-steel: #77869b;
+  --base-graphite: #222b39;
+  --base-ink: #141d2b;
+  --base-night: #101620;
+  --base-black: #000;
+  --base-midnight: #080b12;
+  --base-charcoal: #161e2a;
+  --base-stone: #27313f;
+  --base-blue-700: #2058d5;
+  --base-blue-300: #84adff;
+  --base-blue-950: #07162f;
+  --base-blue-900: #172945;
+  --base-blue-50: #edf4ff;
+  --base-blue-500: #6187cc;
+  --base-blue-600: #4a78ca;
+  --base-jade-700: #006f56;
+  --base-jade-300: #54d6ac;
+  --base-rose-700: #bc264a;
+  --base-rose-300: #ff8296;
+  --base-amber-800: #884c0c;
+  --base-amber-300: #f2bf75;
+  --base-pastel: 0.92 0.042;
+  --base-saturated: 0.39 0.105;
+  --base-deep: 0.3 0.05;
+  --base-bright: 0.87 0.08;
+  --base-sans: "Inter Variable", sans-serif;
+  --base-small: 0.8125rem;
+  --base-caption: 0.78125rem;
+  --base-44: 2.75rem;
+  --base-62: 3.875rem;
+  --base-22: 1.375rem;
+  --base-curve: 0.625rem;
+  --base-soft: 0 2px 4px #0f244406;
+  --base-flat: none;
+  --base-raised: 0 1px 5px #0717301a;
+}
+
+/* Roles shared by the shell, domain blocks and portals. */
+:root {
+  color-scheme: light;
+  --typeface: var(--base-sans);
+  --caption: var(--base-small);
+  --compact: var(--base-caption);
+  --target: var(--base-44);
+  --row-height: var(--base-62);
+  --gap: var(--base-22);
+  --radius: var(--base-curve);
+  --background: var(--base-mist);
+  --foreground: var(--base-ink);
+  --surface: var(--base-white);
+  --overlay: var(--base-white);
+  --scrim: var(--base-black);
+  --primary: var(--base-blue-700);
+  --primary-foreground: var(--base-white);
+  --muted: var(--base-cloud);
+  --muted-foreground: var(--base-slate);
+  --border: var(--base-haze);
+  --input: var(--base-fog);
+  --picked: var(--base-blue-50);
+  --gain: var(--base-jade-700);
+  --loss: var(--base-rose-700);
+  --warning: var(--base-amber-800);
+  --destructive: var(--base-rose-700);
+  --data: var(--base-blue-500);
+  --tint: var(--base-pastel);
+  --tint-ink: var(--base-saturated);
+  --elevation: var(--base-soft);
+  --lift: var(--base-raised);
+}
+.dark {
+  color-scheme: dark;
+  --background: var(--base-midnight);
+  --foreground: var(--base-mist);
+  --surface: var(--base-night);
+  --overlay: var(--base-charcoal);
+  --primary: var(--base-blue-300);
+  --primary-foreground: var(--base-blue-950);
+  --muted: var(--base-graphite);
+  --muted-foreground: var(--base-silver);
+  --border: var(--base-stone);
+  --input: var(--base-steel);
+  --picked: var(--base-blue-900);
+  --gain: var(--base-jade-300);
+  --loss: var(--base-rose-300);
+  --warning: var(--base-amber-300);
+  --destructive: var(--base-rose-300);
+  --data: var(--base-blue-600);
+  --tint: var(--base-deep);
+  --tint-ink: var(--base-bright);
+  --elevation: var(--base-flat);
+}
+
+/* Independent component decisions. Resolve the roles for each theme. */
+:root,
+.dark {
+  --part-nav-current: var(--primary);
+  --part-button-fill: var(--primary);
+  --part-control-curve: var(--radius);
+  --part-control-pressed: var(--lift), 0 0 0 1px var(--border);
+  --part-card-curve: calc(var(--radius) * 1.4);
+  --part-card-fill: var(--surface);
+  --part-check-border: var(--input);
+  --part-row-size: var(--row-height);
+  --part-row-highlight: inset 3px 0 var(--primary);
+  --part-chart-bar: var(--data);
+  --part-chart-axis: var(--input);
+  --part-chart-current: var(--primary);
+}
+
+@theme inline {
+  --color-avatar: oklch(var(--tint) var(--hue));
+  --color-avatar-foreground: oklch(var(--tint-ink) var(--hue));
+  --color-nav-current: var(--part-nav-current);
+  --color-button: var(--part-button-fill);
+  --color-input: var(--part-check-border);
+  --spacing-band: var(--row-height);
+  --spacing-row: var(--part-row-size);
+  --spacing-target: var(--target);
+  --color-gain: var(--gain);
+  --color-loss: var(--loss);
+  --color-warning: var(--warning);
+  --color-picked: var(--picked);
+  --shadow-panel: var(--elevation);
+  --shadow-pressed: var(--part-control-pressed);
+  --shadow-current: var(--part-row-highlight);
+  --text-caption: var(--caption);
+  --text-caption--line-height: 1.55;
+  --text-compact: var(--compact);
+  --text-compact--line-height: 1.4;
+  --font-heading: var(--typeface);
+  --font-sans: var(--typeface);
+  --color-ring: var(--primary);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--foreground);
+  --color-accent: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--foreground);
+  --color-scrim: var(--scrim);
+  --color-popover: var(--overlay);
+  --color-surface: var(--surface);
+  --color-card: var(--part-card-fill);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-control: var(--part-control-curve);
+  --radius-panel: var(--part-card-curve);
+}
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    -webkit-font-smoothing: antialiased;
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+  }
+  :is(button:enabled, [role="checkbox"]:not([aria-disabled="true"]), [role="option"]) {
+    cursor: pointer;
+  }
+  :is(button, a, [role="combobox"], [role="checkbox"]):focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+  h1,
+  h2,
+  h3 {
+    color: var(--foreground);
+    font-weight: 640;
+    line-height: 1.2;
+    text-wrap: balance;
+  }
+  h1 {
+    font-size: clamp(1.75rem, 2.4vw, 2.25rem);
+    letter-spacing: -0.043em;
+  }
+  h2 {
+    font-size: 1.125rem;
+    letter-spacing: -0.024em;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

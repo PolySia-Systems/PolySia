@@ -10,7 +10,18 @@ RUN set -eu; mkdir -p /pgclient/lib /pgclient/licenses; \
       pkg=$(dpkg-query -S "$path" | cut -d: -f1); cp "/usr/share/doc/$pkg/copyright" "/pgclient/licenses/$pkg"; \
     done
 
-FROM python:3.14.11-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
+FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS graphical
+WORKDIR /build/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm install --prefix /tools --ignore-scripts --no-fund --no-audit npm@12.2.3 && \
+    node /tools/node_modules/npm/bin/npm-cli.js ci --no-fund --no-audit --ignore-scripts
+ENV PATH="/tools/node_modules/.bin:${PATH}"
+COPY contracts/research.openapi.json ../contracts/
+COPY brand/ ../brand/
+COPY frontend/ ./
+RUN --network=none npm run build
+
+FROM python:3.14.11-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS core
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv,ro uv sync --locked --no-dev --no-build --no-cache
@@ -20,3 +31,6 @@ ENV PATH="/app/.venv/bin:${PATH}" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER 65534:65534
 RUN LD_LIBRARY_PATH=/opt/pgclient/lib /opt/pgclient/pg_dump --version | grep -F 'pg_dump (PostgreSQL) 19.0 '
 CMD ["python", "-m", "polysia.web"]
+
+FROM core
+COPY --from=graphical /build/frontend/dist/ ./polysia/ui/
