@@ -69,7 +69,8 @@ export default {
       "^\\.\\./brand/",
     ]),
     edge("^src/financial/", shared),
-    edge("^src/domain/", "^src/domain/"),
+    edge("^src/domain/", ["^src/domain/", "^src/generated/"]),
+    edge(platform + "workspace/", "^src/domain/"),
     edge(ui, ui),
     edge("^src/components/(?!ui/)", design),
 
@@ -77,7 +78,10 @@ export default {
     edge("^src/app/", modules + "react-dom/"),
     edge(ui, modules + "(?:@base-ui/react|cn|class-variance-authority)/"),
     edge(["^src/app/", view], modules + "lucide-react/"),
-    edge([view, state, "^src/app/", platform + "(?:preferences|navigation)/"], modules + "react/"),
+    edge(
+      [view, state, "^src/app/", platform + "(?:preferences|navigation|workspace)/"],
+      modules + "react/"
+    ),
     edge(
       ["^src/app/", feature + "state/", platform + "(?:preferences|workspace)/"],
       modules + "@tanstack/react-query/"

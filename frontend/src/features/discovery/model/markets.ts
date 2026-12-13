@@ -1,4 +1,4 @@
-import type { ResearchBoard } from "@/generated/contracts.cjs"
+import type { Result as ResearchBoard } from "@/generated/exploreBoard.cjs"
 import { metricKeys } from "@/generated/metrics"
 export { metricKeys }
 export type Board = ResearchBoard

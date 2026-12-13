@@ -21,118 +21,28 @@
             }
           },
           "400": {
-            "description": "Invalid fields or scope",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error400"
           },
           "403": {
-            "description": "Use the private loopback workspace and same origin for mutations",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error403"
           },
           "404": {
-            "description": "Unknown resource",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
           },
           "409": {
-            "description": "Expired observation, cursor, or conflicting revision",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error409"
+          },
+          "414": {
+            "$ref": "#/components/responses/Error414"
           },
           "502": {
-            "description": "Provider contract mismatch",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error502"
           },
           "503": {
-            "description": "Temporarily unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error503"
           }
         },
         "parameters": [
@@ -216,118 +126,28 @@
             }
           },
           "400": {
-            "description": "Invalid fields or scope",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error400"
           },
           "403": {
-            "description": "Use the private loopback workspace and same origin for mutations",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error403"
           },
           "404": {
-            "description": "Unknown resource",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
           },
           "409": {
-            "description": "Expired observation, cursor, or conflicting revision",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error409"
+          },
+          "414": {
+            "$ref": "#/components/responses/Error414"
           },
           "502": {
-            "description": "Provider contract mismatch",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error502"
           },
           "503": {
-            "description": "Temporarily unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error503"
           }
         },
         "parameters": [
@@ -400,125 +220,38 @@
             }
           },
           "400": {
-            "description": "Invalid fields or scope",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error400"
           },
           "403": {
-            "description": "Use the private loopback workspace and same origin for mutations",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error403"
           },
           "404": {
-            "description": "Unknown resource",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
           },
           "409": {
-            "description": "Expired observation, cursor, or conflicting revision",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error409"
+          },
+          "414": {
+            "$ref": "#/components/responses/Error414"
           },
           "502": {
-            "description": "Provider contract mismatch",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error502"
           },
           "503": {
-            "description": "Temporarily unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error503"
           }
         },
         "parameters": [
           {
             "name": "X-PolySia-Position-Identity",
             "in": "header",
-            "schema": {"type":"string","const":"1"},
+            "schema": {
+              "type": "string",
+              "const": "1"
+            },
             "required": false,
             "description": "Include market identity on supported Predictions open positions."
           },
@@ -586,118 +319,28 @@
             }
           },
           "400": {
-            "description": "Invalid fields or scope",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error400"
           },
           "403": {
-            "description": "Use the private loopback workspace and same origin for mutations",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error403"
           },
           "404": {
-            "description": "Unknown resource",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
           },
           "409": {
-            "description": "Expired observation, cursor, or conflicting revision",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error409"
+          },
+          "414": {
+            "$ref": "#/components/responses/Error414"
           },
           "502": {
-            "description": "Provider contract mismatch",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error502"
           },
           "503": {
-            "description": "Temporarily unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error503"
           }
         },
         "parameters": [
@@ -723,7 +366,16 @@
     "/api/research-shortlist": {
       "post": {
         "operationId": "researchShortlist",
-        "parameters": [{"name": "X-PolySia-Entry-Illustrations", "in": "header", "schema": {"const": "1"}, "description": "Include the initial full-allowance count and captured one-way quote."}],
+        "parameters": [
+          {
+            "name": "X-PolySia-Entry-Illustrations",
+            "in": "header",
+            "schema": {
+              "const": "1"
+            },
+            "description": "Include the initial full-allowance count and captured one-way quote."
+          }
+        ],
         "description": "On-demand research for an explicitly selected set. No trade or reservation. Repeating can observe a different book.",
         "responses": {
           "200": {
@@ -737,118 +389,37 @@
             }
           },
           "400": {
-            "description": "Invalid fields or scope",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error400"
           },
           "403": {
-            "description": "Use the private loopback workspace and same origin for mutations",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error403"
           },
           "404": {
-            "description": "Unknown resource",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
           },
           "409": {
-            "description": "Expired observation, cursor, or conflicting revision",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Error414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           },
           "502": {
-            "description": "Provider contract mismatch",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error502"
           },
           "503": {
-            "description": "Temporarily unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error503"
           }
         },
         "requestBody": {
@@ -869,12 +440,10 @@
                     "uniqueItems": true
                   },
                   "budget_usd": {
-                    "type": "string",
-                    "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$"
+                    "$ref": "strategy-draft-v1.schema.json#/properties/budget_usd"
                   },
                   "entry_usd": {
-                    "type": "string",
-                    "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$"
+                    "$ref": "strategy-draft-v1.schema.json#/properties/budget_usd"
                   },
                   "policy": {
                     "type": "string",
@@ -913,118 +482,37 @@
             }
           },
           "400": {
-            "description": "Invalid fields or scope",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error400"
           },
           "403": {
-            "description": "Use the private loopback workspace and same origin for mutations",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error403"
           },
           "404": {
-            "description": "Unknown resource",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
           },
           "409": {
-            "description": "Expired observation, cursor, or conflicting revision",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Error414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           },
           "502": {
-            "description": "Provider contract mismatch",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error502"
           },
           "503": {
-            "description": "Temporarily unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error503"
           }
         },
         "requestBody": {
@@ -1095,118 +583,37 @@
             }
           },
           "400": {
-            "description": "Invalid fields or scope",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error400"
           },
           "403": {
-            "description": "Use the private loopback workspace and same origin for mutations",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error403"
           },
           "404": {
-            "description": "Unknown resource",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
           },
           "409": {
-            "description": "Expired observation, cursor, or conflicting revision",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Error414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           },
           "502": {
-            "description": "Provider contract mismatch",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error502"
           },
           "503": {
-            "description": "Temporarily unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error503"
           }
         },
         "requestBody": {
@@ -1272,118 +679,28 @@
             }
           },
           "400": {
-            "description": "Invalid fields or scope",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error400"
           },
           "403": {
-            "description": "Use the private loopback workspace and same origin for mutations",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error403"
           },
           "404": {
-            "description": "Unknown resource",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
           },
           "409": {
-            "description": "Expired observation, cursor, or conflicting revision",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error409"
+          },
+          "414": {
+            "$ref": "#/components/responses/Error414"
           },
           "502": {
-            "description": "Provider contract mismatch",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error502"
           },
           "503": {
-            "description": "Temporarily unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error503"
           }
         },
         "parameters": []
@@ -1405,118 +722,37 @@
             }
           },
           "400": {
-            "description": "Invalid fields or scope",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error400"
           },
           "403": {
-            "description": "Use the private loopback workspace and same origin for mutations",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error403"
           },
           "404": {
-            "description": "Unknown resource",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
           },
           "409": {
-            "description": "Expired observation, cursor, or conflicting revision",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Error414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           },
           "502": {
-            "description": "Provider contract mismatch",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error502"
           },
           "503": {
-            "description": "Temporarily unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error503"
           }
         },
         "requestBody": {
@@ -1542,12 +778,10 @@
                     "type": "object",
                     "properties": {
                       "budget_usd": {
-                        "type": "string",
-                        "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$"
+                        "$ref": "strategy-draft-v1.schema.json#/properties/budget_usd"
                       },
                       "entry_usd": {
-                        "type": "string",
-                        "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$"
+                        "$ref": "strategy-draft-v1.schema.json#/properties/budget_usd"
                       },
                       "policy": {
                         "type": "string",
@@ -1598,118 +832,37 @@
             }
           },
           "400": {
-            "description": "Invalid fields or scope",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error400"
           },
           "403": {
-            "description": "Use the private loopback workspace and same origin for mutations",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error403"
           },
           "404": {
-            "description": "Unknown resource",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
           },
           "409": {
-            "description": "Expired observation, cursor, or conflicting revision",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Error414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
           },
           "502": {
-            "description": "Provider contract mismatch",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error502"
           },
           "503": {
-            "description": "Temporarily unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": true
-                }
-              }
-            }
+            "$ref": "#/components/responses/Error503"
           }
         },
         "requestBody": {
@@ -1740,6 +893,249 @@
                 "additionalProperties": false
               }
             }
+          }
+        }
+      }
+    },
+    "/api/market-rules": {
+      "get": {
+        "operationId": "marketRules",
+        "description": "Inspect the matching market and outcome token.",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "market-rules-v1.schema.json#/properties/slug"
+            }
+          },
+          {
+            "name": "condition_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "market-rules-v1.schema.json#/properties/condition_id"
+            }
+          },
+          {
+            "name": "asset_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "market-rules-v1.schema.json#/properties/asset_id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketRules"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "414": {
+            "$ref": "#/components/responses/Error414"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/selection-review": {
+      "get": {
+        "operationId": "selectionReview",
+        "description": "Compare a saved Predictions standing with available current evidence.",
+        "parameters": [
+          {
+            "name": "address",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^0x[0-9a-f]{40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelectionReview"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "414": {
+            "$ref": "#/components/responses/Error414"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/draft": {
+      "post": {
+        "operationId": "draft",
+        "description": "Create at revision zero or edit the current inactive Predictions draft. Save the wallet first. No activation.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersistedDraft"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Error414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/api/preview": {
+      "post": {
+        "operationId": "preview",
+        "description": "Describe the supplied draft without saving, checking revision currency or activating it.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Error405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Error414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Error415"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
           }
         }
       }
@@ -2146,8 +1542,14 @@
                 "label": {
                   "type": "string"
                 },
-                "asset_id": {"type":"string","minLength":1,"maxLength":128},
-                "market_identity": {"$ref":"wallet-position-page-v1.schema.json#/properties/items/items/properties/market_identity"},
+                "asset_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "market_identity": {
+                  "$ref": "wallet-position-page-v1.schema.json#/properties/items/items/properties/market_identity"
+                },
                 "event_kind": {
                   "type": "string",
                   "minLength": 1
@@ -2229,7 +1631,9 @@
       "ResearchShortlist": {
         "type": "object",
         "properties": {
-          "entry_capacity": {"$ref": "entry-capacity-v1.schema.json"},
+          "entry_capacity": {
+            "$ref": "entry-capacity-v1.schema.json"
+          },
           "budget_usd": {
             "type": "string",
             "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$"
@@ -2280,7 +1684,9 @@
                 "reason": {
                   "type": "string"
                 },
-                "entry_quote": {"$ref": "entry-quote-v1.schema.json"},
+                "entry_quote": {
+                  "$ref": "entry-quote-v1.schema.json"
+                },
                 "sample": {
                   "type": [
                     "object",
@@ -2515,6 +1921,87 @@
                     },
                     "stale": {
                       "type": "boolean"
+                    },
+                    "observation_id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "family": {
+                      "type": "string",
+                      "enum": [
+                        "predictions",
+                        "combos",
+                        "perps"
+                      ]
+                    },
+                    "category": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "standing_available": {
+                      "type": "boolean"
+                    },
+                    "standing_stale": {
+                      "type": "boolean"
+                    },
+                    "provider_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "definitions": {
+                      "type": "object",
+                      "properties": {
+                        "pnl": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "unit": {
+                              "type": "string"
+                            },
+                            "meaning": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "unit",
+                            "meaning"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "volume": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "unit": {
+                              "type": "string"
+                            },
+                            "meaning": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "unit",
+                            "meaning"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "pnl",
+                        "volume"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -2682,51 +2169,7 @@
           "drafts": {
             "type": "array",
             "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "revision": {
-                  "type": "integer"
-                },
-                "address": {
-                  "type": "string",
-                  "pattern": "^0x[0-9a-f]{40}$"
-                },
-                "name": {
-                  "type": "string"
-                },
-                "budget_usd": {
-                  "type": "string",
-                  "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$"
-                },
-                "entry_usd": {
-                  "type": "string",
-                  "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$"
-                },
-                "policy": {
-                  "type": "string",
-                  "enum": [
-                    "hold_to_resolution",
-                    "exit_on_later_sale"
-                  ]
-                },
-                "preview": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "id",
-                "revision",
-                "address",
-                "name",
-                "budget_usd",
-                "entry_usd",
-                "policy",
-                "preview"
-              ],
-              "additionalProperties": false
+              "$ref": "#/components/schemas/PersistedDraft"
             }
           },
           "linked_runs": {
@@ -2934,6 +2377,324 @@
           "preferences"
         ],
         "additionalProperties": false
+      },
+      "DraftCreate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "strategy-draft-v1.schema.json#/properties/id"
+          },
+          "address": {
+            "$ref": "strategy-draft-v1.schema.json#/properties/address"
+          },
+          "name": {
+            "$ref": "strategy-draft-v1.schema.json#/properties/name"
+          },
+          "budget_usd": {
+            "$ref": "strategy-draft-v1.schema.json#/properties/budget_usd"
+          },
+          "entry_usd": {
+            "$ref": "strategy-draft-v1.schema.json#/properties/entry_usd"
+          },
+          "policy": {
+            "$ref": "strategy-draft-v1.schema.json#/properties/policy"
+          },
+          "revision": {
+            "type": "integer",
+            "const": 0
+          }
+        },
+        "required": [
+          "id",
+          "address",
+          "name",
+          "budget_usd",
+          "entry_usd",
+          "policy",
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "DraftEdit": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "strategy-draft-v1.schema.json#/properties/id"
+          },
+          "address": {
+            "$ref": "strategy-draft-v1.schema.json#/properties/address"
+          },
+          "name": {
+            "$ref": "strategy-draft-v1.schema.json#/properties/name"
+          },
+          "budget_usd": {
+            "$ref": "strategy-draft-v1.schema.json#/properties/budget_usd"
+          },
+          "entry_usd": {
+            "$ref": "strategy-draft-v1.schema.json#/properties/entry_usd"
+          },
+          "policy": {
+            "$ref": "strategy-draft-v1.schema.json#/properties/policy"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483646
+          }
+        },
+        "required": [
+          "id",
+          "address",
+          "name",
+          "budget_usd",
+          "entry_usd",
+          "policy",
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "DraftInput": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/DraftCreate"
+          },
+          {
+            "$ref": "#/components/schemas/DraftEdit"
+          }
+        ]
+      },
+      "DraftPreview": {
+        "type": "object",
+        "properties": {
+          "preview": {
+            "$ref": "strategy-draft-v1.schema.json#/properties/preview"
+          }
+        },
+        "required": [
+          "preview"
+        ],
+        "additionalProperties": false
+      },
+      "PersistedDraft": {
+        "$ref": "strategy-draft-v1.schema.json",
+        "unevaluatedProperties": false
+      },
+      "MarketRules": {
+        "$ref": "market-rules-v1.schema.json"
+      },
+      "SelectionReview": {
+        "$ref": "../docs/api/selection-review-v1.schema.json"
+      }
+    },
+    "responses": {
+      "Error400": {
+        "description": "Invalid fields or scope",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "additionalProperties": true
+            }
+          }
+        }
+      },
+      "Error403": {
+        "description": "Use the private loopback workspace and same origin for mutations",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "additionalProperties": true
+            }
+          }
+        }
+      },
+      "Error404": {
+        "description": "Unknown resource",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "additionalProperties": true
+            }
+          }
+        }
+      },
+      "Error409": {
+        "description": "Expired observation, cursor, or conflicting revision",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "additionalProperties": true
+            }
+          }
+        }
+      },
+      "Error502": {
+        "description": "Provider contract mismatch",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "additionalProperties": true
+            }
+          }
+        }
+      },
+      "Error503": {
+        "description": "Temporarily unavailable",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "additionalProperties": true
+            }
+          }
+        }
+      },
+      "Error405": {
+        "description": "Incorrect method",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "additionalProperties": true
+            }
+          }
+        }
+      },
+      "Error408": {
+        "description": "Incomplete body",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "additionalProperties": true
+            }
+          }
+        }
+      },
+      "Error413": {
+        "description": "Request exceeds size limit",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "additionalProperties": true
+            }
+          }
+        }
+      },
+      "Error414": {
+        "description": "URL exceeds size limit",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "additionalProperties": true
+            }
+          }
+        }
+      },
+      "Error415": {
+        "description": "Expected JSON",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "additionalProperties": true
+            }
+          }
+        }
       }
     }
   }

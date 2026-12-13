@@ -1,9 +1,14 @@
-import { isBoard } from "@/generated/contracts.cjs"
+import * as boardOperation from "@/generated/exploreBoard.cjs"
 import { read, ReadError } from "@/platform/transport/read"
 import { hasVolume, metricKeys } from "@/features/discovery/model/markets"
-import { search, type Page } from "../model/scope"
+import { type Page } from "../model/scope"
 export async function fetchBoard(page: Page, signal: AbortSignal) {
-  const board = await read("/api/explore-board?" + search(page), isBoard, signal).catch((error) => {
+  const { category: topic, ...rest } = page
+  const board = await read(
+    boardOperation,
+    { query: topic ? { ...rest, category: topic } : rest },
+    signal
+  ).catch((error) => {
     if (error instanceof ReadError) {
       if (error.status === 409)
         throw new ReadError("This page expired. Return to the first page to continue.", 409)
@@ -15,9 +20,16 @@ export async function fetchBoard(page: Page, signal: AbortSignal) {
     }
     throw error
   })
+  checkRanking(board, page)
+  return board
+}
+export function checkRanking(
+  board: import("../model/markets").Board | import("@/generated/exploreWallet.cjs").Result,
+  page: Page
+) {
   const { family, category, sort, period, cursor } = page
   const id = family + (category ? "." + category : "")
-  const next = board.next_cursor
+  const next = "next_cursor" in board ? board.next_cursor : null
   if (
     !Number.isFinite(Date.parse(board.observed_at)) ||
     (board.provider_at !== null && !Number.isFinite(Date.parse(board.provider_at))) ||

@@ -14,6 +14,7 @@ import {
 
 type Choice<K extends string> = {
   className?: string
+  disabled?: boolean
   label: string
   value: K
   options: Record<K, string>
@@ -28,10 +29,12 @@ export function ChoiceMenu<K extends string>({
   onChange,
   icon,
   prefix,
+  disabled,
 }: Choice<K> & { icon?: ReactNode; prefix?: string }) {
   const items = (Object.keys(options) as K[]).map((key) => ({ label: options[key], value: key }))
   return (
     <Select
+      disabled={disabled}
       items={items}
       value={value}
       onValueChange={(key) => {

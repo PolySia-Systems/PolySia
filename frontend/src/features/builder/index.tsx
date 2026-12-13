@@ -1,0 +1,108 @@
+import { useLayoutEffect, useRef } from "react"
+import { ArrowLeft, Plus } from "lucide-react"
+import { Workspace } from "@/workspace/shell"
+import { Alert } from "@/components/ui/alert"
+import { Button } from "@/components/ui/button"
+import { Identity } from "@/financial/identity"
+import { Assessment } from "./ui/assessment"
+import { DraftEditor } from "./ui/draft"
+import { useBuilder } from "./state/use-builder"
+
+export default function Builder({
+  active,
+  picks,
+  returnToDiscovery,
+}: {
+  active: boolean
+  picks: string[]
+  returnToDiscovery: () => void
+}) {
+  const state = useBuilder(picks)
+  const title = useRef<HTMLHeadingElement>(null)
+  useLayoutEffect(() => {
+    if (active) title.current?.focus()
+  }, [active])
+  if (!active) return null
+  return (
+    <Workspace>
+      <div className="flex items-center flex-wrap justify-between gap-3 mb-6">
+        <div>
+          <h1 ref={title} tabIndex={-1}>
+            Strategy Builder
+          </h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Predictions · Simulated USD · Inactive drafts
+          </p>
+        </div>
+        <Button variant="outline" onClick={returnToDiscovery}>
+          <ArrowLeft data-icon="inline-start" /> Back to Discovery
+        </Button>
+      </div>
+      {state.readError && (
+        <Alert>Workspace refresh failed. Showing the last verified records.</Alert>
+      )}
+      <div className="grid gap-8 grid-cols-[minmax(0,1.3fr)_minmax(21rem,1fr)] items-start @max-[57rem]:grid-cols-1 @max-[36rem]:gap-5">
+        <Assessment state={state} />
+        <aside className="grid min-w-0 gap-6" aria-label="Inactive drafts">
+          <DraftEditor state={state} />
+          <section className="min-w-0 text-sm wrap-anywhere">
+            <div className="flex flex-wrap items-center gap-2 justify-between">
+              <h2>Saved drafts · {state.drafts.length}</h2>
+              <Button variant="ghost" disabled={state.busy} onClick={() => state.open()}>
+                <Plus data-icon="inline-start" /> New draft
+              </Button>
+            </div>
+            <p className="my-2 text-caption text-muted-foreground">
+              After an interruption, check the exact ID and revision. A matching name alone cannot
+              identify a lost edit.
+            </p>
+            {state.drafts.map((d) => (
+              <div
+                key={d.id}
+                className="border-t py-3 flex flex-wrap items-center gap-2 justify-between"
+              >
+                <div className="min-w-0">
+                  <h3>
+                    {d.name} · revision {d.revision}
+                  </h3>
+                  <p>
+                    {d.budget_usd} USD · {d.entry_usd} USD per entry
+                  </p>
+                  <code className="block text-xs text-muted-foreground">{d.id}</code>
+                </div>
+                <Button variant="outline" disabled={state.busy} onClick={() => state.open(d)}>
+                  Reopen
+                </Button>
+              </div>
+            ))}
+          </section>
+          <section className="min-w-0 text-sm">
+            <h2 className="mb-3">Saved Predictions wallets</h2>
+            {state.wallets
+              .filter((w) => w.visible)
+              .map((w) => (
+                <div
+                  key={w.address}
+                  className="flex flex-wrap gap-2 items-center justify-between py-2 border-t"
+                >
+                  <Identity compact row={w} />
+                  <Button
+                    variant="outline"
+                    disabled={state.locked}
+                    onClick={() => state.change({ address: w.address })}
+                  >
+                    Use wallet
+                  </Button>
+                </div>
+              ))}
+            {!state.wallets.some((w) => w.visible) && (
+              <p className="text-muted-foreground">
+                Save a standing from Discovery to return to a wallet here.
+              </p>
+            )}
+          </section>
+        </aside>
+      </div>
+    </Workspace>
+  )
+}

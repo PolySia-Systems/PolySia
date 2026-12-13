@@ -40,7 +40,7 @@ export function Workspace({ source, actions, children }: Props) {
   return (
     <>
       <a
-        className="fixed top-2 start-2 z-100 bg-surface p-4 -translate-y-[150%] focus-visible:translate-y-0"
+        className="sr-only focus-visible:not-sr-only focus-visible:fixed focus-visible:top-2 focus-visible:start-2 focus-visible:z-100 focus-visible:bg-surface focus-visible:p-4"
         href="#workspace"
       >
         Skip to content

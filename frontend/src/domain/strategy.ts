@@ -1,0 +1,31 @@
+// Form normalization only. The server owns acceptance and all calculations.
+export type Plan = Pick<
+  import("@/generated/draft.cjs").Result,
+  "budget_usd" | "entry_usd" | "policy"
+>
+export type Draft = import("@/generated/draft.cjs").Request["body"]
+export const policies = {
+  hold_to_resolution: "Hold to resolution",
+  exit_on_later_sale: "Exit on a later sale",
+} satisfies Record<Plan["policy"], string>
+function dollars(raw: string) {
+  if (!/^[0-9]{1,7}(?:\.[0-9]{1,2})?$/.test(raw)) return
+  const [whole, fraction = ""] = raw.split(".")
+  const cents = BigInt(whole + fraction.padEnd(2, "0"))
+  if (cents > 0n && cents <= 100000000n)
+    return { cents, value: BigInt(whole) + "." + fraction.padEnd(2, "0") }
+}
+export function amounts(plan: Plan) {
+  const budget = dollars(plan.budget_usd)
+  const entry = dollars(plan.entry_usd)
+  if (!budget || !entry || entry.cents > budget.cents) return
+  return { budget_usd: budget.value, entry_usd: entry.value, policy: plan.policy }
+}
+export const samePlan = (a: Plan, b: Plan) =>
+  a.budget_usd === b.budget_usd && a.entry_usd === b.entry_usd && a.policy === b.policy
+export const matches = (a: Draft, b: Draft) =>
+  a.id === b.id &&
+  a.revision === b.revision &&
+  a.address === b.address &&
+  a.name === b.name &&
+  samePlan(a, b)

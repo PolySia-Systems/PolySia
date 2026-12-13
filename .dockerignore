@@ -8,6 +8,14 @@
 !brand/**
 !contracts/
 !contracts/research.openapi.json
+!contracts/strategy-draft-v1.schema.json
+!contracts/market-rules-v1.schema.json
+!contracts/entry-quote-v1.schema.json
+!contracts/entry-capacity-v1.schema.json
+!contracts/wallet-position-page-v1.schema.json
+!docs/
+!docs/api/
+!docs/api/selection-review-v1.schema.json
 !frontend/
 !frontend/package*.json
 !frontend/tsconfig*.json

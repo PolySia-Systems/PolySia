@@ -36,6 +36,7 @@ import { rankingLabel, markets, periods, topics } from "./model/scope"
 import { useRankings } from "./state/use-rankings"
 import { Workspace } from "@/workspace/shell"
 import { navigationItem } from "@/workspace/navigation"
+import { useStanding } from "./state/use-standing"
 import { comparisonLimit } from "./state/comparison"
 const families = {
   predictions: <ChartNoAxesCombined />,
@@ -64,7 +65,17 @@ function Loading() {
   )
 }
 
-export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: string }) {
+export function Discovery({
+  savedPeriod,
+  zone,
+  visible,
+  build,
+}: {
+  savedPeriod: Period
+  zone: string
+  visible: boolean
+  build: (addresses: string[]) => void
+}) {
   const [view, setView] = useState<View>("table")
   const [narrow, setNarrow] = useState(true)
   // The container query owns the breakpoint, including changes to root text size.
@@ -97,9 +108,11 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
     panel,
     close,
     compare,
-  } = useRankings(savedPeriod, narrow)
+  } = useRankings(savedPeriod, narrow, visible)
+  const research = useStanding({ family, category, period, sort })
+  if (!visible) return null
   const { data: board } = query
-  const { rows, hidden, toggle, clear } = comparison
+  const { rows, hidden, clear } = comparison
   const hasRows = !!board?.rows.length
   const missing = missingWallet && (
     <Alert role="alert">
@@ -226,9 +239,17 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
       {hidden > 0 && (
         <Alert role="status">
           {hidden} selected {hidden === 1 ? "trader belongs" : "traders belong"} to another scope or
-          observation. Choosing a new trader replaces that selection.
+          definition. Return to that ranking or clear the selection to choose different wallets.
           <Button variant="outline" onClick={clear}>
             Clear selection
+          </Button>
+        </Alert>
+      )}
+      {research.unknown && !research.busy && (
+        <Alert>
+          Save unconfirmed for {research.unknown.address}.{" "}
+          <Button variant="outline" onClick={research.check}>
+            Check saved research
           </Button>
         </Alert>
       )}
@@ -330,7 +351,13 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
               {active ? (
                 <Card className="p-5 @max-[36rem]:p-3.5">
                   <h2 className="sr-only">Inspected trader</h2>
-                  <TraderDetails board={board} row={active} selection={comparison}>
+                  <TraderDetails
+                    board={board}
+                    row={active}
+                    selection={comparison}
+                    research={research}
+                    zone={zone}
+                  >
                     {(!narrow || view === "chart") && (
                       <Suspense fallback={<Skeleton className="h-80" />}>
                         <RankChart
@@ -359,7 +386,16 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
           <SheetContent className="w-full max-w-[30rem]" side="right" finalFocus={returnFocus}>
             {freshness}
             {panel === "compare" ? (
-              <Comparison board={board} rows={rows} toggle={toggle} zone={zone} />
+              <Comparison
+                board={board}
+                selection={comparison}
+                zone={zone}
+                research={research}
+                build={() => {
+                  close()
+                  build(rows.map((row) => row.address))
+                }}
+              />
             ) : (
               <>
                 <SheetHeader>
@@ -367,7 +403,13 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
                   <SheetDescription>{rankingLabel(board)}</SheetDescription>
                 </SheetHeader>
                 {active ? (
-                  <TraderDetails board={board} row={active} selection={comparison} />
+                  <TraderDetails
+                    board={board}
+                    row={active}
+                    selection={comparison}
+                    research={research}
+                    zone={zone}
+                  />
                 ) : (
                   missing
                 )}

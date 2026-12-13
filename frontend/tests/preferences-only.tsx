@@ -46,3 +46,5 @@ export function Discovery() {
     </Workspace>
   )
 }
+
+export default Discovery

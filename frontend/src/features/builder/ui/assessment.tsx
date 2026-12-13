@@ -1,0 +1,232 @@
+import type { BuilderState } from "../state/use-builder"
+import { Button } from "@/components/ui/button"
+import { Alert } from "@/components/ui/alert"
+import { Card } from "@/components/ui/card"
+import { Field, FieldGroup, FieldLabel, FieldDescription } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import { ChoiceMenu } from "@/components/controls"
+import { policies } from "@/domain/strategy"
+import { MetricValue } from "@/financial/values"
+import { Identity, WalletAddress } from "@/financial/identity"
+import { observationTime } from "@/platform/format/time"
+import { ArrowRight, ScanLine, Check } from "lucide-react"
+
+const outcomes = {
+  observed_fit: "Observed fit",
+  no_match: "No match",
+  insufficient_evidence: "Insufficient evidence",
+}
+
+export function Assessment({ state: s }: { state: BuilderState }) {
+  const { input, assessment: data, addresses, preferences } = s
+  const capacity = data?.entry_capacity
+  return (
+    <section className="min-w-0 grid gap-5">
+      <Card className="p-6 @max-[36rem]:p-4 gap-5">
+        <div>
+          <h2>What can your budget cover?</h2>
+          <p className="mt-1 text-muted-foreground">
+            Sample recent Predictions buys for up to three wallets, in your selection order.
+          </p>
+        </div>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault()
+            s.assess()
+          }}
+        >
+          <FieldGroup>
+            <div className="grid gap-3 grid-cols-2 @max-[28rem]:grid-cols-1">
+              <Field data-invalid={!s.plan}>
+                <FieldLabel htmlFor="budget">Total budget · USD</FieldLabel>
+                <Input
+                  id="budget"
+                  className="font-semibold tabular-nums"
+                  required
+                  inputMode="decimal"
+                  disabled={s.locked}
+                  aria-invalid={!s.plan}
+                  aria-describedby="plan-note"
+                  value={input.budget_usd}
+                  onChange={(event) => s.change({ budget_usd: event.target.value })}
+                />
+              </Field>
+              <Field data-invalid={!s.plan}>
+                <FieldLabel htmlFor="entry">Per entry · USD</FieldLabel>
+                <Input
+                  id="entry"
+                  className="font-semibold tabular-nums"
+                  required
+                  inputMode="decimal"
+                  disabled={s.locked}
+                  aria-invalid={!s.plan}
+                  aria-describedby="plan-note"
+                  value={input.entry_usd}
+                  onChange={(event) => s.change({ entry_usd: event.target.value })}
+                />
+              </Field>
+            </div>
+            <Field>
+              <span className="font-medium">Holding policy</span>
+              <ChoiceMenu
+                className="w-full justify-between whitespace-normal"
+                label="Holding policy"
+                options={policies}
+                value={input.policy}
+                disabled={s.locked}
+                onChange={(policy) => s.change({ policy })}
+              />
+              <FieldDescription id="plan-note">
+                {input.revision
+                  ? "Opened from draft revision " + input.revision + "."
+                  : "Workspace defaults are " +
+                    preferences.budget_usd +
+                    " USD total and " +
+                    preferences.entry_usd +
+                    " USD per entry."}{" "}
+                Editing here leaves preferences unchanged.
+              </FieldDescription>
+            </Field>
+            {!s.plan && (
+              <Alert>
+                Use 0.01 to 1,000,000 USD with up to two decimals. The entry allowance must fit
+                inside the budget.
+              </Alert>
+            )}
+            <div className="flex items-center flex-wrap gap-3">
+              <Button type="submit" disabled={!s.plan || !addresses.length || s.locked}>
+                <ScanLine data-icon="inline-start" />
+                {s.checking ? "Assessing…" : data ? "Assess again" : "Assess budget"}
+              </Button>
+              <p className="text-muted-foreground text-caption">
+                An assessment records a sample. No cash is reserved.
+              </p>
+            </div>
+          </FieldGroup>
+        </form>
+        {s.assessError && (
+          <Alert>
+            {s.assessError.message} {data ? "Showing the last verified assessment." : ""}
+          </Alert>
+        )}
+        {capacity && data && (
+          <div role="status" className="border-t pt-4">
+            <p className="flex flex-wrap gap-x-3 items-baseline">
+              <strong className="text-3xl tracking-tight tabular-nums">
+                {capacity.full_allowance_entries}
+              </strong>{" "}
+              full allowances of {capacity.entry_usd} USD before cash returns
+            </p>
+            <p className="mt-1 text-caption text-muted-foreground">
+              {capacity.cash_allowances} covered by initial cash · {capacity.remaining_approvals}{" "}
+              entry approvals. Each needs a separate eligible opportunity.
+            </p>
+            <p className="mt-3 font-medium">
+              {data.eligible} observed fit · {data.excluded} no match · {data.unknown} insufficient
+              evidence
+            </p>
+            <p className="mt-1 text-muted-foreground">
+              {data.universe} Observed fit predicts neither fills nor profit.
+            </p>
+          </div>
+        )}
+      </Card>
+      {!!addresses.length && (
+        <div>
+          <h2>Selected wallets</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Choose one wallet for your draft. Save its standing in Discovery before saving a draft.
+          </p>
+        </div>
+      )}
+      {addresses.map((address, index) => {
+        const row = data?.results[index]
+        const sample = row?.sample
+        const q = row?.entry_quote
+        const book = sample?.book
+        const wallet = s.wallets.find((w) => w.address === address)
+        const picked = address === input.address
+        return (
+          <article key={address} className="text-sm border-t pt-4 min-w-0 wrap-anywhere">
+            <div className="flex flex-wrap gap-2 justify-between items-center">
+              <Identity compact row={wallet ?? { address, name: address }} />
+              <span className="text-caption text-muted-foreground">
+                Pick {index + 1} ·{" "}
+                {wallet ? (wallet.visible ? "Saved" : "Saved, hidden") : "Unsaved"}
+              </span>
+            </div>
+            <WalletAddress address={address} />
+            {row && (
+              <>
+                <h3 className="mb-1">{outcomes[row.status]}</h3>
+                <p>{row.reason.split("\n")[0]}</p>
+                {sample && (
+                  <p className="mt-2 text-muted-foreground text-caption">
+                    {sample.stale ? "Stale · " : ""}
+                    {sample.sample_size} activity rows {sample.more ? "· partial sample " : ""}·{" "}
+                    {observationTime(sample.observed_at, preferences.time_zone, true)}
+                  </p>
+                )}
+                {book && (
+                  <dl className="grid grid-cols-3 @max-[32rem]:grid-cols-1 gap-3 mt-4 text-caption text-muted-foreground [&_dd]:font-medium [&_dd]:text-foreground">
+                    <div>
+                      <dt>Ask · USD/share</dt>
+                      <dd>
+                        <MetricValue kind="amount" value={book.ask} />
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Depth · shares</dt>
+                      <dd>
+                        <MetricValue kind="amount" value={book.depth} />
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Minimum · USD</dt>
+                      <dd>
+                        <MetricValue kind="amount" value={book.minimum_cost} />
+                      </dd>
+                    </div>
+                  </dl>
+                )}
+                <details>
+                  <summary className="cursor-pointer min-h-target py-3 font-medium">
+                    Evidence &amp; limits
+                  </summary>
+                  <p className="whitespace-pre-line leading-relaxed">{row.reason}</p>
+                  {q && (
+                    <p className="mt-2">
+                      At {observationTime(q.source_at, preferences.time_zone, true)},{" "}
+                      {q.requested_shares} shares cost {q.gross_usd} USD plus {q.assumed_fee_usd}{" "}
+                      USD assumed fees. Modeled reserve {q.reserve_usd} USD. Shares round down to
+                      hundredths and fees up to millionths of a dollar.
+                    </p>
+                  )}
+                  {book && (
+                    <p>
+                      Minimum {book.minimum} shares · quote{" "}
+                      {observationTime(book.at, preferences.time_zone, true)}
+                    </p>
+                  )}
+                  <p className="mt-3 text-caption text-muted-foreground">
+                    {sample?.source ?? "No sample"} ·{" "}
+                    <code>{row.observation_id ?? "No receipt"}</code>
+                  </p>
+                </details>
+              </>
+            )}
+            <Button
+              variant={picked ? "default" : "outline"}
+              disabled={s.locked || picked}
+              className="mt-2"
+              onClick={() => s.change({ address })}
+            >
+              {picked ? <Check /> : <ArrowRight />}
+              {picked ? "Selected for draft" : "Use for draft"}
+            </Button>
+          </article>
+        )
+      })}
+    </section>
+  )
+}

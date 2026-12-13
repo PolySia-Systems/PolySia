@@ -1,48 +1,47 @@
-import { useCallback, useState } from "react"
-import { metricKeys, type Board, type Trader } from "@/features/discovery/model/markets"
-
+import { useState, useCallback } from "react"
+import { metricKeys, type Board, type Trader } from "../model/markets"
 export const comparisonLimit = 3
-
-type Picked = { row: Trader; receipt: string }
-
-export function useComparison(board: Board | undefined, scope: string) {
+type Picked = { row: Trader; board: Board }
+function compatible(a: Board, b: Board) {
+  return (
+    a.family === b.family &&
+    a.period === b.period &&
+    a.category === b.category &&
+    a.source === b.source &&
+    metricKeys.every((key) => {
+      const x = a.definitions[key],
+        y = b.definitions[key]
+      return x.id === y.id && x.unit === y.unit && x.meaning === y.meaning
+    })
+  )
+}
+export function useComparison(board: Board | undefined) {
   const [picks, setPicks] = useState<Picked[]>([])
-  const receipt =
-    board &&
-    JSON.stringify([
-      scope,
-      board.source,
-      board.provider_at,
-      board.observed_at,
-      ...metricKeys.map((key) => board.definitions[key].id),
-    ])
-  const available = picks.filter((p) => p.receipt === receipt)
-  const rowSelection = Object.fromEntries(available.map(({ row }) => [row.address, true as const]))
+  const available = board ? picks.filter((p) => compatible(board, p.board)) : []
   const hidden = board ? picks.length - available.length : 0
-
+  const rowSelection = Object.fromEntries(available.map(({ row }) => [row.address, true as const]))
   const toggle = useCallback(
     (address: string) => {
-      if (!board || !receipt) return
+      if (!board || hidden) return
       const row = board.rows.find((r) => r.address === address)
-      const matches = (p: Picked) => p.receipt === receipt
       setPicks((prev) => {
-        if (prev.some((p) => matches(p) && p.row.address === address))
-          return prev.filter((p) => !matches(p) || p.row.address !== address)
-        if (!row || prev.filter(matches).length >= comparisonLimit) return prev
-        return [...prev.filter(matches), { row, receipt }]
+        if (prev.some((p) => p.row.address === address))
+          return prev.filter((p) => p.row.address !== address)
+        if (!row || prev.length >= comparisonLimit) return prev
+        return [...prev, { row, board }]
       })
     },
-    [board, receipt]
+    [board, hidden]
   )
-
   return {
     rowSelection,
+    picks: available,
     rows: available.map((p) => p.row),
     hidden,
     toggle,
-    canToggle: (address: string) => available.length < comparisonLimit || !!rowSelection[address],
+    canToggle: (address: string) =>
+      hidden === 0 && (available.length < comparisonLimit || !!rowSelection[address]),
     clear: () => setPicks([]),
   }
 }
-
 export type Selection = ReturnType<typeof useComparison>
