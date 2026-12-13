@@ -1,33 +1,19 @@
 import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import type { Assessment } from "../data/requests"
-import {
-  readBack,
-  useWorkspaceEvidence,
-  workspaceQuery,
-  type Selection,
-} from "@/platform/workspace/query"
+import { readBack, workspaceQuery } from "@/platform/workspace/query"
+import { useReviewedEvidence } from "@/platform/workspace/evidence"
 import { useAction, useProtect, refused } from "@/platform/workspace/action"
 import { attachBudget, decisionState, type BudgetInput } from "../data/budget"
 type Pending = { value: BudgetInput; conflict: boolean; retry?: boolean }
-export function useDecision(reviewed?: Assessment) {
+export function useDecision() {
   const client = useQueryClient()
   const [pending, setPending] = useState<Pending[]>([])
   const [status, setStatus] = useState<{ value: BudgetInput; message: string }>()
-  function verify(
-    assessment: Assessment,
-    records: Selection[] = client.getQueryData(workspaceQuery.queryKey)?.selections ?? []
-  ) {
-    if (
-      assessment.results.some((r) => decisionState(assessment, r.address, records) === "conflict")
-    )
-      throw new Error("The saved decision conflicts with this assessment.")
-  }
-  useWorkspaceEvidence(client, ({ selections: records }) => {
-    if (reviewed) verify(reviewed, records)
-    for (const entry of pending)
-      if (entry.value.assessment !== reviewed) verify(entry.value.assessment, records)
-  })
+  const verify = useReviewedEvidence(
+    client,
+    pending.map((p) => p.value.assessment)
+  )
   const action = useAction(
     async ({
       value,
@@ -64,8 +50,6 @@ export function useDecision(reviewed?: Assessment) {
       )
         throw new Error("Check the saved record again.")
       const match = decisionState(value.assessment, address, snapshot.selections)
-      if (match === "conflict")
-        throw new Error("The saved decision conflicts with this assessment.")
       const same = match === "latest"
       if (!same && !conflict && item.revision <= revision) {
         if (!receipt) setPending((old) => [...without(old), { value, conflict, retry: true }])
@@ -89,7 +73,8 @@ export function useDecision(reviewed?: Assessment) {
   const blocked = (address: string) => pending.some((p) => p.value.address === address)
   return {
     pending,
-    verify,
+    verify: (assessment: Assessment) =>
+      verify(assessment, client.getQueryData(workspaceQuery.queryKey)!),
     decisionState,
     status,
     blocked,

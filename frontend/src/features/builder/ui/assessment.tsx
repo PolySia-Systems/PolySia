@@ -309,12 +309,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
               {picked ? <Check /> : <ArrowRight />}
               {picked ? "Selected for draft" : "Use for draft"}
             </Button>
-            {retained === "conflict" ? (
-              <Alert>
-                The saved decision conflicts with this assessment. Check the original evidence in
-                Library.
-              </Alert>
-            ) : (
+            {!s.assessError &&
               wallet &&
               row?.observation_id &&
               (retained === "first" ? (
@@ -330,10 +325,8 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                 >
                   Save budget evidence
                 </Button>
-              ))
-            )}
-            {retained !== "conflict" &&
-              s.decisions.status?.value.address === address &&
+              ))}
+            {s.decisions.status?.value.address === address &&
               s.decisions.status.value.assessment === data && (
                 <p role="status">{s.decisions.status.message}</p>
               )}

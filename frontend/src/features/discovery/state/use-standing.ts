@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
-import { workspaceQuery, readBack, useWorkspaceEvidence } from "@/platform/workspace/query"
+import { useReviewedEvidence } from "@/platform/workspace/evidence"
+import { workspaceQuery, readBack } from "@/platform/workspace/query"
 import { useAction, refused, useProtect } from "@/platform/workspace/action"
-import { inspect, saveObservation, associated, type Observation } from "../data/standing"
+import { inspect, saveObservation, type Observation } from "../data/standing"
 import type { Scope } from "../model/scope"
 import type { Target } from "@/domain/target"
 const identity = ({ family, period, category }: Scope | Observation, address: string) =>
@@ -15,13 +16,13 @@ export function useStanding(scope: Scope, build?: (intent: Target) => void) {
   const [inspected, setInspected] = useState("")
   const [pending, setPending] = useState<Pending[]>([])
   const [status, setStatus] = useState<{ key: string; text: string }>()
-  useWorkspaceEvidence(client, ({ selections: rows }) => {
-    if (receipt) associated(receipt, rows)
-    for (const entry of pending) if (entry.data !== receipt) associated(entry.data, rows)
-  })
+  const verify = useReviewedEvidence(
+    client,
+    pending.map((p) => p.data)
+  )
   const capture = useAction(async (args: Parameters<typeof inspect>[0]) => {
     const verified = await inspect(args)
-    associated(verified, client.getQueryData(workspaceQuery.queryKey)?.selections ?? [])
+    verify(verified, client.getQueryData(workspaceQuery.queryKey)!)
     return verified
   })
   const save = useAction(async ({ data, conflict, check }: Pending & { check: boolean }) => {
@@ -55,7 +56,7 @@ export function useStanding(scope: Scope, build?: (intent: Target) => void) {
         (durable.revision === response.revision && durable.visible !== response.visible))
     )
       throw new Error("Check saved research again.")
-    const same = durable && associated(data, snapshot.selections)
+    const same = durable?.evidence.observation_id === data.observation_id
     setPending(without)
     setStatus({
       key,

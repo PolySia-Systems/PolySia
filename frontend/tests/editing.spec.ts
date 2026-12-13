@@ -1199,3 +1199,148 @@ test("explicit draft changes lead to the editor or the discard choice under refl
   await expect(name).toBeFocused()
   await expect(name).toBeInViewport()
 })
+
+for (const first of ["standing", "budget", "pending budget", "pending standing"]) {
+  test("observation ownership across live reviews starting with " + first, async ({ page }) => {
+    const { board, a, b, data } = await setup(page)
+    const common = "4".repeat(64),
+      fresh = "8".repeat(64)
+    const { next_cursor: _, ...meta } = board
+    const observed_at = board.observed_at
+    let standing = common,
+      decision = common,
+      market = "Initial market",
+      more = false,
+      writes = 0,
+      standingRow = a
+    const pending = first.startsWith("pending")
+    if (first === "pending standing") data.selections.shift()
+    await page.route("**/api/explore-wallet?*", (r) =>
+      r.fulfill({
+        json: {
+          ...meta,
+          address: standingRow.address,
+          observation_id: standing,
+          rows: [standingRow],
+        },
+      })
+    )
+    await page.route("**/api/selection*", (r) => {
+      writes++
+      return r.abort("connectionreset")
+    })
+    await page.route("**/api/research-shortlist", (r) => {
+      const { addresses, ...plan } = r.request().postDataJSON()
+      return r.fulfill({
+        json: {
+          ...plan,
+          universe: "Selected wallets",
+          considered: addresses.length,
+          eligible: 0,
+          excluded: 0,
+          unknown: addresses.length,
+          entry_capacity: {
+            basis: "initial_budget",
+            spendable_usd: plan.budget_usd,
+            entry_usd: plan.entry_usd,
+            cash_allowances: 10,
+            remaining_approvals: 64,
+            hold: null,
+            full_allowance_entries: 10,
+          },
+          results: addresses.map((address: string, i: number) => ({
+            address,
+            observation_id: i === addresses.length - 1 ? decision : "9".repeat(64),
+            status: "insufficient_evidence",
+            entry_quote: null,
+            reason: "No verified activity.",
+            sample: {
+              market,
+              source: sampleSource,
+              observed_at,
+              sample_size: 0,
+              more,
+              stale: false,
+              book: null,
+            },
+          })),
+        },
+      })
+    })
+    await page.goto("/")
+    const review = button(page, "Review wallet standing")
+    const refresh = button(page, "Refresh standing")
+    const assess = button(page, "Assess budget")
+    const again = button(page, "Assess again")
+    const retain = button(page, "Save budget evidence")
+    if (first.endsWith("standing")) {
+      await review.click()
+      await expect(refresh).toBeEnabled()
+      await refresh.click()
+      await expect(button(page, "Assess this wallet")).toBeEnabled()
+      if (pending) {
+        await button(page, "Save research").click()
+        await expect(button(page, "Retry identical bookmark").first()).toBeEnabled()
+        standing = fresh
+        await refresh.click()
+        await expect(button(page, "Assess this wallet")).toBeEnabled()
+        for (const row of [a, b])
+          await page.getByRole("checkbox", { name: "Compare " + row.name, exact: true }).click()
+        await button(page, "Compare 2 selected traders").click()
+        await button(page, "Check budget in Builder").click()
+      } else await button(page, "Assess this wallet").click()
+      await assess.click()
+      await expect(page.getByText(/conflicts with this assessment/)).toBeVisible()
+      await expect(retain).toHaveCount(0)
+      decision = "6".repeat(64)
+      await assess.click()
+      await expect(again).toBeEnabled()
+      await expect(retain).toHaveCount(1)
+    } else {
+      await button(page, "Builder").click()
+      await button(page, "Reopen").click()
+      await assess.click()
+      await expect(retain).toBeEnabled()
+      if (pending) {
+        await retain.click()
+        await expect(button(page, "Check saved decision")).toBeEnabled()
+        decision = fresh
+        await again.click()
+        await expect(again).toBeEnabled()
+      } else {
+        market = "Substituted market"
+        await again.click()
+        await expect(page.getByText(/conflicts with this assessment/)).toBeVisible()
+        await expect(page.getByText(/Substituted market/)).toHaveCount(0)
+        await expect(page.getByText(/Initial market/)).toBeVisible()
+        await expect(retain).toHaveCount(0)
+        market = "Initial market"
+        await again.click()
+        await expect(retain).toBeEnabled()
+        await expect(page.getByText(/conflicts with this assessment/)).toHaveCount(0)
+        // Change only live coverage. The retained decision summary is identical.
+        more = true
+        await again.click()
+        await expect(page.getByText(/conflicts with this assessment/)).toBeVisible()
+        await expect(retain).toHaveCount(0)
+        more = false
+        await button(page, "Use wallet").first().click()
+        await assess.click()
+        await expect(page.getByText(/conflicts with this assessment/)).toBeVisible()
+        await expect(retain).toHaveCount(0)
+      }
+      await button(page, "Back to Discovery").click()
+      await review.click()
+      await expect(page.getByText(/conflicts with this standing/)).toBeVisible()
+      await expect(button(page, "Assess this wallet")).toHaveCount(0)
+      standing = "6".repeat(64)
+      await review.click()
+      await expect(button(page, "Assess this wallet")).toBeEnabled()
+      standingRow = { ...a, pnl: "100.00" }
+      await refresh.click()
+      await expect(page.getByText(/conflicts with this standing/)).toBeVisible()
+      await expect(button(page, "Assess this wallet")).toHaveCount(0)
+    }
+    expect(writes).toBe(pending ? 1 : 0)
+  })
+}

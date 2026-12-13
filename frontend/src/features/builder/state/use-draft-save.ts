@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { readBack, publishDraft, useWorkspaceEvidence } from "@/platform/workspace/query"
+import { useWorkspaceEvidence } from "@/platform/workspace/evidence"
+import { readBack, publishDraft } from "@/platform/workspace/query"
 import { refused, useAction, useProtect } from "@/platform/workspace/action"
 import { sameDraftInput, type Draft } from "@/domain/strategy"
 import { save, confirmed, type Proposal, type Saved } from "../data/requests"

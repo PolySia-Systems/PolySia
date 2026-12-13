@@ -1,4 +1,4 @@
-import { useLayoutEffect } from "react"
+import { checkEvidence, identical, observation } from "./evidence"
 import { queryOptions, replaceEqualDeep, type QueryClient } from "@tanstack/react-query"
 import * as workspace from "@/generated/workspace.cjs"
 import { read, ReadError } from "@/platform/transport/read"
@@ -10,26 +10,7 @@ type Stored = ResearchWorkspace["drafts"][number]
 export type Selection = ResearchWorkspace["selections"][number]
 type Defaults = Pick<ResearchWorkspace, "period" | "revision" | "preferences">
 const key = (r: Selection) => r.family + ":" + r.address
-const identical = (a: unknown, b: unknown) => replaceEqualDeep(a, b) === a
 const positive = (v: number) => Number.isSafeInteger(v) && v > 0
-// Compare the entire versioned value. The only representation change we
-// accept for immutable timestamps is an equivalent instant.
-function observation<T extends { observed_at: string }>(value: T | undefined) {
-  if (!value) return
-  return {
-    ...value,
-    observed_at: instant(value.observed_at),
-    ...("provider_at" in value && typeof value.provider_at === "string"
-      ? { provider_at: instant(value.provider_at) }
-      : {}),
-    ...("stats_observed_at" in value && typeof value.stats_observed_at === "string"
-      ? { stats_observed_at: instant(value.stats_observed_at) }
-      : {}),
-    ...("standing_observed_at" in value && typeof value.standing_observed_at === "string"
-      ? { standing_observed_at: instant(value.standing_observed_at) }
-      : {}),
-  }
-}
 function version(s: Selection) {
   return {
     ...s,
@@ -49,10 +30,7 @@ function follows(before: Selection, after?: Selection) {
     a.saved_at === b.saved_at &&
     identical(a.evidence, b.evidence) &&
     (!a.first_budget_review || identical(a.first_budget_review, b.first_budget_review)) &&
-    (!a.budget_review ||
-      (!!b.budget_review &&
-        (a.budget_review.observation_id !== b.budget_review.observation_id ||
-          identical(a.budget_review, b.budget_review))))
+    (!a.budget_review || !!b.budget_review)
   )
 }
 function validLinks(
@@ -89,19 +67,6 @@ function validLinks(
 }
 function checkSnapshot(client: QueryClient, data: ResearchWorkspace, previous?: ResearchWorkspace) {
   const drafts = new Map(data.drafts.map((d) => [d.id, d]))
-  const owners = new Map<string, string>()
-  function associated(s: Selection) {
-    for (const review of [s.evidence, s.first_budget_review, s.budget_review]) {
-      const id = review?.observation_id
-      if (!id) continue
-      const owner = key(s) + (review === s.evidence ? ":standing" : ":budget")
-      if (owners.has(id) && owners.get(id) !== owner) return false
-      owners.set(id, owner)
-    }
-    return true
-  }
-  // Replacing a latest decision cannot free its ID for a different record or use.
-  previous?.selections.forEach(associated)
   const selections = new Map(data.selections.map((s) => [key(s), s]))
   if (
     !amounts(data.preferences) ||
@@ -126,7 +91,6 @@ function checkSnapshot(client: QueryClient, data: ResearchWorkspace, previous?: 
       return (
         !positive(s.revision) ||
         !validOriginal(s) ||
-        !associated(s) ||
         !!first !== !!latest ||
         [first, latest].some(
           (b) =>
@@ -140,11 +104,7 @@ function checkSnapshot(client: QueryClient, data: ResearchWorkspace, previous?: 
                   (b.status === "observed_fit" && exact(b.minimum_cost) > exact(b.entry_usd))) ||
               !b.reason.trim() ||
               instant(b.observed_at) === undefined)
-        ) ||
-        (first &&
-          latest &&
-          first.observation_id === latest.observation_id &&
-          !identical(observation(first), observation(latest)))
+        )
       )
     }) ||
     (previous &&
@@ -169,22 +129,8 @@ function checkSnapshot(client: QueryClient, data: ResearchWorkspace, previous?: 
   } catch {
     throw new ReadError("The saved time zone is unavailable in this browser.")
   }
-  for (const check of checks.get(client) ?? []) check(data)
+  checkEvidence(client, data, previous)
   return data
-}
-// Consult the currently reviewed and dispatched evidence at publication, even
-// for reads started by focus or reconnect. The feature keeps the observation.
-type Check = (workspace: ResearchWorkspace) => void
-const checks = new WeakMap<QueryClient, Set<Check>>()
-export function useWorkspaceEvidence(client: QueryClient, check: Check) {
-  useLayoutEffect(() => {
-    const active = checks.get(client) ?? new Set<Check>()
-    checks.set(client, active)
-    active.add(check)
-    return () => {
-      active.delete(check)
-    }
-  }, [client, check])
 }
 const queryKey = ["workspace"] as const
 // Only an actual, validated network result carries a read number. A cancellation can

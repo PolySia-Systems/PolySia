@@ -30,17 +30,14 @@ function selectRecords(w: ResearchWorkspace) {
     preferences: w.preferences,
     wallets: w.selections
       .filter((r) => r.family === "predictions")
-      .map(
-        ({ address, name, visible, revision, budget_review, first_budget_review, evidence }) => ({
-          evidence: { observation_id: evidence.observation_id },
-          address,
-          name,
-          visible,
-          revision,
-          budget_review,
-          first_budget_review,
-        })
-      ),
+      .map(({ address, name, visible, revision, budget_review, first_budget_review }) => ({
+        address,
+        name,
+        visible,
+        revision,
+        budget_review,
+        first_budget_review,
+      })),
   }
 }
 const fields = ["name", "budget_usd", "entry_usd", "policy", "address"] as const
@@ -77,7 +74,7 @@ export function useBuilder(request?: Target) {
     data: Assessment
     revision: number
   }>()
-  const decisions = useDecision(result?.data)
+  const decisions = useDecision()
   const [assessed, setAssessed] = useState<typeof target>()
   const [described, setDescribed] = useState<typeof target>()
   const assessRequest = useAction(async (args: Parameters<typeof assess>[0]) => {
@@ -209,6 +206,7 @@ export function useBuilder(request?: Target) {
       const observation_id = assessment?.results.find((r) => r.address === address)?.observation_id
       if (
         !assessment ||
+        assessRequest.error ||
         !wallet ||
         !observation_id ||
         locked ||
