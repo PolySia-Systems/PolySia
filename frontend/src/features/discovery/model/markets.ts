@@ -1,4 +1,6 @@
-import type { ResearchBoard } from "@/generated/contracts.cjs"
+import type { Result as ResearchBoard } from "@/generated/exploreBoard.cjs"
+import { hasVolume } from "@/domain/ranking"
+export { hasVolume }
 import { metricKeys } from "@/generated/metrics"
 export { metricKeys }
 export type Board = ResearchBoard
@@ -13,6 +15,4 @@ export const presentation = { pnl: "change", volume: "amount" } as const satisfi
 >
 export const metricNames = { ...metrics, pnl: "Profit and loss" }
 export const metricOptions = (family: Market) =>
-  metricKeys.filter((key) => key !== "volume" || family !== "combos")
-
-export const hasVolume = (family: Market) => metricOptions(family).includes("volume")
+  metricKeys.filter((key) => key !== "volume" || hasVolume(family))

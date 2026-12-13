@@ -1,3 +1,4 @@
+import { SearchWallet } from "./ui/search"
 import { Alert } from "@/components/ui/alert"
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "@/components/ui/empty"
 import { observationTime } from "@/platform/format/time"
@@ -34,9 +35,12 @@ import { Comparison, EvidenceSheet, TraderDetails } from "./ui/evidence"
 import { hasVolume, metrics, type Period } from "@/features/discovery/model/markets"
 import { rankingLabel, markets, periods, topics } from "./model/scope"
 import { useRankings } from "./state/use-rankings"
-import { Workspace } from "@/workspace/shell"
+import { WorkspaceTools } from "@/workspace/shell"
 import { navigationItem } from "@/workspace/navigation"
+import { useStanding } from "./state/use-standing"
 import { comparisonLimit } from "./state/comparison"
+import type { Target } from "@/domain/target"
+export type { Target }
 const families = {
   predictions: <ChartNoAxesCombined />,
   combos: <Layers3 />,
@@ -64,7 +68,17 @@ function Loading() {
   )
 }
 
-export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: string }) {
+export function Discovery({
+  savedPeriod,
+  zone,
+  visible,
+  build,
+}: {
+  savedPeriod: Period
+  zone: string
+  visible: boolean
+  build: (intent: Target) => void
+}) {
   const [view, setView] = useState<View>("table")
   const [narrow, setNarrow] = useState(true)
   // The container query owns the breakpoint, including changes to root text size.
@@ -97,9 +111,17 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
     panel,
     close,
     compare,
-  } = useRankings(savedPeriod, narrow)
+  } = useRankings(savedPeriod, narrow, visible)
+  const research = useStanding({ family, category, period, sort }, (intent) => {
+    close()
+    build(intent)
+  })
+  if (!visible)
+    return research.pending.length ? (
+      <Alert>Open Discovery to check an unconfirmed research save.</Alert>
+    ) : null
   const { data: board } = query
-  const { rows, hidden, toggle, clear } = comparison
+  const { rows, hidden, clear } = comparison
   const hasRows = !!board?.rows.length
   const missing = missingWallet && (
     <Alert role="alert">
@@ -122,9 +144,8 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
     </Alert>
   ) : null
   return (
-    <Workspace
-      source={board?.source}
-      actions={
+    <>
+      <WorkspaceTools source={board?.source}>
         <button
           className={navigationItem}
           onClick={(event) => compare(event.currentTarget)}
@@ -134,8 +155,7 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
           <span className="bg-muted min-w-5.5 rounded-full text-xs leading-5.5">{rows.length}</span>
           <span className="sr-only">selected {rows.length === 1 ? "trader" : "traders"}</span>
         </button>
-      }
-    >
+      </WorkspaceTools>
       <div className="flex flex-wrap items-center justify-between gap-2 mb-6 @max-[36rem]:mb-4 @max-[26rem]:gap-1">
         <div className="min-w-0 wrap-anywhere">
           <h1
@@ -180,6 +200,7 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
               <span>Reset</span>
             </Button>
           )}
+          <SearchWallet research={research} zone={zone} />
           {board && <EvidenceSheet board={board} zone={zone} />}
           <Button
             size="icon"
@@ -226,12 +247,28 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
       {hidden > 0 && (
         <Alert role="status">
           {hidden} selected {hidden === 1 ? "trader belongs" : "traders belong"} to another scope or
-          observation. Choosing a new trader replaces that selection.
+          definition. Return to that ranking or clear the selection to choose different wallets.
           <Button variant="outline" onClick={clear}>
             Clear selection
           </Button>
         </Alert>
       )}
+      {research.pending.map((item) => (
+        <Alert key={item.data.family + item.data.address}>
+          <span className="wrap-anywhere">
+            {item.conflict ? "Conflict. " : ""}Save unconfirmed for {item.data.family} ·{" "}
+            {item.data.address}. An earlier request may still complete.
+          </span>
+          <Button variant="outline" disabled={research.busy} onClick={() => research.check(item)}>
+            Check saved research
+          </Button>
+          {item.retry && !research.existing(item.data.address, item.data.family) && (
+            <Button variant="outline" disabled={research.busy} onClick={() => research.retry(item)}>
+              Retry identical bookmark
+            </Button>
+          )}
+        </Alert>
+      ))}
       {freshness}
       {missing}
       {query.isPending && <Loading />}
@@ -289,6 +326,7 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
                     {board.rows.length} {board.rows.length === 1 ? "trader" : "traders"}{" "}
                     {paging.number === null ? "on this page" : "on page " + paging.number} ·{" "}
                     {board.total === null ? "Total unknown" : board.total + " total"}
+                    {cursor && <> · {paging.distinct} distinct wallets in loaded pages</>}
                   </span>
                   <div>
                     <Button
@@ -330,7 +368,13 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
               {active ? (
                 <Card className="p-5 @max-[36rem]:p-3.5">
                   <h2 className="sr-only">Inspected trader</h2>
-                  <TraderDetails board={board} row={active} selection={comparison}>
+                  <TraderDetails
+                    board={board}
+                    row={active}
+                    selection={comparison}
+                    research={research}
+                    zone={zone}
+                  >
                     {(!narrow || view === "chart") && (
                       <Suspense fallback={<Skeleton className="h-80" />}>
                         <RankChart
@@ -359,7 +403,33 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
           <SheetContent className="w-full max-w-[30rem]" side="right" finalFocus={returnFocus}>
             {freshness}
             {panel === "compare" ? (
-              <Comparison board={board} rows={rows} toggle={toggle} zone={zone} />
+              <Comparison
+                board={board}
+                selection={comparison}
+                zone={zone}
+                research={research}
+                build={() => {
+                  close()
+                  build({
+                    origin: "Comparison",
+                    picks: comparison.picks.map(
+                      ({
+                        row: { address },
+                        board: { source, observed_at, category, sort, period, stale, provider_at },
+                      }) => ({
+                        address,
+                        source,
+                        observed_at,
+                        category: category ?? null,
+                        sort,
+                        period,
+                        stale,
+                        provider_at,
+                      })
+                    ),
+                  })
+                }}
+              />
             ) : (
               <>
                 <SheetHeader>
@@ -367,7 +437,13 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
                   <SheetDescription>{rankingLabel(board)}</SheetDescription>
                 </SheetHeader>
                 {active ? (
-                  <TraderDetails board={board} row={active} selection={comparison} />
+                  <TraderDetails
+                    board={board}
+                    row={active}
+                    selection={comparison}
+                    research={research}
+                    zone={zone}
+                  />
                 ) : (
                   missing
                 )}
@@ -379,6 +455,6 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
       <span className="sr-only" aria-live="polite">
         {rows.length} of {comparisonLimit} traders selected
       </span>
-    </Workspace>
+    </>
   )
 }

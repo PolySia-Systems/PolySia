@@ -1,22 +1,30 @@
-import { useQuery } from "@tanstack/react-query"
-import type { Period } from "@/features/discovery/model/markets"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import type { Board, Period } from "@/features/discovery/model/markets"
 import { search } from "../model/scope"
 import { fetchBoard } from "../data/board"
 import { useRankingPage } from "../navigation/use-ranking-page"
 import { useComparison } from "./comparison"
 
-export function useRankings(savedPeriod: Period, narrow = false) {
+export function useRankings(savedPeriod: Period, narrow = false, visible = true) {
   const { focus, trail, advance, previous, ...route } = useRankingPage(savedPeriod, narrow)
-  const { page, scope } = route
+  const { page } = route
+  const client = useQueryClient()
   const query = useQuery({
+    enabled: visible,
+    staleTime: 30000,
     queryKey: ["rankings", search(page)],
     queryFn: ({ signal }) => fetchBoard(page, signal),
   })
   const board = query.data
   // Only an untouched ranking may default to its first wallet.
   const active = focus ? board?.rows.find((r) => r.address === focus) : board?.rows[0]
-  const comparison = useComparison(board, scope)
+  const comparison = useComparison(board)
 
+  const loaded = new Set(board?.rows.map((r) => r.address))
+  for (const cursor of trail) {
+    const prior = client.getQueryData<Board>(["rankings", search({ ...page, cursor })])
+    prior?.rows.forEach((row) => loaded.add(row.address))
+  }
   const next = board?.next_cursor
   const cycle = !!next && trail.includes(next)
   return {
@@ -28,6 +36,7 @@ export function useRankings(savedPeriod: Period, narrow = false) {
     isStale: board?.stale || query.isError,
     paging: {
       cycle,
+      distinct: loaded.size,
       canAdvance: !!next && !cycle && !query.isFetching,
       number: page.cursor && !trail.length ? null : trail.length + 1,
       previous,

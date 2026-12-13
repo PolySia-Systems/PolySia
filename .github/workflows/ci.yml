@@ -72,12 +72,46 @@ jobs:
           npm run architecture
           mkdir dist
           docker compose -f ../compose.yaml cp app:/app/polysia/ui/. "$PWD/dist/"
+          curl --noproxy '*' -fsS --max-time 10 "$POLYSIA_TEST_URL/" | cmp - dist/index.html
           node node_modules/@playwright/test/cli.js install --with-deps chromium --only-shell
           npm test
           find dist -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/assets.txt"
-          mkdir "$RUNNER_TEMP/discovery"
-          find test-results -name '*.png' -exec cp {} "$RUNNER_TEMP/discovery" \;
-          test -s "$RUNNER_TEMP/discovery/desktop-dark.png" && test -s "$RUNNER_TEMP/discovery/phone-light.png"
+          # Retain hashes of the controlled Discovery views. No raw browser outputs in public artifacts.
+          printf 'PRIVATE-TEST-MARKER' > test-results/private-note.png
+          for view in desktop-{light,dark} phone-{light,dark}{,-chart} type-200-{375,720,1440,chart} \
+                      two-traders last-verified phone-{details,comparison} extreme-320 double-text loading; do
+            files=(test-results/discovery-*/"$view.png")
+            test "${#files[@]}" = 1 && test -s "${files[0]}" || exit 1
+            digest=$(sha256sum "${files[0]}" | cut -d' ' -f1)
+            printf '%s  %s.png\n' "$digest" "$view" >> "$RUNNER_TEMP/discovery.txt"
+          done
+          if grep -Eq 'PRIVATE-TEST-MARKER|private-note' "$RUNNER_TEMP/discovery.txt"; then exit 1; fi
+      - name: Verify installed research effects with a controlled public provider
+        working-directory: ${{ runner.temp }}/polysia-release
+        run: |
+          export PATH="$RUNNER_TEMP/npm/node_modules/.bin:$PATH"
+          test "$POLYSIA_TEST_PROJECT" = "polysia-recovery-qa-${POLYSIA_TEST_REVISION:0:12}"
+          test "$POLYSIA_PROJECT" = "$POLYSIA_TEST_PROJECT"
+          # Check both services, their physical database and all socket users before the only test writer.
+          PYTHONPATH=tools python3 - <<'PY'
+          import os, ops
+          ops.verify_install(os.environ["POLYSIA_PROJECT"], os.environ["POLYSIA_PORT"], os.environ["POLYSIA_TEST_REVISION"])
+          PY
+          image=$(docker inspect -f '{{.Image}}' "$(docker compose ps -q app)")
+          export POLYSIA_TEST_URL=http://127.0.0.1:18764 POLYSIA_TEST_EFFECTS=1
+          fixture=$(docker compose run --rm --detach --no-deps --pull never \
+            --publish 127.0.0.1:18764:8000 --volume "$PWD/tests:/app/tests:ro" \
+            -e POLYSIA_TEST_PROJECT -e POLYSIA_TEST_REVISION -e POLYSIA_TEST_DATABASE=1 \
+            app python -m tests.installed_research serve)
+          trap 'docker stop "$fixture"' EXIT
+          test "$(docker inspect -f '{{.Image}}' "$fixture")" = "$image"
+          # The published port can reset connections while the installed Python process imports.
+          # Retry only this readiness read. Playwright verifies the exact target before any action.
+          curl --noproxy '*' -fsS --retry 12 --retry-all-errors --retry-delay 1 --retry-max-time 25 \
+            --max-time 5 "$POLYSIA_TEST_URL/health" >/dev/null
+          cd frontend
+          npm test
+          docker exec "$fixture" python -m tests.installed_research verify
       - name: Prepare offline qualification from the installed application image
         working-directory: ${{ runner.temp }}/polysia-release
         run: |
@@ -129,7 +163,12 @@ jobs:
         working-directory: ${{ runner.temp }}/polysia-release
         run: |
           docker compose exec -T app python -c "from pathlib import Path; assert Path('/app/polysia/ui/index.html').is_file() and not Path('/app/polysia/static').exists()"
-          curl --noproxy '*' -fsS --max-time 10 "$POLYSIA_TEST_URL/" | cmp - frontend/dist/index.html
+          # The installed settings exercise persisted Dark. Require the exact bootstrap
+          # attribute as well as every other byte of the shipped entry.
+          sed 's/data-workspace-appearance="system"/data-workspace-appearance="dark"/' \
+            frontend/dist/index.html > "$RUNNER_TEMP/expected-dark.html"
+          grep -q 'data-workspace-appearance="dark"' "$RUNNER_TEMP/expected-dark.html"
+          curl --noproxy '*' -fsS --max-time 10 "$POLYSIA_TEST_URL/" | cmp - "$RUNNER_TEMP/expected-dark.html"
           for path in /assets/missing-12345678.js /trader /saved /runs /selection-review /accounts /joint-period /joint-shadow '/joint-shadow?forward' /operations /assets/appearance.js /ui/third-party-notices.txt /static/tokens.css; do
             code=$(curl --noproxy '*' -sS --max-time 10 -o /dev/null -w '%{http_code}' "$POLYSIA_TEST_URL$path")
             test "$code" = 404
@@ -169,7 +208,7 @@ jobs:
           path: |
             ${{ runner.temp }}/release-receipt.txt
             ${{ runner.temp }}/recovery-receipt.txt
-            ${{ runner.temp }}/discovery/*.png
+            ${{ runner.temp }}/discovery.txt
           if-no-files-found: error
           retention-days: 7
       - name: Release CI resources

@@ -6,7 +6,9 @@ import {
   type Market,
   type Metric,
 } from "@/features/discovery/model/markets"
-export type Scope = Pick<Board, "family" | "period" | "sort"> & { category: string | null }
+export type Scope = Pick<Board, "family" | "period" | "sort"> & {
+  category: keyof typeof topics | "combos" | null
+}
 export type Page = Scope & { cursor?: string }
 
 export const markets = {
@@ -14,13 +16,12 @@ export const markets = {
   combos: "Combos",
   perps: "Perps",
 } satisfies Record<Market, string>
-export const periods = {
-  day: "Day",
-  week: "Week",
-  month: "Month",
-  all: "All time",
-} satisfies Record<Period, string>
+import { periods } from "@/domain/preferences"
+export { periods }
 export const topics = { overall: "All categories", sports: "Sports", esports: "Esports" }
+function isTopic(value: string): value is keyof typeof topics {
+  return Object.hasOwn(topics, value)
+}
 export function marketScope(
   family: Market,
   period: Period,
@@ -35,7 +36,7 @@ export function marketScope(
         ? null
         : family === "combos"
           ? "combos"
-          : Object.hasOwn(topics, topic)
+          : isTopic(topic)
             ? topic
             : "overall",
     sort: hasVolume(family) ? sort : "pnl",

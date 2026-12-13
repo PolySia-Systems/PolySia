@@ -1,0 +1,1346 @@
+import { exerciseWorkbench } from "./substitution.ts"
+import { test, expect, type Page } from "@playwright/test"
+import { AxeBuilder } from "@axe-core/playwright"
+import type { Result as Workspace } from "../src/generated/workspace.cjs"
+import type { Result as Board } from "../src/generated/exploreBoard.cjs"
+import type { Request as Draft } from "../src/generated/draft.cjs"
+const sample = "http://127.0.0.1:18791"
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
+async function setup(page: Page) {
+  const data: Workspace = await (await page.request.get(sample + "/api/workspace")).json()
+  const board: Board = await (
+    await page.request.get(
+      sample + "/api/explore-board?family=predictions&period=week&sort=pnl&category=overall"
+    )
+  ).json()
+  const [a, b, c] = board.rows
+  data.selections = [a, b, c].map(({ address, name, ...row }) => ({
+    address,
+    name,
+    visible: true,
+    revision: 1,
+    label: "",
+    note: "",
+    family: "predictions",
+    saved_at: board.observed_at,
+    evidence: {
+      address,
+      name,
+      ...row,
+      source: standingSource,
+      period: board.period,
+      stale: false,
+      observed_at: board.observed_at,
+    },
+  }))
+  const plan = { budget_usd: "50.00", entry_usd: "5.00", policy: "hold_to_resolution" as const }
+  const saved = {
+    ...plan,
+    address: c.address,
+    revision: 1,
+    id: "baba0000-3030-4060-8000-012345678900",
+    name: "Plan C",
+    preview: "Inactive draft",
+  }
+  data.drafts = [saved]
+  const writes: Draft["body"][] = []
+  const assessed: string[][] = []
+  await page.route("**/api/**", async (r) => {
+    const req = r.request()
+    switch (new URL(req.url()).pathname) {
+      case "/api/workspace":
+        return r.fulfill({ json: data })
+      case "/api/explore-board":
+        return r.fulfill({ json: board })
+      case "/api/preview":
+        return r.fulfill({ json: { preview: saved.preview } })
+      case "/api/draft": {
+        const value = req.postDataJSON()
+        writes.push(value)
+        const receipt = { ...value, revision: value.revision + 1, preview: saved.preview }
+        data.drafts = [receipt, ...data.drafts.filter((d) => d.id !== value.id)]
+        return r.fulfill({ json: receipt })
+      }
+      case "/api/research-shortlist": {
+        const { addresses } = req.postDataJSON()
+        assessed.push(addresses)
+        return r.fulfill({
+          json: {
+            ...plan,
+            considered: addresses.length,
+            eligible: 0,
+            excluded: 0,
+            unknown: addresses.length,
+            universe: "Selected Predictions wallets",
+            entry_capacity: {
+              basis: "initial_budget",
+              spendable_usd: "50.00",
+              entry_usd: "5.00",
+              cash_allowances: 10,
+              remaining_approvals: 64,
+              hold: null,
+              full_allowance_entries: 10,
+            },
+            results: addresses.map((address: string) => ({
+              address,
+              status: "insufficient_evidence",
+              sample: null,
+              observation_id: null,
+              entry_quote: null,
+              reason: "No verified activity.",
+            })),
+          },
+        })
+      }
+      default:
+        throw Error("Unexpected API request")
+    }
+  })
+  return { a, b, c, saved, data, writes, assessed, board }
+}
+test("a draft wallet and ordered comparison remain distinct across history and retargeting", async ({
+  page,
+}) => {
+  const { a, b, c, writes, assessed } = await setup(page)
+  await page.goto("/")
+  for (const wallet of [a, b])
+    await page.getByRole("checkbox", { name: "Compare " + wallet.name, exact: true }).click()
+  await button(page, "Compare 2 selected traders").click()
+  await button(page, "Check budget in Builder").click()
+  await button(page, "Reopen").click()
+  const entry = page.getByLabel("Per entry · USD", { exact: true })
+  await entry.fill("5")
+  await expect(entry).toHaveValue("5")
+  await button(page, "Preview draft").click()
+  await expect(page.getByText("Server preview")).toBeVisible()
+  await expect(button(page, "Save inactive draft")).toBeDisabled()
+  expect(writes.length).toBe(0)
+  await button(page, "Assess budget").click()
+  await expect(page.getByText(/1 insufficient evidence/)).toBeVisible()
+  expect(assessed).toEqual([[c.address]])
+  await button(page, "Return to comparison · 2").click()
+  await expect(page.getByText("Server preview")).toHaveCount(0)
+  await button(page, "Assess budget").click()
+  await expect(page.getByText(/2 insufficient evidence/)).toBeVisible()
+  expect(assessed[1]).toEqual([a.address, b.address])
+  await expect(page.getByRole("article").first()).toContainText(a.address)
+  await expect(page.getByRole("article").nth(1)).toContainText(b.address)
+  await entry.fill("6")
+  await button(page, "Preview draft").click()
+  await button(page, "Save inactive draft").click()
+  await expect(page.getByText(/Inactive draft saved/)).toBeVisible()
+  expect(writes.map((r) => [r.address, r.revision, r.entry_usd])).toEqual([[c.address, 1, "6.00"]])
+  await page.goBack()
+  await expect(button(page, "Compare 2 selected traders")).toBeVisible()
+  await page.goForward()
+  await expect(entry).toHaveValue("6.00")
+  await button(page, "Back to Discovery").click()
+  await page.getByRole("checkbox", { name: "Compare " + a.name, exact: true }).click()
+  await button(page, "Compare 1 selected trader").click()
+  await button(page, "Check budget in Builder").click()
+  await expect(page.getByRole("article")).toHaveCount(1)
+  await expect(page.getByRole("article")).toContainText(b.address)
+  await expect(page.getByLabel("Draft name")).toHaveValue("Plan C")
+})
+test("a late commit stays recoverable after negative readback, discard and navigation", async ({
+  page,
+}) => {
+  const { a, data, saved } = await setup(page)
+  let create: Draft["body"] | undefined
+  let count = 0
+  await page.route("**/api/draft", (r) => {
+    count++
+    create = r.request().postDataJSON()
+    return r.abort("connectionreset")
+  })
+  await page.goto("/?tool=builder")
+  await button(page, "Use wallet").first().click()
+  await page.getByLabel("Draft name").fill("Delayed")
+  await button(page, "Preview draft").click()
+  const save = button(page, "Save inactive draft")
+  await expect(save).toBeEnabled()
+  await save.evaluate((b) => {
+    if (!(b instanceof HTMLButtonElement)) throw Error("Expected button")
+    b.click()
+    b.click()
+  })
+  await expect(page.getByText(/first request may still complete/)).toBeVisible()
+  expect(count).toBe(1)
+  expect(create?.address).toBe(a.address)
+  await button(page, "Discard changes").click()
+  await button(page, "Confirm discard").click()
+  await button(page, "Research library").click()
+  await expect(page.getByText(/Builder has a pending save/)).toBeVisible()
+  data.drafts.push({ ...create!, revision: 1, preview: saved.preview })
+  await button(page, "Builder").click()
+  await expect(page.getByText(create!.id, { exact: true })).toBeVisible()
+  await button(page, "Check this draft").click()
+  await expect(page.getByText(/Readback found the exact inactive draft/)).toBeVisible()
+  await expect(button(page, "Check this draft")).toHaveCount(0)
+  expect(count).toBe(1)
+  expect(data.drafts.map((r) => r.id)).toEqual([saved.id, create?.id])
+})
+test("one visible shell preserves a dirty private edit through both independent and overlapping changes", async ({
+  page,
+  context,
+}, info) => {
+  const { data, a } = await setup(page)
+  const item = data.selections[0]
+  let changes = 0
+  await page.route("**/api/selection-edit", (r) => {
+    const body = r.request().postDataJSON()
+    expect(body.revision).toBe(item.revision)
+    expect(body.visible).toBe(false)
+    changes++
+    Object.assign(item, body, { revision: item.revision + 1 })
+    const { address, family, name, revision, visible } = item
+    return r.fulfill({ json: { address, family, name, revision, visible } })
+  })
+  await page.goto("/?tool=library")
+  const record = page.locator("details").filter({ hasText: a.name }).first()
+  await record.locator("summary").first().click()
+  const note = page.getByLabel("Private note")
+  const marker = "Synthetic private edit 602"
+  await note.fill(marker)
+  await button(page, "Builder").click()
+  await expect(page.locator("main")).toHaveCount(1)
+  await expect(page.locator("#workspace")).toHaveCount(1)
+  await page.goBack()
+  await expect(note).toHaveValue(marker)
+  await context.setOffline(true)
+  item.visible = false
+  item.revision++
+  await context.setOffline(false)
+  await button(page, "Combine independent changes").click()
+  await expect(note).toHaveValue(marker)
+  await expect(page.getByRole("checkbox", { name: "Show in saved research" })).not.toBeChecked()
+  await context.setOffline(true)
+  item.note = "Synthetic concurrent edit"
+  item.revision++
+  await context.setOffline(false)
+  await expect(page.getByText("Both edits changed note.")).toBeVisible()
+  await expect(note).toHaveValue(marker)
+  await button(page, "Keep my conflicting fields").click()
+  await button(page, "Save bookmark changes").click()
+  await expect(page.getByText(/Saved. Confirmed revision 4/)).toBeVisible()
+  expect([item.note === marker, item.visible, changes]).toEqual([true, false, 1])
+  expect(
+    await page.evaluate(
+      (text) =>
+        JSON.stringify([localStorage, sessionStorage, history.state, location.href]).includes(text),
+      marker
+    )
+  ).toBe(false)
+  await record.locator("summary").first().click()
+  await expect(note).toHaveCount(0)
+  await page.screenshot({ path: info.outputPath("library.png"), fullPage: true })
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+    .analyze()
+  expect(violations.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([])
+})
+
+test("public searches distinguish names and wallets and verify rules for just the selected position", async ({
+  page,
+}, info) => {
+  const { board, a, b } = await setup(page)
+  const find = button(page, "Find")
+  const lookups: string[] = []
+  const calls: string[] = []
+  const at = "2026-12-09T14:00:00.010100Z"
+  const position = { slug: "sample-market", condition_id: "0x" + "7".repeat(64), asset_id: "419" }
+  const terms = "Line one.\nAll resolution clauses are visible.\nFinal exception applies."
+  await page.route("**/api/explore-search?*", (r) => {
+    const term = new URL(r.request().url()).searchParams.get("term")!
+    lookups.push(term)
+    return r.fulfill({
+      json: {
+        source: "Polymarket Gamma public profile search",
+        observed_at: at,
+        stale: false,
+        next_cursor: null,
+        depth_limited: true,
+        profiles: [a, b].map(({ address }) => ({ address, name: "Shared" })),
+      },
+    })
+  })
+  await page.route("**/api/explore-wallet?*", (r) => {
+    const { next_cursor: _, ...standing } = board
+    expect(new URL(r.request().url()).searchParams.get("address")).toBe(b.address)
+    return r.fulfill({
+      json: {
+        ...standing,
+        source: "Polymarket Predictions Data API v2",
+        rows: [b],
+        address: b.address,
+        observation_id: "7".repeat(64),
+      },
+    })
+  })
+  await page.route("**/api/explore-detail?*", (r) => {
+    const req = r.request(),
+      url = new URL(req.url())
+    expect(req.headers()["x-polysia-position-identity"]).toBe("1")
+    const panel = url.searchParams.get("panel")
+    expect(url.searchParams.get("address")).toBe(b.address)
+    calls.push(String(panel))
+    const row = {
+      label: "Evidence",
+      value: "0.00000",
+      unit: "shares",
+      at: null,
+      market: "Yes",
+      action: "OPEN",
+    }
+    const rows =
+      panel === "positions"
+        ? [{ ...row, asset_id: position.asset_id, market_identity: position }]
+        : [at, at, null, "2026-12-09T14:00:00.010101Z"].map((time, i) => ({
+            ...row,
+            label: "Observation " + i,
+            unit: "USDC",
+            event_kind: "TRADE",
+            action: "BUY",
+            at: time,
+          }))
+    return r.fulfill({
+      json: {
+        source:
+          calls.length === 1
+            ? "Polymarket Perps public info v1"
+            : "Polymarket Predictions Data API v2",
+        family: "predictions",
+        address: b.address,
+        panel,
+        observed_at: at,
+        stale: false,
+        rows,
+        next_cursor: null,
+        coverage: "One page",
+        reason: null,
+      },
+    })
+  })
+  await page.route("**/api/market-rules?*", (r) => {
+    expect(Object.fromEntries(new URL(r.request().url()).searchParams)).toEqual(position)
+    calls.push("rules")
+    return r.fulfill({
+      json: {
+        ...position,
+        source:
+          calls.filter((v) => v === "rules").length === 1
+            ? "Polymarket Gamma public profile search"
+            : "Polymarket Gamma market",
+        observed_at: at,
+        stale: false,
+        question: "Example market?",
+        rules: terms,
+        closed: true,
+        scheduled_end: at,
+        source_url: "https://gamma-api.polymarket.com/markets/slug/" + position.slug,
+        outcome: "Yes",
+      },
+    })
+  })
+  await page.goto("/")
+  await button(page, "Find a wallet").click()
+  const text = page.getByLabel(/Name, @handle/)
+  for (const bad of [
+    "0xabc",
+    "https://polymarket.com.evil.example/@Shared",
+    "http://polymarket.com/@Shared",
+  ]) {
+    await text.fill(bad)
+    await find.click()
+    await expect(page.getByRole("alert")).toContainText("HTTPS")
+  }
+  expect(lookups).toEqual([])
+  await text.fill("https://polymarket.com/@Shared")
+  await find.click()
+  await expect(button(page, "Inspect wallet")).toHaveCount(2)
+  expect(lookups).toEqual(["Shared"])
+  await button(page, "Inspect wallet").last().click()
+  const search = page.getByRole("dialog", { name: "Find a wallet" })
+  await expect(search).toContainText(b.address)
+  await text.fill("https://polymarket.com/profile/" + b.address)
+  await find.click()
+  await search.getByRole("button", { name: "Review wallet standing" }).click()
+  await expect(search).toContainText("PnL standing")
+  await search.getByRole("button", { name: "Public profile & positions" }).click()
+  await expect(page.getByRole("link", { name: "Polymarket profile" })).toHaveAttribute(
+    "href",
+    "https://polymarket.com/profile/" + b.address
+  )
+  await expect(page.getByRole("link", { name: "Polygon explorer" })).toHaveAttribute(
+    "href",
+    "https://polygonscan.com/address/" + b.address
+  )
+  expect(calls).toEqual([])
+  await button(page, "Activity").click()
+  await expect(page.getByRole("alert")).toBeVisible()
+  await expect(page.getByText(/Latest dated on page/)).toHaveCount(0)
+  await button(page, "Retry").click()
+  await expect(page.getByText(/Latest dated on page/)).toHaveCount(2)
+  await expect(page.getByText(/Event time unavailable/)).toBeVisible()
+  await expect(page.getByText(/Future event time/)).toBeVisible()
+  await button(page, "Open positions").click()
+  const inspect = button(page, "Inspect market rules")
+  await inspect.click()
+  await expect(page.getByRole("alert")).toBeVisible()
+  await expect(page.getByText(/Final exception applies/)).toHaveCount(0)
+  await button(page, "Retry").click()
+  await expect(page.getByText(/Final exception applies/)).toHaveText(terms)
+  await expect(page.getByText(/Settlement and redeemability/)).toBeVisible()
+  await page.setViewportSize({ width: 320, height: 780 })
+  await page.screenshot({ path: info.outputPath("rules.png"), animations: "disabled" })
+  expect(
+    await page
+      .getByRole("dialog", { name: "Market rules" })
+      .evaluate((el) => el.scrollWidth - el.clientWidth)
+  ).toBeLessThanOrEqual(1)
+  await page.keyboard.press("Escape")
+  await expect(inspect).toBeFocused()
+  expect(calls).toEqual(["activity", "activity", "positions", "rules", "rules"])
+})
+test("copy result follows both wallet and attempt even when an earlier promise settles late", async ({
+  page,
+}) => {
+  const { a, b } = await setup(page)
+  await page.addInitScript(() => {
+    let release = () => {}
+    let calls = 0
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: () =>
+          [1, 3].includes(++calls)
+            ? new Promise<void>((resolve) => {
+                release = resolve
+              })
+            : calls === 4
+              ? Promise.reject(new Error("Denied"))
+              : Promise.resolve(),
+      },
+    })
+    document.addEventListener("finish-copy", () => release())
+  })
+  await page.goto("/")
+  await page
+    .getByRole("button", { name: "Inspect " + a.name })
+    .first()
+    .click()
+  await button(page, "Copy full wallet address").click()
+  await page
+    .getByRole("button", { name: "Inspect " + b.name })
+    .first()
+    .click()
+  await page.evaluate(() => document.dispatchEvent(new Event("finish-copy")))
+  await expect(page.getByText("Address copied.")).toHaveCount(0)
+  await button(page, "Copy full wallet address").click()
+  await expect(page.getByText("Address copied.")).toBeVisible()
+  await button(page, "Copy full wallet address").click()
+  await button(page, "Copy full wallet address").click()
+  await expect(page.getByText(/Copy unavailable/)).toBeVisible()
+  await page.evaluate(() => document.dispatchEvent(new Event("finish-copy")))
+  await expect(page.getByText("Address copied.")).toHaveCount(0)
+  await expect(page.getByText(/Select the full address/)).toBeVisible()
+})
+test("replacing the editor subtree keeps pending and invalid input bound to the exact draft", async ({
+  page,
+}, info) => {
+  const { saved, writes } = await setup(page)
+  await exerciseWorkbench(page, info, saved)
+  expect(writes).toHaveLength(1)
+})
+
+for (const first of ["defaults", "draft"])
+  test(
+    "held refresh preserves both saves and an unrelated dirty note, first " + first,
+    async ({ page, context }) => {
+      const { data, writes, a } = await setup(page)
+      const hold = Promise.withResolvers<void>(),
+        ready = Promise.withResolvers<void>()
+      let reads = 0,
+        defaults = 0
+      await page.route("**/api/workspace", async (route) => {
+        const snapshot = structuredClone(data)
+        if (++reads === 2) {
+          ready.resolve()
+          await hold.promise
+        }
+        return route.fulfill({ json: snapshot })
+      })
+      await page.route("**/api/settings", (route) => {
+        const update = route.request().postDataJSON()
+        defaults++
+        expect(update.revision).toBe(0)
+        Object.assign(data, update, { revision: 1 })
+        return route.fulfill({ json: { ...update, revision: 1 } })
+      })
+      await page.goto("/?tool=library")
+      const marker = "Synthetic private input " + first
+      await page.locator("summary").filter({ hasText: a.name }).first().click()
+      const note = page.getByLabel("Private note")
+      await note.fill(marker)
+      if (first === "draft") {
+        await context.setOffline(true)
+        await context.setOffline(false)
+      } else await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")))
+      await ready.promise
+      const saveDraft = async () => {
+        await button(page, "Builder").click()
+        await button(page, "Reopen").click()
+        await page.getByLabel("Total budget · USD").fill("61")
+        await button(page, "Preview draft").click()
+        await button(page, "Save inactive draft").click()
+        await expect(page.getByText(/Inactive draft saved/)).toBeVisible()
+        await button(page, "Research library").click()
+      }
+      const saveDefaults = async () => {
+        await page.getByLabel("Time zone · IANA").fill("Europe/Helsinki")
+        await button(page, "Save defaults").click()
+        await expect(page.getByText(/Saved. Confirmed revision 1/)).toBeVisible()
+      }
+      try {
+        if (first === "draft") {
+          await saveDraft()
+          await saveDefaults()
+        } else {
+          await saveDefaults()
+          await saveDraft()
+        }
+      } finally {
+        hold.resolve()
+      }
+      await expect(page.getByText(/Showing the last verified records/)).toBeVisible()
+      await expect(note).toHaveValue(marker)
+      await expect(page.getByLabel("Time zone · IANA")).toHaveValue("Europe/Helsinki")
+      await button(page, "Builder").click()
+      await expect(page.getByRole("heading", { name: "Plan C · revision 2" })).toBeVisible()
+      await expect(page.getByLabel("Total budget · USD")).toHaveValue("61.00")
+      expect([reads, defaults, writes.length]).toEqual([2, 1, 1])
+    }
+  )
+test("retarget a pending assessment without carrying its result or changing the draft", async ({
+  page,
+}) => {
+  const { a, b, c, assessed } = await setup(page)
+  const hold = Promise.withResolvers<void>(),
+    start = Promise.withResolvers<void>()
+  await page.route(
+    "**/api/research-shortlist",
+    async (route) => {
+      start.resolve()
+      await hold.promise
+      await route.fallback()
+    },
+    { times: 1 }
+  )
+  await page.goto("/?tool=builder")
+  await button(page, "Reopen").click()
+  await button(page, "Assess budget").click()
+  await start.promise
+  await button(page, "Discovery").click()
+  for (const wallet of [a, b])
+    await page.getByRole("checkbox", { name: "Compare " + wallet.name, exact: true }).click()
+  await button(page, "Compare 2 selected traders").click()
+  await button(page, "Check budget in Builder").click()
+  await expect(page.getByRole("article")).toHaveCount(2)
+  hold.resolve()
+  await expect(button(page, "Assess budget")).toBeEnabled()
+  await expect(page.getByText(/insufficient evidence/)).toHaveCount(0)
+  await expect(page.getByLabel("Draft name")).toHaveValue("Plan C")
+  await button(page, "Assess budget").click()
+  await expect(page.getByText(/2 insufficient evidence/)).toBeVisible()
+  expect(assessed).toEqual([[c.address], [a.address, b.address]])
+})
+
+for (const variant of ["equivalent", "unequal", "incompatible"]) {
+  test("ordered picks across overlapping pages with " + variant + " evidence", async ({ page }) => {
+    const { board, a, b, assessed } = await setup(page)
+    const observed = "2026-12-01T10:00:00.001001Z"
+    await page.route("**/api/explore-board?*", (r) => {
+      const next = new URL(r.request().url()).searchParams.has("cursor")
+      const definitions = structuredClone(board.definitions)
+      if (next && variant === "incompatible") definitions.pnl.meaning = "Realized component only"
+      const observed_at = !next
+        ? observed
+        : variant === "unequal"
+          ? "2026-12-01T10:00:00.001002Z"
+          : "2026-12-01T11:00:00.001001+01:00"
+      return r.fulfill({
+        json: {
+          ...board,
+          definitions,
+          observed_at,
+          rows: next ? [a, b] : [a],
+          next_cursor: next ? null : "second",
+          total: null,
+        },
+      })
+    })
+    await page.goto("/")
+    const check = (name: string) =>
+      page.getByRole("checkbox", { name: "Compare " + name, exact: true })
+    await check(a.name).click()
+    await button(page, "Next page").click()
+    await expect(page.getByText(/Total unknown.*2 distinct wallets/)).toBeVisible()
+    if (variant === "incompatible") {
+      await expect(page.getByText(/another scope or definition/)).toBeVisible()
+      await expect(check(b.name)).toBeDisabled()
+      await button(page, "Previous page").click()
+      await expect(check(a.name)).toBeChecked()
+      expect(assessed).toEqual([])
+      return
+    }
+    await expect(check(a.name)).toBeChecked()
+    await check(b.name).click()
+    await button(page, "Compare 2 selected traders").click()
+    await expect(button(page, "Check budget in Builder")).toBeVisible()
+    await expect(page.getByText(/Observed at different times/)).toHaveCount(
+      variant === "unequal" ? 1 : 0
+    )
+    await button(page, "Check budget in Builder").click()
+    await button(page, "Assess budget").click()
+    await expect(page.getByText(/2 insufficient evidence/)).toBeVisible()
+    expect(assessed).toEqual([[a.address, b.address]])
+    await page.goBack()
+    await expect(check(b.name)).toBeChecked()
+    await expect(check(a.name)).toBeChecked()
+  })
+}
+
+test("a reused decision ID cannot confirm different evidence or a different wallet", async ({
+  page,
+}) => {
+  const { data, c, a } = await setup(page)
+  const observed_at = "2026-12-01T10:00:00.001001Z",
+    source = sampleSource,
+    observation_id = "1".repeat(64)
+  const plan = { budget_usd: "50.00", entry_usd: "5.00", policy: "hold_to_resolution" as const }
+  const choice = {
+    ...plan,
+    source,
+    observed_at,
+    observation_id,
+    reason: "No verified activity.",
+    market: null,
+    minimum_cost: null,
+    status: "insufficient_evidence" as const,
+  }
+  Object.assign(data.selections[2], {
+    first_budget_review: choice,
+    budget_review: choice,
+    revision: 2,
+  })
+  let reason = "A conflicting sample."
+  let address = c.address
+  await page.route("**/api/research-shortlist", (r) =>
+    r.fulfill({
+      json: {
+        ...plan,
+        universe: "Selected wallets",
+        considered: 1,
+        eligible: 0,
+        excluded: 0,
+        unknown: 1,
+        entry_capacity: {
+          basis: "initial_budget",
+          spendable_usd: "50.00",
+          entry_usd: "5.00",
+          cash_allowances: 10,
+          remaining_approvals: 64,
+          hold: null,
+          full_allowance_entries: 10,
+        },
+        results: [
+          {
+            address,
+            reason,
+            status: choice.status,
+            observation_id,
+            entry_quote: null,
+            sample: { source, observed_at, sample_size: 0, more: false, stale: false, book: null },
+          },
+        ],
+      },
+    })
+  )
+  await page.goto("/?tool=builder")
+  await button(page, "Reopen").click()
+  await button(page, "Assess budget").click()
+  await expect(page.getByText(/conflicts with this assessment/)).toBeVisible()
+  await expect(page.getByText("A conflicting sample.")).toHaveCount(0)
+  await expect(page.getByText(/Decision on file/)).toHaveCount(0)
+  await expect(page.getByText(/conflicts with this assessment/)).toBeVisible()
+  await expect(button(page, "Save budget evidence")).toHaveCount(0)
+  reason = choice.reason
+  await button(page, "Assess budget").click()
+  await expect(page.getByText(/Decision on file · bookmark revision 2/)).toBeVisible()
+  address = a.address
+  await button(page, "Use wallet").first().click()
+  await button(page, "Assess budget").click()
+  await expect(page.getByText(/conflicts with this assessment/)).toBeVisible()
+  await expect(button(page, "Save budget evidence")).toHaveCount(0)
+})
+
+const sampleSource = "Polymarket Predictions Data API v2 and CLOB order book"
+const standingSource = "Polymarket Predictions Data API v2"
+for (const kind of ["standing", "budget"] as const) {
+  test(
+    "bad " + kind + " cannot reach Library before the same-revision correction",
+    async ({ page, context }) => {
+      const { data, board, a, c } = await setup(page)
+      const standing = kind === "standing"
+      const original = data.selections[2]
+      const observed_at = board.observed_at,
+        observation_id = "5".repeat(64)
+      const plan = { budget_usd: "50.00", entry_usd: "5.00", policy: "hold_to_resolution" as const }
+      const status = "insufficient_evidence" as const,
+        reason = "Insufficient activity"
+      const reviewed = { ...a, pnl: "2.00" }
+      const evidence = {
+        ...reviewed,
+        observation_id,
+        observed_at,
+        standing_observed_at: observed_at,
+        standing_available: true,
+        standing_stale: false,
+        standing_scope: { family: board.family, category: board.category, metric: "pnl_rank" },
+        period: board.period,
+        category: board.category,
+        sort: board.sort,
+        family: board.family,
+        provider_at: board.provider_at,
+        source: standingSource,
+        stale: false,
+        definitions: board.definitions,
+      }
+      if (standing) data.selections.shift()
+      const row = { ...original, name: a.name, address: a.address, evidence }
+      const summary = {
+        ...plan,
+        status,
+        reason,
+        observation_id,
+        observed_at,
+        source: sampleSource,
+        market: null,
+        minimum_cost: null,
+      }
+      const target = standing
+        ? row
+        : {
+            ...original,
+            revision: original.revision + 1,
+            first_budget_review: summary,
+            budget_review: summary,
+          }
+      let writes = 0,
+        correct = false
+      const dispatch = Promise.withResolvers<void>(),
+        finish = Promise.withResolvers<void>()
+      await page.route("**/api/explore-wallet?*", (r) => {
+        const { next_cursor: _, ...rest } = board
+        return r.fulfill({
+          json: {
+            ...rest,
+            source: standingSource,
+            address: a.address,
+            observation_id,
+            rows: [reviewed],
+          },
+        })
+      })
+      await page.route("**/api/research-shortlist", (r) =>
+        r.fulfill({
+          json: {
+            ...plan,
+            universe: "Selected wallets",
+            considered: 1,
+            eligible: 0,
+            excluded: 0,
+            unknown: 1,
+            entry_capacity: {
+              basis: "initial_budget",
+              spendable_usd: "50.00",
+              entry_usd: "5.00",
+              cash_allowances: 10,
+              remaining_approvals: 64,
+              hold: null,
+              full_allowance_entries: 10,
+            },
+            results: [
+              {
+                address: c.address,
+                reason,
+                status,
+                observation_id,
+                entry_quote: null,
+                sample: {
+                  source: sampleSource,
+                  observed_at,
+                  sample_size: 0,
+                  more: false,
+                  stale: false,
+                  book: null,
+                },
+              },
+            ],
+          },
+        })
+      )
+      await page.route("**/api/workspace", (r) => {
+        const saved = structuredClone(target)
+        if (!correct) {
+          if (standing) saved.evidence.pnl = "100.00"
+          else if (saved.first_budget_review && saved.budget_review)
+            saved.first_budget_review.entry_usd = saved.budget_review.entry_usd = "4.00"
+        }
+        return r.fulfill({
+          json: !writes
+            ? data
+            : {
+                ...data,
+                selections: [saved, ...data.selections.filter((r) => r.address !== saved.address)],
+              },
+        })
+      })
+      await page.route("**/api/" + (standing ? "selection" : "selection-budget"), async (r) => {
+        writes++
+        const { address, family, name, revision, visible } = target
+        dispatch.resolve()
+        await finish.promise
+        return r.fulfill({ json: { address, family, name, revision, visible } })
+      })
+      await page.goto(standing ? "/" : "/?tool=builder")
+      if (standing) {
+        await button(page, "Review wallet standing").click()
+        await button(page, "Save research").click()
+      } else {
+        await button(page, "Reopen").click()
+        await button(page, "Assess budget").click()
+        await button(page, "Save budget evidence").click()
+      }
+      await dispatch.promise
+      try {
+        const refresh = page.waitForResponse((r) => r.url().endsWith("/api/workspace"))
+        if (standing) {
+          await context.setOffline(true)
+          await context.setOffline(false)
+        } else await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")))
+        await refresh
+      } finally {
+        finish.resolve()
+      }
+      const check = button(page, standing ? "Check saved research" : "Check saved decision").first()
+      await expect(check).toBeEnabled()
+      await expect(page.getByText(/Saved · revision|Decision on file/)).toHaveCount(0)
+      await button(page, "Research library").click()
+      if (standing) await expect(page.getByText("Saved research · 2")).toBeVisible()
+      else {
+        await page.locator("summary").filter({ hasText: c.name }).click()
+        await expect(page.getByLabel("Private note")).toBeVisible()
+        await expect(page.getByText(/detailed quote was not saved/)).toHaveCount(0)
+      }
+      correct = true
+      await page.goBack()
+      await check.click()
+      await expect(check).toHaveCount(0)
+      await expect(
+        page.getByText(standing ? /Saved · revision 1/ : /Decision on file · bookmark revision 2/)
+      ).toBeVisible()
+      await button(page, "Research library").click()
+      if (standing) await page.locator("summary").filter({ hasText: a.name }).click()
+      await expect(page.getByText(standing ? /100\.00/ : /4\.00 USD/)).toHaveCount(0)
+      await expect(
+        page.getByText(standing ? /First saved standing/ : /detailed quote was not saved/).first()
+      ).toBeVisible()
+      expect(writes).toBe(1)
+    }
+  )
+}
+
+test("history preserves a targetless Builder, ordered picks and lost transient context", async ({
+  page,
+}) => {
+  const { a, b, writes, assessed } = await setup(page)
+  await page.goto("/?tool=builder")
+  await expect(button(page, "Assess budget")).toBeDisabled()
+  await page.getByLabel("Draft name").fill("Typed locally")
+  await button(page, "Discovery").click()
+  for (const name of [a.name, b.name])
+    await page.getByRole("checkbox", { name: "Compare " + name, exact: true }).click()
+  await button(page, "Compare 2 selected traders").click()
+  await button(page, "Check budget in Builder").click()
+  await expect(page.getByRole("article")).toHaveCount(2)
+  await page.goBack()
+  await page.goBack()
+  await expect(button(page, "Assess budget")).toBeDisabled()
+  await expect(page.getByRole("article")).toHaveCount(0)
+  await expect(page.getByLabel("Draft name")).toHaveValue("Typed locally")
+  await page.goForward()
+  await page.goForward()
+  await expect(page.getByRole("article").first()).toContainText(a.address)
+  await expect(page.getByRole("article").nth(1)).toContainText(b.address)
+  await button(page, "Assess budget").click()
+  await expect(page.getByText(/2 insufficient evidence/)).toBeVisible()
+  expect(await page.evaluate(() => JSON.stringify(history.state))).not.toContain("Typed locally")
+  await page.reload()
+  await expect(button(page, "Assess budget")).toBeDisabled()
+  await expect(page.getByText(/selection is unavailable/i)).toBeVisible()
+  expect(assessed).toEqual([[a.address, b.address]])
+  expect(writes).toHaveLength(0)
+})
+test.describe("phone Builder", () => {
+  test.use({ viewport: { width: 375, height: 812 }, hasTouch: true })
+  test("return from the draft to the chosen wallet and finish by keyboard", async ({ page }) => {
+    const { a, b, c, writes } = await setup(page)
+    await page.goto("/")
+    for (const name of [a.name, b.name, c.name])
+      await page.getByRole("checkbox", { name: "Compare " + name, exact: true }).tap()
+    await button(page, "Compare 3 selected traders").tap()
+    await button(page, "Check budget in Builder").tap()
+    await button(page, "Assess budget").tap()
+    await expect(page.getByText(/3 insufficient evidence/)).toBeVisible()
+    const first = page.getByRole("article").first()
+    await first.locator("summary").click()
+    await first.getByRole("button", { name: "Use for draft" }).tap()
+    const name = page.getByLabel("Draft name")
+    await expect(name).toBeFocused()
+    await expect(name).toBeInViewport()
+    await name.fill("Phone plan")
+    await button(page, "Back to selected wallet").press("Enter")
+    const selected = first.getByRole("button", { name: "Selected for draft" })
+    await expect(selected).toBeFocused()
+    await expect(selected).toBeInViewport()
+    await selected.press("Enter")
+    await expect(name).toBeFocused()
+    await name.press("Enter")
+    await expect(page.getByText("Server preview")).toBeInViewport()
+    await button(page, "Save inactive draft").press("Enter")
+    await expect(page.getByText(/Inactive draft saved/)).toBeInViewport()
+    expect(writes.map((r) => r.address)).toEqual([a.address])
+    await page.setViewportSize({ width: 320, height: 740 })
+    await page.addStyleTag({ content: "html{font-size:200%}" })
+    const over = await page.evaluate(() =>
+      Array.from(document.querySelectorAll("body *"))
+        .filter((e) => e.getBoundingClientRect().right > innerWidth + 1)
+        .map((e) => [
+          e.tagName,
+          e.getAttribute("aria-label") ?? e.textContent?.slice(0, 36),
+          e.getBoundingClientRect().right,
+        ])
+        .slice(-15)
+    )
+    expect(over).toEqual([])
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+    ).toBeLessThanOrEqual(1)
+  })
+})
+for (const defaults of [false, true])
+  test(
+    "inconclusive Library " +
+      (defaults ? "defaults" : "private visibility") +
+      " follows navigation until late confirmation",
+    async ({ page }) => {
+      const { a, data } = await setup(page)
+      const record = data.selections[0]
+      const marker = "Synthetic pending edit"
+      let writes = 0
+      await page.route(defaults ? "**/api/settings" : "**/api/selection-edit", (r) => {
+        writes++
+        return r.abort("connectionreset")
+      })
+      await page.goto("/?tool=library")
+      const summary = page.locator("summary").filter({ hasText: a.name })
+      if (defaults) await page.getByLabel("Time zone · IANA").fill("Europe/Helsinki")
+      else {
+        await summary.click()
+        await page.getByLabel("Private note").fill(marker)
+        await page.getByRole("checkbox", { name: "Show in saved research" }).click()
+      }
+      await button(page, defaults ? "Save defaults" : "Save bookmark changes").click()
+      await expect(button(page, "Retry identical edit")).toBeEnabled()
+      if (!defaults) await summary.click()
+      await button(page, "Discovery").click()
+      const resume = button(page, defaults ? "Review pending defaults" : "Review pending bookmark")
+      await expect(resume).toBeVisible()
+      await button(page, "Builder").click()
+      await expect(resume).toBeVisible()
+      await expect(page.locator("body")).not.toContainText(marker)
+      expect(
+        await page.evaluate(() =>
+          JSON.stringify([history.state, location.href, localStorage, sessionStorage])
+        )
+      ).not.toContain(marker)
+      if (defaults) {
+        data.preferences.time_zone = "Europe/Helsinki"
+        data.revision++
+      } else {
+        record.note = marker
+        record.visible = false
+        record.revision++
+      }
+      await resume.click()
+      const check = button(page, "Check saved values")
+      await expect(check).toBeInViewport()
+      await check.click()
+      await expect(page.getByText(/original request cannot be identified/)).toBeVisible()
+      if (!defaults) {
+        await expect(page.getByLabel("Private note")).toHaveValue(marker)
+        await expect(
+          page.getByRole("checkbox", { name: "Show in saved research" })
+        ).not.toBeChecked()
+      }
+      await button(page, "Builder").click()
+      await expect(resume).toHaveCount(0)
+      expect(writes).toBe(1)
+    }
+  )
+
+for (const concurrent of [false, true]) {
+  test(
+    "draft readback before publication with " +
+      (concurrent ? "concurrent inputs" : "contradictory preview"),
+    async ({ page }) => {
+      const { data, saved } = await setup(page)
+      const sent = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      let writes = 0
+      await page.route("**/api/draft", async (r) => {
+        writes++
+        const input = r.request().postDataJSON()
+        expect(input.id).toBe(saved.id)
+        expect(input.revision).toBe(1)
+        data.drafts = [
+          {
+            ...input,
+            entry_usd: concurrent ? "7.00" : "6.00",
+            revision: 2,
+            preview: "A different preview",
+          },
+        ]
+        sent.resolve()
+        await release.promise
+        return r.abort("connectionreset")
+      })
+      await page.goto("/?tool=builder")
+      await button(page, "Reopen").click()
+      const field = page.getByLabel("Per entry · USD", { exact: true })
+      await field.fill("6")
+      await button(page, "Preview draft").click()
+      await expect(button(page, "Save inactive draft")).toBeEnabled()
+      await button(page, "Save inactive draft").press("Enter")
+      await sent.promise
+      try {
+        await expect(page.locator("#draft-answer")).toBeFocused()
+        const reading = page.waitForResponse((r) => r.url().endsWith("/api/workspace"))
+        await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")))
+        await reading
+      } finally {
+        release.resolve()
+      }
+      const check = button(page, "Check this draft")
+      const review = button(page, "Review saved version")
+      if (concurrent) {
+        await expect(review).toBeEnabled()
+        await expect(check).toHaveCount(0)
+        await expect(field).toHaveValue("6")
+      } else {
+        await expect(check).toBeEnabled()
+        await expect(review).toHaveCount(0)
+        await expect(field).toHaveValue("6")
+        await button(page, "Research library").click()
+        await expect(page.getByText(/Builder has a pending save/)).toBeVisible()
+        data.drafts[0].preview = saved.preview
+        await page.goBack()
+        await check.click()
+        await expect(page.getByText(/Readback found the exact inactive draft/)).toBeVisible()
+        await expect(field).toHaveValue("6.00")
+        await expect(check).toHaveCount(0)
+        await button(page, "Preview draft").click()
+        await expect(page.getByText("From saved revision 2")).toBeVisible()
+        await expect(page.getByText("A different preview")).toHaveCount(0)
+      }
+      expect(writes).toBe(1)
+    }
+  )
+}
+
+test("the first denied draft keeps keyboard recovery reachable on a phone", async ({ page }) => {
+  await setup(page)
+  await page.setViewportSize({ width: 375, height: 812 })
+  const finish = Promise.withResolvers<void>()
+  await page.route("**/api/draft", async (r) => {
+    await finish.promise
+    await r.fulfill({ status: 415, json: { error: "Unsupported input" } })
+  })
+  await page.goto("/?tool=builder")
+  await button(page, "Reopen").click()
+  await page.getByLabel("Per entry · USD", { exact: true }).fill("8")
+  await button(page, "Preview draft").click()
+  const save = button(page, "Save inactive draft")
+  const answer = page.locator("#draft-answer")
+  await expect(save).toBeEnabled()
+  await save.press("Enter")
+  try {
+    await expect(save).toBeDisabled()
+    await expect(answer).toBeFocused()
+  } finally {
+    finish.resolve()
+  }
+  await expect(answer).toContainText(/Request rejected/)
+  await expect(answer).toBeFocused()
+  await page.keyboard.press("Tab")
+  await expect(save).toBeFocused()
+})
+test("a retained minimum must support the saved fit, independently for first and latest", async ({
+  page,
+}) => {
+  const { data, saved, c } = await setup(page)
+  const record = data.selections.find((r) => r.address === saved.address)!
+  const fit = {
+    policy: saved.policy,
+    budget_usd: "41.25",
+    entry_usd: saved.entry_usd,
+    observed_at: record.saved_at,
+    source: "Polymarket Predictions Data API v2 and CLOB order book",
+    status: "observed_fit" as const,
+    observation_id: "7".repeat(64),
+    market: "Sample",
+    minimum_cost: "0.505000",
+    reason: "Sampled fit",
+  }
+  const different = { ...fit, observation_id: "8".repeat(64) }
+  const impossible = { ...fit, minimum_cost: "5.000000000000000001" }
+  const rejected = { ...different, status: "no_match" as const, minimum_cost: "99999.00" }
+  const open = async () => {
+    await page.goto("/?tool=library")
+    await page.locator("summary").filter({ hasText: c.name }).click()
+  }
+  for (const [first, latest] of [
+    [impossible, impossible],
+    [impossible, different],
+    [different, impossible],
+  ]) {
+    record.first_budget_review = first
+    record.budget_review = latest
+    await page.goto("/?tool=library")
+    await expect(page.getByRole("alert")).toBeVisible()
+    await expect(page.getByText(/Saved budget evidence/)).toHaveCount(0)
+  }
+  record.first_budget_review = fit
+  record.budget_review = rejected
+  await open()
+  for (const detail of await page.getByText("Recorded decision", { exact: true }).all())
+    await detail.click()
+  await expect(page.getByText("Minimum cost · 0.505000 USD")).toBeVisible()
+  await expect(page.getByText("Minimum cost · 99999.00 USD")).toBeVisible()
+  record.budget_review = { ...different, status: "insufficient_evidence", minimum_cost: null }
+  await open()
+  await page.getByText("Recorded decision", { exact: true }).last().click()
+  await expect(page.getByText("Minimum cost unavailable")).toBeVisible()
+})
+
+test("ranking source and provider clock must belong to the requested board", async ({ page }) => {
+  const { board, a } = await setup(page)
+  for (const changed of [
+    { source: "Polymarket Perps leaderboard v1" },
+    { provider_at: "2026-12-13T14:32:18.001003Z" },
+  ]) {
+    await page.route(
+      "**/api/explore-board?*",
+      (r) => r.fulfill({ json: { ...board, ...changed } }),
+      { times: 1 }
+    )
+    await page.goto("/")
+    await expect(page.getByRole("alert")).toBeVisible()
+    await expect(
+      page.getByRole("checkbox", { name: "Compare " + a.name, exact: true })
+    ).toHaveCount(0)
+    await button(page, "Retry").click()
+    await expect(
+      page.getByRole("checkbox", { name: "Compare " + a.name, exact: true })
+    ).toBeVisible()
+  }
+})
+
+test("explicit draft changes lead to the editor or the discard choice under reflow", async ({
+  page,
+}) => {
+  const { data, saved } = await setup(page)
+  data.drafts.push({ ...saved, id: "c73016db-a050-453d-8201-930b575c4224", name: "Other draft" })
+  await page.setViewportSize({ width: 320, height: 740 })
+  await page.goto("/?tool=builder")
+  await page.addStyleTag({ content: "html {font-size:200%}" })
+  const name = page.getByLabel("Draft name")
+  const reopen = button(page, "Reopen")
+  await reopen.first().click()
+  await expect(name).toBeFocused()
+  await expect(name).toBeInViewport()
+  await expect(name).toHaveValue("Plan C")
+  await name.fill("Unsent")
+  await reopen.last().click()
+  const keep = button(page, "Keep editing")
+  await expect(keep).toBeFocused()
+  await expect(keep).toBeInViewport()
+  await keep.press("Enter")
+  await expect(name).toBeFocused()
+  await expect(name).toHaveValue("Unsent")
+  await reopen.last().click()
+  await button(page, "Confirm discard").click()
+  await expect(name).toBeFocused()
+  await expect(name).toHaveValue("Other draft")
+  await button(page, "New draft").click()
+  await expect(name).toBeFocused()
+  await expect(name).toHaveValue("")
+  await button(page, "Use wallet").first().click()
+  await expect(name).toBeFocused()
+  await expect(name).toBeInViewport()
+})
+
+for (const first of ["standing", "budget", "pending budget", "pending standing"]) {
+  test("observation ownership across live reviews starting with " + first, async ({ page }) => {
+    const { board, a, b, data } = await setup(page)
+    const common = "4".repeat(64),
+      fresh = "8".repeat(64)
+    const { next_cursor: _, ...meta } = board
+    const observed_at = board.observed_at
+    let standing = common,
+      decision = common,
+      market = "Initial market",
+      more = false,
+      writes = 0,
+      standingRow = a
+    const pending = first.startsWith("pending")
+    if (first === "pending standing") data.selections.shift()
+    await page.route("**/api/explore-wallet?*", (r) =>
+      r.fulfill({
+        json: {
+          ...meta,
+          address: standingRow.address,
+          observation_id: standing,
+          rows: [standingRow],
+        },
+      })
+    )
+    await page.route("**/api/selection*", (r) => {
+      writes++
+      return r.abort("connectionreset")
+    })
+    await page.route("**/api/research-shortlist", (r) => {
+      const { addresses, ...plan } = r.request().postDataJSON()
+      return r.fulfill({
+        json: {
+          ...plan,
+          universe: "Selected wallets",
+          considered: addresses.length,
+          eligible: 0,
+          excluded: 0,
+          unknown: addresses.length,
+          entry_capacity: {
+            basis: "initial_budget",
+            spendable_usd: plan.budget_usd,
+            entry_usd: plan.entry_usd,
+            cash_allowances: 10,
+            remaining_approvals: 64,
+            hold: null,
+            full_allowance_entries: 10,
+          },
+          results: addresses.map((address: string, i: number) => ({
+            address,
+            observation_id: i === addresses.length - 1 ? decision : "9".repeat(64),
+            status: "insufficient_evidence",
+            entry_quote: null,
+            reason: "No verified activity.",
+            sample: {
+              market,
+              source: sampleSource,
+              observed_at,
+              sample_size: 0,
+              more,
+              stale: false,
+              book: null,
+            },
+          })),
+        },
+      })
+    })
+    await page.goto("/")
+    const review = button(page, "Review wallet standing")
+    const refresh = button(page, "Refresh standing")
+    const assess = button(page, "Assess budget")
+    const again = button(page, "Assess again")
+    const retain = button(page, "Save budget evidence")
+    if (first.endsWith("standing")) {
+      await review.click()
+      await expect(refresh).toBeEnabled()
+      await refresh.click()
+      await expect(button(page, "Assess this wallet")).toBeEnabled()
+      if (pending) {
+        await button(page, "Save research").click()
+        await expect(button(page, "Retry identical bookmark").first()).toBeEnabled()
+        standing = fresh
+        await refresh.click()
+        await expect(button(page, "Assess this wallet")).toBeEnabled()
+        for (const row of [a, b])
+          await page.getByRole("checkbox", { name: "Compare " + row.name, exact: true }).click()
+        await button(page, "Compare 2 selected traders").click()
+        await button(page, "Check budget in Builder").click()
+      } else await button(page, "Assess this wallet").click()
+      await assess.click()
+      await expect(page.getByText(/conflicts with this assessment/)).toBeVisible()
+      await expect(retain).toHaveCount(0)
+      decision = "6".repeat(64)
+      await assess.click()
+      await expect(again).toBeEnabled()
+      await expect(retain).toHaveCount(1)
+    } else {
+      await button(page, "Builder").click()
+      await button(page, "Reopen").click()
+      await assess.click()
+      await expect(retain).toBeEnabled()
+      if (pending) {
+        await retain.click()
+        await expect(button(page, "Check saved decision")).toBeEnabled()
+        decision = fresh
+        await again.click()
+        await expect(again).toBeEnabled()
+      } else {
+        market = "Substituted market"
+        await again.click()
+        await expect(page.getByText(/conflicts with this assessment/)).toBeVisible()
+        await expect(page.getByText(/Substituted market/)).toHaveCount(0)
+        await expect(page.getByText(/Initial market/)).toBeVisible()
+        await expect(retain).toHaveCount(0)
+        market = "Initial market"
+        await again.click()
+        await expect(retain).toBeEnabled()
+        await expect(page.getByText(/conflicts with this assessment/)).toHaveCount(0)
+        // Change only live coverage. The retained decision summary is identical.
+        more = true
+        await again.click()
+        await expect(page.getByText(/conflicts with this assessment/)).toBeVisible()
+        await expect(retain).toHaveCount(0)
+        more = false
+        await button(page, "Use wallet").first().click()
+        await assess.click()
+        await expect(page.getByText(/conflicts with this assessment/)).toBeVisible()
+        await expect(retain).toHaveCount(0)
+      }
+      await button(page, "Back to Discovery").click()
+      await review.click()
+      await expect(page.getByText(/conflicts with this standing/)).toBeVisible()
+      await expect(button(page, "Assess this wallet")).toHaveCount(0)
+      standing = "6".repeat(64)
+      await review.click()
+      await expect(button(page, "Assess this wallet")).toBeEnabled()
+      standingRow = { ...a, pnl: "100.00" }
+      await refresh.click()
+      await expect(page.getByText(/conflicts with this standing/)).toBeVisible()
+      await expect(button(page, "Assess this wallet")).toHaveCount(0)
+    }
+    expect(writes).toBe(pending ? 1 : 0)
+  })
+}

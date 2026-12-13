@@ -49,8 +49,8 @@ export function useRankingPage(savedPeriod: Period, narrow: boolean) {
     const page = readScope(initial.period, entry.search)
     const { cursor, ...filters } = page
     const scope = search(filters)
-    function navigate(next: Page, trail: string[] = []) {
-      push("?" + search(next), { trail })
+    function navigate(next: Page, trail: string[] = [], backTo?: "previousPage") {
+      push("?" + search(next), { trail, backTo })
       close()
       if (cursor || next.cursor) rankStart.current?.focus()
     }
@@ -108,8 +108,16 @@ export function useRankingPage(savedPeriod: Period, narrow: boolean) {
         : rankStart.current
     },
     trail,
-    previous: () => (trail.length ? back() : route.adjust({})),
+    previous: () => {
+      if (entry.state?.backTo === "previousPage") return back()
+      // The cursor trail survives a visit to other tools. Browser adjacency does not.
+      navigate({ ...route.page, cursor: trail.at(-1) }, trail.slice(0, -1))
+    },
     advance: (next: string) =>
-      navigate({ ...route.page, cursor: next }, [...trail, route.page.cursor ?? ""]),
+      navigate(
+        { ...route.page, cursor: next },
+        [...trail, route.page.cursor ?? ""],
+        "previousPage"
+      ),
   }
 }

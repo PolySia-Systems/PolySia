@@ -1,5 +1,5 @@
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
-import { useState, type CSSProperties } from "react"
+import { useRef, useState, type CSSProperties } from "react"
 import { Check, Copy } from "lucide-react"
 import { nameOf, shortAddress, type WalletIdentity } from "@/domain/wallet"
 import { Button } from "@/components/ui/button"
@@ -52,6 +52,10 @@ export function Identity({ row, compact = false }: { row: WalletIdentity; compac
 }
 
 export function WalletAddress({ address }: { address: string }) {
+  return <AddressCopy key={address} address={address} />
+}
+function AddressCopy({ address }: { address: string }) {
+  const attempt = useRef(0)
   const [message, setMessage] = useState("")
   return (
     <div>
@@ -68,11 +72,14 @@ export function WalletAddress({ address }: { address: string }) {
           aria-label="Copy full wallet address"
           title="Copy full wallet address"
           onClick={async () => {
+            const current = ++attempt.current
+            setMessage("")
             try {
               await navigator.clipboard.writeText(address)
-              setMessage("Address copied.")
+              if (attempt.current === current) setMessage("Address copied.")
             } catch {
-              setMessage("Copy unavailable. Select the full address above to copy it.")
+              if (attempt.current === current)
+                setMessage("Copy unavailable. Select the full address above to copy it.")
             }
           }}
         >

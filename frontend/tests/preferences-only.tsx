@@ -9,7 +9,7 @@ import {
   SheetDescription,
 } from "@/components/ui/sheet"
 import { MetricValue } from "@/financial/values"
-import { Workspace } from "@/workspace/shell"
+
 import { usePreferences } from "@/platform/preferences/settings"
 
 // A different consumer of the same workspace contract, with no ranking feature.
@@ -21,7 +21,7 @@ export function Discovery() {
     refetchOnMount: false,
   })
   return (
-    <Workspace>
+    <>
       <h1>Workspace preferences</h1>
       <p>Time zone {data?.zone}</p>
       <p>Revision {revision.data}</p>
@@ -43,6 +43,8 @@ export function Discovery() {
           <MetricValue kind="change" value="-0.00001" />
         </SheetContent>
       </Sheet>
-    </Workspace>
+    </>
   )
 }
+
+export default Discovery

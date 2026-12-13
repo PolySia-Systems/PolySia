@@ -62,6 +62,30 @@ def feed(count, *, excess=False, continuation=False, misses=False):
     return client
 
 
+class PublicBookIdentity(unittest.IsolatedAsyncioTestCase):
+    async def test_only_the_sampled_market_and_token_can_supply_levels(self):
+        client = feed(21)
+        row = (await client.list_activity(page_size=10).first_page()).items[0]
+        read = shadow_public.executable_book
+        levels, issue = await read(client, row, allow_one_sided=True)
+        self.assertIsNone(issue)
+        self.assertEqual(Decimal(levels["ask"]), Decimal(".40"))
+        for field, value in (("asset_id", "121"), ("condition_id", f"0x{121:064x}")):
+            with self.subTest(field=field):
+                client = feed(21)
+                book = await client.get_order_book(asset_id=row.asset_id)
+                setattr(book, field, value)
+                client.get_order_book = AsyncMock(return_value=book)
+                levels, _ = await read(client, row, allow_one_sided=True)
+                self.assertIsNone(levels)
+        for field, value in (("outcome_index", 2), ("outcome", "No"), ("condition_id", f"0x{121:064x}")):
+            with self.subTest(field=field):
+                client = feed(21)
+                levels, _ = await read(client, row.model_copy(update={field: value}), allow_one_sided=True)
+                self.assertIsNone(levels)
+                client.get_order_book.assert_not_awaited()
+
+
 @unittest.skipUnless(database_enabled("POLYSIA_SHADOW_TEST_DB"),"requires isolated PostgreSQL")
 class ColdBurst(unittest.TestCase):
     @classmethod

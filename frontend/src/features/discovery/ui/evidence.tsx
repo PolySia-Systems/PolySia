@@ -1,3 +1,6 @@
+import { instant } from "@/domain/instant"
+import type { Standing } from "../state/use-standing"
+import { Profile } from "./standing"
 import { nameOf } from "@/domain/wallet"
 import { comparisonLimit, type Selection } from "../state/comparison"
 import { observationTime } from "@/platform/format/time"
@@ -67,11 +70,15 @@ export function TraderDetails({
   board,
   row,
   selection,
+  research,
+  zone,
   children,
 }: {
   board: Board
   row: Trader
   selection: Selection
+  research: Standing
+  zone: string
   children?: React.ReactNode
 }) {
   const { toggle, canToggle, rowSelection } = selection
@@ -83,7 +90,7 @@ export function TraderDetails({
       {children}
       <p className="text-caption text-muted-foreground">{board.definitions.pnl.meaning}</p>
       <Button
-        className="mt-4 w-full whitespace-normal"
+        className="mt-4 w-full"
         variant={added ? "outline" : "default"}
         disabled={disabled}
         onClick={() => toggle(row.address)}
@@ -95,6 +102,7 @@ export function TraderDetails({
             ? comparisonLimit + " traders selected"
             : "Add to comparison"}
       </Button>
+      <Profile research={research} zone={zone} address={row.address} />
     </>
   )
 }
@@ -154,36 +162,53 @@ export function EvidenceSheet({ board, zone }: { board: Board; zone: string }) {
 
 export function Comparison({
   board,
-  rows,
-  toggle,
+  selection,
   zone,
+  research,
+  build,
 }: {
   board: Board
-  rows: Trader[]
-  toggle: (address: string) => void
+  selection: Selection
   zone: string
+  research: Standing
+  build: () => void
 }) {
+  const { picks, toggle } = selection
+  const clocks = new Set(
+    picks.map((p) => [instant(p.board.observed_at), instant(p.board.provider_at)].join("/"))
+  )
+  const sorts = new Set(picks.map((p) => p.board.sort))
   return (
     <>
       <SheetHeader>
         <SheetTitle>Compare traders</SheetTitle>
         <SheetDescription>
-          {rankingLabel(board)}. Choose up to {comparisonLimit} wallets. Nothing is saved.
+          {rankingLabel(board)}. Choose up to {comparisonLimit} wallets. Picks stay in this tab.
         </SheetDescription>
-        <p className="text-caption text-muted-foreground">
-          {board.source} · {board.stale ? "Stale · " : ""}
-          {observationTime(board.observed_at, zone, true)}
-        </p>
+        {clocks.size > 1 && (
+          <p className="text-caption text-warning">
+            Observed at different times. Compare snapshots only, without a common ranking clock.
+          </p>
+        )}
+        {sorts.size > 1 && (
+          <p className="text-caption text-warning">
+            Ranks use different metrics. Compare only like measures.
+          </p>
+        )}
       </SheetHeader>
-      {rows.length === 0 && (
+      {picks.length === 0 && (
         <p className="text-caption text-muted-foreground">
           Use the checkboxes next to traders to compare them here.
         </p>
       )}
-      {rows.map((row) => (
+      {picks.map(({ row, board: source }) => (
         <section className="py-3 border-t" key={row.address}>
+          <p className="text-caption text-muted-foreground wrap-anywhere">
+            {source.source} · Rank by {metrics[source.sort]} · {source.stale ? "Stale · " : ""}
+            {observationTime(source.observed_at, zone, true)}
+          </p>
           <TraderEvidence
-            board={board}
+            board={source}
             row={row}
             action={
               <Button
@@ -196,12 +221,22 @@ export function Comparison({
               </Button>
             }
           />
+          <Profile research={research} zone={zone} address={row.address} />
         </section>
       ))}
-      {rows.length > 0 && (
-        <p className="text-caption text-muted-foreground">
-          {board.definitions.pnl.meaning} Ranking alone cannot establish copy suitability.
-        </p>
+      {picks.length > 0 && (
+        <>
+          <p className="text-caption text-muted-foreground">
+            {board.definitions.pnl.meaning} Ranking alone cannot establish copy suitability.
+          </p>
+          {board.family === "predictions" ? (
+            <Button className="w-full" onClick={build}>
+              Check budget in Builder
+            </Button>
+          ) : (
+            <p>Budget checks and drafts are available for Predictions only.</p>
+          )}
+        </>
       )}
     </>
   )

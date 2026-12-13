@@ -1,4 +1,5 @@
 import type { FullConfig, Reporter, Suite } from "@playwright/test/reporter"
+import { basename } from "node:path"
 
 export default class Required implements Reporter {
   private suite!: Suite
@@ -7,8 +8,14 @@ export default class Required implements Reporter {
   }
   async onEnd() {
     const cases = this.suite.allTests()
+    const required =
+      process.env.POLYSIA_TEST_EFFECTS === "1"
+        ? ["installed.spec.ts"]
+        : ["discovery.spec.ts", "boundary.spec.ts", "journey.spec.ts", "editing.spec.ts"]
     if (
       !cases.length ||
+      (process.env.GITHUB_ACTIONS &&
+        required.some((file) => !cases.some((t) => basename(t.location.file) === file))) ||
       cases.some(
         (t) =>
           t.results.length !== 1 ||

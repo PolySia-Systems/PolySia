@@ -1,0 +1,243 @@
+import { useState } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { workspaceQuery, type ResearchWorkspace } from "@/platform/workspace/query"
+import { useAction, useProtect } from "@/platform/workspace/action"
+import { amounts, sameDraftInput, type Draft, type Plan } from "@/domain/strategy"
+import { compareEdit } from "@/domain/edits"
+import type { Target } from "@/domain/target"
+import { assess, describe, type Proposal, type Saved, type Assessment } from "../data/requests"
+import { useDraftSave } from "./use-draft-save"
+import { useDecision } from "./use-decision"
+
+function blank({ budget_usd, entry_usd, policy }: Plan): Draft {
+  return {
+    id: crypto.randomUUID(),
+    revision: 0,
+    name: "",
+    address: "",
+    budget_usd,
+    entry_usd,
+    policy,
+  }
+}
+function edit({ id, revision, name, address, budget_usd, entry_usd, policy }: Saved): Draft {
+  return { id, revision, name, address, budget_usd, entry_usd, policy }
+}
+function selectRecords(w: ResearchWorkspace) {
+  return {
+    drafts: w.drafts,
+    links: w.linked_runs,
+    preferences: w.preferences,
+    wallets: w.selections
+      .filter((r) => r.family === "predictions")
+      .map(({ address, name, visible, revision, budget_review, first_budget_review }) => ({
+        address,
+        name,
+        visible,
+        revision,
+        budget_review,
+        first_budget_review,
+      })),
+  }
+}
+const fields = ["name", "budget_usd", "entry_usd", "policy", "address"] as const
+export function useBuilder(request?: Target) {
+  const records = useQuery({ ...workspaceQuery, select: selectRecords })
+  const { preferences, wallets, drafts, links } = records.data!
+  const [base, setBase] = useState(() => blank(preferences))
+  const [input, setInput] = useState<Draft>(base)
+  const [discard, setDiscard] = useState<Draft>()
+  const [message, setMessage] = useState("")
+  const [receipt, setReceipt] = useState<Saved>()
+  const [target, setTarget] = useState({ request, single: "" })
+  if (request !== target.request) setTarget({ request, single: "" })
+  const single = target.single
+  const addresses = single ? [single] : (request?.picks.map((p) => p.address) ?? [])
+  const current = drafts.find((d) => d.id === input.id)
+  const different = !!current && current.revision !== base.revision
+  const dirty = !sameDraftInput(input, base)
+  const plan = amounts(input)
+  const selected = wallets.find((w) => w.address === input.address)
+  const [preview, setPreview] = useState<{ target: typeof target; data: Proposal }>()
+  const effects = useDraftSave(input, drafts, preview?.data, (saved, text) => {
+    const confirmed = edit(saved)
+    setBase(confirmed)
+    setInput(confirmed)
+    setReceipt(saved)
+    setMessage(text)
+    setPreview(undefined)
+    setDiscard(undefined)
+  })
+
+  const [result, setResult] = useState<{
+    target: typeof target
+    data: Assessment
+    revision: number
+  }>()
+  const decisions = useDecision()
+  const [assessed, setAssessed] = useState<typeof target>()
+  const [described, setDescribed] = useState<typeof target>()
+  const assessRequest = useAction(async (args: Parameters<typeof assess>[0]) => {
+      const received = await assess(args)
+      decisions.verify(received)
+      return received
+    }),
+    previewRequest = useAction(describe)
+  const proposal =
+    preview && preview.target === target && sameDraftInput(preview.data.input, input) && !different
+      ? preview.data
+      : undefined
+  const assessment =
+    result &&
+    result.target === target &&
+    result.revision === input.revision &&
+    !different &&
+    plan &&
+    result.data.entry_usd === plan.entry_usd &&
+    result.data.budget_usd === plan.budget_usd &&
+    result.data.policy === plan.policy
+      ? result.data
+      : undefined
+  const checking = assessRequest.isPending,
+    previewing = previewRequest.isPending
+  const busy = effects.saving || checking || previewing || decisions.busy
+  const locked = busy || !!discard
+  const uncertain = effects.affects(input)
+  const canSave =
+    !!proposal &&
+    !!selected &&
+    !different &&
+    !locked &&
+    !uncertain &&
+    (input.revision === 0 || dirty)
+  useProtect(dirty)
+  function clearOutput() {
+    setPreview(undefined)
+    setReceipt(undefined)
+    setMessage("")
+    previewRequest.clear()
+    effects.clear()
+  }
+  function replace(value: Draft) {
+    clearOutput()
+    assessRequest.clear()
+    setInput(value)
+    setBase(value)
+    setDiscard(undefined)
+    setResult(undefined)
+    setTarget({ request, single: value.address })
+  }
+  function open(value?: Saved) {
+    if (busy) return
+    const next = value ? edit(value) : blank(preferences)
+    if (dirty) {
+      setDiscard(next)
+      return
+    }
+    replace(next)
+  }
+  function change(update: Partial<Pick<Draft, (typeof fields)[number]>>) {
+    if (locked) return
+    const next = { ...input, ...update }
+    setInput(next)
+    if (sameDraftInput(input, next)) return
+    clearOutput()
+    if ("budget_usd" in update || "entry_usd" in update || "policy" in update) {
+      assessRequest.clear()
+      setResult(undefined)
+    }
+    if (update.address && (!request || single || !addresses.includes(update.address)))
+      setTarget({ request, single: update.address })
+  }
+  const conflict =
+    current && different ? compareEdit(base, input, edit(current), fields) : undefined
+  return {
+    input,
+    base,
+    current,
+    request,
+    single,
+    addresses,
+    plan,
+    selected,
+    preferences,
+    wallets,
+    drafts,
+    links,
+    different,
+    dirty,
+    busy,
+    locked,
+    proposal,
+    assessment,
+    message: different ? "" : message,
+    discard,
+    receipt: different ? undefined : receipt,
+    change,
+    open,
+    canSave,
+    checking,
+    previewing,
+    decisions,
+    effects,
+    uncertain,
+    conflict,
+    readError: records.error,
+    assessError: assessed === target ? assessRequest.error : null,
+    previewError: described === target ? previewRequest.error : null,
+    rebase(mine: boolean) {
+      if (!current || !conflict || busy) return
+      const next = conflict.merged
+      if (!mine)
+        for (const key of fields)
+          if (conflict.overlapping.includes(key)) Object.assign(next, { [key]: current[key] })
+      clearOutput()
+      setBase(edit(current))
+      setInput(next)
+      setTarget({ request, single: next.address })
+      setResult(undefined)
+    },
+    useComparison: () => setTarget({ request, single: "" }),
+    useDraftWallet: () => setTarget({ request, single: input.address }),
+    retained: (address: string) =>
+      assessment && decisions.decisionState(assessment, address, wallets),
+    retain(address: string) {
+      const wallet = wallets.find((w) => w.address === address)
+      const observation_id = assessment?.results.find((r) => r.address === address)?.observation_id
+      if (
+        !assessment ||
+        assessRequest.error ||
+        !wallet ||
+        !observation_id ||
+        locked ||
+        decisions.decisionState(assessment, address, wallets)
+      )
+        return
+      return decisions.save({ address, revision: wallet.revision, observation_id, assessment })
+    },
+    async assess() {
+      if (!plan || !addresses.length || locked || different) return
+      setAssessed(target)
+      const data = await assessRequest.run({ addresses, plan })
+      if (data) setResult({ target, data, revision: input.revision })
+    },
+    async preview() {
+      if (!plan || !input.address || !input.name.trim() || locked || different) return
+      if (proposal) return
+      if (current && !dirty) {
+        setPreview({ target, data: { input: edit(current), preview: current.preview } })
+        return
+      }
+      setPreview(undefined)
+      setDescribed(target)
+      const data = await previewRequest.run({ ...input, ...plan, name: input.name.trim() })
+      if (data) setPreview({ target, data })
+    },
+    submit: () => proposal && canSave && effects.submit(proposal),
+    keep: () => setDiscard(undefined),
+    discardChanges: () => {
+      if (discard) replace(discard)
+    },
+  }
+}
+export type BuilderState = ReturnType<typeof useBuilder>

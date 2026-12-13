@@ -155,6 +155,15 @@ class ResearchDecisions(unittest.TestCase):
                 explore.shortlist(body|update)
             sample_read.assert_not_called()
 
+    def test_shortlist_starts_with_full_capacity_under_either_policy(self):
+        for policy in ("hold_to_resolution", "exit_on_later_sale"):
+            body = dict(addresses=[WALLET],budget_usd="500",entry_usd="5",policy=policy)
+            with self.subTest(policy=policy), patch.object(explore, "market_sample", side_effect=WorkspaceError(503,"Unavailable")):
+                capacity = explore.shortlist(body, illustrations=True)["entry_capacity"]
+                self.assertEqual(capacity, dict(basis="initial_budget", spendable_usd="500.00",
+                                                entry_usd="5.00", cash_allowances=100, hold=None,
+                                                remaining_approvals=64, full_allowance_entries=64))
+
     def test_partial_candidates_and_capture_loss(self):
         body = dict(addresses=[WALLET,"0x"+"7"*40],budget_usd="10",entry_usd="2",policy="hold_to_resolution")
         def read(address,_):

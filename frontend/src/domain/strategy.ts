@@ -1,0 +1,45 @@
+// The server owns acceptance and all calculations.
+export type Plan = Pick<
+  import("@/generated/draft.cjs").Result,
+  "budget_usd" | "entry_usd" | "policy"
+>
+export type Draft = import("@/generated/draft.cjs").Request["body"]
+export const policies = {
+  hold_to_resolution: "Hold to resolution",
+  exit_on_later_sale: "Exit on a later sale",
+} satisfies Record<Plan["policy"], string>
+// Keep supplied quote and retained minimum precision when checking consistency.
+export const unit = 10n ** 18n
+export function exact(text: unknown) {
+  if (typeof text !== "string" || !/^\d{1,20}(?:\.\d{1,18})?$/.test(text))
+    throw new Error("Unverified decimal in sample.")
+  const [whole, fraction = ""] = text.split(".")
+  return BigInt(whole + fraction.padEnd(18, "0"))
+}
+function dollars(raw: string) {
+  if (!/^[0-9]{1,7}(?:\.[0-9]{1,2})?$/.test(raw)) return
+  const [whole, fraction = ""] = raw.split(".")
+  const cents = BigInt(whole + fraction.padEnd(2, "0"))
+  if (cents > 0n && cents <= 100000000n)
+    return { cents, value: BigInt(whole) + "." + fraction.padEnd(2, "0") }
+}
+export function amounts(plan: Plan) {
+  const budget = dollars(plan.budget_usd)
+  const entry = dollars(plan.entry_usd)
+  if (!budget || !entry || entry.cents > budget.cents) return
+  return { budget_usd: budget.value, entry_usd: entry.value, policy: plan.policy }
+}
+export const samePlan = (a: Plan, b: Plan) =>
+  a.policy === b.policy && a.budget_usd === b.budget_usd && a.entry_usd === b.entry_usd
+export function sameAmount(left: string, right: string) {
+  const value = dollars(left)
+  return left === right || (!!value && value.cents === dollars(right)?.cents)
+}
+export const sameDraftInput = (a: Draft, b: Draft) =>
+  a.id === b.id &&
+  a.revision === b.revision &&
+  a.address === b.address &&
+  a.name.trim() === b.name.trim() &&
+  a.policy === b.policy &&
+  sameAmount(a.budget_usd, b.budget_usd) &&
+  sameAmount(a.entry_usd, b.entry_usd)

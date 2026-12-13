@@ -16,7 +16,8 @@ COPY frontend/package.json frontend/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm install --prefix /tools --ignore-scripts --no-fund --no-audit npm@12.2.3 && \
     node /tools/node_modules/npm/bin/npm-cli.js ci --no-fund --no-audit --ignore-scripts
 ENV PATH="/tools/node_modules/.bin:${PATH}"
-COPY contracts/research.openapi.json ../contracts/
+COPY contracts/ ../contracts/
+COPY docs/api/selection-review-v1.schema.json ../docs/api/
 COPY brand/ ../brand/
 COPY frontend/ ./
 RUN --network=none npm run build

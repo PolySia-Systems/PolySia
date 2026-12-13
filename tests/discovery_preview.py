@@ -93,10 +93,11 @@ def board(query):
     return 200, dict(family=family, category=category, period=period, sort=sort, definitions=defs,
                      rows=rows[12:] if cursor else rows[:12],
                      next_cursor=token if not cursor and len(rows) > 12 else None,
-                     source="Synthetic sample", provider_at=None, stale=category == "esports",
+                     source="Polymarket Perps leaderboard v1" if perps else "Polymarket Predictions Data API v2",
+                     provider_at=None, stale=category == "esports",
                      observed_at="2026-12-13T14:32:18.001002+00:00", total=len(rows) if perps else None,
-                     coverage="Up to 1,000 accounts can be browsed." if perps else
-                     "One ranking page. The total population is unknown.")
+                     coverage="Synthetic sample · " + ("Up to 1,000 accounts can be browsed." if perps else
+                     "One ranking page. The total population is unknown."))
 
 
 class Preview(BaseHTTPRequestHandler):

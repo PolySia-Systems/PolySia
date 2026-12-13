@@ -28,6 +28,18 @@ export default {
     doNotFollow: { path: "node_modules" },
   },
   forbidden: [
+    {
+      name: "one-operation-owner",
+      severity: "error",
+      from: { path: clients },
+      module: { path: "^src/generated/.*\\.cjs$", numberOfDependentsMoreThan: 1 },
+    },
+    {
+      name: "operation-runtime-at-boundary",
+      severity: "error",
+      from: { path: "^src/", pathNot: clients },
+      to: { path: "^src/generated/.*\\.cjs$", dependencyTypesNot: ["type-only"] },
+    },
     { name: "no-cycle", severity: "error", from: {}, to: { circular: true } },
     { name: "resolve-every-import", severity: "error", from: {}, to: { couldNotResolve: true } },
     {
@@ -66,18 +78,24 @@ export default {
       "^src/workspace/",
       design,
       platform + "(?:preferences|format|navigation)/",
+      "^src/domain/",
       "^\\.\\./brand/",
     ]),
     edge("^src/financial/", shared),
-    edge("^src/domain/", "^src/domain/"),
+    edge("^src/domain/", ["^src/domain/", "^src/generated/"]),
+    edge(platform + "workspace/", "^src/domain/"),
     edge(ui, ui),
     edge("^src/components/(?!ui/)", design),
 
     // External capabilities belong only to the roles that use them.
     edge("^src/app/", modules + "react-dom/"),
+    edge("^src/workspace/", modules + "react-dom/(?:index|cjs/react-dom[.][^/]+)\\.js$"),
     edge(ui, modules + "(?:@base-ui/react|cn|class-variance-authority)/"),
     edge(["^src/app/", view], modules + "lucide-react/"),
-    edge([view, state, "^src/app/", platform + "(?:preferences|navigation)/"], modules + "react/"),
+    edge(
+      [view, state, "^src/app/", platform + "(?:preferences|navigation|workspace)/"],
+      modules + "react/"
+    ),
     edge(
       ["^src/app/", feature + "state/", platform + "(?:preferences|workspace)/"],
       modules + "@tanstack/react-query/"

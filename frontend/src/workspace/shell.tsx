@@ -1,8 +1,10 @@
 import { Navigation } from "./navigation"
-import type { ReactNode } from "react"
+import { createContext, useState, useContext, type ReactNode } from "react"
+import { createPortal } from "react-dom"
 import { Monitor, Moon, Sun, Database } from "lucide-react"
 import { ChoiceMenu } from "@/components/controls"
-import { useAppearance, modes } from "@/platform/preferences/settings"
+import { useAppearance } from "@/platform/preferences/settings"
+import { modes } from "@/domain/preferences"
 import lightLogo from "../../../brand/lockup-on-light.svg"
 import darkLogo from "../../../brand/lockup-on-dark.svg"
 import lightMark from "../../../brand/symbol-on-light.svg"
@@ -30,17 +32,44 @@ function Logo() {
   )
 }
 
-type Props = {
-  source?: string
-  actions?: ReactNode
-  children: ReactNode
+const NoticeSlot = createContext<HTMLDivElement | null>(null)
+export function WorkspaceNotice({ children }: { children: ReactNode }) {
+  const slot = useContext(NoticeSlot)
+  return slot && createPortal(children, slot)
 }
-export function Workspace({ source, actions, children }: Props) {
+const HeaderSlots = createContext<{
+  actions: HTMLSpanElement | null
+  source: HTMLSpanElement | null
+}>({ actions: null, source: null })
+export function WorkspaceTools({ source, children }: { source?: string; children?: ReactNode }) {
+  const slots = useContext(HeaderSlots)
+  return (
+    <>
+      {slots.actions && children && createPortal(children, slots.actions)}
+      {slots.source &&
+        source &&
+        createPortal(
+          <span
+            className="flex items-center gap-2 text-caption text-muted-foreground wrap-anywhere max-w-72 [&_svg]:size-4 [&_svg]:shrink-0 max-[960px]:max-w-44 max-[960px]:text-xs max-[760px]:max-w-36 max-[760px]:leading-tight @max-[36rem]:text-[.6875rem] @max-[26rem]:[&_svg]:hidden"
+            title={source}
+          >
+            <Database />
+            {source}
+          </span>,
+          slots.source
+        )}
+    </>
+  )
+}
+export function Workspace({ children }: { children: ReactNode }) {
+  const [actions, setActions] = useState<HTMLSpanElement | null>(null)
+  const [source, setSource] = useState<HTMLSpanElement | null>(null)
+  const [notices, setNotices] = useState<HTMLDivElement | null>(null)
   const theme = useAppearance()
   return (
     <>
       <a
-        className="fixed top-2 start-2 z-100 bg-surface p-4 -translate-y-[150%] focus-visible:translate-y-0"
+        className="sr-only focus-visible:not-sr-only focus-visible:fixed focus-visible:top-2 focus-visible:start-2 focus-visible:z-100 focus-visible:bg-surface focus-visible:p-4"
         href="#workspace"
       >
         Skip to content
@@ -53,17 +82,9 @@ export function Workspace({ source, actions, children }: Props) {
           }
         >
           <Logo />
-          <Navigation actions={actions} />
+          <Navigation actions={<span className="contents" ref={setActions} />} />
           <div className="ms-auto flex min-w-0 items-center gap-6 @max-[20rem]:w-full @max-[20rem]:justify-between max-[1150px]:gap-3 max-[760px]:gap-1">
-            {source && (
-              <span
-                className="flex items-center gap-2 text-caption text-muted-foreground wrap-anywhere max-w-72 [&>svg]:size-4 [&>svg]:shrink-0 max-[960px]:max-w-44 max-[960px]:text-xs max-[760px]:max-w-36 max-[760px]:leading-tight @max-[36rem]:text-[.6875rem] @max-[26rem]:[&>svg]:hidden"
-                title={source}
-              >
-                <Database />
-                {source}
-              </span>
-            )}
+            <span className="contents" ref={setSource} />
             <div
               className="@min-[57rem]:border-s @min-[57rem]:ps-4"
               title="Appearance for this tab"
@@ -82,7 +103,10 @@ export function Workspace({ source, actions, children }: Props) {
       </header>
 
       <main className={frame + " pt-8 pb-12 max-[760px]:pt-6"} id="workspace" tabIndex={-1}>
-        {children}
+        <div ref={setNotices} className="mb-4 empty:hidden grid gap-2" />
+        <NoticeSlot value={notices}>
+          <HeaderSlots value={{ source, actions }}>{children}</HeaderSlots>
+        </NoticeSlot>
       </main>
     </>
   )

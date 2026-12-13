@@ -1,6 +1,6 @@
 import { test, expect, type Page, type TestInfo } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
-import { resolve } from "node:path"
+import { substitute } from "./substitution.ts"
 
 const sample = "http://127.0.0.1:18791"
 const board = /\/api\/explore-board\?/
@@ -62,39 +62,6 @@ test.beforeEach(async ({ page, baseURL }) => {
     return route.fulfill({ response })
   })
 })
-async function substitute(page: Page, info: TestInfo, isolated: boolean) {
-  const { build } = await import("vite")
-  const dir = info.outputPath("substitution")
-  await build({
-    logLevel: "error",
-    build: { outDir: dir },
-    resolve: {
-      alias: [
-        {
-          find: /^@\/features\/discovery$/,
-          replacement: resolve(isolated ? "tests/preferences-only.tsx" : "tests/recompose.tsx"),
-        },
-        ...(isolated
-          ? [{ find: "@/features", replacement: resolve(dir, "absent") }]
-          : [
-              { find: "@/components/ui/avatar", replacement: resolve("tests/initials.tsx") },
-              {
-                find: "../../../brand/lockup-on-light.svg",
-                replacement: resolve("../brand/symbol-on-light.svg"),
-              },
-            ]),
-      ],
-    },
-  })
-  await page.route("**/*", (route) => {
-    const url = new URL(route.request().url())
-    if (url.pathname.startsWith("/api/")) return route.fallback()
-    expect(url.pathname).toMatch(/^\/(?:assets\/[\w.-]+)?$/)
-    return route.fulfill({ path: resolve(dir, url.pathname.slice(1) || "index.html") })
-  })
-  await page.goto("/")
-}
-
 test("replace the entire feature without a ranking read or an appearance dependency", async ({
   page,
 }, info) => {
@@ -103,7 +70,7 @@ test("replace the entire feature without a ranking read or an appearance depende
     const path = new URL(r.url()).pathname
     if (path.startsWith("/api/")) reads.push(path)
   })
-  await substitute(page, info, true)
+  await substitute(page, info, "isolated")
   await expect(page.getByRole("navigation", { name: "Workspace" })).toBeVisible()
   await expect(page.getByText("Time zone UTC")).toBeVisible()
   await option(page, "Appearance for this tab", "Dark")
@@ -134,7 +101,7 @@ test("replace the entire feature without a ranking read or an appearance depende
 test("recompose inspection first, swap the avatar and brand, retain the same reads and interactions", async ({
   page,
 }, info) => {
-  await substitute(page, info, false)
+  await substitute(page, info, "inspection")
   await expect(page.getByRole("heading", { name: "Wallet inspection" })).toBeVisible()
   await expect(page.locator("header img:visible")).toHaveJSProperty("complete", true)
   await expect
@@ -750,4 +717,37 @@ test("malformed evidence, late response, denied read and recovery", async ({ pag
     await button(page, "Retry").click()
     await expect(page.getByRole("alert")).toHaveCount(0)
   }
+})
+
+test("ranking controls traverse pages after visiting other destinations", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await page.goto("/")
+  const first = page.getByRole("checkbox", { name: "Compare Northstar" })
+  const second = page.getByRole("checkbox", { name: "Compare Nadir" })
+  await first.check()
+  await button(page, "Next page").click()
+  await second.check()
+  const next = page.url()
+  await button(page, "Builder").click()
+  await button(page, "Research library").click()
+  await button(page, "Discovery").click()
+  await expect(second).toBeChecked()
+  await button(page, "Previous page").click()
+  await expect(first).toBeChecked()
+  await expect(button(page, "Previous page")).toBeDisabled()
+  await page.goBack()
+  await expect(page).toHaveURL(next)
+  await expect(second).toBeChecked()
+  await page.goBack()
+  await expect(page.getByRole("heading", { name: "Research library", level: 1 })).toBeVisible()
+  await page.goForward()
+  await expect(second).toBeChecked()
+  await page.goForward()
+  await expect(first).toBeChecked()
+  await button(page, "Next page").click()
+  await expect(second).toBeChecked()
+  await button(page, "Previous page").click()
+  await expect(first).toBeChecked()
+  await page.goForward()
+  await expect(second).toBeChecked()
 })
