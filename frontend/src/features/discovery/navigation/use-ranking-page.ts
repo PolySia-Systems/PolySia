@@ -1,5 +1,5 @@
 import { useLocation } from "@/platform/navigation/location"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useMemo, useRef, useState } from "react"
 import {
   defaultScope,
   marketScope,
@@ -36,66 +36,67 @@ function readScope(period: Period, query: string): Page {
 }
 
 export function useRankingPage(savedPeriod: Period, narrow: boolean) {
-  const initial = defaultScope(savedPeriod)
-  const { entry, push, replace, back } = useLocation()
-  const page = readScope(initial.period, entry.search)
-  const focus: string = entry.state?.inspected ?? ""
   const [panel, setPanel] = useState<"trader" | "compare" | null>(null)
-
+  const close = useCallback(() => setPanel(null), [setPanel])
+  const { entry, push, replace, back } = useLocation(close)
+  const focus: string = entry.state?.inspected ?? ""
   const rankStart = useRef<HTMLHeadingElement>(null)
-  const { family, period, sort, category } = page
-  const scope = search({ family, period, sort, category })
-  useEffect(() => setPanel(null), [entry.key])
 
-  function navigate(next: Page, trail: string[] = []) {
-    push("?" + search(next), { trail })
-    setPanel(null)
-    if (page.cursor || next.cursor) rankStart.current?.focus()
-  }
+  // A new selection changes history state, but must not remount focused table cells.
+  const { navigate, ...route } = useMemo(() => {
+    const initial = defaultScope(savedPeriod)
+    const page = readScope(initial.period, entry.search)
+    const { cursor, ...filters } = page
+    const scope = search(filters)
+    function navigate(next: Page, trail: string[] = []) {
+      push("?" + search(next), { trail })
+      close()
+      if (cursor || next.cursor) rankStart.current?.focus()
+    }
+    function adjust(update: Partial<Scope>) {
+      navigate({ ...filters, ...update })
+    }
+    return {
+      page,
+      scope,
+      adjust,
+      navigate,
+      market(next: Market) {
+        if (filters.family !== next) adjust(marketScope(next, filters.period, filters.sort))
+      },
+      sortBy: (sort: Metric) => adjust({ sort }),
+      changed: scope !== search(initial) || Boolean(cursor),
+      reset: () => navigate(initial),
+    }
+  }, [savedPeriod, entry.search, push, close])
 
-  function adjust(update: Partial<Scope>) {
-    navigate({ family, period, sort, category, ...update })
-  }
-  function market(next: Market) {
-    if (family !== next) adjust(marketScope(next, period, sort))
-  }
   const highlight = useCallback(
     (row: Trader) => {
       replace({ inspected: row.address })
     },
     [replace]
   )
-  // Keep the table's column renderers mounted across selection changes.
   const inspect = useCallback(
     (row: Trader) => {
       highlight(row)
       if (narrow) setPanel("trader")
     },
-    [highlight, narrow]
-  )
-  const sortBy = useCallback(
-    (key: Metric) => navigate({ family, period, sort: key, category }),
-    [family, period, category, page.cursor, push]
+    [highlight, narrow, setPanel]
   )
   const trail: string[] = entry.state?.trail ?? []
 
   return {
-    page,
-    scope,
+    ...route,
     focus,
     panel,
     rankStart,
     highlight,
-    market,
-    sortBy,
-    adjust,
-    changed: scope !== search(initial) || Boolean(page.cursor),
-    reset: () => navigate(initial),
     inspect,
-    close: () => setPanel(null),
+    close,
     compare: () => setPanel("compare"),
     trail,
-    previous: () => (trail.length ? back() : adjust({})),
-    advance: (cursor: string) => navigate({ ...page, cursor }, [...trail, page.cursor ?? ""]),
+    previous: () => (trail.length ? back() : route.adjust({})),
+    advance: (next: string) =>
+      navigate({ ...route.page, cursor: next }, [...trail, route.page.cursor ?? ""]),
   }
 }

@@ -19,7 +19,7 @@ const css = postcss.parse(source(JSON.parse(source("components.json")).tailwind.
 const refs = (value) => Array.from(value.matchAll(/var\((--[\w-]+)/g), (match) => match[1])
 const rawColor = /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(/i
 
-test("a new feature can use shared navigation and move its views but cannot couple to a peer", () => {
+test("features can move views and share navigation while peer, history and hook violations fail", () => {
   using dir = mkdtempDisposableSync(join(tmpdir(), "polysia-modules-"))
   function put(path, body) {
     const target = join(dir.path, path)
@@ -74,6 +74,23 @@ test("a new feature can use shared navigation and move its views but cannot coup
   const misplaced = lint()
   assert.notEqual(misplaced.code, 0)
   assert.match(misplaced.log, /no-restricted-globals/)
+
+  put("src/features/report/index.tsx", 'import "@/financial/currency"')
+  put("src/app/navigation/links.ts", "window.history.back()")
+  put(
+    "src/features/report/ui/summary.tsx",
+    `import { useEffect, useState } from "react"
+     export function Summary({ active, value }) {
+       if (active) useState(0)
+       useEffect(() => console.log(value), [])
+       return null
+     }`
+  )
+  const unsafe = lint()
+  assert.notEqual(unsafe.code, 0)
+  assert.match(unsafe.log, /no-restricted-globals/)
+  assert.match(unsafe.log, /rules-of-hooks/)
+  assert.match(unsafe.log, /exhaustive-deps/)
 })
 
 test("tokens flow from primitives through roles to component decisions", () => {

@@ -44,7 +44,7 @@ The owner-adopted graphical directive §§1–4 and 8.3 (input SHA-256 `13cce9e1
 | B01.6 | Keyboard, Escape, return focus, forced colors, motion, touch, theme, target and axe checks cover the exercised paths. No physical-device, screen reader, representative human or full conformance claim. Appearance reads the workspace default and offers a tab override. Delayed startup checks sample the scheme before the bundle, while settings load and through the rendered table. A new tab waits for the server setting before showing the shell. Durable writes and preference reconciliation belong to Block 02. |
 | B01.7 | Practical skill use and limits below. |
 | B01.8 | Open until a fresh reviewer examines the exact running candidate, raw artifacts, failure recovery and current source. Reconcile CI, immutable target and detached core evidence below. |
-| B01.9 | Pending after B01.8. The owner personally judges desktop and phone in Light and Dark. A veto requires changes. Acceptance alone grants no later assignment. |
+| B01.9 | The owner approved the visual direction shown at [4fbafa0](project-state.md#current-source-and-continuation). All 13 local captures after the hook correction matched that preview byte for byte, including desktop and phone in both themes. This comparison does not establish which individual screens the owner viewed. B01.8 remains mandatory. Approval alone grants no later assignment. |
 
 ### Source and decisions
 
