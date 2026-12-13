@@ -10,6 +10,8 @@ const table = (p: Page) => p.getByRole("table", { name: "Trader rankings" })
 const option = async (p: Page, label: string, name: string) => {
   await p.getByRole("combobox", { name: label }).click()
   await p.getByRole("option", { name, exact: true }).click()
+  // Base UI can keep a closed list mounted after its exit transition.
+  await expect(p.locator('[role="option"]:visible')).toHaveCount(0)
 }
 async function capture(p: Page, info: TestInfo, id: string) {
   await p.evaluate(() => document.fonts.ready)
@@ -569,6 +571,42 @@ for (const width of [375, 720, 1440]) {
       await reflow(page)
       await page.keyboard.press("Escape")
       await expect(name).toBeFocused()
+      await button(page, "Chart").click()
+      for (const metric of ["PnL", "Volume"]) {
+        const toggle = page.getByRole("group", { name: "Chart metric" })
+        if (metric === "Volume") await toggle.getByRole("button", { name: metric }).click()
+        const chart = page.getByRole("group", { name: new RegExp(metric + " in .* by rank") })
+        const labels = chart.locator("svg text")
+        await expect(
+          labels.filter({ hasText: metric === "PnL" ? /K$/ : /M$/ }).first()
+        ).toBeVisible()
+        await expect(labels.filter({ hasText: /^[1-9]\d*$/ }).first()).toBeVisible()
+        await expect
+          .poll(() =>
+            labels.evaluateAll((ticks) =>
+              ticks.flatMap((tick) => {
+                const bounds = tick.closest("svg")!.getBoundingClientRect()
+                const box = tick.getBoundingClientRect()
+                return box.left >= bounds.left &&
+                  box.top >= bounds.top &&
+                  box.right <= bounds.right &&
+                  box.bottom <= bounds.bottom
+                  ? []
+                  : [tick.textContent]
+              })
+            )
+          )
+          .toEqual([])
+        await reflow(page)
+      }
+      if (width === 375) {
+        await expect(page.getByText("Skip to content")).not.toBeInViewport()
+        await page.getByRole("group", { name: /Volume in .* by rank/ }).screenshot({
+          path: info.outputPath("type-200-chart.png"),
+          animations: "disabled",
+        })
+      }
+      await button(page, "Rankings").click()
       await option(page, "Category", "Sports")
       await expect(table(page)).toContainText("+105,350.3146")
       await reflow(page)

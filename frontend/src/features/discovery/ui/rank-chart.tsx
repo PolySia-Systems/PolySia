@@ -68,7 +68,7 @@ export default function RankChart({
         >
           <BarChart
             data={points}
-            margin={{ top: 8, right: 1, left: 0, bottom: 0 }}
+            margin={{ top: 8, right: 16, left: 4, bottom: 0 }}
             barCategoryGap="16%"
             accessibilityLayer
           >
@@ -78,17 +78,19 @@ export default function RankChart({
               tick={{ fill: "var(--muted-foreground)" }}
               tickLine={false}
               tickMargin={7}
-              width={49}
+              width="auto"
               tickFormatter={(v) => shortTick.format(v)}
               tickCount={5}
             />
             <XAxis
               dataKey="rank"
+              height="auto"
+              interval="preserveStart"
               tick={{ fill: "var(--muted-foreground)" }}
               tickLine={false}
               axisLine={false}
               tickMargin={9}
-              minTickGap={3}
+              minTickGap={8}
             />
             <ChartTooltip
               cursor={{ fill: "var(--muted)" }}
