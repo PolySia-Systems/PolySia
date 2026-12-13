@@ -24,3 +24,14 @@ for (const [guard, name] of Object.entries(names)) {
 await mkdir("src/generated", { recursive: true })
 await writeFile("src/generated/contracts.cjs", standalone.default(ajv, names))
 await writeFile("src/generated/contracts.d.cts", types)
+
+// Only server-defined sortable metrics may produce columns or evidence values.
+const { sort, definitions, rows } = api.components.schemas.ResearchBoard.properties
+for (const key of sort.enum) {
+  if (!Object.hasOwn(definitions.properties, key) || !Object.hasOwn(rows.items.properties, key))
+    throw new Error("Missing ranking definition or value for " + key)
+}
+await writeFile(
+  "src/generated/metrics.ts",
+  "export const metricKeys = " + JSON.stringify(sort.enum) + " as const\n"
+)

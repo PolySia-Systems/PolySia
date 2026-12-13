@@ -1,3 +1,4 @@
+import { comparisonLimit, type Selection } from "@/comparison"
 import { useMemo } from "react"
 import { ArrowDown, ArrowDownUp, ChevronRight } from "lucide-react"
 import {
@@ -17,34 +18,38 @@ import {
 } from "@/components/ui/table"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Identity } from "@/components/identity"
-import { amount, metrics, nameOf, type Board, type Trader, type Metric } from "@/research"
+import { MetricValue } from "@/components/metrics"
+import { metricOptions, metrics, nameOf, type Board, type Trader, type Metric } from "@/market"
 
+const columnLayout: Record<string, string> = {
+  pick: "w-[3.375rem] p-0 max-[1150px]:w-target",
+  rank: "text-center w-[3.25rem] p-0 wrap-anywhere text-muted-foreground max-[1150px]:w-10 @max-[36rem]:w-8 @max-[36rem]:text-xs",
+  name: "@max-[36rem]:px-1",
+  pnl: "w-[22%] text-end @max-[36rem]:w-[39%] @max-[36rem]:ps-0.5 @max-[36rem]:pe-2.5",
+  volume: "w-[22%] text-end @max-[36rem]:hidden",
+  detail:
+    "w-10 text-muted-foreground max-[1150px]:w-7 max-[1150px]:px-0 @max-[36rem]:hidden group-data-[current=true]:text-primary",
+}
 const features = tableFeatures({ rowSelectionFeature })
 const column = createColumnHelper<typeof features, Trader>()
 
-export function Money({ value }: { value: Trader["pnl"] }) {
-  const sign =
-    value === null || !/[1-9]/.test(value) ? "flat" : value.startsWith("-") ? "loss" : "gain"
-  return <bdi className={"amount " + sign}>{amount(value, true)}</bdi>
-}
-
 type Props = {
   board: Board
-  selected: string[]
+  selection: Selection
   active: string
   inspect: (row: Trader) => void
-  toggle: (address: string) => void
   sortBy: (metric: Metric) => void
 }
 
-export function Rankings({ board, selected, active, inspect, toggle, sortBy }: Props) {
-  const volume = board.family !== "combos"
+export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
+  const { rowSelection, toggle, canToggle } = selection
   const columns = useMemo(() => {
+    const available = metricOptions(board.family)
     const heading = (metric: Metric) => {
       const current = board.sort === metric
       return (
         <button
-          className="metric-heading"
+          className="ms-auto flex min-h-target max-w-full items-center gap-1 justify-end text-end aria-disabled:text-primary hover:text-primary [&_svg]:shrink-0"
           aria-disabled={current}
           onClick={() => {
             if (!current) sortBy(metric)
@@ -52,7 +57,10 @@ export function Rankings({ board, selected, active, inspect, toggle, sortBy }: P
         >
           <span className="sr-only">Rank by</span>
           <span>
-            {metrics[metric]} <small>{board.definitions[metric].unit}</small>
+            {metrics[metric]}{" "}
+            <small className="font-normal text-muted-foreground text-[.7rem] max-[1150px]:block">
+              {board.definitions[metric].unit}
+            </small>
           </span>
           {current ? <ArrowDown size={15} /> : <ArrowDownUp size={14} />}
         </button>
@@ -66,8 +74,10 @@ export function Rankings({ board, selected, active, inspect, toggle, sortBy }: P
           const disabled = !row.getCanSelect()
           return (
             <label
-              className="row-check"
-              title={disabled ? "Choose up to three traders" : "Add to comparison"}
+              className="relative z-10 flex min-h-target min-w-target items-center justify-center cursor-pointer"
+              title={
+                disabled ? "Choose up to " + comparisonLimit + " traders" : "Add to comparison"
+              }
             >
               <Checkbox
                 checked={row.getIsSelected()}
@@ -83,57 +93,59 @@ export function Rankings({ board, selected, active, inspect, toggle, sortBy }: P
       column.accessor("name", {
         header: "Trader",
         cell: ({ row }) => (
-          <button className="inspect" onClick={() => inspect(row.original)}>
+          <button
+            className="flex items-center min-h-target w-full text-start after:absolute after:inset-0"
+            onClick={() => inspect(row.original)}
+          >
             <span className="sr-only">Inspect</span>
-            <Identity row={row.original} />
+            <Identity row={row.original} compact />
           </button>
         ),
       }),
-      column.accessor("pnl", {
-        header: () => heading("pnl"),
-        cell: (info) => (
-          <>
-            <Money value={info.getValue()} />
-            {volume && (
-              <small className="mobile-volume">
-                {amount(info.row.original.volume)} {board.definitions.volume.unit}
-              </small>
-            )}
-          </>
-        ),
-      }),
-      ...(volume
-        ? [
-            column.accessor("volume", {
-              header: () => heading("volume"),
-              cell: (info) => <bdi className="amount">{amount(info.getValue())}</bdi>,
-            }),
-          ]
-        : []),
+      ...available.map((metric, index) =>
+        column.accessor(metric, {
+          header: () => heading(metric),
+          cell: ({ row }) => (
+            <>
+              <MetricValue metric={metric} value={row.original[metric]} />
+              {index === 0 &&
+                available.slice(1).map((secondary) => (
+                  <small
+                    key={secondary}
+                    className="hidden @max-[36rem]:block text-[.6875rem] leading-tight mt-0.5 text-muted-foreground wrap-anywhere"
+                  >
+                    <MetricValue metric={secondary} value={row.original[secondary]} />{" "}
+                    {board.definitions[secondary].unit}
+                  </small>
+                ))}
+            </>
+          ),
+        })
+      ),
       column.display({
         id: "detail",
         header: () => <span className="sr-only">Details</span>,
         cell: () => <ChevronRight size={16} />,
       }),
     ])
-  }, [board, inspect, sortBy, toggle, volume])
+  }, [board, inspect, sortBy, toggle])
   const table = useTable({
     features,
     data: board.rows,
     columns,
     getRowId: (row) => row.address,
-    state: { rowSelection: Object.fromEntries(selected.map((address) => [address, true])) },
-    enableRowSelection: (row) => selected.length < 3 || selected.includes(row.id),
+    state: { rowSelection },
+    enableRowSelection: (row) => canToggle(row.id),
   })
   return (
-    <Table aria-label="Trader rankings">
+    <Table aria-label="Trader rankings" className="table-fixed tabular-nums">
       <TableHeader>
         {table.getHeaderGroups().map((group) => (
-          <TableRow key={group.id}>
+          <TableRow key={group.id} className="bg-background/70">
             {group.headers.map((header) => (
               <TableHead
                 key={header.id}
-                data-col={header.column.id}
+                className={columnLayout[header.column.id]}
                 aria-sort={header.column.id === board.sort ? "descending" : undefined}
                 scope="col"
               >
@@ -145,9 +157,13 @@ export function Rankings({ board, selected, active, inspect, toggle, sortBy }: P
       </TableHeader>
       <TableBody>
         {table.getRowModel().rows.map((row) => (
-          <TableRow key={row.id} data-current={row.id === active} data-marked={row.getIsSelected()}>
+          <TableRow
+            key={row.id}
+            data-current={row.id === active}
+            className="group relative isolate hover:bg-primary/5"
+          >
             {row.getAllCells().map((cell) => (
-              <TableCell key={cell.id} data-col={cell.column.id}>
+              <TableCell key={cell.id} className={columnLayout[cell.column.id]}>
                 <FlexRender cell={cell} />
               </TableCell>
             ))}

@@ -1,8 +1,9 @@
+import { MetricValue } from "@/components/metrics"
 import { useState } from "react"
 import { Bar, BarChart, CartesianGrid, ReferenceLine, XAxis, YAxis } from "recharts"
 import { ChartContainer, ChartTooltip } from "@/components/ui/chart"
 import { Segments } from "@/components/controls"
-import { amount, metrics, nameOf, type Board, type Metric, type Trader } from "@/research"
+import { hasVolume, metrics, nameOf, type Board, type Metric, type Trader } from "@/market"
 const shortTick = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 })
 
 export default function RankChart({
@@ -24,33 +25,38 @@ export default function RankChart({
       value,
       rank: row.rank ?? "—",
       amount: projected !== null && Number.isFinite(projected) ? projected : null,
-      fill: row.address === active ? "var(--primary)" : "var(--plot-bar)",
+      fill: row.address === active ? "var(--part-chart-current)" : "var(--part-chart-bar)",
     }
   })
   const missing = points.filter((p) => p.amount === null).length
   return (
-    <section className="rank-chart">
-      <div className="panel-title">
+    <section className="border-y py-4 mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
         <h2>Rank profile</h2>
-        {board.family !== "combos" ? (
-          <Segments label="Chart metric" value={metric} options={metrics} onChange={setMetric} />
+        {hasVolume(board.family) ? (
+          <Segments
+            itemClassName="px-2.5 text-compact"
+            label="Chart metric"
+            value={metric}
+            options={metrics}
+            onChange={setMetric}
+          />
         ) : (
-          <span>PnL</span>
+          <span>{metrics[metric]}</span>
         )}
       </div>
-      <p className="caption">
+      <p className="text-caption text-muted-foreground">
         {metrics[metric]} in {def.unit} · This page only
       </p>
       {missing === points.length ? (
-        <p className="note">No values to plot for this page.</p>
+        <p className="text-caption text-muted-foreground">No values to plot for this page.</p>
       ) : (
         <ChartContainer
-          className="plot"
+          className="w-full h-[clamp(11.25rem,14vw,14rem)] max-[960px]:h-48 my-4"
           role="group"
           aria-label={
             metrics[metric] + " in " + def.unit + " by rank. Exact values in the rankings table."
           }
-          config={{ amount: { label: metrics[metric] } }}
         >
           <BarChart
             data={points}
@@ -83,16 +89,16 @@ export default function RankChart({
                 const point = payload?.[0]?.payload as (typeof points)[number] | undefined
                 if (!active || !point) return null
                 return (
-                  <div className="chart-tip">
+                  <div className="rounded-lg border bg-popover shadow-panel text-popover-foreground max-w-56 px-3 py-2 wrap-anywhere text-caption">
                     <strong>{nameOf(point.row)}</strong>
                     <div>
-                      {amount(point.value, metric === "pnl")} {def.unit}
+                      <MetricValue metric={metric} value={point.value} /> {def.unit}
                     </div>
                   </div>
                 )
               }}
             />
-            <ReferenceLine y={0} stroke="var(--plot-axis)" />
+            <ReferenceLine y={0} stroke="var(--part-chart-axis)" />
             <Bar
               dataKey="amount"
               radius={[4, 4, 0, 0]}
@@ -106,15 +112,17 @@ export default function RankChart({
           </BarChart>
         </ChartContainer>
       )}
-      <div className="chart-key">
+      <div className="flex flex-wrap gap-1 items-center justify-between text-xs text-muted-foreground">
         <span>
-          <i />
+          <i className="inline-block size-2 me-1.5 rounded-xs bg-(--part-chart-current)" />
           Inspecting rank {points.find((p) => p.row.address === active)?.rank}
         </span>
         <span>Rank by {metrics[board.sort]}</span>
       </div>
       {missing > 0 && (
-        <p className="caption">{missing} missing or unplottable. Gaps are not zero.</p>
+        <p className="text-caption text-muted-foreground">
+          {missing} missing or unplottable. Gaps are not zero.
+        </p>
       )}
     </section>
   )

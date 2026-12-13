@@ -100,7 +100,7 @@ class Archive(unittest.TestCase):
                         db.execute(restore)
         self.assertTrue(foundation.status()["ready"])
 
-    def test_installed_discovery_health_and_retired_routes(self):
+    def test_headless_health_and_retired_routes(self):
         with readiness_server() as port:
             code, raw = request(port, "/health")
             self.assertEqual(code, 200)
@@ -111,10 +111,6 @@ class Archive(unittest.TestCase):
             code, raw = request(port, "/api/release-status")
             self.assertEqual((code, json.loads(raw)), (200, {"phase": "unconfigured"}))
             self.assertEqual(request(port, "/api/release-request")[0], 405)
-            code, entry = request(port, "/")
-            self.assertEqual(code, 200)
-            self.assertIn(b"Trader discovery", entry)
-            self.assertIn(b"/assets/", entry)
             for path in ("/assets/missing-12345678.js", "/assets/../release.txt", "/trader",
                          "/saved", "/runs", "/selection-review", "/accounts",
                          "/joint-period", "/joint-shadow", "/joint-shadow?forward", "/operations",

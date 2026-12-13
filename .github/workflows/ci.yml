@@ -69,6 +69,7 @@ jobs:
           npm ci --no-fund --no-audit --ignore-scripts
           npm run lint
           npm run typecheck
+          npm run architecture
           mkdir dist
           docker compose -f ../compose.yaml cp app:/app/polysia/ui/. "$PWD/dist/"
           node node_modules/@playwright/test/cli.js install --with-deps chromium --only-shell
@@ -90,6 +91,25 @@ jobs:
           time docker build -f tests/Dockerfile --build-context qa-uv=docker-image://polysia-ci-build-uv \
             --build-arg APP_IMAGE=polysia-ci-tested-app -t "$POLYSIA_TEST_IMAGE" .
           docker compose stop shadow-worker
+      - name: Verify the detached core with no graphical build or assets
+        working-directory: ${{ runner.temp }}/polysia-release
+        run: |
+          tar -cf - Dockerfile pyproject.toml uv.lock polysia | docker build --target core -t polysia-ci-core -
+          export POLYSIA_TEST_IMAGE=polysia-ci-core
+          docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app python - <<'PY'
+          import json, unittest
+          from pathlib import Path
+          from tests.test_owner_backup import readiness_server, request
+          from tests.qa_database import database_enabled
+          assert database_enabled("POLYSIA_TEST_DATABASE")
+          assert not any(Path(p).exists() for p in ("polysia/ui", "frontend", "brand", "node_modules"))
+          with readiness_server() as port:
+              assert request(port, "/") == (404, b"Page not found.")
+              code, data = request(port, "/api/workspace")
+              assert code == 200 and "preferences" in json.loads(data)
+          unittest.main(module=None, argv=["core", "-v", "tests.test_research_decisions.ResearchDecisions",
+                         "tests.test_owner_backup.Archive.test_headless_health_and_retired_routes"])
+          PY
       - name: Run every deterministic backend case
         working-directory: ${{ runner.temp }}/polysia-release
         run: |

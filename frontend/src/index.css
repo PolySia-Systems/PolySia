@@ -1,257 +1,213 @@
-@import "tailwindcss";
+@import "tailwindcss" source("./");
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/inter";
 
 @custom-variant dark (&:is(.dark *));
 
+/* Raw values. Tailwind supplies the standard spacing, font scale and geometry. */
+:root {
+  --base-white: #fff;
+  --base-mist: #f5f7fa;
+  --base-silver: #aab4c3;
+  --base-slate: #566578;
+  --base-cloud: #eff2f6;
+  --base-haze: #dfe5ec;
+  --base-fog: #798798;
+  --base-steel: #77869b;
+  --base-graphite: #222b39;
+  --base-ink: #141d2b;
+  --base-night: #101620;
+  --base-black: #000;
+  --base-midnight: #080b12;
+  --base-charcoal: #161e2a;
+  --base-stone: #27313f;
+  --base-blue-700: #2058d5;
+  --base-blue-300: #84adff;
+  --base-blue-950: #07162f;
+  --base-blue-900: #172945;
+  --base-blue-50: #edf4ff;
+  --base-blue-500: #6187cc;
+  --base-blue-600: #4a78ca;
+  --base-jade-700: #006f56;
+  --base-jade-300: #54d6ac;
+  --base-rose-700: #bc264a;
+  --base-rose-300: #ff8296;
+  --base-amber-800: #884c0c;
+  --base-amber-300: #f2bf75;
+  --base-pastel: 0.92 0.042;
+  --base-saturated: 0.39 0.105;
+  --base-deep: 0.3 0.05;
+  --base-bright: 0.87 0.08;
+  --base-sans: "Inter Variable", sans-serif;
+  --base-small: 0.8125rem;
+  --base-caption: 0.78125rem;
+  --base-44: 2.75rem;
+  --base-62: 3.875rem;
+  --base-22: 1.375rem;
+  --base-curve: 0.625rem;
+  --base-soft: 0 2px 4px #0f244406;
+  --base-flat: none;
+  --base-raised: 0 1px 5px #0717301a;
+}
+
+/* Roles shared by the shell, domain blocks and portals. */
+:root {
+  color-scheme: light;
+  --typeface: var(--base-sans);
+  --caption: var(--base-small);
+  --compact: var(--base-caption);
+  --target: var(--base-44);
+  --row-height: var(--base-62);
+  --gap: var(--base-22);
+  --radius: var(--base-curve);
+  --background: var(--base-mist);
+  --foreground: var(--base-ink);
+  --surface: var(--base-white);
+  --overlay: var(--base-white);
+  --scrim: var(--base-black);
+  --primary: var(--base-blue-700);
+  --primary-foreground: var(--base-white);
+  --muted: var(--base-cloud);
+  --muted-foreground: var(--base-slate);
+  --border: var(--base-haze);
+  --input: var(--base-fog);
+  --picked: var(--base-blue-50);
+  --gain: var(--base-jade-700);
+  --loss: var(--base-rose-700);
+  --warning: var(--base-amber-800);
+  --destructive: var(--base-rose-700);
+  --data: var(--base-blue-500);
+  --tint: var(--base-pastel);
+  --tint-ink: var(--base-saturated);
+  --elevation: var(--base-soft);
+  --lift: var(--base-raised);
+}
+.dark {
+  color-scheme: dark;
+  --background: var(--base-midnight);
+  --foreground: var(--base-mist);
+  --surface: var(--base-night);
+  --overlay: var(--base-charcoal);
+  --primary: var(--base-blue-300);
+  --primary-foreground: var(--base-blue-950);
+  --muted: var(--base-graphite);
+  --muted-foreground: var(--base-silver);
+  --border: var(--base-stone);
+  --input: var(--base-steel);
+  --picked: var(--base-blue-900);
+  --gain: var(--base-jade-300);
+  --loss: var(--base-rose-300);
+  --warning: var(--base-amber-300);
+  --destructive: var(--base-rose-300);
+  --data: var(--base-blue-600);
+  --tint: var(--base-deep);
+  --tint-ink: var(--base-bright);
+  --elevation: var(--base-flat);
+}
+
+/* Independent component decisions. Resolve the roles for each theme. */
+:root,
+.dark {
+  --part-nav-current: var(--primary);
+  --part-button-fill: var(--primary);
+  --part-control-curve: var(--radius);
+  --part-control-pressed: var(--lift), 0 0 0 1px var(--border);
+  --part-card-curve: calc(var(--radius) * 1.4);
+  --part-card-fill: var(--surface);
+  --part-check-border: var(--input);
+  --part-row-size: var(--row-height);
+  --part-row-highlight: inset 3px 0 var(--primary);
+  --part-chart-bar: var(--data);
+  --part-chart-axis: var(--input);
+  --part-chart-current: var(--primary);
+}
+
 @theme inline {
-  --font-heading: var(--font-sans);
+  --color-avatar: oklch(var(--tint) var(--hue));
+  --color-avatar-foreground: oklch(var(--tint-ink) var(--hue));
+  --color-nav-current: var(--part-nav-current);
+  --color-button: var(--part-button-fill);
+  --color-input: var(--part-check-border);
+  --spacing-band: var(--row-height);
+  --spacing-row: var(--part-row-size);
+  --spacing-target: var(--target);
+  --color-gain: var(--gain);
+  --color-loss: var(--loss);
+  --color-warning: var(--warning);
+  --color-picked: var(--picked);
+  --shadow-panel: var(--elevation);
+  --shadow-pressed: var(--part-control-pressed);
+  --shadow-current: var(--part-row-highlight);
+  --text-caption: var(--caption);
+  --text-caption--line-height: 1.55;
+  --text-compact: var(--compact);
+  --text-compact--line-height: 1.4;
+  --font-heading: var(--typeface);
   --font-sans: var(--typeface);
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar: var(--sidebar);
-  --color-chart-5: var(--chart-5);
-  --color-chart-4: var(--chart-4);
-  --color-chart-3: var(--chart-3);
-  --color-chart-2: var(--chart-2);
-  --color-chart-1: var(--chart-1);
-  --color-ring: var(--ring);
-  --color-input: var(--input);
+  --color-ring: var(--primary);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-accent: var(--accent);
+  --color-accent-foreground: var(--foreground);
+  --color-accent: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
   --color-muted: var(--muted);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-secondary: var(--secondary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary: var(--primary);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-popover: var(--popover);
-  --color-card-foreground: var(--card-foreground);
-  --color-card: var(--card);
+  --color-popover-foreground: var(--foreground);
+  --color-scrim: var(--scrim);
+  --color-popover: var(--overlay);
+  --color-surface: var(--surface);
+  --color-card: var(--part-card-fill);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+  --radius-control: var(--part-control-curve);
+  --radius-panel: var(--part-card-curve);
 }
-
-:root {
-  --typeface: "Inter Variable", sans-serif;
-  color-scheme: light;
-  --background: #f5f7fa;
-  --foreground: #141d2b;
-  --card: oklch(1 0 0);
-  --card-foreground: var(--foreground);
-  --popover: oklch(1 0 0);
-  --popover-foreground: var(--foreground);
-  --primary: #2058d5;
-  --primary-foreground: white;
-  --secondary: oklch(0.967 0.001 286.375);
-  --secondary-foreground: oklch(0.21 0.006 285.885);
-  --muted: #eff2f6;
-  --muted-foreground: #566578;
-  --accent: oklch(0.963 0.002 197.1);
-  --accent-foreground: oklch(0.218 0.008 223.9);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: #dfe5ec;
-  --input: #798798;
-  --ring: var(--primary);
-  --gain: #006f56;
-  --loss: #bc264a;
-  --warning: #884c0c;
-  --plot-bar: #6187cc;
-  --plot-axis: #78889e;
-  --picked: #edf4ff;
-  --panel-shadow: 0 2px 4px #0f244406;
-  --target: 2.75rem;
-  --gap: 1.375rem;
-  --chart-1: oklch(0.872 0.007 219.6);
-  --chart-2: oklch(0.56 0.021 213.5);
-  --chart-3: oklch(0.45 0.017 213.2);
-  --chart-4: oklch(0.378 0.015 216);
-  --chart-5: oklch(0.275 0.011 216.9);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.987 0.002 197.1);
-  --sidebar-foreground: oklch(0.148 0.004 228.8);
-  --sidebar-primary: oklch(0.546 0.245 262.881);
-  --sidebar-primary-foreground: oklch(0.97 0.014 254.604);
-  --sidebar-accent: oklch(0.963 0.002 197.1);
-  --sidebar-accent-foreground: oklch(0.218 0.008 223.9);
-  --sidebar-border: oklch(0.925 0.005 214.3);
-  --sidebar-ring: oklch(0.723 0.014 214.4);
-}
-
-.dark {
-  color-scheme: dark;
-  --background: #080b12;
-  --foreground: #f5f7fa;
-  --card: #101620;
-  --card-foreground: var(--foreground);
-  --popover: #161e2a;
-  --popover-foreground: var(--foreground);
-  --primary: #84adff;
-  --primary-foreground: #07162f;
-  --secondary: oklch(0.274 0.006 286.033);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: #222b39;
-  --muted-foreground: #aab4c3;
-  --accent: var(--muted);
-  --accent-foreground: oklch(0.987 0.002 197.1);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: #27313f;
-  --input: #77869b;
-  --gain: #54d6ac;
-  --loss: #ff8296;
-  --warning: #f2bf75;
-  --plot-bar: #4a78ca;
-  --plot-axis: #8492a8;
-  --picked: #172945;
-  --panel-shadow: none;
-  --chart-1: oklch(0.872 0.007 219.6);
-  --chart-2: oklch(0.56 0.021 213.5);
-  --chart-3: oklch(0.45 0.017 213.2);
-  --chart-4: oklch(0.378 0.015 216);
-  --chart-5: oklch(0.275 0.011 216.9);
-  --sidebar: oklch(0.218 0.008 223.9);
-  --sidebar-foreground: oklch(0.987 0.002 197.1);
-  --sidebar-primary: oklch(0.623 0.214 259.815);
-  --sidebar-primary-foreground: oklch(0.97 0.014 254.604);
-  --sidebar-accent: oklch(0.275 0.011 216.9);
-  --sidebar-accent-foreground: oklch(0.987 0.002 197.1);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.56 0.021 213.5);
-}
-
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
   body {
+    -webkit-font-smoothing: antialiased;
     @apply bg-background text-foreground;
   }
   html {
     @apply font-sans;
   }
-}
-
-body {
-  margin: 0;
-  -webkit-font-smoothing: antialiased;
-}
-button:not(:disabled),
-[role="checkbox"]:not([aria-disabled="true"]),
-[role="option"] {
-  cursor: pointer;
-}
-button:focus-visible,
-a:focus-visible,
-[role="combobox"]:focus-visible,
-[role="checkbox"]:focus-visible,
-[data-slot="chart"] svg:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-  box-shadow: none;
-}
-[data-slot="button"],
-[data-slot="sheet-trigger"],
-[data-slot="select-trigger"],
-[data-slot="select-item"],
-[data-slot="toggle-group-item"] {
-  min-height: var(--target);
-  min-width: var(--target);
-}
-[data-slot="select-trigger"],
-[data-slot="button"][data-variant="outline"] {
-  background-color: var(--card);
-  border: 1px solid var(--border);
-  padding-inline: 0.875rem;
-}
-[data-slot="button"][data-size="icon"] {
-  padding-inline: 0;
-}
-[data-slot="select-trigger"]:hover,
-[data-slot="button"][data-variant="outline"]:hover {
-  background-color: var(--muted);
-}
-[data-slot="select-trigger"] {
-  gap: 0.625rem;
-  box-shadow: var(--panel-shadow);
-}
-[data-slot="select-trigger"] > svg {
-  color: var(--muted-foreground);
-}
-[data-slot="toggle-group"] {
-  display: flex;
-  background: var(--muted);
-  color: var(--muted-foreground);
-  padding: 3px;
-  border-radius: calc(var(--radius) + 3px);
-}
-[data-slot="toggle-group-item"] {
-  gap: 0.5rem;
-  border-radius: var(--radius);
-  flex: auto;
-  padding-inline: 1rem;
-}
-[data-slot="toggle-group-item"][aria-pressed="true"],
-[data-slot="toggle-group-item"][data-pressed] {
-  background: var(--card);
-  color: var(--primary);
-  box-shadow:
-    0 1px 5px #0717301a,
-    0 0 0 1px var(--border);
-}
-[data-slot="card"] {
-  background: var(--card);
-  border: 1px solid var(--border);
-  box-shadow: var(--panel-shadow);
-}
-[data-slot="sheet-content"] {
-  padding: 1.75rem;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  width: min(30rem, 100%);
-  max-width: none;
-}
-[data-slot="sheet-header"] {
-  padding: 0;
-  padding-inline-end: 2.5rem;
-  gap: 0.5rem;
-}
-[data-slot="sheet-title"] {
-  font-size: 1.25rem;
-}
-[data-slot="sheet-close"] {
-  inset-inline-end: 0.875rem;
-  min-width: var(--target);
-  min-height: var(--target);
-}
-[data-slot="chart"] text.recharts-cartesian-axis-tick-value {
-  fill: var(--muted-foreground);
-}
-[data-slot="chart"] .recharts-cartesian-axis-tick text {
-  fill: var(--muted-foreground);
+  :is(button:enabled, [role="checkbox"]:not([aria-disabled="true"]), [role="option"]) {
+    cursor: pointer;
+  }
+  :is(button, a, [role="combobox"], [role="checkbox"]):focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+  h1,
+  h2,
+  h3 {
+    color: var(--foreground);
+    font-weight: 640;
+    line-height: 1.2;
+    text-wrap: balance;
+  }
+  h1 {
+    font-size: clamp(1.75rem, 2.4vw, 2.25rem);
+    letter-spacing: -0.043em;
+  }
+  h2 {
+    font-size: 1.125rem;
+    letter-spacing: -0.024em;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
+    animation: none !important;
+    transition: none !important;
     scroll-behavior: auto !important;
   }
 }

@@ -1,3 +1,6 @@
+import { Button } from "@/components/ui/button"
+import { CircleAlert } from "lucide-react"
+import { Alert } from "@/components/ui/alert"
 import type { ReactNode } from "react"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
@@ -10,6 +13,7 @@ import {
 } from "@/components/ui/select"
 
 type Choice<K extends string> = {
+  className?: string
   label: string
   value: K
   options: Record<K, string>
@@ -17,12 +21,14 @@ type Choice<K extends string> = {
 }
 
 export function ChoiceMenu<K extends string>({
+  className,
   label,
   value,
   options,
   onChange,
   icon,
-}: Choice<K> & { icon?: ReactNode }) {
+  prefix,
+}: Choice<K> & { icon?: ReactNode; prefix?: string }) {
   const items = (Object.keys(options) as K[]).map((key) => ({ label: options[key], value: key }))
   return (
     <Select
@@ -32,9 +38,9 @@ export function ChoiceMenu<K extends string>({
         if (key) onChange(key)
       }}
     >
-      <SelectTrigger aria-label={label}>
+      <SelectTrigger className={className} aria-label={label}>
         {icon}
-        <SelectValue />
+        <SelectValue>{prefix ? prefix + options[value] : undefined}</SelectValue>
       </SelectTrigger>
       <SelectContent align="end" alignItemWithTrigger={false}>
         <SelectGroup>
@@ -50,16 +56,18 @@ export function ChoiceMenu<K extends string>({
 }
 
 export function Segments<K extends string>({
+  className,
   label,
   value,
   options,
   onChange,
   icons,
-}: Choice<K> & { icons?: Record<K, ReactNode> }) {
+  itemClassName,
+}: Choice<K> & { icons?: Record<K, ReactNode>; itemClassName?: string }) {
   return (
     <ToggleGroup
       aria-label={label}
-      spacing={0}
+      className={className}
       value={[value]}
       onValueChange={(keys) => {
         const key = keys[0] as K
@@ -67,11 +75,36 @@ export function Segments<K extends string>({
       }}
     >
       {(Object.keys(options) as K[]).map((k) => (
-        <ToggleGroupItem key={k} value={k}>
+        <ToggleGroupItem className={itemClassName} key={k} value={k}>
           {icons?.[k]}
           {options[k]}
         </ToggleGroupItem>
       ))}
     </ToggleGroup>
+  )
+}
+
+export function ReadFailure({
+  error,
+  retry,
+  retained,
+  children,
+}: {
+  error: Error
+  retry: () => void
+  retained?: boolean
+  children?: ReactNode
+}) {
+  return (
+    <Alert>
+      <CircleAlert />
+      <span>
+        {error.message} {retained ? "Showing the last verified page." : ""}
+      </span>
+      {children}
+      <Button variant="outline" onClick={retry}>
+        Retry
+      </Button>
+    </Alert>
   )
 }

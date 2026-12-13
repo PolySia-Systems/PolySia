@@ -1,9 +1,16 @@
-import { useState } from "react"
+import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { useState, type CSSProperties } from "react"
 import { Check, Copy } from "lucide-react"
-import { nameOf, shortAddress, type Trader } from "@/research"
+import { nameOf, shortAddress, type Trader } from "@/market"
 import { Button } from "@/components/ui/button"
 
-export function Identity({ row }: { row: Trader }) {
+export function Identity({
+  row,
+  compact = false,
+}: {
+  row: Pick<Trader, "address" | "name">
+  compact?: boolean
+}) {
   const name = nameOf(row)
   const initials =
     name === shortAddress(row.address)
@@ -15,19 +22,35 @@ export function Identity({ row }: { row: Trader }) {
           .map((s) => Array.from(s)[0])
           .join("")
           .toUpperCase()
+  const hue = [265, 180, 49, 230, 323, 140, 75][parseInt(row.address.slice(-4), 16) % 7]
   return (
-    <span className="identity">
-      <span
+    <span className="flex items-center min-w-0 gap-3 @max-[36rem]:gap-2">
+      <Avatar
         aria-hidden="true"
-        className="monogram"
-        data-hue={parseInt(row.address.slice(-4), 16) % 7}
+        className={
+          compact
+            ? "size-[2.125rem] text-compact @max-[36rem]:size-7 @max-[26rem]:hidden"
+            : "size-[2.625rem] text-base"
+        }
+        style={{ "--hue": hue } as CSSProperties}
       >
-        {initials}
-      </span>
-      <span className="identity-text">
-        <b dir="auto">{name}</b>
-        {name !== shortAddress(row.address) && (
-          <span className="address-short">{shortAddress(row.address)}</span>
+        <AvatarFallback>{initials}</AvatarFallback>
+      </Avatar>
+      <span className="grid min-w-0 gap-px text-start">
+        <b
+          dir="auto"
+          className={
+            compact
+              ? "truncate font-[570] tracking-[-.012em]"
+              : "wrap-anywhere text-lg font-semibold tracking-tight"
+          }
+        >
+          {name}
+        </b>
+        {compact && name !== shortAddress(row.address) && (
+          <span className="font-mono text-xs text-muted-foreground wrap-anywhere @max-[36rem]:text-[.6875rem]">
+            {shortAddress(row.address)}
+          </span>
         )}
       </span>
     </span>
@@ -37,9 +60,14 @@ export function Identity({ row }: { row: Trader }) {
 export function WalletAddress({ address }: { address: string }) {
   const [message, setMessage] = useState("")
   return (
-    <div className="wallet-address">
-      <div>
-        <code dir="ltr">{address}</code>
+    <div>
+      <div className="my-2.5 flex items-center justify-between gap-2">
+        <code
+          className="select-all font-mono text-xs text-muted-foreground wrap-anywhere"
+          dir="ltr"
+        >
+          {address}
+        </code>
         <Button
           variant="ghost"
           size="icon"
@@ -57,7 +85,9 @@ export function WalletAddress({ address }: { address: string }) {
           {message === "Address copied." ? <Check /> : <Copy />}
         </Button>
       </div>
-      <span role="status">{message}</span>
+      <span className="text-caption text-muted-foreground empty:hidden" role="status">
+        {message}
+      </span>
     </div>
   )
 }

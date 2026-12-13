@@ -1,5 +1,6 @@
 import { test, expect, type Page, type TestInfo } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
+import { resolve } from "node:path"
 
 const sample = "http://127.0.0.1:18791"
 const board = /\/api\/explore-board\?/
@@ -31,7 +32,7 @@ async function reflow(p: Page) {
     await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)
   ).toBeLessThanOrEqual(1)
   const controls = p.locator(
-    "button:visible, [role=combobox]:visible, .row-check:visible, header a:visible, [role=option]:visible"
+    "button:visible, [role=combobox]:visible, label:has([role=checkbox]):visible, header a:visible, [role=option]:visible"
   )
   expect(
     await controls.evaluateAll((els) =>
@@ -59,12 +60,125 @@ test.beforeEach(async ({ page, baseURL }) => {
     return route.fulfill({ response })
   })
 })
+test("recompose inspection first, swap the avatar and brand, retain the same reads and interactions", async ({
+  page,
+}, info) => {
+  const { build } = await import("vite")
+  const dir = info.outputPath("substitution")
+  await build({
+    logLevel: "error",
+    build: { outDir: dir },
+    resolve: {
+      alias: [
+        { find: "@/discovery", replacement: resolve("tests/recompose.tsx") },
+        { find: "@/components/ui/avatar", replacement: resolve("tests/initials.tsx") },
+        {
+          find: "../../../brand/lockup-on-light.svg",
+          replacement: resolve("../brand/symbol-on-light.svg"),
+        },
+      ],
+    },
+  })
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname.startsWith("/api/")) return route.fallback()
+    expect(url.pathname).toMatch(/^\/(?:assets\/[\w.-]+)?$/)
+    return route.fulfill({ path: resolve(dir, url.pathname.slice(1) || "index.html") })
+  })
+  await page.goto("/")
+  await expect(page.getByRole("heading", { name: "Wallet inspection" })).toBeVisible()
+  await expect(page.locator("header img:visible")).toHaveJSProperty("complete", true)
+  await expect
+    .poll(() =>
+      page.locator("header img:visible").evaluate((el) => (el as HTMLImageElement).currentSrc)
+    )
+    .toContain("symbol-on-light")
+  const inspector = page.getByRole("region", { name: "Inspection" })
+  await expect(inspector.locator("[data-initials]")).toHaveText("N")
+  await expect(table(page).locator("[data-initials]")).toHaveCount(12)
+  expect((await inspector.boundingBox())!.y).toBeLessThan((await table(page).boundingBox())!.y)
+  await button(page, "Inspect Quasar").click()
+  await expect(inspector).toContainText("Quasar")
+  await button(page, "Add to comparison").click()
+  await expect(page.getByRole("checkbox", { name: "Compare Quasar" })).toBeChecked()
+  await option(page, "Appearance for this tab", "Dark")
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark")
+  await expect(inspector.locator("[data-metric=pnl]")).toHaveText("+172,951.03")
+})
+
+test("workspace settings recover before ranking reads and a tab override survives the page", async ({
+  page,
+}) => {
+  let boards = 0
+  let settings = 0
+  page.on("request", (r) => {
+    if (board.test(r.url())) boards++
+  })
+  await page.route("**/api/workspace", async (route) => {
+    if (++settings === 1) return route.fulfill({ status: 403 })
+    const json = await (await page.request.get(sample + "/api/workspace")).json()
+    json.preferences.appearance = "dark"
+    json.period = "month"
+    return route.fulfill({ json })
+  })
+  await page.goto("/")
+  await expect(page.getByRole("alert")).toContainText("Access denied")
+  expect(boards).toEqual(0)
+  await button(page, "Retry").click()
+  await expect(table(page)).toBeVisible()
+  await expect(page.getByRole("combobox", { name: "Period" })).toContainText("Month")
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark")
+  expect(settings).toBe(2)
+  await option(page, "Appearance for this tab", "Light")
+  await page.reload()
+  await expect(table(page)).toBeVisible()
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "light")
+  expect(settings).toBe(3)
+})
+
+test("one metric and scope rule reaches table, inspector, chart and comparison", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await expect(table(page)).toBeVisible()
+  await option(page, "Category", "Sports")
+  const first = table(page).getByRole("row").nth(1)
+  await expect(first).toContainText("+105,350.3146")
+  const inspector = page.getByRole("complementary")
+  const value = '[data-metric="pnl"]'
+  const original = await first.locator(value).evaluate((el) => getComputedStyle(el).color)
+  const exact = await first.locator(value).innerText()
+  await expect(inspector.locator(value)).toHaveText(exact)
+  await button(page, "Add to comparison").click()
+  await button(page, "Compare 1 selected trader").click()
+  const sheet = page.getByRole("dialog")
+  await expect(sheet).toContainText("Predictions · Sports · Week · Rank by PnL")
+  await expect(sheet.locator(value)).toHaveText(exact)
+  const probe = await page.addStyleTag({ content: ":root { --gain: #10513c; }" })
+  await expect(sheet.locator(value)).toHaveCSS("color", "rgb(16, 81, 60)")
+  await page.keyboard.press("Escape")
+  for (const block of [first, inspector])
+    await expect(block.locator(value)).toHaveCSS("color", "rgb(16, 81, 60)")
+  await page.locator(".recharts-bar-rectangle").first().hover()
+  const tooltip = inspector.locator(".recharts-tooltip-wrapper").locator(value)
+  await expect(tooltip).toHaveText(exact)
+  await expect(tooltip).toHaveCSS("color", "rgb(16, 81, 60)")
+  await probe.evaluate((node) => (node as Element).remove())
+  await expect(first.locator(value)).toHaveCSS("color", original)
+  await expect(tooltip).toHaveCSS("color", original)
+  await button(page, "Combos").click()
+  await expect(inspector.getByText("Rank profile")).toBeVisible()
+  await expect(page.getByRole("group", { name: "Chart metric" })).toHaveCount(0)
+  await expect(page.locator('[data-metric="volume"]')).toHaveCount(0)
+})
+
 test("ordinary entry serves the installed product, assets and licenses", async ({
   page,
   request,
 }) => {
   const response = await page.goto("/")
   expect(response?.status()).toBe(200)
+  expect(await response!.text()).toContain("Trader discovery")
   expect(response?.headers()["cache-control"]).toContain("no-store")
   await expect(table(page)).toBeVisible()
   const src = await page.locator("script[src]").getAttribute("src")
@@ -100,10 +214,10 @@ for (const appearance of ["Light", "Dark"]) {
       await option(page, "Appearance", appearance)
       const id = size + "-" + appearance.toLowerCase()
       await expect(page.locator("html")).toHaveCSS("color-scheme", appearance.toLowerCase())
-      await expect(page.locator(".brand img:visible")).toHaveJSProperty("complete", true)
+      await expect(page.locator("header img:visible")).toHaveJSProperty("complete", true)
       expect(
         await page
-          .locator(".brand img:visible")
+          .locator("header img:visible")
           .evaluate((e) => (e as HTMLImageElement).naturalWidth)
       ).toBeGreaterThan(0)
       const bars = page.locator(".recharts-bar-rectangle")
@@ -125,6 +239,7 @@ for (const appearance of ["Light", "Dark"]) {
       await reflow(page)
       await button(page, "How rankings work").click()
       const dialog = page.getByRole("dialog")
+      await expect(dialog).toContainText("Profit and loss (USDC)")
       await expect(dialog).toContainText("14:32:18.001002 UTC")
       await expect(dialog).toContainText("Unavailable")
       await expect(dialog).toHaveCSS("color-scheme", appearance.toLowerCase())
@@ -143,7 +258,7 @@ test("system changes, shared tokens and restoration", async ({ page }) => {
   await expect(root).toHaveCSS("color-scheme", "dark")
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" })
   await expect(root).toHaveCSS("color-scheme", "light")
-  const consumers = page.locator("nav [aria-current],.metric-heading[aria-disabled=true],.rank")
+  const consumers = page.locator("nav [aria-current],[aria-sort=descending] button,[data-rank]")
   const styles = () =>
     consumers.evaluateAll((els) =>
       els.map((el) => {
@@ -154,11 +269,17 @@ test("system changes, shared tokens and restoration", async ({ page }) => {
   const before = await styles()
   expect(before).toHaveLength(3)
   const probe = await page.addStyleTag({
-    content: ":root { --primary:#85169c; --typeface:monospace; }",
+    content:
+      ":root { --base-blue-700:#85169c; --base-sans:monospace; --base-curve:0px; --part-button-fill:var(--gain); }",
   })
   await expect.poll(styles).toEqual(Array(3).fill(["rgb(133, 22, 156)", "monospace"]))
+  await expect(page.locator("main [data-slot=card]").first()).toHaveCSS("border-radius", "0px")
+  await expect(button(page, "Add to comparison")).toHaveCSS("background-color", "rgb(0, 111, 86)")
+  await expect(page.getByRole("combobox", { name: "Period" })).toHaveCSS("border-radius", "0px")
   await probe.evaluate((node) => (node as Element).remove())
   await expect.poll(styles).toEqual(before)
+  await expect(button(page, "Add to comparison")).toHaveCSS("background-color", before[0][0])
+  await expect(page.locator("main [data-slot=card]").first()).not.toHaveCSS("border-radius", "0px")
   await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" })
   await button(page, "Inspect Quasar").focus()
   await page.keyboard.press("Enter")
@@ -169,7 +290,7 @@ test("system changes, shared tokens and restoration", async ({ page }) => {
     await button(page, "Refresh rankings").evaluate((e) =>
       parseFloat(getComputedStyle(e).transitionDuration)
     )
-  ).toBeLessThan(0.001)
+  ).toBe(0)
 })
 test("keyboard and wallet selection stay scoped through pagination and history", async ({
   page,
@@ -177,7 +298,7 @@ test("keyboard and wallet selection stay scoped through pagination and history",
   await page.goto("/")
   await expect(table(page)).toBeVisible()
   await page.keyboard.press("Tab")
-  await expect(page.getByText("Skip to rankings")).toBeFocused()
+  await expect(page.getByText("Skip to content")).toBeFocused()
   await page.keyboard.press("Enter")
   const first = page.getByRole("checkbox", { name: "Compare Northstar" })
   await first.focus()

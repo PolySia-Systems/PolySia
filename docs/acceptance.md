@@ -38,12 +38,12 @@ The owner-adopted graphical directive §§1–4 and 8.3 (input SHA-256 `13cce9e1
 | --- | --- |
 | B01.1 | Compare base, preset and provenance below, [official artwork](../brand/README.md), [lock](../frontend/package-lock.json), licenses and clean build. Vite emits bundled notices with the source, font and CSS licenses at `/notices.txt`. |
 | B01.2 | [Installed root](architecture.md#discovery-delivery), real shadcn components and two validated reads. CI targets the verified QA document and substitutes test observations at the request boundary. No provider, persistence or full journey claim. |
-| B01.3 | The shared-token browser case changes primary ink and typeface across navigation, the sorted heading and inspected rank, then checks restoration. |
+| B01.3 | The [composable UI](architecture.md#composable-ui-architecture) browser cases change primary ink and typeface across navigation, sorted heading and inspected rank. They also change gain ink across the table, inspector, chart tooltip and comparison, verify restoration and check that the same volume rule removes unsupported controls and amounts. |
 | B01.4 | Review the complete 1440 and 390 views in both themes, chart, comparison and degraded states. Chromium evidence includes 375 touch, 320 reflow and doubled root text. The visual verdict remains open. |
 | B01.5 | [UX01, 05, 10–13, 15 and read boundaries](product-interaction-requirements.md) apply to visible behavior. Probe full addresses, exact signs and scale, fractional timestamps, scope, caps, selection, cursor, stale and late responses. No saved selection, account, actionable offer or new metric. |
 | B01.6 | Keyboard, Escape, return focus, forced colors, motion, touch, theme, target and axe checks cover the exercised paths. No physical-device, screen reader, representative human or full conformance claim. Appearance reads the workspace default and offers a tab override. Durable writes and preference reconciliation belong to Block 02. |
 | B01.7 | Practical skill use and limits below. |
-| B01.8 | Open until a fresh reviewer examines the exact running candidate, raw artifacts, failure recovery and current source. Reconcile CI, immutable target and the renamed health case below. |
+| B01.8 | Open until a fresh reviewer examines the exact running candidate, raw artifacts, failure recovery and current source. Reconcile CI, immutable target and detached core evidence below. |
 | B01.9 | Pending after B01.8. The owner personally judges desktop and phone in Light and Dark. A veto requires changes. Acceptance alone grants no later assignment. |
 
 ### Source and decisions
@@ -52,9 +52,11 @@ Use the [official Vite template](https://github.com/shadcn-ui/ui/tree/c666d3cf93
 
 The skill guided preset decoding, project inspection, registry source and dry-run checks before adding the table, chart, sheet, checkbox, toggle group, select, skeleton and supporting primitives. [Base Nova dashboard-01](https://ui.shadcn.com/r/styles/base-nova/dashboard-01.json) supplied the table and chart composition. The retained v9 table uses wallet IDs and controlled selection. The chart uses server ranks and a separate metric switch. Document sorting, dragging, sample records, example navigation and their dependencies have no product role. Use the lock and committed source for builds.
 
-[Taste 2.5.1](https://github.com/Leonxlnx/taste-skill/tree/952435f63acece7d2fcb4b4d3c1786c1c43603e0) guided the rendered pass. Replaced generic summaries with ranked evidence, aligned numeric columns, moved selected values into view and separated mobile scope, view and ordering. Build Web Apps contributed layout and readability checks only. Impeccable and UI/UX Pro Max overlapped that critique. Product Design was unavailable in the active skill inventory. No second design source, mockup or finish hook.
+[Taste 2.5.1](https://github.com/Leonxlnx/taste-skill/tree/952435f63acece7d2fcb4b4d3c1786c1c43603e0) guided the rendered pass. Replaced generic summaries with ranked evidence, aligned numeric columns, moved selected values into view and separated mobile scope, view and ordering. Build Web Apps contributed layout and readability checks only. Impeccable and UI/UX Pro Max overlapped that critique. Product Design became available after the rendered review. Its audit overlaps the active visual checks. No second design source, mockup or finish hook.
 
-The existing `Archive.test_headless_health_and_retired_routes` becomes `Archive.test_installed_discovery_health_and_retired_routes`. Health, release status, method and retired route assertions remain. Only the root changes from absent to installed, with missing assets and traversal still rejected. The CI absence assertion now verifies the installed entry and asset boundary. Host guard, deterministic suites, monitoring and recovery remain required.
+The [required check](../.github/workflows/ci.yml) verifies the root is absent on the detached core and present on the installed image. `Archive.test_headless_health_and_retired_routes` retains health, release status, method and retired route checks, including missing assets and traversal. Core QA exercises the actual workspace read and research decisions without graphical assets. Installed QA retains the full deterministic suite, monitoring and physical recovery.
+
+The [graph and change tests](architecture.md#composable-ui-architecture) apply to the current consumers. Substitution uses test-only Vite aliases for the page, brand and avatar. It reuses the real controller, shell, inspector, table, settings, selection and server contract. Evaluate later consumers at their first authorized delivery. Passing automated checks cannot establish the visual verdict or independent review.
 
 ## Foundation qualification
 

@@ -1,3 +1,5 @@
+import { comparisonLimit, type Selection } from "@/comparison"
+import { observationTime } from "@/format"
 import { ArrowUpRight, CircleHelp, Info, Plus, Check, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -8,67 +10,88 @@ import {
   SheetHeader,
   SheetTrigger,
 } from "@/components/ui/sheet"
+import { MetricValue } from "@/components/metrics"
 import { WalletAddress, Identity } from "@/components/identity"
-import { Money } from "@/components/rankings"
+import type { ReactNode } from "react"
 import {
-  amount,
+  rankingLabel,
   metrics,
+  metricNames,
+  metricOptions,
   nameOf,
-  markets,
-  periods,
-  observationTime,
   type Board,
   type Trader,
-} from "@/research"
+} from "@/market"
+
+function TraderEvidence({ board, row, action }: { board: Board; row: Trader; action?: ReactNode }) {
+  const visible = metricOptions(board.family)
+  return (
+    <>
+      <div className="flex min-h-target items-center gap-3 [&>span:first-child]:me-auto">
+        <Identity row={row} />
+        <span
+          data-rank={row.rank}
+          className="shrink-0 rounded-md bg-picked px-2 py-1 text-compact text-primary font-semibold"
+        >
+          Rank {row.rank ?? "unknown"}
+        </span>
+        {action}
+      </div>
+      <WalletAddress key={row.address} address={row.address} />
+      <dl
+        className={action ? "flex flex-wrap gap-4" : "flex flex-wrap gap-4 mt-1 border-t pt-4 mb-5"}
+      >
+        {visible.map((metric) => (
+          <div key={metric} className="flex-auto min-w-0">
+            <dt className="text-compact text-muted-foreground">
+              {metrics[metric]} · {board.definitions[metric].unit}
+            </dt>
+            <dd
+              className={
+                action
+                  ? "mt-1 text-base font-semibold wrap-anywhere tabular-nums"
+                  : "mt-1 text-[clamp(1rem,1.3vw,1.25rem)] font-semibold tracking-tight wrap-anywhere tabular-nums"
+              }
+            >
+              <MetricValue metric={metric} value={row[metric]} />
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </>
+  )
+}
 
 export function TraderDetails({
   board,
   row,
-  selected,
-  toggle,
+  selection,
   children,
 }: {
   board: Board
   row: Trader
-  selected: string[]
-  toggle: (address: string) => void
+  selection: Selection
   children?: React.ReactNode
 }) {
-  const added = selected.includes(row.address)
+  const { toggle, canToggle, rowSelection } = selection
+  const added = !!rowSelection[row.address]
+  const disabled = !canToggle(row.address)
   return (
     <>
-      <div className="trader-heading">
-        <Identity row={row} />
-        <span className="rank">Rank {row.rank ?? "unknown"}</span>
-      </div>
-      <WalletAddress key={row.address} address={row.address} />
-      <dl className="values">
-        <div>
-          <dt>PnL · {board.definitions.pnl.unit}</dt>
-          <dd>
-            <Money value={row.pnl} />
-          </dd>
-        </div>
-        {board.family !== "combos" && (
-          <div>
-            <dt>Volume · {board.definitions.volume.unit}</dt>
-            <dd>{amount(row.volume)}</dd>
-          </div>
-        )}
-      </dl>
+      <TraderEvidence board={board} row={row} />
       {children}
-      <p className="note">{board.definitions.pnl.meaning}</p>
+      <p className="text-caption text-muted-foreground">{board.definitions.pnl.meaning}</p>
       <Button
-        className="compare-action"
+        className="mt-4 w-full whitespace-normal"
         variant={added ? "outline" : "default"}
-        disabled={!added && selected.length === 3}
+        disabled={disabled}
         onClick={() => toggle(row.address)}
       >
         {added ? <Check data-icon="inline-start" /> : <Plus data-icon="inline-start" />}
         {added
           ? "Remove from comparison"
-          : selected.length === 3
-            ? "Three traders selected"
+          : disabled
+            ? comparisonLimit + " traders selected"
             : "Add to comparison"}
       </Button>
     </>
@@ -82,7 +105,8 @@ export function EvidenceSheet({ board, zone }: { board: Board; zone: string }) {
         render={
           <Button
             variant="ghost"
-            className="evidence-link"
+            size="responsive"
+            className="text-muted-foreground"
             title="How rankings work"
             aria-label="How rankings work"
           />
@@ -95,20 +119,22 @@ export function EvidenceSheet({ board, zone }: { board: Board; zone: string }) {
       <SheetContent>
         <SheetHeader>
           <SheetTitle>How rankings work</SheetTitle>
-          <SheetDescription>
-            {markets[board.family]} · {periods[board.period]} · Ranked by {metrics[board.sort]}
-          </SheetDescription>
+          <SheetDescription>{rankingLabel(board)}</SheetDescription>
         </SheetHeader>
-        <div className="explanation">
-          <p className="callout">
+        <div className="text-sm text-muted-foreground leading-relaxed wrap-anywhere [&>h3]:mt-5 [&>h3]:mb-1">
+          <p className="flex gap-3 items-start bg-muted rounded-lg p-4 text-foreground [&>svg]:shrink-0">
             <Info aria-hidden="true" size={18} />
             Rank measures reported performance or activity. It cannot tell you whether copying a
             trader fits your budget.
           </p>
-          <h3>Profit and loss ({board.definitions.pnl.unit})</h3>
-          <p>{board.definitions.pnl.meaning}</p>
-          <h3>Volume</h3>
-          <p>{board.definitions.volume.meaning}</p>
+          {metricOptions(board.family).map((key) => (
+            <section className="mt-5" key={key}>
+              <h3 className="mb-1">
+                {metricNames[key]} ({board.definitions[key].unit})
+              </h3>
+              <p>{board.definitions[key].meaning}</p>
+            </section>
+          ))}
           <h3>Coverage</h3>
           <p>{board.coverage} A dash means the source supplied no value.</p>
           <h3>Source</h3>
@@ -141,54 +167,38 @@ export function Comparison({
       <SheetHeader>
         <SheetTitle>Compare traders</SheetTitle>
         <SheetDescription>
-          {markets[board.family]}
-          {board.family === "predictions" ? " · " + board.category : ""} · {periods[board.period]} ·
-          Rank by {metrics[board.sort]}. Choose up to three wallets. Nothing is saved.
+          {rankingLabel(board)}. Choose up to {comparisonLimit} wallets. Nothing is saved.
         </SheetDescription>
-        <p className="caption">
+        <p className="text-caption text-muted-foreground">
           {board.source} · {board.stale ? "Stale · " : ""}
           {observationTime(board.observed_at, zone, true)}
         </p>
       </SheetHeader>
       {rows.length === 0 && (
-        <p className="note">Use the checkboxes next to traders to compare them here.</p>
+        <p className="text-caption text-muted-foreground">
+          Use the checkboxes next to traders to compare them here.
+        </p>
       )}
       {rows.map((row) => (
-        <section className="comparison" key={row.address}>
-          <div className="trader-heading">
-            <Identity row={row} />
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label={"Remove " + nameOf(row)}
-              onClick={() => toggle(row.address)}
-            >
-              <X />
-            </Button>
-          </div>
-          <WalletAddress address={row.address} />
-          <dl className="values">
-            <div>
-              <dt>Rank</dt>
-              <dd>{row.rank ?? "—"}</dd>
-            </div>
-            <div>
-              <dt>PnL · {board.definitions.pnl.unit}</dt>
-              <dd>
-                <Money value={row.pnl} />
-              </dd>
-            </div>
-            {board.family !== "combos" && (
-              <div>
-                <dt>Volume · {board.definitions.volume.unit}</dt>
-                <dd>{amount(row.volume)}</dd>
-              </div>
-            )}
-          </dl>
+        <section className="py-3 border-t" key={row.address}>
+          <TraderEvidence
+            board={board}
+            row={row}
+            action={
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label={"Remove " + nameOf(row)}
+                onClick={() => toggle(row.address)}
+              >
+                <X />
+              </Button>
+            }
+          />
         </section>
       ))}
       {rows.length > 0 && (
-        <p className="note">
+        <p className="text-caption text-muted-foreground">
           {board.definitions.pnl.meaning} Ranking alone cannot establish copy suitability.
         </p>
       )}

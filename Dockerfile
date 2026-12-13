@@ -21,14 +21,16 @@ COPY brand/ ../brand/
 COPY frontend/ ./
 RUN --network=none npm run build
 
-FROM python:3.14.11-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
+FROM python:3.14.11-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS core
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv,ro uv sync --locked --no-dev --no-build --no-cache
 COPY --from=pgclient /pgclient /opt/pgclient
 COPY polysia ./polysia
-COPY --from=graphical /build/frontend/dist/ ./polysia/ui/
 ENV PATH="/app/.venv/bin:${PATH}" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER 65534:65534
 RUN LD_LIBRARY_PATH=/opt/pgclient/lib /opt/pgclient/pg_dump --version | grep -F 'pg_dump (PostgreSQL) 19.0 '
 CMD ["python", "-m", "polysia.web"]
+
+FROM core
+COPY --from=graphical /build/frontend/dist/ ./polysia/ui/

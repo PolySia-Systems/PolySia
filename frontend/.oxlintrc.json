@@ -1,0 +1,28 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "overrides": [
+    {
+      "files": ["src/**/*.{ts,tsx}"],
+      "excludeFiles": ["src/api.ts"],
+      "rules": {
+        "no-restricted-globals": ["error", "fetch", "XMLHttpRequest", "WebSocket", "EventSource"]
+      }
+    },
+    {
+      "files": ["src/**/*.tsx"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          "fetch",
+          "XMLHttpRequest",
+          "WebSocket",
+          "EventSource",
+          "history",
+          "location",
+          "sessionStorage",
+          "localStorage"
+        ]
+      }
+    }
+  ]
+}
