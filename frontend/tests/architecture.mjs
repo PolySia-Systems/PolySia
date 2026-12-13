@@ -141,7 +141,9 @@ test("shared CSS and product code keep control styling and financial presentatio
       assert.doesNotMatch(code, /\btext-(gain|loss)\b|data-metric\s*=/, file)
     if (!file.startsWith("src/platform/preferences/"))
       assert.doesNotMatch(code, /prefers-color-scheme|polysia\.appearance/, file)
-    if (!/^(?:src\/platform\/preferences|src\/features\/[^/]+\/data)\//.test(file))
+    if (!file.startsWith("src/platform/workspace/"))
+      assert.doesNotMatch(code, /\/api\/workspace\b|\bisWorkspace\b/, file)
+    if (!/^(?:src\/platform\/workspace|src\/features\/[^/]+\/data)\//.test(file))
       assert.doesNotMatch(code, /["'` ]\/api\//, file)
     if (!file.startsWith("src/platform/transport/"))
       assert.doesNotMatch(

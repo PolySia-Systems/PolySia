@@ -10,7 +10,7 @@ const page = feature + "[^/]+\\.tsx$"
 const view = "^src/(?:components/|financial/|workspace/|features/[^/]+/(?:ui/|[^/]+\\.tsx$))"
 const state = "^src/features/[^/]+/(?:state|navigation)/"
 const platform = "^src/platform/"
-const clients = "^src/(?:platform/preferences|features/[^/]+/data)/"
+const clients = "^src/(?:platform/workspace|features/[^/]+/data)/"
 const ui = "^src/components/ui/"
 const design = "^src/components/"
 const shared = "^src/(?:components/|financial/|domain/|platform/format/)"
@@ -59,6 +59,7 @@ export default {
     ]),
     edge(feature + "data/", [feature + "(?:data|model)/", "^src/domain/"]),
     edge(feature + "model/", [feature + "model/", "^src/(?:domain|generated)/"]),
+    edge([platform + "preferences/", feature + "state/"], platform + "workspace/"),
     edge(clients, ["^src/generated/", platform + "transport/"]),
     edge(platform + "([^/]+)/", platform + "$1/"),
     edge("^src/workspace/", [
@@ -78,7 +79,7 @@ export default {
     edge(["^src/app/", view], modules + "lucide-react/"),
     edge([view, state, "^src/app/", platform + "(?:preferences|navigation)/"], modules + "react/"),
     edge(
-      ["^src/app/", feature + "state/", platform + "preferences/"],
+      ["^src/app/", feature + "state/", platform + "(?:preferences|workspace)/"],
       modules + "@tanstack/react-query/"
     ),
     edge(feature + "ui/", modules + "@tanstack/react-table/"),

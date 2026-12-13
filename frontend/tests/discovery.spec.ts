@@ -115,7 +115,19 @@ test("replace the entire feature without a ranking read or an appearance depende
   await expect(sheet).toContainText("−0.00001")
   await expect(sheet).toHaveCSS("bottom", "0px")
   await expect(sheet).toHaveCSS("width", page.viewportSize()!.width + "px")
+  await page.keyboard.press("Escape")
+  await expect(page.getByText("Revision 0", { exact: true })).toBeVisible()
   expect(reads).toEqual(["/api/workspace"])
+  await page.route("**/api/workspace", async (route) => {
+    const json = await (await page.request.get(sample + "/api/workspace")).json()
+    json.revision = 1
+    json.preferences.time_zone = "Asia/Tehran"
+    await route.fulfill({ json })
+  })
+  await button(page, "Reload workspace").click()
+  await expect(page.getByText("Revision 1", { exact: true })).toBeVisible()
+  await expect(page.getByText("Time zone Asia/Tehran")).toBeVisible()
+  expect(reads).toEqual(["/api/workspace", "/api/workspace"])
 })
 test("recompose inspection first, swap the avatar and brand, retain the same reads and interactions", async ({
   page,

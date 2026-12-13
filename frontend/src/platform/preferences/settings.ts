@@ -1,31 +1,20 @@
 import { applyAppearance } from "./appearance"
 import { useLayoutEffect, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { isWorkspace, type ResearchWorkspace } from "@/generated/contracts.cjs"
-import { read, ReadError } from "@/platform/transport/read"
+import { workspaceQuery, type ResearchWorkspace } from "@/platform/workspace/query"
 
 type Appearance = ResearchWorkspace["preferences"]["appearance"]
 export const modes = { system: "System", light: "Light", dark: "Dark" } satisfies Record<
   Appearance,
   string
 >
-async function preferences(signal: AbortSignal) {
-  const { period, preferences } = await read("/api/workspace", isWorkspace, signal)
-  try {
-    new Intl.DateTimeFormat("en", { timeZone: preferences.time_zone })
-  } catch {
-    throw new ReadError("The saved time zone is unavailable in this browser.")
-  }
+function preferences({ period, preferences }: ResearchWorkspace) {
   return { period, appearance: preferences.appearance, zone: preferences.time_zone }
 }
 
 export function usePreferences() {
-  return useQuery({
-    queryKey: ["workspace", "preferences"],
-    queryFn: ({ signal }) => preferences(signal),
-    staleTime: Infinity,
-    retryOnMount: false,
-  })
+  // Display defaults are stable for the tab. Explicit invalidation still refreshes them.
+  return useQuery({ ...workspaceQuery, select: preferences, staleTime: Infinity })
 }
 
 export function tabAppearance() {
