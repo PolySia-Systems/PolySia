@@ -412,7 +412,7 @@ def main():
                 actions = {
                     "staged": "Read the staged target at /api/release-status. The owner can request it through /api/release-request.",
                     "applying": "Read status again after service replacement. The update hold fences writes.",
-                    "verified": "Open the workspace and confirm its installed release and readiness.",
+                    "verified": "Read /health for the installed release and readiness; confirm service identity with the host status command.",
                     "failed": "Inspect the recorded detail and service state before choosing retry or rollback.",
                     "rolling_back": "Read status after the prior image is verified.",
                     "rolled_back": "Inspect restored service identity and reconcile retained obligations.",

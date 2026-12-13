@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, clean-core/retire-legacy-web]
+    branches: [main]
 
 permissions:
   contents: read
@@ -34,10 +34,8 @@ jobs:
             base=$(git rev-parse HEAD^)
           fi
           printf 'POLYSIA_BASE_SHA=%s\n' "$base" >> "$GITHUB_ENV"
-          if [[ "$GITHUB_REF" == refs/heads/clean-core/retire-legacy-web ]]; then
-            project="polysia-recovery-qa-${POLYSIA_TEST_REVISION:0:12}"
-            printf 'POLYSIA_PROJECT=%s\nPOLYSIA_TEST_PROJECT=%s\n' "$project" "$project" >> "$GITHUB_ENV"
-          fi
+          project="polysia-recovery-qa-${POLYSIA_TEST_REVISION:0:12}"
+          printf 'POLYSIA_PROJECT=%s\nPOLYSIA_TEST_PROJECT=%s\n' "$project" "$project" >> "$GITHUB_ENV"
       - name: Check changed lines and export exact installation source
         run: |
           git diff --check "$POLYSIA_BASE_SHA" HEAD
@@ -90,7 +88,6 @@ jobs:
             sha256sum polysia/release.txt pyproject.toml uv.lock
           } > "$RUNNER_TEMP/release-receipt.txt"
       - name: Verify the installed headless boundary
-        if: github.ref == 'refs/heads/clean-core/retire-legacy-web'
         working-directory: ${{ runner.temp }}/polysia-release
         run: |
           docker compose exec -T app python -c "from pathlib import Path; assert not Path('/app/polysia/ui').exists() and not Path('/app/polysia/static').exists()"
@@ -106,7 +103,6 @@ jobs:
           assert any(link["url"] == sys.argv[2] + "/health" for link in links)
           PY
       - name: Recover a physical backup in the disposable project
-        if: github.ref == 'refs/heads/clean-core/retire-legacy-web'
         working-directory: ${{ runner.temp }}/polysia-release
         run: |
           set -o pipefail

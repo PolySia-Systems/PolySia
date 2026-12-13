@@ -1,6 +1,6 @@
 # PolySia
 
-PolySia is a self-hosted workspace for researching Polymarket traders, saving strategy drafts and running simulations in NautilusTrader V2. Discovery covers public Predictions, Combos and Perps standings. Saved keeps research and drafts. Wallets inspects and watches public addresses. Shadow runs, Shared Forward and Recorded Replay simulate Predictions strategies. Funded trading is disabled. [Verified product scope](docs/acceptance.md)
+PolySia is a self-hosted workspace for researching Polymarket traders, saving strategy drafts and running simulations in NautilusTrader V2. Public research covers Predictions, Combos and Perps standings, saved research, editable strategy drafts, and inspection and monitoring of public wallet addresses. Shadow runs, Shared Forward and Recorded Replay simulate Predictions strategies. Funded trading is disabled. [Verified product scope](docs/acceptance.md)
 
 For a simple Persian owner guide, read [START_HERE_FA.md](START_HERE_FA.md).
 
