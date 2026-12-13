@@ -1,6 +1,6 @@
 {
   "$schema":"https://json-schema.org/draft/2020-12/schema",
-  "description":"Shared forward account report and mutation receipt; validates the subset rendered by the owner UI.",
+  "description":"Shared forward account report and mutation receipt; validates the documented response fields.",
   "$defs":{
     "Member":{"type":"object","properties":{"name":{"type":"string","minLength":1},"revision":{"type":"integer","minimum":1},"leader":{"type":"string","pattern":"^0x[0-9a-f]{40}$"},"budget_usd":{"type":"string","pattern":"^[0-9]+(\\.[0-9]+)?$"},"entry_usd":{"type":"string","pattern":"^[0-9]+(\\.[0-9]+)?$"},"policy":{"const":"exit_on_later_sale"}},"required":["name","revision","leader","budget_usd","entry_usd","policy"]},
     "Lot":{"type":"object","properties":{"exit_evidence_bytes":{"type":"integer","minimum":0},"empty_bid":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"string"}},"shares":{"type":"string","pattern":"^[0-9]+(\\.[0-9]+)?$"},"cost_basis_usd":{"type":"string","pattern":"^[0-9]+(\\.[0-9]+)?$"},"receivable_usd":{"type":"string","pattern":"^[0-9]+(\\.[0-9]+)?$"},"returned_ms":{"type":"integer","minimum":0,"maximum":8640000000000000}},"required":["shares","cost_basis_usd"]},

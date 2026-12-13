@@ -51,7 +51,7 @@ def main():
     result = call("POST", "/api/watch", {"address":cfg["trading_wallet"], "label":cfg["label"]})
     if result.get("address") != cfg["trading_wallet"].lower() or result.get("label") != cfg["label"].strip():
         raise ValueError("Wallet bookmark response mismatch.")
-    print("Public wallet bookmark saved. Open Wallets to view the provider report.")
+    print("Public wallet bookmark saved. Read its provider report through the documented workspace API.")
 
 
 if __name__ == "__main__":
