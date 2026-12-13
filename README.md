@@ -24,7 +24,7 @@ The installer builds the locked runtime, initializes PostgreSQL, provisions loca
 2. Read the current task and evidence in [project state](docs/project-state.md).
 3. Develop locally and validate the identified revision on the authorized Helsinki host.
 
-Use the private loopback API for Predictions, Combos and Perps standings, wallet evidence, saved research, and inactive drafts. The core also provides the host CLI and Grafana monitoring. The [API contracts](docs/architecture.md#workspace-api-contracts) document routes, scope and receipt semantics. The [Discovery candidate](docs/project-state.md#current-source-and-continuation) offers read-only rankings at the installed root. The remaining journeys and durable UI preferences are outside this review.
+The installed root opens Discovery. Browse Predictions, Combos or Perps, search for a public wallet, inspect standings and save research. Library holds original observations, private notes and workspace defaults. For Predictions, compare up to three wallets, assess a simulated budget and preview a draft in Builder. Saving an inactive draft requires a saved wallet and starts no run. After an interrupted operation keep the tab open and check the exact record before retrying. [Current scope](docs/project-state.md#current-source-and-continuation) · [API contracts](docs/architecture.md#workspace-api-contracts)
 
 ## Preview Discovery
 
@@ -42,7 +42,7 @@ cd ..
 python3 -B -m tests.discovery_preview
 ```
 
-Open [Discovery](http://127.0.0.1:18785/). This loopback preview supplies labeled synthetic API responses without a database, credentials or provider. The UI is the retained production build. Use `--assets PATH` for an extracted installed `/app/polysia/ui` directory. For a remote QA preview forward its loopback port over the authorized SSH connection. Keep the application and preview ports distinct. CI targets the verified installed origin and substitutes the two API reads for product scenarios. Fresh-tab tests also serve the installed entry through the same Python renderer with a matching sample preference. Two isolated tests build alternate compositions in test output. See [acceptance](docs/acceptance.md#discovery-foundation) for scope and limits.
+Open [Discovery](http://127.0.0.1:18785/). This loopback preview supplies synthetic rankings and initial settings only, without a database, credentials or provider. Use `--assets PATH` for an extracted installed `/app/polysia/ui` directory. Keep the preview port separate from any installation. The isolated browser suite exercises controlled API responses and alternate compositions. Repository check also runs the [installed journey](frontend/tests/installed.spec.ts) in a fresh nontrading workspace with a controlled external provider and independent PostgreSQL checks. Use only a verified disposable installation for this mutating suite. [Scope and evidence](docs/acceptance.md#research-to-draft)
 
 ## Run the development release
 
