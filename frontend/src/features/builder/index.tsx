@@ -111,7 +111,10 @@ export default function Builder({
                 <Button
                   variant="outline"
                   disabled={state.locked}
-                  onClick={() => state.change({ address: w.address })}
+                  onClick={() => {
+                    state.change({ address: w.address })
+                    document.getElementById("draft-name")?.focus()
+                  }}
                 >
                   Use wallet
                 </Button>

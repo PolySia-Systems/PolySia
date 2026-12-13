@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react"
 import { Button } from "@/components/ui/button"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -10,6 +11,17 @@ import type { BuilderState } from "../state/use-builder"
 
 export function DraftEditor({ state: s }: { state: BuilderState }) {
   const { input, current, proposal, receipt } = s
+  const { base, discard } = s
+  const previous = useRef({ base, discard })
+  const keep = useRef<HTMLButtonElement>(null)
+  const name = useRef<HTMLInputElement>(null)
+  const answer = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const prior = previous.current
+    previous.current = { base, discard }
+    if (discard !== prior.discard && discard) keep.current?.focus()
+    else if (!receipt && (base !== prior.base || prior.discard)) name.current?.focus()
+  }, [base, discard, receipt])
   return (
     <Card className="p-6 @max-[36rem]:p-4 gap-4 wrap-anywhere">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -52,6 +64,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
           <Field>
             <FieldLabel htmlFor="draft-name">Draft name</FieldLabel>
             <Input
+              ref={name}
               disabled={s.locked}
               id="draft-name"
               value={input.name}
@@ -135,7 +148,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
           </Button>
         </Alert>
       )}
-      <div id="draft-answer" className="grid gap-3 empty:hidden" tabIndex={-1}>
+      <div ref={answer} id="draft-answer" className="grid gap-3 empty:-mb-4" tabIndex={-1}>
         {s.effects.error && <Alert>{s.effects.error.message} Your input is retained.</Alert>}
         {s.effects.notice && <Alert>{s.effects.notice}</Alert>}
         {(s.effects.saving || s.message) && (
@@ -175,11 +188,24 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
               {record.intent.input.entry_usd} USD per entry · {policies[record.intent.input.policy]}
             </p>
             <code>{record.intent.input.address}</code>
-            <Button onClick={() => s.effects.recheck(record)} disabled={s.busy}>
+            <Button
+              onClick={() => {
+                answer.current?.focus()
+                s.effects.recheck(record)
+              }}
+              disabled={s.busy}
+            >
               Check this draft
             </Button>
             {s.effects.eligible(record) && (
-              <Button variant="outline" disabled={s.busy} onClick={() => s.effects.retry(record)}>
+              <Button
+                variant="outline"
+                disabled={s.busy}
+                onClick={() => {
+                  answer.current?.focus()
+                  s.effects.retry(record)
+                }}
+              >
                 Retry same draft
               </Button>
             )}
@@ -188,10 +214,9 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
       </div>
       <Button
         disabled={!s.canSave}
-
         onClick={() => {
+          answer.current?.focus()
           s.submit()
-          requestAnimationFrame(() => document.getElementById("draft-answer")?.focus())
         }}
       >
         <Save data-icon="inline-start" />
@@ -210,7 +235,9 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
         <Alert>
           Discard this edit?{" "}
           {s.uncertain ? "A sent request may still complete. Check saved records by ID." : ""}
-          <Button onClick={s.keep}>Keep editing</Button>
+          <Button ref={keep} onClick={s.keep}>
+            Keep editing
+          </Button>
           <Button variant="outline" onClick={s.discardChanges}>
             Confirm discard
           </Button>

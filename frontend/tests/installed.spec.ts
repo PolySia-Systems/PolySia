@@ -145,16 +145,31 @@ test("ordered research survives a denied save and a committed create with a lost
   expect((await snapshot(page)).drafts).toEqual([])
 
   // Real input denial at the installed HTTP boundary. No fabricated response.
+  const answer = page.locator("#draft-answer")
+  const denied = Promise.withResolvers<void>()
   await page.route(
     "**/api/draft",
-    (route) =>
-      route.continue({ headers: { ...route.request().headers(), "content-type": "text/plain" } }),
+    async (route) => {
+      await denied.promise
+      await route.continue({
+        headers: { ...route.request().headers(), "content-type": "text/plain" },
+      })
+    },
     { times: 1 }
   )
   const denial = page.waitForResponse((r) => r.url().endsWith(draft.path))
-  await save.click()
+  await save.press("Enter")
+  try {
+    await expect(save).toBeDisabled()
+    await expect(answer).toBeFocused()
+  } finally {
+    denied.resolve()
+  }
   expect((await denial).status()).toBe(415)
   await expect(page.getByText(/Request rejected/)).toBeVisible()
+  await expect(answer).toBeFocused()
+  await page.keyboard.press("Tab")
+  await expect(save).toBeFocused()
   await expect(name).toHaveValue("Weekly check")
   expect((await snapshot(page)).drafts).toEqual([])
   const reads = () => calls.filter((path) => path === workspace.path).length
@@ -186,6 +201,7 @@ test("ordered research survives a denied save and a committed create with a lost
     gate.resolve()
   }
   await expect(page.getByText(/Readback found the exact inactive draft/)).toBeVisible()
+  await expect(answer).toBeFocused()
   expect(committed).toMatchObject({
     address: aspen,
     revision: 1,
