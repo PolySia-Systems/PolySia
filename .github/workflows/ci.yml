@@ -16,6 +16,7 @@ jobs:
       POLYSIA_PROJECT: polysia-ci
       POLYSIA_TEST_PROJECT: polysia-ci
       POLYSIA_TEST_REVISION: ${{ github.sha }}
+      POLYSIA_PORT: '18765'
       POLYSIA_TEST_URL: http://127.0.0.1:18765
       POLYSIA_TEST_IMAGE: polysia-ci-tests
       POLYSIA_TEST_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
