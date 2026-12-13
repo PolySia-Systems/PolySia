@@ -16,7 +16,7 @@ python3 tools/ops.py install
 
 Interactive Quick Install first verifies a small Rich display against the operator wheel hashes from the release lock. On first use it downloads up to 1.7 MB from the locked PyPI files into the operator’s private cache. Host Python runs the verified wheels directly. The installer continues in plain text if the display is unavailable.
 
-The installer builds the locked runtime, initializes PostgreSQL, provisions local Grafana, starts both application services and checks their release and Shadow readiness. It reports monitoring failures separately. It prints the workspace address. On the owner laptop, open the protected tunnel with `.\tools\connect.ps1 -Server YOUR_HELSINKI_ALIAS`. After an interruption, repeat Quick Install from the same directory using the same project and port. The Grafana port defaults to the workspace port plus one. Set `POLYSIA_MONITOR_PORT` when you need a different loopback port. Use the [staged update and recovery route](docs/recovery.md) to change an existing release.
+The installer builds the locked runtime, initializes PostgreSQL, provisions local Grafana, starts both application services and checks their release and Shadow readiness. It reports monitoring failures separately. It prints the readiness endpoint and monitoring port. On the owner laptop, open the protected tunnel with `.\tools\connect.ps1 -Server YOUR_HELSINKI_ALIAS`. After an interruption, repeat Quick Install from the same directory using the same project and port. The Grafana port defaults to the workspace port plus one. Set `POLYSIA_MONITOR_PORT` when you need a different loopback port. Use the [staged update and recovery route](docs/recovery.md) to change an existing release.
 
 ## Start
 
@@ -24,13 +24,7 @@ The installer builds the locked runtime, initializes PostgreSQL, provisions loca
 2. Read the current task and evidence in [project state](docs/project-state.md).
 3. Develop locally and validate the identified revision on the authorized Helsinki host.
 
-Explore the three public families in **Discovery**, open a trader profile, inspect the history and add up to three traders to a comparison. Choose **Save trader** to keep its observed standing. For a saved Predictions trader, **Open Strategy Builder** opens the draft editor.
-
-In **Saved workspace → Saved traders → Review saved rank**, compare the saved Predictions standing with the latest comparable public read. The page shows the provider window, UTC capture times, and the reason a comparison is available or missing. Refreshing this page leaves strategies and runs unchanged. [Rank comparison contract](docs/api/selection-review.md)
-
-The installed release serves its bundled frontend dependency notices at `/ui/third-party-notices.txt`.
-
-The release image bundles the React and TypeScript workspace. The installed Python development HTTP service serves the bundle and loopback API. If Operations fails to load, open `/health` or run `python3 tools/ops.py status --json` on the host. For a local client build, run `npm ci --engine-strict --ignore-scripts --no-audit --no-fund` followed by `npm run build` inside `frontend/`. [Product architecture](docs/architecture.md)
+Use the private loopback API for Predictions, Combos and Perps standings, wallet evidence, saved research, and inactive drafts. The core also provides the host CLI and Grafana monitoring. The [API contracts](docs/architecture.md#workspace-api-contracts) document routes, scope and receipt semantics. Graphical delivery is a separate assignment.
 
 ## Run the development release
 
@@ -44,25 +38,13 @@ python3 tools/ops.py status --json
 
 Quick Install, setup, start, stop, status and monitoring use the verified display on an unprivileged interactive terminal. Start reads the actual workspace identity and Shadow protection after the services become ready. Backup and restore report progress on stderr and write their JSON receipts on stdout. The privileged updater uses its independent plain display. Use `NO_COLOR=1` for plain output. Read workspace readiness with `python3 tools/ops.py status` and use `status --json` for its machine receipt. After an interruption or a lost receipt, inspect the named project from the same release directory before retrying.
 
-On Windows, run `.\tools\connect.ps1 -Server YOUR_HELSINKI_ALIAS` in PowerShell to keep the owner SSH tunnel connected. Leave that terminal open and use Ctrl+C to disconnect. The launcher retries transient disconnects and checks an existing local workspace. For a single SSH session, forward port 18765 with `ssh -NT -L 127.0.0.1:18765:127.0.0.1:18765 YOUR_HELSINKI_ALIAS`. Open [the local workspace](http://127.0.0.1:18765/) or [operations](http://127.0.0.1:18765/operations). Run `python3 tools/ops.py stop` on the host to stop services and retain data. For diagnosis, use `docker compose ps`, `docker compose logs --tail 60 app` and `python3 tools/ops.py --help` in the same checkout.
+On Windows, run `.\tools\connect.ps1 -Server YOUR_HELSINKI_ALIAS` in PowerShell to keep the owner SSH tunnel connected. Leave that terminal open and use Ctrl+C to disconnect. The launcher retries transient disconnects and checks an existing local workspace. For a single SSH session, forward port 18765 with `ssh -NT -L 127.0.0.1:18765:127.0.0.1:18765 YOUR_HELSINKI_ALIAS`. Read [local readiness and release identity](http://127.0.0.1:18765/health). Run `python3 tools/ops.py stop` on the host to stop services and retain data. For diagnosis, use `docker compose ps`, `docker compose logs --tail 60 app` and `python3 tools/ops.py --help` in the same checkout.
 
-Open **Wallets** to inspect public Predictions positions and valuation. Watching an address keeps a local label and public view. Linked venue accounts and the simulated shared cash balance are separate. If you have a public signer or profile address, open **Find a trading wallet**. Choose **Use this trading wallet** to fill the address, then enter a private label and choose **Save wallet** to keep it. You can also import the public-only laptop record with `python tools/import_watch.py` over the owner SSH tunnel. The view and its source/authority limits are documented in [the account boundary](docs/architecture.md#public-wallets-and-account-authority).
+Wallet reads and watches use public addresses. Authorized operators can import public-only records with `python tools/import_watch.py` over the owner SSH tunnel. Linked venue accounts and simulated cash remain separate. [Account authority](docs/architecture.md#public-wallets-and-account-authority)
 
-Operations and `python3 tools/ops.py status --json` show the installed engine and SDK versions. Release archives embed the source revision. Direct working-copy builds report an unversioned state. [Verify the running revisions and image IDs](docs/project-state.md#foundation-v25-release)
+Read the installed engine, SDK, database schema and revision with `python3 tools/ops.py status --json` or `GET /health`. Release archives embed the source revision. Direct working-copy builds report an unversioned build. [Verify running revisions and image IDs](docs/project-state.md#foundation-v25-release)
 
-Build disposable deployments against a fresh database. Use the [operator guide](docs/recovery.md) for product backup, restore and supported updates.
-
-For an independent Shadow run, open a saved draft and select **Start Shadow**. To sample future public activity, select **Monitor public activity** for that run. **Pause new entries** preserves simulated obligations. Inspect an outcome and its ledger through **Shadow runs** and **Download evidence**. For controlled replay and recovery, use the [Shadow operator commands](#shadow-operator-commands).
-
-For Shared Forward, open **Shadow runs → Shared Shadow accounts** to follow public Predictions activity with two saved **Exit on a later observed sale** strategies. Enter their shared simulated starting cash and per-outcome limit. Creating the account saves those revisions with both strategies paused. **Enable public monitoring** starts observation. Use **Resume entries** separately for each strategy you choose. **Refresh account** shows the recorded poll, positions, recent decisions, fees and available funds. **Stop monitoring and pause entries** stops public observation.
-
-For Recorded Replay, open **Shadow runs → Shared-account replays**, choose two saved strategy revisions, enter one shared starting balance in simulated USD and select the UTC replay start. Upload a local JSON observation file of up to 64 events (256 KiB). Use **Step once** to inspect each reservation and match, or **Run remaining tape** to advance until complete. Each saved replay has a bookmarkable URL. Reopening its page preserves controls and obligations. For the tape format and operator commands, use the [Shadow operator commands](#shadow-operator-commands).
-
-## Reuse observations and review a simulated period
-
-Open **Shadow runs**, inspect a run and choose **Use these observations in a shared replay**. Select a recorded window, two saved strategies following its wallet, and a starting budget. The experiment retains its original observations, input coverage and receipt times. Open **Model and input identity** to check them. Recorded observations advance the settlement clock. Poll-only ticks and observations across unresolved data gaps are excluded.
-
-The same run detail offers a UTC date range report. Compare opening and closing cash, reservations, historical purchase cost, actual simulated shares, settlement and posted returns. The downloaded JSON contains the displayed evidence with its journal ceiling and export time. An inconsistent financial receipt can leave a balance unavailable.
+Independent Shadow, Shared Forward and Recorded Replay keep attributable observations, recorded source coverage, saved draft revisions and UTC journal evidence. Inspect or export through the documented API or the [Shadow operator commands](#shadow-operator-commands). A simulation pause preserves outstanding obligations. UTC period exports retain their journal ceiling and export time. An inconsistent financial receipt can leave a balance unavailable.
 
 ## Shadow operator commands
 
@@ -98,9 +80,9 @@ python3 tools/ops.py shadow joint export "$ACCOUNT" --from 2027-01-15 --through 
 
 ## Download and recover a workspace backup
 
-Open **Operations → Workspace backup → Prepare backup** through the local SSH tunnel. When the receipt appears, select **Download SQL backup** and keep the SHA-256 separately. Save both on an owner-controlled device outside the source host. The unencrypted SQL file contains private workspace settings, selections, watchlists, drafts and simulated financial history. Protect it like the workspace itself.
+Use `python3 tools/maintenance.py backup /private/owner-backups/workspace.sql` from the trusted installation with its source database running and release image built. Keep the receipt and archive in owner-controlled storage outside the host. The private loopback API also streams an archive through authorized `POST /operations/backup` with an empty body and a matching Origin. Verify the byte count and SHA-256 from the response. The unencrypted SQL contains private workspace settings, selections, watchlists, drafts and simulated financial history.
 
-The same archive builder is available while the website is stopped. On the installed Helsinki checkout, use `python3 tools/maintenance.py backup /private/owner-backups/workspace.sql` with the source database running and the release image built. For recovery, copy the owner-held archive to a mode-700 directory outside the checkout, set the file to mode 600 and run `python3 tools/maintenance.py restore /private/owner-backups/workspace.sql --sha256 "$RECEIPT"`. The operator command creates a new database-only project and returns its name. Inspect retained obligations before starting the restored workspace. If interrupted during preparation or download, use **Prepare backup** again. The owner browser holds one bounded archive in memory until the tab closes or a new preparation replaces it. [Backup scope and recovery](docs/recovery.md#restore-into-an-independent-installation)
+For recovery, use `python3 tools/maintenance.py restore /private/owner-backups/workspace.sql --sha256 "$RECEIPT"` with the owner-held archive and digest. The operator command creates a new database-only project and returns its name. Inspect retained obligations before starting the restored workspace. [Backup scope and recovery](docs/recovery.md#restore-into-an-independent-installation)
 
 ## Where each fact belongs
 
@@ -112,13 +94,13 @@ The same archive builder is available while the website is stopped. On the insta
 | [docs/project-state.md](docs/project-state.md) | Current mission, installed target and open gates |
 | [docs/acceptance.md](docs/acceptance.md) | Requirement IDs and scoped evidence status |
 | [docs/technical-baseline.md](docs/technical-baseline.md) | Qualified runtime, compatibility and source limitations |
-| [docs/capabilities.md](docs/capabilities.md) | Task-specific skill/tool choices, provenance and installation proof |
+| [docs/capabilities.md](docs/capabilities.md) | Optional capability discovery and source catalog |
 | [.codex/config.toml](.codex/config.toml) | Project model preferences and support-agent routing |
 | [.codex/agents/polysia-routine-executor.toml](.codex/agents/polysia-routine-executor.toml) | Routine executor role |
 | [.codex/agents/polysia-executor.toml](.codex/agents/polysia-executor.toml) | Complex/core executor role |
 | [.codex/agents/polysia-reviewer.toml](.codex/agents/polysia-reviewer.toml) | Independent reviewer for all due scopes; instructions alone are not a security sandbox |
 
-Third-party skill bodies are not included. Install reviewed, pinned, stage-relevant skills through the supported route; repo-local skill assets normally belong in `.agents/skills/`. Record proven installations in the existing capability lock manifest. Do not install a whole overlapping ecosystem just to complete a checklist.
+Third-party skill bodies are not included. Install reviewed, pinned, stage-relevant skills through the supported route; repo-local skill assets normally belong in `.agents/skills/`. Record the verified choices and versions with the assignment that adopts them. Do not install a whole overlapping ecosystem just to complete a checklist.
 
 ## Delivery order
 

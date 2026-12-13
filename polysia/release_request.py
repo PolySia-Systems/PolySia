@@ -53,5 +53,5 @@ def accept(fields):
         finally:
             os.close(fd)
     except OSError:
-        raise WorkspaceError(503, "The release request could not be saved. Retry from Operations.")
+        raise WorkspaceError(503, "The release request could not be saved. Read back the current release status before retrying.")
     return notice()

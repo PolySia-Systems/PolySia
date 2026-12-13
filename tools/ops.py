@@ -19,16 +19,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 HEALTH_ERRORS = {"unexpected_http_response", "app_unavailable", "unexpected_service",
-                 "database_unavailable", "frontend_incomplete", "schema_missing", "schema_incompatible",
+                 "database_unavailable", "schema_missing", "schema_incompatible",
                  "schema_uninitialized", "schema_mismatch", "runtime_package_missing"}
 
 
 # The host can run independently of application dependencies. Only accept the known
 # diagnostic actions for a health reason; remote text and database output are untrusted.
-SCHEMA_ACTION = "Check the installed schema and release in Operations."
+SCHEMA_ACTION = "Check /health and the installed host status for the schema and release."
 HEALTH_ACTIONS = {
     "database_unavailable": "Check the database service and read back durable state.",
-    "frontend_incomplete": "Check the locked build and its installed assets.",
     "schema_missing": SCHEMA_ACTION,
     "schema_uninitialized": SCHEMA_ACTION,
     "schema_incompatible": SCHEMA_ACTION,
@@ -167,7 +166,7 @@ def check_install(project, port):
     if state.get("error") in ("unexpected_service", "unexpected_http_response"):
         raise InstallError("This port serves another workspace. Check the project and its loopback port.")
     if state.get("ready") and state.get("release", {}).get("source_revision") != revision:
-        raise InstallError("The installed release differs. Use Operations and the staged update route.")
+        raise InstallError("The installed release differs. Read back the installed release and use the staged update route.")
 
     return revision
 
@@ -219,7 +218,7 @@ def verify_install(project, port, revision, state=None):
 
 
 def open_workspace(port):
-    return f"Open http://127.0.0.1:{port}/ through the workspace SSH tunnel."
+    return f"Check http://127.0.0.1:{port}/health through the workspace SSH tunnel."
 
 
 def status_facts(state):
@@ -252,10 +251,10 @@ def returning_command(args, project, port):
                 image = preflight(project, "monitoring", port)
                 result = provision(project, port, image, stop=stopped, quiet=bool(view))
             if stopped:
-                title, action = "Monitoring stopped", "Monitoring data is retained. Open Operations to inspect the workspace."
+                title, action = "Monitoring stopped", "Monitoring data is retained. Check /health or run python3 tools/ops.py status."
             else:
                 monitor_port, _ = result
-                title, action = "Monitoring ready", "Open System Monitoring in Operations through the SSH tunnel."
+                title, action = "Monitoring ready", f"Open Grafana at http://127.0.0.1:{monitor_port}/ through the SSH tunnel."
                 facts.append(("Grafana", f"Loopback port {monitor_port}"))
         elif args.action == "setup":
             setup(project, view)

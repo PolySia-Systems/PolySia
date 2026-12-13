@@ -22,7 +22,3 @@ export async function verifyOrigin(baseURL) {
   if (health.ready !== true) throw new Error("QA workspace is unavailable.");
   if (health.release?.source_revision !== revision) throw new Error("Unexpected QA release revision.");
 }
-
-export default async function verifyTarget(config) {
-  for (const project of config.projects) await verifyOrigin(project.use.baseURL);
-}

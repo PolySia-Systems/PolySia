@@ -1,4 +1,4 @@
-"""Create the same private, consistent Shadow archive for the owner UI and offline operator CLI."""
+"""Private, consistent archive shared by the API and operator CLI."""
 
 from contextlib import contextmanager
 import os

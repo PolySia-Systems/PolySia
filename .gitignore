@@ -15,8 +15,6 @@ node_modules/
 dist/
 build/
 coverage/
-test-results/
-playwright-report/
 
 # Private operational state and bulk artifacts are not project truth in Git.
 runtime-data/
@@ -26,5 +24,3 @@ private-backups/
 
 # Local editors/OS; keep project settings only when intentionally shared.
 .DS_Store
-
-/frontend/src/generated/

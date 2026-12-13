@@ -23,7 +23,7 @@ class RequiredHost(unittest.TestCase):
         ):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
-                shutil.copy("tests/browser/required-host.js", root)
+                shutil.copy("tests/host/required-host.js", root)
                 (root / "package.json").write_text('{"type":"module"}')
                 if source is not None:
                     (root / "sample.test.js").write_text('import test from "node:test";\n' + source)

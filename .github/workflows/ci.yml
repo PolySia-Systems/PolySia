@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, clean-core/retire-legacy-web]
 
 permissions:
   contents: read
@@ -24,11 +24,22 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Check changed lines and export exact installation source
+      - name: Select the disposable project and comparison base
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          git diff --check "$BASE_SHA" HEAD
+          base="$EVENT_BASE_SHA"
+          if [[ ! "$base" =~ ^[0-9a-f]{40}$ || "$base" =~ ^0+$ ]]; then
+            base=$(git rev-parse HEAD^)
+          fi
+          printf 'POLYSIA_BASE_SHA=%s\n' "$base" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_REF" == refs/heads/clean-core/retire-legacy-web ]]; then
+            project="polysia-recovery-qa-${POLYSIA_TEST_REVISION:0:12}"
+            printf 'POLYSIA_PROJECT=%s\nPOLYSIA_TEST_PROJECT=%s\n' "$project" "$project" >> "$GITHUB_ENV"
+          fi
+      - name: Check changed lines and export exact installation source
+        run: |
+          git diff --check "$POLYSIA_BASE_SHA" HEAD
           test "$(git rev-parse HEAD)" = "$POLYSIA_TEST_REVISION"
           mkdir "$RUNNER_TEMP/polysia-release"
           set -o pipefail
@@ -39,22 +50,17 @@ jobs:
           node-version: 26.15.0
           package-manager-cache: false
       - name: Check QA target guard and host operator commands
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           test "$(node --version)" = v26.15.0
-          test "$(npm --version)" = 11.21.3
-          browser="$RUNNER_TEMP/polysia-release/tests/browser"
-          time npm --prefix "$browser" ci --engine-strict --ignore-scripts --no-audit
-          node "$browser/required-host.js"
+          node tests/host/required-host.js
           python3 -m tests.required_unittest tools/tests
-          python3 -m tests.coverage_changes "$BASE_SHA" HEAD "$browser"
+          python3 -m tests.coverage_changes "$POLYSIA_BASE_SHA" HEAD
       - name: Install the release through the ordinary entry
         working-directory: ${{ runner.temp }}/polysia-release
         run: |
           time python3 tools/ops.py install
           python3 tools/ops.py status --json
-          node --input-type=module -e 'import {verifyOrigin} from "./tests/browser/verify-target.js"; await verifyOrigin(process.env.POLYSIA_TEST_URL)'
+          node --input-type=module -e 'import {verifyOrigin} from "./tests/host/verify-target.js"; await verifyOrigin(process.env.POLYSIA_TEST_URL)'
       - name: Prepare offline qualification from the installed application image
         working-directory: ${{ runner.temp }}/polysia-release
         run: |
@@ -68,60 +74,60 @@ jobs:
           time docker build -f tests/Dockerfile --build-context qa-uv=docker-image://polysia-ci-build-uv \
             --build-arg APP_IMAGE=polysia-ci-tested-app -t "$POLYSIA_TEST_IMAGE" .
           docker compose stop shadow-worker
-      - name: Run every deterministic backend case and seed the installed browser journeys
+      - name: Run every deterministic backend case
         working-directory: ${{ runner.temp }}/polysia-release
         run: |
-          qa=(docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app)
-          "${qa[@]}" python -m tests.required_unittest tests
-          "${qa[@]}" python -m tests.seed_joint_ui
-          "${qa[@]}" python -m tests.seed_period_report
-      - name: Prepare installed bundle and Chromium
-        working-directory: ${{ runner.temp }}/polysia-release/tests/browser
-        run: |
-          mkdir -p ../../frontend/dist
-          docker compose --project-directory ../.. cp app:/app/polysia/ui/. ../../frontend/dist/
-          time npx --no-install playwright install --with-deps chromium --only-shell
-      - name: Exercise all required Chromium journeys and reconcile their results
-        working-directory: ${{ runner.temp }}/polysia-release/tests/browser
-        run: |
-          PLAYWRIGHT_JSON_OUTPUT_NAME="$RUNNER_TEMP/collected.json" \
-            npx --no-install playwright test --list --grep '.*' --grep-invert '(?!)' --reporter json
-          PLAYWRIGHT_JSON_OUTPUT_NAME="$RUNNER_TEMP/executed.json" \
-            npm test -- --grep-invert @public-provider --reporter=line,json
-          node required-results.js "$RUNNER_TEMP/collected.json" "$RUNNER_TEMP/executed.json"
+          docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app \
+            python -m tests.required_unittest tests
       - name: Record the tested release and shipped files
         run: |
           cd "$RUNNER_TEMP/polysia-release"
           image=$(docker inspect -f '{{.Image}}' "$(docker compose ps -q app)")
           test "$image" = "$(docker image inspect -f '{{.Id}}' polysia-ci-tested-app)"
-          set -o pipefail
-          for asset in frontend/dist/*; do
-            name=${asset##*/}
-            # The public notice is served as plain text.
-            if [ "$name" = third-party-notices.md ]; then name=third-party-notices.txt; fi
-            curl --noproxy '*' -fsS --max-time 10 "$POLYSIA_TEST_URL/ui/$name" | cmp - "$asset"
-          done
           {
             printf 'run %s\nrevision %s\nimage %s\n' "$POLYSIA_TEST_RUN" "$POLYSIA_TEST_REVISION" "$image"
-            sha256sum frontend/dist/* frontend/package-lock.json tests/browser/package-lock.json uv.lock
+            sha256sum polysia/release.txt pyproject.toml uv.lock
           } > "$RUNNER_TEMP/release-receipt.txt"
+      - name: Verify the installed headless boundary
+        if: github.ref == 'refs/heads/clean-core/retire-legacy-web'
+        working-directory: ${{ runner.temp }}/polysia-release
+        run: |
+          docker compose exec -T app python -c "from pathlib import Path; assert not Path('/app/polysia/ui').exists() and not Path('/app/polysia/static').exists()"
+          for path in / /trader /saved /runs /selection-review /accounts /joint-period /joint-shadow '/joint-shadow?forward' /operations /assets/appearance.js /ui/third-party-notices.txt /static/tokens.css; do
+            code=$(curl --noproxy '*' -sS --max-time 10 -o /dev/null -w '%{http_code}' "$POLYSIA_TEST_URL$path")
+            test "$code" = 404
+          done
+          dashboard="${XDG_STATE_HOME:-$HOME/.local/state}/polysia/$POLYSIA_PROJECT/dashboards/overview.json"
+          python3 - "$dashboard" "$POLYSIA_TEST_URL" <<'PY'
+          import json, sys
+          from pathlib import Path
+          links = json.loads(Path(sys.argv[1]).read_text())["links"]
+          assert any(link["url"] == sys.argv[2] + "/health" for link in links)
+          PY
+      - name: Recover a physical backup in the disposable project
+        if: github.ref == 'refs/heads/clean-core/retire-legacy-web'
+        working-directory: ${{ runner.temp }}/polysia-release
+        run: |
+          set -o pipefail
+          app=$(docker compose ps -q app)
+          worker=$(docker compose ps -aq shadow-worker)
+          db=$(docker compose ps -q db)
+          export POLYSIA_TEST_IMAGE=$(docker inspect -f '{{.Image}}' "$app")
+          export POLYSIA_TEST_DB_ID=$(docker inspect -f '{{.Id}}' "$db")
+          export POLYSIA_RECOVERY_TEST_DB=1
+          python3 tools/ops.py monitoring stop
+          docker compose stop app
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$app")" = 0
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$worker")" = 0
+          python3 -B tools/tests/recovery.py | tee "$RUNNER_TEMP/recovery-receipt.txt"
       - name: Retain the release receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-receipt-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/release-receipt.txt
-          if-no-files-found: error
-          retention-days: 7
-      - name: Retain bounded synthetic failure diagnostics
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: synthetic-failures-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/polysia-release/tests/browser/test-results/explore-offline-*/research-geometry.json
-            ${{ runner.temp }}/polysia-release/tests/browser/test-results/explore-offline-*/research-diff.png
-            ${{ runner.temp }}/polysia-release/tests/browser/test-results/strategy-builder-*/builder-geometry.json
-          if-no-files-found: ignore
+            ${{ runner.temp }}/release-receipt.txt
+            ${{ runner.temp }}/recovery-receipt.txt
+          if-no-files-found: error
           retention-days: 7
       - name: Release CI resources
         if: always()
@@ -129,8 +135,8 @@ jobs:
           release="$RUNNER_TEMP/polysia-release"
           if [ -f "$release/deploy/monitoring/compose.yaml" ]; then
             POLYSIA_MONITOR_PORT=18766 \
-            POLYSIA_MONITOR_SECRET="${XDG_STATE_HOME:-$HOME/.local/state}/polysia/polysia-ci/grafana-password" \
-              docker compose --env-file /dev/null -p polysia-ci-monitor -f "$release/deploy/monitoring/compose.yaml" down --volumes
+            POLYSIA_MONITOR_SECRET="${XDG_STATE_HOME:-$HOME/.local/state}/polysia/$POLYSIA_PROJECT/grafana-password" \
+              docker compose --env-file /dev/null -p "$POLYSIA_PROJECT-monitor" -f "$release/deploy/monitoring/compose.yaml" down --volumes
           fi
           if [ -f "$release/compose.yaml" ]; then
             docker compose --project-directory "$release" down --volumes

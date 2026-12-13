@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 import test from "node:test";
-import verifyTarget from "./verify-target.js";
+import {verifyOrigin} from "./verify-target.js";
 
 test("the installed-suite entry reads only the intended ready Shadow release", {plan:16}, async t => {
   const project = "polysia-gates-qa", revision = "a".repeat(40);
@@ -19,8 +19,8 @@ test("the installed-suite entry reads only the intended ready Shadow release", {
   }).listen(0, "127.0.0.1");
   t.after(() => server.close());
   await once(server, "listening");
-  const config = {projects:[{use:{baseURL:"http://127.0.0.1:" + server.address().port}}]};
-  await verifyTarget(config);
+  const baseURL = "http://127.0.0.1:" + server.address().port;
+  await verifyOrigin(baseURL);
   for (const [field, value, reason] of [
     ["application", "other", /application identity/], ["mode", "live", /Shadow mode/],
     ["live_enabled", true, /explicitly disabled/], ["live_enabled", undefined, /explicitly disabled/],
@@ -28,16 +28,16 @@ test("the installed-suite entry reads only the intended ready Shadow release", {
     ["ready", false, /unavailable/], ["release", {source_revision:"f".repeat(40)}, /release revision/],
   ]) {
     body = JSON.stringify({...healthy, [field]:value});
-    await t.assert.rejects(verifyTarget(config), reason);
+    await t.assert.rejects(verifyOrigin(baseURL), reason);
   }
   body = "{";
-  await t.assert.rejects(verifyTarget(config), SyntaxError);
+  await t.assert.rejects(verifyOrigin(baseURL), SyntaxError);
   status = 503;
-  await t.assert.rejects(verifyTarget(config), /readiness request failed/);
+  await t.assert.rejects(verifyOrigin(baseURL), /readiness request failed/);
   const before = requests.length;
   for (const protectedProject of ["polysia-dev", "polysia-r-fixture-qa", "polysia-private", ""]) {
     process.env.POLYSIA_TEST_PROJECT = protectedProject;
-    await t.assert.rejects(verifyTarget(config), /exact disposable QA project/);
+    await t.assert.rejects(verifyOrigin(baseURL), /exact disposable QA project/);
   }
   t.assert.equal(requests.length, before);
   t.assert.ok(requests.every(([method, path]) => method === "GET" && path === "/health"));

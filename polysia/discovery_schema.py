@@ -339,7 +339,7 @@ def update_settings(body):
         current = db.execute("SELECT period,preferences FROM discovery_settings WHERE singleton AND revision=%s "
                              "FOR UPDATE", (revision,)).fetchone()
         if not current:
-            raise WorkspaceError(409, "Settings changed in another view. Reload your workspace.")
+            raise WorkspaceError(409, "Settings revision changed. Read back the current settings before retrying.")
         period = period_value(body.get("period", current[0]))
         prefs = current[1] | updates
         for field in ("budget_usd","entry_usd"):

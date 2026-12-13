@@ -1,9 +1,8 @@
-"""Report lexical Python declarations, Node titles and collected browser cases for review."""
+"""Report lexical Python declarations and native Node cases for review."""
 
 import ast
 from hashlib import sha256
 from io import BytesIO
-import json
 from pathlib import Path
 import re
 import subprocess
@@ -38,35 +37,29 @@ def python_declarations(source):
     return declarations
 
 
-def browser_cases(suites, parents=()):
-    for suite in suites:
-        path = (*parents, suite["title"])
-        for spec in suite["specs"]:
-            for test in spec["tests"]:
-                yield (spec["file"], *path, spec["title"], test["projectId"]), tuple(sorted(spec["tags"]))
-        yield from browser_cases(suite.get("suites", []), path)
-
-
-def inventory(root, cli):
+def host_cases(root):
+    folder = root / "tests/host"
+    paths = list(folder.glob("*.test.js"))
+    if not folder.exists():
+        # Before the host harness moved, only this file covered the native host target.
+        paths = list((root / "tests/browser").glob("verify-target.test.js"))
     cases = {}
+    for path in sorted(paths):
+        source = path.read_text(encoding="utf-8")
+        for title, plan in re.findall(r'\btest\("([^"\\]+)", \{plan:([1-9]\d*)[,}]', source):
+            identity = ("tests/host/" + path.name, title)
+            if identity in cases:
+                raise ValueError(f"Duplicate native host case {identity}")
+            cases[identity] = int(plan)
+    return cases
+
+
+def inventory(root):
+    cases = host_cases(root)
     for folder in ("tests", "tools/tests"):
         for path, _ in sources(root / folder):
             for name, bodies in python_declarations(path.read_bytes()).items():
                 cases[path.relative_to(root).as_posix(), name] = bodies
-    browser = root / "tests/browser"
-    for path in browser.glob("*.test.js"):
-        for name in re.findall(r'^test\("([^"\\]+)",', path.read_text(encoding="utf-8"), re.MULTILINE):
-            cases[path.name, name] = ()
-    result = subprocess.run(["node", str(cli), "test", "--list", "--grep", ".*",
-                             "--grep-invert", "(?!)", "--reporter=json"],
-                            cwd=browser, check=True, stdout=subprocess.PIPE, timeout=60)
-    receipt = json.loads(result.stdout)
-    if receipt["errors"] or not receipt["suites"]:
-        raise ValueError("Incomplete Playwright discovery")
-    for identity, tags in browser_cases(receipt["suites"]):
-        if identity in cases:
-            raise ValueError(f"Duplicate browser case {identity}")
-        cases[identity] = tags
     return cases
 
 
@@ -76,22 +69,22 @@ def changes(before, after):
             yield key, before.get(key), after.get(key)
 
 
-def revision(ref, browser):
+def revision(ref):
     sha = subprocess.check_output(["git", "rev-parse", "--verify", "--end-of-options", ref + "^{commit}"],
                                   text=True).strip()
     archive = subprocess.check_output(["git", "archive", "--format=zip", sha, "tests", "tools/tests"])
-    with TemporaryDirectory(dir=browser) as directory:
+    with TemporaryDirectory() as directory:
         with ZipFile(BytesIO(archive)) as source:
             source.extractall(directory)
-        cases = inventory(Path(directory), browser / "node_modules/@playwright/test/cli.js")
-    print(sha, len(cases), "source and collected identities (Python declarations, Node titles, Playwright cases)")
+        cases = inventory(Path(directory))
+    print(sha, len(cases), "required identities (Python declarations and native Node plans)")
     return sha, cases
 
 
 if __name__ == "__main__":
-    base, head, directory = sys.argv[1:]
-    old, before = revision(base, Path(directory).resolve())
-    new, after = revision(head, Path(directory).resolve())
+    base, head = sys.argv[1:]
+    old, before = revision(base)
+    new, after = revision(head)
     for key, previous, current in changes(before, after):
         print("REVIEW", key, previous, "->", current)
     print("Independently map removals, renames, exclusions and changed guarantees.")

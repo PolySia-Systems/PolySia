@@ -520,9 +520,9 @@
   ],
   "links": [
     {
-      "title": "Return to PolySia Operations",
+      "title": "Check PolySia health",
       "type": "link",
-      "url": "http://127.0.0.1:${POLYSIA_PORT}/operations",
+      "url": "http://127.0.0.1:${POLYSIA_PORT}/health",
       "targetBlank": true,
       "includeVars": false,
       "keepTime": false
@@ -582,7 +582,7 @@
         "expr": "group by (service_name, service_version) (polysia_runtime_collecting_ratio{deployment_environment_name=\"${POLYSIA_PROJECT}\",service_version=~\"${release:regex}\"}) unless group by (service_name, service_version) (polysia_runtime_collecting_ratio{deployment_environment_name=\"${POLYSIA_PROJECT}\",service_version=~\"${release:regex}\"} offset 1m)",
         "step": "60s",
         "titleFormat": "Release collection appeared",
-        "textFormat": "{{service_name}} \u00b7 {{service_version}}. First observed after a one-minute gap; confirm readiness in Operations."
+        "textFormat": "{{service_name}} \u00b7 {{service_version}}. First observed after a one-minute gap; confirm readiness through /health or operator status."
       }
     ]
   }
