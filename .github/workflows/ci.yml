@@ -60,6 +60,23 @@ jobs:
           time python3 tools/ops.py install
           python3 tools/ops.py status --json
           node --input-type=module -e 'import {verifyOrigin} from "./tests/host/verify-target.js"; await verifyOrigin(process.env.POLYSIA_TEST_URL)'
+      - name: Exercise installed Discovery with isolated API observations
+        working-directory: ${{ runner.temp }}/polysia-release/frontend
+        run: |
+          npm install --prefix "$RUNNER_TEMP/npm" --no-fund --no-audit --ignore-scripts npm@12.2.3
+          export PATH="$RUNNER_TEMP/npm/node_modules/.bin:$PATH"
+          test "$(npm --version)" = 12.2.3
+          npm ci --no-fund --no-audit --ignore-scripts
+          npm run lint
+          npm run typecheck
+          mkdir dist
+          docker compose -f ../compose.yaml cp app:/app/polysia/ui/. "$PWD/dist/"
+          node node_modules/@playwright/test/cli.js install --with-deps chromium --only-shell
+          npm test
+          find dist -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/assets.txt"
+          mkdir "$RUNNER_TEMP/discovery"
+          find test-results -name '*.png' -exec cp {} "$RUNNER_TEMP/discovery" \;
+          test -s "$RUNNER_TEMP/discovery/desktop-dark.png" && test -s "$RUNNER_TEMP/discovery/phone-light.png"
       - name: Prepare offline qualification from the installed application image
         working-directory: ${{ runner.temp }}/polysia-release
         run: |
@@ -85,13 +102,15 @@ jobs:
           test "$image" = "$(docker image inspect -f '{{.Id}}' polysia-ci-tested-app)"
           {
             printf 'run %s\nrevision %s\nimage %s\n' "$POLYSIA_TEST_RUN" "$POLYSIA_TEST_REVISION" "$image"
-            sha256sum polysia/release.txt pyproject.toml uv.lock
+            sha256sum polysia/release.txt pyproject.toml uv.lock frontend/package-lock.json
+            cat "$RUNNER_TEMP/assets.txt"
           } > "$RUNNER_TEMP/release-receipt.txt"
-      - name: Verify the installed headless boundary
+      - name: Verify the installed graphical boundary and retired paths
         working-directory: ${{ runner.temp }}/polysia-release
         run: |
-          docker compose exec -T app python -c "from pathlib import Path; assert not Path('/app/polysia/ui').exists() and not Path('/app/polysia/static').exists()"
-          for path in / /trader /saved /runs /selection-review /accounts /joint-period /joint-shadow '/joint-shadow?forward' /operations /assets/appearance.js /ui/third-party-notices.txt /static/tokens.css; do
+          docker compose exec -T app python -c "from pathlib import Path; assert Path('/app/polysia/ui/index.html').is_file() and not Path('/app/polysia/static').exists()"
+          curl --noproxy '*' -fsS --max-time 10 "$POLYSIA_TEST_URL/" | cmp - frontend/dist/index.html
+          for path in /assets/missing-12345678.js /trader /saved /runs /selection-review /accounts /joint-period /joint-shadow '/joint-shadow?forward' /operations /assets/appearance.js /ui/third-party-notices.txt /static/tokens.css; do
             code=$(curl --noproxy '*' -sS --max-time 10 -o /dev/null -w '%{http_code}' "$POLYSIA_TEST_URL$path")
             test "$code" = 404
           done
@@ -130,6 +149,7 @@ jobs:
           path: |
             ${{ runner.temp }}/release-receipt.txt
             ${{ runner.temp }}/recovery-receipt.txt
+            ${{ runner.temp }}/discovery/*.png
           if-no-files-found: error
           retention-days: 7
       - name: Release CI resources

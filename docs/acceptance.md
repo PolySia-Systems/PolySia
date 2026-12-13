@@ -7,7 +7,7 @@
 | ID | Contract | First due / completion scope | Result | Observed scope and remaining gate |
 | --- | --- | --- | --- | --- |
 | G00 | Fresh foundation and independent-review check | M0 | verified | A new reviewer reproduced the documented development workflow, correlated a private diagnostic and accepted the frozen research release. |
-| Q01 | Brand and rendered quality | M1 reference journey; every later offered screen/mode | pending successor | Successor rendered behavior, independent review and representative human feedback are due. |
+| Q01 | Brand and rendered quality | M1 reference journey; every later offered screen/mode | pending | [Discovery candidate](#discovery-foundation), independent review and representative human feedback remain distinct. |
 | Q02 | Operator CLI | First delivered operator command; maintenance coverage by M5 | partial | Locked setup, status, Shadow, backup and staged-update commands. Installed interactive terminal, machine output and independent plain recovery have scoped operator evidence. |
 | A01 | Real discovery | M1 supported Predictions journey; remaining discovery/beginner scope tracked through M5 | partial | Public ranked and unranked lookup, three-family standings, Predictions budget assessment, selection and exact draft handoff. Coverage is confined to the evaluated wallets. |
 | A02 | Builder and run lifecycle | M1 draft/preview; M2/M3 supported run/account lifecycle | partial | Saved revision, faithful preview, activation and supported independent/shared Shadow lifecycle. Live and private-account lifecycle remain due. |
@@ -29,6 +29,32 @@
 | A18 | Execution continuity | M0 and every meaningful handoff | partial | Previously exercised fresh-context continuation and recovery apply to their recorded revisions. Independently exercise the new canonical path on the applicable candidate. |
 | A19 | Trusted acceptance and input boundaries | M0 harness; financial effect boundary before M4 | partial | Provider text remained outside authority in controlled checks; protected GitHub check and owner scope. Private consent and funded action remain separate gates. |
 
+
+## Discovery foundation
+
+The owner-adopted graphical directive §§1–4 and 8.3 (input SHA-256 `13cce9e11e5d113874fd0671537f1413db8dbe21768478ae9480d0d8f3c68346`) supplies these Q01/A10 observations. Use the [current grant](project-state.md#current-source-and-continuation). The [browser cases](../frontend/tests/discovery.spec.ts) and installed Repository check supply reproducible evidence. Judge the actual running product and raw evidence independently. An automated pass alone cannot close these rows.
+
+| ID | Deciding evidence and limits |
+| --- | --- |
+| B01.1 | Compare base, preset and provenance below, [official artwork](../brand/README.md), [lock](../frontend/package-lock.json), licenses and clean build. Vite emits bundled notices with the source, font and CSS licenses at `/notices.txt`. |
+| B01.2 | [Installed root](architecture.md#discovery-delivery), real shadcn components and two validated reads. CI targets the verified QA document and substitutes test observations at the request boundary. No provider, persistence or full journey claim. |
+| B01.3 | The shared-token browser case changes primary ink and typeface across navigation, the sorted heading and inspected rank, then checks restoration. |
+| B01.4 | Review the complete 1440 and 390 views in both themes, chart, comparison and degraded states. Chromium evidence includes 375 touch, 320 reflow and doubled root text. The visual verdict remains open. |
+| B01.5 | [UX01, 05, 10–13, 15 and read boundaries](product-interaction-requirements.md) apply to visible behavior. Probe full addresses, exact signs and scale, fractional timestamps, scope, caps, selection, cursor, stale and late responses. No saved selection, account, actionable offer or new metric. |
+| B01.6 | Keyboard, Escape, return focus, forced colors, motion, touch, theme, target and axe checks cover the exercised paths. No physical-device, screen reader, representative human or full conformance claim. Appearance reads the workspace default and offers a tab override. Durable writes and preference reconciliation belong to Block 02. |
+| B01.7 | Practical skill use and limits below. |
+| B01.8 | Open until a fresh reviewer examines the exact running candidate, raw artifacts, failure recovery and current source. Reconcile CI, immutable target and the renamed health case below. |
+| B01.9 | Pending after B01.8. The owner personally judges desktop and phone in Light and Dark. A veto requires changes. Acceptance alone grants no later assignment. |
+
+### Source and decisions
+
+Use the [official Vite template](https://github.com/shadcn-ui/ui/tree/c666d3cf934de461faf5ebfb24717cf06ab3bbd5/templates/vite-app) and [official skill](https://github.com/shadcn-ui/ui/tree/c666d3cf934de461faf5ebfb24717cf06ab3bbd5/skills/shadcn). The original initialization was `shadcn@4.24.1 init --preset b7BFbMxKy --template vite --base base --no-monorepo -y`. The resolved single app uses Base UI, Nova, Mist, Blue, Mist charts, Inter with inherited heading, Lucide, default radius, default menu color and subtle accent. [Registry configuration](../frontend/components.json) and [semantic CSS](../frontend/src/index.css) retain the adopted identity. Dark surfaces use the suggested Midnight, Graphite and Silver. Selection is blue. Signed performance, warnings and brand artwork have separate roles.
+
+The skill guided preset decoding, project inspection, registry source and dry-run checks before adding the table, chart, sheet, checkbox, toggle group, select, skeleton and supporting primitives. [Base Nova dashboard-01](https://ui.shadcn.com/r/styles/base-nova/dashboard-01.json) supplied the table and chart composition. The retained v9 table uses wallet IDs and controlled selection. The chart uses server ranks and a separate metric switch. Document sorting, dragging, sample records, example navigation and their dependencies have no product role. Use the lock and committed source for builds.
+
+[Taste 2.5.1](https://github.com/Leonxlnx/taste-skill/tree/952435f63acece7d2fcb4b4d3c1786c1c43603e0) guided the rendered pass. Replaced generic summaries with ranked evidence, aligned numeric columns, moved selected values into view and separated mobile scope, view and ordering. Build Web Apps contributed layout and readability checks only. Impeccable and UI/UX Pro Max overlapped that critique. Product Design was unavailable in the active skill inventory. No second design source, mockup or finish hook.
+
+The existing `Archive.test_headless_health_and_retired_routes` becomes `Archive.test_installed_discovery_health_and_retired_routes`. Health, release status, method and retired route assertions remain. Only the root changes from absent to installed, with missing assets and traversal still rejected. The CI absence assertion now verifies the installed entry and asset boundary. Host guard, deterministic suites, monitoring and recovery remain required.
 
 ## Foundation qualification
 

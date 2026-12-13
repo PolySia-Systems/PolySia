@@ -1,0 +1,333 @@
+import { test, expect, type Page, type TestInfo } from "@playwright/test"
+import { AxeBuilder } from "@axe-core/playwright"
+
+const sample = "http://127.0.0.1:18791"
+const board = /\/api\/explore-board\?/
+const button = (p: Page, name: string) =>
+  p.getByRole("button", { name, exact: !name.startsWith("Inspect ") })
+const table = (p: Page) => p.getByRole("table", { name: "Trader rankings" })
+const option = async (p: Page, label: string, name: string) => {
+  await p.getByRole("combobox", { name: label }).click()
+  await p.getByRole("option", { name, exact: true }).click()
+}
+async function capture(p: Page, info: TestInfo, id: string) {
+  await p.evaluate(() => document.fonts.ready)
+  await p.screenshot({
+    path: info.outputPath(id + ".png"),
+    animations: "disabled",
+    fullPage: !(await p.getByRole("dialog").isVisible()),
+  })
+}
+async function accessible(p: Page) {
+  const { violations } = await new AxeBuilder({ page: p })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+    .analyze()
+  expect(
+    violations.map((v) => [v.id, v.nodes.slice(0, 3).map((n) => n.target + " " + n.failureSummary)])
+  ).toEqual([])
+}
+async function reflow(p: Page) {
+  expect(
+    await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+  ).toBeLessThanOrEqual(1)
+  const controls = p.locator(
+    "button:visible, [role=combobox]:visible, .row-check:visible, header a:visible, [role=option]:visible"
+  )
+  expect(
+    await controls.evaluateAll((els) =>
+      els.flatMap((el) => {
+        const { x, width, height } = el.getBoundingClientRect()
+        if (width >= 43.99 && height >= 43.99 && x >= -1 && x + width <= innerWidth + 1) return []
+        return [[el.getAttribute("aria-label") || el.textContent, width, height, x]]
+      })
+    )
+  ).toEqual([])
+}
+test.beforeEach(async ({ page, baseURL }) => {
+  page.on("pageerror", (error) => {
+    throw error
+  })
+  // Keep the installed document, scripts, fonts and navigation intact. No provider or writer.
+  await page.route("**/*", async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    expect(request.method()).toBe("GET")
+    expect(url.origin).toBe(baseURL)
+    if (!url.pathname.startsWith("/api/")) return route.continue()
+    expect(["/api/workspace", "/api/explore-board"]).toContain(url.pathname)
+    const response = await page.request.get(sample + url.pathname + url.search)
+    return route.fulfill({ response })
+  })
+})
+test("ordinary entry serves the installed product, assets and licenses", async ({
+  page,
+  request,
+}) => {
+  const response = await page.goto("/")
+  expect(response?.status()).toBe(200)
+  expect(response?.headers()["cache-control"]).toContain("no-store")
+  await expect(table(page)).toBeVisible()
+  const src = await page.locator("script[src]").getAttribute("src")
+  expect(src).toMatch(/^\/assets\/index-[\w-]{8,}\.js$/)
+  const script = await request.get(src!)
+  expect(script.ok()).toBeTruthy()
+  expect(await script.text()).not.toContain("Northstar")
+  if (process.env.POLYSIA_TEST_URL) {
+    const tag = script.headers().etag
+    expect(tag).toMatch(/^"[0-9a-f]{64}"$/)
+    expect((await request.get(src!, { headers: { "If-None-Match": tag } })).status()).toBe(304)
+  }
+  const notices = await (await request.get("/notices.txt")).text()
+  for (const product of [
+    "shadcn/ui",
+    "Inter Variable",
+    "@base-ui/react",
+    "recharts",
+    "react-dom",
+    "Tailwind CSS",
+  ])
+    expect(notices).toContain(product)
+  expect((await request.get("/assets/missing-12345678.js")).status()).toBe(404)
+})
+for (const appearance of ["Light", "Dark"]) {
+  for (const size of ["desktop", "phone"]) {
+    test(size + " " + appearance + " rankings and chart", async ({ page }, info) => {
+      const phone = size === "phone"
+      if (phone) await page.setViewportSize({ width: 390, height: 844 })
+      await page.emulateMedia({ colorScheme: appearance === "Dark" ? "light" : "dark" })
+      await page.goto("/")
+      await expect(table(page)).toBeVisible()
+      await option(page, "Appearance", appearance)
+      const id = size + "-" + appearance.toLowerCase()
+      await expect(page.locator("html")).toHaveCSS("color-scheme", appearance.toLowerCase())
+      await expect(page.locator(".brand img:visible")).toHaveJSProperty("complete", true)
+      expect(
+        await page
+          .locator(".brand img:visible")
+          .evaluate((e) => (e as HTMLImageElement).naturalWidth)
+      ).toBeGreaterThan(0)
+      const bars = page.locator(".recharts-bar-rectangle")
+      if (!phone) await expect(bars).toHaveCount(12)
+      await capture(page, info, id)
+      await reflow(page)
+      await accessible(page)
+      if (phone) await button(page, "Chart").click()
+      await expect(bars).toHaveCount(12)
+      await bars.nth(2).click()
+      await expect(page.getByRole("complementary")).toContainText("Quasar")
+      await page
+        .getByRole("group", { name: "Chart metric" })
+        .getByRole("button", { name: "Volume" })
+        .click()
+      await expect(page.getByText("Volume in shares · This page only")).toBeVisible()
+      await expect(page.getByText("Rank by PnL", { exact: true })).toBeVisible()
+      if (phone) await capture(page, info, id + "-chart")
+      await reflow(page)
+      await button(page, "How rankings work").click()
+      const dialog = page.getByRole("dialog")
+      await expect(dialog).toContainText("14:32:18.001002 UTC")
+      await expect(dialog).toContainText("Unavailable")
+      await expect(dialog).toHaveCSS("color-scheme", appearance.toLowerCase())
+      await expect(dialog).toHaveCSS("opacity", "1")
+      await accessible(page)
+      await page.keyboard.press("Escape")
+      await expect(button(page, "How rankings work")).toBeFocused()
+    })
+  }
+}
+test("system changes, shared tokens and restoration", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
+  await page.goto("/")
+  await expect(table(page)).toBeVisible()
+  const root = page.locator("html")
+  await expect(root).toHaveCSS("color-scheme", "dark")
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" })
+  await expect(root).toHaveCSS("color-scheme", "light")
+  const consumers = page.locator("nav [aria-current],.metric-heading[aria-disabled=true],.rank")
+  const styles = () =>
+    consumers.evaluateAll((els) =>
+      els.map((el) => {
+        const { color, fontFamily } = getComputedStyle(el)
+        return [color, fontFamily]
+      })
+    )
+  const before = await styles()
+  expect(before).toHaveLength(3)
+  const probe = await page.addStyleTag({
+    content: ":root { --primary:#85169c; --typeface:monospace; }",
+  })
+  await expect.poll(styles).toEqual(Array(3).fill(["rgb(133, 22, 156)", "monospace"]))
+  await probe.evaluate((node) => (node as Element).remove())
+  await expect.poll(styles).toEqual(before)
+  await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" })
+  await button(page, "Inspect Quasar").focus()
+  await page.keyboard.press("Enter")
+  await expect(button(page, "Inspect Quasar")).toBeFocused()
+  await expect(page.locator("aside")).toContainText("Quasar")
+  await expect(button(page, "Inspect Quasar")).toHaveCSS("outline-style", "solid")
+  expect(
+    await button(page, "Refresh rankings").evaluate((e) =>
+      parseFloat(getComputedStyle(e).transitionDuration)
+    )
+  ).toBeLessThan(0.001)
+})
+test("keyboard and wallet selection stay scoped through pagination and history", async ({
+  page,
+}, info) => {
+  await page.goto("/")
+  await expect(table(page)).toBeVisible()
+  await page.keyboard.press("Tab")
+  await expect(page.getByText("Skip to rankings")).toBeFocused()
+  await page.keyboard.press("Enter")
+  const first = page.getByRole("checkbox", { name: "Compare Northstar" })
+  await first.focus()
+  await page.keyboard.press("Space")
+  await expect(first).toBeChecked()
+  await expect(first).toBeFocused()
+  await button(page, "Next page").click()
+  await expect(table(page)).toContainText("−0.00000001")
+  await expect(table(page)).toContainText("0.00")
+  await page.getByRole("checkbox", { name: "Compare Nadir" }).click()
+  await button(page, "Compare 2 selected traders").click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog).toContainText(/Northstar.*Nadir/)
+  await expect(dialog.locator("code")).toHaveCount(2)
+  await capture(page, info, "two-traders")
+  await page.keyboard.press("Escape")
+  await expect(button(page, "Compare 2 selected traders")).toBeFocused()
+  await button(page, "Previous page").click()
+  await expect(first).toBeChecked()
+  await page.goForward()
+  await expect(page.getByRole("checkbox", { name: "Compare Nadir" })).toBeChecked()
+  await button(page, "Combos").click()
+  await expect(page.getByText(/another scope/)).toBeVisible()
+  await expect(table(page).getByRole("columnheader", { name: /Volume/ })).toHaveCount(0)
+  await button(page, "Perps").click()
+  await expect(table(page)).toContainText("USD notional")
+  await expect(table(page)).not.toContainText("USDC")
+  await button(page, "Reset filters").click()
+  await expect(first).toBeChecked()
+})
+test("stale, unavailable, empty, retry and expired cursor recovery", async ({ page }, info) => {
+  await page.goto("/")
+  await option(page, "Category", "Esports")
+  await expect(page.getByText(/Stale evidence/)).toBeVisible()
+  await expect(table(page)).toContainText("—")
+  await option(page, "Period", "Day")
+  await expect(page.getByText("No traders in this ranking")).toBeVisible()
+  await expect(button(page, "Compare 0 selected traders")).toBeDisabled()
+  await page.getByRole("main").getByRole("button", { name: "Reset filters" }).last().click()
+  await expect(table(page)).toContainText("Northstar")
+  await page.route(board, (r) => r.fulfill({ status: 503 }), { times: 1 })
+  await button(page, "Refresh rankings").click()
+  await expect(page.getByRole("alert")).toContainText("Showing the last verified page")
+  await expect(table(page)).toContainText("Northstar")
+  await capture(page, info, "last-verified")
+  await button(page, "Retry").click()
+  await expect(page.getByRole("alert")).toHaveCount(0)
+  await page.goto("/?cursor=expired")
+  await expect(page.getByRole("alert")).toContainText("expired")
+  await button(page, "First page").click()
+  await expect(table(page)).toBeVisible()
+})
+
+test.describe("touch and narrow layouts", () => {
+  test.use({ hasTouch: true, viewport: { width: 375, height: 812 } })
+  test("touch, close, full address, denied copy and comparison limit", async ({ page }, info) => {
+    await page.goto("/")
+    await button(page, "Inspect Northstar").tap()
+    const dialog = page.getByRole("dialog")
+    await expect(dialog.locator("code")).toHaveText(/^0x[0-9a-f]{40}$/)
+    await capture(page, info, "phone-details")
+    await button(page, "Add to comparison").tap()
+    await button(page, "Close").tap()
+    await expect(dialog).toHaveCount(0)
+    await expect(page.getByRole("checkbox", { name: "Compare Northstar" })).toBeChecked()
+    await page.getByRole("checkbox", { name: "Compare Quasar" }).tap()
+    await page.getByRole("checkbox", { name: "Compare Atlas Capital" }).tap()
+    await expect(page.getByRole("checkbox", { name: "Compare Tidal" })).toBeDisabled()
+    await button(page, "Compare 3 selected traders").tap()
+    await capture(page, info, "phone-comparison")
+    await expect(dialog.locator("code")).toHaveCount(3)
+    await button(page, "Remove Northstar").tap()
+    await expect(dialog.locator("code")).toHaveCount(2)
+    await button(page, "Close").tap()
+    await expect(page.getByRole("checkbox", { name: "Compare Tidal" })).toBeEnabled()
+    await button(page, "Inspect Tidal").tap()
+    await page.context().grantPermissions([])
+    await button(page, "Copy full wallet address").tap()
+    await expect(dialog.getByRole("status")).toContainText("Select the full address")
+  })
+  test("extreme decimals, fractional clock, 320 reflow and doubled text", async ({
+    page,
+  }, info) => {
+    await page.route(board, async (r) => {
+      const samplePage = await page.request.get(
+        sample + new URL(r.request().url()).pathname + new URL(r.request().url()).search
+      )
+      const json = await samplePage.json()
+      json.rows[0].pnl = "90071992547409931234.0100"
+      json.rows[0].name = "Long Research Wallet Name " + "A".repeat(55)
+      json.observed_at = "2026-12-10T20:00:00.001002+03:30"
+      await r.fulfill({ json })
+    })
+    await page.setViewportSize({ width: 320, height: 740 })
+    await page.goto("/")
+    await expect(table(page)).toContainText("+90,071,992,547,409,931,234.0100")
+    await expect(page.getByRole("time")).toContainText("16:30 UTC")
+    await reflow(page)
+    await capture(page, info, "extreme-320")
+    await button(page, "How rankings work").tap()
+    await expect(page.getByRole("dialog")).toContainText("16:30:00.001002 UTC")
+    await button(page, "Close").tap()
+    await page.setViewportSize({ width: 720, height: 780 })
+    await page.addStyleTag({ content: "html {font-size:200%}" })
+    await capture(page, info, "double-text")
+    await reflow(page)
+  })
+})
+
+test("malformed evidence, late response, denied read and recovery", async ({ page }, info) => {
+  const pending = Promise.withResolvers<void>()
+  await page.route(
+    board,
+    async (r) => {
+      await pending.promise
+      await r.fallback()
+    },
+    { times: 1 }
+  )
+  const first = page.waitForRequest(board)
+  await page.goto("/")
+  await first
+  await expect(page.getByText("Loading rankings").first()).toBeVisible()
+  await capture(page, info, "loading")
+  await button(page, "Perps").click()
+  await expect(table(page)).toContainText("USD notional")
+  pending.resolve()
+  await option(page, "Period", "Month")
+  await expect(table(page)).toContainText("USD notional")
+  await expect(page).toHaveURL(/period=month/)
+  for (const kind of ["wrongScope", "badAddress", "denied"]) {
+    await page.route(
+      board,
+      async (r) => {
+        if (kind === "denied") return r.fulfill({ status: 403 })
+        const url = new URL(r.request().url())
+        const json = await (await page.request.get(sample + url.pathname + url.search)).json()
+        if (kind === "badAddress") json.rows[0].address = "0x1"
+        else json.period = "day"
+        json.rows[0].name = "Unverified"
+        return r.fulfill({ json })
+      },
+      { times: 1 }
+    )
+    await button(page, "Refresh rankings").click()
+    await expect(page.getByRole("alert")).toContainText(
+      kind === "denied" ? "Access denied" : "verified"
+    )
+    await expect(table(page)).not.toContainText("Unverified")
+    await button(page, "Retry").click()
+    await expect(page.getByRole("alert")).toHaveCount(0)
+  }
+})

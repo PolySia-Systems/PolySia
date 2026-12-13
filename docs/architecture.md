@@ -12,6 +12,14 @@ Use one portable, self-hosted modular application with a supervised execution wo
 
 The [installed HTTP service](../polysia/web.py) serves authoritative readiness, the private loopback API and streamed backup. Compose publishes it on host loopback for the owner SSH tunnel. The Python runtime and supervised Shadow worker operate headlessly. An external integration, cloud account, paid ingestion or funded action requires its own authority. [Current state](project-state.md)
 
+### Discovery delivery
+
+The Node stage builds [one Vite entry](../frontend/index.html). Only the packaged files enter the Python image. [Graphical delivery](../polysia/graphical.py) permits the local root, notices and fingerprinted asset types. HTML is uncached and static assets revalidate by content digest. API, health, backup and retired paths keep their distinct handlers and failure semantics. The isolated [preview](../tests/discovery_preview.py) lives outside the application image.
+
+[App](../frontend/src/App.tsx) owns navigation, history, appearance and page composition. [Shared tokens](../frontend/src/index.css) style the application and portals. [Discovery layout](../frontend/src/discovery.css) owns the responsive reading order. Small adaptations to the [registry components](../frontend/src/components/ui) stay local. Server scope and opaque cursors drive the TanStack table. Query cancels superseded reads. [Generated types and guards](../frontend/scripts/contracts.mjs) use the versioned research schemas. [Research reads](../frontend/src/research.ts) check identity, scope, units and response semantics and preserve decimal strings. Charts project geometry only.
+
+Other product families retain their existing contract owners. Later forms need versioned write receipts, readback and recovery before activation. Later analytics need exact clocks, gaps and evidence. Keep these out of the shell. Preserve native logical placement and independent data formatting for the later direction and locale probe. Durable workspace records retain their existing recovery path. Transient browser state stays local.
+
 ## Workspace API contracts
 
 [The workspace router](../polysia/workspace_api.py) owns loopback JSON dispatch, method and origin checks, and safe HTTP error responses. Domain modules produce evidence and enforce their own request rules. [The service](../polysia/web.py) serves readiness independently of API consumers. [The backup handler](../polysia/backup_web.py) streams the private archive.

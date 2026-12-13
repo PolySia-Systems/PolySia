@@ -24,7 +24,24 @@ The installer builds the locked runtime, initializes PostgreSQL, provisions loca
 2. Read the current task and evidence in [project state](docs/project-state.md).
 3. Develop locally and validate the identified revision on the authorized Helsinki host.
 
-Use the private loopback API for Predictions, Combos and Perps standings, wallet evidence, saved research, and inactive drafts. The core also provides the host CLI and Grafana monitoring. The [API contracts](docs/architecture.md#workspace-api-contracts) document routes, scope and receipt semantics. Graphical delivery is a separate assignment.
+Use the private loopback API for Predictions, Combos and Perps standings, wallet evidence, saved research, and inactive drafts. The core also provides the host CLI and Grafana monitoring. The [API contracts](docs/architecture.md#workspace-api-contracts) document routes, scope and receipt semantics. The [Discovery candidate](docs/project-state.md#current-source-and-continuation) offers read-only rankings at the installed root. The remaining journeys and durable UI preferences are outside this review.
+
+## Preview Discovery
+
+Use Node 26.15.0, npm 12.2.3 and Python 3.14 in a clean checkout. On Windows use `python` for `python3`. Run from the repository root.
+
+```sh
+cd frontend
+npm ci --ignore-scripts --no-fund --no-audit
+npm run build
+npm run lint
+node node_modules/@playwright/test/cli.js install chromium --only-shell
+npm test
+cd ..
+python3 -B -m tests.discovery_preview
+```
+
+Open [Discovery](http://127.0.0.1:18785/). This loopback preview supplies labeled synthetic API responses without a database, credentials or provider. The UI is the retained production build. Use `--assets PATH` for an extracted installed `/app/polysia/ui` directory. For a remote QA preview forward its loopback port over the authorized SSH connection. Keep the application and preview ports distinct. CI targets the verified installed origin and substitutes only the two API reads. See [acceptance](docs/acceptance.md#discovery-foundation) for scope and limits.
 
 ## Run the development release
 
