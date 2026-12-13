@@ -1,3 +1,4 @@
+import { exerciseWorkbench } from "./substitution.ts"
 import { test, expect, type Page } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
 import type { Result as Workspace } from "../src/generated/workspace.cjs"
@@ -237,4 +238,196 @@ test("one visible shell preserves a dirty private edit through both independent 
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     .analyze()
   expect(violations.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([])
+})
+
+test("public searches distinguish names and wallets and verify rules for just the selected position", async ({
+  page,
+}, info) => {
+  const { board, a, b } = await setup(page)
+  const find = button(page, "Find")
+  const lookups: string[] = []
+  const calls: string[] = []
+  const at = "2026-12-09T14:00:00.010100Z"
+  const position = { slug: "sample-market", condition_id: "0x" + "7".repeat(64), asset_id: "419" }
+  const terms = "Line one.\nAll resolution clauses are visible.\nFinal exception applies."
+  await page.route("**/api/explore-search?*", (r) => {
+    const term = new URL(r.request().url()).searchParams.get("term")!
+    lookups.push(term)
+    return r.fulfill({
+      json: {
+        source: "Polymarket Gamma public profile search",
+        observed_at: at,
+        stale: false,
+        next_cursor: null,
+        depth_limited: true,
+        profiles: [a, b].map(({ address }) => ({ address, name: "Shared" })),
+      },
+    })
+  })
+  await page.route("**/api/explore-wallet?*", (r) => {
+    const { next_cursor: _, ...standing } = board
+    expect(new URL(r.request().url()).searchParams.get("address")).toBe(b.address)
+    return r.fulfill({
+      json: {
+        ...standing,
+        source: "Polymarket Predictions Data API v2",
+        rows: [b],
+        address: b.address,
+        observation_id: "7".repeat(64),
+      },
+    })
+  })
+  await page.route("**/api/explore-detail?*", (r) => {
+    const req = r.request(),
+      url = new URL(req.url())
+    expect(req.headers()["x-polysia-position-identity"]).toBe("1")
+    const panel = url.searchParams.get("panel")
+    expect(url.searchParams.get("address")).toBe(b.address)
+    calls.push(String(panel))
+    const row = {
+      label: "Evidence",
+      value: "0.00000",
+      unit: "shares",
+      at: null,
+      market: "Yes",
+      action: "OPEN",
+    }
+    const rows =
+      panel === "positions"
+        ? [{ ...row, asset_id: position.asset_id, market_identity: position }]
+        : [at, at, null, "2026-12-09T14:00:00.010101Z"].map((time, i) => ({
+            ...row,
+            label: "Observation " + i,
+            unit: "USDC",
+            event_kind: "TRADE",
+            action: "BUY",
+            at: time,
+          }))
+    return r.fulfill({
+      json: {
+        source: "Polymarket Predictions Data API v2",
+        family: "predictions",
+        address: b.address,
+        panel,
+        observed_at: at,
+        stale: false,
+        rows,
+        next_cursor: null,
+        coverage: "One page",
+        reason: null,
+      },
+    })
+  })
+  await page.route("**/api/market-rules?*", (r) => {
+    expect(Object.fromEntries(new URL(r.request().url()).searchParams)).toEqual(position)
+    calls.push("rules")
+    return r.fulfill({
+      json: {
+        ...position,
+        source: "Polymarket Gamma market",
+        observed_at: at,
+        stale: false,
+        question: "Example market?",
+        rules: terms,
+        closed: true,
+        scheduled_end: at,
+        source_url: "https://gamma-api.polymarket.com/markets/slug/" + position.slug,
+        outcome: "Yes",
+      },
+    })
+  })
+  await page.goto("/")
+  await button(page, "Find a wallet").click()
+  const text = page.getByLabel(/Name, @handle/)
+  for (const bad of [
+    "0xabc",
+    "https://polymarket.com.evil.example/@Shared",
+    "http://polymarket.com/@Shared",
+  ]) {
+    await text.fill(bad)
+    await find.click()
+    await expect(page.getByRole("alert")).toContainText("HTTPS")
+  }
+  expect(lookups).toEqual([])
+  await text.fill("https://polymarket.com/@Shared")
+  await find.click()
+  await expect(button(page, "Inspect wallet")).toHaveCount(2)
+  expect(lookups).toEqual(["Shared"])
+  await button(page, "Inspect wallet").last().click()
+  const search = page.getByRole("dialog", { name: "Find a wallet" })
+  await expect(search).toContainText(b.address)
+  await text.fill("https://polymarket.com/profile/" + b.address)
+  await find.click()
+  await search.getByRole("button", { name: "Review wallet standing" }).click()
+  await expect(search).toContainText("PnL standing")
+  await search.getByRole("button", { name: "Public profile & positions" }).click()
+  await expect(page.getByRole("link", { name: "Polymarket profile" })).toHaveAttribute(
+    "href",
+    "https://polymarket.com/profile/" + b.address
+  )
+  await expect(page.getByRole("link", { name: "Polygon explorer" })).toHaveAttribute(
+    "href",
+    "https://polygonscan.com/address/" + b.address
+  )
+  expect(calls).toEqual([])
+  await button(page, "Activity").click()
+  await expect(page.getByText(/Latest dated on page/)).toHaveCount(2)
+  await expect(page.getByText(/Event time unavailable/)).toBeVisible()
+  await expect(page.getByText(/Future event time/)).toBeVisible()
+  await button(page, "Open positions").click()
+  const inspect = button(page, "Inspect market rules")
+  await inspect.click()
+  await expect(page.getByText(/Final exception applies/)).toHaveText(terms)
+  await expect(page.getByText(/Settlement and redeemability/)).toBeVisible()
+  await page.setViewportSize({ width: 320, height: 780 })
+  await page.screenshot({ path: info.outputPath("rules.png"), animations: "disabled" })
+  expect(
+    await page
+      .getByRole("dialog", { name: "Market rules" })
+      .evaluate((el) => el.scrollWidth - el.clientWidth)
+  ).toBeLessThanOrEqual(1)
+  await page.keyboard.press("Escape")
+  await expect(inspect).toBeFocused()
+  expect(calls).toEqual(["activity", "positions", "rules"])
+})
+test("copy result follows both wallet and attempt even when an earlier promise settles late", async ({
+  page,
+}) => {
+  const { a, b } = await setup(page)
+  await page.addInitScript(() => {
+    let release = () => {}
+    let calls = 0
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: () =>
+          ++calls === 1
+            ? new Promise<void>((resolve) => {
+                release = resolve
+              })
+            : Promise.resolve(),
+      },
+    })
+    document.addEventListener("finish-copy", () => release())
+  })
+  await page.goto("/")
+  await page
+    .getByRole("button", { name: "Inspect " + a.name })
+    .first()
+    .click()
+  await button(page, "Copy full wallet address").click()
+  await page
+    .getByRole("button", { name: "Inspect " + b.name })
+    .first()
+    .click()
+  await page.evaluate(() => document.dispatchEvent(new Event("finish-copy")))
+  await expect(page.getByText("Address copied.")).toHaveCount(0)
+  await button(page, "Copy full wallet address").click()
+  await expect(page.getByText("Address copied.")).toBeVisible()
+})
+test("replacing the editor subtree keeps pending and invalid input bound to the exact draft", async ({
+  page,
+}, info) => {
+  const { saved, writes } = await setup(page)
+  await exerciseWorkbench(page, info, saved)
+  expect(writes).toHaveLength(1)
 })

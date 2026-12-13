@@ -1,3 +1,4 @@
+import { exerciseWorkbench } from "./substitution.ts"
 import { test, expect, type Page } from "@playwright/test"
 import * as workspace from "../src/generated/workspace.cjs"
 import * as shortlist from "../src/generated/researchShortlist.cjs"
@@ -17,11 +18,11 @@ async function snapshot(page: Page) {
 test("ordered research survives a denied save and a committed create with a lost reply", async ({
   page,
   context,
-}) => {
+}, info) => {
   expect(process.env.POLYSIA_TEST_EFFECTS).toBe("1")
   const calls: string[] = []
   const peers: Promise<{ ipAddress: string; port: number } | null>[] = []
-  page.on("response", (response) => {
+  context.on("response", (response) => {
     if (response.ok() && new URL(response.url()).pathname.startsWith("/api/")) {
       // A fulfilled interception has no server socket, even if it supplies a valid 200 body.
       peers.push(response.serverAddr())
@@ -240,6 +241,53 @@ test("ordered research survives a denied save and a committed create with a lost
   expect(restored.selections[0].evidence).toEqual(bookmarked.selections[0].evidence)
   expect(restored.selections[0].visible).toBe(true)
   expect(restored.drafts).toEqual(final.drafts)
+  // Two real editors. Refresh both independent baselines after the other writer commits.
+  const second = await context.newPage()
+  await second.goto("/?tool=library")
+  const otherRecord = second.locator("summary").filter({ hasText: "Aspen" })
+  await otherRecord.click()
+  await note.fill("Synthetic local edit")
+  await second.getByRole("checkbox", { name: "Show in saved research" }).click()
+  const saveOther = second.getByRole("button", { name: "Save bookmark changes" })
+  await saveOther.click()
+  await expect(second.getByText(/Saved. Confirmed revision 6/)).toBeVisible()
+  await context.setOffline(true)
+  await context.setOffline(false)
+  await button("Combine independent changes").click()
+  await expect(note).toHaveValue("Synthetic local edit")
+  await expect(page.getByRole("checkbox", { name: "Show in saved research" })).not.toBeChecked()
+  await second.getByLabel("Private note").fill("Synthetic concurrent edit")
+  await saveOther.click()
+  await expect(second.getByText(/Saved. Confirmed revision 7/)).toBeVisible()
+  await context.setOffline(true)
+  await context.setOffline(false)
+  await expect(page.getByText(/Both edits changed note/)).toBeVisible()
+  await expect(note).toHaveValue("Synthetic local edit")
+  await button("Keep my conflicting fields").click()
+  await page.getByRole("checkbox", { name: "Show in saved research" }).click()
+  await button("Save bookmark changes").click()
+  await expect(page.getByText(/Saved. Confirmed revision 8/)).toBeVisible()
+  await second.close()
+  expect((await snapshot(page)).selections[0]).toMatchObject({
+    revision: 8,
+    visible: true,
+    note: "Synthetic local edit",
+    evidence: bookmarked.selections[0].evidence,
+  })
+  // Substitute only the test layout for a distinct, deliberate edit. Dispatch and
+  // storage stay on the installed server, verified by response peers and SQL.
+  const beforeLayout = calls.length
+  await exerciseWorkbench(page, info, restored.drafts[0])
+  const edited = await snapshot(page)
+  expect(edited.drafts).toHaveLength(1)
+  expect(edited.drafts[0]).toMatchObject({
+    id: committed?.id,
+    revision: 3,
+    address: aspen,
+    budget_usd: "65.00",
+    entry_usd: "7.25",
+  })
+  expect(calls.slice(beforeLayout)).toEqual([workspace.path, "/api/preview", draft.path])
   const target = new URL(page.url())
   expect(peers.length).toBeGreaterThan(0)
   for (const peer of await Promise.all(peers)) {

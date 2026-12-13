@@ -72,6 +72,7 @@ jobs:
           npm run architecture
           mkdir dist
           docker compose -f ../compose.yaml cp app:/app/polysia/ui/. "$PWD/dist/"
+          curl --noproxy '*' -fsS --max-time 10 "$POLYSIA_TEST_URL/" | cmp - dist/index.html
           node node_modules/@playwright/test/cli.js install --with-deps chromium --only-shell
           npm test
           find dist -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/assets.txt"
@@ -162,7 +163,12 @@ jobs:
         working-directory: ${{ runner.temp }}/polysia-release
         run: |
           docker compose exec -T app python -c "from pathlib import Path; assert Path('/app/polysia/ui/index.html').is_file() and not Path('/app/polysia/static').exists()"
-          curl --noproxy '*' -fsS --max-time 10 "$POLYSIA_TEST_URL/" | cmp - frontend/dist/index.html
+          # The installed settings exercise persisted Dark. Require the exact bootstrap
+          # attribute as well as every other byte of the shipped entry.
+          sed 's/data-workspace-appearance="system"/data-workspace-appearance="dark"/' \
+            frontend/dist/index.html > "$RUNNER_TEMP/expected-dark.html"
+          grep -q 'data-workspace-appearance="dark"' "$RUNNER_TEMP/expected-dark.html"
+          curl --noproxy '*' -fsS --max-time 10 "$POLYSIA_TEST_URL/" | cmp - "$RUNNER_TEMP/expected-dark.html"
           for path in /assets/missing-12345678.js /trader /saved /runs /selection-review /accounts /joint-period /joint-shadow '/joint-shadow?forward' /operations /assets/appearance.js /ui/third-party-notices.txt /static/tokens.css; do
             code=$(curl --noproxy '*' -sS --max-time 10 -o /dev/null -w '%{http_code}' "$POLYSIA_TEST_URL$path")
             test "$code" = 404

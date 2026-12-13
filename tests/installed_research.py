@@ -106,10 +106,10 @@ def verify_storage(after):
             FROM discovery_drafts d LEFT JOIN discovery_selections s USING (family, address)
             LEFT JOIN discovery_observations o ON o.id=s.evidence->>'observation_id' AND o.kind='standing'
         """).fetchall()
-        if rows != [(WALLETS[0], 2, "65.00", "5.00", "hold_to_resolution", WALLETS[0], WALLETS[0])]:
+        if rows != [(WALLETS[0], 3, "65.00", "7.25", "hold_to_resolution", WALLETS[0], WALLETS[0])]:
             raise RuntimeError("Unexpected durable draft or standing identity")
         saved = db.execute("""
-            SELECT s.revision, s.visible, s.note='Synthetic research note',
+            SELECT s.revision, s.visible, s.note='Synthetic local edit',
                    s.evidence->'first_budget_review'->>'budget_usd',
                    s.evidence->'budget_review'->>'budget_usd', p.revision,
                    p.preferences->>'appearance', p.preferences->>'time_zone'
@@ -119,7 +119,7 @@ def verify_storage(after):
               AND EXISTS (SELECT FROM discovery_observations b WHERE b.kind='budget' AND b.address=s.address
                           AND b.id=s.evidence->'budget_review'->>'observation_id')
         """).fetchall()
-        if saved != [(5, True, True, "65.00", "70.00", 1, "dark", "Europe/Helsinki")]:
+        if saved != [(8, True, True, "65.00", "70.00", 1, "dark", "Europe/Helsinki")]:
             raise RuntimeError("Unexpected bookmark, preference or retained budget effect")
         print("Verified draft, standing, private edit, visibility, decisions, defaults and protected storage.")
 
