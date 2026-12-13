@@ -1,3 +1,4 @@
+import { sampleSource } from "@/domain/ranking"
 import { instant, sameTime } from "@/domain/instant"
 import * as shortlist from "@/generated/researchShortlist.cjs"
 import * as preview from "@/generated/preview.cjs"
@@ -18,35 +19,68 @@ function exact(text: unknown) {
 }
 function consistent(
   { address, sample, entry_quote: q, observation_id: id, status }: Assessment["results"][number],
-  entry: string
+  entry: string,
+  policy: Plan["policy"]
 ) {
   const book = sample?.book
   const levels = book ?? sample?.observed_levels
   const bid = levels?.bid === undefined ? undefined : exact(levels.bid)
+  const tick = levels?.tick === undefined ? undefined : exact(levels.tick)
   const trade = instant(sample?.trade_at)
   const observed = instant(sample?.observed_at)
+  const qualifying = status !== "insufficient_evidence"
+  const ms = 1000000n
   if (
     q === undefined ||
     id === undefined ||
     (!sample && id !== null) ||
     (sample &&
-      (!sample.source.trim() ||
+      (sample.source !== sampleSource ||
         observed === undefined ||
         (sample.address !== undefined && sample.address !== address) ||
         (sample.trade_at !== undefined && trade === undefined) ||
         (sample.price !== undefined && exact(sample.price) > unit) ||
         (book && sample.observed_levels !== undefined) ||
         (bid !== undefined && (bid <= 0n || bid >= unit)) ||
-        (levels?.bid_size !== undefined && bid === undefined) ||
+        (tick !== undefined &&
+          (!tick ||
+            tick > unit ||
+            tick % (unit / 10000n) !== 0n ||
+            (bid !== undefined && bid % tick !== 0n))) ||
+        (levels?.bid_size !== undefined) !== (bid !== undefined) ||
         (levels?.source_ms !== undefined && !Number.isSafeInteger(levels.source_ms)) ||
         (levels?.received_ms !== undefined && !Number.isSafeInteger(levels.received_ms)) ||
-        (status !== "insufficient_evidence" &&
-          ((trade !== undefined && trade > observed) ||
-            (levels?.received_ms !== undefined &&
-              levels?.source_ms !== undefined &&
-              levels.received_ms < levels.source_ms))))) ||
-    (status !== "insufficient_evidence" &&
-      (!id || !book || sample?.stale || !sample?.sample_size)) ||
+        (sample.side !== undefined && sample.side !== "BUY") ||
+        (sample.shares !== undefined && exact(sample.shares) === 0n) ||
+        (levels && sample.outcome_index !== 0 && sample.outcome_index !== 1) ||
+        (qualifying &&
+          (!id ||
+            !book ||
+            sample.stale ||
+            !sample.sample_size ||
+            !sample.transaction ||
+            !sample.condition ||
+            !sample.asset ||
+            sample.side !== "BUY" ||
+            !sample.shares ||
+            !sample.price ||
+            !exact(sample.price) ||
+            sample.outcome == null ||
+            !sample.outcome.trim() ||
+            !tick ||
+            book.ask_size === undefined ||
+            book.source_ms === undefined ||
+            book.received_ms === undefined ||
+            trade === undefined ||
+            trade > observed ||
+            // Receipt and source are provided in whole milliseconds. Neither
+            // orders the trade relative to the quote.
+            BigInt(book.received_ms) < trade / ms ||
+            book.received_ms < book.source_ms ||
+            BigInt(book.received_ms) * ms > observed ||
+            (policy === "hold_to_resolution" &&
+              (bid === undefined || exact(book.bid_size) === 0n)))))) ||
+    (qualifying && !sample) ||
     (status === "observed_fit") !== !!q
   )
     return false
@@ -62,7 +96,10 @@ function consistent(
     ask >= unit ||
     minimum === 0n ||
     cost * unit < ask * minimum ||
-    (book.source_ms !== undefined && stamp !== BigInt(book.source_ms) * 1000000n) ||
+    (bid !== undefined && bid >= ask) ||
+    (tick !== undefined && ask % tick !== 0n) ||
+    (book.source_ms !== undefined && stamp / ms !== BigInt(book.source_ms)) ||
+    (qualifying && (observed === undefined || stamp > observed)) ||
     (book.ask_size !== undefined && exact(book.ask_size) !== depth)
   )
     return false
@@ -77,9 +114,7 @@ function consistent(
   // rounding interval. Check their overlap without calculating either charge.
   return (
     sameTime(q.source_at, book.at) &&
-    (sample?.price === undefined || ask <= exact(sample.price)) &&
-    observed !== undefined &&
-    stamp <= observed &&
+    ask <= exact(sample?.price) &&
     exact(q.minimum_shares) === minimum &&
     exact(q.ask_depth_shares) === depth &&
     exact(q.ask_usd_per_share) === ask &&
@@ -106,6 +141,7 @@ export async function assess({ addresses, plan }: { addresses: string[]; plan: P
   })
   const capacity = result.entry_capacity
   const rows = result.results
+  const receipts = rows.map((r) => r.observation_id).filter(Boolean)
   if (
     !samePlan(result, plan) ||
     !capacity ||
@@ -122,6 +158,7 @@ export async function assess({ addresses, plan }: { addresses: string[]; plan: P
     exact(plan.entry_usd) * BigInt(capacity.cash_allowances) > exact(plan.budget_usd) ||
     exact(plan.entry_usd) * (BigInt(capacity.cash_allowances) + 1n) <= exact(plan.budget_usd) ||
     !result.universe.trim() ||
+    new Set(receipts).size !== receipts.length ||
     new Set(addresses).size !== addresses.length ||
     rows.length !== addresses.length ||
     result.considered !== rows.length ||
@@ -130,7 +167,9 @@ export async function assess({ addresses, plan }: { addresses: string[]; plan: P
     result.unknown !== rows.filter((r) => r.status === "insufficient_evidence").length ||
     rows.some(
       (row, i) =>
-        row.address !== addresses[i] || !row.reason.trim() || !consistent(row, plan.entry_usd)
+        row.address !== addresses[i] ||
+        !row.reason.trim() ||
+        !consistent(row, plan.entry_usd, plan.policy)
     )
   )
     throw new ReadError(

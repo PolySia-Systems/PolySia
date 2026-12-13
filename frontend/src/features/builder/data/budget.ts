@@ -16,15 +16,24 @@ export async function attachBudget({ address, revision, observation_id }: Budget
   return value
 }
 type Selection = import("@/generated/workspace.cjs").Result["selections"][number]
-export function checkDecision(input: BudgetInput, item: Selection) {
-  const { assessment, address, observation_id } = input
-  const row = assessment.results.find(
-    (r) => r.address === address && r.observation_id === observation_id
+type History = Pick<Selection, "address" | "first_budget_review" | "budget_review"> & {
+  evidence: Pick<Selection["evidence"], "observation_id">
+}
+export function decisionState(assessment: Assessment, address: string, records: History[]) {
+  const row = assessment.results.find((r) => r.address === address)
+  const id = row?.observation_id
+  if (!id) return
+  if (records.some((r) => r.evidence.observation_id === id)) return "conflict"
+  const owner = records.find(
+    (r) => r.budget_review?.observation_id === id || r.first_budget_review?.observation_id === id
   )
-  const value = item.budget_review
-  if (!value || value.observation_id !== observation_id) return false
+  if (!owner) return
+  const latest = owner.budget_review?.observation_id === id
+  const value = latest ? owner.budget_review : owner.first_budget_review
   if (
-    !row?.sample ||
+    owner.address !== address ||
+    !value ||
+    !row.sample ||
     !samePlan(assessment, value) ||
     row.status !== value.status ||
     row.reason !== value.reason ||
@@ -33,6 +42,6 @@ export function checkDecision(input: BudgetInput, item: Selection) {
     (row.sample.market ?? null) !== value.market ||
     (row.sample.book?.minimum_cost ?? null) !== value.minimum_cost
   )
-    throw new ReadError("The saved decision conflicts with this assessment.")
-  return true
+    return "conflict"
+  return latest ? "latest" : "first"
 }

@@ -1,3 +1,4 @@
+import { publicPredictions, matchingScope } from "@/domain/ranking"
 import { instant } from "@/domain/instant"
 import * as edit from "@/generated/selectionEdit.cjs"
 import * as review from "@/generated/selectionReview.cjs"
@@ -43,16 +44,11 @@ export async function compareSaved(record: Baseline, signal: AbortSignal) {
   const saved = instant(record.saved_at),
     prior = instant(baseline.observed_at),
     now = instant(current?.observed_at)
+  const scoped =
+    matchingScope(scope, "predictions", original.category) && original.source === publicPredictions
   const comparable =
+    scoped &&
     context &&
-    scope &&
-    typeof scope === "object" &&
-    "category" in scope &&
-    "family" in scope &&
-    "metric" in scope &&
-    scope.family === context.family &&
-    scope.category === context.category &&
-    scope.metric === context.metric &&
     context.period === original.period &&
     context.category === (original.category ?? "overall") &&
     context.source === original.source
@@ -61,6 +57,7 @@ export async function compareSaved(record: Baseline, signal: AbortSignal) {
     baseline.rank === original.rank &&
     original.standing_available === true &&
     original.standing_stale === false
+  const clock = instant(original.standing_observed_at)
   const waiting = reason === "awaiting_observation"
   const later =
     reason === "rank_changed" ||
@@ -72,7 +69,12 @@ export async function compareSaved(record: Baseline, signal: AbortSignal) {
     saved === undefined ||
     saved !== instant(data.saved_at) ||
     !data.explanation.trim() ||
-    (reason === "baseline_scope" ? context !== null : !comparable) ||
+    (reason === "baseline_scope" ? context !== null || scoped : !comparable) ||
+    (reason === "baseline_clock" && clock !== undefined && clock <= saved) ||
+    (reason === "baseline_rank" &&
+      original.rank !== null &&
+      original.standing_available === true &&
+      original.standing_stale === false) ||
     (reason === "baseline_scope" || reason === "baseline_clock"
       ? baseline.observed_at !== null || baseline.rank !== null || current !== null
       : prior === undefined ||

@@ -1698,6 +1698,12 @@
                       "minimum": 0,
                       "maximum": 10
                     },
+                    "transaction": { "type": "string", "pattern": "^0x[0-9a-fA-F]{64}$" },
+                    "side": { "enum": ["BUY", "SELL"] },
+                    "asset": { "type": "string", "pattern": "^[0-9]{1,78}$" },
+                    "condition": { "type": "string", "pattern": "^0x[0-9a-fA-F]{64}$" },
+                    "shares": { "type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$" },
+                    "outcome_index": { "type": ["integer", "null"] },
                     "trade_at": {
                       "type": "string",
                       "format": "date-time"
@@ -1715,6 +1721,8 @@
                     "observed_levels": {
                       "type": "object",
                       "properties": {
+                        "tick": { "type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$" },
+                        "minimum": { "type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$" },
                         "bid": { "type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$" },
                         "bid_size": { "type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$" },
                         "source_ms": { "type": "integer" },
@@ -1733,6 +1741,7 @@
                       "properties": {
                         "bid": { "type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$" },
                         "bid_size": { "type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$" },
+                        "tick": { "type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$" },
                         "ask_size": { "type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$" },
                         "source_ms": { "type": "integer" },
                         "received_ms": { "type": "integer" },
@@ -1970,6 +1979,18 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "sort": { "enum": ["pnl", "volume"] },
+                    "standing_observed_at": { "type": ["string","null"], "format": "date-time" },
+                    "standing_scope": {
+                      "type": ["object","null"],
+                      "properties": {
+                        "family": { "enum": ["predictions", "combos", "perps"] },
+                        "category": { "type": ["string","null"] },
+                        "metric": { "type": "string" }
+                      },
+                      "required": ["family", "category", "metric"],
+                      "additionalProperties": false
                     },
                     "standing_available": {
                       "type": "boolean"

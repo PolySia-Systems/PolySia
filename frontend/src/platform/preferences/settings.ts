@@ -9,7 +9,7 @@ function preferences({ period, preferences }: ResearchWorkspace) {
 }
 
 export function usePreferences() {
-  return useQuery({ ...workspaceQuery, select: preferences, staleTime: Infinity })
+  return useQuery({ ...workspaceQuery, select: preferences })
 }
 
 export function tabAppearance() {

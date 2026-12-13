@@ -1,13 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
-import { workspaceQuery, readBack } from "@/platform/workspace/query"
+import { workspaceQuery, readBack, useWorkspaceEvidence } from "@/platform/workspace/query"
 import { useAction, refused, useProtect } from "@/platform/workspace/action"
 import { inspect, saveObservation, associated, type Observation } from "../data/standing"
 import type { Scope } from "../model/scope"
 import type { Target } from "@/domain/target"
 const identity = ({ family, period, category }: Scope | Observation, address: string) =>
   JSON.stringify([family, category, period, address])
-type Pending = { data: Observation; conflict: boolean }
+type Pending = { data: Observation; conflict: boolean; retry?: boolean }
 export function useStanding(scope: Scope, build?: (intent: Target) => void) {
   const client = useQueryClient()
   const records = useQuery({ ...workspaceQuery, select: (w) => w.selections })
@@ -15,7 +15,15 @@ export function useStanding(scope: Scope, build?: (intent: Target) => void) {
   const [inspected, setInspected] = useState("")
   const [pending, setPending] = useState<Pending[]>([])
   const [status, setStatus] = useState<{ key: string; text: string }>()
-  const capture = useAction(inspect)
+  useWorkspaceEvidence(client, (rows) => {
+    if (receipt) associated(receipt, rows)
+    for (const entry of pending) if (entry.data !== receipt) associated(entry.data, rows)
+  })
+  const capture = useAction(async (args: Parameters<typeof inspect>[0]) => {
+    const verified = await inspect(args)
+    associated(verified, client.getQueryData(workspaceQuery.queryKey)?.selections ?? [])
+    return verified
+  })
   const save = useAction(async ({ data, conflict, check }: Pending & { check: boolean }) => {
     const key = identity(data, data.address)
     let response
@@ -35,7 +43,10 @@ export function useStanding(scope: Scope, build?: (intent: Target) => void) {
     const durable = snapshot.selections.find(
       (r) => r.family === data.family && r.address === data.address
     )
-    if (!durable && !conflict) return
+    if (!durable && !conflict) {
+      if (!response) setPending((old) => [...without(old), { data, conflict, retry: true }])
+      return
+    }
     if (
       response &&
       (!durable ||
@@ -44,7 +55,7 @@ export function useStanding(scope: Scope, build?: (intent: Target) => void) {
         (durable.revision === response.revision && durable.visible !== response.visible))
     )
       throw new Error("Check saved research again.")
-    const same = durable && associated(data, durable)
+    const same = durable && associated(data, snapshot.selections)
     setPending(without)
     setStatus({
       key,
@@ -65,8 +76,8 @@ export function useStanding(scope: Scope, build?: (intent: Target) => void) {
   const current = (address: string) => identity(scope, address) === inspected
   const unresolved = (address: string) =>
     pending.find((p) => p.data.address === address && p.data.family === scope.family)
-  const existing = (address: string) =>
-    records.data?.find((s) => s.family === scope.family && s.address === address)
+  const existing = (address: string, family = scope.family) =>
+    records.data?.find((s) => s.family === family && s.address === address)
   return {
     busy,
     pending,
@@ -77,6 +88,13 @@ export function useStanding(scope: Scope, build?: (intent: Target) => void) {
     scope,
     status: status?.key === inspected ? status.text : "",
     check: (item: Pending) => save.run({ ...item, check: true }),
+    retry: (item: Pending) =>
+      item.retry &&
+      !item.conflict &&
+      !records.data?.some(
+        (r) => r.family === item.data.family && r.address === item.data.address
+      ) &&
+      save.run({ ...item, check: false }),
     saveError: save.error,
     error: capture.error,
     async review(address: string) {

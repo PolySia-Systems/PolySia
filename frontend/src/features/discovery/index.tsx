@@ -262,6 +262,11 @@ export function Discovery({
           <Button variant="outline" disabled={research.busy} onClick={() => research.check(item)}>
             Check saved research
           </Button>
+          {item.retry && !research.existing(item.data.address, item.data.family) && (
+            <Button variant="outline" disabled={research.busy} onClick={() => research.retry(item)}>
+              Retry identical bookmark
+            </Button>
+          )}
         </Alert>
       ))}
       {freshness}

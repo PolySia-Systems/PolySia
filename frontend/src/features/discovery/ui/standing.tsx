@@ -1,3 +1,4 @@
+import { publicPredictions } from "@/domain/ranking"
 import { WalletPanels } from "./profile"
 import { metricOptions, metrics, presentation } from "../model/markets"
 import type { Standing } from "../state/use-standing"
@@ -47,7 +48,7 @@ export function Profile({
           !research.error &&
           !data?.stale &&
           data?.family === "predictions" &&
-          data.source === "Polymarket Predictions Data API v2"
+          data.source === publicPredictions
         }
       />
       {selected && research.error && (
@@ -116,6 +117,11 @@ export function Profile({
           {research.assess && (
             <Button variant="outline" disabled={research.busy} onClick={research.assess}>
               Assess this wallet
+            </Button>
+          )}
+          {pending?.retry && !record && (
+            <Button disabled={research.busy} onClick={() => research.retry(pending)}>
+              Retry identical bookmark
             </Button>
           )}
           {pending && (

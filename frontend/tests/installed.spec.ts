@@ -7,6 +7,27 @@ import * as draft from "../src/generated/draft.cjs"
 const aspen = "0x" + "1".repeat(40)
 const cedar = "0x" + "3".repeat(40)
 
+// Drop the first dispatch before it reaches the server. On a deliberate retry,
+// optionally deliver that original payload late, ahead of the identical retry.
+async function interrupt(page: Page, path: string, late: boolean) {
+  const payloads: string[] = []
+  await page.route(
+    "**/api/" + path,
+    async (route) => {
+      const body = route.request().postData()!
+      payloads.push(body)
+      if (payloads.length === 1) return route.abort("connectionreset")
+      expect(body).toBe(payloads[0])
+      if (late) {
+        const first = await route.fetch({ postData: payloads[0], maxRetries: 0, maxRedirects: 0 })
+        expect(first.status()).toBe(200)
+      }
+      await route.continue()
+    },
+    { times: 2 }
+  )
+  return payloads
+}
 async function snapshot(page: Page) {
   const response = await page.request.get("/api/workspace", { maxRedirects: 0 })
   expect(response.status()).toBe(200)
@@ -73,9 +94,18 @@ test("ordered research survives a denied save and a committed create with a lost
   expect(calls).not.toContain("/api/explore-wallet")
   await observe.click()
   const saveResearch = comparison.getByRole("button", { name: "Save research" })
+  const bookmarks = await interrupt(page, "selection", true)
   await saveResearch.click()
+  const retryBookmark = comparison.getByRole("button", { name: "Retry identical bookmark" })
+  await expect(retryBookmark).toBeEnabled()
+  await comparison.getByRole("button", { name: "Check saved research" }).click()
+  await expect(retryBookmark).toBeEnabled()
+  expect((await snapshot(page)).selections).toEqual([])
+  expect(bookmarks.length).toBe(1)
+  await retryBookmark.click()
   await expect(comparison).toContainText(/Saved research verified/)
   expect(calls.filter((path) => path === "/api/explore-wallet")).toHaveLength(1)
+  expect(bookmarks.length).toBe(2)
   const bookmarked = await snapshot(page)
   expect(bookmarked.selections.map((s) => [s.address, s.revision, s.evidence.address])).toEqual([
     [aspen, 1, aspen],
@@ -195,16 +225,32 @@ test("ordered research survives a denied save and a committed create with a lost
   expect(final.selections).toEqual(bookmarked.selections)
   expect(calls.filter((path) => path === draft.path)).toHaveLength(3)
   await button("Assess budget").click()
+  const retained = await interrupt(page, "selection-budget", false)
   await button("Save budget evidence").click()
+  const retryDecision = button("Retry identical decision")
+  await expect(retryDecision).toBeEnabled()
+  await button("Check saved decision").click()
+  await expect(retryDecision).toBeEnabled()
+  expect((await snapshot(page)).selections).toEqual(bookmarked.selections)
+  expect(retained.length).toBe(1)
+  await retryDecision.click()
   await expect(page.getByText(/Decision on file · bookmark/)).toBeVisible()
+  expect(retained.length).toBe(2)
   const first = (await snapshot(page)).selections[0]
+  expect(first.revision).toBe(2)
   expect(first.first_budget_review).toEqual(first.budget_review)
   expect(first.budget_review?.budget_usd).toBe("65.00")
   await page.getByLabel(/Total budget/).fill("70")
   await button("Assess budget").click()
+  const raced = await interrupt(page, "selection-budget", true)
   await button("Save budget evidence").click()
+  await expect(retryDecision).toBeEnabled()
+  expect((await snapshot(page)).selections[0]).toEqual(first)
+  await retryDecision.click()
   await expect(page.getByText(/Decision on file · bookmark revision 3/)).toBeVisible()
+  expect(raced.length).toBe(2)
   const changed = (await snapshot(page)).selections[0]
+  expect(changed.revision).toBe(3)
   expect(changed.first_budget_review).toEqual(first.budget_review)
   expect(changed.budget_review?.budget_usd).toBe("70.00")
   await button("Discard changes").click()

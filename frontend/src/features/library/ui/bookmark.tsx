@@ -32,19 +32,19 @@ export function BookmarkView({
       <div className="grid gap-2">
         <h3>
           First saved standing · {e.period === "all" ? "All time" : e.period} ·{" "}
-          {e.category ?? r.family}
+          {e.category ?? "Category unverified"}
         </h3>
         <div className="grid grid-cols-3 gap-3 @max-[28rem]:grid-cols-1 tabular-nums">
           <div>
-            Rank <strong>{e.rank ?? "Unavailable"}</strong>
+            PnL rank <strong>{e.rank ?? "Unavailable"}</strong>
           </div>
           <div>
-            PnL · {e.definitions?.pnl.unit ?? (r.family === "perps" ? "USD" : "USDC")}{" "}
+            PnL · {e.definitions?.pnl.unit ?? "unit unverified"}{" "}
             <MetricValue value={pnl} kind="change" />
           </div>
           {r.family !== "combos" && (
             <div>
-              Volume · {e.definitions?.volume.unit ?? (predictions ? "shares" : "USD notional")}{" "}
+              Volume · {e.definitions?.volume.unit ?? "unit unverified"}{" "}
               <MetricValue value={volume} kind="amount" />
             </div>
           )}
@@ -58,6 +58,9 @@ export function BookmarkView({
             Definition &amp; original receipt
           </summary>
           <p>{e.definitions?.pnl.meaning ?? "Original definition unavailable."}</p>
+          <p>
+            Standing clock {e.standing_observed_at ? at(e.standing_observed_at) : "unavailable"}
+          </p>
           <p>Provider clock {e.provider_at ? at(e.provider_at) : "unavailable"}</p>
           <code>{e.observation_id ?? "Receipt unavailable"}</code>
         </details>

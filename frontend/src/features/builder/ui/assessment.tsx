@@ -167,6 +167,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
         const book = sample?.book
         const wallet = s.wallets.find((w) => w.address === address)
         const picked = address === input.address
+        const retained = s.retained(address)
         return (
           <article key={address} className="text-sm border-t pt-4 min-w-0 wrap-anywhere">
             <div className="flex flex-wrap gap-2 justify-between items-center">
@@ -276,9 +277,17 @@ export function Assessment({ state: s }: { state: BuilderState }) {
               {picked ? <Check /> : <ArrowRight />}
               {picked ? "Selected for draft" : "Use for draft"}
             </Button>
-            {wallet &&
+            {retained === "conflict" ? (
+              <Alert>
+                The saved decision conflicts with this assessment. Check the original evidence in
+                Library.
+              </Alert>
+            ) : (
+              wallet &&
               row?.observation_id &&
-              (wallet.review === row.observation_id ? (
+              (retained === "first" ? (
+                <p>First decision on file. The latest retained decision differs.</p>
+              ) : retained === "latest" ? (
                 <p className="mt-2">Decision on file · bookmark revision {wallet.revision}</p>
               ) : (
                 <Button
@@ -289,8 +298,10 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                 >
                   Save budget evidence
                 </Button>
-              ))}
-            {s.decisions.status?.value.address === address &&
+              ))
+            )}
+            {retained !== "conflict" &&
+              s.decisions.status?.value.address === address &&
               s.decisions.status.value.assessment === data && (
                 <p role="status">{s.decisions.status.message}</p>
               )}
@@ -306,6 +317,14 @@ export function Assessment({ state: s }: { state: BuilderState }) {
           <Button disabled={s.busy} onClick={() => s.decisions.check(record)}>
             Check saved decision
           </Button>
+          {record.retry &&
+            s.wallets.some(
+              (w) => w.address === record.value.address && w.revision === record.value.revision
+            ) && (
+              <Button disabled={s.busy} onClick={() => s.decisions.retry(record)}>
+                Retry identical decision
+              </Button>
+            )}
         </Alert>
       ))}
     </section>

@@ -4,13 +4,19 @@ import type { Result as Workspace } from "../src/generated/workspace.cjs"
 declare global {
   interface Window {
     probe: {
+      cold: () => Promise<Workspace>
       refresh: () => Promise<Workspace>
       cancel: () => Promise<void>
       reconcile: () => Promise<Workspace>
       cached: () => Workspace
       draft: (d: Workspace["drafts"][number]) => void
       defaults: (d: Workspace) => void
-      assess: (input: { addresses: string[]; plan: typeof plan }) => Promise<unknown>
+      assess: (input: {
+        addresses: string[]
+        plan: Pick<typeof plan, "budget_usd" | "entry_usd"> & {
+          policy: "hold_to_resolution" | "exit_on_later_sale"
+        }
+      }) => Promise<unknown>
       compare: (record: Workspace["selections"][number]) => Promise<unknown>
     }
   }
@@ -48,7 +54,7 @@ const original = {
     standing_observed_at: "2026-12-01T10:00:00.001001Z",
     standing_available: true,
     standing_stale: false,
-    standing_scope: { family: "predictions", category: "overall", metric: "pnl_rank" },
+    standing_scope: { family: "predictions" as const, category: "overall", metric: "pnl_rank" },
   },
 }
 const initial: Workspace = {
@@ -226,7 +232,7 @@ test("verified observations can advance independently without losing first decis
     minimum_cost: null,
     observed_at: original.saved_at,
     reason: "Unavailable",
-    source: "Public",
+    source: "Polymarket Predictions Data API v2 and CLOB order book",
   }
   const last = { ...first, observation_id: "2".repeat(64) }
   const row = { ...original, first_budget_review: first, budget_review: last, revision: 4 }
@@ -284,7 +290,20 @@ test("verified observations can advance independently without losing first decis
 })
 test("quote, budget and capacity relationships through generated contracts", async ({ page }) => {
   const at = "2026-12-01T10:00:00.001001Z"
-  const book = { ask: "0.5", depth: "5", minimum: "1", at, minimum_cost: "0.505000" }
+  const receipt = Date.parse("2026-12-01T10:00:02Z")
+  const book = {
+    ask: "0.5",
+    depth: "5",
+    minimum: "1",
+    at,
+    minimum_cost: "0.505000",
+    bid: "0.49",
+    bid_size: "1.25",
+    ask_size: "5.00",
+    tick: "0.01",
+    source_ms: Date.parse(at),
+    received_ms: receipt,
+  }
   const quote = {
     source_at: "2026-12-01T11:00:00.001001+01:00",
     ask_usd_per_share: "0.5",
@@ -300,8 +319,18 @@ test("quote, budget and capacity relationships through generated contracts", asy
     sample_size: 3,
     more: true,
     stale: false,
-    observed_at: at,
-    source: "Public",
+    observed_at: "2026-12-01T10:00:02.000200Z",
+    trade_at: "2026-12-01T10:00:01.100Z",
+    transaction: "0x" + "7".repeat(64),
+    condition: "0x" + "a".repeat(64),
+    outcome_index: 1,
+    outcome: "No",
+    market: "Public market",
+    side: "BUY",
+    price: "0.50",
+    shares: "10",
+    asset: "11",
+    source: "Polymarket Predictions Data API v2 and CLOB order book",
   }
   const row = {
     address,
@@ -344,6 +373,20 @@ test("quote, budget and capacity relationships through generated contracts", asy
   ]
   for (const [json, ok] of [
     [result, true],
+    [
+      { ...result, results: [{ ...row, sample: { ...sample, trade_at: "2026-12-01T09:59:59Z" } }] },
+      true,
+    ],
+    [
+      {
+        ...result,
+        policy: "exit_on_later_sale",
+        results: [
+          { ...row, sample: { ...sample, book: { ...book, bid: undefined, bid_size: undefined } } },
+        ],
+      },
+      true,
+    ],
     [{ ...result, entry_capacity: { ...capacity, full_allowance_entries: 0 } }, false],
     ...invalid.map((change) => [
       { ...result, results: [{ ...row, entry_quote: { ...quote, ...change } }] },
@@ -351,6 +394,38 @@ test("quote, budget and capacity relationships through generated contracts", asy
     ]),
     [{ ...result, results: [{ ...row, sample: { ...sample, stale: true } }] }, false],
     ...[
+      { side: "SELL" },
+      { side: "SELL", price: "0.10" },
+      { price: "0.10" },
+      { outcome_index: 2 },
+      { shares: "0" },
+      { transaction: "wrong" },
+      { asset: "bad" },
+      { condition: "wrong" },
+      {
+        trade_at: "2026-12-01T10:01:00Z",
+        book: { ...book, received_ms: Date.parse("2026-12-01T09:59:59Z") },
+      },
+      ...[
+        "side",
+        "trade_at",
+        "outcome_index",
+        "condition",
+        "transaction",
+        "asset",
+        "shares",
+        "price",
+      ].map((key) => ({ [key]: undefined })),
+      ...[
+        { received_ms: receipt - 3000 },
+        { received_ms: receipt - 1000 },
+        { received_ms: receipt + 1 },
+        { received_ms: undefined },
+        { bid: "0.50" },
+        { bid: "0.51" },
+        { tick: "0" },
+        { tick: "0.03" },
+      ].map((value) => ({ book: { ...book, ...value } })),
       { trade_at: "bad" },
       { price: "-1" },
       { book: { ...book, bid: "not a price" } },
@@ -372,7 +447,7 @@ test("quote, budget and capacity relationships through generated contracts", asy
             ...row,
             status: "no_match",
             entry_quote: null,
-            sample: { ...sample, book: { ...book, depth: "0.00" } },
+            sample: { ...sample, book: { ...book, depth: "0.00", ask_size: "0" } },
           },
         ],
       },
@@ -431,9 +506,40 @@ test("quote, budget and capacity relationships through generated contracts", asy
             () => true,
             () => false
           ),
-        { plan, address }
+        {
+          plan: {
+            ...plan,
+            ...(typeof json === "object" &&
+            json &&
+            "policy" in json &&
+            json.policy === "exit_on_later_sale"
+              ? { policy: "exit_on_later_sale" as const }
+              : {}),
+          },
+          address,
+        }
       )
     ).toBe(ok)
+  }
+  const other = "0x" + "a".repeat(40)
+  for (const unique of [false, true]) {
+    const results = [
+      row,
+      { ...row, address: other, observation_id: unique ? "9".repeat(64) : row.observation_id },
+    ]
+    await page.route("**/api/research-shortlist", (r) =>
+      r.fulfill({ json: { ...result, considered: 2, eligible: 2, results } })
+    )
+    expect(
+      await page.evaluate(
+        ({ addresses, plan }) =>
+          window.probe.assess({ addresses, plan }).then(
+            () => true,
+            () => false
+          ),
+        { addresses: [address, other], plan }
+      )
+    ).toBe(unique)
   }
 })
 test("standing changes require a comparable later numerical observation", async ({ page }) => {
@@ -468,6 +574,21 @@ test("standing changes require a comparable later numerical observation", async 
   for (const [json, ok] of [
     [standing, true],
     [same, true],
+    ...["baseline_scope", "baseline_rank", "baseline_clock"].map((reason) => [
+      {
+        ...same,
+        reason,
+        status: "missing_evidence",
+        next_action: "inspect_evidence",
+        current: null,
+        context: reason === "baseline_scope" ? null : same.context,
+        baseline: {
+          rank: null,
+          observed_at: reason === "baseline_rank" ? original.evidence.observed_at : null,
+        },
+      },
+      false,
+    ]),
     [{ ...standing, current: { rank: 4, observed_at: null } }, false],
     [{ ...same, current: standing.baseline }, false],
     [
@@ -525,7 +646,7 @@ test("each persisted field is stable at its revision on full reads and scoped re
     minimum_cost: null,
     observed_at: original.saved_at,
     reason: "Unavailable",
-    source: "Public",
+    source: "Polymarket Predictions Data API v2 and CLOB order book",
   }
   const last = { ...first, observation_id: "2".repeat(64) }
   const row = { ...original, first_budget_review: first, budget_review: last, revision: 3 }
@@ -620,4 +741,166 @@ test("each persisted field is stable at its revision on full reads and scoped re
     }
   }
   expect(await page.evaluate(() => window.probe.cached())).toEqual(saved)
+})
+
+test("run links retain their exact historical draft identity across edits and independent updates", async ({
+  page,
+}) => {
+  const link = {
+    run_id: "03f19961-f72d-4c36-a084-36af6d51d01a",
+    draft_id: draft.id,
+    draft_revision: draft.revision,
+    name: draft.name,
+    address,
+    source: "public" as const,
+    start_ms: 12345,
+  }
+  const saved = { ...initial, drafts: [draft], linked_runs: [link] }
+  const edited = { ...saved, drafts: [{ ...draft, revision: 2, name: "Changed later" }] }
+  const read = async (value: Workspace) => {
+    await page.route("**/api/workspace", (r) => r.fulfill({ json: value }), { times: 1 })
+    return page.evaluate(() =>
+      window.probe.refresh().then(
+        () => true,
+        () => false
+      )
+    )
+  }
+  expect(await read(saved)).toBe(true)
+  expect(await read(edited)).toBe(true)
+  const another = {
+    ...link,
+    run_id: "68cd7237-112b-411e-95af-55945f614793",
+    source: "replay" as const,
+  }
+  for (const linked_runs of [
+    [],
+    [link, link],
+    [{ ...link, name: "Changed history" }],
+    [{ ...link, start_ms: 12347 }],
+    [link, { ...another, draft_revision: 3 }],
+    [link, { ...another, draft_revision: 2 }],
+    [link, { ...another, address: "0x" + "7".repeat(40) }],
+  ]) {
+    expect.soft(await read({ ...edited, linked_runs })).toBe(false)
+  }
+  expect(await page.evaluate(() => window.probe.cached())).toEqual(edited)
+  expect(await read({ ...edited, linked_runs: [another, link] })).toBe(true)
+})
+
+test("saved definitions, identities and original observations stay bound to the right record", async ({
+  page,
+}) => {
+  const id = "3".repeat(64)
+  const other = "0x" + "7".repeat(40)
+  const row = {
+    ...original,
+    address: other,
+    evidence: {
+      ...original.evidence,
+      address: other,
+      category: "overall",
+      family: original.family,
+      sort: "pnl" as const,
+      observation_id: id,
+      definitions: {
+        pnl: { id: "predictions.overall.pnl.week.v1", meaning: "Public window", unit: "USDC" },
+        volume: {
+          id: "predictions.overall.volume.week.v1",
+          meaning: "Public window",
+          unit: "shares",
+        },
+      },
+    },
+  }
+  const read = async (value: Workspace) => {
+    await page.route("**/api/workspace", (r) => r.fulfill({ json: value }), { times: 1 })
+    return page.evaluate(() =>
+      window.probe.cold().then(
+        () => true,
+        () => false
+      )
+    )
+  }
+  for (const changed of [
+    {
+      definitions: {
+        ...row.evidence.definitions,
+        pnl: { ...row.evidence.definitions.pnl, unit: "shares" },
+      },
+    },
+    { standing_scope: { ...row.evidence.standing_scope, category: "esports" } },
+    { standing_observed_at: "2026-12-01T09:00:00Z" },
+    { standing_available: false },
+    { standing_stale: true },
+    { source: "Unrelated provider" },
+    {
+      standing_observed_at: "2026-12-01T09:00:00Z",
+      standing_available: false,
+      standing_scope: { ...row.evidence.standing_scope, category: "esports" },
+      definitions: {
+        ...row.evidence.definitions,
+        pnl: { ...row.evidence.definitions.pnl, unit: "shares" },
+      },
+    },
+    { sort: "volume" as const },
+    { volume: "-2" },
+  ])
+    expect
+      .soft(
+        await read({
+          ...initial,
+          selections: [original, { ...row, evidence: { ...row.evidence, ...changed } }],
+        })
+      )
+      .toBe(false)
+  expect(
+    await read({
+      ...initial,
+      selections: [
+        {
+          ...row,
+          evidence: {
+            ...row.evidence,
+            standing_available: false,
+            rank: null,
+            pnl: null,
+            volume: null,
+          },
+        },
+      ],
+    })
+  ).toBe(true)
+  expect(
+    await read({
+      ...initial,
+      selections: [
+        {
+          ...row,
+          evidence: {
+            ...row.evidence,
+            standing_scope: null,
+            standing_observed_at: null,
+            definitions: undefined,
+            category: undefined,
+            sort: undefined,
+            observation_id: undefined,
+          },
+        },
+      ],
+    })
+  ).toBe(true)
+  const third = "0x" + "9".repeat(40)
+  const next = { ...row, address: third, evidence: { ...row.evidence, address: third } }
+  expect.soft(await read({ ...initial, selections: [original, row, next] })).toBe(false)
+  expect(
+    await read({
+      ...initial,
+      selections: [
+        original,
+        row,
+        { ...next, evidence: { ...next.evidence, observation_id: "4".repeat(64) } },
+      ],
+    })
+  ).toBe(true)
 })

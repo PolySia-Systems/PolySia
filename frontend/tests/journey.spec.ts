@@ -35,7 +35,13 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
         const wallet = pages[0].rows[0]
         expect(url.searchParams.get("address")).toBe(wallet.address)
         return route.fulfill({
-          json: { ...standing, rows: [wallet], address: wallet.address, observation_id: digest },
+          json: {
+            ...standing,
+            source: "Polymarket Predictions Data API v2",
+            rows: [wallet],
+            address: wallet.address,
+            observation_id: digest,
+          },
         })
       }
       case "/api/selection": {
@@ -64,7 +70,11 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
             name,
             ...row,
             period: "week",
-            source: pages[0].source,
+            source: "Polymarket Predictions Data API v2",
+            definitions: pages[0].definitions,
+            standing_available: true,
+            standing_stale: false,
+            standing_observed_at: pages[0].observed_at,
             category: pages[0].category,
             provider_at: pages[0].provider_at,
             stale: false,

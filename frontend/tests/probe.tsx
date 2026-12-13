@@ -10,6 +10,7 @@ import { assess } from "@/features/builder/data/requests"
 import { compareSaved } from "@/features/library/data/records"
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 const api = {
+  cold: () => new QueryClient().fetchQuery(workspaceQuery),
   refresh: () => client.fetchQuery({ ...workspaceQuery, staleTime: 0 }),
   cancel: () => client.cancelQueries({ queryKey: workspaceQuery.queryKey }),
   reconcile: () => readBack(client),

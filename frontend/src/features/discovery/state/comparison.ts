@@ -1,5 +1,6 @@
 import { useState, useCallback } from "react"
-import { metricKeys, type Board, type Trader } from "../model/markets"
+import { matchingDefinitions } from "@/domain/ranking"
+import type { Board, Trader } from "../model/markets"
 export const comparisonLimit = 3
 type Picked = { row: Trader; board: Board }
 function compatible(a: Board, b: Board) {
@@ -8,11 +9,7 @@ function compatible(a: Board, b: Board) {
     a.period === b.period &&
     a.category === b.category &&
     a.source === b.source &&
-    metricKeys.every((key) => {
-      const x = a.definitions[key],
-        y = b.definitions[key]
-      return x.id === y.id && x.unit === y.unit && x.meaning === y.meaning
-    })
+    matchingDefinitions(a.definitions, b.definitions)
   )
 }
 export function useComparison(board: Board | undefined) {

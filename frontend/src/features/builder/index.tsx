@@ -69,6 +69,20 @@ export default function Builder({
                   {d.budget_usd} USD · {d.entry_usd} USD per entry
                 </p>
                 <code className="block text-xs text-muted-foreground">{d.id}</code>
+                {state.links
+                  ?.filter((r) => r.draft_id === d.id)
+                  .map((r) => (
+                    <details key={r.run_id} className="mt-1 text-caption">
+                      <summary className="cursor-pointer min-h-target py-3">
+                        Recorded Shadow run · revision {r.draft_revision} · {r.source}
+                      </summary>
+                      <p>{r.name} · Read-only link. Current run status is unknown.</p>
+                      <code>{r.address}</code>
+                      <p>
+                        Run ID · <code>{r.run_id}</code>
+                      </p>
+                    </details>
+                  ))}
               </div>
               <Button variant="outline" disabled={state.busy} onClick={() => state.open(d)}>
                 Reopen

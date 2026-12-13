@@ -26,22 +26,27 @@ function edit({ id, revision, name, address, budget_usd, entry_usd, policy }: Sa
 function selectRecords(w: ResearchWorkspace) {
   return {
     drafts: w.drafts,
+    links: w.linked_runs,
     preferences: w.preferences,
     wallets: w.selections
       .filter((r) => r.family === "predictions")
-      .map(({ address, name, visible, revision, budget_review }) => ({
-        address,
-        name,
-        visible,
-        revision,
-        review: budget_review?.observation_id,
-      })),
+      .map(
+        ({ address, name, visible, revision, budget_review, first_budget_review, evidence }) => ({
+          evidence: { observation_id: evidence.observation_id },
+          address,
+          name,
+          visible,
+          revision,
+          budget_review,
+          first_budget_review,
+        })
+      ),
   }
 }
 const fields = ["name", "budget_usd", "entry_usd", "policy", "address"] as const
 export function useBuilder(request?: Target) {
   const records = useQuery({ ...workspaceQuery, select: selectRecords })
-  const { preferences, wallets, drafts } = records.data!
+  const { preferences, wallets, drafts, links } = records.data!
   const [base, setBase] = useState(() => blank(preferences))
   const [input, setInput] = useState<Draft>(base)
   const [discard, setDiscard] = useState<Draft>()
@@ -66,16 +71,20 @@ export function useBuilder(request?: Target) {
     setPreview(undefined)
     setDiscard(undefined)
   })
-  const decisions = useDecision()
 
   const [result, setResult] = useState<{
     target: typeof target
     data: Assessment
     revision: number
   }>()
+  const decisions = useDecision(result?.data)
   const [assessed, setAssessed] = useState<typeof target>()
   const [described, setDescribed] = useState<typeof target>()
-  const assessRequest = useAction(assess),
+  const assessRequest = useAction(async (args: Parameters<typeof assess>[0]) => {
+      const received = await assess(args)
+      decisions.verify(received)
+      return received
+    }),
     previewRequest = useAction(describe)
   const proposal =
     preview && preview.target === target && sameDraftInput(preview.data.input, input) && !different
@@ -157,6 +166,7 @@ export function useBuilder(request?: Target) {
     preferences,
     wallets,
     drafts,
+    links,
     different,
     dirty,
     busy,
@@ -192,10 +202,18 @@ export function useBuilder(request?: Target) {
     },
     useComparison: () => setTarget({ request, single: "" }),
     useDraftWallet: () => setTarget({ request, single: input.address }),
+    retained: (address: string) =>
+      assessment && decisions.decisionState(assessment, address, wallets),
     retain(address: string) {
       const wallet = wallets.find((w) => w.address === address)
       const observation_id = assessment?.results.find((r) => r.address === address)?.observation_id
-      if (!assessment || !wallet || !observation_id || locked || wallet.review === observation_id)
+      if (
+        !assessment ||
+        !wallet ||
+        !observation_id ||
+        locked ||
+        decisions.decisionState(assessment, address, wallets)
+      )
         return
       return decisions.save({ address, revision: wallet.revision, observation_id, assessment })
     },

@@ -1,13 +1,33 @@
 import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { readBack } from "@/platform/workspace/query"
+import type { Assessment } from "../data/requests"
+import {
+  readBack,
+  useWorkspaceEvidence,
+  workspaceQuery,
+  type Selection,
+} from "@/platform/workspace/query"
 import { useAction, useProtect, refused } from "@/platform/workspace/action"
-import { attachBudget, checkDecision, type BudgetInput } from "../data/budget"
-type Pending = { value: BudgetInput; conflict: boolean }
-export function useDecision() {
+import { attachBudget, decisionState, type BudgetInput } from "../data/budget"
+type Pending = { value: BudgetInput; conflict: boolean; retry?: boolean }
+export function useDecision(reviewed?: Assessment) {
   const client = useQueryClient()
   const [pending, setPending] = useState<Pending[]>([])
   const [status, setStatus] = useState<{ value: BudgetInput; message: string }>()
+  function verify(
+    assessment: Assessment,
+    records: Selection[] = client.getQueryData(workspaceQuery.queryKey)?.selections ?? []
+  ) {
+    if (
+      assessment.results.some((r) => decisionState(assessment, r.address, records) === "conflict")
+    )
+      throw new Error("The saved decision conflicts with this assessment.")
+  }
+  useWorkspaceEvidence(client, (records) => {
+    if (reviewed) verify(reviewed, records)
+    for (const entry of pending)
+      if (entry.value.assessment !== reviewed) verify(entry.value.assessment, records)
+  })
   const action = useAction(
     async ({
       value,
@@ -43,8 +63,14 @@ export function useDecision() {
             (item.revision === receipt.revision && item.visible !== receipt.visible)))
       )
         throw new Error("Check the saved record again.")
-      const same = checkDecision(value, item)
-      if (!same && !conflict && item.revision <= revision) return
+      const match = decisionState(value.assessment, address, snapshot.selections)
+      if (match === "conflict")
+        throw new Error("The saved decision conflicts with this assessment.")
+      const same = match === "latest"
+      if (!same && !conflict && item.revision <= revision) {
+        if (!receipt) setPending((old) => [...without(old), { value, conflict, retry: true }])
+        return
+      }
       setPending(without)
       setStatus({
         value,
@@ -63,10 +89,14 @@ export function useDecision() {
   const blocked = (address: string) => pending.some((p) => p.value.address === address)
   return {
     pending,
+    verify,
+    decisionState,
     status,
     blocked,
     busy: action.isPending,
     error: action.error,
+    retry: (record: Pending) =>
+      record.retry && !record.conflict && action.run({ ...record, check: false }),
     check: (record: Pending) => action.run({ ...record, check: true }),
     save: (value: BudgetInput) =>
       !blocked(value.address) && action.run({ value, conflict: false, check: false }),

@@ -1,3 +1,4 @@
+import { matchingDefinitions, standingSource } from "@/domain/ranking"
 import { sameTime } from "@/domain/instant"
 import * as wallet from "@/generated/exploreWallet.cjs"
 import * as save from "@/generated/selection.cjs"
@@ -13,6 +14,7 @@ export async function inspect({ scope, address }: { scope: Scope; address: strin
   checkRanking(data, { ...scope, sort: "pnl" })
   if (
     data.address !== address ||
+    data.source !== standingSource(family) ||
     data.rows.length > 1 ||
     data.rows.some((r) => r.address !== address) ||
     (data.stale && data.observation_id)
@@ -30,11 +32,27 @@ export async function saveObservation(data: Observation) {
   return receipt
 }
 type Record = import("@/generated/workspace.cjs").Result["selections"][number]
-export function associated(data: Observation, record: Record) {
+export function associated(data: Observation, records: Record[]) {
+  const id = data.observation_id
+  if (!id) return false
+  const record = records.find(
+    (r) =>
+      r.evidence.observation_id === id ||
+      r.budget_review?.observation_id === id ||
+      r.first_budget_review?.observation_id === id
+  )
+  if (!record) return false
   const e = record.evidence,
     row = data.rows[0]
-  if (e.observation_id !== data.observation_id) return false
   if (
+    record.address !== data.address ||
+    record.family !== data.family ||
+    e.observation_id !== id ||
+    e.standing_available !== !!row ||
+    e.standing_stale !== data.stale ||
+    !sameTime(e.standing_observed_at, data.observed_at) ||
+    !e.definitions ||
+    !matchingDefinitions(e.definitions, data.definitions) ||
     e.period !== data.period ||
     e.category !== data.category ||
     e.source !== data.source ||
