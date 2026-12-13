@@ -20,7 +20,14 @@ import {
 import { Checkbox } from "@/components/ui/checkbox"
 import { Identity } from "@/financial/identity"
 import { MetricValue } from "@/financial/values"
-import { metricOptions, metrics, type Board, type Trader, type Metric } from "@/domain/markets"
+import {
+  presentation,
+  metricOptions,
+  metrics,
+  type Board,
+  type Trader,
+  type Metric,
+} from "@/features/discovery/model/markets"
 
 const columnLayout: Record<string, string> = {
   pick: "w-[3.375rem] p-0 max-[1150px]:w-target",
@@ -108,14 +115,14 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
           header: () => heading(metric),
           cell: ({ row }) => (
             <>
-              <MetricValue metric={metric} value={row.original[metric]} />
+              <MetricValue kind={presentation[metric]} value={row.original[metric]} />
               {index === 0 &&
                 available.slice(1).map((secondary) => (
                   <small
                     key={secondary}
                     className="hidden @max-[36rem]:block text-[.6875rem] leading-tight mt-0.5 text-muted-foreground wrap-anywhere"
                   >
-                    <MetricValue metric={secondary} value={row.original[secondary]} />{" "}
+                    <MetricValue kind={presentation[secondary]} value={row.original[secondary]} />{" "}
                     {board.definitions[secondary].unit}
                   </small>
                 ))}
@@ -146,7 +153,7 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
             {group.headers.map((header) => (
               <TableHead
                 key={header.id}
-                className={columnLayout[header.column.id]}
+                className={"h-12 text-compact " + columnLayout[header.column.id]}
                 aria-sort={header.column.id === board.sort ? "descending" : undefined}
                 scope="col"
               >
@@ -161,10 +168,16 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
           <TableRow
             key={row.id}
             data-current={row.id === active}
-            className="group relative isolate hover:bg-primary/5"
+            className="group relative isolate hover:bg-primary/5 data-[current=true]:bg-picked data-[current=true]:shadow-current forced-colors:data-[current=true]:outline-2 has-[button:focus-visible]:outline-2 has-[button:focus-visible]:-outline-offset-2 has-[button:focus-visible]:outline-ring"
           >
             {row.getAllCells().map((cell) => (
-              <TableCell key={cell.id} className={columnLayout[cell.column.id]}>
+              <TableCell
+                key={cell.id}
+                className={
+                  "h-row @max-[36rem]:h-16 @max-[36rem]:text-caption " +
+                  columnLayout[cell.column.id]
+                }
+              >
                 <FlexRender cell={cell} />
               </TableCell>
             ))}

@@ -7,6 +7,10 @@ export type Market = Board["family"]
 export type Period = Board["period"]
 export type Metric = Board["sort"]
 export const metrics = { pnl: "PnL", volume: "Volume" } satisfies Record<Metric, string>
+export const presentation = { pnl: "change", volume: "amount" } as const satisfies Record<
+  Metric,
+  string
+>
 export const metricNames = { ...metrics, pnl: "Profit and loss" }
 export const metricOptions = (family: Market) =>
   metricKeys.filter((key) => key !== "volume" || family !== "combos")

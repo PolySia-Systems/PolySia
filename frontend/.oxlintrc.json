@@ -40,8 +40,7 @@
     {
       "files": [
         "src/platform/navigation/**/*.{ts,tsx,js,jsx,mjs,cjs}",
-        "src/app/navigation/**/*.{ts,tsx,js,jsx,mjs,cjs}",
-        "src/features/*/navigation/**/*.{ts,tsx,js,jsx,mjs,cjs}"
+        "src/app/navigation/**/*.{ts,tsx,js,jsx,mjs,cjs}"
       ],
       "rules": {
         "no-restricted-globals": [

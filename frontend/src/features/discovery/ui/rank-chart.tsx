@@ -4,7 +4,14 @@ import { useState } from "react"
 import { Bar, BarChart, CartesianGrid, ReferenceLine, XAxis, YAxis } from "recharts"
 import { ChartContainer, ChartTooltip } from "@/components/ui/chart"
 import { Segments } from "@/components/controls"
-import { hasVolume, metrics, type Board, type Metric, type Trader } from "@/domain/markets"
+import {
+  presentation,
+  hasVolume,
+  metrics,
+  type Board,
+  type Metric,
+  type Trader,
+} from "@/features/discovery/model/markets"
 const shortTick = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 })
 
 export default function RankChart({
@@ -93,7 +100,7 @@ export default function RankChart({
                   <div className="rounded-lg border bg-popover shadow-panel text-popover-foreground max-w-56 px-3 py-2 wrap-anywhere text-caption">
                     <strong>{nameOf(point.row)}</strong>
                     <div>
-                      <MetricValue metric={metric} value={point.value} /> {def.unit}
+                      <MetricValue kind={presentation[metric]} value={point.value} /> {def.unit}
                     </div>
                   </div>
                 )

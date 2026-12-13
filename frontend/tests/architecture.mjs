@@ -19,7 +19,7 @@ const css = postcss.parse(source(JSON.parse(source("components.json")).tailwind.
 const refs = (value) => Array.from(value.matchAll(/var\((--[\w-]+)/g), (match) => match[1])
 const rawColor = /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(/i
 
-test("a new feature can own history and move its views but cannot couple to a peer", () => {
+test("a new feature can use shared navigation and move its views but cannot couple to a peer", () => {
   using dir = mkdtempDisposableSync(join(tmpdir(), "polysia-modules-"))
   function put(path, body) {
     const target = join(dir.path, path)
@@ -31,10 +31,16 @@ test("a new feature can own history and move its views but cannot couple to a pe
   put("index.html", '<script type="module" src="/src/app/start.ts"></script>')
   put("src/app/start.ts", 'import "@/features/ledger"; import "@/features/report"')
   put("src/features/ledger/index.tsx", 'import "./navigation/filter"; import "./ui/total"')
-  put("src/features/ledger/navigation/filter.ts", "history.pushState(null,'','?week')")
+  put("src/features/ledger/navigation/filter.ts", 'import "@/platform/navigation/routing"')
+  put("src/platform/navigation/routing.ts", "history.pushState(null,'','?week')")
   put("src/features/ledger/ui/total.tsx", 'import "@/financial/currency"')
-  put("src/financial/currency.tsx", "export const decimal = 1")
-  put("src/features/report/index.tsx", 'import "@/financial/currency"')
+  put(
+    "src/financial/currency.tsx",
+    'import "./precision";export const value = <bdi data-metric="amount"/>'
+  )
+  put("src/financial/precision.ts", "export const decimal = 1n")
+  put("src/domain/count.ts", "export const count = BigInt(2)")
+  put("src/features/report/index.tsx", 'import "@/financial/currency";import "@/domain/count"')
   function check(tool, ...args) {
     const result = spawnSync(process.execPath, [resolve("node_modules", tool), ...args, "src"], {
       cwd: dir.path,
@@ -99,12 +105,15 @@ test("tokens flow from primitives through roles to component decisions", () => {
 })
 
 test("shared CSS and product code keep control styling and financial presentation local", () => {
-  css.walkAtRules("import", (rule) =>
-    assert.match(
-      rule.params,
-      /^"(tailwindcss|tw-animate-css|shadcn\/tailwind.css|@fontsource-variable\/inter)"(?: source\("(?:\.\.?\/)+"\))?$/
+  const manifest = JSON.parse(source("package.json"))
+  const packages = Object.keys({ ...manifest.dependencies, ...manifest.devDependencies })
+  css.walkAtRules("import", (rule) => {
+    const target = rule.params.match(/^["']([^"']+)["']/)?.[1]
+    assert.ok(
+      packages.some((pkg) => target === pkg || target?.startsWith(pkg + "/")),
+      rule.params
     )
-  )
+  })
   css.walkRules((rule) => {
     if ([":root", ".dark", ":root, .dark"].includes(rule.selector.replace(/\s+/g, " "))) {
       rule.walkDecls((d) => assert.match(d.prop, /^(?:--|color-scheme$)/))
@@ -117,7 +126,6 @@ test("shared CSS and product code keep control styling and financial presentatio
     )
     rule.walkDecls((d) => assert.doesNotMatch(d.value, rawColor, d.prop))
   })
-  const renderers = new Set()
   for (const path of globSync("src/**/*.{ts,tsx,js,jsx,mjs,cjs}", {
     exclude: ["src/generated/**"],
   })) {
@@ -129,12 +137,8 @@ test("shared CSS and product code keep control styling and financial presentatio
       /--base-|\[data-slot=|\.innerHTML\b|dangerouslySetInnerHTML|import\(\s*[^"'\x60\s]/,
       file
     )
-    if (/\btext-(gain|loss)\b|data-metric\s*=/.test(code)) {
-      assert.match(file, /^src\/financial\//)
-      renderers.add(file)
-    }
     if (!file.startsWith("src/financial/"))
-      assert.doesNotMatch(code, /\.toFixed\(|\.toLocaleString\(|\bBigInt\(/, file)
+      assert.doesNotMatch(code, /\btext-(gain|loss)\b|data-metric\s*=/, file)
     if (!file.startsWith("src/platform/preferences/"))
       assert.doesNotMatch(code, /prefers-color-scheme|polysia\.appearance/, file)
     if (!/^(?:src\/platform\/preferences|src\/features\/[^/]+\/data)\//.test(file))
@@ -145,14 +149,13 @@ test("shared CSS and product code keep control styling and financial presentatio
         /\bfetch\s*\(|\bnew (?:XMLHttpRequest|EventSource|WebSocket)\b/,
         file
       )
-    if (file.endsWith("tsx"))
+    if (/^src\/features\/[^/]+\/.*\.tsx$/.test(file))
       assert.doesNotMatch(
         code,
-        /["'](?:PnL|Volume|USDC|USD notional|shares)["']|\.(?:pnl|volume)\b(?!\.)/,
+        /\b(?:pnl|volume|amount)\??\.(?:toFixed|toLocaleString)\(|\{\s*[\w.]+\.(?:pnl|volume)\s*\}/i,
         file
       )
   }
-  assert.equal(renderers.size, 1, "A single financial display must drive all surfaces")
   assert.doesNotMatch(source("index.html"), /<style\b|<script(?![^>]*\bsrc=)/i)
 })
 

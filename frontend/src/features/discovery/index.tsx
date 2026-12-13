@@ -11,7 +11,6 @@ import {
   ChartNoAxesCombined,
   Info,
   CircleAlert,
-  Compass,
   GitCompareArrows,
   Layers3,
   RefreshCw,
@@ -32,10 +31,11 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ChoiceMenu, Segments, ReadFailure } from "@/components/controls"
 import { Rankings } from "./ui/rankings"
 import { Comparison, EvidenceSheet, TraderDetails } from "./ui/evidence"
-import { hasVolume, metrics, type Period } from "@/domain/markets"
+import { hasVolume, metrics, type Period } from "@/features/discovery/model/markets"
 import { rankingLabel, markets, periods, topics } from "./model/scope"
 import { useRankings } from "./state/use-rankings"
-import { Workspace, navigationItem } from "@/workspace/shell"
+import { Workspace } from "@/workspace/shell"
+import { navigationItem } from "@/workspace/navigation"
 import { comparisonLimit } from "./state/comparison"
 const families = {
   predictions: <ChartNoAxesCombined />,
@@ -94,20 +94,12 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
   return (
     <Workspace
       source={board?.source}
-      navigation={
-        <>
-          <a className={navigationItem} aria-current="page" href="#workspace">
-            <Compass />
-            Discovery
-          </a>
-          <button className={navigationItem} onClick={compare} disabled={!active}>
-            <GitCompareArrows /> Compare{" "}
-            <span className="bg-muted min-w-5.5 rounded-full text-xs leading-5.5">
-              {rows.length}
-            </span>
-            <span className="sr-only">selected {rows.length === 1 ? "trader" : "traders"}</span>
-          </button>
-        </>
+      actions={
+        <button className={navigationItem} onClick={compare} disabled={!active}>
+          <GitCompareArrows /> Compare{" "}
+          <span className="bg-muted min-w-5.5 rounded-full text-xs leading-5.5">{rows.length}</span>
+          <span className="sr-only">selected {rows.length === 1 ? "trader" : "traders"}</span>
+        </button>
       }
     >
       <div className="flex items-center justify-between gap-2 mb-6 @max-[36rem]:mb-4 @max-[26rem]:gap-1">
@@ -180,7 +172,7 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
         <div className="flex min-w-0 items-center gap-2 max-[760px]:w-full">
           {family === "predictions" && (
             <ChoiceMenu
-              className="max-[760px]:flex-1"
+              className="max-[760px]:flex-1 @max-[36rem]:text-xs"
               label="Category"
               icon={<SlidersHorizontal />}
               options={topics}
@@ -189,7 +181,7 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
             />
           )}
           <ChoiceMenu
-            className="max-[760px]:flex-1"
+            className="max-[760px]:flex-1 @max-[36rem]:text-xs"
             label="Period"
             icon={<CalendarDays />}
             options={periods}
@@ -259,7 +251,7 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
                   label="Rank by"
                   options={metrics}
                   prefix="By "
-                  className="min-w-[6.25rem]"
+                  className="min-w-[6.25rem] @max-[36rem]:text-xs"
                   value={sort}
                   onChange={sortBy}
                 />
@@ -341,7 +333,7 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
             </aside>
           </div>
           <Sheet open={panel !== null} onOpenChange={close}>
-            <SheetContent>
+            <SheetContent className="w-full max-w-[30rem]" side="right">
               {panel === "compare" ? (
                 <Comparison board={board} rows={rows} toggle={toggle} zone={zone} />
               ) : (

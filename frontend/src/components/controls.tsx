@@ -38,7 +38,13 @@ export function ChoiceMenu<K extends string>({
         if (key) onChange(key)
       }}
     >
-      <SelectTrigger className={className} aria-label={label}>
+      <SelectTrigger
+        className={[
+          "max-[760px]:gap-1.5 max-[760px]:px-2 max-[760px]:text-caption",
+          className,
+        ].join(" ")}
+        aria-label={label}
+      >
         {icon}
         <SelectValue>{prefix ? prefix + options[value] : undefined}</SelectValue>
       </SelectTrigger>

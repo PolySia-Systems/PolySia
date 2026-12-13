@@ -1,6 +1,6 @@
 import { isBoard } from "@/generated/contracts.cjs"
 import { read, ReadError } from "@/platform/transport/read"
-import { hasVolume, metricKeys } from "@/domain/markets"
+import { hasVolume, metricKeys } from "@/features/discovery/model/markets"
 import { search, type Page } from "../model/scope"
 export async function fetchBoard(page: Page, signal: AbortSignal) {
   const board = await read("/api/explore-board?" + search(page), isBoard, signal).catch((error) => {

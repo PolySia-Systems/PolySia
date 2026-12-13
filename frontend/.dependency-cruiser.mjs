@@ -58,7 +58,7 @@ export default {
       "^src/(?:domain|platform/navigation)/",
     ]),
     edge(feature + "data/", [feature + "(?:data|model)/", "^src/domain/"]),
-    edge(feature + "model/", [feature + "model/", "^src/domain/"]),
+    edge(feature + "model/", [feature + "model/", "^src/(?:domain|generated)/"]),
     edge(clients, ["^src/generated/", platform + "transport/"]),
     edge(platform + "([^/]+)/", platform + "$1/"),
     edge("^src/workspace/", [
@@ -68,14 +68,14 @@ export default {
       "^\\.\\./brand/",
     ]),
     edge("^src/financial/", shared),
-    edge("^src/domain/", "^src/(?:generated|domain)/"),
+    edge("^src/domain/", "^src/domain/"),
     edge(ui, ui),
     edge("^src/components/(?!ui/)", design),
 
     // External capabilities belong only to the roles that use them.
     edge("^src/app/", modules + "react-dom/"),
     edge(ui, modules + "(?:@base-ui/react|cn|class-variance-authority)/"),
-    edge(view, modules + "lucide-react/"),
+    edge(["^src/app/", view], modules + "lucide-react/"),
     edge([view, state, "^src/app/", platform + "(?:preferences|navigation)/"], modules + "react/"),
     edge(
       ["^src/app/", feature + "state/", platform + "preferences/"],

@@ -1,3 +1,4 @@
+import { applyAppearance } from "./appearance"
 import { useLayoutEffect, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { isWorkspace, type ResearchWorkspace } from "@/generated/contracts.cjs"
@@ -27,39 +28,28 @@ export function usePreferences() {
   })
 }
 
-const storageKey = "polysia.appearance"
+export function tabAppearance() {
+  return (document.documentElement.dataset.appearance as Appearance) || undefined
+}
 
 export function useAppearance() {
   const { data } = usePreferences()
-  const [override, setOverride] = useState<Appearance | undefined>(() => {
-    try {
-      const mode = sessionStorage.getItem(storageKey)
-      if (mode && Object.hasOwn(modes, mode)) return mode as Appearance
-    } catch {
-      /* Storage is optional for the preview. */
-    }
-  })
+  const [override, setOverride] = useState(tabAppearance)
   const value = override ?? data?.appearance ?? "system"
   useLayoutEffect(() => {
     const media = matchMedia("(prefers-color-scheme: dark)")
-    const update = () =>
-      document.documentElement.classList.toggle(
-        "dark",
-        value === "dark" || (value === "system" && media.matches)
-      )
+    const update = () => applyAppearance(value)
     update()
-    media.addEventListener("change", update)
-    return () => media.removeEventListener("change", update)
+    if (value === "system") {
+      media.addEventListener("change", update)
+      return () => media.removeEventListener("change", update)
+    }
   }, [value])
   return {
     value,
     change: (mode: Appearance) => {
+      applyAppearance(mode, true)
       setOverride(mode)
-      try {
-        sessionStorage.setItem(storageKey, mode)
-      } catch {
-        /* In-memory only. */
-      }
     },
   }
 }

@@ -1,3 +1,12 @@
+import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table"
+import {
+  Sheet,
+  SheetContent,
+  SheetTitle,
+  SheetTrigger,
+  SheetDescription,
+} from "@/components/ui/sheet"
+import { MetricValue } from "@/financial/values"
 import { Workspace } from "@/workspace/shell"
 import { usePreferences } from "@/platform/preferences/settings"
 
@@ -8,6 +17,23 @@ export function Discovery() {
     <Workspace>
       <h1>Workspace preferences</h1>
       <p>Time zone {data?.zone}</p>
+      <Table aria-label="Precision samples">
+        <TableBody>
+          <TableRow>
+            <TableCell>
+              <MetricValue kind="amount" value="12345678901234567890.0000" />
+            </TableCell>
+          </TableRow>
+        </TableBody>
+      </Table>
+      <Sheet>
+        <SheetTrigger>Inspect sample</SheetTrigger>
+        <SheetContent side="bottom" className="w-full">
+          <SheetTitle>Sample</SheetTitle>
+          <SheetDescription>Signed change</SheetDescription>
+          <MetricValue kind="change" value="-0.00001" />
+        </SheetContent>
+      </Sheet>
     </Workspace>
   )
 }

@@ -1,3 +1,5 @@
+import { Compass } from "lucide-react"
+import { PrimaryNavigation, navigationItem } from "@/workspace/navigation"
 import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import "@/components/theme.css"
@@ -15,6 +17,15 @@ const client = new QueryClient({
 })
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={client}>
-    <App />
+    <PrimaryNavigation
+      value={
+        <a className={navigationItem} aria-current="page" href="#workspace">
+          <Compass />
+          Discovery
+        </a>
+      }
+    >
+      <App />
+    </PrimaryNavigation>
   </QueryClientProvider>
 )

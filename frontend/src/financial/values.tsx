@@ -1,20 +1,8 @@
 import { Fragment } from "react"
-import type { Metric } from "@/domain/markets"
-// Preserve the signed decimal and all trailing zeros. Only chart geometry uses Number.
-const formatter = new Intl.NumberFormat("en-US")
-function amount(value: string | null, positive: boolean) {
-  if (value === null) return "—"
-  const negative = value.startsWith("-")
-  const [whole, fraction] = value.replace(/^-/, "").split(".")
-  return (
-    (negative ? "−" : positive ? "+" : "") +
-    formatter.format(BigInt(whole)) +
-    (fraction ? "." + fraction : "")
-  )
-}
+import { formatDecimal } from "./decimal"
 
-export function MetricValue({ value, metric }: { value: string | null; metric: Metric }) {
-  const signed = metric === "pnl"
+export function MetricValue({ value, kind }: { value: string | null; kind: "amount" | "change" }) {
+  const signed = kind === "change"
   const tone = !signed
     ? ""
     : value === null || !/[1-9]/.test(value)
@@ -22,10 +10,10 @@ export function MetricValue({ value, metric }: { value: string | null; metric: M
       : value.startsWith("-")
         ? "loss"
         : "gain"
-  const formatted = amount(value, tone === "gain")
+  const formatted = formatDecimal(value, tone === "gain")
   return (
     <bdi
-      data-metric={metric}
+      data-metric={kind}
       className={
         "tabular-nums wrap-anywhere tracking-[-.012em] " +
         (signed ? "font-[570] " : "") +

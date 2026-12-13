@@ -15,7 +15,14 @@ import { rankingLabel } from "../model/scope"
 import { MetricValue } from "@/financial/values"
 import { WalletAddress, Identity } from "@/financial/identity"
 import type { ReactNode } from "react"
-import { metrics, metricNames, metricOptions, type Board, type Trader } from "@/domain/markets"
+import {
+  presentation,
+  metrics,
+  metricNames,
+  metricOptions,
+  type Board,
+  type Trader,
+} from "@/features/discovery/model/markets"
 
 function TraderEvidence({ board, row, action }: { board: Board; row: Trader; action?: ReactNode }) {
   const visible = metricOptions(board.family)
@@ -47,7 +54,7 @@ function TraderEvidence({ board, row, action }: { board: Board; row: Trader; act
                   : "mt-1 text-[clamp(1rem,1.3vw,1.25rem)] font-semibold tracking-tight wrap-anywhere tabular-nums"
               }
             >
-              <MetricValue metric={metric} value={row[metric]} />
+              <MetricValue kind={presentation[metric]} value={row[metric]} />
             </dd>
           </div>
         ))}
@@ -110,7 +117,7 @@ export function EvidenceSheet({ board, zone }: { board: Board; zone: string }) {
         <span>How rankings work</span>
         <ArrowUpRight data-icon="inline-end" />
       </SheetTrigger>
-      <SheetContent>
+      <SheetContent className="w-full max-w-[30rem]" side="right">
         <SheetHeader>
           <SheetTitle>How rankings work</SheetTitle>
           <SheetDescription>{rankingLabel(board)}</SheetDescription>

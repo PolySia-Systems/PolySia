@@ -102,10 +102,19 @@ test("replace the entire feature without a ranking read or an appearance depende
     if (path.startsWith("/api/")) reads.push(path)
   })
   await substitute(page, info, true)
+  await expect(page.getByRole("navigation", { name: "Workspace" })).toBeVisible()
   await expect(page.getByText("Time zone UTC")).toBeVisible()
   await option(page, "Appearance for this tab", "Dark")
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark")
   await expect(page.getByRole("heading", { name: "Workspace preferences" })).toBeVisible()
+  const cell = page.getByRole("cell")
+  await expect(cell).toHaveText("12,345,678,901,234,567,890.0000")
+  expect(await cell.evaluate((td) => td.getBoundingClientRect().height)).toBeLessThan(44)
+  await button(page, "Inspect sample").click()
+  const sheet = page.getByRole("dialog")
+  await expect(sheet).toContainText("−0.00001")
+  await expect(sheet).toHaveCSS("bottom", "0px")
+  await expect(sheet).toHaveCSS("width", page.viewportSize()!.width + "px")
   expect(reads).toEqual(["/api/workspace"])
 })
 test("recompose inspection first, swap the avatar and brand, retain the same reads and interactions", async ({
@@ -129,7 +138,7 @@ test("recompose inspection first, swap the avatar and brand, retain the same rea
   await expect(page.getByRole("checkbox", { name: "Compare Quasar" })).toBeChecked()
   await option(page, "Appearance for this tab", "Dark")
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark")
-  await expect(inspector.locator("[data-metric=pnl]")).toHaveText("+172,951.03")
+  await expect(inspector.locator("[data-metric=change]")).toHaveText("+172,951.03")
 })
 
 test("workspace settings recover before ranking reads and a tab override survives the page", async ({
@@ -171,7 +180,7 @@ test("one metric and scope rule reaches table, inspector, chart and comparison",
   const first = table(page).getByRole("row").nth(1)
   await expect(first).toContainText("+105,350.3146")
   const inspector = page.getByRole("complementary")
-  const value = '[data-metric="pnl"]'
+  const value = '[data-metric="change"]'
   const original = await first.locator(value).evaluate((el) => getComputedStyle(el).color)
   const exact = await first.locator(value).innerText()
   await expect(inspector.locator(value)).toHaveText(exact)
@@ -195,7 +204,7 @@ test("one metric and scope rule reaches table, inspector, chart and comparison",
   await button(page, "Combos").click()
   await expect(inspector.getByText("Rank profile")).toBeVisible()
   await expect(page.getByRole("group", { name: "Chart metric" })).toHaveCount(0)
-  await expect(page.locator('[data-metric="volume"]')).toHaveCount(0)
+  await expect(page.locator('[data-metric="amount"]')).toHaveCount(0)
 })
 
 test("ordinary entry serves the installed product, assets and licenses", async ({
@@ -228,6 +237,82 @@ test("ordinary entry serves the installed product, assets and licenses", async (
   ])
     expect(notices).toContain(product)
   expect((await request.get("/assets/missing-12345678.js")).status()).toBe(404)
+})
+for (const [mode, system, expected] of [
+  ["Light", "dark", "light"],
+  ["Dark", "light", "dark"],
+  ["System", "dark", "dark"],
+  ["System", "light", "light"],
+] as const) {
+  test(
+    "first paint " + mode + " on " + system + " with scripts and reads delayed",
+    async ({ page }) => {
+      await page.emulateMedia({ colorScheme: system })
+      await page.goto("/")
+      await expect(table(page)).toBeVisible()
+      if (mode === "System") await option(page, "Appearance", system === "light" ? "Dark" : "Light")
+      await option(page, "Appearance", mode)
+      const hold = Promise.withResolvers<void>()
+      const api = Promise.withResolvers<void>()
+      await page.route("**/*.js", async (route) => {
+        await hold.promise
+        await route.fallback()
+      })
+      await page.route("**/api/workspace", async (route) => {
+        await api.promise
+        await route.fallback()
+      })
+      await page.addInitScript(() => {
+        const frames: string[] = []
+        Object.assign(window, { framesSeen: frames })
+        const sample = () => {
+          if (document.body) frames.push(getComputedStyle(document.documentElement).colorScheme)
+          requestAnimationFrame(sample)
+        }
+        requestAnimationFrame(sample)
+      })
+      await page.reload({ waitUntil: "commit" })
+      const root = page.locator("html")
+      const ink = expected === "dark" ? "rgb(8, 11, 18)" : "rgb(245, 247, 250)"
+      const firstFrames = () => page.evaluate(() => Reflect.get(window, "framesSeen") as string[])
+      try {
+        await expect.poll(async () => (await firstFrames()).length).toBeGreaterThan(1)
+        await expect(root).toHaveCSS("color-scheme", expected)
+        await expect(page.locator("body")).toHaveCSS("background-color", ink)
+        hold.resolve()
+        await expect(page.getByRole("banner")).toBeVisible()
+        await expect(root).toHaveCSS("color-scheme", expected)
+      } finally {
+        hold.resolve()
+        api.resolve()
+      }
+      await expect(table(page)).toBeVisible()
+      expect([...new Set(await firstFrames())]).toEqual([expected])
+      await expect(page.locator("body")).toHaveCSS("background-color", ink)
+    }
+  )
+}
+
+test("a delayed workspace preference chooses the first visible shell", async ({ page }) => {
+  const gate = Promise.withResolvers<void>()
+  await page.emulateMedia({ colorScheme: "light" })
+  await page.route("**/api/workspace", async (route) => {
+    await gate.promise
+    const json = await (await page.request.get(sample + "/api/workspace")).json()
+    json.preferences.appearance = "dark"
+    await route.fulfill({ json })
+  })
+  const request = page.waitForRequest("**/api/workspace")
+  await page.goto("/")
+  await request
+  try {
+    await expect(page.getByRole("banner")).toHaveCount(0)
+  } finally {
+    gate.resolve()
+  }
+  await expect(page.getByRole("banner")).toBeVisible()
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark")
+  await expect(table(page)).toBeVisible()
 })
 for (const appearance of ["Light", "Dark"]) {
   for (const size of ["desktop", "phone"]) {

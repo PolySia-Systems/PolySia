@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react"
 import { useQuery } from "@tanstack/react-query"
-import type { Period } from "@/domain/markets"
+import type { Period } from "@/features/discovery/model/markets"
 import { search } from "../model/scope"
 import { fetchBoard } from "../data/board"
 import { useRankingPage } from "../navigation/use-ranking-page"

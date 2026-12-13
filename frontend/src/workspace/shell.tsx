@@ -1,3 +1,4 @@
+import { Navigation } from "./navigation"
 import type { ReactNode } from "react"
 import { Monitor, Moon, Sun, Database } from "lucide-react"
 import { ChoiceMenu } from "@/components/controls"
@@ -9,8 +10,6 @@ import darkMark from "../../../brand/symbol-on-dark.svg"
 
 const frame =
   "@container mx-auto w-[min(100%-clamp(3rem,8vw,10rem),1504px)] max-[1150px]:w-[calc(100%-3rem)] max-[760px]:w-[calc(100%-2rem)] max-[420px]:w-[calc(100%-1.5rem)]"
-export const navigationItem =
-  "relative inline-flex h-full min-h-target items-center gap-2 [&_svg]:size-4.5 hover:text-primary aria-[current=page]:text-nav-current aria-[current=page]:after:absolute aria-[current=page]:after:inset-x-0 aria-[current=page]:after:-bottom-px aria-[current=page]:after:h-[3px] aria-[current=page]:after:rounded-t-sm aria-[current=page]:after:bg-current max-[760px]:aria-[current=page]:hidden"
 const signs = { system: <Monitor />, light: <Sun />, dark: <Moon /> }
 function Logo() {
   return (
@@ -33,10 +32,10 @@ function Logo() {
 
 type Props = {
   source?: string
-  navigation?: ReactNode
+  actions?: ReactNode
   children: ReactNode
 }
-export function Workspace({ source, navigation, children }: Props) {
+export function Workspace({ source, actions, children }: Props) {
   const theme = useAppearance()
   return (
     <>
@@ -54,14 +53,7 @@ export function Workspace({ source, navigation, children }: Props) {
           }
         >
           <Logo />
-          {navigation && (
-            <nav
-              className="flex items-center self-stretch gap-8 max-[960px]:gap-4 text-sm font-medium text-muted-foreground"
-              aria-label="Workspace"
-            >
-              {navigation}
-            </nav>
-          )}
+          <Navigation actions={actions} />
           <div className="ms-auto flex min-w-0 items-center gap-6 max-[1150px]:gap-3 max-[760px]:gap-1">
             {source && (
               <span

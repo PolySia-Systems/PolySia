@@ -1,3 +1,4 @@
+import { useLocation } from "@/platform/navigation/location"
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
   defaultScope,
@@ -8,9 +9,15 @@ import {
   type Page,
   type Scope,
 } from "../model/scope"
-import { metrics, type Trader, type Market, type Period, type Metric } from "@/domain/markets"
-function readScope(period: Period): Page {
-  const params = new URLSearchParams(location.search)
+import {
+  metrics,
+  type Trader,
+  type Market,
+  type Period,
+  type Metric,
+} from "@/features/discovery/model/markets"
+function readScope(period: Period, query: string): Page {
+  const params = new URLSearchParams(query)
   const family = params.get("family") as Market
   const interval = params.get("period") as Period
   const topic = params.get("category") ?? "overall"
@@ -30,27 +37,18 @@ function readScope(period: Period): Page {
 
 export function useRankingPage(savedPeriod: Period, narrow: boolean) {
   const initial = defaultScope(savedPeriod)
-  const [page, setPage] = useState(() => readScope(initial.period))
-  const [focus, setFocus] = useState<string>(() => history.state?.inspected ?? "")
+  const { entry, push, replace, back } = useLocation()
+  const page = readScope(initial.period, entry.search)
+  const focus: string = entry.state?.inspected ?? ""
   const [panel, setPanel] = useState<"trader" | "compare" | null>(null)
 
   const rankStart = useRef<HTMLHeadingElement>(null)
   const { family, period, sort, category } = page
   const scope = search({ family, period, sort, category })
-  useEffect(() => {
-    const restore = () => {
-      setPage(readScope(initial.period))
-      setFocus(history.state?.inspected ?? "")
-      setPanel(null)
-    }
-    window.addEventListener("popstate", restore)
-    return () => window.removeEventListener("popstate", restore)
-  }, [initial.period])
+  useEffect(() => setPanel(null), [entry.key])
 
   function navigate(next: Page, trail: string[] = []) {
-    history.pushState({ trail }, "", "?" + search(next))
-    setPage(next)
-    setFocus("")
+    push("?" + search(next), { trail })
     setPanel(null)
     if (page.cursor || next.cursor) rankStart.current?.focus()
   }
@@ -61,10 +59,12 @@ export function useRankingPage(savedPeriod: Period, narrow: boolean) {
   function market(next: Market) {
     if (family !== next) adjust(marketScope(next, period, sort))
   }
-  const highlight = useCallback((row: Trader) => {
-    setFocus(row.address)
-    history.replaceState({ ...history.state, inspected: row.address }, "")
-  }, [])
+  const highlight = useCallback(
+    (row: Trader) => {
+      replace({ inspected: row.address })
+    },
+    [replace]
+  )
   // Keep the table's column renderers mounted across selection changes.
   const inspect = useCallback(
     (row: Trader) => {
@@ -75,9 +75,9 @@ export function useRankingPage(savedPeriod: Period, narrow: boolean) {
   )
   const sortBy = useCallback(
     (key: Metric) => navigate({ family, period, sort: key, category }),
-    [family, period, category, page.cursor]
+    [family, period, category, page.cursor, push]
   )
-  const trail: string[] = history.state?.trail ?? []
+  const trail: string[] = entry.state?.trail ?? []
 
   return {
     page,
@@ -95,7 +95,7 @@ export function useRankingPage(savedPeriod: Period, narrow: boolean) {
     close: () => setPanel(null),
     compare: () => setPanel("compare"),
     trail,
-    previous: () => (trail.length ? history.back() : adjust({})),
+    previous: () => (trail.length ? back() : adjust({})),
     advance: (cursor: string) => navigate({ ...page, cursor }, [...trail, page.cursor ?? ""]),
   }
 }

@@ -5,7 +5,7 @@ import {
   type Period,
   type Market,
   type Metric,
-} from "@/domain/markets"
+} from "@/features/discovery/model/markets"
 export type Scope = Pick<Board, "family" | "period" | "sort"> & { category: string | null }
 export type Page = Scope & { cursor?: string }
 

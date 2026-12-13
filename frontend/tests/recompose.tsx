@@ -3,7 +3,7 @@ import { Workspace } from "@/workspace/shell"
 import { TraderDetails } from "@/features/discovery/ui/evidence"
 import { Rankings } from "@/features/discovery/ui/rankings"
 import { useRankings } from "@/features/discovery/state/use-rankings"
-import type { Period } from "@/domain/markets"
+import type { Period } from "@/features/discovery/model/markets"
 
 export function Discovery({ savedPeriod }: { savedPeriod: Period }) {
   const {
