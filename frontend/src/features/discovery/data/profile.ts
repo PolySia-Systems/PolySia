@@ -1,6 +1,6 @@
-import * as search from "@/generated/exploreSearch.cjs"
-import * as detail from "@/generated/exploreDetail.cjs"
-import * as rules from "@/generated/marketRules.cjs"
+import type * as search from "@/generated/exploreSearch.cjs"
+import type * as detail from "@/generated/exploreDetail.cjs"
+import type * as rules from "@/generated/marketRules.cjs"
 import { read, ReadError } from "@/platform/transport/read"
 import { instant } from "@/domain/instant"
 type List = { source: string; observed_at: string; next_cursor: string | null }
@@ -14,7 +14,7 @@ function checkPage(data: List, cursor?: string) {
     throw new ReadError("Unverified source, time or continuation.")
 }
 export async function searchProfiles(query: search.Request["query"], signal: AbortSignal) {
-  const data = await read(search, { query }, signal)
+  const data = await read(await import("@/generated/exploreSearch.cjs"), { query }, signal)
   checkPage(data, query.cursor)
   if (
     data.source !== "Polymarket Gamma public profile search" ||
@@ -27,7 +27,11 @@ export type Identity = rules.Request["query"]
 export type PanelQuery = detail.Request["query"]
 export const options = { "X-PolySia-Position-Identity": "1" } as const
 export async function loadPanel(query: PanelQuery, signal: AbortSignal) {
-  const data = await read(detail, { query, header: options }, signal)
+  const data = await read(
+    await import("@/generated/exploreDetail.cjs"),
+    { query, header: options },
+    signal
+  )
   checkPage(data, query.cursor)
   const { panel, family } = query
   const perps = family === "perps"
@@ -70,7 +74,7 @@ export async function loadPanel(query: PanelQuery, signal: AbortSignal) {
   return data
 }
 export async function loadRules(query: Identity, outcome: string, signal: AbortSignal) {
-  const data = await read(rules, { query }, signal)
+  const data = await read(await import("@/generated/marketRules.cjs"), { query }, signal)
   if (
     data.asset_id !== query.asset_id ||
     data.slug !== query.slug ||

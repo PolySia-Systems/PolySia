@@ -16,12 +16,8 @@ export const markets = {
   combos: "Combos",
   perps: "Perps",
 } satisfies Record<Market, string>
-export const periods = {
-  day: "Day",
-  week: "Week",
-  month: "Month",
-  all: "All time",
-} satisfies Record<Period, string>
+import { periods } from "@/domain/preferences"
+export { periods }
 export const topics = { overall: "All categories", sports: "Sports", esports: "Esports" }
 function isTopic(value: string): value is keyof typeof topics {
   return Object.hasOwn(topics, value)

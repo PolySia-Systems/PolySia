@@ -150,7 +150,6 @@ export function useBuilder(request?: Target) {
     base,
     current,
     request,
-    target,
     single,
     addresses,
     plan,
@@ -208,6 +207,11 @@ export function useBuilder(request?: Target) {
     },
     async preview() {
       if (!plan || !input.address || !input.name.trim() || locked || different) return
+      if (proposal) return
+      if (current && !dirty) {
+        setPreview({ target, data: { input: edit(current), preview: current.preview } })
+        return
+      }
       setPreview(undefined)
       setDescribed(target)
       const data = await previewRequest.run({ ...input, ...plan, name: input.name.trim() })

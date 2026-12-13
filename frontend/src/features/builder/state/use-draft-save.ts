@@ -34,7 +34,7 @@ export function useDraftSave(
       }
       function resolve(value?: Saved, message = "") {
         setOpen((old) => old.filter((r) => r.intent.input.id !== id))
-        if (value && input.id === id) accept(value, message)
+        if (value && sameDraftInput(input, requested)) accept(value, message)
         else setNotice(id + " · " + message)
       }
       setNotice("")
@@ -42,7 +42,7 @@ export function useDraftSave(
         try {
           const saved = await save(intent)
           const published = publishDraft(client, saved)
-          if (published && confirmed(intent, published)) {
+          if (published) {
             resolve(published, "Inactive draft saved. This save started no run.")
             return
           }

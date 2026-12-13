@@ -72,7 +72,14 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
           <Button
             variant="outline"
             type="submit"
-            disabled={!input.address || !s.plan || !input.name.trim() || s.locked || !!s.different}
+            disabled={
+              !input.address ||
+              !s.plan ||
+              !input.name.trim() ||
+              s.locked ||
+              !!s.different ||
+              !!proposal
+            }
           >
             {s.previewing ? "Preparing preview…" : "Preview draft"}
           </Button>
@@ -82,6 +89,9 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
       {proposal && (
         <div className="border-s-2 border-primary ps-3 leading-relaxed">
           <h3 className="mb-2">Server preview</h3>
+          {!s.dirty && current && (
+            <p className="text-muted-foreground">From saved revision {current.revision}</p>
+          )}
           <p>{proposal.preview}</p>
         </div>
       )}

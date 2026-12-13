@@ -431,3 +431,105 @@ test("replacing the editor subtree keeps pending and invalid input bound to the 
   await exerciseWorkbench(page, info, saved)
   expect(writes).toHaveLength(1)
 })
+
+for (const first of ["defaults", "draft"])
+  test(
+    "held refresh preserves both saves and an unrelated dirty note, first " + first,
+    async ({ page, context }) => {
+      const { data, writes, a } = await setup(page)
+      const hold = Promise.withResolvers<void>(),
+        ready = Promise.withResolvers<void>()
+      let reads = 0,
+        defaults = 0
+      await page.route("**/api/workspace", async (route) => {
+        const snapshot = structuredClone(data)
+        if (++reads === 2) {
+          ready.resolve()
+          await hold.promise
+        }
+        return route.fulfill({ json: snapshot })
+      })
+      await page.route("**/api/settings", (route) => {
+        const update = route.request().postDataJSON()
+        defaults++
+        expect(update.revision).toBe(0)
+        Object.assign(data, update, { revision: 1 })
+        return route.fulfill({ json: { ...update, revision: 1 } })
+      })
+      await page.goto("/?tool=library")
+      const marker = "Synthetic private input " + first
+      await page.locator("summary").filter({ hasText: a.name }).first().click()
+      const note = page.getByLabel("Private note")
+      await note.fill(marker)
+      if (first === "draft") {
+        await context.setOffline(true)
+        await context.setOffline(false)
+      } else await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")))
+      await ready.promise
+      const saveDraft = async () => {
+        await button(page, "Builder").click()
+        await button(page, "Reopen").click()
+        await page.getByLabel("Total budget · USD").fill("61")
+        await button(page, "Preview draft").click()
+        await button(page, "Save inactive draft").click()
+        await expect(page.getByText(/Inactive draft saved/)).toBeVisible()
+        await button(page, "Research library").click()
+      }
+      const saveDefaults = async () => {
+        await page.getByLabel("Time zone · IANA").fill("Europe/Helsinki")
+        await button(page, "Save defaults").click()
+        await expect(page.getByText(/Saved. Confirmed revision 1/)).toBeVisible()
+      }
+      try {
+        if (first === "draft") {
+          await saveDraft()
+          await saveDefaults()
+        } else {
+          await saveDefaults()
+          await saveDraft()
+        }
+      } finally {
+        hold.resolve()
+      }
+      await expect(page.getByText(/Showing the last verified records/)).toBeVisible()
+      await expect(note).toHaveValue(marker)
+      await expect(page.getByLabel("Time zone · IANA")).toHaveValue("Europe/Helsinki")
+      await button(page, "Builder").click()
+      await expect(page.getByRole("heading", { name: "Plan C · revision 2" })).toBeVisible()
+      await expect(page.getByLabel("Total budget · USD")).toHaveValue("61.00")
+      expect([reads, defaults, writes.length]).toEqual([2, 1, 1])
+    }
+  )
+test("retarget a pending assessment without carrying its result or changing the draft", async ({
+  page,
+}) => {
+  const { a, b, c, assessed } = await setup(page)
+  const hold = Promise.withResolvers<void>(),
+    start = Promise.withResolvers<void>()
+  await page.route(
+    "**/api/research-shortlist",
+    async (route) => {
+      start.resolve()
+      await hold.promise
+      await route.fallback()
+    },
+    { times: 1 }
+  )
+  await page.goto("/?tool=builder")
+  await button(page, "Reopen").click()
+  await button(page, "Assess budget").click()
+  await start.promise
+  await button(page, "Discovery").click()
+  for (const wallet of [a, b])
+    await page.getByRole("checkbox", { name: "Compare " + wallet.name, exact: true }).click()
+  await button(page, "Compare 2 selected traders").click()
+  await button(page, "Check budget in Builder").click()
+  await expect(page.getByRole("article")).toHaveCount(2)
+  hold.resolve()
+  await expect(button(page, "Assess budget")).toBeEnabled()
+  await expect(page.getByText(/insufficient evidence/)).toHaveCount(0)
+  await expect(page.getByLabel("Draft name")).toHaveValue("Plan C")
+  await button(page, "Assess budget").click()
+  await expect(page.getByText(/2 insufficient evidence/)).toBeVisible()
+  expect(assessed).toEqual([[c.address], [a.address, b.address]])
+})

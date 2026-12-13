@@ -1694,7 +1694,33 @@
                   ],
                   "properties": {
                     "sample_size": {
-                      "type": "integer"
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 10
+                    },
+                    "trade_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "market": {
+                      "type": ["string", "null"]
+                    },
+                    "outcome": {
+                      "type": ["string", "null"]
+                    },
+                    "price": {
+                      "type": "string",
+                      "pattern": "^[0-9]+(?:\\.[0-9]+)?$"
+                    },
+                    "observed_levels": {
+                      "type": "object",
+                      "properties": {
+                        "bid": { "type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$" },
+                        "bid_size": { "type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$" },
+                        "source_ms": { "type": "integer" },
+                        "received_ms": { "type": "integer" }
+                      },
+                      "additionalProperties": true
                     },
                     "more": {
                       "type": "boolean"
@@ -1705,6 +1731,11 @@
                         "null"
                       ],
                       "properties": {
+                        "bid": { "type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$" },
+                        "bid_size": { "type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$" },
+                        "ask_size": { "type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$" },
+                        "source_ms": { "type": "integer" },
+                        "received_ms": { "type": "integer" },
                         "ask": {
                           "type": "string",
                           "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$"

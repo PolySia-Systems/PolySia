@@ -78,6 +78,7 @@ export default {
       "^src/workspace/",
       design,
       platform + "(?:preferences|format|navigation)/",
+      "^src/domain/",
       "^\\.\\./brand/",
     ]),
     edge("^src/financial/", shared),

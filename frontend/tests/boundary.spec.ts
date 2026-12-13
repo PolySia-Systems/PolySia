@@ -350,6 +350,50 @@ test("quote, budget and capacity relationships through generated contracts", asy
       false,
     ]),
     [{ ...result, results: [{ ...row, sample: { ...sample, stale: true } }] }, false],
+    ...[
+      { trade_at: "bad" },
+      { price: "-1" },
+      { book: { ...book, bid: "not a price" } },
+      { book: { ...book, source_ms: 2 } },
+      { book: { ...book, minimum_cost: "0.51" } },
+      { book: { ...book, ask_size: "1" } },
+      { address: "0x" + "7".repeat(40) },
+    ].map((change) => [
+      { ...result, results: [{ ...row, sample: { ...sample, ...change } }] },
+      false,
+    ]),
+    [
+      {
+        ...result,
+        eligible: 0,
+        excluded: 1,
+        results: [
+          {
+            ...row,
+            status: "no_match",
+            entry_quote: null,
+            sample: { ...sample, book: { ...book, depth: "0.00" } },
+          },
+        ],
+      },
+      true,
+    ],
+    [
+      {
+        ...result,
+        eligible: 0,
+        unknown: 1,
+        results: [
+          {
+            ...row,
+            status: "insufficient_evidence",
+            entry_quote: null,
+            sample: { ...sample, book: null, observed_levels: { bid: "0.49", bid_size: "0.87" } },
+          },
+        ],
+      },
+      true,
+    ],
     [
       {
         ...result,

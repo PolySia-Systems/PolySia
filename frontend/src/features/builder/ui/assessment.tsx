@@ -97,10 +97,10 @@ export function Assessment({ state: s }: { state: BuilderState }) {
               <FieldDescription id="plan-note">
                 {input.revision
                   ? "Opened from draft revision " + input.revision + "."
-                  : "Workspace defaults are " +
-                    preferences.budget_usd +
+                  : "Started with workspace defaults of " +
+                    s.base.budget_usd +
                     " USD total and " +
-                    preferences.entry_usd +
+                    s.base.entry_usd +
                     " USD per entry."}{" "}
                 Editing here leaves preferences unchanged.
               </FieldDescription>
@@ -192,8 +192,8 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                 {sample && (
                   <p className="mt-2 text-muted-foreground text-caption">
                     {sample.stale ? "Stale · " : ""}
-                    {typeof sample.market === "string" && <>{sample.market} · </>}
-                    {typeof sample.outcome === "string" && <>{sample.outcome} · </>}
+                    {sample.market && <>{sample.market} · </>}
+                    {sample.outcome && <>{sample.outcome} · </>}
                     {sample.sample_size} activity rows {sample.more ? "· partial sample " : ""}·{" "}
                     {observationTime(sample.observed_at, preferences.time_zone, true)}
                   </p>
@@ -225,26 +225,27 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                     Evidence &amp; limits
                   </summary>
                   <p className="whitespace-pre-line leading-relaxed">{row.reason}</p>
-                  {sample &&
-                    typeof sample.trade_at === "string" &&
-                    typeof sample.price === "string" && (
-                      <p>
-                        Leader buy · {sample.price} USD/share at{" "}
-                        {observationTime(sample.trade_at, preferences.time_zone, true)}
-                      </p>
-                    )}
-                  {book && typeof book.bid === "string" && (
+                  {sample && sample.trade_at && sample.price && (
                     <p>
-                      Bid · {book.bid} USD/share{" "}
-                      {typeof book.bid_size === "string" ? " · " + book.bid_size + " shares" : ""}
+                      Leader buy · {sample.price} USD/share at{" "}
+                      {observationTime(sample.trade_at, preferences.time_zone, true)}
                     </p>
                   )}
-                  {sample?.observed_levels &&
-                  typeof sample.observed_levels === "object" &&
-                  "bid" in sample.observed_levels &&
-                  typeof sample.observed_levels.bid === "string" ? (
-                    <p>Bid · {sample.observed_levels.bid} USD/share · ask unavailable</p>
-                  ) : null}
+                  {book?.bid && (
+                    <p>
+                      Bid · {book.bid} USD/share{" "}
+                      {book.bid_size ? " · " + book.bid_size + " shares" : ""}
+                    </p>
+                  )}
+                  {sample?.observed_levels?.bid && (
+                    <p>
+                      Bid · {sample.observed_levels.bid} USD/share{" "}
+                      {sample.observed_levels.bid_size
+                        ? " · " + sample.observed_levels.bid_size + " shares"
+                        : ""}{" "}
+                      · ask unavailable
+                    </p>
+                  )}
                   {q && (
                     <p className="mt-2">
                       At {observationTime(q.source_at, preferences.time_zone, true)},{" "}

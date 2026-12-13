@@ -6,8 +6,7 @@ import { ChoiceMenu } from "@/components/controls"
 import { policies } from "@/domain/strategy"
 import type { useDefaults } from "../state/use-library"
 import { EditActions } from "./editor"
-const periods = { day: "Day", week: "Week", month: "Month", all: "All time" }
-const modes = { system: "System", light: "Light", dark: "Dark" }
+import { periods, modes } from "@/domain/preferences"
 export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults> }) {
   const p = s.input,
     period = p.period

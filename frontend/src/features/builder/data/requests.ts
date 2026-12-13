@@ -17,19 +17,34 @@ function exact(text: unknown) {
   return BigInt(whole + fraction.padEnd(18, "0"))
 }
 function consistent(
-  { sample, entry_quote: q, observation_id: id, status }: Assessment["results"][number],
+  { address, sample, entry_quote: q, observation_id: id, status }: Assessment["results"][number],
   entry: string
 ) {
   const book = sample?.book
+  const levels = book ?? sample?.observed_levels
+  const bid = levels?.bid === undefined ? undefined : exact(levels.bid)
+  const trade = instant(sample?.trade_at)
+  const observed = instant(sample?.observed_at)
   if (
     q === undefined ||
     id === undefined ||
     (!sample && id !== null) ||
     (sample &&
       (!sample.source.trim() ||
-        instant(sample.observed_at) === undefined ||
-        sample.sample_size > 10 ||
-        sample.sample_size < 0)) ||
+        observed === undefined ||
+        (sample.address !== undefined && sample.address !== address) ||
+        (sample.trade_at !== undefined && trade === undefined) ||
+        (sample.price !== undefined && exact(sample.price) > unit) ||
+        (book && sample.observed_levels !== undefined) ||
+        (bid !== undefined && (bid <= 0n || bid >= unit)) ||
+        (levels?.bid_size !== undefined && bid === undefined) ||
+        (levels?.source_ms !== undefined && !Number.isSafeInteger(levels.source_ms)) ||
+        (levels?.received_ms !== undefined && !Number.isSafeInteger(levels.received_ms)) ||
+        (status !== "insufficient_evidence" &&
+          ((trade !== undefined && trade > observed) ||
+            (levels?.received_ms !== undefined &&
+              levels?.source_ms !== undefined &&
+              levels.received_ms < levels.source_ms))))) ||
     (status !== "insufficient_evidence" &&
       (!id || !book || sample?.stale || !sample?.sample_size)) ||
     (status === "observed_fit") !== !!q
@@ -46,11 +61,8 @@ function consistent(
     ask === 0n ||
     ask >= unit ||
     minimum === 0n ||
-    depth === 0n ||
     cost * unit < ask * minimum ||
-    (book.source_ms !== undefined &&
-      (!Number.isSafeInteger(book.source_ms) ||
-        stamp !== BigInt(String(book.source_ms)) * 1000000n)) ||
+    (book.source_ms !== undefined && stamp !== BigInt(book.source_ms) * 1000000n) ||
     (book.ask_size !== undefined && exact(book.ask_size) !== depth)
   )
     return false
@@ -65,6 +77,9 @@ function consistent(
   // rounding interval. Check their overlap without calculating either charge.
   return (
     sameTime(q.source_at, book.at) &&
+    (sample?.price === undefined || ask <= exact(sample.price)) &&
+    observed !== undefined &&
+    stamp <= observed &&
     exact(q.minimum_shares) === minimum &&
     exact(q.ask_depth_shares) === depth &&
     exact(q.ask_usd_per_share) === ask &&

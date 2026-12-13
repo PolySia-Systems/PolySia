@@ -321,6 +321,7 @@ export function Discovery({
                     {board.rows.length} {board.rows.length === 1 ? "trader" : "traders"}{" "}
                     {paging.number === null ? "on this page" : "on page " + paging.number} ·{" "}
                     {board.total === null ? "Total unknown" : board.total + " total"}
+                    {cursor && <> · {paging.distinct} distinct wallets in loaded pages</>}
                   </span>
                   <div>
                     <Button

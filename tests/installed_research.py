@@ -69,11 +69,21 @@ class PublicObservations:
             type="TRADE", condition_id=f"0x{token:064x}", token_id=str(token), side="BUY", size="10",
             usdc_size="4", price="0.40", outcome="Yes", outcome_index=0, title="QA market", slug=f"m-{token}"))])
 
+    def list_positions(self, *, user, status, page_size):
+        token = WALLETS.index(user) + 1
+        if status != "OPEN" or page_size != 15:
+            raise ValueError("Unexpected position request")
+        return Page([Record(wallet=user, status=status, title="QA market", slug=f"m-{token}",
+                            asset_id=str(token), condition_id=f"0x{token:064x}", outcome="Yes",
+                            current_size=Decimal("3.25"), current_value=Decimal("1.30"))])
+
     async def get_market(self, *, slug):
         token = slug[2:]
-        return Record(version="v2", condition_id=f"0x{int(token):064x}",
-                      state=Record(accepting_orders=True, closed=False),
-                      outcomes=Record(yes=Record(position_id=token, label="Yes"), no=None))
+        return Record(version="v2", slug=slug, condition_id=f"0x{int(token):064x}",
+                      description="Synthetic rule.\nFinal test clause.", question="QA market?",
+                      state=Record(accepting_orders=True, closed=False, end_date=None),
+                      outcomes=Record(yes=Record(position_id=token, label="Yes"),
+                                      no=Record(position_id=token+"0", label="No")))
 
     async def get_order_book(self, *, asset_id):
         def level(price):

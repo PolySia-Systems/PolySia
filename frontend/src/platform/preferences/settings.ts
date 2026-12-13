@@ -4,16 +4,11 @@ import { useQuery } from "@tanstack/react-query"
 import { workspaceQuery, type ResearchWorkspace } from "@/platform/workspace/query"
 
 type Appearance = ResearchWorkspace["preferences"]["appearance"]
-export const modes = { system: "System", light: "Light", dark: "Dark" } satisfies Record<
-  Appearance,
-  string
->
 function preferences({ period, preferences }: ResearchWorkspace) {
   return { period, appearance: preferences.appearance, zone: preferences.time_zone }
 }
 
 export function usePreferences() {
-  // Display defaults are stable for the tab. Explicit invalidation still refreshes them.
   return useQuery({ ...workspaceQuery, select: preferences, staleTime: Infinity })
 }
 
