@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query"
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 export { refused } from "@/platform/transport/read"
 import { connected } from "@/platform/transport/read"
 
@@ -24,7 +24,9 @@ export function useAction<I, O>(execute: (input: I) => Promise<O>) {
     active.current = true
     setBlocked(undefined)
     try {
-      return await mutateAsync(input)
+      const value = await mutateAsync(input)
+      reset()
+      return value
     } catch {
       return
     } finally {
@@ -40,4 +42,15 @@ export function useAction<I, O>(execute: (input: I) => Promise<O>) {
       setBlocked(undefined)
     },
   }
+}
+export function useProtect(protect: boolean) {
+  useEffect(() => {
+    if (!protect) return
+    function warn(e: BeforeUnloadEvent) {
+      e.preventDefault()
+      e.returnValue = true
+    }
+    window.addEventListener("beforeunload", warn)
+    return () => window.removeEventListener("beforeunload", warn)
+  }, [protect])
 }

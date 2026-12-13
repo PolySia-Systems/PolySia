@@ -1,3 +1,4 @@
+import { sameTime } from "@/domain/instant"
 import * as wallet from "@/generated/exploreWallet.cjs"
 import * as save from "@/generated/selection.cjs"
 import { read, ReadError } from "@/platform/transport/read"
@@ -27,4 +28,24 @@ export async function saveObservation(data: Observation) {
   if (receipt.family !== family || receipt.address !== address || receipt.revision < 1)
     throw new ReadError("Selection receipt mismatch.")
   return receipt
+}
+type Record = import("@/generated/workspace.cjs").Result["selections"][number]
+export function associated(data: Observation, record: Record) {
+  const e = record.evidence,
+    row = data.rows[0]
+  if (e.observation_id !== data.observation_id) return false
+  if (
+    e.period !== data.period ||
+    e.category !== data.category ||
+    e.source !== data.source ||
+    e.stale ||
+    e.rank !== (row?.rank ?? null) ||
+    e.pnl !== (row?.pnl ?? null) ||
+    e.volume !== (row?.volume ?? null) ||
+    e.name !== (row?.name ?? data.address) ||
+    !sameTime(e.observed_at, data.observed_at) ||
+    (e.provider_at !== data.provider_at && !sameTime(e.provider_at, data.provider_at))
+  )
+    throw new ReadError("The original evidence does not match this standing.")
+  return true
 }

@@ -1,3 +1,4 @@
+import { instant } from "@/domain/instant"
 import * as boardOperation from "@/generated/exploreBoard.cjs"
 import { read, ReadError } from "@/platform/transport/read"
 import { hasVolume, metricKeys } from "@/features/discovery/model/markets"
@@ -31,8 +32,8 @@ export function checkRanking(
   const id = family + (category ? "." + category : "")
   const next = "next_cursor" in board ? board.next_cursor : null
   if (
-    !Number.isFinite(Date.parse(board.observed_at)) ||
-    (board.provider_at !== null && !Number.isFinite(Date.parse(board.provider_at))) ||
+    instant(board.observed_at) === undefined ||
+    (board.provider_at !== null && instant(board.provider_at) === undefined) ||
     family !== board.family ||
     category !== (board.category ?? null) ||
     sort !== board.sort ||

@@ -1,3 +1,4 @@
+import { WalletPanels } from "./profile"
 import { metricOptions, metrics, presentation } from "../model/markets"
 import type { Standing } from "../state/use-standing"
 import { Button } from "@/components/ui/button"
@@ -20,12 +21,13 @@ export function Profile({
   const data = selected ? research.standing : undefined
   const row = data?.rows[0]
   const record = research.existing(address)
+  const pending = research.unresolved(address)
   return (
     <div className="mt-2 text-caption wrap-anywhere">
       <Button
         className="w-full whitespace-normal"
         variant="outline"
-        disabled={research.busy || !!research.unknown}
+        disabled={research.busy}
         onClick={() => research.review(address)}
       >
         <ScanSearch data-icon="inline-start" />
@@ -35,6 +37,19 @@ export function Profile({
             ? "Refresh standing"
             : "Review wallet standing"}
       </Button>
+      <WalletPanels
+        key={research.scope.family + address}
+        address={address}
+        family={research.scope.family}
+        zone={zone}
+        attributed={
+          !!row &&
+          !research.error &&
+          !data?.stale &&
+          data?.family === "predictions" &&
+          data.source === "Polymarket Predictions Data API v2"
+        }
+      />
       {selected && research.error && (
         <Alert>
           {research.error.message} {data ? "Showing the last verified standing." : ""}
@@ -83,7 +98,7 @@ export function Profile({
             <>
               <Button
                 className="whitespace-normal"
-                disabled={research.busy || !!research.unknown || !!research.error}
+                disabled={research.busy || !!pending || !!research.error}
                 onClick={research.save}
               >
                 <Bookmark data-icon="inline-start" /> Save research
@@ -98,12 +113,16 @@ export function Profile({
           )}
           {research.saveError && <Alert>{research.saveError.message}</Alert>}
           {research.status && <p role="status">{research.status}</p>}
-          {research.unknown && (
-            <Button disabled={research.busy} onClick={research.check}>
+          {research.assess && (
+            <Button variant="outline" disabled={research.busy} onClick={research.assess}>
+              Assess this wallet
+            </Button>
+          )}
+          {pending && (
+            <Button disabled={research.busy} onClick={() => research.check(pending)}>
               Check saved research
             </Button>
           )}
-          {research.checkError && <Alert>{research.checkError.message}</Alert>}
         </div>
       )}
     </div>

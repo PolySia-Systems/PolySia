@@ -88,17 +88,37 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
       {s.different && (
         <Alert>
           Another revision is saved. Your input is still here.{" "}
+          {s.conflict && (
+            <>
+              <p>
+                Started from revision {s.base.revision}.{" "}
+                {s.conflict.overlapping.length
+                  ? "Both changed " + s.conflict.overlapping.join(", ") + "."
+                  : ""}
+              </p>
+              <Button disabled={s.busy} variant="outline" onClick={() => s.rebase(true)}>
+                {s.conflict.overlapping.length
+                  ? "Keep my conflicting fields"
+                  : "Combine independent changes"}
+              </Button>
+              {!!s.conflict.overlapping.length && (
+                <Button disabled={s.busy} variant="outline" onClick={() => s.rebase(false)}>
+                  Use saved conflicting fields
+                </Button>
+              )}
+            </>
+          )}
           <Button variant="outline" disabled={s.busy} onClick={() => s.open(current)}>
             Review saved version
           </Button>
         </Alert>
       )}
-      {s.writeError && <Alert>{s.writeError.message} Your input is retained.</Alert>}
-      {s.checkError && <Alert>{s.checkError.message}</Alert>}
-      {(s.saving || s.message) && (
+      {s.effects.error && <Alert>{s.effects.error.message} Your input is retained.</Alert>}
+      {s.effects.notice && <Alert>{s.effects.notice}</Alert>}
+      {(s.effects.saving || s.message) && (
         <div role="status" className="rounded-lg bg-picked p-4">
           <p className="font-medium">
-            {s.saving && !s.message ? "Saving inactive draft…" : s.message}
+            {s.effects.saving && !s.message ? "Saving inactive draft…" : s.message}
           </p>
           {receipt && (
             <>
@@ -120,26 +140,32 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
           )}
         </div>
       )}
-      {s.unresolved ? (
-        <div className="grid gap-2">
+      {s.effects.open.map((record) => (
+        <div key={record.intent.input.id} className="grid gap-2">
+          <p role="status">{record.message}</p>
           <p>
-            Pending ID <code>{input.id}</code> · requested from revision {input.revision}
+            Pending ID <code>{record.intent.input.id}</code> · requested from revision{" "}
+            {record.intent.input.revision}
           </p>
-          <Button onClick={s.recheck} disabled={s.busy}>
+          <p>
+            {record.intent.input.name} · {record.intent.input.budget_usd} USD ·{" "}
+            {record.intent.input.entry_usd} USD per entry · {policies[record.intent.input.policy]}
+          </p>
+          <code>{record.intent.input.address}</code>
+          <Button onClick={() => s.effects.recheck(record)} disabled={s.busy}>
             Check this draft
           </Button>
-          {s.retryAllowed && (
-            <Button variant="outline" disabled={s.busy} onClick={s.retry}>
+          {s.effects.eligible(record) && (
+            <Button variant="outline" disabled={s.busy} onClick={() => s.effects.retry(record)}>
               Retry same draft
             </Button>
           )}
         </div>
-      ) : (
-        <Button disabled={!s.canSave} className="whitespace-normal" onClick={s.submit}>
-          <Save data-icon="inline-start" />
-          Save inactive draft
-        </Button>
-      )}
+      ))}
+      <Button disabled={!s.canSave} className="whitespace-normal" onClick={s.submit}>
+        <Save data-icon="inline-start" />
+        Save inactive draft
+      </Button>
       <p className="text-caption text-muted-foreground">
         Saving stores this plan only. No account, order or run is created. The entire allocated
         stake would be at risk.
@@ -152,7 +178,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
       {s.discard && (
         <Alert>
           Discard this edit?{" "}
-          {s.unresolved ? "A sent request may still complete. Check saved records by ID." : ""}
+          {s.uncertain ? "A sent request may still complete. Check saved records by ID." : ""}
           <Button onClick={s.keep}>Keep editing</Button>
           <Button variant="outline" onClick={s.discardChanges}>
             Confirm discard

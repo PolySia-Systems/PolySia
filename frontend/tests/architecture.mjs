@@ -63,6 +63,11 @@ test("features can move views and share navigation while peer, history and hook 
   put("src/features/report/index.tsx", 'import "./state/save";import "@/domain/count"')
   put("src/features/report/state/save.ts", 'import "../data/save"')
   put("src/features/report/data/save.ts", 'import "@/generated/receipt.cjs"')
+  put("src/features/report/state/check.ts", 'import "../data/save"')
+  put(
+    "src/features/report/index.tsx",
+    'import "./state/save";import "./state/check";import "@/domain/count"'
+  )
   const owned = graph()
   assert.equal(owned.code, 0, owned.log)
   put("src/features/report/state/save.ts", 'import "../data/save";import "../data/second"')

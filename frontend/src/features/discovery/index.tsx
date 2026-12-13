@@ -1,3 +1,4 @@
+import { SearchWallet } from "./ui/search"
 import { Alert } from "@/components/ui/alert"
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "@/components/ui/empty"
 import { observationTime } from "@/platform/format/time"
@@ -34,10 +35,12 @@ import { Comparison, EvidenceSheet, TraderDetails } from "./ui/evidence"
 import { hasVolume, metrics, type Period } from "@/features/discovery/model/markets"
 import { rankingLabel, markets, periods, topics } from "./model/scope"
 import { useRankings } from "./state/use-rankings"
-import { Workspace } from "@/workspace/shell"
+import { WorkspaceTools } from "@/workspace/shell"
 import { navigationItem } from "@/workspace/navigation"
 import { useStanding } from "./state/use-standing"
 import { comparisonLimit } from "./state/comparison"
+import type { Target } from "@/domain/target"
+export type { Target }
 const families = {
   predictions: <ChartNoAxesCombined />,
   combos: <Layers3 />,
@@ -74,7 +77,7 @@ export function Discovery({
   savedPeriod: Period
   zone: string
   visible: boolean
-  build: (addresses: string[]) => void
+  build: (intent: Target) => void
 }) {
   const [view, setView] = useState<View>("table")
   const [narrow, setNarrow] = useState(true)
@@ -109,8 +112,14 @@ export function Discovery({
     close,
     compare,
   } = useRankings(savedPeriod, narrow, visible)
-  const research = useStanding({ family, category, period, sort })
-  if (!visible) return null
+  const research = useStanding({ family, category, period, sort }, (intent) => {
+    close()
+    build(intent)
+  })
+  if (!visible)
+    return research.pending.length ? (
+      <Alert>Open Discovery to check an unconfirmed research save.</Alert>
+    ) : null
   const { data: board } = query
   const { rows, hidden, clear } = comparison
   const hasRows = !!board?.rows.length
@@ -135,9 +144,8 @@ export function Discovery({
     </Alert>
   ) : null
   return (
-    <Workspace
-      source={board?.source}
-      actions={
+    <>
+      <WorkspaceTools source={board?.source}>
         <button
           className={navigationItem}
           onClick={(event) => compare(event.currentTarget)}
@@ -147,8 +155,7 @@ export function Discovery({
           <span className="bg-muted min-w-5.5 rounded-full text-xs leading-5.5">{rows.length}</span>
           <span className="sr-only">selected {rows.length === 1 ? "trader" : "traders"}</span>
         </button>
-      }
-    >
+      </WorkspaceTools>
       <div className="flex flex-wrap items-center justify-between gap-2 mb-6 @max-[36rem]:mb-4 @max-[26rem]:gap-1">
         <div className="min-w-0 wrap-anywhere">
           <h1
@@ -193,6 +200,7 @@ export function Discovery({
               <span>Reset</span>
             </Button>
           )}
+          <SearchWallet research={research} zone={zone} />
           {board && <EvidenceSheet board={board} zone={zone} />}
           <Button
             size="icon"
@@ -245,14 +253,17 @@ export function Discovery({
           </Button>
         </Alert>
       )}
-      {research.unknown && !research.busy && (
-        <Alert>
-          Save unconfirmed for {research.unknown.address}.{" "}
-          <Button variant="outline" onClick={research.check}>
+      {research.pending.map((item) => (
+        <Alert key={item.data.family + item.data.address}>
+          <span className="wrap-anywhere">
+            {item.conflict ? "Conflict. " : ""}Save unconfirmed for {item.data.family} ·{" "}
+            {item.data.address}. An earlier request may still complete.
+          </span>
+          <Button variant="outline" disabled={research.busy} onClick={() => research.check(item)}>
             Check saved research
           </Button>
         </Alert>
-      )}
+      ))}
       {freshness}
       {missing}
       {query.isPending && <Loading />}
@@ -393,7 +404,24 @@ export function Discovery({
                 research={research}
                 build={() => {
                   close()
-                  build(rows.map((row) => row.address))
+                  build({
+                    origin: "Comparison",
+                    picks: comparison.picks.map(
+                      ({
+                        row: { address },
+                        board: { source, observed_at, category, sort, period, stale, provider_at },
+                      }) => ({
+                        address,
+                        source,
+                        observed_at,
+                        category: category ?? null,
+                        sort,
+                        period,
+                        stale,
+                        provider_at,
+                      })
+                    ),
+                  })
                 }}
               />
             ) : (
@@ -421,6 +449,6 @@ export function Discovery({
       <span className="sr-only" aria-live="polite">
         {rows.length} of {comparisonLimit} traders selected
       </span>
-    </Workspace>
+    </>
   )
 }

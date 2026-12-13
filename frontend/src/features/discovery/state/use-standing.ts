@@ -1,82 +1,127 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { workspaceQuery, readBack } from "@/platform/workspace/query"
-import { useAction, refused } from "@/platform/workspace/action"
-import { inspect, saveObservation, type Observation } from "../data/standing"
+import { useAction, refused, useProtect } from "@/platform/workspace/action"
+import { inspect, saveObservation, associated, type Observation } from "../data/standing"
 import type { Scope } from "../model/scope"
-export function useStanding(scope: Scope) {
+import type { Target } from "@/domain/target"
+const identity = ({ family, period, category }: Scope | Observation, address: string) =>
+  JSON.stringify([family, category, period, address])
+type Pending = { data: Observation; conflict: boolean }
+export function useStanding(scope: Scope, build?: (intent: Target) => void) {
   const client = useQueryClient()
   const records = useQuery({ ...workspaceQuery, select: (w) => w.selections })
-  const [receipt, setReceipt] = useState<{ key: string; standing: Observation }>()
+  const [receipt, setReceipt] = useState<Observation>()
   const [inspected, setInspected] = useState("")
-  const [unknown, setUnknown] = useState<Observation>()
-  const [status, setStatus] = useState("")
+  const [pending, setPending] = useState<Pending[]>([])
+  const [status, setStatus] = useState<{ key: string; text: string }>()
   const capture = useAction(inspect)
-  const save = useAction(async (data: Observation) => {
-    let interrupted = false
-    try {
-      await saveObservation(data)
-    } catch (error) {
-      if (refused(error)) throw error
-      interrupted = true
-    }
-    setUnknown(data)
-    setStatus(
-      interrupted ? "Reply unverified. Checking saved research…" : "Checking saved research…"
-    )
-    await verify(data, interrupted)
-  })
-  async function verify(data: Observation, interrupted: boolean) {
-    try {
-      const snapshot = await readBack(client)
-      const durable = snapshot.selections.find(
-        (r) => r.family === data.family && r.address === data.address
-      )
-      if (!durable) {
-        setStatus("Save unconfirmed. Read back this wallet before making another change.")
-        return
+  const save = useAction(async ({ data, conflict, check }: Pending & { check: boolean }) => {
+    const key = identity(data, data.address)
+    let response
+    if (!check)
+      try {
+        response = await saveObservation(data)
+      } catch (error) {
+        if (refused(error)) {
+          if (!(error instanceof Error && "status" in error && error.status === 409)) throw error
+          conflict = true
+        }
       }
-      setUnknown(undefined)
-      setStatus(
-        durable.evidence.observation_id === data.observation_id
-          ? interrupted
-            ? "The reply was unverified. Readback confirms the matching saved standing."
-            : "Saved research verified in the workspace."
-          : "This wallet was already saved. Its first standing is unchanged."
-      )
-    } catch {
-      setStatus("Save unconfirmed. Reconnect and check saved research.")
-    }
-  }
-  const check = useAction((data: Observation) => verify(data, true))
-  const busy = capture.isPending || save.isPending || check.isPending
-  const standing = receipt?.key === inspected ? receipt.standing : undefined
-  const key = (address: string) =>
-    JSON.stringify([scope.family, scope.category, scope.period, address])
+    const without = (list: Pending[]) =>
+      list.filter((p) => p.data.address !== data.address || p.data.family !== data.family)
+    setPending((old) => [...without(old), { data, conflict }])
+    const snapshot = await readBack(client)
+    const durable = snapshot.selections.find(
+      (r) => r.family === data.family && r.address === data.address
+    )
+    if (!durable && !conflict) return
+    if (
+      response &&
+      (!durable ||
+        durable.revision < response.revision ||
+        durable.name !== response.name ||
+        (durable.revision === response.revision && durable.visible !== response.visible))
+    )
+      throw new Error("Check saved research again.")
+    const same = durable && associated(data, durable)
+    setPending(without)
+    setStatus({
+      key,
+      text:
+        (conflict ? "Standing changed or expired. Refresh before saving. " : "") +
+        (durable
+          ? same
+            ? response
+              ? "Saved research verified in the workspace."
+              : "Matching saved standing found. Request attribution unknown."
+            : "This wallet was already saved. Its first standing is unchanged."
+          : "No bookmark found."),
+    })
+  })
+  const busy = capture.isPending || save.isPending
+  useProtect(save.isPending || !!pending.length)
+  const standing = receipt && identity(receipt, receipt.address) === inspected ? receipt : undefined
+  const current = (address: string) => identity(scope, address) === inspected
+  const unresolved = (address: string) =>
+    pending.find((p) => p.data.address === address && p.data.family === scope.family)
+  const existing = (address: string) =>
+    records.data?.find((s) => s.family === scope.family && s.address === address)
   return {
     busy,
-    unknown,
-    status,
-    check: () => unknown && check.run(unknown),
-    saveError: save.error,
-    checkError: check.error,
-    current(address: string) {
-      return inspected === key(address)
-    },
-    error: capture.error,
+    pending,
+    unresolved,
+    current,
     standing,
-    existing: (address: string) =>
-      records.data?.find((s) => s.family === scope.family && s.address === address),
+    existing,
+    scope,
+    status: status?.key === inspected ? status.text : "",
+    check: (item: Pending) => save.run({ ...item, check: true }),
+    saveError: save.error,
+    error: capture.error,
     async review(address: string) {
-      if (busy || unknown) return
+      if (busy) return
       save.clear()
-      check.clear()
-      setInspected(key(address))
-      setStatus("")
+      setInspected(identity(scope, address))
+      setStatus(undefined)
       const data = await capture.run({ scope, address })
-      if (data) setReceipt({ key: key(address), standing: data })
+      if (data) setReceipt(data)
     },
-    save: () => standing && !busy && !unknown && save.run(standing),
+    assess:
+      build &&
+      standing &&
+      current(standing.address) &&
+      standing.family === "predictions" &&
+      !standing.stale &&
+      !capture.error
+        ? () => {
+            const { address, source, observed_at, category, period, sort, stale, provider_at } =
+              standing
+            build({
+              origin: "Wallet standing",
+              picks: [
+                {
+                  address,
+                  source,
+                  observed_at,
+                  category: category ?? null,
+                  period,
+                  sort,
+                  stale,
+                  provider_at,
+                },
+              ],
+            })
+          }
+        : undefined,
+    save: () =>
+      standing &&
+      current(standing.address) &&
+      !busy &&
+      !capture.error &&
+      !existing(standing.address) &&
+      !unresolved(standing.address) &&
+      save.run({ data: standing, conflict: false, check: false }),
   }
 }
 export type Standing = ReturnType<typeof useStanding>

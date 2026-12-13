@@ -1,0 +1,231 @@
+import { Checkbox } from "@/components/ui/checkbox"
+import type { Target } from "@/domain/target"
+import { Button } from "@/components/ui/button"
+import { Field, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import { Identity, WalletAddress } from "@/financial/identity"
+import { MetricValue } from "@/financial/values"
+import { observationTime } from "@/platform/format/time"
+import { policies } from "@/domain/strategy"
+import type { Saved, useBookmark } from "../state/use-library"
+import { EditActions } from "./editor"
+export function BookmarkView({
+  record: r,
+  state: s,
+  zone,
+  build,
+}: {
+  record: Saved
+  state: ReturnType<typeof useBookmark>
+  zone: string
+  build: (p: Target) => void
+}) {
+  const at = (d: string) => observationTime(d, zone, true)
+  const { evidence: e, budget_review: latest, first_budget_review: first } = r
+  const { pnl, volume } = e
+  const review = s.comparison.data
+  const disabled = s.busy || !!s.pending || s.discard
+  const predictions = r.family === "predictions"
+  return (
+    <div className="grid gap-4 min-w-0 wrap-anywhere text-sm">
+      <WalletAddress address={r.address} />
+      <div className="grid gap-2">
+        <h3>
+          First saved standing · {e.period === "all" ? "All time" : e.period} ·{" "}
+          {e.category ?? r.family}
+        </h3>
+        <div className="grid grid-cols-3 gap-3 @max-[28rem]:grid-cols-1 tabular-nums">
+          <div>
+            Rank <strong>{e.rank ?? "Unavailable"}</strong>
+          </div>
+          <div>
+            PnL · {e.definitions?.pnl.unit ?? (r.family === "perps" ? "USD" : "USDC")}{" "}
+            <MetricValue value={pnl} kind="change" />
+          </div>
+          {r.family !== "combos" && (
+            <div>
+              Volume · {e.definitions?.volume.unit ?? (predictions ? "shares" : "USD notional")}{" "}
+              <MetricValue value={volume} kind="amount" />
+            </div>
+          )}
+        </div>
+        <p className="text-muted-foreground">
+          {e.stale ? "Stale · " : ""}
+          {e.source} · observed {at(e.observed_at)} · saved {at(r.saved_at)}
+        </p>
+        <details>
+          <summary className="cursor-pointer min-h-target py-3">
+            Definition &amp; original receipt
+          </summary>
+          <p>{e.definitions?.pnl.meaning ?? "Original definition unavailable."}</p>
+          <p>Provider clock {e.provider_at ? at(e.provider_at) : "unavailable"}</p>
+          <code>{e.observation_id ?? "Receipt unavailable"}</code>
+        </details>
+      </div>
+      {predictions && (
+        <>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" disabled={s.comparison.isFetching} onClick={s.review}>
+              {s.comparison.isFetching ? "Checking standing…" : "Check for change"}
+            </Button>
+            <Button
+              onClick={() =>
+                build({
+                  origin: "Saved research",
+                  picks: [
+                    {
+                      address: r.address,
+                      source: e.source,
+                      period: e.period,
+                      category: e.category ?? null,
+                      sort: "pnl",
+                      observed_at: e.observed_at,
+                      provider_at: e.provider_at,
+                      stale: e.stale,
+                    },
+                  ],
+                })
+              }
+            >
+              Assess in Builder
+            </Button>
+          </div>
+          {s.show && s.comparison.error && (
+            <p role="alert">
+              {s.comparison.error.message} {review ? "Last verified review shown." : ""}
+            </p>
+          )}
+          {s.show && review && (
+            <div role="status" className="bg-picked rounded-lg p-4">
+              <h3>
+                {review.status.replaceAll("_", " ")}
+                {review.rank_change
+                  ? " · " +
+                    review.rank_change.places +
+                    " places " +
+                    review.rank_change.direction.replaceAll("_", " ")
+                  : ""}
+              </h3>
+              <p>{review.explanation}</p>
+              <p>
+                Current rank {review.current?.rank ?? "unavailable"} ·{" "}
+                {review.current?.observed_at ? at(review.current.observed_at) : "no verified time"}
+              </p>
+            </div>
+          )}
+          {latest && (
+            <div className="grid gap-3">
+              <h3>Saved budget evidence</h3>
+              {[first, latest].map((item, i) =>
+                item && (i === 0 || item.observation_id !== first?.observation_id) ? (
+                  <div key={item.observation_id} className="border-s-2 ps-3">
+                    <strong>
+                      {i
+                        ? "Latest"
+                        : first?.observation_id === latest.observation_id
+                          ? "First and latest"
+                          : "First"}{" "}
+                      · {item.status.replaceAll("_", " ")}
+                    </strong>
+                    <p>
+                      {item.budget_usd} USD · {item.entry_usd} USD per entry ·{" "}
+                      {policies[item.policy]}
+                    </p>
+                    <p>
+                      {item.market ?? "Market unavailable"} · {at(item.observed_at)}
+                    </p>
+                    <details>
+                      <summary className="min-h-target cursor-pointer py-3">
+                        Recorded decision
+                      </summary>
+                      <p className="whitespace-pre-line">{item.reason}</p>
+                      <p>{item.source}</p>
+                      <code>{item.observation_id}</code>
+                    </details>
+                  </div>
+                ) : null
+              )}
+              <p>The detailed quote was not saved. A new assessment uses new observations.</p>
+            </div>
+          )}
+        </>
+      )}
+      <form
+        className="grid gap-3 border-t pt-4"
+        onSubmit={(event) => {
+          event.preventDefault()
+          s.save()
+        }}
+      >
+        <Field>
+          <FieldLabel htmlFor={"label-" + r.family + r.address}>Label</FieldLabel>
+          <Input
+            id={"label-" + r.family + r.address}
+            disabled={disabled}
+            maxLength={80}
+            autoComplete="off"
+            value={s.input.label}
+            onChange={(event) => s.update({ label: event.target.value })}
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor={"note-" + r.family + r.address}>Private note</FieldLabel>
+          <textarea
+            id={"note-" + r.family + r.address}
+            spellCheck={false}
+            autoComplete="off"
+            rows={3}
+            maxLength={1000}
+            disabled={disabled}
+            className="rounded-lg border border-input bg-surface p-3 w-full min-w-0 text-base"
+            value={s.input.note}
+            onChange={(event) => s.update({ note: event.target.value })}
+          />
+        </Field>
+        <label className="flex gap-2 items-center min-h-target">
+          <Checkbox
+            checked={s.input.visible}
+            disabled={disabled}
+            onCheckedChange={(visible) => s.update({ visible })}
+          />
+          Show in saved research
+        </label>
+        <p className="text-muted-foreground">
+          Hidden records retain their notes, original evidence and drafts. Changes apply only after
+          saving.
+        </p>
+        {s.changed && (
+          <div className="bg-muted rounded-lg p-3">
+            <h3>
+              Confirmed revision {r.revision} · {r.visible ? "Visible" : "Hidden"}
+            </h3>
+            <p>{r.label || "No label"}</p>
+            <p className="whitespace-pre-wrap">{r.note || "No note"}</p>
+          </div>
+        )}
+        <EditActions state={s} title="Save bookmark changes" />
+      </form>
+    </div>
+  )
+}
+export function BookmarkSummary({
+  record: r,
+  dirty,
+  pending,
+}: {
+  record: Saved
+  dirty: boolean
+  pending: boolean
+}) {
+  return (
+    <summary className="cursor-pointer min-h-target py-4 flex flex-wrap items-center justify-between gap-3">
+      <Identity compact row={r} />
+      <span className="text-caption text-muted-foreground">
+        {r.label && <bdi>{r.label} · </bdi>}
+        {r.family} · revision {r.revision}
+        {r.visible ? "" : " · Hidden"}
+        {pending ? " · Check pending save" : dirty ? " · Unsaved" : ""} ▾
+      </span>
+    </summary>
+  )
+}

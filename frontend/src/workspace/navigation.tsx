@@ -6,7 +6,7 @@ export const navigationItem =
 export function Navigation({ actions }: { actions?: ReactNode }) {
   return (
     <nav
-      className="flex flex-wrap items-center self-stretch gap-8 max-[960px]:gap-4 text-sm font-medium text-muted-foreground"
+      className="flex flex-wrap items-center self-stretch gap-6 max-[960px]:gap-2 max-[640px]:gap-0 text-sm font-medium text-muted-foreground"
       aria-label="Workspace"
     >
       {useContext(PrimaryNavigation)}

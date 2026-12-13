@@ -77,7 +77,7 @@ async function substitute(page: Page, info: TestInfo, isolated: boolean) {
         ...(isolated
           ? [
               {
-                find: /^@\/features\/builder$/,
+                find: /^@\/features\/(builder|library)$/,
                 replacement: resolve("tests/preferences-only.tsx"),
               },
               { find: "@/features", replacement: resolve(dir, "absent") },

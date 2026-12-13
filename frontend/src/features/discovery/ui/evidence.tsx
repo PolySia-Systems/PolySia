@@ -1,3 +1,4 @@
+import { instant } from "@/domain/instant"
 import type { Standing } from "../state/use-standing"
 import { Profile } from "./standing"
 import { nameOf } from "@/domain/wallet"
@@ -174,7 +175,7 @@ export function Comparison({
 }) {
   const { picks, toggle } = selection
   const clocks = new Set(
-    picks.map((p) => JSON.stringify([p.board.observed_at, p.board.provider_at]))
+    picks.map((p) => [instant(p.board.observed_at), instant(p.board.provider_at)].join("/"))
   )
   const sorts = new Set(picks.map((p) => p.board.sort))
   return (

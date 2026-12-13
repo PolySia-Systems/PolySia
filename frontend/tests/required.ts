@@ -9,10 +9,13 @@ export default class Required implements Reporter {
   async onEnd() {
     const cases = this.suite.allTests()
     const required =
-      process.env.POLYSIA_TEST_EFFECTS === "1" ? "installed.spec.ts" : "discovery.spec.ts"
+      process.env.POLYSIA_TEST_EFFECTS === "1"
+        ? ["installed.spec.ts"]
+        : ["discovery.spec.ts", "boundary.spec.ts", "journey.spec.ts", "editing.spec.ts"]
     if (
       !cases.length ||
-      (process.env.GITHUB_ACTIONS && !cases.some((t) => basename(t.location.file) === required)) ||
+      (process.env.GITHUB_ACTIONS &&
+        required.some((file) => !cases.some((t) => basename(t.location.file) === file))) ||
       cases.some(
         (t) =>
           t.results.length !== 1 ||

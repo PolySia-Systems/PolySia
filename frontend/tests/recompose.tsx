@@ -1,6 +1,6 @@
 import { useStanding } from "@/features/discovery/state/use-standing"
 // Build-time substitution for one isolated test. No production import, switch or route.
-import { Workspace } from "@/workspace/shell"
+import { WorkspaceTools } from "@/workspace/shell"
 import { TraderDetails } from "@/features/discovery/ui/evidence"
 import { Rankings } from "@/features/discovery/ui/rankings"
 import { useRankings } from "@/features/discovery/state/use-rankings"
@@ -17,7 +17,8 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
   } = useRankings(savedPeriod)
   const research = useStanding(page)
   return (
-    <Workspace source={board?.source}>
+    <>
+      <WorkspaceTools source={board?.source} />
       <h1>Wallet inspection</h1>
       {board && active && (
         <>
@@ -39,6 +40,6 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
           />
         </>
       )}
-    </Workspace>
+    </>
   )
 }

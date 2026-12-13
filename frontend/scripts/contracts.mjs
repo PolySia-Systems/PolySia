@@ -1,4 +1,4 @@
-import { glob, mkdir, readFile, writeFile } from "node:fs/promises"
+import { glob, mkdir, readFile, writeFile, unlink } from "node:fs/promises"
 import Ajv2020 from "ajv/dist/2020.js"
 import addFormats from "ajv-formats"
 import standalone from "ajv/dist/standalone/index.js"
@@ -56,6 +56,7 @@ const types = (schema, name) =>
 
 // Emit application modules only for operations with actual consumers.
 const consumers = new Set()
+const emitted = new Set()
 for await (const file of glob("src/**/*.{ts,tsx}")) {
   for (const match of (await readFile(file, "utf8")).matchAll(/@\/generated\/(\w+)\.cjs/g))
     consumers.add(match[1])
@@ -103,9 +104,16 @@ for (const [path, route] of Object.entries(api.paths)) {
       declarations += "export declare const " + key + ": " + JSON.stringify(value) + "\n"
     }
     if (!consumers.has(id)) continue
+    if (!/^\w+$/.test(id) || emitted.has(id)) throw Error("Invalid operation identity")
+    emitted.add(id)
     await writeFile(dir + id + ".d.cts", declarations)
     await writeFile(dir + id + ".cjs", source)
   }
+}
+for (const id of consumers) if (!emitted.has(id)) throw Error("Unknown operation " + id)
+for await (const name of glob("*.{cjs,d.cts}", { cwd: dir })) {
+  const id = name.split(".")[0]
+  if (!emitted.has(id) && /^\w+\.(cjs|d\.cts)$/.test(name)) await unlink(dir + name)
 }
 const { sort, definitions, rows } = api.components.schemas.ResearchBoard.properties
 for (const key of sort.enum) {

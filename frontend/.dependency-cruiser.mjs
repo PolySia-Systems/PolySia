@@ -88,6 +88,7 @@ export default {
 
     // External capabilities belong only to the roles that use them.
     edge("^src/app/", modules + "react-dom/"),
+    edge("^src/workspace/", modules + "react-dom/(?:index|cjs/react-dom[.][^/]+)\\.js$"),
     edge(ui, modules + "(?:@base-ui/react|cn|class-variance-authority)/"),
     edge(["^src/app/", view], modules + "lucide-react/"),
     edge(

@@ -29,6 +29,24 @@ export function Assessment({ state: s }: { state: BuilderState }) {
             Sample recent Predictions buys for up to three wallets, in your selection order.
           </p>
         </div>
+        <div className="text-sm space-y-2 wrap-anywhere">
+          <h3>Assessing · {s.single ? "One wallet" : (s.request?.origin ?? "Choose a wallet")}</h3>
+          {addresses.map((a, i) => (
+            <code className="block text-xs" key={a}>
+              {i + 1}. {a}
+            </code>
+          ))}
+          {s.single && s.request && (
+            <Button variant="outline" onClick={s.useComparison}>
+              Return to {s.request.origin.toLowerCase()} · {s.request.picks.length}
+            </Button>
+          )}
+          {!s.single && input.address && (
+            <Button variant="outline" onClick={s.useDraftWallet}>
+              Assess draft wallet only
+            </Button>
+          )}
+        </div>
         <form
           onSubmit={(event) => {
             event.preventDefault()
@@ -94,7 +112,10 @@ export function Assessment({ state: s }: { state: BuilderState }) {
               </Alert>
             )}
             <div className="flex items-center flex-wrap gap-3">
-              <Button type="submit" disabled={!s.plan || !addresses.length || s.locked}>
+              <Button
+                type="submit"
+                disabled={!s.plan || !addresses.length || s.locked || s.different}
+              >
                 <ScanLine data-icon="inline-start" />
                 {s.checking ? "Assessing…" : data ? "Assess again" : "Assess budget"}
               </Button>
@@ -156,6 +177,14 @@ export function Assessment({ state: s }: { state: BuilderState }) {
               </span>
             </div>
             <WalletAddress address={address} />
+            {!s.single && s.request && (
+              <p className="text-caption text-muted-foreground wrap-anywhere mb-2">
+                {s.request.picks[index].source} · {s.request.picks[index].category} ·{" "}
+                {s.request.picks[index].period} · {s.request.picks[index].sort} ·{" "}
+                {s.request.picks[index].stale ? "Stale · " : ""}
+                {observationTime(s.request.picks[index].observed_at, preferences.time_zone, true)}
+              </p>
+            )}
             {row && (
               <>
                 <h3 className="mb-1">{outcomes[row.status]}</h3>
@@ -163,6 +192,8 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                 {sample && (
                   <p className="mt-2 text-muted-foreground text-caption">
                     {sample.stale ? "Stale · " : ""}
+                    {typeof sample.market === "string" && <>{sample.market} · </>}
+                    {typeof sample.outcome === "string" && <>{sample.outcome} · </>}
                     {sample.sample_size} activity rows {sample.more ? "· partial sample " : ""}·{" "}
                     {observationTime(sample.observed_at, preferences.time_zone, true)}
                   </p>
@@ -194,6 +225,26 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                     Evidence &amp; limits
                   </summary>
                   <p className="whitespace-pre-line leading-relaxed">{row.reason}</p>
+                  {sample &&
+                    typeof sample.trade_at === "string" &&
+                    typeof sample.price === "string" && (
+                      <p>
+                        Leader buy · {sample.price} USD/share at{" "}
+                        {observationTime(sample.trade_at, preferences.time_zone, true)}
+                      </p>
+                    )}
+                  {book && typeof book.bid === "string" && (
+                    <p>
+                      Bid · {book.bid} USD/share{" "}
+                      {typeof book.bid_size === "string" ? " · " + book.bid_size + " shares" : ""}
+                    </p>
+                  )}
+                  {sample?.observed_levels &&
+                  typeof sample.observed_levels === "object" &&
+                  "bid" in sample.observed_levels &&
+                  typeof sample.observed_levels.bid === "string" ? (
+                    <p>Bid · {sample.observed_levels.bid} USD/share · ask unavailable</p>
+                  ) : null}
                   {q && (
                     <p className="mt-2">
                       At {observationTime(q.source_at, preferences.time_zone, true)},{" "}
@@ -224,9 +275,38 @@ export function Assessment({ state: s }: { state: BuilderState }) {
               {picked ? <Check /> : <ArrowRight />}
               {picked ? "Selected for draft" : "Use for draft"}
             </Button>
+            {wallet &&
+              row?.observation_id &&
+              (wallet.review === row.observation_id ? (
+                <p className="mt-2">Decision on file · bookmark revision {wallet.revision}</p>
+              ) : (
+                <Button
+                  variant="ghost"
+                  className="mt-2 whitespace-normal"
+                  disabled={s.locked || s.decisions.blocked(address)}
+                  onClick={() => s.retain(address)}
+                >
+                  Save budget evidence
+                </Button>
+              ))}
+            {s.decisions.status?.value.address === address &&
+              s.decisions.status.value.assessment === data && (
+                <p role="status">{s.decisions.status.message}</p>
+              )}
           </article>
         )
       })}
+      {s.decisions.error && <Alert>{s.decisions.error.message}</Alert>}
+      {s.decisions.pending.map((record) => (
+        <Alert key={record.value.address}>
+          {record.conflict ? "Conflict. " : ""}Budget evidence unconfirmed for{" "}
+          <code className="wrap-anywhere">{record.value.address}</code> · revision{" "}
+          {record.value.revision}. The earlier request may still complete.{" "}
+          <Button disabled={s.busy} onClick={() => s.decisions.check(record)}>
+            Check saved decision
+          </Button>
+        </Alert>
+      ))}
     </section>
   )
 }

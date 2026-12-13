@@ -1,0 +1,96 @@
+import { Button } from "@/components/ui/button"
+import { Alert } from "@/components/ui/alert"
+import type { Editor } from "../state/use-library"
+export function EditActions({
+  state: s,
+  title,
+  valid = true,
+}: {
+  state: Editor
+  title: string
+  valid?: boolean
+}) {
+  return (
+    <div className="grid gap-3 text-sm">
+      {s.error && <Alert>{s.error.message} Your input is retained.</Alert>}
+      {s.message && (
+        <p role="status" className="p-3 bg-picked rounded-lg">
+          {s.message}
+        </p>
+      )}
+      {s.conflict && !s.pending && (
+        <Alert>
+          Revision {s.current.revision} is saved. Your edit started at revision {s.base.revision}.
+          Unrelated saved changes will be preserved.
+          {s.overlapping.length ? (
+            <>
+              <p>Both edits changed {s.overlapping.join(", ")}.</p>
+              <Button
+                type="button"
+                disabled={s.busy}
+                variant="outline"
+                onClick={() => s.rebase(true)}
+              >
+                Keep my conflicting fields
+              </Button>
+              <Button
+                type="button"
+                disabled={s.busy}
+                variant="outline"
+                onClick={() => s.rebase(false)}
+              >
+                Use saved conflicting fields
+              </Button>
+            </>
+          ) : (
+            <Button
+              type="button"
+              disabled={s.busy}
+              variant="outline"
+              onClick={() => s.rebase(true)}
+            >
+              Combine independent changes
+            </Button>
+          )}
+        </Alert>
+      )}
+      {s.discard ? (
+        <Alert>
+          Discard this edit and use the current saved record?
+          <Button type="button" onClick={s.keep}>
+            Keep editing
+          </Button>
+          <Button type="button" variant="outline" onClick={s.reset}>
+            Confirm discard
+          </Button>
+        </Alert>
+      ) : (
+        <div className="flex items-center flex-wrap gap-2">
+          {s.pending ? (
+            <Button type="button" disabled={s.busy} onClick={s.check}>
+              Check saved values
+            </Button>
+          ) : (
+            <Button
+              type="submit"
+              className="whitespace-normal"
+              disabled={s.busy || s.conflict || !s.changed || !valid}
+            >
+              {s.busy ? "Checking…" : title}
+            </Button>
+          )}
+          {s.pending?.retry && s.current.revision === s.pending.value.revision && (
+            <Button type="button" disabled={s.busy} onClick={s.retry}>
+              Retry identical edit
+            </Button>
+          )}
+          {s.changed && !s.pending && (
+            <Button type="button" disabled={s.busy} variant="ghost" onClick={s.ask}>
+              Discard changes
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}

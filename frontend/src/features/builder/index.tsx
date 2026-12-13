@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react"
 import { ArrowLeft, Plus } from "lucide-react"
-import { Workspace } from "@/workspace/shell"
+import type { Target } from "@/domain/target"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Identity } from "@/financial/identity"
@@ -14,7 +14,7 @@ export default function Builder({
   returnToDiscovery,
 }: {
   active: boolean
-  picks: string[]
+  picks?: Target
   returnToDiscovery: () => void
 }) {
   const state = useBuilder(picks)
@@ -22,9 +22,12 @@ export default function Builder({
   useLayoutEffect(() => {
     if (active) title.current?.focus()
   }, [active])
-  if (!active) return null
+  if (!active)
+    return state.effects.open.length || state.decisions.pending.length || state.effects.saving ? (
+      <Alert>Builder has a pending save. Open Builder to check it before retrying.</Alert>
+    ) : null
   return (
-    <Workspace>
+    <>
       <div className="flex items-center flex-wrap justify-between gap-3 mb-6">
         <div>
           <h1 ref={title} tabIndex={-1}>
@@ -54,7 +57,8 @@ export default function Builder({
             </div>
             <p className="my-2 text-caption text-muted-foreground">
               After an interruption, check the exact ID and revision. A matching name alone cannot
-              identify a lost edit.
+              identify a lost edit. After a reload, unsent input and unconfirmed IDs may be lost.
+              Check saved records before creating a new draft.
             </p>
             {state.drafts.map((d) => (
               <div
@@ -103,6 +107,6 @@ export default function Builder({
           </section>
         </aside>
       </div>
-    </Workspace>
+    </>
   )
 }

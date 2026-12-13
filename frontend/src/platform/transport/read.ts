@@ -15,7 +15,12 @@ export class ReadError extends Error {
   status?: number
 }
 export function refused(error: unknown) {
-  return error instanceof ReadError && error.status !== undefined && error.status < 500
+  return (
+    error instanceof ReadError &&
+    error.status !== undefined &&
+    error.status < 500 &&
+    error.status !== 408
+  )
 }
 export function connected() {
   if (!navigator.onLine) throw new ReadError("Offline. Nothing sent. Reconnect and try again.", 0)
@@ -42,7 +47,14 @@ export async function read<I extends Input, O>(
         body: input.body && JSON.stringify(input.body),
       }
     )
-    if (!response.headers.get("content-type")?.startsWith("application/json"))
+    if (
+      !response.headers
+        .get("content-type")
+        ?.split(";")[0]
+        .trim()
+        .toLowerCase()
+        .match(/^application\/json$/)
+    )
       throw new ReadError(
         response.status === 403
           ? "Access denied. The error response could not be verified."
