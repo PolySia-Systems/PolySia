@@ -312,7 +312,7 @@ WantedBy=multi-user.target
         if self.compose(old,"exec","-T","--user","nobody","db","psql","-XqAt","-v","ON_ERROR_STOP=1",
                         "-d","polysia","-c",QUIET) != "t":
             raise UpdateError("Pause active supervision and resolve pending Shadow work before retrying.")
-        # The workspace is offline during the second check, which fences UI/worker writes.
+        # The workspace is offline during the second check, which fences API and worker writes.
         write_json(self.state/"workspace-hold.json", {"id":job["id"]}, 0o644)
         self.compose(old,"stop",*reversed(SERVICES))
         if self.compose(old,"exec","-T","--user","nobody","db","psql","-XqAt","-v","ON_ERROR_STOP=1",
@@ -398,7 +398,7 @@ def main():
         if args.action == "enable":
             install.enable()
             if human:
-                print(f"Update service enabled for {install.project}. Stage an independently qualified image to offer it in Operations.", file=sys.stderr)
+                print(f"Update service enabled for {install.project}. Stage an independently qualified image to publish the offer through the release-status API.", file=sys.stderr)
             return
         if args.action == "stage":
             install.stage(args.revision,args.image)
@@ -410,9 +410,9 @@ def main():
             job = json.loads(install.manifest.read_text())
             if human:
                 actions = {
-                    "staged": "Review the target in Operations. The owner can request this release there.",
+                    "staged": "Read the staged target at /api/release-status. The owner can request it through /api/release-request.",
                     "applying": "Read status again after service replacement. The update hold fences writes.",
-                    "verified": "Open the workspace and confirm its installed release and readiness.",
+                    "verified": "Read /health for the installed release and readiness; confirm service identity with the host status command.",
                     "failed": "Inspect the recorded detail and service state before choosing retry or rollback.",
                     "rolling_back": "Read status after the prior image is verified.",
                     "rolled_back": "Inspect restored service identity and reconcile retained obligations.",

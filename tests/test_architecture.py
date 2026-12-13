@@ -8,7 +8,7 @@ import unittest
 
 PACKAGE = Path(__file__).resolve().parents[1] / "polysia"
 FINANCIAL_ROOTS = {"shadow_worker", "shadow_match", "joint_forward", "strategy_policy", "shadow_cycle"}
-PRESENTATION = {"web", "workspace_api", "joint_workspace", "shadow_workspace", "discovery_web", "backup_web"}
+PRESENTATION = {"web", "workspace_api", "joint_workspace", "shadow_workspace", "backup_web"}
 RESEARCH = {"explore", "discovery_data", "discovery_detail", "selection_review"}
 
 

@@ -20,7 +20,7 @@ while ($true) {
             $state = Invoke-RestMethod -Uri "http://127.0.0.1:$port/health" -TimeoutSec 5
             if ($state.application -eq 'polysia' -and $state.environment -eq 'polysia-dev' -and
                     $state.mode -eq 'shadow' -and $state.live_enabled -eq $false) {
-                Write-Output "OK  The workspace is already reachable at http://127.0.0.1:$port/"
+                Write-Output "OK  The PolySia health endpoint is reachable at http://127.0.0.1:$port/health"
                 exit 0
             }
         } catch { }
@@ -28,7 +28,7 @@ while ($true) {
     }
 
     $started = [DateTime]::UtcNow
-    Write-Output "Running  Connecting the owner workspace at http://127.0.0.1:$port/. Press Ctrl+C to disconnect."
+    Write-Output "Running  Connecting the owner tunnel. Check http://127.0.0.1:$port/health. Press Ctrl+C to disconnect."
     & $ssh -NT -o BatchMode=yes -o ConnectTimeout=10 -o ExitOnForwardFailure=yes `
         -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -L $forward -L $monitorForward $Server
     if ($LASTEXITCODE -eq 0) { exit 0 }

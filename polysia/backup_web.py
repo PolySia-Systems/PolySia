@@ -21,7 +21,7 @@ def reply_error(handler, status, message):
 
 def download(handler, method):
     if method != "POST":
-        return reply_error(handler, 405, "Use Download backup in Operations.")
+        return reply_error(handler, 405, "Use the authorized POST /operations/backup request or the host backup command.")
     if not same_workspace_origin(handler.headers, local_host(handler.headers)):
         return reply_error(handler, 403, "Use the same local PolySia workspace to download a backup.")
     if (handler.path != "/operations/backup" or handler.headers.get("Transfer-Encoding")

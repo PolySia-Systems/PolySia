@@ -6,6 +6,8 @@ from time import monotonic
 import unittest
 from unittest.mock import patch
 
+import psycopg
+
 from polysia import shadow_worker
 
 
@@ -56,3 +58,24 @@ class RollingPolling(unittest.TestCase):
             shadow_worker.run(cycles=2)
         self.assertEqual(slow_finished, [True])
         self.assertEqual(len(fast_polls), 2)
+
+    def test_database_outage_does_not_exhaust_worker_restarts(self):
+        row = ("run", 9, True)
+        scans = [psycopg.OperationalError("temporary outage") for _ in range(4)] + [[row]]
+        with (patch.object(shadow_worker, "subscriptions", side_effect=scans) as scan,
+              patch.object(shadow_worker, "poll_one", return_value={"run": row[0]}) as attempt,
+              patch.object(shadow_worker, "sleep") as wait, contextlib.redirect_stdout(StringIO()) as output):
+            shadow_worker.run(cycles=5)
+        records = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(records[:4], [{"deferred": "database unavailable", "polls": []}] * 4)
+        self.assertEqual(records[4]["subscriptions"], 1)
+        self.assertEqual(scan.call_count, 5)
+        self.assertEqual(wait.call_count, 4)
+        attempt.assert_called_once_with(row)
+
+    def test_invalid_scan_is_not_treated_as_transient(self):
+        with (patch.object(shadow_worker, "subscriptions", side_effect=psycopg.ProgrammingError("invalid query")),
+              patch.object(shadow_worker, "poll_one") as attempt, contextlib.redirect_stdout(StringIO())):
+            with self.assertRaises(psycopg.ProgrammingError):
+                shadow_worker.run(cycles=1)
+        attempt.assert_not_called()

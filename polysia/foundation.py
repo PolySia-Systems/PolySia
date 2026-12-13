@@ -47,9 +47,9 @@ def connect():
         try:
             fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise MaintenanceActive("Workspace update in progress. Retry after Operations verifies the release.")
+            raise MaintenanceActive("Workspace update in progress. Read back the release and retry after the host status confirms readiness.")
         if (directory / "workspace-hold.json").exists():
-            raise MaintenanceActive("Workspace update recovery in progress. Check Operations.")
+            raise MaintenanceActive("Workspace update recovery in progress. Check the installed host status.")
         connection = WorkspaceConnection.connect(connect_timeout=3, options="-c statement_timeout=5000")
         connection._release_workspace_lock = finalize(connection, os.close, descriptor)
         return connection

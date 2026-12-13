@@ -1,21 +1,20 @@
 """Exercise the installed pg_dump, the exported snapshot and HTTP resource controls."""
 
 from contextlib import contextmanager
+from hashlib import sha256
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 import json
 from tests.qa_database import database_enabled
-from pathlib import Path
 import subprocess
-from tempfile import TemporaryDirectory
 import threading
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from uuid import uuid4
 
 import psycopg
 
-from polysia import backup, discovery_web, foundation, web
+from polysia import backup, backup_web, foundation, web
 
 
 class BackupHeadroom(unittest.TestCase):
@@ -70,44 +69,6 @@ def request(port, path, body=None):
         connection.close()
 
 
-class PublicAssetCache(unittest.TestCase):
-    def test_returning_browser_revalidates_current_bytes_and_failures(self):
-        def get(path, condition=None):
-            connection = HTTPConnection("127.0.0.1", port, timeout=5)
-            try:
-                headers = {"If-None-Match": condition} if condition else {}
-                connection.request("GET", path, headers=headers)
-                response = connection.getresponse()
-                return response.status, response.headers, response.read()
-            finally:
-                connection.close()
-
-        with TemporaryDirectory() as directory, readiness_server() as port:
-            asset = Path(directory) / "appearance.js"
-            asset.write_bytes(b"first release")
-            with patch.object(discovery_web, "STATIC", asset.parent):
-                path = "/assets/appearance.js"
-                code, headers, body = get(path)
-                self.assertEqual((code, body), (200, b"first release"))
-                self.assertEqual(headers["Cache-Control"], "public, no-cache")
-                tag = headers["ETag"]
-                for condition in (tag, "*", f'"other,tag", W/{tag}'):
-                    code, headers, body = get(path, condition)
-                    self.assertEqual((code, body, headers["ETag"]), (304, b"", tag))
-                    self.assertEqual(headers["Cache-Control"], "public, no-cache")
-                    self.assertNotIn("Content-Length", headers)
-                asset.write_bytes(b"other release")
-                code, headers, body = get(path, tag)
-                self.assertEqual((code, body), (200, b"other release"))
-                self.assertNotEqual(headers["ETag"], tag)
-                asset.unlink()
-                code, headers, _ = get(path, "*")
-                self.assertEqual((code, headers["Cache-Control"]), (503, "no-store"))
-                code, headers, _ = get("/unavailable-route", "*")
-                self.assertEqual((code, headers["Cache-Control"]), (404, "no-store"))
-                self.assertNotIn("ETag", headers)
-
-
 @unittest.skipUnless(database_enabled("POLYSIA_BACKUP_TEST_DB"), "requires isolated PostgreSQL")
 class Archive(unittest.TestCase):
     def test_readiness_rejects_missing_table_and_wrong_column_type(self):
@@ -120,62 +81,69 @@ class Archive(unittest.TestCase):
             ("ALTER TABLE watched_wallets ALTER COLUMN label TYPE varchar(60)",
              "ALTER TABLE watched_wallets ALTER COLUMN label TYPE text", "schema_incompatible"),
         ):
-            with self.subTest(error=error):
+            with self.subTest(error=error), readiness_server() as port:
                 with foundation.database() as db:
                     db.execute(alter)
                 try:
-                    state = foundation.status()
+                    code, raw = request(port, "/health")
+                    self.assertEqual(code, 503)
+                    state = json.loads(raw)
                     self.assertFalse(state["ready"])
                     self.assertEqual(state["error"], error)
                     self.assertEqual(state["components"], ["watched_wallets"])
+                    self.assertEqual(state["diagnostic"]["scope"], "health")
+                    self.assertEqual(state["diagnostic"]["reason"], error)
+                    self.assertEqual(state["diagnostic"]["next_action"],
+                                     "Check /health and the installed host status for the schema and release.")
                 finally:
                     with foundation.database() as db:
                         db.execute(restore)
         self.assertTrue(foundation.status()["ready"])
 
-    def test_health_and_operations_reject_an_incomplete_frontend(self):
-        self.assertEqual(discovery_web.missing_entry_assets(), [])
-        entries = {"js": discovery_web.WORKSPACE_ENTRIES["js"]}
-        handler = Mock()
-        with patch.object(discovery_web, "WORKSPACE_ENTRIES", entries):
-            web.Handler.operations(handler, "/health")
-            code, mime, body = handler.reply.call_args.args
-            self.assertEqual((code, mime), (503, "application/json"))
-            state = json.loads(body)
-            self.assertFalse(state["ready"])
-            self.assertEqual(state["error"], "frontend_incomplete")
-            self.assertEqual(state["components"], ["ui/workspace-*.css"])
+    def test_headless_health_and_retired_routes(self):
+        with readiness_server() as port:
+            code, raw = request(port, "/health")
+            self.assertEqual(code, 200)
+            state = json.loads(raw)
+            self.assertTrue(state["ready"])
+            self.assertEqual(state["schema"], foundation.SCHEMA_VERSION)
+            self.assertEqual(state["diagnostic"]["reason"], "ok")
+            code, raw = request(port, "/api/release-status")
+            self.assertEqual((code, json.loads(raw)), (200, {"phase": "unconfigured"}))
+            self.assertEqual(request(port, "/api/release-request")[0], 405)
+            for path in ("/", "/trader", "/saved", "/runs", "/selection-review", "/accounts",
+                         "/joint-period", "/joint-shadow", "/joint-shadow?forward", "/operations",
+                         "/assets/appearance.js", "/ui/third-party-notices.txt", "/static/tokens.css"):
+                with self.subTest(path=path):
+                    self.assertEqual(request(port, path), (404, b"Page not found."))
 
-            web.Handler.operations(handler, "/operations")
-            handler.frontend_unavailable.assert_called_once_with()
+    def test_headless_backup_preserves_http_guards_and_archive_receipt(self):
+        path = "/operations/backup"
+        with readiness_server() as port:
+            origin = f"http://127.0.0.1:{port}"
 
+            def send(body=b"", *, headers=None, method="POST"):
+                connection = HTTPConnection("127.0.0.1", port, timeout=15)
+                try:
+                    connection.request(method, path, body, headers if headers is not None else {"Origin": origin})
+                    response = connection.getresponse()
+                    return response.status, response.headers, response.read()
+                finally:
+                    connection.close()
 
-    def test_unreadable_bundle_returns_503_and_recovers(self):
-        route = discovery_web.WORKSPACE_ENTRIES["css"]
-        contents = discovery_web.UI_ASSETS[route].read_bytes()
-        with TemporaryDirectory() as directory, readiness_server() as port:
-            css = Path(directory) / "workspace-test.css"
-            css.write_bytes(contents)
-            with patch.dict(discovery_web.UI_ASSETS, {route: css}):
-                self.assertEqual(request(port, "/health")[0], 200)
-                css.chmod(0)
-                self.assertEqual(css.stat().st_size, len(contents))
-                with self.assertRaises(PermissionError):
-                    css.read_bytes()
-
-                status, raw = request(port, "/health")
-                self.assertEqual(status, 503)
-                health = json.loads(raw)
-                self.assertFalse(health["ready"])
-                self.assertEqual(health["error"], "frontend_incomplete")
-                self.assertEqual(health["components"], ["ui/workspace-*.css"])
-                for path in ("/operations", "/accounts", route):
-                    self.assertEqual(request(port, path)[0], 503, path)
-
-                css.chmod(0o644)
-                for path in ("/health", "/operations", "/accounts"):
-                    self.assertEqual(request(port, path)[0], 200, path)
-                self.assertEqual(request(port, route), (200, contents))
+            self.assertEqual(send(method="GET")[0], 405)
+            self.assertEqual(send(headers={"Origin": "http://example.test"})[0], 403)
+            self.assertEqual(send(headers={"Host": "example.test", "Origin": origin})[0], 403)
+            self.assertEqual(send(b"x")[0], 400)
+            with backup_web.DOWNLOAD:
+                self.assertEqual(send()[0], 409)
+            code, headers, body = send()
+            self.assertEqual(code, 200)
+            self.assertEqual(headers["Cache-Control"], "private, no-store")
+            self.assertEqual(int(headers["Content-Length"]), len(body))
+            self.assertEqual(headers["X-Backup-SHA256"], sha256(body).hexdigest())
+            self.assertTrue(body.startswith(backup.HEADER))
+            self.assertIn(b"-- Dumped by pg_dump version 19.", body)
 
     def test_wallet_upsert_requires_a_usable_address_key(self):
         with readiness_server() as port:
@@ -209,7 +177,6 @@ class Archive(unittest.TestCase):
                             self.assertFalse(health["ready"])
                             self.assertEqual(health["error"], "schema_incompatible")
                             self.assertEqual(health["components"], ["watched_wallets"])
-                            self.assertEqual(request(port, "/operations")[0], 503)
                         finally:
                             if index:
                                 with foundation.database() as db:
@@ -221,7 +188,6 @@ class Archive(unittest.TestCase):
                     db.execute("CREATE UNIQUE INDEX readiness_test_key ON watched_wallets (address) INCLUDE (label)")
                 try:
                     self.assertEqual(request(port, "/health")[0], 200)
-                    self.assertEqual(request(port, "/operations")[0], 200)
                     self.assertEqual(wallet("Recovered"), (200, dict(initial, label="Recovered")))
                 finally:
                     with foundation.database() as db:

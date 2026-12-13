@@ -118,7 +118,7 @@ def draft_definition(body):
     try:
         draft_id = str(UUID(str(body["id"])))
     except ValueError:
-        raise WorkspaceError(400, "The draft ID is invalid. Open the builder again.")
+        raise WorkspaceError(400, "The draft ID is invalid. Read back the draft identity before retrying.")
     name = body["name"]
     if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80 or not name.isprintable():
         raise WorkspaceError(400, "Give the draft a name between 1 and 80 printable characters.")
@@ -339,7 +339,7 @@ def update_settings(body):
         current = db.execute("SELECT period,preferences FROM discovery_settings WHERE singleton AND revision=%s "
                              "FOR UPDATE", (revision,)).fetchone()
         if not current:
-            raise WorkspaceError(409, "Settings changed in another view. Reload your workspace.")
+            raise WorkspaceError(409, "Settings revision changed. Read back the current settings before retrying.")
         period = period_value(body.get("period", current[0]))
         prefs = current[1] | updates
         for field in ("budget_usd","entry_usd"):

@@ -30,7 +30,7 @@ RELEASE = _release()
 RESOURCE = Resource({"service.name": "polysia", "service.version": RELEASE or "working-copy"})
 SCOPES = frozenset(("leaderboard", "trader", "research", "selection", "settings", "draft", "preview",
                     "release-request", "release-status", "operations", "backup", "health", "workspace",
-                    "public_read", "public_acquisition", "subscription_scan", "shadow_poll", "shadow_match", "asset", "other"))
+                    "public_read", "public_acquisition", "subscription_scan", "shadow_poll", "shadow_match", "other"))
 ACTIONS = {
     "ok": "No action required.",
     "idle": "No supervised subscription was eligible at this scan.",
@@ -46,11 +46,10 @@ ACTIONS = {
     "stale": "Refresh the same scope before relying on this observation.",
     "app_unavailable": "Check the application service and its local logs.",
     "database_unavailable": "Check the database service and read back durable state.",
-    "frontend_incomplete": "Check the locked build and its installed assets.",
-    "schema_missing": "Check the installed schema and release in Operations.",
-    "schema_incompatible": "Check the installed schema and release in Operations.",
-    "schema_uninitialized": "Check the installed schema and release in Operations.",
-    "schema_mismatch": "Check the installed schema and release in Operations.",
+    "schema_missing": "Check /health and the installed host status for the schema and release.",
+    "schema_incompatible": "Check /health and the installed host status for the schema and release.",
+    "schema_uninitialized": "Check /health and the installed host status for the schema and release.",
+    "schema_mismatch": "Check /health and the installed host status for the schema and release.",
     "runtime_package_missing": "Check the installed release and rebuild its locked image.",
     "failed": "Inspect the affected service and read back its current state.",
 }
@@ -139,8 +138,6 @@ def report_degraded():
 
 def http_scope(path):
     clean = path.partition("?")[0]
-    if clean.startswith(("/static/", "/ui/", "/assets/")):
-        return "asset"
     if clean == "/operations/backup":
         return "backup"
     if clean.startswith("/api/explore"):

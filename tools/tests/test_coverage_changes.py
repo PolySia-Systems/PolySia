@@ -1,8 +1,10 @@
 """A same-file omission, exclusion or rename must reach independent review."""
 
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
-from tests.coverage_changes import browser_cases, changes, python_declarations
+from tests.coverage_changes import changes, host_cases, python_declarations
 
 
 class CoverageChanges(unittest.TestCase):
@@ -17,17 +19,28 @@ class CoverageChanges(unittest.TestCase):
         fallback = original.replace("test_limit", "runTest")
         self.assertIn("A.runTest", python_declarations(fallback))
 
-    def test_selection_changes(self):
-        def receipt(name=None, tags=()):
-            specs = [{"file":"one.spec.js", "title":title, "tags":list(tags) if title == name else [],
-                      "tests":[{"projectId":""}]} for title in ("kept", name) if title]
-            return dict(browser_cases([{"title":"one", "specs":specs}]))
-
-        before = receipt("old")
-        old = ("one.spec.js", "one", "old", "")
-        new = ("one.spec.js", "one", "new", "")
-        self.assertEqual(list(changes(before, receipt())), [(old, (), None)])
-        self.assertEqual(list(changes(before, receipt("old", ["public-provider"]))),
-                         [(old, (), ("public-provider",))])
-        self.assertEqual(list(changes(before, receipt("new"))), [(new, None, ()), (old, (), None)])
-        self.assertEqual(list(changes(before, receipt("old"))), [])
+    def test_host_inventory_preserves_move_and_reports_omissions(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            legacy = root / "tests/browser/verify-target.test.js"
+            legacy.parent.mkdir(parents=True)
+            legacy.write_text('test("kept", {plan:1}, fn); test("original", {plan:2}, fn);',
+                              encoding="utf-8")
+            before = host_cases(root)
+            kept = ("tests/host/verify-target.test.js", "kept")
+            original = ("tests/host/verify-target.test.js", "original")
+            renamed = ("tests/host/verify-target.test.js", "renamed")
+            self.assertEqual(before, {kept: 1, original: 2})
+            current = root / kept[0]
+            current.parent.mkdir()
+            legacy.rename(current)
+            self.assertEqual(list(changes(before, host_cases(root))), [])
+            current.write_text('test("kept", {plan:1}, fn);', encoding="utf-8")
+            self.assertEqual(list(changes(before, host_cases(root))), [(original, 2, None)])
+            current.write_text('test("kept", {plan:1}, fn); test("renamed", {plan:2}, fn);',
+                               encoding="utf-8")
+            self.assertEqual(list(changes(before, host_cases(root))),
+                             [(original, 2, None), (renamed, None, 2)])
+            current.write_text('test("kept", {plan:1}, fn); test("original", {plan:1}, fn);',
+                               encoding="utf-8")
+            self.assertEqual(list(changes(before, host_cases(root))), [(original, 2, 1)])

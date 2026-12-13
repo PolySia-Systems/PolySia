@@ -72,7 +72,7 @@ def _dispatch(handler, method, name):
         raise WorkspaceError(400, "The query is invalid.")
     if method == "POST":
         if not same_workspace_origin(handler.headers, host):
-            raise WorkspaceError(403, "Save changes from the same PolySia workspace tab.")
+            raise WorkspaceError(403, "Send this request from the same PolySia origin.")
         _fields(query, ())
         body = _body(handler, 790528 if name == "joint-start" else 4096)
         if name in joint_workspace.ROUTES:
@@ -137,7 +137,7 @@ def handle(handler, method, path):
     except WorkspaceError as error:
         result, status = {"error": str(error), "diagnostic": diagnostics.failure(error.status,error.reason)}, error.status
     except psycopg.Error:
-        result, status = {"error": "Workspace storage is unavailable. Check Operations and try again.",
+        result, status = {"error": "Workspace storage is unavailable. Check /health and read back durable state before retrying.",
                           "diagnostic": diagnostics.failure(503,"database_unavailable")}, 503
     handler.reply(status, "application/json; charset=utf-8", json.dumps(result, allow_nan=False).encode())
     return True

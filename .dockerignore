@@ -4,15 +4,4 @@
 !uv.lock
 !polysia/
 !polysia/**
-polysia/ui/
 **/__pycache__/
-
-!frontend/
-!frontend/**
-frontend/node_modules/
-frontend/dist/
-frontend/src/generated/
-
-!docs/
-!docs/api/
-!docs/api/selection-review-v1.schema.json

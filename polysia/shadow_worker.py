@@ -102,6 +102,10 @@ def run(cycles=1, *, stopping=None):
                 log(dict(subscriptions=len(rows), in_flight=len(active), polls=completed))
             except MaintenanceActive:
                 log(dict(deferred="workspace update in progress", polls=completed))
+            except psycopg.OperationalError:
+                # The read-only scan failed. Do not schedule from stale subscriptions.
+                # The next cadence opens a fresh connection and rechecks durable ownership.
+                log(dict(deferred="database unavailable", polls=completed))
             cycles -= 1
             delay = max(0, CADENCE - (monotonic() - started))
             if stopping is not None:
