@@ -3,7 +3,7 @@ import * as shortlist from "@/generated/researchShortlist.cjs"
 import * as preview from "@/generated/preview.cjs"
 import * as draft from "@/generated/draft.cjs"
 import { read, ReadError } from "@/platform/transport/read"
-import { samePlan, matches, type Draft, type Plan } from "@/domain/strategy"
+import { samePlan, type Draft, type Plan } from "@/domain/strategy"
 export type Assessment = shortlist.Result
 export type Saved = draft.Result
 export type Proposal = { input: Draft; preview: string }
@@ -129,10 +129,12 @@ export async function describe(input: Draft): Promise<Proposal> {
   return { input, preview: result.preview }
 }
 export function confirmed(proposal: Proposal, value: Saved) {
-  return (
-    matches({ ...proposal.input, revision: proposal.input.revision + 1 }, value) &&
-    value.preview === proposal.preview
-  )
+  const expected = {
+    ...proposal.input,
+    revision: proposal.input.revision + 1,
+    preview: proposal.preview,
+  }
+  return Object.entries(expected).every(([key, field]) => value[key] === field)
 }
 export async function save(proposal: Proposal) {
   const result = await read(draft, { body: proposal.input })

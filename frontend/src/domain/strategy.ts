@@ -22,16 +22,16 @@ export function amounts(plan: Plan) {
   return { budget_usd: budget.value, entry_usd: entry.value, policy: plan.policy }
 }
 export const samePlan = (a: Plan, b: Plan) =>
-  a.policy === b.policy &&
-  sameAmount(a.budget_usd, b.budget_usd) &&
-  sameAmount(a.entry_usd, b.entry_usd)
+  a.policy === b.policy && a.budget_usd === b.budget_usd && a.entry_usd === b.entry_usd
 export function sameAmount(left: string, right: string) {
   const value = dollars(left)
   return left === right || (!!value && value.cents === dollars(right)?.cents)
 }
-export const matches = (a: Draft, b: Draft) =>
+export const sameDraftInput = (a: Draft, b: Draft) =>
   a.id === b.id &&
   a.revision === b.revision &&
   a.address === b.address &&
   a.name.trim() === b.name.trim() &&
-  samePlan(a, b)
+  a.policy === b.policy &&
+  sameAmount(a.budget_usd, b.budget_usd) &&
+  sameAmount(a.entry_usd, b.entry_usd)

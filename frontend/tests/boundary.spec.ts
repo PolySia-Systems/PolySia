@@ -235,6 +235,32 @@ test("verified observations can advance independently without losing first decis
     [latest, true],
     [{ ...latest, drafts: [{ ...draft, name: "Other" }] }, false],
     [{ ...latest, drafts: [] }, false],
+    [
+      {
+        ...latest,
+        selections: [
+          {
+            ...row,
+            revision: 5,
+            budget_review: { ...last, reason: "Changed under the same observation" },
+          },
+        ],
+      },
+      false,
+    ],
+    [
+      {
+        ...latest,
+        selections: [
+          {
+            ...row,
+            saved_at: "2026-12-01T11:00:00.002000+01:00",
+            evidence: { ...row.evidence, observed_at: "2026-12-01T11:00:00.001001+01:00" },
+          },
+        ],
+      },
+      true,
+    ],
     [{ ...latest, selections: [{ ...row, revision: 5, first_budget_review: last }] }, false],
     [
       {
@@ -442,4 +468,112 @@ test("standing changes require a comparable later numerical observation", async 
       )
     ).toBe(ok)
   }
+})
+
+test("each persisted field is stable at its revision on full reads and scoped receipts", async ({
+  page,
+}) => {
+  const first = {
+    ...plan,
+    status: "insufficient_evidence" as const,
+    observation_id: "1".repeat(64),
+    market: null,
+    minimum_cost: null,
+    observed_at: original.saved_at,
+    reason: "Unavailable",
+    source: "Public",
+  }
+  const last = { ...first, observation_id: "2".repeat(64) }
+  const row = { ...original, first_budget_review: first, budget_review: last, revision: 3 }
+  const saved = { ...initial, selections: [row], drafts: [draft] }
+  await page.route("**/api/workspace", (r) => r.fulfill({ json: saved }))
+  await page.evaluate(() => window.probe.refresh())
+  const mutations: { label: string; value: Workspace; scope: "draft" | "defaults" | "bookmark" }[] =
+    []
+  const draftChanges = {
+    preview: "Other inactive preview",
+    name: " " + draft.name,
+    nameAgain: "Different name",
+    budget_usd: "51.00",
+    entry_usd: "6.00",
+    policy: "exit_on_later_sale",
+    address: "0x" + "c".repeat(40),
+    id: "c73016db-a050-453d-8201-930b575c4225",
+  }
+  for (const [key, value] of Object.entries(draftChanges)) {
+    const field = key === "nameAgain" ? "name" : key
+    mutations.push({
+      label: "draft " + key,
+      scope: "draft",
+      value: { ...saved, drafts: [{ ...draft, [field]: value }] },
+    })
+  }
+  for (const [key, value] of Object.entries({
+    appearance: "dark",
+    time_zone: "Europe/Helsinki",
+    budget_usd: "51.00",
+    entry_usd: "6.00",
+    policy: "exit_on_later_sale",
+  })) {
+    mutations.push({
+      label: "settings " + key,
+      scope: "defaults",
+      value: { ...saved, preferences: { ...saved.preferences, [key]: value } },
+    })
+  }
+  mutations.push({
+    label: "settings period",
+    scope: "defaults",
+    value: { ...saved, period: "day" },
+  })
+  for (const [key, value] of Object.entries({
+    label: "New label",
+    note: "Synthetic change",
+    visible: false,
+    name: "Changed",
+    saved_at: "2026-12-01T10:00:00.002001Z",
+    evidence: { ...row.evidence, rank: 9 },
+    first_budget_review: last,
+    budget_review: first,
+  })) {
+    mutations.push({
+      label: "bookmark " + key,
+      scope: "bookmark",
+      value: { ...saved, selections: [{ ...row, [key]: value }] },
+    })
+  }
+  for (const { label, value, scope } of mutations) {
+    await page.route("**/api/workspace", (r) => r.fulfill({ json: value }), { times: 1 })
+    expect
+      .soft(
+        await page.evaluate(() =>
+          window.probe.refresh().then(
+            () => true,
+            () => false
+          )
+        ),
+        label
+      )
+      .toBe(false)
+    if (scope !== "bookmark" && !["draft id", "draft address"].includes(label)) {
+      expect
+        .soft(
+          await page.evaluate(
+            async ({ scope, value }) => {
+              try {
+                if (scope === "draft") await window.probe.draft(value.drafts[0])
+                else await window.probe.defaults(value)
+                return true
+              } catch {
+                return false
+              }
+            },
+            { scope, value }
+          ),
+          label + " receipt"
+        )
+        .toBe(false)
+    }
+  }
+  expect(await page.evaluate(() => window.probe.cached())).toEqual(saved)
 })

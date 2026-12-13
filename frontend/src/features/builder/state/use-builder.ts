@@ -2,7 +2,7 @@ import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { workspaceQuery, type ResearchWorkspace } from "@/platform/workspace/query"
 import { useAction, useProtect } from "@/platform/workspace/action"
-import { amounts, matches, type Draft, type Plan } from "@/domain/strategy"
+import { amounts, sameDraftInput, type Draft, type Plan } from "@/domain/strategy"
 import { compareEdit } from "@/domain/edits"
 import type { Target } from "@/domain/target"
 import { assess, describe, type Proposal, type Saved, type Assessment } from "../data/requests"
@@ -53,7 +53,7 @@ export function useBuilder(request?: Target) {
   const addresses = single ? [single] : (request?.picks.map((p) => p.address) ?? [])
   const current = drafts.find((d) => d.id === input.id)
   const different = !!current && current.revision !== base.revision
-  const dirty = !matches(input, base)
+  const dirty = !sameDraftInput(input, base)
   const plan = amounts(input)
   const selected = wallets.find((w) => w.address === input.address)
   const [preview, setPreview] = useState<{ target: typeof target; data: Proposal }>()
@@ -78,7 +78,7 @@ export function useBuilder(request?: Target) {
   const assessRequest = useAction(assess),
     previewRequest = useAction(describe)
   const proposal =
-    preview && preview.target === target && matches(preview.data.input, input) && !different
+    preview && preview.target === target && sameDraftInput(preview.data.input, input) && !different
       ? preview.data
       : undefined
   const assessment =
@@ -134,7 +134,7 @@ export function useBuilder(request?: Target) {
     if (locked) return
     const next = { ...input, ...update }
     setInput(next)
-    if (matches(input, next)) return
+    if (sameDraftInput(input, next)) return
     clearOutput()
     if ("budget_usd" in update || "entry_usd" in update || "policy" in update) {
       assessRequest.clear()

@@ -2,7 +2,7 @@ import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { readBack, publishDraft } from "@/platform/workspace/query"
 import { refused, useAction, useProtect } from "@/platform/workspace/action"
-import { matches, type Draft } from "@/domain/strategy"
+import { sameDraftInput, type Draft } from "@/domain/strategy"
 import { save, confirmed, type Proposal, type Saved } from "../data/requests"
 
 type OpenSave = { intent: Proposal; conflict: boolean; retry: boolean; message: string }
@@ -90,7 +90,7 @@ export function useDraftSave(
         intent.input.id === value.id ||
         (!value.revision &&
           !intent.input.revision &&
-          matches({ ...value, id: intent.input.id }, intent.input))
+          sameDraftInput({ ...value, id: intent.input.id }, intent.input))
     )
   useProtect(!!open.length || action.isPending)
   const eligible = ({ intent, conflict, retry }: OpenSave) =>
