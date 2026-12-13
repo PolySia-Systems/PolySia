@@ -25,6 +25,17 @@ ROUTES.update(shadow_workspace.ROUTES)
 ROUTES.update(explore.ROUTES)
 
 
+def initial_appearance():
+    """Read only the palette before the browser requests the full workspace."""
+    try:
+        with store.connect() as db:
+            row = db.execute("SELECT preferences->>'appearance' FROM discovery_settings WHERE singleton").fetchone()
+            return row[0] if row else None
+    except (psycopg.Error, OSError):
+        # Keep the error and retry UI available during database maintenance.
+        return None
+
+
 def _fields(values, allowed, required=()):
     if set(values).difference(allowed) or set(required).difference(values):
         raise WorkspaceError(400, "This request contains missing or unsupported fields.")

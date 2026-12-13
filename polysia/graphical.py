@@ -16,7 +16,7 @@ TYPES = {
 }
 
 
-def serve_asset(handler, path, root=ROOT):
+def serve_asset(handler, path, root=ROOT, *, appearance):
     entry = path in ("/", "/notices.txt")
     asset = re.fullmatch(r"/assets/[\w.-]+-[-\w]{8,}\.([a-z0-9]+)", path, re.ASCII)
     if not entry and (not asset or asset[1] not in TYPES):
@@ -29,6 +29,11 @@ def serve_asset(handler, path, root=ROOT):
         body = file.read_bytes()
     except (FileNotFoundError, IsADirectoryError):
         return False
+    if path == "/":
+        mode = appearance()
+        if mode in ("light", "dark"):
+            body = body.replace(b'data-workspace-appearance="system"',
+                                b'data-workspace-appearance="' + mode.encode("ascii") + b'"', 1)
     if entry:
         media = "text/html" if path == "/" else "text/plain"
         handler.reply(200, media + "; charset=utf-8", body)

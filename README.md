@@ -42,7 +42,7 @@ cd ..
 python3 -B -m tests.discovery_preview
 ```
 
-Open [Discovery](http://127.0.0.1:18785/). This loopback preview supplies labeled synthetic API responses without a database, credentials or provider. The UI is the retained production build. Use `--assets PATH` for an extracted installed `/app/polysia/ui` directory. For a remote QA preview forward its loopback port over the authorized SSH connection. Keep the application and preview ports distinct. CI targets the verified installed origin and substitutes only the two API reads for product scenarios. Two isolated tests build alternate compositions in test output. See [acceptance](docs/acceptance.md#discovery-foundation) for scope and limits.
+Open [Discovery](http://127.0.0.1:18785/). This loopback preview supplies labeled synthetic API responses without a database, credentials or provider. The UI is the retained production build. Use `--assets PATH` for an extracted installed `/app/polysia/ui` directory. For a remote QA preview forward its loopback port over the authorized SSH connection. Keep the application and preview ports distinct. CI targets the verified installed origin and substitutes the two API reads for product scenarios. Fresh-tab tests also serve the installed entry through the same Python renderer with a matching sample preference. Two isolated tests build alternate compositions in test output. See [acceptance](docs/acceptance.md#discovery-foundation) for scope and limits.
 
 ## Run the development release
 

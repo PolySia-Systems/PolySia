@@ -24,7 +24,7 @@ export function Identity({ row, compact = false }: { row: WalletIdentity; compac
         className={
           compact
             ? "size-[2.125rem] text-compact @max-[36rem]:size-7 @max-[26rem]:hidden"
-            : "size-[2.625rem] text-base"
+            : "size-[2.625rem] text-base @max-[18rem]:hidden"
         }
         style={{ "--hue": hue } as CSSProperties}
       >
@@ -35,7 +35,7 @@ export function Identity({ row, compact = false }: { row: WalletIdentity; compac
           dir="auto"
           className={
             compact
-              ? "truncate font-[570] tracking-[-.012em]"
+              ? "truncate @max-[18rem]:whitespace-normal @max-[18rem]:wrap-anywhere font-[570] tracking-[-.012em]"
               : "wrap-anywhere text-lg font-semibold tracking-tight"
           }
         >

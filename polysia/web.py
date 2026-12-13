@@ -70,7 +70,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200 if state["ready"] else 503, "application/json", json.dumps(state).encode())
         if workspace_api.handle(self, method, path):
             return
-        if method == "GET" and serve_asset(self, path):
+        if method == "GET" and serve_asset(self, path, appearance=workspace_api.initial_appearance):
             return
         self.reply(404, "text/plain; charset=utf-8", b"Page not found.")
 

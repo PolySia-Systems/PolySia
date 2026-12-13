@@ -45,16 +45,16 @@ export function Workspace({ source, actions, children }: Props) {
       >
         Skip to content
       </a>
-      <header className="bg-surface border-b">
+      <header className="@container bg-surface border-b">
         <div
           className={
             frame +
-            " flex min-h-18 items-center gap-[clamp(2rem,4vw,4.5rem)] max-[960px]:gap-5 max-[760px]:gap-2.5 max-[760px]:min-h-band"
+            " flex flex-wrap min-h-18 items-center gap-[clamp(2rem,4vw,4.5rem)] @max-[52rem]:gap-3 @max-[20rem]:justify-between @max-[20rem]:gap-1 @max-[20rem]:py-1 max-[960px]:gap-5 max-[760px]:gap-2.5 max-[760px]:min-h-band"
           }
         >
           <Logo />
           <Navigation actions={actions} />
-          <div className="ms-auto flex min-w-0 items-center gap-6 max-[1150px]:gap-3 max-[760px]:gap-1">
+          <div className="ms-auto flex min-w-0 items-center gap-6 @max-[20rem]:w-full @max-[20rem]:justify-between max-[1150px]:gap-3 max-[760px]:gap-1">
             {source && (
               <span
                 className="flex items-center gap-2 text-caption text-muted-foreground wrap-anywhere max-w-72 [&>svg]:size-4 [&>svg]:shrink-0 max-[960px]:max-w-44 max-[960px]:text-xs max-[760px]:max-w-36 max-[760px]:leading-tight @max-[36rem]:text-[.6875rem] @max-[26rem]:[&>svg]:hidden"
@@ -64,9 +64,12 @@ export function Workspace({ source, actions, children }: Props) {
                 {source}
               </span>
             )}
-            <div className="min-[961px]:border-s min-[961px]:ps-4" title="Appearance for this tab">
+            <div
+              className="@min-[57rem]:border-s @min-[57rem]:ps-4"
+              title="Appearance for this tab"
+            >
               <ChoiceMenu
-                className="border-transparent px-2 shadow-none max-[760px]:justify-center max-[760px]:[&>span]:hidden max-[760px]:[&>svg:last-child]:hidden"
+                className="border-transparent px-2 shadow-none @max-[46rem]:justify-center @max-[46rem]:[&>span]:hidden @max-[46rem]:[&>svg:last-child]:hidden"
                 label="Appearance for this tab"
                 icon={signs[theme.value]}
                 options={modes}

@@ -11,6 +11,7 @@ export function applyAppearance(mode?: string, remember = false) {
   }
   if (mode !== "dark" && mode !== "light" && mode !== "system") mode = undefined
   if (remember || boot) root.dataset.appearance = mode ?? ""
+  mode ??= root.dataset.workspaceAppearance
   const dark =
     mode === "dark" ||
     ((!mode || mode === "system") && matchMedia("(prefers-color-scheme: dark)").matches)

@@ -1,7 +1,7 @@
 import { Alert } from "@/components/ui/alert"
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "@/components/ui/empty"
 import { observationTime } from "@/platform/format/time"
-import { lazy, Suspense, useState } from "react"
+import { lazy, Suspense, useState, useCallback } from "react"
 import {
   ArrowLeft,
   ArrowRight,
@@ -46,7 +46,7 @@ const views = { table: "Rankings", chart: "Chart" }
 type View = keyof typeof views
 const RankChart = lazy(() => import("./ui/rank-chart"))
 const boardLayout =
-  "grid grid-cols-[minmax(0,2fr)_minmax(21rem,1fr)] items-start gap-(--gap) max-[1150px]:gap-4 max-[960px]:grid-cols-1"
+  "grid grid-cols-[minmax(0,2fr)_minmax(21rem,1fr)] items-start gap-(--gap) @max-[68rem]:gap-4 @max-[57rem]:grid-cols-1"
 function Loading() {
   return (
     <div className={boardLayout} aria-hidden="true">
@@ -66,18 +66,27 @@ function Loading() {
 
 export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: string }) {
   const [view, setView] = useState<View>("table")
+  const [narrow, setNarrow] = useState(true)
+  // The container query owns the breakpoint, including changes to root text size.
+  const observeViewControls = useCallback((element: HTMLDivElement) => {
+    const update = () => setNarrow(element.getClientRects().length > 0)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
 
   const {
     rankStart,
     page: { family, category, period, sort, cursor },
     active,
-    inspectionMissing,
+    missingWallet,
+    returnFocus,
     scope,
     query,
     comparison,
     isStale,
     changed,
-    narrow,
     inspect,
     highlight,
     market,
@@ -88,22 +97,47 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
     panel,
     close,
     compare,
-  } = useRankings(savedPeriod)
+  } = useRankings(savedPeriod, narrow)
   const { data: board } = query
   const { rows, hidden, toggle, clear } = comparison
+  const hasRows = !!board?.rows.length
+  const missing = missingWallet && (
+    <Alert role="alert">
+      <span className="min-w-0 wrap-anywhere">
+        The inspected wallet is no longer on this page. <code>{missingWallet}</code>
+      </span>
+    </Alert>
+  )
+  const freshness = query.isError ? (
+    <ReadFailure error={query.error} retry={() => query.refetch()} retained={!!board}>
+      {cursor && (
+        <Button variant="outline" onClick={() => adjust({})}>
+          First page
+        </Button>
+      )}
+    </ReadFailure>
+  ) : board?.stale ? (
+    <Alert role="status">
+      <CircleAlert /> Stale evidence. The latest ranking could not be confirmed.
+    </Alert>
+  ) : null
   return (
     <Workspace
       source={board?.source}
       actions={
-        <button className={navigationItem} onClick={compare} disabled={!active}>
+        <button
+          className={navigationItem}
+          onClick={(event) => compare(event.currentTarget)}
+          disabled={!hasRows}
+        >
           <GitCompareArrows /> Compare{" "}
           <span className="bg-muted min-w-5.5 rounded-full text-xs leading-5.5">{rows.length}</span>
           <span className="sr-only">selected {rows.length === 1 ? "trader" : "traders"}</span>
         </button>
       }
     >
-      <div className="flex items-center justify-between gap-2 mb-6 @max-[36rem]:mb-4 @max-[26rem]:gap-1">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-6 @max-[36rem]:mb-4 @max-[26rem]:gap-1">
+        <div className="min-w-0 wrap-anywhere">
           <h1
             className="@max-[36rem]:text-2xl @max-[26rem]:text-[1.3rem]"
             ref={rankStart}
@@ -133,7 +167,7 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
             {!board && (query.isPending ? "Loading rankings" : "Rankings unavailable")}
           </div>
         </div>
-        <div className="flex items-center gap-1 @max-[36rem]:gap-0">
+        <div className="flex flex-wrap items-center gap-1 @max-[36rem]:gap-0">
           {changed && (
             <Button
               variant="ghost"
@@ -150,7 +184,6 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
           <Button
             size="icon"
             variant="outline"
-
             aria-label="Refresh rankings"
             title="Refresh rankings"
             disabled={query.isFetching}
@@ -160,19 +193,19 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
           </Button>
         </div>
       </div>
-      <div className="flex flex-wrap gap-3 justify-between items-center mb-5 max-[760px]:gap-2 max-[760px]:mb-2">
+      <div className="flex flex-wrap gap-3 justify-between items-center mb-5 @max-[46rem]:gap-2 @max-[46rem]:mb-2">
         <Segments
-          className="max-[760px]:w-full"
+          className="@max-[46rem]:w-full"
           label="Market"
           options={markets}
           value={family}
           icons={families}
           onChange={market}
         />
-        <div className="flex min-w-0 items-center gap-2 max-[760px]:w-full">
+        <div className="flex flex-wrap min-w-0 items-center gap-2 @max-[46rem]:w-full @max-[18rem]:flex-col @max-[18rem]:items-stretch">
           {family === "predictions" && (
             <ChoiceMenu
-              className="max-[760px]:flex-1 @max-[36rem]:text-xs"
+              className="@max-[46rem]:flex-1 @max-[36rem]:text-xs @max-[18rem]:w-full @max-[18rem]:[&>svg:first-child]:hidden"
               label="Category"
               icon={<SlidersHorizontal />}
               options={topics}
@@ -181,7 +214,7 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
             />
           )}
           <ChoiceMenu
-            className="max-[760px]:flex-1 @max-[36rem]:text-xs"
+            className="@max-[46rem]:flex-1 @max-[36rem]:text-xs @max-[18rem]:w-full @max-[18rem]:[&>svg:first-child]:hidden"
             label="Period"
             icon={<CalendarDays />}
             options={periods}
@@ -199,28 +232,10 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
           </Button>
         </Alert>
       )}
-      {query.isError && (
-        <ReadFailure error={query.error} retry={() => query.refetch()} retained={!!board}>
-          {cursor && (
-            <Button variant="outline" onClick={() => adjust({})}>
-              First page
-            </Button>
-          )}
-        </ReadFailure>
-      )}
-      {board?.stale && (
-        <Alert role="status">
-          <CircleAlert />
-          Stale evidence. The latest ranking could not be confirmed.
-        </Alert>
-      )}
-      {board && active && inspectionMissing && (
-        <Alert role="status">
-          The inspected wallet is no longer on this page. Showing the first trader.
-        </Alert>
-      )}
+      {freshness}
+      {missing}
       {query.isPending && <Loading />}
-      {board && !active && (
+      {board && !hasRows && (
         <Empty className="bg-surface border">
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -234,37 +249,38 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
           </Button>
         </Empty>
       )}
-      {board && active && (
+      {board && hasRows && (
         <>
-          {narrow && (
-            <div className="flex gap-2 items-center mb-3">
-              <Segments
-                className="flex-1"
-                label="View"
-                options={views}
-                value={view}
-                onChange={setView}
-                icons={{ table: <Table2 />, chart: <ChartColumn /> }}
+          <div
+            ref={observeViewControls}
+            className="flex flex-wrap gap-2 items-center mb-3 @min-[57rem]:hidden"
+          >
+            <Segments
+              className="flex-1 @max-[18rem]:basis-full"
+              label="View"
+              options={views}
+              value={view}
+              onChange={setView}
+              icons={{ table: <Table2 />, chart: <ChartColumn /> }}
+            />
+            {hasVolume(family) && (
+              <ChoiceMenu
+                label="Rank by"
+                options={metrics}
+                prefix="By "
+                className="min-w-[6.25rem] @max-[36rem]:text-xs @max-[18rem]:w-full"
+                value={sort}
+                onChange={sortBy}
               />
-              {hasVolume(family) && (
-                <ChoiceMenu
-                  label="Rank by"
-                  options={metrics}
-                  prefix="By "
-                  className="min-w-[6.25rem] @max-[36rem]:text-xs"
-                  value={sort}
-                  onChange={sortBy}
-                />
-              )}
-            </div>
-          )}
+            )}
+          </div>
           <div className={boardLayout}>
             <div hidden={narrow && view === "chart"}>
               <Card>
                 <Rankings
                   board={board}
                   selection={comparison}
-                  active={active.address}
+                  active={active?.address}
                   inspect={inspect}
                   sortBy={sortBy}
                 />
@@ -307,47 +323,58 @@ export function Discovery({ savedPeriod, zone }: { savedPeriod: Period; zone: st
               className={
                 narrow && view === "table"
                   ? "hidden"
-                  : "grid min-w-0 gap-4 min-[961px]:sticky min-[961px]:top-4"
+                  : "grid min-w-0 gap-4 @min-[57rem]:sticky @min-[57rem]:top-4"
               }
               aria-label="Rank profile and inspected trader"
             >
-              <Card className="p-5 @max-[36rem]:p-3.5">
-                <h2 className="sr-only">Inspected trader</h2>
-                <TraderDetails board={board} row={active} selection={comparison}>
-                  {(!narrow || view === "chart") && (
-                    <Suspense fallback={<Skeleton className="h-80" />}>
-                      <RankChart
-                        key={scope}
-                        board={board}
-                        active={active.address}
-                        inspect={highlight}
-                      />
-                    </Suspense>
-                  )}
-                </TraderDetails>
-              </Card>
-              <p className="flex items-start gap-2 text-caption text-muted-foreground [&>svg]:shrink-0 [&>svg]:mt-0.5">
+              {active ? (
+                <Card className="p-5 @max-[36rem]:p-3.5">
+                  <h2 className="sr-only">Inspected trader</h2>
+                  <TraderDetails board={board} row={active} selection={comparison}>
+                    {(!narrow || view === "chart") && (
+                      <Suspense fallback={<Skeleton className="h-80" />}>
+                        <RankChart
+                          key={scope}
+                          board={board}
+                          active={active.address}
+                          inspect={highlight}
+                        />
+                      </Suspense>
+                    )}
+                  </TraderDetails>
+                </Card>
+              ) : (
+                <p>Select a trader in the rankings to inspect their details.</p>
+              )}
+              <p className="flex items-start gap-2 wrap-anywhere text-caption text-muted-foreground [&>svg]:shrink-0 [&>svg]:mt-0.5">
                 <Info size={16} />
                 Rank reflects {metrics[sort]}. It does not measure copy suitability.
               </p>
             </aside>
           </div>
-          <Sheet open={panel !== null} onOpenChange={close}>
-            <SheetContent className="w-full max-w-[30rem]" side="right">
-              {panel === "compare" ? (
-                <Comparison board={board} rows={rows} toggle={toggle} zone={zone} />
-              ) : (
-                <>
-                  <SheetHeader>
-                    <SheetTitle>Trader details</SheetTitle>
-                    <SheetDescription>{rankingLabel(board)}</SheetDescription>
-                  </SheetHeader>
-                  <TraderDetails board={board} row={active} selection={comparison} />
-                </>
-              )}
-            </SheetContent>
-          </Sheet>
         </>
+      )}
+      {board && (
+        <Sheet open={panel !== null} onOpenChange={close}>
+          <SheetContent className="w-full max-w-[30rem]" side="right" finalFocus={returnFocus}>
+            {freshness}
+            {panel === "compare" ? (
+              <Comparison board={board} rows={rows} toggle={toggle} zone={zone} />
+            ) : (
+              <>
+                <SheetHeader>
+                  <SheetTitle>Trader details</SheetTitle>
+                  <SheetDescription>{rankingLabel(board)}</SheetDescription>
+                </SheetHeader>
+                {active ? (
+                  <TraderDetails board={board} row={active} selection={comparison} />
+                ) : (
+                  missing
+                )}
+              </>
+            )}
+          </SheetContent>
+        </Sheet>
       )}
       <span className="sr-only" aria-live="polite">
         {rows.length} of {comparisonLimit} traders selected

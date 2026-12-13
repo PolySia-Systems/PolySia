@@ -13,7 +13,7 @@ from uuid import uuid4
 from psycopg import sql
 
 from polysia import discovery_data as data, discovery_schema as store, explore
-from polysia import shadow_store
+from polysia import graphical, shadow_store, workspace_api
 from polysia.foundation import connect
 from polysia.workspace_http import WorkspaceError
 
@@ -262,7 +262,19 @@ class ResearchPersistence(unittest.TestCase):
             expired=store.capture(dict(evidence,period="day",observed_at=(now-timedelta(hours=1)).isoformat()),"standing")
             with self.assertRaises(WorkspaceError):
                 store.save_observation(dict(arg,period="day",observation_id=expired))
+            self.assertEqual(workspace_api.initial_appearance(), "system")
             settings=store.update_settings(dict(revision=0,preferences=dict(time_zone="Asia/Tehran",appearance="dark")))
+            self.assertEqual(workspace_api.initial_appearance(), "dark")
+            if (graphical.ROOT / "index.html").is_file():
+                from tests.test_owner_backup import readiness_server, request
+                with readiness_server() as port:
+                    code, html = request(port, "/")
+                    self.assertEqual(code, 200)
+                    self.assertIn(b'data-workspace-appearance="dark"', html)
+                    with patch.object(store, "connect", side_effect=OSError):
+                        code, html = request(port, "/")
+                        self.assertEqual(code, 200)
+                        self.assertIn(b'data-workspace-appearance="system"', html)
             store.update_settings(dict(revision=settings["revision"],preferences=dict(budget_usd="100")))
             with self.assertRaises(WorkspaceError):
                 store.update_settings(dict(revision=settings["revision"],preferences=dict(time_zone="UTC")))

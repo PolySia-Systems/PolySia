@@ -24,7 +24,11 @@ export function tabAppearance() {
 export function useAppearance() {
   const { data } = usePreferences()
   const [override, setOverride] = useState(tabAppearance)
-  const value = override ?? data?.appearance ?? "system"
+  const value =
+    override ??
+    data?.appearance ??
+    (document.documentElement.dataset.workspaceAppearance as Appearance | undefined) ??
+    "system"
   useLayoutEffect(() => {
     const media = matchMedia("(prefers-color-scheme: dark)")
     const update = () => applyAppearance(value)

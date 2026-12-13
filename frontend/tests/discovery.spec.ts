@@ -305,27 +305,68 @@ for (const [mode, system, expected] of [
   )
 }
 
-test("a delayed workspace preference chooses the first visible shell", async ({ page }) => {
-  const gate = Promise.withResolvers<void>()
-  await page.emulateMedia({ colorScheme: "light" })
-  await page.route("**/api/workspace", async (route) => {
-    await gate.promise
-    const json = await (await page.request.get(sample + "/api/workspace")).json()
-    json.preferences.appearance = "dark"
-    await route.fulfill({ json })
-  })
-  const request = page.waitForRequest("**/api/workspace")
-  await page.goto("/")
-  await request
-  try {
-    await expect(page.getByRole("banner")).toHaveCount(0)
-  } finally {
-    gate.resolve()
-  }
-  await expect(page.getByRole("banner")).toBeVisible()
-  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark")
-  await expect(table(page)).toBeVisible()
-})
+for (const [saved, system] of [
+  ["dark", "light"],
+  ["light", "dark"],
+  ["system", "dark"],
+  ["system", "light"],
+] as const) {
+  test(
+    "fresh tab paints saved " + saved + " on " + system + " before scripts and workspace",
+    async ({ page }) => {
+      const expected = saved === "system" ? system : saved
+      const ink = expected === "dark" ? "rgb(8, 11, 18)" : "rgb(245, 247, 250)"
+      const bundle = Promise.withResolvers<void>()
+      const settings = Promise.withResolvers<void>()
+      const headers = { "X-Sample-Appearance": saved }
+      await page.emulateMedia({ colorScheme: system })
+      // The sample host renders the installed HTML using the same Python entry as the app.
+      await page.route("**/", async (r) =>
+        r.fulfill({ response: await page.request.get(sample + "/", { headers }) })
+      )
+      await page.route("**/*.js", async (r) => {
+        await bundle.promise
+        await r.fallback()
+      })
+      await page.route("**/api/workspace", async (r) => {
+        await settings.promise
+        await r.fulfill({
+          response: await page.request.get(sample + "/api/workspace", { headers }),
+        })
+      })
+      await page.addInitScript(() => {
+        const paints: string[] = []
+        Object.assign(window, { paints })
+        function record() {
+          if (document.body) paints.push(getComputedStyle(document.body).backgroundColor)
+          requestAnimationFrame(record)
+        }
+        requestAnimationFrame(record)
+      })
+      const seen = () => page.evaluate(() => Reflect.get(window, "paints") as string[])
+      const pixel = () => page.screenshot({ clip: { x: 2, y: 600, width: 1, height: 1 } })
+      const request = page.waitForRequest("**/api/workspace")
+      await page.goto("/", { waitUntil: "commit" })
+      let initial: Buffer
+      try {
+        await expect.poll(async () => (await seen()).length).toBeGreaterThan(1)
+        initial = await pixel()
+        expect([...new Set(await seen())]).toEqual([ink])
+        bundle.resolve()
+        await request
+        await expect(page.getByRole("banner")).toHaveCount(0)
+        expect(await pixel()).toEqual(initial)
+      } finally {
+        bundle.resolve()
+        settings.resolve()
+      }
+      await expect(table(page)).toBeVisible()
+      await expect(page.locator("html")).toHaveCSS("color-scheme", expected)
+      expect(await pixel()).toEqual(initial)
+      expect([...new Set(await seen())]).toEqual([ink])
+    }
+  )
+}
 for (const appearance of ["Light", "Dark"]) {
   for (const size of ["desktop", "phone"]) {
     test(size + " " + appearance + " rankings and chart", async ({ page }, info) => {
@@ -483,8 +524,97 @@ test("stale, unavailable, empty, retry and expired cursor recovery", async ({ pa
   await expect(table(page)).toBeVisible()
 })
 
+for (const width of [375, 720, 1440]) {
+  test(
+    "double text keeps names, amounts and controls distinct at " + width,
+    async ({ page }, info) => {
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto("/")
+      await expect(table(page)).toBeVisible()
+      await page.addStyleTag({ content: "html {font-size:200%}" })
+      await expect(page.getByRole("group", { name: "View", exact: true })).toBeVisible()
+      await expect(page.getByRole("combobox", { name: "Appearance for this tab" })).toBeInViewport()
+      await capture(page, info, "type-200-" + width)
+      await reflow(page)
+      const overlaps = await page
+        .locator(
+          "header button:visible,main button:visible, [role=combobox]:visible,main label:has([role=checkbox]):visible"
+        )
+        .evaluateAll((nodes) => {
+          const items = nodes.map((n) => ({ el: n, r: n.getBoundingClientRect() }))
+          return items.flatMap(({ el, r }, i) =>
+            items
+              .slice(i + 1)
+              .filter(
+                ({ el: b, r: s }) =>
+                  !el.contains(b) &&
+                  !b.contains(el) &&
+                  Math.min(r.right, s.right) - Math.max(r.left, s.left) > 1 &&
+                  Math.min(r.bottom, s.bottom) - Math.max(r.top, s.top) > 1
+              )
+              .map(({ el: b }) => [el.textContent, b.textContent])
+          )
+        })
+      expect(overlaps).toEqual([])
+      const first = table(page).getByRole("row").filter({ hasText: "Northstar" })
+      const name = first.getByRole("button", { name: /Inspect Northstar/ })
+      await expect(name).toBeVisible()
+      const a = await name.boundingBox()
+      const b = await first.locator('[data-metric="change"]').boundingBox()
+      expect(a!.width).toBeGreaterThan(100)
+      expect(a!.x + a!.width <= b!.x + 1 || a!.y + a!.height <= b!.y + 1).toBeTruthy()
+      await name.click()
+      await expect(page.getByRole("dialog")).toContainText("Northstar")
+      await expect(page.getByRole("dialog")).toHaveCSS("opacity", "1")
+      await reflow(page)
+      await page.keyboard.press("Escape")
+      await expect(name).toBeFocused()
+      await option(page, "Category", "Sports")
+      await expect(table(page)).toContainText("+105,350.3146")
+      await reflow(page)
+    }
+  )
+}
 test.describe("touch and narrow layouts", () => {
   test.use({ hasTouch: true, viewport: { width: 375, height: 812 } })
+  test("refresh cannot redirect an open inspection to another wallet", async ({ page }) => {
+    await page.goto("/")
+    await expect(table(page)).toBeVisible()
+    const release = Promise.withResolvers<void>()
+    await page.route(
+      board,
+      async (r) => {
+        const u = new URL(r.request().url())
+        const data = await (await page.request.get(sample + u.pathname + u.search)).json()
+        data.rows = data.rows.filter((row: { name: string }) => row.name !== "Quasar")
+        data.observed_at = "2026-12-13T14:33:19.001002+00:00"
+        await release.promise
+        await r.fulfill({ json: data })
+      },
+      { times: 1 }
+    )
+    await button(page, "Refresh rankings").tap()
+    const dialog = page.getByRole("dialog")
+    try {
+      await button(page, "Inspect Quasar").tap()
+      await expect(dialog).toContainText("Quasar")
+      await expect(dialog.getByRole("button", { name: "Add to comparison" })).toBeVisible()
+    } finally {
+      release.resolve()
+    }
+    await expect(dialog).toContainText("no longer on this page")
+    await expect(dialog).not.toContainText("Northstar")
+    await expect(dialog.getByRole("button", { name: /to comparison/ })).toHaveCount(0)
+    await button(page, "Close").tap()
+    await expect(page.getByRole("heading", { name: "Trader discovery" })).toBeFocused()
+    await expect(button(page, "Compare 0 selected traders")).toBeVisible()
+    await option(page, "Category", "Esports")
+    const first = button(page, "Inspect Northstar")
+    await first.tap()
+    await expect(dialog).toContainText("Stale evidence")
+    await page.keyboard.press("Escape")
+    await expect(first).toBeFocused()
+  })
   test("touch, close, full address, denied copy and comparison limit", async ({ page }, info) => {
     await page.goto("/")
     await button(page, "Inspect Northstar").tap()

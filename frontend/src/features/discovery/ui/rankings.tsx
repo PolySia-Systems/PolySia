@@ -30,13 +30,13 @@ import {
 } from "@/features/discovery/model/markets"
 
 const columnLayout: Record<string, string> = {
-  pick: "w-[3.375rem] p-0 max-[1150px]:w-target",
-  rank: "text-center w-[3.25rem] p-0 wrap-anywhere text-muted-foreground max-[1150px]:w-10 @max-[36rem]:w-8 @max-[36rem]:text-xs",
-  name: "@max-[36rem]:px-1",
-  pnl: "w-[22%] text-end @max-[36rem]:w-[39%] @max-[36rem]:ps-0.5 @max-[36rem]:pe-2.5",
+  pick: "w-[3.375rem] p-0 @max-[43rem]:w-target @max-[18rem]:row-span-2",
+  rank: "text-center w-[3.25rem] p-0 wrap-anywhere text-muted-foreground @max-[43rem]:w-10 @max-[36rem]:w-8 @max-[36rem]:text-xs @max-[18rem]:w-auto @max-[18rem]:text-start",
+  name: "@max-[36rem]:px-1 @max-[18rem]:col-start-2 @max-[18rem]:px-0",
+  pnl: "w-[22%] text-end @max-[36rem]:w-[39%] @max-[36rem]:ps-0.5 @max-[36rem]:pe-2.5 @max-[18rem]:col-span-full @max-[18rem]:w-auto @max-[18rem]:px-0 @max-[18rem]:text-start",
   volume: "w-[22%] text-end @max-[36rem]:hidden",
   detail:
-    "w-10 text-muted-foreground max-[1150px]:w-7 max-[1150px]:px-0 @max-[36rem]:hidden group-data-[current=true]:text-primary",
+    "w-10 text-muted-foreground @max-[43rem]:w-7 @max-[43rem]:px-0 @max-[36rem]:hidden group-data-[current=true]:text-primary",
 }
 const features = tableFeatures({ rowSelectionFeature })
 const column = createColumnHelper<typeof features, Trader>()
@@ -44,8 +44,8 @@ const column = createColumnHelper<typeof features, Trader>()
 type Props = {
   board: Board
   selection: Selection
-  active: string
-  inspect: (row: Trader) => void
+  active?: string
+  inspect: (row: Trader, trigger: HTMLButtonElement) => void
   sortBy: (metric: Metric) => void
 }
 
@@ -66,7 +66,7 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
           <span className="sr-only">Rank by</span>
           <span>
             {metrics[metric]}{" "}
-            <small className="font-normal text-muted-foreground text-[.7rem] max-[1150px]:block">
+            <small className="font-normal text-muted-foreground text-[.7rem] @max-[43rem]:block">
               {board.definitions[metric].unit}
             </small>
           </span>
@@ -97,13 +97,21 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
           )
         },
       }),
-      column.accessor("rank", { header: "Rank", cell: (info) => info.getValue() ?? "—" }),
+      column.accessor("rank", {
+        header: "Rank",
+        cell: (info) => (
+          <>
+            <span className="hidden @max-[18rem]:inline">Rank </span>
+            {info.getValue() ?? "—"}
+          </>
+        ),
+      }),
       column.accessor("name", {
         header: "Trader",
         cell: ({ row }) => (
           <button
             className="flex items-center min-h-target w-full text-start after:absolute after:inset-0"
-            onClick={() => inspect(row.original)}
+            onClick={(event) => inspect(row.original, event.currentTarget)}
           >
             <span className="sr-only">Inspect</span>
             <Identity row={row.original} compact />
@@ -115,6 +123,9 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
           header: () => heading(metric),
           cell: ({ row }) => (
             <>
+              <span className="hidden @max-[18rem]:inline">
+                {metrics[metric]} · {board.definitions[metric].unit}{" "}
+              </span>
               <MetricValue kind={presentation[metric]} value={row.original[metric]} />
               {index === 0 &&
                 available.slice(1).map((secondary) => (
@@ -122,7 +133,11 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
                     key={secondary}
                     className="hidden @max-[36rem]:block text-[.6875rem] leading-tight mt-0.5 text-muted-foreground wrap-anywhere"
                   >
-                    <MetricValue kind={presentation[secondary]} value={row.original[secondary]} />{" "}
+                    <span className="hidden @max-[18rem]:inline">{metrics[secondary]} </span>
+                    <MetricValue
+                      kind={presentation[secondary]}
+                      value={row.original[secondary]}
+                    />{" "}
                     {board.definitions[secondary].unit}
                   </small>
                 ))}
@@ -146,8 +161,8 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
     enableRowSelection: (row) => canToggle(row.id),
   })
   return (
-    <Table aria-label="Trader rankings" className="table-fixed tabular-nums">
-      <TableHeader>
+    <Table aria-label="Trader rankings" className="table-fixed tabular-nums @max-[18rem]:block">
+      <TableHeader className="@max-[18rem]:hidden">
         {table.getHeaderGroups().map((group) => (
           <TableRow key={group.id} className="bg-background/70">
             {group.headers.map((header) => (
@@ -163,18 +178,18 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
           </TableRow>
         ))}
       </TableHeader>
-      <TableBody>
+      <TableBody className="@max-[18rem]:block">
         {table.getRowModel().rows.map((row) => (
           <TableRow
             key={row.id}
             data-current={row.id === active}
-            className="group relative isolate hover:bg-primary/5 data-[current=true]:bg-picked data-[current=true]:shadow-current forced-colors:data-[current=true]:outline-2 has-[button:focus-visible]:outline-2 has-[button:focus-visible]:-outline-offset-2 has-[button:focus-visible]:outline-ring"
+            className="group relative isolate @max-[18rem]:grid @max-[18rem]:grid-cols-[auto_minmax(0,1fr)] @max-[18rem]:items-center @max-[18rem]:gap-x-1 @max-[18rem]:gap-y-1 @max-[18rem]:p-2 hover:bg-primary/5 data-[current=true]:bg-picked data-[current=true]:shadow-current forced-colors:data-[current=true]:outline-2 has-[button:focus-visible]:outline-2 has-[button:focus-visible]:-outline-offset-2 has-[button:focus-visible]:outline-ring"
           >
             {row.getAllCells().map((cell) => (
               <TableCell
                 key={cell.id}
                 className={
-                  "h-row @max-[36rem]:h-16 @max-[36rem]:text-caption " +
+                  "h-row @max-[36rem]:h-16 @max-[36rem]:text-caption @max-[18rem]:h-auto @max-[18rem]:min-w-0 " +
                   columnLayout[cell.column.id]
                 }
               >

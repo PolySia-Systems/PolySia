@@ -115,10 +115,12 @@ class Preview(BaseHTTPRequestHandler):
             self.send_error(403)
             return
         url = urlsplit(self.path)
-        if serve_asset(self, url.path, self.server.assets):
+        preferences = SETTINGS["preferences"]
+        mode = self.headers.get("X-Sample-Appearance", preferences["appearance"])
+        if serve_asset(self, url.path, self.server.assets, appearance=lambda: mode):
             return
         if url.path == "/api/workspace":
-            result = 200, SETTINGS
+            result = 200, dict(SETTINGS, preferences=dict(preferences, appearance=mode))
         elif url.path == "/api/explore-board":
             try:
                 result = board({k: v[0] for k, v in parse_qs(url.query).items()})

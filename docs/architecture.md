@@ -16,6 +16,8 @@ The [installed HTTP service](../polysia/web.py) serves authoritative readiness, 
 
 The Node stage builds [one Vite entry](../frontend/index.html). Only the packaged files enter the Python image. [Graphical delivery](../polysia/graphical.py) permits the local root, notices and fingerprinted asset types. HTML is uncached and static assets revalidate by content digest. API, health, backup and retired paths keep their distinct handlers and failure semantics. The isolated [preview](../tests/discovery_preview.py) lives outside the application image.
 
+The uncached document reads one appearance value from Workspace settings after the installed file and local host checks. Only Light and Dark can replace the System default. A tab override takes precedence. The shared resolver paints before the bundle and keeps the same scheme through startup. With the database unavailable the entry still serves System and the client exposes retry. The full validated Workspace stays in the existing query cache.
+
 ### Composable UI Architecture
 
 This is the minimum for all graphical work. Compose each surface from existing native controls, shadcn components, shared patterns and domain blocks. Give every shared behavior, token and rule one owner. Keep page layout and reading order free. Prove a shared change at its real consumers. Adopt more automation, including schema-driven rendering, only where it measurably removes complexity and cost while preserving product guarantees.

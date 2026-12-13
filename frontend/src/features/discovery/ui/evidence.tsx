@@ -28,7 +28,7 @@ function TraderEvidence({ board, row, action }: { board: Board; row: Trader; act
   const visible = metricOptions(board.family)
   return (
     <>
-      <div className="flex min-h-target items-center gap-3 [&>span:first-child]:me-auto">
+      <div className="flex min-h-target items-center gap-3 @max-[22rem]:flex-wrap [&>span:first-child]:me-auto">
         <Identity row={row} />
         <span
           data-rank={row.rank}
@@ -43,7 +43,7 @@ function TraderEvidence({ board, row, action }: { board: Board; row: Trader; act
         className={action ? "flex flex-wrap gap-4" : "flex flex-wrap gap-4 mt-1 border-t pt-4 mb-5"}
       >
         {visible.map((metric) => (
-          <div key={metric} className="flex-auto min-w-0">
+          <div key={metric} className="flex-auto min-w-0 @max-[18rem]:basis-full">
             <dt className="text-compact text-muted-foreground">
               {metrics[metric]} · {board.definitions[metric].unit}
             </dt>

@@ -40,6 +40,7 @@ export function useRankingPage(savedPeriod: Period, narrow: boolean) {
   const close = useCallback(() => setPanel(null), [setPanel])
   const { entry, push, replace, back } = useLocation(close)
   const focus: string = entry.state?.inspected ?? ""
+  const opener = useRef<HTMLButtonElement | null>(null)
   const rankStart = useRef<HTMLHeadingElement>(null)
 
   // A new selection changes history state, but must not remount focused table cells.
@@ -77,9 +78,12 @@ export function useRankingPage(savedPeriod: Period, narrow: boolean) {
     [replace]
   )
   const inspect = useCallback(
-    (row: Trader) => {
+    (row: Trader, trigger: HTMLButtonElement) => {
       highlight(row)
-      if (narrow) setPanel("trader")
+      if (narrow) {
+        opener.current = trigger
+        setPanel("trader")
+      }
     },
     [highlight, narrow, setPanel]
   )
@@ -93,7 +97,16 @@ export function useRankingPage(savedPeriod: Period, narrow: boolean) {
     highlight,
     inspect,
     close,
-    compare: () => setPanel("compare"),
+    compare: (trigger: HTMLButtonElement) => {
+      opener.current = trigger
+      setPanel("compare")
+    },
+    returnFocus: () => {
+      const trigger = opener.current
+      return trigger?.isConnected && !trigger.disabled && trigger.getClientRects().length
+        ? trigger
+        : rankStart.current
+    },
     trail,
     previous: () => (trail.length ? back() : route.adjust({})),
     advance: (next: string) =>
