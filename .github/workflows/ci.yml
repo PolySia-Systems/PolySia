@@ -104,7 +104,10 @@ jobs:
             app python -m tests.installed_research serve)
           trap 'docker stop "$fixture"' EXIT
           test "$(docker inspect -f '{{.Image}}' "$fixture")" = "$image"
-          curl --noproxy '*' -fsS --retry 8 --retry-connrefused --retry-delay 1 --max-time 5 "$POLYSIA_TEST_URL/health" >/dev/null
+          # The published port can reset connections while the installed Python process imports.
+          # Retry only this readiness read. Playwright verifies the exact target before any action.
+          curl --noproxy '*' -fsS --retry 12 --retry-all-errors --retry-delay 1 --retry-max-time 25 \
+            --max-time 5 "$POLYSIA_TEST_URL/health" >/dev/null
           cd frontend
           npm test
           docker exec "$fixture" python -m tests.installed_research verify
