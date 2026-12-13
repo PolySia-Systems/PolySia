@@ -67,13 +67,13 @@ export function EditActions({
       ) : (
         <div className="flex items-center flex-wrap gap-2">
           {s.pending ? (
-            <Button type="button" disabled={s.busy} onClick={s.check}>
+            <Button data-reconcile="" type="button" disabled={s.busy} onClick={s.check}>
               Check saved values
             </Button>
           ) : (
             <Button
               type="submit"
-              className="whitespace-normal"
+
               disabled={s.busy || s.conflict || !s.changed || !valid}
             >
               {s.busy ? "Checking…" : title}

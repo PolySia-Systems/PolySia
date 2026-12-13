@@ -72,6 +72,8 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
             period: "week",
             source: "Polymarket Predictions Data API v2",
             definitions: pages[0].definitions,
+            sort: "pnl",
+            standing_scope: { family: "predictions", category: "overall", metric: "pnl_rank" },
             standing_available: true,
             standing_stale: false,
             standing_observed_at: pages[0].observed_at,

@@ -9,10 +9,12 @@ import { useBuilder } from "./state/use-builder"
 
 export default function Builder({
   active,
+  unavailable,
   picks,
   returnToDiscovery,
 }: {
   active: boolean
+  unavailable: boolean
   picks?: Target
   returnToDiscovery: () => void
 }) {
@@ -40,6 +42,12 @@ export default function Builder({
           <ArrowLeft data-icon="inline-start" /> Back to Discovery
         </Button>
       </div>
+      {unavailable && !state.single && (
+        <Alert>
+          The original selection is unavailable after this page was reopened. Choose wallets in
+          Discovery or select a saved wallet.
+        </Alert>
+      )}
       {state.readError && (
         <Alert>Workspace refresh failed. Showing the last verified records.</Alert>
       )}

@@ -51,6 +51,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
           onSubmit={(event) => {
             event.preventDefault()
             s.assess()
+            document.getElementById("assessment-answer")?.focus()
           }}
         >
           <FieldGroup>
@@ -125,32 +126,35 @@ export function Assessment({ state: s }: { state: BuilderState }) {
             </div>
           </FieldGroup>
         </form>
-        {s.assessError && (
-          <Alert>
-            {s.assessError.message} {data ? "Showing the last verified assessment." : ""}
-          </Alert>
-        )}
-        {capacity && data && (
-          <div role="status" className="border-t pt-4">
-            <p className="flex flex-wrap gap-x-3 items-baseline">
-              <strong className="text-3xl tracking-tight tabular-nums">
-                {capacity.full_allowance_entries}
-              </strong>{" "}
-              full allowances of {capacity.entry_usd} USD before cash returns
-            </p>
-            <p className="mt-1 text-caption text-muted-foreground">
-              {capacity.cash_allowances} covered by initial cash · {capacity.remaining_approvals}{" "}
-              entry approvals. Each needs a separate eligible opportunity.
-            </p>
-            <p className="mt-3 font-medium">
-              {data.eligible} observed fit · {data.excluded} no match · {data.unknown} insufficient
-              evidence
-            </p>
-            <p className="mt-1 text-muted-foreground">
-              {data.universe} Observed fit predicts neither fills nor profit.
-            </p>
-          </div>
-        )}
+        <div id="assessment-answer" tabIndex={-1} aria-live="polite">
+          {s.checking && <p>Checking selected wallets…</p>}
+          {s.assessError && (
+            <Alert>
+              {s.assessError.message} {data ? "Showing the last verified assessment." : ""}
+            </Alert>
+          )}
+          {capacity && data && (
+            <div role="status" className="border-t pt-4">
+              <p className="flex flex-wrap gap-x-3 items-baseline">
+                <strong className="text-3xl tracking-tight tabular-nums">
+                  {capacity.full_allowance_entries}
+                </strong>{" "}
+                full allowances of {capacity.entry_usd} USD before cash returns
+              </p>
+              <p className="mt-1 text-caption text-muted-foreground">
+                {capacity.cash_allowances} covered by initial cash · {capacity.remaining_approvals}{" "}
+                entry approvals. Each needs a separate eligible opportunity.
+              </p>
+              <p className="mt-3 font-medium">
+                {data.eligible} observed fit · {data.excluded} no match · {data.unknown}{" "}
+                insufficient evidence
+              </p>
+              <p className="mt-1 text-muted-foreground">
+                {data.universe} Observed fit predicts neither fills nor profit.
+              </p>
+            </div>
+          )}
+        </div>
       </Card>
       {!!addresses.length && (
         <div>
@@ -165,6 +169,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
         const sample = row?.sample
         const q = row?.entry_quote
         const book = sample?.book
+        const received = (book ?? sample?.observed_levels)?.received_ms
         const wallet = s.wallets.find((w) => w.address === address)
         const picked = address === input.address
         const retained = s.retained(address)
@@ -232,6 +237,22 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                       {observationTime(sample.trade_at, preferences.time_zone, true)}
                     </p>
                   )}
+                  {sample?.condition && (
+                    <p className="text-caption">
+                      Condition <code>{sample.condition}</code> · Token{" "}
+                      <code>{sample.asset ?? "unavailable"}</code>
+                    </p>
+                  )}
+                  {received !== undefined && (
+                    <p>
+                      Book received ·{" "}
+                      {observationTime(
+                        new Date(received).toISOString(),
+                        preferences.time_zone,
+                        true
+                      )}
+                    </p>
+                  )}
                   {book?.bid && (
                     <p>
                       Bid · {book.bid} USD/share{" "}
@@ -270,9 +291,13 @@ export function Assessment({ state: s }: { state: BuilderState }) {
             )}
             <Button
               variant={picked ? "default" : "outline"}
-              disabled={s.locked || picked}
+              id={"pick-" + address}
+              disabled={s.locked}
               className="mt-2"
-              onClick={() => s.change({ address })}
+              onClick={() => {
+                if (!picked) s.change({ address })
+                document.getElementById("draft-name")?.focus()
+              }}
             >
               {picked ? <Check /> : <ArrowRight />}
               {picked ? "Selected for draft" : "Use for draft"}
@@ -292,7 +317,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
               ) : (
                 <Button
                   variant="ghost"
-                  className="mt-2 whitespace-normal"
+                  className="mt-2"
                   disabled={s.locked || s.decisions.blocked(address)}
                   onClick={() => s.retain(address)}
                 >

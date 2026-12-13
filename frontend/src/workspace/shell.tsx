@@ -32,6 +32,11 @@ function Logo() {
   )
 }
 
+const NoticeSlot = createContext<HTMLDivElement | null>(null)
+export function WorkspaceNotice({ children }: { children: ReactNode }) {
+  const slot = useContext(NoticeSlot)
+  return slot && createPortal(children, slot)
+}
 const HeaderSlots = createContext<{
   actions: HTMLSpanElement | null
   source: HTMLSpanElement | null
@@ -59,6 +64,7 @@ export function WorkspaceTools({ source, children }: { source?: string; children
 export function Workspace({ children }: { children: ReactNode }) {
   const [actions, setActions] = useState<HTMLSpanElement | null>(null)
   const [source, setSource] = useState<HTMLSpanElement | null>(null)
+  const [notices, setNotices] = useState<HTMLDivElement | null>(null)
   const theme = useAppearance()
   return (
     <>
@@ -97,7 +103,10 @@ export function Workspace({ children }: { children: ReactNode }) {
       </header>
 
       <main className={frame + " pt-8 pb-12 max-[760px]:pt-6"} id="workspace" tabIndex={-1}>
-        <HeaderSlots value={{ source, actions }}>{children}</HeaderSlots>
+        <div ref={setNotices} className="mb-4 empty:hidden grid gap-2" />
+        <NoticeSlot value={notices}>
+          <HeaderSlots value={{ source, actions }}>{children}</HeaderSlots>
+        </NoticeSlot>
       </main>
     </>
   )

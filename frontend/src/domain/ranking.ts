@@ -1,5 +1,7 @@
 import type { Result as Board } from "@/generated/exploreBoard.cjs"
 import { metricKeys } from "@/generated/metrics"
+import { instant } from "./instant"
+type Saved = import("@/generated/workspace.cjs").Result["selections"][number]
 type Family = Board["family"]
 export const hasVolume = (family: Family) => family !== "combos"
 export const publicPredictions = "Polymarket Predictions Data API v2"
@@ -49,17 +51,52 @@ export function validStanding(
     (volume === null || (hasVolume(family) && !volume.startsWith("-")))
   )
 }
-export function matchingScope(scope: unknown, family: Family, category: string | null | undefined) {
+export function matchingScope(
+  scope: Saved["evidence"]["standing_scope"],
+  family: Family,
+  category: string | null | undefined
+) {
   return (
     !!scope &&
-    typeof scope === "object" &&
-    "category" in scope &&
-    "family" in scope &&
-    "metric" in scope &&
     scope.family === family &&
-    scope.category ===
-      (category ??
-        (family === "predictions" ? "overall" : family === "combos" ? "combos" : null)) &&
+    supportedCategory(family, scope.category) &&
+    (category === undefined || scope.category === category) &&
     scope.metric === "pnl_rank"
+  )
+}
+export function validOriginal({ family, address, name, saved_at, evidence: e }: Saved) {
+  const observed = instant(e.observed_at),
+    provider = instant(e.provider_at)
+  const standing = instant(e.standing_observed_at),
+    stats = instant(e.stats_observed_at)
+  const category = e.category === undefined ? e.standing_scope?.category : e.category
+  if (
+    observed === undefined ||
+    instant(saved_at) === undefined ||
+    (e.provider_at != null && (provider === undefined || provider > observed)) ||
+    (e.standing_observed_at != null && standing === undefined) ||
+    (e.stats_observed_at != null && stats === undefined)
+  )
+    return false
+  // Combined profile observations can include independently timed statistics.
+  if (
+    standing !== undefined &&
+    standing !== observed &&
+    (e.sort !== undefined || stats !== observed || observed > standing)
+  )
+    return false
+  return (
+    address === e.address &&
+    name === e.name &&
+    (!e.family || family === e.family) &&
+    e.source === standingSource(family) &&
+    supportedCategory(family, category) &&
+    (e.standing_available !== false || (e.rank === null && e.pnl === null && e.volume === null)) &&
+    (!e.standing_stale || e.stale) &&
+    (!e.observation_id || !e.stale) &&
+    validStanding(family, e) &&
+    (!e.sort || e.sort === "pnl") &&
+    (!e.definitions || validDefinitions(family, category, e.period, e.definitions)) &&
+    (!e.standing_scope || matchingScope(e.standing_scope, family, category))
   )
 }

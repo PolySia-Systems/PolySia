@@ -55,12 +55,17 @@ function fields({ family, address, revision, label, note, visible }: Selection):
   return { family, address, revision, label, note, visible }
 }
 export function useBookmark(record: Selection) {
-  const editor = useRecord(fields(record), ["label", "note", "visible"], updateBookmark, (w) => {
-    const saved = w.selections.find(
-      (r) => r.address === record.address && r.family === record.family
-    )
-    return saved && fields(saved)
-  })
+  const editor = useRecord(
+    fields(record),
+    ["label", "note", "visible"],
+    (value) => updateBookmark(value, record.name),
+    (w) => {
+      const saved = w.selections.find(
+        (r) => r.address === record.address && r.family === record.family
+      )
+      return saved && fields(saved)
+    }
+  )
   const [show, setShow] = useState(false)
   const comparison = useQuery({
     queryKey: ["selection-review", record.family, record.address, record.saved_at],

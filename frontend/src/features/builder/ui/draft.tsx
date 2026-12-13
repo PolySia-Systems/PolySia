@@ -22,6 +22,14 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
             Predictions wallet{!s.selected ? " · unsaved" : ""}
           </p>
           <WalletAddress address={input.address} />
+          {s.addresses.includes(input.address) && (
+            <Button
+              variant="ghost"
+              onClick={() => document.getElementById("pick-" + input.address)?.focus()}
+            >
+              Back to selected wallet
+            </Button>
+          )}
           {!s.selected && (
             <p className="text-warning">
               Review and save this wallet’s standing in Discovery to enable saving.
@@ -37,6 +45,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
         onSubmit={(e) => {
           e.preventDefault()
           s.preview()
+          document.getElementById("preview-answer")?.focus()
         }}
       >
         <FieldGroup>
@@ -85,16 +94,19 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
           </Button>
         </FieldGroup>
       </form>
-      {s.previewError && <Alert>{s.previewError.message}</Alert>}
-      {proposal && (
-        <div className="border-s-2 border-primary ps-3 leading-relaxed">
-          <h3 className="mb-2">Server preview</h3>
-          {!s.dirty && current && (
-            <p className="text-muted-foreground">From saved revision {current.revision}</p>
-          )}
-          <p>{proposal.preview}</p>
-        </div>
-      )}
+      <div id="preview-answer" tabIndex={-1} aria-live="polite">
+        {s.previewing && <p>Preparing server preview…</p>}
+        {s.previewError && <Alert>{s.previewError.message}</Alert>}
+        {proposal && (
+          <div className="border-s-2 border-primary ps-3 leading-relaxed">
+            <h3 className="mb-2">Server preview</h3>
+            {!s.dirty && current && (
+              <p className="text-muted-foreground">From saved revision {current.revision}</p>
+            )}
+            <p>{proposal.preview}</p>
+          </div>
+        )}
+      </div>
       {s.different && (
         <Alert>
           Another revision is saved. Your input is still here.{" "}
@@ -123,56 +135,65 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
           </Button>
         </Alert>
       )}
-      {s.effects.error && <Alert>{s.effects.error.message} Your input is retained.</Alert>}
-      {s.effects.notice && <Alert>{s.effects.notice}</Alert>}
-      {(s.effects.saving || s.message) && (
-        <div role="status" className="rounded-lg bg-picked p-4">
-          <p className="font-medium">
-            {s.effects.saving && !s.message ? "Saving inactive draft…" : s.message}
-          </p>
-          {receipt && (
-            <>
-              <p className="mt-2 flex gap-2 items-center">
-                <FileCheck2 aria-hidden /> Revision {receipt.revision} · {receipt.name}
-              </p>
-              <p>
-                {receipt.budget_usd} USD · {receipt.entry_usd} USD per entry ·{" "}
-                {policies[receipt.policy]}
-              </p>
-              <p className="mt-1">
-                <code>{receipt.id}</code>
-              </p>
-              <details>
-                <summary className="min-h-target cursor-pointer py-3">Confirmed preview</summary>
-                {receipt.preview}
-              </details>
-            </>
-          )}
-        </div>
-      )}
-      {s.effects.open.map((record) => (
-        <div key={record.intent.input.id} className="grid gap-2">
-          <p role="status">{record.message}</p>
-          <p>
-            Pending ID <code>{record.intent.input.id}</code> · requested from revision{" "}
-            {record.intent.input.revision}
-          </p>
-          <p>
-            {record.intent.input.name} · {record.intent.input.budget_usd} USD ·{" "}
-            {record.intent.input.entry_usd} USD per entry · {policies[record.intent.input.policy]}
-          </p>
-          <code>{record.intent.input.address}</code>
-          <Button onClick={() => s.effects.recheck(record)} disabled={s.busy}>
-            Check this draft
-          </Button>
-          {s.effects.eligible(record) && (
-            <Button variant="outline" disabled={s.busy} onClick={() => s.effects.retry(record)}>
-              Retry same draft
+      <div id="draft-answer" className="grid gap-3 empty:hidden" tabIndex={-1}>
+        {s.effects.error && <Alert>{s.effects.error.message} Your input is retained.</Alert>}
+        {s.effects.notice && <Alert>{s.effects.notice}</Alert>}
+        {(s.effects.saving || s.message) && (
+          <div role="status" className="rounded-lg bg-picked p-4">
+            <p className="font-medium">
+              {s.effects.saving && !s.message ? "Saving inactive draft…" : s.message}
+            </p>
+            {receipt && (
+              <>
+                <p className="mt-2 flex gap-2 items-center">
+                  <FileCheck2 aria-hidden /> Revision {receipt.revision} · {receipt.name}
+                </p>
+                <p>
+                  {receipt.budget_usd} USD · {receipt.entry_usd} USD per entry ·{" "}
+                  {policies[receipt.policy]}
+                </p>
+                <p className="mt-1">
+                  <code>{receipt.id}</code>
+                </p>
+                <details>
+                  <summary className="min-h-target cursor-pointer py-3">Confirmed preview</summary>
+                  {receipt.preview}
+                </details>
+              </>
+            )}
+          </div>
+        )}
+        {s.effects.open.map((record) => (
+          <div key={record.intent.input.id} className="grid gap-2">
+            <p role="status">{record.message}</p>
+            <p>
+              Pending ID <code>{record.intent.input.id}</code> · requested from revision{" "}
+              {record.intent.input.revision}
+            </p>
+            <p>
+              {record.intent.input.name} · {record.intent.input.budget_usd} USD ·{" "}
+              {record.intent.input.entry_usd} USD per entry · {policies[record.intent.input.policy]}
+            </p>
+            <code>{record.intent.input.address}</code>
+            <Button onClick={() => s.effects.recheck(record)} disabled={s.busy}>
+              Check this draft
             </Button>
-          )}
-        </div>
-      ))}
-      <Button disabled={!s.canSave} className="whitespace-normal" onClick={s.submit}>
+            {s.effects.eligible(record) && (
+              <Button variant="outline" disabled={s.busy} onClick={() => s.effects.retry(record)}>
+                Retry same draft
+              </Button>
+            )}
+          </div>
+        ))}
+      </div>
+      <Button
+        disabled={!s.canSave}
+
+        onClick={() => {
+          s.submit()
+          requestAnimationFrame(() => document.getElementById("draft-answer")?.focus())
+        }}
+      >
         <Save data-icon="inline-start" />
         Save inactive draft
       </Button>

@@ -90,7 +90,7 @@ export function TraderDetails({
       {children}
       <p className="text-caption text-muted-foreground">{board.definitions.pnl.meaning}</p>
       <Button
-        className="mt-4 w-full whitespace-normal"
+        className="mt-4 w-full"
         variant={added ? "outline" : "default"}
         disabled={disabled}
         onClick={() => toggle(row.address)}
@@ -230,7 +230,7 @@ export function Comparison({
             {board.definitions.pnl.meaning} Ranking alone cannot establish copy suitability.
           </p>
           {board.family === "predictions" ? (
-            <Button className="w-full whitespace-normal" onClick={build}>
+            <Button className="w-full" onClick={build}>
               Check budget in Builder
             </Button>
           ) : (

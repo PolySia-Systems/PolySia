@@ -21,11 +21,12 @@ export async function saveOptions(body: Options) {
     throw new ReadError("Unverified preferences.")
   return value
 }
-export async function updateBookmark(body: Bookmark) {
+export async function updateBookmark(body: Bookmark, name: string) {
   const response = await read(edit, { body })
   if (
     response.address !== body.address ||
     response.family !== body.family ||
+    response.name !== name ||
     response.revision !== body.revision + 1 ||
     response.visible !== body.visible
   )
@@ -50,7 +51,7 @@ export async function compareSaved(record: Baseline, signal: AbortSignal) {
     scoped &&
     context &&
     context.period === original.period &&
-    context.category === (original.category ?? "overall") &&
+    context.category === scope?.category &&
     context.source === original.source
   const validRank =
     baseline.rank !== null &&

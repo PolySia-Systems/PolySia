@@ -827,6 +827,7 @@ for (const kind of ["standing", "budget"] as const) {
       if (standing) await expect(page.getByText("Saved research · 2")).toBeVisible()
       else {
         await page.locator("summary").filter({ hasText: c.name }).click()
+        await expect(page.getByLabel("Private note")).toBeVisible()
         await expect(page.getByText(/detailed quote was not saved/)).toHaveCount(0)
       }
       correct = true
@@ -846,3 +847,142 @@ for (const kind of ["standing", "budget"] as const) {
     }
   )
 }
+
+test("history preserves a targetless Builder, ordered picks and lost transient context", async ({
+  page,
+}) => {
+  const { a, b, writes, assessed } = await setup(page)
+  await page.goto("/?tool=builder")
+  await expect(button(page, "Assess budget")).toBeDisabled()
+  await page.getByLabel("Draft name").fill("Typed locally")
+  await button(page, "Discovery").click()
+  for (const name of [a.name, b.name])
+    await page.getByRole("checkbox", { name: "Compare " + name, exact: true }).click()
+  await button(page, "Compare 2 selected traders").click()
+  await button(page, "Check budget in Builder").click()
+  await expect(page.getByRole("article")).toHaveCount(2)
+  await page.goBack()
+  await page.goBack()
+  await expect(button(page, "Assess budget")).toBeDisabled()
+  await expect(page.getByRole("article")).toHaveCount(0)
+  await expect(page.getByLabel("Draft name")).toHaveValue("Typed locally")
+  await page.goForward()
+  await page.goForward()
+  await expect(page.getByRole("article").first()).toContainText(a.address)
+  await expect(page.getByRole("article").nth(1)).toContainText(b.address)
+  await button(page, "Assess budget").click()
+  await expect(page.getByText(/2 insufficient evidence/)).toBeVisible()
+  expect(await page.evaluate(() => JSON.stringify(history.state))).not.toContain("Typed locally")
+  await page.reload()
+  await expect(button(page, "Assess budget")).toBeDisabled()
+  await expect(page.getByText(/selection is unavailable/i)).toBeVisible()
+  expect(assessed).toEqual([[a.address, b.address]])
+  expect(writes).toHaveLength(0)
+})
+test.describe("phone Builder", () => {
+  test.use({ viewport: { width: 375, height: 812 }, hasTouch: true })
+  test("return from the draft to the chosen wallet and finish by keyboard", async ({ page }) => {
+    const { a, b, c, writes } = await setup(page)
+    await page.goto("/")
+    for (const name of [a.name, b.name, c.name])
+      await page.getByRole("checkbox", { name: "Compare " + name, exact: true }).tap()
+    await button(page, "Compare 3 selected traders").tap()
+    await button(page, "Check budget in Builder").tap()
+    await button(page, "Assess budget").tap()
+    await expect(page.getByText(/3 insufficient evidence/)).toBeVisible()
+    const first = page.getByRole("article").first()
+    await first.locator("summary").click()
+    await first.getByRole("button", { name: "Use for draft" }).tap()
+    const name = page.getByLabel("Draft name")
+    await expect(name).toBeFocused()
+    await expect(name).toBeInViewport()
+    await name.fill("Phone plan")
+    await button(page, "Back to selected wallet").press("Enter")
+    const selected = first.getByRole("button", { name: "Selected for draft" })
+    await expect(selected).toBeFocused()
+    await expect(selected).toBeInViewport()
+    await selected.press("Enter")
+    await expect(name).toBeFocused()
+    await name.press("Enter")
+    await expect(page.getByText("Server preview")).toBeInViewport()
+    await button(page, "Save inactive draft").press("Enter")
+    await expect(page.getByText(/Inactive draft saved/)).toBeInViewport()
+    expect(writes.map((r) => r.address)).toEqual([a.address])
+    await page.setViewportSize({ width: 320, height: 740 })
+    await page.addStyleTag({ content: "html{font-size:200%}" })
+    const over = await page.evaluate(() =>
+      Array.from(document.querySelectorAll("body *"))
+        .filter((e) => e.getBoundingClientRect().right > innerWidth + 1)
+        .map((e) => [
+          e.tagName,
+          e.getAttribute("aria-label") ?? e.textContent?.slice(0, 36),
+          e.getBoundingClientRect().right,
+        ])
+        .slice(-15)
+    )
+    expect(over).toEqual([])
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+    ).toBeLessThanOrEqual(1)
+  })
+})
+for (const defaults of [false, true])
+  test(
+    "inconclusive Library " +
+      (defaults ? "defaults" : "private visibility") +
+      " follows navigation until late confirmation",
+    async ({ page }) => {
+      const { a, data } = await setup(page)
+      const record = data.selections[0]
+      const marker = "Synthetic pending edit"
+      let writes = 0
+      await page.route(defaults ? "**/api/settings" : "**/api/selection-edit", (r) => {
+        writes++
+        return r.abort("connectionreset")
+      })
+      await page.goto("/?tool=library")
+      const summary = page.locator("summary").filter({ hasText: a.name })
+      if (defaults) await page.getByLabel("Time zone · IANA").fill("Europe/Helsinki")
+      else {
+        await summary.click()
+        await page.getByLabel("Private note").fill(marker)
+        await page.getByRole("checkbox", { name: "Show in saved research" }).click()
+      }
+      await button(page, defaults ? "Save defaults" : "Save bookmark changes").click()
+      await expect(button(page, "Retry identical edit")).toBeEnabled()
+      if (!defaults) await summary.click()
+      await button(page, "Discovery").click()
+      const resume = button(page, defaults ? "Review pending defaults" : "Review pending bookmark")
+      await expect(resume).toBeVisible()
+      await button(page, "Builder").click()
+      await expect(resume).toBeVisible()
+      await expect(page.locator("body")).not.toContainText(marker)
+      expect(
+        await page.evaluate(() =>
+          JSON.stringify([history.state, location.href, localStorage, sessionStorage])
+        )
+      ).not.toContain(marker)
+      if (defaults) {
+        data.preferences.time_zone = "Europe/Helsinki"
+        data.revision++
+      } else {
+        record.note = marker
+        record.visible = false
+        record.revision++
+      }
+      await resume.click()
+      const check = button(page, "Check saved values")
+      await expect(check).toBeInViewport()
+      await check.click()
+      await expect(page.getByText(/original request cannot be identified/)).toBeVisible()
+      if (!defaults) {
+        await expect(page.getByLabel("Private note")).toHaveValue(marker)
+        await expect(
+          page.getByRole("checkbox", { name: "Show in saved research" })
+        ).not.toBeChecked()
+      }
+      await button(page, "Builder").click()
+      await expect(resume).toHaveCount(0)
+      expect(writes).toBe(1)
+    }
+  )

@@ -2,14 +2,7 @@ import { useLayoutEffect } from "react"
 import { queryOptions, replaceEqualDeep, type QueryClient } from "@tanstack/react-query"
 import * as workspace from "@/generated/workspace.cjs"
 import { read, ReadError } from "@/platform/transport/read"
-import {
-  matchingScope,
-  validDefinitions,
-  validStanding,
-  supportedCategory,
-  standingSource,
-  sampleSource,
-} from "@/domain/ranking"
+import { validOriginal, sampleSource } from "@/domain/ranking"
 import { amounts } from "@/domain/strategy"
 import { instant } from "@/domain/instant"
 export type ResearchWorkspace = workspace.Result
@@ -28,6 +21,9 @@ function observation<T extends { observed_at: string }>(value: T | undefined) {
     observed_at: instant(value.observed_at),
     ...("provider_at" in value && typeof value.provider_at === "string"
       ? { provider_at: instant(value.provider_at) }
+      : {}),
+    ...("stats_observed_at" in value && typeof value.stats_observed_at === "string"
+      ? { stats_observed_at: instant(value.stats_observed_at) }
       : {}),
     ...("standing_observed_at" in value && typeof value.standing_observed_at === "string"
       ? { standing_observed_at: instant(value.standing_observed_at) }
@@ -124,30 +120,7 @@ function checkSnapshot(data: ResearchWorkspace, previous?: ResearchWorkspace) {
         latest = s.budget_review
       return (
         !positive(s.revision) ||
-        s.address !== e.address ||
-        s.name !== e.name ||
-        (e.family !== undefined && s.family !== e.family) ||
-        instant(s.saved_at) === undefined ||
-        instant(e.observed_at) === undefined ||
-        (e.provider_at != null && instant(e.provider_at) === undefined) ||
-        (e.standing_observed_at != null && instant(e.standing_observed_at) === undefined) ||
-        e.source !== standingSource(s.family) ||
-        !supportedCategory(s.family, e.category) ||
-        (e.standing_available === false &&
-          (e.rank !== null || e.pnl !== null || e.volume !== null)) ||
-        (e.standing_stale === true && !e.stale) ||
-        (e.observation_id !== undefined &&
-          (e.stale ||
-            (e.standing_observed_at != null &&
-              instant(e.observed_at) !== instant(e.standing_observed_at)))) ||
-        (e.sort !== undefined &&
-          e.standing_observed_at != null &&
-          instant(e.observed_at) !== instant(e.standing_observed_at)) ||
-        (e.provider_at != null && instant(e.provider_at)! > instant(e.observed_at)!) ||
-        !validStanding(s.family, e) ||
-        (e.sort !== undefined && e.sort !== "pnl") ||
-        (e.definitions && !validDefinitions(s.family, e.category, e.period, e.definitions)) ||
-        (e.standing_scope != null && !matchingScope(e.standing_scope, s.family, e.category)) ||
+        !validOriginal(s) ||
         repeated(e.observation_id) ||
         repeated(first?.observation_id) ||
         (first?.observation_id !== latest?.observation_id && repeated(latest?.observation_id)) ||

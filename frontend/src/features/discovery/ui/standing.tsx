@@ -26,7 +26,7 @@ export function Profile({
   return (
     <div className="mt-2 text-caption wrap-anywhere">
       <Button
-        className="w-full whitespace-normal"
+        className="w-full"
         variant="outline"
         disabled={research.busy}
         onClick={() => research.review(address)}
@@ -98,7 +98,6 @@ export function Profile({
           ) : data.observation_id && !data.stale ? (
             <>
               <Button
-                className="whitespace-normal"
                 disabled={research.busy || !!pending || !!research.error}
                 onClick={research.save}
               >

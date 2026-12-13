@@ -27,7 +27,12 @@ export async function saveObservation(data: Observation) {
   if (!observation_id || data.stale)
     throw new ReadError("Review fresh evidence to save this wallet.", 0)
   const receipt = await read(save, { body: { family, address, period, category, observation_id } })
-  if (receipt.family !== family || receipt.address !== address || receipt.revision < 1)
+  if (
+    receipt.family !== family ||
+    receipt.address !== address ||
+    !Number.isSafeInteger(receipt.revision) ||
+    receipt.revision < 1
+  )
     throw new ReadError("Selection receipt mismatch.")
   return receipt
 }
@@ -48,6 +53,8 @@ export function associated(data: Observation, records: Record[]) {
     record.address !== data.address ||
     record.family !== data.family ||
     e.observation_id !== id ||
+    e.sort !== data.sort ||
+    !e.standing_scope ||
     e.standing_available !== !!row ||
     e.standing_stale !== data.stale ||
     !sameTime(e.standing_observed_at, data.observed_at) ||

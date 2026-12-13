@@ -71,7 +71,7 @@ export function WalletPanels({
   const [panel, setPanel] = useState<Panel>()
   return (
     <Sheet>
-      <SheetTrigger render={<Button variant="ghost" className="w-full whitespace-normal" />}>
+      <SheetTrigger render={<Button variant="ghost" className="w-full" />}>
         Public profile &amp; positions
       </SheetTrigger>
       <SheetContent className="w-full max-w-[35rem]">

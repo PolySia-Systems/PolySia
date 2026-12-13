@@ -32,7 +32,7 @@ export function BookmarkView({
       <div className="grid gap-2">
         <h3>
           First saved standing · {e.period === "all" ? "All time" : e.period} ·{" "}
-          {e.category ?? "Category unverified"}
+          {e.category ?? e.standing_scope?.category ?? "Category unverified"}
         </h3>
         <div className="grid grid-cols-3 gap-3 @max-[28rem]:grid-cols-1 tabular-nums">
           <div>
@@ -212,16 +212,24 @@ export function BookmarkView({
   )
 }
 export function BookmarkSummary({
+  toggle,
   record: r,
   dirty,
   pending,
 }: {
   record: Saved
+  toggle: () => void
   dirty: boolean
   pending: boolean
 }) {
   return (
-    <summary className="cursor-pointer min-h-target py-4 flex flex-wrap items-center justify-between gap-3">
+    <summary
+      onClick={(event) => {
+        event.preventDefault()
+        toggle()
+      }}
+      className="cursor-pointer min-h-target py-4 flex flex-wrap items-center justify-between gap-3"
+    >
       <Identity compact row={r} />
       <span className="text-caption text-muted-foreground">
         {r.label && <bdi>{r.label} · </bdi>}

@@ -29,8 +29,8 @@ export function App() {
   const discovering = !building && !library
   const [visited, setVisited] = useState({ library, building })
   const [requests, setRequests] = useState<Record<string, Target>>({})
-  const [latest, setLatest] = useState<string>()
-  const target = requests[entry.state?.research ?? latest]
+  const intentId = entry.state?.research
+  const target = intentId && Object.hasOwn(requests, intentId) ? requests[intentId] : undefined
   const route = building ? "builder" : library ? "library" : "discovery"
   const previous = useRef(route)
   const scroll = useRef(new Map<string, number>())
@@ -55,11 +55,10 @@ export function App() {
       building: old.building || tool === "builder",
       library: old.library || tool === "library",
     }))
-    let research = entry.state?.research ?? latest
+    let research = intentId
     if (intent) {
       research = crypto.randomUUID()
       setRequests((old) => ({ ...old, [research]: intent }))
-      setLatest(research)
       scroll.current.delete("builder")
     }
     if (tool === "discovery") params.delete("tool")
@@ -127,12 +126,22 @@ export function App() {
         />
         {(visited.library || library) && (
           <Suspense fallback={library ? <Opening /> : null}>
-            <Library active={library} zone={settings.data.zone} build={open} />
+            <Library
+              resume={() => navigate("library")}
+              active={library}
+              zone={settings.data.zone}
+              build={open}
+            />
           </Suspense>
         )}
         {(visited.building || building) && (
           <Suspense fallback={building ? <Opening /> : null}>
-            <Builder active={building} picks={target} returnToDiscovery={returnToDiscovery} />
+            <Builder
+              unavailable={!!intentId && !target}
+              active={building}
+              picks={target}
+              returnToDiscovery={returnToDiscovery}
+            />
           </Suspense>
         )}
       </Workspace>

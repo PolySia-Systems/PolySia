@@ -17,6 +17,8 @@ function exact(text: unknown) {
   const [whole, fraction = ""] = text.split(".")
   return BigInt(whole + fraction.padEnd(18, "0"))
 }
+const validMilliseconds = (n: number) =>
+  Number.isSafeInteger(n) && n >= 0 && Number.isFinite(new Date(n).valueOf())
 function consistent(
   { address, sample, entry_quote: q, observation_id: id, status }: Assessment["results"][number],
   entry: string,
@@ -48,8 +50,8 @@ function consistent(
             tick % (unit / 10000n) !== 0n ||
             (bid !== undefined && bid % tick !== 0n))) ||
         (levels?.bid_size !== undefined) !== (bid !== undefined) ||
-        (levels?.source_ms !== undefined && !Number.isSafeInteger(levels.source_ms)) ||
-        (levels?.received_ms !== undefined && !Number.isSafeInteger(levels.received_ms)) ||
+        (levels?.source_ms !== undefined && !validMilliseconds(levels.source_ms)) ||
+        (levels?.received_ms !== undefined && !validMilliseconds(levels.received_ms)) ||
         (sample.side !== undefined && sample.side !== "BUY") ||
         (sample.shares !== undefined && exact(sample.shares) === 0n) ||
         (levels && sample.outcome_index !== 0 && sample.outcome_index !== 1) ||

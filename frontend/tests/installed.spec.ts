@@ -264,8 +264,34 @@ test("ordered research survives a denied save and a committed create with a lost
   const note = page.getByLabel("Private note")
   await note.fill("Synthetic research note")
   await page.getByRole("checkbox", { name: "Show in saved research" }).click()
+  await page.route(
+    "**/api/selection-edit",
+    (route) =>
+      route.continue({
+        headers: { ...route.request().headers(), "content-type": "text/plain" },
+      }),
+    { times: 1 }
+  )
+  const deniedEdit = page.waitForResponse((r) => r.url().endsWith("/api/selection-edit"))
   await button("Save bookmark changes").click()
-  await expect(page.getByText(/Saved. Confirmed revision 4/)).toBeVisible()
+  expect((await deniedEdit).status()).toBe(415)
+  await expect(page.getByText(/Request rejected/)).toBeVisible()
+  expect((await snapshot(page)).selections[0]).toEqual(changed)
+  await expect(note).toHaveValue("Synthetic research note")
+  await page.route(
+    "**/api/selection-edit",
+    async (route) => {
+      const response = await route.fetch({ maxRetries: 0, maxRedirects: 0 })
+      expect(response.status()).toBe(200)
+      await route.abort("connectionreset")
+    },
+    { times: 1 }
+  )
+  await button("Save bookmark changes").click()
+  await expect(
+    page.getByText(/original request cannot be identified.*Confirmed revision 4/)
+  ).toBeVisible()
+  expect(calls.filter((path) => path === "/api/selection-edit")).toHaveLength(2)
   const hidden = (await snapshot(page)).selections[0]
   expect([hidden.note === "Synthetic research note", hidden.visible]).toEqual([true, false])
   await summary.click()

@@ -1982,6 +1982,7 @@
                     },
                     "sort": { "enum": ["pnl", "volume"] },
                     "standing_observed_at": { "type": ["string","null"], "format": "date-time" },
+                    "stats_observed_at": { "type": ["string","null"], "format": "date-time" },
                     "standing_scope": {
                       "type": ["object","null"],
                       "properties": {

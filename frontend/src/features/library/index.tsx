@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react"
+import { WorkspaceNotice } from "@/workspace/shell"
 import type { Target } from "@/domain/target"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -7,9 +8,22 @@ import { useSaved, useBookmark, useDefaults, type Saved } from "./state/use-libr
 import { BookmarkSummary, BookmarkView } from "./ui/bookmark"
 import { Preferences } from "./ui/preferences"
 
-type Props = { active: boolean; zone: string; build: (p: Target) => void }
+type Props = { active: boolean; zone: string; build: (p: Target) => void; resume: () => void }
+function Pending({ resume, kind }: { resume: () => void; kind: "defaults" | "bookmark" }) {
+  return (
+    <WorkspaceNotice>
+      <Alert>
+        Library has an unconfirmed save.{" "}
+        <Button variant="outline" onClick={resume}>
+          Review pending {kind}
+        </Button>
+      </Alert>
+    </WorkspaceNotice>
+  )
+}
 function Bookmark({
   record,
+  resume,
   zone,
   build,
   active,
@@ -17,26 +31,44 @@ function Bookmark({
 }: Props & { record: Saved; showHidden: boolean }) {
   const state = useBookmark(record)
   const [opened, setOpened] = useState(false)
+  const detail = useRef<HTMLDetailsElement>(null)
+  if (!active)
+    return state.pending || state.busy ? (
+      <Pending
+        kind="bookmark"
+        resume={() => {
+          setOpened(true)
+          resume()
+          requestAnimationFrame(() =>
+            detail.current?.querySelector<HTMLButtonElement>("button[data-reconcile]")?.focus()
+          )
+        }}
+      />
+    ) : null
   if (!record.visible && !showHidden && !state.dirty && !opened) return null
   return (
     <details
-      onToggle={(e) => setOpened(e.currentTarget.open)}
+      open={opened}
+      ref={detail}
+
       className="border-t min-w-0 wrap-anywhere"
     >
       <BookmarkSummary
+        toggle={() => setOpened(!opened)}
         record={record}
         dirty={state.dirty}
         pending={!!state.pending || state.busy}
       />
-      {active && opened && <BookmarkView record={record} state={state} zone={zone} build={build} />}
+      {opened && <BookmarkView record={record} state={state} zone={zone} build={build} />}
     </details>
   )
 }
-export default function Library({ active, zone, build }: Props) {
+export default function Library({ active, zone, build, resume }: Props) {
   const [showHidden, setShowHidden] = useState(false)
   const saved = useSaved()
   const hidden = saved.data?.filter((s) => !s.visible).length ?? 0
   const defaults = useDefaults()
+  const form = useRef<HTMLDivElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => {
     if (active) title.current?.focus()
@@ -73,11 +105,29 @@ export default function Library({ active, zone, build }: Props) {
           {saved.data?.map((record) => (
             <Bookmark
               key={record.family + record.address}
-              {...{ active, record, zone, build, showHidden }}
+              {...{ active, record, zone, build, showHidden, resume }}
             />
           ))}
         </Card>
-        {active && <Preferences state={defaults} />}
+        <div ref={form} className="min-w-0">
+          {active ? (
+            <Preferences state={defaults} />
+          ) : (
+            (defaults.pending || defaults.busy) && (
+              <Pending
+                kind="defaults"
+                resume={() => {
+                  resume()
+                  requestAnimationFrame(() =>
+                    form.current
+                      ?.querySelector<HTMLButtonElement>("button[data-reconcile]")
+                      ?.focus()
+                  )
+                }}
+              />
+            )
+          )}
+        </div>
       </div>
     </div>
   )
