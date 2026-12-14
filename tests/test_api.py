@@ -4,6 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from hashlib import sha256
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Barrier
 import unittest
 from unittest.mock import patch
@@ -66,6 +68,28 @@ class Api(unittest.TestCase):
                 self.assertNotIn("private-marker", response.text)
                 if path.startswith("/api/"):
                     self.assertEqual(response.json()["diagnostic"]["scope"], "other")
+
+    def test_asset_etag_tracks_current_bytes_at_the_same_url(self):
+        url = "/assets/check-abcdef12.js"
+        with TemporaryDirectory() as root, patch.object(self.app.state, "assets", Path(root)):
+            asset = Path(root) / url.lstrip("/")
+            asset.parent.mkdir()
+            asset.write_bytes(b"A")
+            first = self.client.get(url)
+            tag = f'"{sha256(b"A").hexdigest()}"'
+            self.assertEqual((first.status_code, first.content, first.headers["etag"]), (200, b"A", tag))
+
+            headers = {"If-None-Match": tag}
+            cached = self.client.get(url, headers=headers)
+            self.assertEqual((cached.status_code, cached.content), (304, b""))
+
+            asset.write_bytes(b"B")
+            changed = self.client.get(url, headers=headers)
+            self.assertEqual((changed.status_code, changed.content), (200, b"B"))
+            self.assertEqual(changed.headers["etag"], f'"{sha256(b"B").hexdigest()}"')
+
+            asset.unlink()
+            self.assertEqual(self.client.get(url, headers=headers).status_code, 404)
 
     def test_guards_before_capability(self):
         for headers in (
