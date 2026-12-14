@@ -18,11 +18,14 @@ One executor, one independent final reviewer. Start 03:52 Tehran, 300 active min
 
 The last verified Helsinki owner installation used `c3a8376020a8601250fadfd25d77c3490ae90e31` and app/worker image `sha256:1b48c3e2ac6ca08fc5b08b538de4f37d36bb4d0a7f650784e86d54fa62ca6434`. [Protected integration, staged update and service receipts](acceptance.md#integrated-foundation-checkpoint) on 12 December 2026 showed Shadow ready on schema 5 with Live disabled. Fresh PR #59 workspaces use schema 6.
 
-Recheck [access and tunnel](../START_HERE_FA.md), then `/health` for revision and readiness. From the authorized installation directory with its actual Compose project and port, run `python3 tools/ops.py status --json`. For each of `app` and `shadow-worker`, substitute the service below and compare both results with the protected release receipt.
+Follow [Connect and verify](../README.md#connect-and-verify) to check the running revision and readiness. From the authorized installation directory with its actual Compose project and port, run `python3 tools/ops.py status --json`. Compare both service revisions and image IDs with the protected release receipt.
 
 ```sh
-docker compose exec -T <service> cat /app/polysia/release.txt
-docker inspect --format '{{.Image}}' "$(docker compose ps -q <service>)"
+for service in app shadow-worker
+do
+  docker compose exec -T "$service" cat /app/polysia/release.txt
+  docker inspect --format '{{.Image}}' "$(docker compose ps -q "$service")"
+done
 ```
 
 For interrupted updates or host loss follow [recovery](recovery.md).
