@@ -4,7 +4,7 @@ Run these commands from the trusted release on the supported Linux Docker Compos
 
 ## Match the release before recovery
 
-New workspaces use PostgreSQL 19. The server and dump client come from the same pinned image. Schema revision 5, backup format v1 and server major are independent checks. Current archives identify PostgreSQL 19 in their first line. The older v1 header lacks a server major. For a known 18 backup use its original trusted 18 release, tools, receipt and independent destination. Stop if provenance is unknown.
+New workspaces use PostgreSQL 19. The server and dump client come from the same pinned image. Schema revision 6, backup format v1 and server major are independent checks. Current archives identify PostgreSQL 19 in their first line. The older v1 header lacks a server major. For a known 18 backup use its original trusted 18 release, tools, receipt and independent destination. Stop if provenance is unknown.
 
 Never attach an old database or socket volume to another major, edit an archive header, or stage a database switch as an application update. A Git revert cannot restore the database. Keep the original release and storage available for recovery. Use a distinct project and free ports for new installations. If setup encounters resources of uncertain ownership, verify the original project, release, mounts and writers before proceeding.
 
