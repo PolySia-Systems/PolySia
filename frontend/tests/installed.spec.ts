@@ -26,7 +26,12 @@ async function interrupt(page: Page, path: string, late: boolean) {
       if (payloads.length === 1) return route.abort("connectionreset")
       expect(body).toBe(payloads[0])
       if (late) {
-        const first = await route.fetch({ postData: payloads[0], maxRetries: 0, maxRedirects: 0 })
+        const first = await route.fetch({
+          headers: { ...route.request().headers(), connection: "close" },
+          postData: payloads[0],
+          maxRetries: 0,
+          maxRedirects: 0,
+        })
         expect(first.status()).toBe(200)
       }
       await route.continue()
@@ -35,8 +40,13 @@ async function interrupt(page: Page, path: string, late: boolean) {
   )
   return payloads
 }
+// Keep witness reads independent of the sockets used for interrupted writes.
 async function snapshot(page: Page) {
-  const response = await page.request.get("/api/workspace", { maxRedirects: 0 })
+  const response = await page.request.get("/api/workspace", {
+    headers: { Connection: "close" },
+    maxRedirects: 0,
+    maxRetries: 0,
+  })
   expect(response.status()).toBe(200)
   const value: unknown = await response.json()
   if (!verified<Workspace>(workspace.status200, value)) throw Error("Invalid durable snapshot")
@@ -136,7 +146,13 @@ test("ordered research survives a denied save and a committed create with a lost
     [cedar, "no_match"],
   ])
   const mixed = await page.request.post(operations.researchShortlist.path, {
-    headers: { Origin: new URL(page.url()).origin, "X-PolySia-Entry-Illustrations": "1" },
+    headers: {
+      Origin: new URL(page.url()).origin,
+      "X-PolySia-Entry-Illustrations": "1",
+      Connection: "close",
+    },
+    maxRedirects: 0,
+    maxRetries: 0,
     data: {
       ...assessment.request().postDataJSON(),
       addresses: [aspen, "0x" + "2".repeat(40), cedar],
@@ -209,7 +225,11 @@ test("ordered research survives a denied save and a committed create with a lost
   await page.route(
     "**/api/draft",
     async (route) => {
-      const response = await route.fetch({ maxRedirects: 0, maxRetries: 0 })
+      const response = await route.fetch({
+        headers: { ...route.request().headers(), connection: "close" },
+        maxRedirects: 0,
+        maxRetries: 0,
+      })
       const body: unknown = await response.json()
       if (response.status() !== 200 || !verified<PersistedDraft>(draft.status200, body))
         throw Error("The write did not commit")
@@ -326,7 +346,11 @@ test("ordered research survives a denied save and a committed create with a lost
   await page.route(
     "**/api/selection-edit",
     async (route) => {
-      const response = await route.fetch({ maxRetries: 0, maxRedirects: 0 })
+      const response = await route.fetch({
+        headers: { ...route.request().headers(), connection: "close" },
+        maxRetries: 0,
+        maxRedirects: 0,
+      })
       expect(response.status()).toBe(200)
       await route.abort("connectionreset")
     },
