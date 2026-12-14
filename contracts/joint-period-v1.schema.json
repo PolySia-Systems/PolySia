@@ -13,13 +13,14 @@
     "policy": {
       "type": "object",
       "properties": {
+        "sale_notices_allowed": {"$ref": "joint-replay.schema.json#/$defs/SaleNoticesAllowed"},
         "engine": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
         "evidence_model": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
         "fee_model": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
         "settlement_model": {"anyOf": [{"type": "string", "minLength": 1}, {"type": "null"}]},
         "snapshot_sha256": {"anyOf": [{"$ref": "shadow-evidence.schema.json#/$defs/Digest"}, {"type": "null"}]}
       },
-      "required": ["engine", "evidence_model", "fee_model", "settlement_model", "snapshot_sha256"],
+      "required": ["sale_notices_allowed", "engine", "evidence_model", "fee_model", "settlement_model", "snapshot_sha256"],
       "additionalProperties": false
     },
     "period": {
@@ -70,6 +71,42 @@
   },
   "required": ["shared_account_id", "mode", "version", "member_names", "revisions", "policy", "period"],
   "additionalProperties": false,
+  "if": {
+    "type": "object",
+    "properties": {
+      "policy": {
+        "type": "object",
+        "properties": {"sale_notices_allowed": {"const": false}},
+        "required": ["sale_notices_allowed"]
+      }
+    },
+    "required": ["policy"]
+  },
+  "then": {
+    "type": "object",
+    "properties": {
+      "period": {
+        "type": "object",
+        "properties": {
+          "decisions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "observation": {
+                  "anyOf": [{"type": "null"}, {"$ref": "polysia.openapi.json#/components/schemas/SalePolicyEvent"}]
+                }
+              },
+              "required": ["observation"]
+            }
+          }
+        },
+        "required": ["decisions"]
+      }
+    },
+    "required": ["period"]
+  },
+  "else": {"type": "object", "properties": {"mode": {"const": "joint_shadow_replay"}}, "required": ["mode"]},
   "$defs": {
     "Flows": {
       "type": "object",
@@ -189,47 +226,208 @@
       "type": "object",
       "properties": {
         "sequence": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
-        "kind": {"type": "string", "minLength": 1},
-        "member": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
-        "asset": {"anyOf": [{"$ref": "shadow-evidence.schema.json#/$defs/Asset"}, {"type": "null"}]},
-        "source_id": {"anyOf": [{"$ref": "shadow-evidence.schema.json#/$defs/SourceId"}, {"type": "null"}]},
+        "asset": {"$ref": "shadow-evidence.schema.json#/$defs/Asset"},
         "occurred_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
-        "intent_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
-        "evidence": {"$ref": "joint-replay.schema.json#/$defs/Posting"},
-        "observation": {"anyOf": [{"$ref": "polysia.openapi.json#/components/schemas/AccountEvent"}, {"type": "null"}]}
+        "evidence": {"$ref": "joint-replay.schema.json#/$defs/Posting"}
       },
-      "required": ["sequence", "kind", "member", "asset", "source_id", "occurred_ms", "intent_id", "evidence", "observation"],
+      "required": ["sequence", "asset", "occurred_ms", "evidence"],
       "anyOf": [
         {
           "type": "object",
           "properties": {
-            "evidence": {"type": "object", "properties": {"financial_effect": {"const": "reserve"}}},
-            "observation": {"$ref": "polysia.openapi.json#/components/schemas/SourceTrade"}
-          }
+            "member": {"type": "string", "format": "uuid"},
+            "source_id": {"$ref": "shadow-evidence.schema.json#/$defs/SourceId"},
+            "intent_id": {"type": "string", "format": "uuid"}
+          },
+          "required": ["member", "source_id", "intent_id"],
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {"const": "approved"},
+                "evidence": {
+                  "type": "object",
+                  "properties": {"financial_effect": {"const": "reserve"}},
+                  "required": ["financial_effect"]
+                }
+              },
+              "required": ["kind", "evidence"],
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "evidence": {"$ref": "joint-replay.schema.json#/$defs/BuySide"},
+                    "observation": {
+                      "allOf": [
+                        {"$ref": "polysia.openapi.json#/components/schemas/SourceTrade"},
+                        {"$ref": "joint-replay.schema.json#/$defs/BuySide"}
+                      ]
+                    }
+                  },
+                  "required": ["evidence", "observation"]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "evidence": {"$ref": "joint-replay.schema.json#/$defs/SellSide"},
+                    "observation": {
+                      "allOf": [
+                        {"$ref": "polysia.openapi.json#/components/schemas/SourceTrade"},
+                        {"$ref": "joint-replay.schema.json#/$defs/SellSide"}
+                      ]
+                    }
+                  },
+                  "required": ["evidence", "observation"]
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {"observation": {"type": "null"}},
+              "required": ["observation"],
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {"const": "matched"},
+                    "evidence": {
+                      "type": "object",
+                      "properties": {"financial_effect": {"const": "match"}},
+                      "required": ["financial_effect"]
+                    }
+                  },
+                  "required": ["kind", "evidence"]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {"const": "unsent_entry_suppressed"},
+                    "evidence": {
+                      "type": "object",
+                      "properties": {"kind": {"const": "unsent_entry_suppressed"}, "financial_effect": {"const": "cancel"}},
+                      "required": ["kind", "financial_effect"]
+                    }
+                  },
+                  "required": ["kind", "evidence"]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {"const": "unsent_buy_suppressed"},
+                    "evidence": {
+                      "type": "object",
+                      "properties": {"kind": {"const": "unsent_buy_suppressed"}, "financial_effect": {"const": "cancel"}},
+                      "required": ["kind", "financial_effect"]
+                    }
+                  },
+                  "required": ["kind", "evidence"]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {"const": "unsent_sell_suppressed"},
+                    "evidence": {
+                      "type": "object",
+                      "properties": {"kind": {"const": "unsent_sell_suppressed"}, "financial_effect": {"const": "cancel"}},
+                      "required": ["kind", "financial_effect"]
+                    }
+                  },
+                  "required": ["kind", "evidence"]
+                }
+              ]
+            }
+          ]
         },
         {
           "type": "object",
-          "properties": {
-            "evidence": {"type": "object", "properties": {"financial_effect": {"const": "none"}}},
-            "observation": {"$ref": "polysia.openapi.json#/components/schemas/AccountEvent"}
-          }
-        },
-        {
-          "type": "object",
-          "properties": {
-            "evidence": {"type": "object", "properties": {"financial_effect": {"const": "resolve"}}},
-            "observation": {"$ref": "polysia.openapi.json#/components/schemas/SourceResolution"}
-          }
-        },
-        {
-          "type": "object",
-          "properties": {
-            "evidence": {"type": "object", "properties": {"financial_effect": {"enum": ["match", "cancel", "return", "dispute"]}}},
-            "observation": {"type": "null"}
-          }
+          "properties": {"intent_id": {"type": "null"}},
+          "required": ["intent_id"],
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {"const": "modeled resolution"},
+                "evidence": {
+                  "type": "object",
+                  "properties": {"financial_effect": {"const": "resolve"}},
+                  "required": ["financial_effect"]
+                },
+                "member": {"type": "null"},
+                "source_id": {"$ref": "shadow-evidence.schema.json#/$defs/SourceId"},
+                "observation": {"$ref": "polysia.openapi.json#/components/schemas/SourceResolution"}
+              },
+              "required": ["kind", "evidence", "member", "source_id", "observation"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {"const": "capital_return"},
+                "evidence": {
+                  "type": "object",
+                  "properties": {"financial_effect": {"const": "return"}},
+                  "required": ["financial_effect"]
+                },
+                "member": {"type": "string", "format": "uuid"},
+                "source_id": {"type": "null"},
+                "observation": {"type": "null"}
+              },
+              "required": ["kind", "evidence", "member", "source_id", "observation"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {"const": "settlement_disputed"},
+                "evidence": {
+                  "type": "object",
+                  "properties": {"financial_effect": {"const": "dispute"}},
+                  "required": ["financial_effect"]
+                },
+                "member": {"type": "null"},
+                "source_id": {"type": "null"},
+                "observation": {"type": "null"}
+              },
+              "required": ["kind", "evidence", "member", "source_id", "observation"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {"$ref": "joint-replay.schema.json#/$defs/NonPostingKind"},
+                "evidence": {
+                  "type": "object",
+                  "properties": {"financial_effect": {"const": "none"}},
+                  "required": ["financial_effect"]
+                },
+                "source_id": {"$ref": "shadow-evidence.schema.json#/$defs/SourceId"},
+                "observation": {"$ref": "polysia.openapi.json#/components/schemas/AccountEvent"}
+              },
+              "required": ["kind", "evidence", "source_id", "observation"],
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "member": {"type": "string", "format": "uuid"},
+                    "evidence": {
+                      "type": "object",
+                      "properties": {"member": {"type": "string", "format": "uuid"}},
+                      "required": ["member"]
+                    }
+                  },
+                  "required": ["member", "evidence"]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "member": {"type": "null"},
+                    "evidence": {"type": "object", "properties": {"member": {"type": "null"}}, "required": ["member"]}
+                  },
+                  "required": ["member", "evidence"]
+                }
+              ]
+            }
+          ]
         }
       ],
-      "additionalProperties": false
+      "unevaluatedProperties": false
     }
   }
 }

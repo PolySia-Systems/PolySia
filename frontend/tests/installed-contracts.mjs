@@ -21,7 +21,7 @@ for (const line of readFileSync(0, "utf8").trim().split(/\r?\n/)) {
   checks[name] = check
 }
 
-assert.equal(Object.keys(examples).length, 24)
+assert.equal(Object.keys(examples).length, 25)
 const { lifetime, period, snapshot, forward, replay, matched, sharedPeriod, future } = examples
 assert.equal(lifetime.intents[0].result.status, "FILLED")
 assert.equal(lifetime.intents[1].result.suppressed, "pause")
@@ -82,6 +82,19 @@ for (const [name, event] of [
 const { salePeriod, mixed, mixedPeriod } = examples
 assert.equal(salePeriod.observations[1].event.side, "SELL")
 assert.equal(mixed.request.events[1].side, "SELL")
+assert.equal(mixed.config.sale_notices_allowed, true)
+assert.equal(examples.sameLeader.config.sale_notices_allowed, false)
+reject("sameLeader", (data) => {
+  const sale = data.request.events[0]
+  delete sale.price
+  delete sale.shares
+  sale.sale_policy = "hold_to_resolution"
+})
+reject("mixedPeriod", (data) => (data.policy.sale_notices_allowed = false))
+reject("replay", (data) => (data.config.sale_notices_allowed = true))
+reject("mixedPeriod", (data) => (data.period.decisions[4].member = null))
+reject("mixed", (data) => delete data.state.journal[1].source_ms)
+reject("mixed", (data) => delete data.state.journal[3].outcome_index)
 assert.equal(mixed.request.events[2].sale_policy, "hold_to_resolution")
 assert.equal(mixedPeriod.period.decisions[2].observation.side, "SELL")
 assert.equal(mixedPeriod.period.decisions[4].observation.sale_policy, "hold_to_resolution")
@@ -102,6 +115,62 @@ reject("mixedPeriod", (data) => (data.period.decisions[2].observation = mixed.re
 reject("replay", (data) => (data.request.events[0] = mixed.request.events[2]))
 reject("forward", (data) => (data.state.observations[0] = mixed.request.events[2]))
 reject("salePeriod", (data) => (data.observations[1].event = mixed.request.events[2]))
+
+// Approval, disposition and their period projection describe the same side.
+for (const [index, side, level, opposite] of [
+  [0, "BUY", "ask", "bid"],
+  [2, "SELL", "bid", "ask"],
+]) {
+  const other = side === "BUY" ? "SELL" : "BUY"
+  const after = level + "_after"
+  const wrong = opposite + "_after"
+  const view = (data) => data.period.decisions[index]
+  const match = (data) => data.state.journal[index + 1]
+  assert.equal(view(mixedPeriod).observation.side, side)
+  reject("mixedPeriod", (data) => (view(data).observation.side = other))
+  reject("mixed", (data) => (data.state.journal[index].member = null))
+  for (const key of ["member", "asset", "source_id", "intent_id"]) {
+    for (const i of [index, index + 1])
+      reject("mixedPeriod", (data) => (data.period.decisions[i][key] = null))
+  }
+  reject("mixedPeriod", (data) => (view(data).kind = "settlement_disputed"))
+  reject("mixed", (data) => (match(data)[wrong] = "0"))
+  reject("mixed", (data) => {
+    match(data)[wrong] = match(data)[after]
+    delete match(data)[after]
+  })
+  reject("mixed", (data) => (match(data)[after] = "1000000000.01"))
+  reject("mixed", (data) => (data.state["remaining_" + level + "s"].level = "1000000000.01"))
+  const exhausted = structuredClone(mixed)
+  match(exhausted)[after] = "0"
+  assert.ok(checks.mixed(exhausted))
+
+  const canceled = structuredClone(mixedPeriod)
+  const row = canceled.period.decisions[index + 1]
+  const receipt = row.evidence
+  for (const key of [
+    after,
+    "step_id",
+    "expected_version",
+    "result",
+    "gross_usd",
+    "fee_usd",
+    "cash_after_usd",
+  ])
+    delete receipt[key]
+  receipt.financial_effect = "cancel"
+  receipt.reason = "expired"
+  row.kind = receipt.kind = "unsent_" + side.toLowerCase() + "_suppressed"
+  assert.ok(checks.mixedPeriod(canceled))
+  row.kind = "unsent_" + other.toLowerCase() + "_suppressed"
+  assert.equal(checks.mixedPeriod(canceled), false)
+  receipt.kind = row.kind
+  assert.equal(checks.mixedPeriod(canceled), false)
+  row.kind = receipt.kind = "unsent_entry_suppressed"
+  delete receipt.reason
+  assert.equal(checks.mixedPeriod(canceled), side === "BUY")
+}
+
 const ignored = structuredClone(lifetime)
 const signal = ignored.observations[0].event
 signal.side = "SELL"
@@ -121,6 +190,7 @@ assert.equal(sale.result.status, "FILLED")
 assert.equal(requested.current.state.pending.order.size, buy.intent.size)
 assert.equal(partial.current.state.journal[1].result.fills[0].size, "15.00")
 assert.equal(largePeriod.period.status, "reconciled")
+assert.equal(partial.current.state.journal[1].ask_after, "0.00000000")
 assert.equal(largePeriod.period.decisions[1].evidence.order.size, buy.intent.size)
 
 for (const key of ["ask", "ask_size", "bid", "bid_size"])

@@ -95,6 +95,7 @@ def examples(client):
     limit = "1000000.00"
     buy = trade(3, "BUY", leader, START + 100, "15")
     buy["price"] = buy["book"]["ask"] = buy["book"]["tick"] = "0.0001"
+    buy["book"]["ask_size"] = "15.00000000"
     with foundation.connect() as db:
         maximum = shadow_store.create(
             db, leader=leader, budget=Decimal(limit), entry=Decimal(limit),
@@ -119,6 +120,16 @@ def examples(client):
         yield name, step
         version = step.json()["current"]["version"]
     yield "largePeriod", client.get("/api/joint-period", params=account | DATES)
+
+    # A sale is actionable even when another strategy holds shares of the same leader.
+    same = [str(uuid4()), 1]
+    save_draft(dict(id=same[0], revision=0, address=leader, name="Same leader",
+                    budget_usd="20.00", entry_usd="2.02", policy="hold_to_resolution"))
+    shared = dict(shared_account_id=str(uuid4()))
+    start = client.post("/api/joint-start", json=dict(shared, cash="4.04", drafts=[drafts[0], same],
+                                                      start_ms=START, tape=json.dumps([sale])))
+    start.raise_for_status()
+    yield "sameLeader", client.get("/api/joint-report", params=shared)
 
     # A shared replay can mix an actionable sale with an ignored signal for another leader.
     other = "0x" + uuid4().hex + "abcdef12"

@@ -91,6 +91,7 @@ def create(run, drafts, cash, start_ms, events, *, recorded=None, receipt=False)
                 require_sale_terms(event)
         config = dict(mode="joint_shadow_replay", source="replay",
                       evidence_model=DEPTH_EVIDENCE if sale_leaders else QUOTE_EVIDENCE,
+                      sale_notices_allowed=any(m["leader"] not in sale_leaders for m in members.values()),
                       members=members, priority=SALE_PRIORITY if sale_leaders else PRIORITY,
                       schedule=schedule(request, members), engine=f"NautilusTrader {required_package_version('nautilus-trader')}",
                       fee_model="1% of gross, rounded up to 0.000001 simulated USD",
@@ -330,7 +331,7 @@ def _post(state, result):
                        outcome_index=intent["outcome_index"])
         member["lots"][order["asset"]] = lot
         change = -debit
-    remaining = str(depth - shares)
+    remaining = format(depth - shares, "f")
     state["remaining_" + field + "s"][intent[field + "_key"]] = remaining
     if shares:
         state["last_fills"][order["asset"]] = {field + "_key": intent[field + "_key"], "decision_ms": intent["received_ms"]}

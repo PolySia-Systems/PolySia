@@ -78,6 +78,7 @@ class JointReplay(unittest.TestCase):
             account = uuid4()
             joint.create(account, hold, "4.04", START, [sale])
             report = joint.report(account)
+            self.assertTrue(report["config"]["sale_notices_allowed"])
             frozen = report["request"]["events"][0]
             self.assertEqual(frozen, dict(sale, sale_policy="hold_to_resolution"))
             self.assertEqual(joint.create(account, hold, "4.04", START, [sale]), account)

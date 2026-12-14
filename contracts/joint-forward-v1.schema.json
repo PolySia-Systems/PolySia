@@ -83,7 +83,7 @@
                 },
                 "supervised": {"type": "boolean"},
                 "generation": {"type": "integer", "minimum": 0},
-                "remaining_bids": {"type": "object", "additionalProperties": {"$ref": "shadow-evidence.schema.json#/$defs/Units"}},
+                "remaining_bids": {"$ref": "joint-replay.schema.json#/$defs/ResidualDepth"},
                 "observations": {"type": "array", "items": {"$ref": "polysia.openapi.json#/components/schemas/SalePolicyEvent"}},
                 "queue": {"$ref": "joint-replay.schema.json#/$defs/Schedule"},
                 "receipts": {"type": "array", "items": {"$ref": "#/$defs/Poll"}, "maxItems": 32},

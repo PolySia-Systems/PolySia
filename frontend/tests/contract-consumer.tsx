@@ -111,6 +111,21 @@ export const missingBidDepth: ReplayEvent["book"] = { ...clocks, bid: "0.49" }
 // @ts-expect-error An ask size cannot be paired with an unavailable price.
 export const missingAsk: typeof oneSide = { ...clocks, ask: null, ask_size: "1" }
 
+type SharedDecision = JointPeriodResponse["period"]["decisions"][number]
+type Approval = Extract<SharedDecision, { kind: "approved" }>
+
+export function inspectApproval(row: Approval) {
+  const identity: string[] = [
+    row.member,
+    row.intent_id,
+    row.source_id,
+    row.asset,
+    row.evidence.member,
+  ]
+  const terms: string[] = [row.observation.price, row.observation.shares, row.evidence.reserve_usd]
+  return { identity, terms, side: row.evidence.side }
+}
+
 export function retainedSales(
   report: Extract<RunExportResponse, { config: { policy: "exit_on_later_sale" } }>,
   account: JointReportResponse

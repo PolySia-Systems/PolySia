@@ -172,7 +172,8 @@ def period_report(run, request, cfg, state, first, last, captured_ms):
               "activity":None, "decisions":[], "valuation":"Shares are unmarked. Purchase cost includes buy fees."}
     result = dict(shared_account_id=str(run), mode=cfg["mode"],
                   member_names={key:m["name"] for key,m in cfg["members"].items()}, period=period,
-                  policy={k:cfg.get(k) for k in ("engine","evidence_model","fee_model","settlement_model","snapshot_sha256")},
+                  policy=dict(sale_notices_allowed=False if forward else cfg["sale_notices_allowed"],
+                              **{k:cfg.get(k) for k in ("engine","evidence_model","fee_model","settlement_model","snapshot_sha256")}),
                   revisions=request["revisions"])
     if start > as_of:
         period["status"] = "incomplete"

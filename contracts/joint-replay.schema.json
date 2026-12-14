@@ -35,9 +35,20 @@
                   "maxProperties": 2
                 },
                 "schedule": {"$ref": "#/$defs/Schedule"},
+                "sale_notices_allowed": {"$ref": "#/$defs/SaleNoticesAllowed"},
                 "evidence_model": {"enum": ["two_sided_quote", "observed_book_depth"]}
               },
-              "required": ["mode", "source", "members", "schedule", "evidence_model"]
+              "required": ["mode", "source", "members", "schedule", "sale_notices_allowed", "evidence_model"],
+              "if": {
+                "type": "object",
+                "properties": {
+                  "members": {
+                    "type": "object",
+                    "additionalProperties": {"type": "object", "properties": {"policy": {"const": "exit_on_later_sale"}}}
+                  }
+                }
+              },
+              "then": {"type": "object", "properties": {"sale_notices_allowed": {"const": false}}}
             }
           ],
           "unevaluatedProperties": false
@@ -73,7 +84,7 @@
                   "maxProperties": 2
                 },
                 "controls": {"type": "array", "items": {"$ref": "#/$defs/MemberControl"}},
-                "remaining_bids": {"type": "object", "additionalProperties": {"$ref": "shadow-evidence.schema.json#/$defs/Units"}}
+                "remaining_bids": {"$ref": "#/$defs/ResidualDepth"}
               },
               "required": ["members", "controls"]
             }
@@ -87,14 +98,11 @@
         "properties": {
           "config": {
             "type": "object",
-            "properties": {
-              "members": {
-                "type": "object",
-                "additionalProperties": {"type": "object", "properties": {"policy": {"const": "exit_on_later_sale"}}}
-              }
-            }
+            "properties": {"sale_notices_allowed": {"const": false}},
+            "required": ["sale_notices_allowed"]
           }
-        }
+        },
+        "required": ["config"]
       },
       "then": {
         "type": "object",
@@ -226,6 +234,30 @@
       "required": ["action", "member", "cursor", "clock_ms"],
       "additionalProperties": false
     },
+    "BuySide": {"type": "object", "properties": {"side": {"const": "BUY"}}, "required": ["side"]},
+    "SellSide": {"type": "object", "properties": {"side": {"const": "SELL"}}, "required": ["side"]},
+    "NonPostingKind": {
+      "type": "string",
+      "minLength": 1,
+      "not": {
+        "enum": [
+          "activation",
+          "approved",
+          "modeled resolution",
+          "matched",
+          "capital_return",
+          "settlement_disputed",
+          "unsent_entry_suppressed",
+          "unsent_buy_suppressed",
+          "unsent_sell_suppressed"
+        ]
+      }
+    },
+    "ResidualDepth": {"type": "object", "additionalProperties": {"$ref": "polysia.openapi.json#/components/schemas/Depth"}},
+    "SaleNoticesAllowed": {
+      "type": "boolean",
+      "description": "True if at least one leader is followed exclusively by hold-to-resolution strategies."
+    },
     "Pending": {
       "allOf": [
         {
@@ -240,9 +272,6 @@
               "allOf": [{"$ref": "shadow-evidence.schema.json#/$defs/Order"}],
               "unevaluatedProperties": false
             },
-            "source_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
-            "condition": {"anyOf": [{"type": "string"}, {"type": "null"}]},
-            "outcome_index": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
             "poll_token": {"type": "string", "format": "uuid"}
           },
           "required": ["member", "source_id", "received_ms", "cash_before_usd", "order"]
@@ -254,7 +283,7 @@
               "properties": {
                 "ask_key": {"type": "string", "minLength": 1},
                 "ask_before": {"$ref": "shadow-evidence.schema.json#/$defs/TradeSize"},
-                "order": {"type": "object", "properties": {"side": {"const": "BUY"}}, "required": ["side"]},
+                "order": {"$ref": "#/$defs/BuySide"},
                 "reserve_usd": {"$ref": "shadow-evidence.schema.json#/$defs/BuyReserve"}
               },
               "required": ["ask_key", "ask_before", "order", "reserve_usd"]
@@ -264,10 +293,39 @@
               "properties": {
                 "bid_key": {"type": "string", "minLength": 1},
                 "bid_before": {"$ref": "shadow-evidence.schema.json#/$defs/TradeSize"},
-                "order": {"type": "object", "properties": {"side": {"const": "SELL"}}, "required": ["side"]},
+                "order": {"$ref": "#/$defs/SellSide"},
                 "reserve_usd": {"$ref": "shadow-evidence.schema.json#/$defs/SellReserve"}
               },
               "required": ["bid_key", "bid_before", "order", "reserve_usd"]
+            }
+          ]
+        },
+        {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "order": {
+                  "type": "object",
+                  "properties": {"book_model": {"const": "L1_MBP"}},
+                  "required": ["book_model"]
+                }
+              },
+              "required": ["order"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "order": {
+                  "type": "object",
+                  "properties": {"book_model": {"const": "L2_MBP"}},
+                  "required": ["book_model"]
+                },
+                "source_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+                "condition": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                "outcome_index": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
+              },
+              "required": ["order", "source_ms", "condition", "outcome_index"]
             }
           ]
         }
@@ -339,13 +397,12 @@
         {
           "type": "object",
           "properties": {
-            "member": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
             "event_index": {"type": "integer", "minimum": 0},
             "received_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
             "source_id": {"$ref": "shadow-evidence.schema.json#/$defs/SourceId"},
             "booked_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"}
           },
-          "required": ["member", "event_index", "received_ms", "source_id", "booked_ms"]
+          "required": ["event_index", "received_ms", "source_id", "booked_ms"]
         },
         {
           "anyOf": [
@@ -355,9 +412,10 @@
                 "kind": {"const": "approved"},
                 "financial_effect": {"const": "reserve"},
                 "intent_id": {"type": "string", "format": "uuid"},
-                "asset": {"$ref": "shadow-evidence.schema.json#/$defs/Asset"}
+                "asset": {"$ref": "shadow-evidence.schema.json#/$defs/Asset"},
+                "member": {"type": "string", "format": "uuid"}
               },
-              "required": ["kind", "financial_effect", "intent_id", "asset"],
+              "required": ["kind", "financial_effect", "intent_id", "asset", "member"],
               "anyOf": [
                 {
                   "type": "object",
@@ -381,31 +439,21 @@
             },
             {
               "type": "object",
-              "properties": {"kind": {"const": "modeled resolution"}, "financial_effect": {"const": "resolve"}},
-              "required": ["kind", "financial_effect"]
+              "properties": {
+                "kind": {"const": "modeled resolution"},
+                "financial_effect": {"const": "resolve"},
+                "member": {"type": "null"}
+              },
+              "required": ["kind", "financial_effect", "member"]
             },
             {
               "type": "object",
               "properties": {
-                "kind": {
-                  "type": "string",
-                  "minLength": 1,
-                  "not": {
-                    "enum": [
-                      "approved",
-                      "modeled resolution",
-                      "matched",
-                      "capital_return",
-                      "settlement_disputed",
-                      "unsent_entry_suppressed",
-                      "unsent_buy_suppressed",
-                      "unsent_sell_suppressed"
-                    ]
-                  }
-                },
-                "financial_effect": {"const": "none"}
+                "kind": {"$ref": "#/$defs/NonPostingKind"},
+                "financial_effect": {"const": "none"},
+                "member": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]}
               },
-              "required": ["kind", "financial_effect"]
+              "required": ["kind", "financial_effect", "member"]
             }
           ]
         }
@@ -440,13 +488,19 @@
               "anyOf": [
                 {
                   "type": "object",
-                  "properties": {"ask_after": {"$ref": "shadow-evidence.schema.json#/$defs/Units"}},
-                  "required": ["ask_after"]
+                  "properties": {
+                    "order": {"$ref": "#/$defs/BuySide"},
+                    "ask_after": {"$ref": "polysia.openapi.json#/components/schemas/Depth"}
+                  },
+                  "required": ["order", "ask_after"]
                 },
                 {
                   "type": "object",
-                  "properties": {"bid_after": {"$ref": "shadow-evidence.schema.json#/$defs/Units"}},
-                  "required": ["bid_after"]
+                  "properties": {
+                    "order": {"$ref": "#/$defs/SellSide"},
+                    "bid_after": {"$ref": "polysia.openapi.json#/components/schemas/Depth"}
+                  },
+                  "required": ["order", "bid_after"]
                 }
               ]
             }
@@ -460,12 +514,35 @@
             {
               "type": "object",
               "properties": {
-                "kind": {"enum": ["unsent_entry_suppressed", "unsent_buy_suppressed", "unsent_sell_suppressed"]},
                 "financial_effect": {"const": "cancel"},
-                "booked_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
-                "reason": {"type": "string", "minLength": 1}
+                "booked_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"}
               },
-              "required": ["kind", "financial_effect", "booked_ms"]
+              "required": ["financial_effect", "booked_ms"],
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {"kind": {"const": "unsent_entry_suppressed"}, "order": {"$ref": "#/$defs/BuySide"}},
+                  "required": ["kind", "order"]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {"const": "unsent_buy_suppressed"},
+                    "order": {"$ref": "#/$defs/BuySide"},
+                    "reason": {"type": "string", "minLength": 1}
+                  },
+                  "required": ["kind", "order", "reason"]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {"const": "unsent_sell_suppressed"},
+                    "order": {"$ref": "#/$defs/SellSide"},
+                    "reason": {"type": "string", "minLength": 1}
+                  },
+                  "required": ["kind", "order", "reason"]
+                }
+              ]
             }
           ],
           "unevaluatedProperties": false
@@ -517,7 +594,7 @@
             {"type": "null"}
           ]
         },
-        "remaining_asks": {"type": "object", "additionalProperties": {"$ref": "shadow-evidence.schema.json#/$defs/Units"}},
+        "remaining_asks": {"$ref": "#/$defs/ResidualDepth"},
         "last_fills": {"type": "object", "additionalProperties": {"$ref": "#/$defs/LastFill"}},
         "terminal": {
           "type": "object",
