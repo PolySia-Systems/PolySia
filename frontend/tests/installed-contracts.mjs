@@ -2,8 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { registry, uri } from "../generator/registry.mjs"
 
-const entry = JSON.parse(readFileSync("../contracts/polysia.openapi.json", "utf8"))
-const ajv = await registry(entry)
+const ajv = await registry()
 const examples = {}
 const checks = {}
 for (const line of readFileSync(0, "utf8").trim().split(/\r?\n/)) {

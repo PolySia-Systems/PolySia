@@ -1,12 +1,9 @@
 import { createClient } from "@hey-api/openapi-ts"
-import { registry, uri, base } from "./registry.mjs"
+import { api, entryPath, registry, uri, base } from "./registry.mjs"
 import standalone from "ajv/dist/standalone/index.js"
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, rm, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
 
-const entry = "../contracts/polysia.openapi.json"
-const json = async (path) => JSON.parse(await readFile(path, "utf8"))
-const api = await json(entry)
 const output = resolve("src/generated")
 const checks = output + "/checks"
 const clean = async () => {
@@ -15,7 +12,7 @@ const clean = async () => {
 }
 await clean()
 await createClient({
-  input: entry,
+  input: entryPath,
   output: { path: output + "/api", clean: true, module: { extension: ".ts" } },
   plugins: [
     "@hey-api/typescript",
@@ -24,7 +21,7 @@ await createClient({
   ],
 })
 await writeFile(checks + "/package.json", JSON.stringify({ type: "commonjs" }))
-const ajv = await registry(api)
+const ajv = await registry()
 const object = (properties, required = Object.keys(properties)) => ({
   type: "object",
   properties,

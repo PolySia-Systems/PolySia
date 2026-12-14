@@ -5,11 +5,10 @@ import { globSync, mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync
 import { join, resolve } from "node:path"
 import { test } from "node:test"
 import { createRequire } from "node:module"
-import { registry, uri, base } from "../generator/registry.mjs"
+import { api as entry, registry, resolveResponses, uri, base } from "../generator/registry.mjs"
 
 const require = createRequire(import.meta.url)
-const entry = JSON.parse(readFileSync("../contracts/polysia.openapi.json", "utf8"))
-const ajv = await registry(entry)
+const ajv = await registry()
 const validator = (id) => require("../src/generated/checks/" + id + ".validator.js")
 
 test("wire identities, status variants and independently owned representations stay reviewed", () => {
@@ -21,8 +20,40 @@ test("wire identities, status variants and independently owned representations s
   const documents = files.map((file) => JSON.parse(readFileSync(file, "utf8")))
   assert.equal(
     createHash("sha256").update(JSON.stringify(documents)).digest("hex"),
-    "588c9fa461de7bcad4e3f8b49949ff08aec6783198184ca7beb89ee2426b628a"
+    "49a1cc45859c5c2fea0349b65cd1d5a10424731fc120215d940787e0c3399ee8"
   )
+})
+
+test("common responses preserve exceptional statuses and reject broken references", async () => {
+  const body = (response) => response.content["application/json"].schema.$ref
+  const health = entry.paths["/health"].get.responses
+  assert.equal(body(health[503]), "#/components/schemas/Unready")
+  assert.equal(
+    body(entry.paths["/api/workspace"].get.responses[503]),
+    "#/components/schemas/Problem"
+  )
+  assert.equal(entry.components.headers.Reference.required, true)
+  for (const methods of Object.values(entry.paths))
+    for (const { responses } of Object.values(methods))
+      for (const response of Object.values(responses))
+        assert.deepEqual(response.headers["X-PolySia-Reference"], {
+          $ref: "#/components/headers/Reference",
+        })
+
+  const ref = "#/components/responses/Problem400"
+  const fixture = (response) => ({
+    components: { responses: { Problem400: { ...health[400], description: "Test change" } } },
+    paths: { "/test": { get: { responses: { 400: response } } } },
+  })
+  const resolved = await resolveResponses(fixture({ $ref: ref }))
+  assert.equal(resolved.paths["/test"].get.responses[400].description, "Test change")
+  for (const invalid of [
+    { $ref: ref + "Missing" },
+    { $ref: "other.json" + ref },
+    { $ref: ref, description: "Ambiguous" },
+    { $ref: null },
+  ])
+    await assert.rejects(resolveResponses(fixture(invalid)))
 })
 
 test("a previously populated output must equal clean generation byte for byte", () => {

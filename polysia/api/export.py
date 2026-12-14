@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from polysia import discovery_schema, pricing
+from polysia.api.boundary import ERRORS, Problem
 from polysia.web import application
 
 
@@ -23,16 +24,25 @@ def document():
         "trade_price_places": pricing.TRADE_PLACES,
         "book_price_places": pricing.BOOK_PLACES,
     }
+    components = schema["components"]
+    components["headers"] = {
+        "Reference": {"required": True, "schema": {"type": "string", "pattern": "^[0-9a-f]{32}$"}}
+    }
+    shared = components["responses"] = {}
     for path in schema["paths"].values():
         for operation in path.values():
             # The shared boundary translates all framework validation errors to 400.
             operation["responses"].pop("422", None)
-            for response in operation["responses"].values():
-                response.setdefault("headers", {})["X-PolySia-Reference"] = {
-                    "required": True,
-                    "schema": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
-                }
-    models = schema["components"]["schemas"]
+            for status, response in operation["responses"].items():
+                response.setdefault("headers", {})["X-PolySia-Reference"] = {"$ref": "#/components/headers/Reference"}
+                # Health 503 has its own body. Never classify a response by status alone.
+                if status.isdecimal() and int(status) in ERRORS and response.get("content") == {
+                    "application/json": {"schema": {"$ref": f"#/components/schemas/{Problem.__name__}"}}
+                }:
+                    name = f"Problem{status}"
+                    if shared.setdefault(name, response) == response:
+                        operation["responses"][status] = {"$ref": f"#/components/responses/{name}"}
+    models = components["schemas"]
     for name in ("HTTPValidationError", "ValidationError"):
         models.pop(name, None)
     return schema
