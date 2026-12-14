@@ -54,7 +54,8 @@ export function inspectExport(report: RunExportResponse) {
   ])
   const orders = report.intents.map(({ intent, result }) => {
     const reserve: string = intent.reserve
-    if (!result) return [intent.id, reserve, "pending"]
+    const depth: string = intent.side === "BUY" ? intent.book.ask_size : intent.book.bid_size
+    if (!result) return [intent.id, reserve, depth, "pending"]
     if ("suppressed" in result) return [intent.id, result.suppressed]
     return [
       intent.id,

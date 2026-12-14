@@ -91,6 +91,33 @@ def examples(client):
     finally:
         joint_forward.subscribe(account, False)
 
+    # The requested IOC can exceed available depth. Both the request and its partial fill are evidence.
+    limit = "1000000.00"
+    buy = trade(3, "BUY", leader, START + 100, "15")
+    buy["price"] = buy["book"]["ask"] = buy["book"]["tick"] = "0.0001"
+    with foundation.connect() as db:
+        maximum = shadow_store.create(
+            db, leader=leader, budget=Decimal(limit), entry=Decimal(limit),
+            policy="exit_on_later_sale", source="replay", start_ms=START,
+        )
+    shadow.replay(maximum, [buy, trade(4, "SELL", leader, START + 200, "15")])
+    yield "oneSided", client.get("/api/run-export", params={"run": str(maximum)})
+
+    large = [[str(uuid4()), 1] for _ in range(2)]
+    for draft, _ in large:
+        save_draft(dict(id=draft, revision=0, address=leader, name="Depth fixture",
+                        budget_usd=limit, entry_usd=limit, policy="exit_on_later_sale"))
+    account = dict(shared_account_id=str(uuid4()))
+    start = client.post("/api/joint-start", json=dict(account, cash=limit, drafts=large, start_ms=START,
+                                                      tape=json.dumps([buy])))
+    start.raise_for_status()
+    version = start.json()["current"]["version"]
+    for name in ("requested", "partial"):
+        step = client.post("/api/joint-step", json=dict(account, step_id=str(uuid4()), version=version))
+        yield name, step
+        version = step.json()["current"]["version"]
+    yield "largePeriod", client.get("/api/joint-period", params=account | DATES)
+
 
 if __name__ == "__main__":
     if not database_enabled("POLYSIA_SHADOW_TEST_DB"):

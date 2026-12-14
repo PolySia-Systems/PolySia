@@ -238,14 +238,30 @@
         {
           "type": "object",
           "properties": {
-            "reserve": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
             "source_id": {"$ref": "shadow-evidence.schema.json#/$defs/SourceId"},
             "source_entry_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
             "received_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
             "condition": {"anyOf": [{"type": "string"}, {"type": "null"}]},
             "outcome_index": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
           },
-          "required": ["reserve", "source_id", "source_entry_ms", "received_ms", "condition", "outcome_index"]
+          "required": ["source_id", "source_entry_ms", "received_ms", "condition", "outcome_index"]
+        },
+        {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {"side": {"const": "BUY"}, "reserve": {"$ref": "shadow-evidence.schema.json#/$defs/BuyReserve"}},
+              "required": ["side", "reserve"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "side": {"const": "SELL"},
+                "reserve": {"$ref": "shadow-evidence.schema.json#/$defs/SellReserve"}
+              },
+              "required": ["side", "reserve"]
+            }
+          ]
         }
       ],
       "unevaluatedProperties": false

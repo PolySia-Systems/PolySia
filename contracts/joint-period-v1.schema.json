@@ -84,14 +84,29 @@
     },
     "Commitment": {
       "type": "object",
-      "properties": {
-        "asset": {"$ref": "shadow-evidence.schema.json#/$defs/Asset"},
-        "side": {"enum": ["BUY", "SELL"]},
-        "requested_units": {"$ref": "shadow-evidence.schema.json#/$defs/Units"},
-        "reserved_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"}
-      },
-      "required": ["asset", "side", "requested_units", "reserved_usd"],
-      "additionalProperties": false
+      "properties": {"asset": {"$ref": "shadow-evidence.schema.json#/$defs/Asset"}},
+      "required": ["asset"],
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "side": {"const": "BUY"},
+            "reserved_usd": {"$ref": "shadow-evidence.schema.json#/$defs/BuyReserve"},
+            "requested_units": {"$ref": "shadow-evidence.schema.json#/$defs/RequestedBuy"}
+          },
+          "required": ["side", "reserved_usd", "requested_units"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "side": {"const": "SELL"},
+            "reserved_usd": {"$ref": "shadow-evidence.schema.json#/$defs/SellReserve"},
+            "requested_units": {"$ref": "shadow-evidence.schema.json#/$defs/TradeSize"}
+          },
+          "required": ["side", "reserved_usd", "requested_units"]
+        }
+      ],
+      "unevaluatedProperties": false
     },
     "Totals": {
       "type": "object",

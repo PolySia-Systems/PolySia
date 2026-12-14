@@ -21,7 +21,7 @@ for (const line of readFileSync(0, "utf8").trim().split(/\r?\n/)) {
   checks[name] = check
 }
 
-assert.equal(Object.keys(examples).length, 17)
+assert.equal(Object.keys(examples).length, 21)
 const { lifetime, period, snapshot, forward, replay, matched, sharedPeriod, future } = examples
 assert.equal(lifetime.intents[0].result.status, "FILLED")
 assert.equal(lifetime.intents[1].result.suppressed, "pause")
@@ -42,6 +42,35 @@ function reject(name, change) {
   change(damaged)
   assert.equal(checks[name](damaged), false, name + " accepted " + change)
 }
+
+const { oneSided, requested, partial, largePeriod } = examples
+const [buy, sale] = oneSided.intents
+assert.equal(buy.intent.size, "9900990099.00")
+assert.equal(buy.intent.reserve, "999999.999999")
+assert.equal(buy.result.status, "CANCELED")
+assert.equal(buy.result.fills[0].size, "15.00")
+assert.equal(sale.intent.side, "SELL")
+assert.equal(sale.intent.reserve, "0")
+assert.equal(sale.result.status, "FILLED")
+assert.equal(requested.current.state.pending.order.size, buy.intent.size)
+assert.equal(partial.current.state.journal[1].result.fills[0].size, "15.00")
+assert.equal(largePeriod.period.status, "reconciled")
+assert.equal(largePeriod.period.decisions[1].evidence.order.size, buy.intent.size)
+
+for (const key of ["ask", "ask_size", "bid", "bid_size"])
+  reject("lifetime", (data) => delete data.intents[0].intent.book[key])
+for (const [index, level] of ["ask", "bid"].entries()) {
+  reject("oneSided", (data) => delete data.intents[index].intent.book[level])
+  reject("oneSided", (data) => delete data.intents[index].intent.book[level + "_size"])
+  reject("oneSided", (data) => (data.intents[index].intent.book[level + "_size"] = "0"))
+}
+reject("oneSided", (data) => (data.intents[0].intent.reserve = "0"))
+reject("oneSided", (data) => (data.intents[1].intent.reserve = "0.01"))
+reject("oneSided", (data) => (data.intents[0].result.fills[0].size = "1000000000.01"))
+reject("requested", (data) => (data.current.state.pending.reserve_usd = "0"))
+reject("requested", (data) => (data.current.state.pending.order.size = "9900990099.01"))
+reject("partial", (data) => delete data.current.state.journal[1].order.book.ask)
+reject("largePeriod", (data) => (data.period.decisions[1].evidence.reserve_usd = "0"))
 
 for (const name of ["lifetime", "period"]) {
   for (const key of ["journal", "observations", "intents"])

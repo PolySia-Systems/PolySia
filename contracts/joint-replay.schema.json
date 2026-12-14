@@ -204,7 +204,6 @@
             "member": {"type": "string", "format": "uuid"},
             "source_id": {"$ref": "shadow-evidence.schema.json#/$defs/SourceId"},
             "received_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
-            "reserve_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
             "cash_before_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
             "order": {
               "type": "object",
@@ -216,7 +215,7 @@
             "outcome_index": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
             "poll_token": {"type": "string", "format": "uuid"}
           },
-          "required": ["member", "source_id", "received_ms", "reserve_usd", "cash_before_usd", "order"]
+          "required": ["member", "source_id", "received_ms", "cash_before_usd", "order"]
         },
         {
           "anyOf": [
@@ -224,17 +223,21 @@
               "type": "object",
               "properties": {
                 "ask_key": {"type": "string", "minLength": 1},
-                "ask_before": {"$ref": "shadow-evidence.schema.json#/$defs/Units"}
+                "ask_before": {"$ref": "shadow-evidence.schema.json#/$defs/TradeSize"},
+                "order": {"type": "object", "properties": {"side": {"const": "BUY"}}, "required": ["side"]},
+                "reserve_usd": {"$ref": "shadow-evidence.schema.json#/$defs/BuyReserve"}
               },
-              "required": ["ask_key", "ask_before"]
+              "required": ["ask_key", "ask_before", "order", "reserve_usd"]
             },
             {
               "type": "object",
               "properties": {
                 "bid_key": {"type": "string", "minLength": 1},
-                "bid_before": {"$ref": "shadow-evidence.schema.json#/$defs/Units"}
+                "bid_before": {"$ref": "shadow-evidence.schema.json#/$defs/TradeSize"},
+                "order": {"type": "object", "properties": {"side": {"const": "SELL"}}, "required": ["side"]},
+                "reserve_usd": {"$ref": "shadow-evidence.schema.json#/$defs/SellReserve"}
               },
-              "required": ["bid_key", "bid_before"]
+              "required": ["bid_key", "bid_before", "order", "reserve_usd"]
             }
           ]
         }
@@ -322,12 +325,29 @@
                 "kind": {"const": "approved"},
                 "financial_effect": {"const": "reserve"},
                 "intent_id": {"type": "string", "format": "uuid"},
-                "asset": {"$ref": "shadow-evidence.schema.json#/$defs/Asset"},
-                "side": {"enum": ["BUY", "SELL"]},
-                "size": {"$ref": "shadow-evidence.schema.json#/$defs/Units"},
-                "reserve_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"}
+                "asset": {"$ref": "shadow-evidence.schema.json#/$defs/Asset"}
               },
-              "required": ["kind", "financial_effect", "intent_id", "asset", "side", "size", "reserve_usd"]
+              "required": ["kind", "financial_effect", "intent_id", "asset"],
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "side": {"const": "BUY"},
+                    "reserve_usd": {"$ref": "shadow-evidence.schema.json#/$defs/BuyReserve"},
+                    "size": {"$ref": "shadow-evidence.schema.json#/$defs/RequestedBuy"}
+                  },
+                  "required": ["side", "reserve_usd", "size"]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "side": {"const": "SELL"},
+                    "reserve_usd": {"$ref": "shadow-evidence.schema.json#/$defs/SellReserve"},
+                    "size": {"$ref": "shadow-evidence.schema.json#/$defs/TradeSize"}
+                  },
+                  "required": ["side", "reserve_usd", "size"]
+                }
+              ]
             },
             {
               "type": "object",
