@@ -87,7 +87,7 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None):
                for n in (entry, budget)) or entry > budget:
         raise ValueError("Require 0.01 <= fixed entry <= budget <= 1000000 USD")
     run_id = uuid4()
-    config = dict(leader=leader, budget=str(budget), entry=str(entry), policy=policy,
+    config = dict(leader=leader, budget=format(budget, "f"), entry=format(entry, "f"), policy=policy,
                   mode="shadow", source=source, draft=draft, start_ms=start_ms,
                   fee_model="assumed 1% of gross notional in simulated USD, rounded up to 0.000001",
                   settlement_model="modeled cash return after 60 seconds",
@@ -100,7 +100,7 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None):
     if policy == EXIT_ON_LATER_SALE:
         config.update(book_model="L2_MBP", capacity=sale_capacity(),
                       exit_rule="Request the remaining copied shares on a strictly later eligible sale of this outcome.")
-    state = dict(cash=str(budget), reserved="0", fees="0", lots={}, receivables=[],
+    state = dict(cash=format(budget, "f"), reserved="0", fees="0", lots={}, receivables=[],
                  cursor_ms=start_ms, floor_ms=start_ms, paused=False, gap=False,
                  pending=None, last_poll_ms=None, supervised=False, generation=0, last_attempt_ms=None)
     if policy == EXIT_ON_LATER_SALE:

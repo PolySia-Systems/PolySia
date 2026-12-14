@@ -129,7 +129,7 @@ async def read_one(leader, floor, lots):
 
 
 def bid_level(book):
-    return [str(Decimal(book["bid"]).normalize()), str(Decimal(book["bid_size"]).normalize())]
+    return [format(Decimal(book["bid"]).normalize(), "f"), format(Decimal(book["bid_size"]).normalize(), "f")]
 
 
 def wire_bytes(value):
@@ -204,7 +204,7 @@ def dispute(state, asset, when, reason, evidence):
         return
     returned = sum((Decimal(j["returned_usd"]) for j in state["journal"]
                     if j["kind"] == "capital_return" and j["asset"] == asset), Decimal(0))
-    record = dict(reason=reason, received_ms=when, evidence=evidence, restricted_return_usd=str(returned))
+    record = dict(reason=reason, received_ms=when, evidence=evidence, restricted_return_usd=format(returned, "f"))
     disputes[asset] = record
     state["journal"].append(dict(record, kind="settlement_disputed", financial_effect="dispute", member=None, asset=asset, booked_ms=when))
     for member in state["members"].values():

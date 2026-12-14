@@ -57,8 +57,8 @@ def report(run_id, *, export=False, dates=None):
         cfg, state = read(db, run_id)
         cash = Decimal(state["cash"])
         reserve = Decimal(state["reserved"])
-        out = dict(run=str(run_id), config=cfg, state=state, control_version=control_version(db, run_id, state), spendable_usd="0" if state.get("disputes") else str(cash - reserve),
-                   pending_settlement_usd=str(sum((Decimal(r["amount"]) for r in state["receivables"]), Decimal(0))),
+        out = dict(run=str(run_id), config=cfg, state=state, control_version=control_version(db, run_id, state), spendable_usd="0" if state.get("disputes") else format(cash - reserve, "f"),
+                   pending_settlement_usd=format(sum((Decimal(r["amount"]) for r in state["receivables"]), Decimal(0)), "f"),
                    valuation="Open shares are unmarked; cash changes alone are not portfolio returns.")
         out["entry_capacity"] = run_entry_capacity(db, run_id, cfg, state, out["spendable_usd"])
         out["settlement_scenarios"] = settlement_scenarios(state)

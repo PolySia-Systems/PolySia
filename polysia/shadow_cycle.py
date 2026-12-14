@@ -156,7 +156,7 @@ def hold_conflicting_payouts(run_id, rows, generation, when, metadata):
                                   "WHERE run_id=%s AND kind='modeled_capital_return' AND evidence->>'asset'=%s",
                                   (run_id, asset)).fetchone()[0]
             dispute = dict(asset=asset, payouts=[str(v) for v in sorted(values)], received_ms=when,
-                           reason=issue, resolution=detail, restricted_return_usd=str(returned))
+                           reason=issue, resolution=detail, restricted_return_usd=format(returned, "f"))
             changed = True
             state.setdefault("disputes", {})[asset] = dispute
             state.update(paused=True, gap=True)
@@ -172,7 +172,7 @@ def settle_due(db, run_id, state, when):
         if item["due_ms"] > when or item["asset"] in state.get("disputes", {}):
             remaining.append(item)
         else:
-            state["cash"] = str(D(state["cash"]) + D(item["amount"]))
+            state["cash"] = format(D(state["cash"]) + D(item["amount"]), "f")
             append(db, run_id, "modeled_capital_return", when, item)
     state["receivables"] = remaining
 
@@ -372,9 +372,9 @@ def decide(db, run_id, cfg, state, event, superseded):
             state["gap"] = True
             return "position opened after terminal evidence; review simulated ledger"
         value = resolution_value(lot["size"], payout)
-        state["receivables"].append(dict(asset=asset, amount=str(value), due_ms=when + 60_000))
+        state["receivables"].append(dict(asset=asset, amount=format(value, "f"), due_ms=when + 60_000))
         lot.update(size="0", resolved=True)
-        append(db, run_id, "modeled_resolution", when, dict(asset=asset, payout=str(payout), value=str(value)))
+        append(db, run_id, "modeled_resolution", when, dict(asset=asset, payout=str(payout), value=format(value, "f")))
         return None
     if event.get("unsupported"):
         return event["unsupported"]
@@ -530,9 +530,9 @@ def recover_locked(db, run_id, cfg, state):
             raise RuntimeError("Sale exceeds attributable shares")
         lot["size"] = str(D(lot["size"]) - size)
         cash += gross - cost
-    state.update(pending=None, cash=str(cash), reserved="0", fees=str(D(state["fees"]) + cost))
+    state.update(pending=None, cash=format(cash, "f"), reserved="0", fees=str(D(state["fees"]) + cost))
     db.execute("UPDATE shadow_intents SET result=%s WHERE id=%s", (Jsonb(result), pending))
     save(db, run_id, state)
     append(db, run_id, "matched", intent["received_ms"], dict(intent_id=str(pending), result=result,
-           gross_usd=str(gross), fee_usd=str(cost), settled_cash_usd=str(cash)))
+           gross_usd=str(gross), fee_usd=str(cost), settled_cash_usd=format(cash, "f")))
     return result

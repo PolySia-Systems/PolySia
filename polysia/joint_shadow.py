@@ -152,7 +152,7 @@ def report(run):
     reserve = D(state["pending"]["reserve_usd"]) if state["pending"] else D(0)
     finished = config["mode"] == "joint_shadow_replay" and state["cursor"] == len(config["schedule"]) and not state["pending"]
     result = dict(shared_account_id=str(run), version=version, request=request, config=config, state=state,
-                reserved_usd=str(reserve), shared_spendable_usd="0" if state.get("disputes") else str(D(state["cash_usd"]) - reserve),
+                reserved_usd=str(reserve), shared_spendable_usd="0" if state.get("disputes") else format(D(state["cash_usd"]) - reserve, "f"),
                 finished=finished)
     if config["mode"] == "joint_shadow_forward":
         result["observation_coverage"] = joint_coverage.report(state)
@@ -178,12 +178,12 @@ def _settle(state, when, *, booked_ms=None):
             if due is None or lot.get("returned_ms") is not None or due > when or asset in state.get("disputes", {}):
                 continue
             value = D(lot["receivable_usd"])
-            state["cash_usd"] = str(D(state["cash_usd"]) + value)
-            member["available_usd"] = str(D(member["available_usd"]) + value)
+            state["cash_usd"] = format(D(state["cash_usd"]) + value, "f")
+            member["available_usd"] = format(D(member["available_usd"]) + value, "f")
             lot.update(returned_ms=when, receivable_usd="0")
             state["journal"].append(dict(kind="capital_return", financial_effect="return", member=member_id, asset=asset,
                                          received_ms=when, booked_ms=when if booked_ms is None else booked_ms,
-                                         returned_usd=str(value)))
+                                         returned_usd=format(value, "f")))
 
 
 def _resolve(state, event):
@@ -201,7 +201,7 @@ def _resolve(state, event):
             if lot["entered_ms"] > event["source_ms"]:
                 raise ValueError("Terminal evidence predates a simulated fill. Correct the tape under a new ID.")
             value = D(lot["shares"]) * payout
-            lot.update(settlement_shares=lot["shares"], shares="0", receivable_usd=str(value), payout=str(payout),
+            lot.update(settlement_shares=lot["shares"], shares="0", receivable_usd=format(value, "f"), payout=str(payout),
                        return_due_ms=event["received_ms"] + 60000)
     return "modeled resolution"
 
@@ -313,7 +313,7 @@ def _post(state, result):
     field = "bid" if sale else "ask"
     depth = D(intent[field + "_before"])
     cash = D(state["cash_usd"])
-    if str(cash) != intent["cash_before_usd"] or shares > min(D(order["size"]), depth):
+    if format(cash, "f") != intent["cash_before_usd"] or shares > min(D(order["size"]), depth):
         raise RuntimeError("Shared book, approved IOC or cash reservation did not reconcile")
     if sale:
         lot = member["lots"][order["asset"]]
@@ -336,9 +336,9 @@ def _post(state, result):
     state["remaining_" + field + "s"][intent[field + "_key"]] = remaining
     if shares:
         state["last_fills"][order["asset"]] = {field + "_key": intent[field + "_key"], "decision_ms": intent["received_ms"]}
-    state["cash_usd"] = str(cash + change)
+    state["cash_usd"] = format(cash + change, "f")
     state["fees_usd"] = str(D(state["fees_usd"]) + cost)
-    member["available_usd"] = str(D(member["available_usd"]) + change)
+    member["available_usd"] = format(D(member["available_usd"]) + change, "f")
     member["fees_usd"] = str(D(member["fees_usd"]) + cost)
     posting = dict(intent, kind="matched", financial_effect="match", booked_ms=state["clock_ms"], result=result, gross_usd=str(gross),
                    fee_usd=str(cost), cash_after_usd=state["cash_usd"])
