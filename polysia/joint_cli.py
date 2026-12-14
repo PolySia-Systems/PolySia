@@ -48,8 +48,7 @@ def execute(args):
     if action == "forward":
         drafts = [(key, int(rev)) for key, rev in args.draft]
         joint_forward.create(run, drafts, args.cash, args.asset_cap_usd)
-        report = joint_shadow.report(run)
-        return dict(report, version=joint_shadow.state_version(report["state"]))
+        return joint_shadow.report(run)
     if action in ("supervise", "unsupervise"):
         return joint_forward.subscribe(run, action == "supervise", expected=args.version)
     if action == "start":
@@ -64,8 +63,7 @@ def execute(args):
         if args.first is not None or args.through is not None:
             from polysia.joint_period import report
             return report(run, args.first, args.through)
-        report = joint_shadow.report(run)
-        return dict(report, version=joint_shadow.state_version(report["state"]))
+        return joint_shadow.report(run)
     if action == "step":
         return dict(shared_account_id=str(run), decision=joint_shadow.advance(run, expected=args.version))
     if action == "run":
@@ -76,6 +74,5 @@ def execute(args):
                 break
         else:
             raise RuntimeError("Bounded joint replay did not finish")
-        report = joint_shadow.report(run)
-        return dict(report, version=joint_shadow.state_version(report["state"]))
+        return joint_shadow.report(run)
     return joint_shadow.control(run, action, getattr(args, "member", None), expected=args.version)

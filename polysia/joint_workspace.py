@@ -23,10 +23,11 @@ def replay_progress(run):
                                THEN jsonb_array_length(config->'schedule') END
             FROM shadow_shared_accounts WHERE id=%s
         """, (run,)).fetchone()
-    if row is None:
-        raise joint_shadow.SharedAccountMissing("Joint replay not found")
-    state, steps = row
-    return state, steps is not None and state["cursor"] == steps and not state["pending"]
+        if row is None:
+            raise joint_shadow.SharedAccountMissing("Joint replay not found")
+        state, steps = row
+        version = joint_shadow.state_version(db, run, state)
+    return state, version, steps is not None and state["cursor"] == steps and not state["pending"]
 
 
 def shutdown():
@@ -41,10 +42,10 @@ def step(run, version, intent_id):
     # request constructs its next engine on a different thread. Reuse one spawned
     # process with one main thread. The durable SQL fence still owns each posting.
     global match_pool
-    state, _ = replay_progress(run)
+    state, current, _ = replay_progress(run)
     if previous := joint_shadow.step_evidence(state, intent_id, version):
         return previous
-    joint_shadow.check_view(state, version)
+    joint_shadow.check_view(current, version)
     if not state["pending"]:
         return joint_shadow.advance(run, expected=version, intent_id=intent_id)
     if not MATCH_SLOT.acquire(blocking=False):

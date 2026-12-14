@@ -26,6 +26,7 @@ PSQL = ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-d", "polysia"]
 # Commit the restore interlock and its audit evidence with the recovered records.
 # Deliberately retain pending intent, reservation, cash, exposure and source timestamps.
 FENCE = """
+UPDATE public.schema_metadata SET instance_id = pg_catalog.gen_random_uuid();
 WITH fenced AS (
   UPDATE public.shadow_runs SET state = state || jsonb_build_object(
     'supervised', false, 'paused', true, 'gap', true, 'poll_token', NULL::text,
@@ -37,7 +38,7 @@ SELECT id, 'restored_paused', (extract(epoch FROM statement_timestamp()) * 1000)
        jsonb_build_object('generation', state->'generation', 'pending', state->'pending')
 FROM fenced;
 UPDATE public.shadow_shared_accounts SET state = state || jsonb_build_object(
-    'restore_hold', true, 'restore_generation', coalesce((state->>'restore_generation')::bigint, 0) + 1) ||
+    'restore_hold', true) ||
   CASE WHEN config->>'mode' = 'joint_shadow_forward' THEN jsonb_build_object(
     'supervised', false, 'poll_token', NULL::text, 'last_attempt_ms', NULL::bigint,
     'generation', (state->>'generation')::bigint + 1,

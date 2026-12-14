@@ -30,7 +30,7 @@ Recover owner SSH access and the matching trusted checkout separately. Use a sup
 python3 tools/maintenance.py restore "$HOME/polysia-backups/workspace-001.dump" --sha256 "$ORIGINAL_SHA256"
 ```
 
-Save the generated `project` from the receipt. Recovery creates its own database and socket volumes, restores as the unprivileged database owner, and commits the run interlocks with the data. Every restored run gets a `restored_paused` journal entry, paused entries, a data gap, a new generation and no supervisor or poll token. Pending intents, reservations, lots, cash, receivables and results remain inspectable. Only PostgreSQL starts. Restore has no input for an existing target project.
+Save the generated `project` from the receipt. Recovery creates its own database and socket volumes, restores as the unprivileged database owner, and commits the run interlocks with the data. Each independent restore rotates the workspace UUID in that same transaction. Read fresh versions for every control on each run or shared account. A version from another restore of the same archive cannot authorize a change. Every restored run gets a `restored_paused` journal entry, paused entries, a data gap, a new generation and no supervisor or poll token. Pending intents, reservations, lots, cash, receivables and results remain inspectable. Only PostgreSQL starts. Restore has no input for an existing target project.
 
 ```sh
 export POLYSIA_PROJECT="$RESTORED_PROJECT"

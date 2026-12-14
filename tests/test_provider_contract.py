@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 import json
 from unittest import TestCase, IsolatedAsyncioTestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx
 from hypothesis import given, strategies as st
@@ -164,16 +164,19 @@ class Decisions(TestCase):
         from polysia.joint_shadow import check_view, state_version
 
         state = dict(generation=1, members={}, supervised=False, controls=[], poll_count=0)
-        first = state_version(state)
+        db = Mock()
+        db.execute.return_value.fetchone.return_value = ("workspace",)
+        first = state_version(db, "account", state)
+        self.assertNotEqual(first, state_version(db, "other", state))
         for enabled in flags:
-            previous = state_version(state)
+            previous = state_version(db, "account", state)
             state["poll_count"] += 1
-            check_view(state, previous)
+            check_view(state_version(db, "account", state), previous)
             if enabled != state["supervised"]:
                 state.update(supervised=enabled, generation=state["generation"] + 1)
                 with self.assertRaises(ValueError):
-                    check_view(state, previous)
-        self.assertEqual(first == state_version(state), not any(flags))
+                    check_view(state_version(db, "account", state), previous)
+        self.assertEqual(first == state_version(db, "account", state), not any(flags))
 
     def test_same_policy_expiry_and_backoff(self):
         start = milliseconds(CLOCK)

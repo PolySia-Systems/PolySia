@@ -144,9 +144,10 @@ class RecoveryTarget(unittest.TestCase):
 
     def test_only_the_expected_fences_may_change_the_snapshot(self):
         before = dict(workspace=dict(period="month"), watched=["fixture"], runs=[],
-                      joint=dict(state=dict(pending="ioc", restore_hold=False), reserved_usd="2.02"))
+                      joint=dict(version="a"*64, state=dict(pending="ioc", restore_hold=False), reserved_usd="2.02"))
         restored = deepcopy(before)
-        restored["joint"]["state"].update(restore_hold=True, restore_generation=1)
+        restored["joint"]["state"].update(restore_hold=True)
+        restored["joint"]["version"] = "b"*64
         for public in (True, False):
             pending = None if public else "intent"
             old = dict(control_version="a"*64, config=dict(source="public" if public else "replay"), journal=[dict(kind="activated")],
@@ -163,7 +164,8 @@ class RecoveryTarget(unittest.TestCase):
                                 poll_token=None, last_attempt_ms=None)
             restored["runs"].append(new)
         drill.compare(before, restored)
-        for obj, change in ((restored["joint"]["state"], dict(restore_hold=False)),
+        for obj, change in ((restored["joint"], dict(version="a"*64)),
+                            (restored["joint"]["state"], dict(restore_hold=False)),
                             (restored["runs"][0]["state"], dict(generation=1)),
                             (restored["runs"][0], dict(control_version="a"*64)),
                             (restored["runs"][1]["state"], dict(reserved="0")),

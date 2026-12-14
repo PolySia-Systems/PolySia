@@ -46,6 +46,22 @@ class JointReplay(unittest.TestCase):
                             budget_usd=cap, entry_usd="2.02", policy=policy))
         return [(key, 1) for key in ids]
 
+    def test_identical_snapshots_have_distinct_control_authority(self):
+        drafts = self.drafts()
+        left, right = uuid4(), uuid4()
+        for account in (left, right):
+            joint.create(account, drafts, "40", START, [observation()])
+        original, target = joint.report(left), joint.report(right)
+        self.assertEqual(original["state"], target["state"])
+        member = drafts[0][0]
+        with self.assertRaisesRegex(ValueError, "changed"):
+            joint.control(right, "pause", member, expected=original["version"])
+        with self.assertRaisesRegex(ValueError, "changed"):
+            joint.advance(right, expected=original["version"], intent_id=str(uuid4()))
+        self.assertEqual(target, joint.report(right))
+        joint.control(right, "pause", member, expected=target["version"])
+        self.assertTrue(joint.report(right)["state"]["members"][member]["paused"])
+
     def test_directory_paginates_each_mode_before_applying_the_limit(self):
         from psycopg.types.json import Jsonb
         from polysia.joint_workspace import listing
@@ -187,7 +203,7 @@ class JointReplay(unittest.TestCase):
         run = uuid4()
         joint.create(run, self.drafts(), "4.04", START, [observation()])
         original = joint.report(run)
-        request = dict(shared_account_id=str(run), step_id=str(uuid4()), version=joint.state_version(original["state"]))
+        request = dict(shared_account_id=str(run), step_id=str(uuid4()), version=original["version"])
         origin = "http://localhost"
         with TestClient(application(),base_url=origin,headers={"origin":origin}) as client:
             def post(body):
@@ -202,7 +218,7 @@ class JointReplay(unittest.TestCase):
             self.assertEqual(D(reservation["reserved_usd"]),D("2.02"))
             self.assertEqual(post(request).json()["step_id"],request["step_id"])
             self.assertEqual(joint.report(run),reservation)
-            version = joint.state_version(reservation["state"])
+            version = reservation["version"]
             self.assertEqual(post(dict(request,version=version)).status_code,409)
             posting = dict(request, version=version, step_id=str(uuid4()))
             with patch.object(joint_workspace,"match_pool") as pool:
@@ -242,7 +258,7 @@ class JointReplay(unittest.TestCase):
         self.assertEqual(receipt["shared_account_id"], str(run))
         self.assertEqual(receipt["starting_cash_usd"], "4.04")
         self.assertEqual(joint_cli.execute(parser.parse_args(["joint", "step", str(run), "--version",
-                                                        joint.state_version(joint.report(run)["state"])])),
+                                                        joint.report(run)["version"]])),
                          dict(shared_account_id=str(run), decision="approved"))
         def fail(db, *_):
             db.execute("SELECT 1 / 0")

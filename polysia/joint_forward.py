@@ -71,16 +71,16 @@ def discard_pending(state, reason):
     state.update(pending=None, cursor=state["cursor"] + 1)
 
 
-def subscribe(run, enabled, expected=None):
+def subscribe(run, enabled, expected=None, *, receipt=False):
     validate_mode()
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(81074021)")
         _, cfg, state = ledger._read(db, run, lock=True)
         if cfg["mode"] != "joint_shadow_forward":
             raise ValueError("Only a public forward account can be supervised.")
-        ledger.check_view(state, expected)
+        ledger.check_view(ledger.state_version(db, run, state), expected)
         if state["supervised"] == enabled:
-            return state
+            return {"outcome": "unchanged"} if receipt else state
         if enabled:
             if state["restore_hold"]:
                 raise ValueError("Release the inspected restore hold before starting observation.")
@@ -93,7 +93,7 @@ def subscribe(run, enabled, expected=None):
         state.update(supervised=enabled, generation=state["generation"] + 1, poll_token=None, last_attempt_ms=None)
         state["controls"].append(dict(action="supervise" if enabled else "unsupervise", clock_ms=when))
         ledger._save(db, run, state)
-    return state
+    return {"outcome": "committed"} if receipt else state
 
 
 def holdings(cfg, state, leader):

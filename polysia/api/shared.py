@@ -109,21 +109,16 @@ class Receipt(Account):
     decision: str = None
 
 
-def current(account_id):
-    report = joint_shadow.report(account_id)
-    return dict(report, version=joint_shadow.state_version(report["state"]))
-
-
 def receipt(account_id, result, *, compact=False):
     # The acknowledged SQL transaction is independent of this later snapshot.
     try:
         if compact:
-            state, done = joint_workspace.replay_progress(account_id)
+            _, version, done = joint_workspace.replay_progress(account_id)
             view = Progress(
-                shared_account_id=str(account_id), version=joint_shadow.state_version(state), finished=done
+                shared_account_id=str(account_id), version=version, finished=done
             ).model_dump()
         else:
-            view = current(account_id)
+            view = joint_shadow.report(account_id)
     except Exception:
         view = None
     return Receipt(shared_account_id=str(account_id), current=view, **result)
@@ -155,7 +150,7 @@ def accounts(query: Annotated[Directory, Query()]):
 
 @router.get("/joint-report", **operation("jointReport", responses=external(*REPORTS)))
 def report(query: Annotated[Account, Query()]):
-    return current(UUID(query.shared_account_id))
+    return joint_shadow.report(UUID(query.shared_account_id))
 
 
 @router.get("/joint-period", **operation("jointPeriod", responses=external("joint-period-v1.schema.json")))
@@ -227,10 +222,7 @@ def resume(body: MemberControl):
 
 def subscription(body, enabled):
     key = UUID(body.shared_account_id)
-    state = commit(joint_forward.subscribe, key, enabled, expected=body.version)
-    return receipt(
-        key, {"outcome": "unchanged" if joint_shadow.state_version(state) == body.version else "committed"}
-    )
+    return receipt(key, commit(joint_forward.subscribe, key, enabled, expected=body.version, receipt=True))
 
 
 @router.post("/joint-supervise", **operation("jointSupervise", "control", response_model=Receipt))

@@ -5,14 +5,14 @@ import json
 import os
 from pathlib import Path
 import re
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
-from polysia import discovery_data, explore, joint_shadow
+from polysia import discovery_data, explore, joint_forward, joint_shadow
 from polysia.discovery_schema import observation_identity, save_budget_review, save_draft, update_settings, workspace
 from polysia.foundation import connect, validate_mode
 from polysia.shadow import replay, report
-from polysia.shadow_cycle import observe
-from polysia.shadow_store import ObsoletePoll, activate_draft, create
+from polysia.shadow_cycle import control, observe
+from polysia.shadow_store import ObsoletePoll, activate_draft, create, subscribe
 from polysia.storage_schema import TABLES
 from polysia.watch_accounts import list_wallets, create_wallet
 from polysia.research import CreateBookmark
@@ -56,6 +56,13 @@ def _seed(account, events):
         raise RuntimeError("The fixture failed to establish a durable pending intent.")
     event = dict(events[0], price="0.50", book=dict(events[0]["book"], ask="0.50", ask_size="5"))
     joint_shadow.create(account, [(key, 1) for key in keys[1:]], "4.04", start, [event])
+    forward = []
+    for index in range(2):
+        key = str(uuid4())
+        save_draft(dict(id=key, revision=0, address=leader, name=f"Forward {index}",
+                        budget_usd="50.00", entry_usd="2.02", policy="exit_on_later_sale"))
+        forward.append((key, 1))
+    joint_forward.create(uuid5(account, "forward"), forward, "4.04", "4.04")
     if joint_shadow.advance(account) != "approved":
         raise RuntimeError("The shared reservation was not created.")
 
@@ -98,3 +105,51 @@ def capture(action, marker):
                 or decision["observation_id"] != observation_identity(decision, "budget")):
             raise AssertionError("Lost retained budget facts")
     return dict(workspace=saved, watched=list_wallets(), runs=runs, joint=joint)
+
+
+def restored_controls(marker, other):
+    """Exercise only isolated, stopped restores without starting any poller."""
+    snapshot = capture("restored", marker)
+    account = UUID(marker)
+    forward = uuid5(account, "forward")
+    public = next(r for r in snapshot["runs"] if r["config"]["source"] == "public")
+    run = UUID(public["run"])
+    shared = joint_shadow.report(forward)
+    member = next(iter(shared["state"]["members"]))
+    issued = dict(run=public["control_version"], replay=snapshot["joint"]["version"], forward=shared["version"])
+
+    def stale(command, *args, version):
+        try:
+            command(*args, expected=version)
+        except ValueError:
+            return
+        raise AssertionError("Another restoration's command was accepted.")
+
+    if other:
+        stale(joint_shadow.control, account, "release", version=other["replay"])
+        stale(joint_shadow.control, forward, "release", version=other["forward"])
+        stale(subscribe, run, True, version=other["run"])
+        stale(control, run, "resume", version=other["run"])
+        if capture("restored", marker) != snapshot or joint_shadow.report(forward) != shared:
+            raise AssertionError("Stale commands changed held evidence.")
+
+    released = joint_shadow.control(forward, "release", expected=issued["forward"])
+    issued["released"] = released["version"]
+    if other:
+        stale(joint_forward.subscribe, forward, True, version=other["released"])
+        if joint_shadow.report(forward)["version"] != issued["released"]:
+            raise AssertionError("Stale subscription changed forward evidence.")
+    joint_forward.subscribe(forward, True, expected=issued["released"])
+    subscribed = joint_shadow.report(forward)
+    issued["subscribed"] = subscribed["version"]
+    if other:
+        stale(joint_shadow.control, forward, "resume", member, version=other["subscribed"])
+        if joint_shadow.report(forward) != subscribed:
+            raise AssertionError("Stale resume changed a forward member.")
+    joint_shadow.control(forward, "resume", member, expected=issued["subscribed"])
+    subscribe(run, True, expected=issued["run"])
+    control(run, "resume", expected=report(run)["control_version"])
+    if (joint_shadow.report(forward)["state"]["members"][member]["paused"]
+            or report(run)["state"]["paused"] or not report(run)["state"]["supervised"]):
+        raise AssertionError("Current controls did not apply.")
+    return issued

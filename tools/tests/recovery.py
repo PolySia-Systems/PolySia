@@ -5,7 +5,7 @@ and both app and shadow-worker stopped. Set POLYSIA_PROJECT and POLYSIA_TEST_PRO
 to the same polysia-recovery-qa-<12 lower hex>, POLYSIA_PORT to its loopback port,
 POLYSIA_TEST_REVISION, POLYSIA_TEST_IMAGE and POLYSIA_TEST_DB_ID to the independently
 recorded commit, image digest and full database container ID. Set POLYSIA_RECOVERY_TEST_DB=1.
-Only the generated clone is removed. Keep source writers stopped until the disposable
+Only the generated clones are removed. Keep source writers stopped until the disposable
 installation is retired. The fixture includes a supervised public Shadow subscription.
 """
 
@@ -134,7 +134,9 @@ def compare(before, restored):
     pending = before["joint"]
     require(pending["state"]["pending"] and Decimal(pending["reserved_usd"]) > 0
             and pending["state"]["restore_hold"] is False
-            and restored["joint"] == dict(pending, state=dict(pending["state"], restore_hold=True, restore_generation=1)),
+            and restored["joint"]["version"] != pending["version"]
+            and restored["joint"] == dict(pending, version=restored["joint"]["version"],
+                                         state=dict(pending["state"], restore_hold=True)),
             "Restored joint reservation or hold differs.")
 
 
@@ -176,6 +178,17 @@ def drill():
         return invoke("-c", "import json,sys; from tests.recovery_fixture import capture; "
                       "print(json.dumps(capture(*sys.argv[1:])))", action, marker, restored=action == "restored")
 
+    def controls(previous):
+        return invoke("-c", "import json,sys; from tests.recovery_fixture import restored_controls; "
+                      "print(json.dumps(restored_controls(sys.argv[1],json.loads(sys.argv[2]))))",
+                      marker, json.dumps(previous), restored=True)
+
+    def retire_database():
+        verify()
+        clone_identity(clone, acquired, original)
+        ws.docker("stop", acquired[0])
+        ws.docker("container", "rm", acquired[0])
+
     before = capture("seed")
     verify()
     ws.docker("restart", db)
@@ -190,34 +203,44 @@ def drill():
     with tempfile.TemporaryDirectory() as private:
         path = Path(private) / "workspace.sql"
         receipt = maintenance.backup(project, path)
+        first, acquired = maintenance.restore_with_identity(path, receipt["sha256"])
+        clone = first["project"]
+        with ws.claim(clone):
+            compare(before, capture("restored"))
+            issued = controls(None)
+            retire_database()
+        cleanup(clone, acquired)
+        require(capture("source") == before, "First restore changed source evidence.")
         restored, acquired = maintenance.restore_with_identity(path, receipt["sha256"])
     clone = restored["project"]
+    require(clone != first["project"], "Independent restore reused a project.")
     with ws.claim(clone):
         snapshot = capture("restored")
         compare(before, snapshot)
+        current = controls(issued)
+        require(issued.keys() == current.keys() and set(issued.values()).isdisjoint(current.values()),
+                "Independent restores shared a control version.")
 
         def joint(action, version=None, **options):
             constraint = ("--version", version) if version else ()
             return invoke("-m", "polysia.shadow", "joint", action, marker, *constraint, **options)
         held = joint("export", restored=True)
         joint("run", held["version"], restored=True, blocked=True)
-        require(joint("export", restored=True) == held == dict(snapshot["joint"], version=held["version"]),
+        require(joint("export", restored=True) == held == snapshot["joint"],
                 "Held state changed.")
         released = joint("release", held["version"], restored=True)
         final = joint("run", joint("export")["version"])
         recovered = joint("run", released["version"], restored=True)
-        require(recovered.pop("version") != final.pop("version")
-                and recovered["state"].pop("restore_generation") == 1, "Restore reused a replay version.")
+        source_version = final.pop("version")
+        require(recovered.pop("version") != source_version, "Restore reused a replay version.")
         require(recovered["state"].pop("last_released_cursor") == before["joint"]["state"]["cursor"]
                 and final == recovered and final["finished"]
                 and Decimal(final["shared_spendable_usd"]) == Decimal("1.515")
                 and Decimal(final["state"]["fees_usd"]) == Decimal("0.025")
                 and sum(row["kind"] == "matched" for row in final["state"]["journal"]) == 2,
                 "Shared replay outcomes differ.")
-        verify()
-        clone_identity(clone, acquired, original)
-        ws.docker("stop", acquired[0])
-        ws.docker("container", "rm", acquired[0])
+        final["version"] = source_version
+        retire_database()
     # Deliberately drop the claim mid-teardown. Recheck remaining resources on re-entry.
     for _ in range(2):
         verify()
@@ -226,7 +249,8 @@ def drill():
     print(json.dumps(dict(project=project, revision=revision, image=image, database=db,
                           clone=clone, removed=acquired[0], backup_sha256=receipt["sha256"],
                           pending_survived_restart=True, history_preserved=True, restored_interlock=True,
-                          recovered_equals_source=True, cleanup_repeated=True,
+                          recovered_equals_source=True, cleanup_repeated=True, independent_restores=2,
+                          cross_restore_controls_rejected=True,
                           spendable=final["shared_spendable_usd"], spent_fees=final["state"]["fees_usd"])))
 
 

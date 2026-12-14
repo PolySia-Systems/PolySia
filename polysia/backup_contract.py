@@ -23,6 +23,7 @@ BEGIN
     IF current_setting('server_version_num')::integer / 10000 <> {POSTGRES_MAJOR}
        OR (SELECT array_agg(revision) FROM public.schema_metadata)
            IS DISTINCT FROM ARRAY[{SCHEMA_VERSION}]
+       OR EXISTS (SELECT FROM public.schema_metadata WHERE instance_id IS NULL OR pg_typeof(instance_id) <> 'uuid'::regtype)
        OR (SELECT array_agg(n.nspname || '.' || c.relname ORDER BY n.nspname, c.relname)
            FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
            WHERE c.relkind IN ('r','p','f','m') AND n.nspname !~ '^pg_'

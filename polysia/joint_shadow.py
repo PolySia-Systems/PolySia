@@ -8,6 +8,7 @@ from uuid import uuid5
 from psycopg.types.json import Jsonb
 
 from polysia import joint_coverage
+from polysia.shadow_store import control_stamp
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, HOLD_TO_RESOLUTION
 from polysia.foundation import connect, required_package_version, validate_mode
 from polysia.joint_tape import PRIORITY, SALE_PRIORITY, canonical_request, current_book, schedule
@@ -124,18 +125,18 @@ def _read(db, run, lock=False):
     return row
 
 
-def state_version(state):
+def state_version(db, run, state):
     if "generation" in state:
         # A routine poll cannot invalidate a control. Changes to entry holds and pending orders can.
         state = {key:state.get(key) for key in ("generation", "supervised", "restore_hold", "controls",
                                                 "disputes", "capacity_reached", "pending")} | {
             "members": {key:[member["paused"], member["gap"], member["floor_ms"]]
                         for key,member in state["members"].items()}}
-    return sha256(json.dumps(state, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return control_stamp(db, "shared", run, state)
 
 
-def check_view(state, expected):
-    if expected is not None and expected != state_version(state):
+def check_view(version, expected):
+    if expected is not None and expected != version:
         raise ValueError("This replay changed. Refresh its evidence before continuing.")
 
 
@@ -147,9 +148,10 @@ def report(run):
     validate_mode()
     with connect() as db:
         request, config, state = _read(db, run)
+        version = state_version(db, run, state)
     reserve = D(state["pending"]["reserve_usd"]) if state["pending"] else D(0)
     finished = config["mode"] == "joint_shadow_replay" and state["cursor"] == len(config["schedule"]) and not state["pending"]
-    result = dict(shared_account_id=str(run), request=request, config=config, state=state,
+    result = dict(shared_account_id=str(run), version=version, request=request, config=config, state=state,
                 reserved_usd=str(reserve), shared_spendable_usd="0" if state.get("disputes") else str(D(state["cash_usd"]) - reserve),
                 finished=finished)
     if config["mode"] == "joint_shadow_forward":
@@ -364,7 +366,8 @@ def advance(run, *, expected=None, intent_id=None, receipt=False):
                 raise ValueError("Choose an observed replay version.")
             if previous := step_evidence(state, intent_id, expected):
                 return previous
-        check_view(state, expected)
+        if expected is not None:
+            check_view(state_version(db, run, state), expected)
 
         def finish(decision):
             if decision != "finished":
@@ -375,7 +378,7 @@ def advance(run, *, expected=None, intent_id=None, receipt=False):
                 return dict(outcome="unchanged" if decision == "finished" else "committed",
                             step_id=intent_id, decision=decision)
             if receipt:
-                return decision, state_version(state)
+                return decision, state_version(db, run, state)
             return decision
 
         if config["mode"] != "joint_shadow_replay":
@@ -413,8 +416,8 @@ def control(run, action, member_id=None, *, expected=None):
     validate_mode()
     with connect() as db:
         _, cfg, state = _read(db, run, lock=True)
-        check_view(state, expected)
-        before = state_version(state)
+        before = state_version(db, run, state)
+        check_view(before, expected)
         if action == "release":
             if state["restore_hold"]:
                 state["last_released_cursor"] = state["cursor"]
@@ -453,6 +456,6 @@ def control(run, action, member_id=None, *, expected=None):
                 if cfg["mode"] == "joint_shadow_forward":
                     member["gap"] = False
         _save(db, run, state)
-    version = state_version(state)
+        version = state_version(db, run, state)
     return dict(action=action, shared_account_id=str(run), member=str(member_id) if member_id else None,
                 outcome="committed" if version != before else "unchanged", version=version)

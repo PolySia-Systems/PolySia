@@ -139,6 +139,13 @@ def reserve_subscription_slots(db, requested):
         raise ValueError("Two supervised public wallet readers fit this workspace. Stop another subscription first.")
 
 
+def control_stamp(db, scope, target, facts):
+    """Bind the observed control state to one resource in one database lifetime."""
+    instance, = db.execute("SELECT instance_id FROM public.schema_metadata").fetchone()
+    payload = [scope, str(instance), str(target), facts]
+    return sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
 def control_version(db, run_id, state):
     sequence = db.execute("""
         SELECT max(seq) FROM shadow_journal WHERE run_id=%s AND kind IN
@@ -146,7 +153,7 @@ def control_version(db, run_id, state):
     """, (run_id,)).fetchone()[0]
     facts = {key: state.get(key) for key in ("generation", "supervised", "paused", "gap", "floor_ms",
                                             "capacity_reached", "intent_limit", "disputes")}
-    return sha256(json.dumps([str(run_id), sequence, facts], sort_keys=True).encode()).hexdigest()
+    return control_stamp(db, "independent", run_id, [sequence, facts])
 
 
 def check_control(db, run_id, state, expected):

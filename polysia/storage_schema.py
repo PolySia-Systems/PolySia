@@ -14,7 +14,7 @@ EXISTS (SELECT FROM pg_constraint
 # Match the columns used by installed workspace queries. Readiness inspects
 # PostgreSQL's catalog only, without scanning any workspace or financial rows.
 REQUIRED_COLUMNS = {
-    "schema_metadata": dict(revision="integer"),
+    "schema_metadata": dict(revision="integer", instance_id="uuid"),
     "discovery_selections": dict(address="text", name="text", evidence="jsonb",
                                  saved_at="timestamp with time zone", family="text",label="text",note="text",
                                  visible="boolean", revision="integer"),

@@ -24,8 +24,8 @@ def initialize_schema():
         discovery_schema.create_schema(db)
         shadow_store.create_schema(db)
         joint_shadow.create_schema(db)
-        db.execute("CREATE TABLE schema_metadata (revision integer PRIMARY KEY)")
-        db.execute("INSERT INTO schema_metadata VALUES (%s)", (SCHEMA_VERSION,))
+        db.execute("CREATE TABLE schema_metadata (revision integer PRIMARY KEY, instance_id uuid NOT NULL DEFAULT gen_random_uuid())")
+        db.execute("INSERT INTO schema_metadata(revision) VALUES (%s)", (SCHEMA_VERSION,))
 
 
 if __name__ == "__main__":
