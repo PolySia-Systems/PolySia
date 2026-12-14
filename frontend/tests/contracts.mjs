@@ -5,7 +5,7 @@ import { globSync, mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync
 import { join, resolve } from "node:path"
 import { test } from "node:test"
 import { createRequire } from "node:module"
-import { api as entry, registry, resolveResponses, uri, base } from "../generator/registry.mjs"
+import { api as entry, entryPath, registry, resolveResponses, uri, base } from "../generator/registry.mjs"
 
 const require = createRequire(import.meta.url)
 const ajv = await registry()
@@ -54,6 +54,19 @@ test("common responses preserve exceptional statuses and reject broken reference
     { $ref: null },
   ])
     await assert.rejects(resolveResponses(fixture(invalid)))
+})
+
+test("shared responses must be direct objects before resolving operation references", async () => {
+  const raw = readFileSync(entryPath, "utf8")
+  const indirect = {
+    $ref: "#/components/responses/Problem409",
+    content: { "application/json": { schema: { $ref: "#/components/schemas/Unready" } } },
+  }
+  for (const invalid of [indirect, { ...indirect, description: "Conflict" }, null, 1, [], {}]) {
+    const copy = JSON.parse(raw)
+    copy.components.responses.Problem400 = invalid
+    await assert.rejects(resolveResponses(copy), /Expected a direct response object: Problem400/)
+  }
 })
 
 test("a previously populated output must equal clean generation byte for byte", () => {

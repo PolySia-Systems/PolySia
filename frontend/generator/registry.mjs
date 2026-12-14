@@ -12,6 +12,17 @@ export const entryPath = "../contracts/polysia.openapi.json"
 // Only expand local OpenAPI Response Objects for the path-based Ajv guards.
 // Leave the SDK input and JSON Schema references in their original documents.
 export async function resolveResponses(api) {
+  // The exporter shares only direct responses. A reference here can mask sibling fields.
+  for (const [name, response] of Object.entries(api.components.responses)) {
+    if (
+      response === null ||
+      typeof response !== "object" ||
+      Array.isArray(response) ||
+      "$ref" in response ||
+      typeof response.description !== "string"
+    )
+      throw Error(`Expected a direct response object: ${name}`)
+  }
   const parser = new $RefParser()
   await parser.parse({ pathOrUrlOrSchema: api })
   for (const methods of Object.values(api.paths)) {
