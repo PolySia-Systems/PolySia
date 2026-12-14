@@ -31,7 +31,10 @@ export function supportedCategory(family: Family, category: string | null | unde
 export function matchingDefinitions(a: Board["definitions"], b: Board["definitions"]) {
   return metricKeys.every(
     (key) =>
-      a[key].id === b[key].id && a[key].unit === b[key].unit && a[key].meaning === b[key].meaning
+      a[key].id === b[key].id &&
+      a[key].unit === b[key].unit &&
+      !!a[key].meaning.trim() &&
+      !!b[key].meaning.trim()
   )
 }
 export function validDefinitions(

@@ -1,7 +1,8 @@
 import { validDecision } from "@/domain/decision"
 import { workspace as callWorkspace } from "@/generated/api/sdk.gen"
 import { identical } from "@/platform/transport/values"
-import { checkEvidence, observation } from "./evidence"
+import { checkEvidence } from "./evidence"
+import { observation } from "@/domain/observation"
 import { queryOptions, replaceEqualDeep, type QueryClient } from "@tanstack/react-query"
 import { policy, ReadError } from "@/platform/transport/client"
 import { validOriginal } from "@/domain/ranking"
@@ -101,7 +102,8 @@ function checkSnapshot(client: QueryClient, data: ResearchWorkspace, previous?: 
               !amounts(b) ||
               !validDecision(b, b.entry_usd, b.policy) ||
               b.address !== s.address ||
-              b.sample.source !== b.source ||
+              !b.source.trim() ||
+              !b.sample.source.trim() ||
               b.sample.observed_at !== b.observed_at ||
               (b.minimum_cost === null
                 ? b.status !== "insufficient_evidence"

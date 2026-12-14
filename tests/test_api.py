@@ -179,6 +179,8 @@ class Api(unittest.TestCase):
             decision_ms=100,
             status="no_match",
             reason_code="minimum",
+            source_id="predictions_activity_clob",
+            source_version=2,
             entry_usd="1",
             reason="Original",
             primary_reason="Primary",
@@ -186,17 +188,29 @@ class Api(unittest.TestCase):
         )
         digest = observation_identity(data, "budget")
         changed = dict(
-            data, reason="Translation", primary_reason="Heading", sample=dict(price="0.5", reason="Words")
+            data, source="Provider", reason="Translation", primary_reason="Heading",
+            sample=dict(price="0.5", reason="Words", source="Provider")
         )
         self.assertEqual(digest, observation_identity(changed, "budget"))
         for edit in (
             dict(address=WALLETS[1]),
             dict(decision_ms=101),
+            dict(reason_code="unavailable"),
+            dict(source_id="other"),
+            dict(source_version=3),
             dict(status="observed_fit"),
             dict(entry_usd="2"),
             dict(sample=dict(price="0.51")),
         ):
             self.assertNotEqual(digest, observation_identity(data | edit, "budget"))
+        metric = dict(id="pnl", unit="USD", meaning="Profit")
+
+        def standing(**edit):
+            return observation_identity(dict(definitions=dict(pnl=metric | edit)), "standing")
+
+        self.assertEqual(standing(), standing(meaning="Profit or loss"))
+        self.assertNotEqual(standing(), standing(unit="percent"))
+        self.assertNotEqual(standing(), standing(id="volume"))
 
     def test_overlapping_shortlists_keep_request_context_and_separate_provider_lifetimes(self):
         signals, metrics, spans = TracerProvider(), MeterProvider(), InMemorySpanExporter()

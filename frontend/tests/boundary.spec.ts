@@ -288,9 +288,18 @@ test("verified observations can advance independently without losing first decis
         selections: [
           {
             ...row,
-            revision: 5,
-            budget_review: { ...last, reason: "Changed under the same observation" },
+            first_budget_review: { ...first, reason: "Clarified explanation" },
+            budget_review: { ...last, reason: "Updated wording" },
           },
+        ],
+      },
+      true,
+    ],
+    [
+      {
+        ...latest,
+        selections: [
+          { ...row, revision: 5, budget_review: { ...last, reason_code: "unavailable" } },
         ],
       },
       false,

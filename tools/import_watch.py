@@ -1,7 +1,7 @@
 """Import the owner's public-only wallet bookmark through the laptop SSH tunnel."""
 
 import argparse
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPException
 import json
 import os
 from pathlib import Path
@@ -49,18 +49,42 @@ def main():
     if (health.get("application") != "polysia" or health.get("environment") != args.project
             or health.get("mode") != "shadow" or health.get("ready") is not True or health.get("live_enabled") is not False):
         raise ValueError("Unexpected installation or readiness.")
-    address = cfg["trading_wallet"].lower()
-    existing = next((w for w in call("GET", "/api/watched")["wallets"] if w["address"] == address), None)
-    if existing and existing["label"] != cfg["label"].strip():
-        raise ValueError("Review and rename the existing bookmark explicitly.")
-    result = existing or call("POST", "/api/watch", {"id":str(uuid4()), "address":address, "label":cfg["label"]})
-    if result.get("address") != cfg["trading_wallet"].lower() or result.get("label") != cfg["label"].strip():
-        raise ValueError("Wallet bookmark response mismatch.")
-    print("Public wallet bookmark saved. Read its provider report through the documented workspace API.")
+    address, label = cfg["trading_wallet"].lower(), cfg["label"].strip()
+
+    def lookup():
+        directory = call("GET", "/api/watched")
+        rows = directory.get("wallets") if isinstance(directory, dict) else None
+        if not isinstance(rows, list) or not all(isinstance(w, dict) and "address" in w for w in rows):
+            raise ValueError("Invalid wallet directory.")
+        return next((w for w in rows if w["address"] == address), None)
+
+    existing = lookup()
+    if existing:
+        if existing.get("label") != label:
+            raise ValueError("Review and rename the existing bookmark explicitly.")
+        print("Public wallet bookmark already exists. No change was made.")
+        return
+
+    command = dict(id=str(uuid4()), address=address, label=label)
+    expected = dict(command, revision=1)
+
+    def matches(row):
+        return row == expected and type(row["revision"]) is int
+
+    try:
+        result = call("POST", "/api/watch", command)
+    except (OSError, HTTPException, ValueError):
+        result = None
+    if matches(result):
+        print("Public wallet bookmark created.")
+    elif matches(lookup()):
+        print("Readback confirmed the requested bookmark. The original response was unverified. No retry was sent.")
+    else:
+        raise ValueError("The original import could not be confirmed.")
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, UnicodeError):
+    except (OSError, HTTPException, ValueError):
         sys.exit("Import unconfirmed. Inspect the saved directory before retrying. Rename existing bookmarks explicitly.")

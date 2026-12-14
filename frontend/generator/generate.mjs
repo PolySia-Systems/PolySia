@@ -108,3 +108,4 @@ for (const key of metrics) {
 await writeFile(output + "/operations.json", JSON.stringify(metadata))
 await writeFile(output + "/metrics.json", JSON.stringify(metrics))
 await writeFile(output + "/entry.json", JSON.stringify(api["x-shadow-entry"]))
+await writeFile(output + "/observation.json", JSON.stringify(api["x-observation-text"]))

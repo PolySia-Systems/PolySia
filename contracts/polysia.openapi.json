@@ -17949,6 +17949,20 @@
       }
     }
   },
+  "x-observation-text": {
+    "metric": [
+      "meaning"
+    ],
+    "observation": [
+      "source",
+      "reason",
+      "primary_reason"
+    ],
+    "sample": [
+      "source",
+      "reason"
+    ]
+  },
   "x-shadow-entry": {
     "book_price_places": 4,
     "fee_increment_usd": "0.000001",

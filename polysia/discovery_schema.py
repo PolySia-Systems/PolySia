@@ -135,13 +135,25 @@ def workspace():
                     drafts=drafts, linked_runs=linked_runs)
 
 
+# Export these exclusions to the browser. New fields participate in identity by default.
+OBSERVATION_TEXT = {
+    "observation": ["source", "reason", "primary_reason"],
+    "sample": ["source", "reason"],
+    "metric": ["meaning"],
+}
+
+
 def observation_identity(evidence, kind):
-    facts = {k:v for k,v in evidence.items() if k not in {"source", "reason", "primary_reason", "observation_id"}}
+    def immutable(record, scope):
+        return {key: value for key, value in record.items() if key not in OBSERVATION_TEXT[scope]}
+
+    facts = immutable(evidence, "observation")
+    facts.pop("observation_id", None)
     if "definitions" in facts:
-        facts["definitions"] = {metric: {"id": value["id"], "unit": value["unit"]}
+        facts["definitions"] = {metric: immutable(value, "metric")
                                 for metric, value in facts["definitions"].items()}
     if "sample" in facts:
-        facts["sample"] = {k:v for k,v in facts["sample"].items() if k not in {"reason", "source"}}
+        facts["sample"] = immutable(facts["sample"], "sample")
     encoded = json.dumps([kind, facts], sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(encoded.encode()).hexdigest()
 

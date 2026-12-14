@@ -24,6 +24,59 @@ class Terminal(StringIO):
 
 
 class OperatorContract(unittest.TestCase):
+    def test_wallet_import_reconciles_identity_without_reposting(self):
+        from http.client import RemoteDisconnected
+        from io import BytesIO
+        from tempfile import TemporaryDirectory
+        import import_watch
+
+        address = "0x" + "1" * 40
+        command = dict(id="00000000-0000-4000-8000-000000000001", address=address, label="Trial")
+        saved = dict(command, revision=1)
+        other = dict(saved, id="00000000-0000-4000-8000-000000000002")
+        health = dict(application="polysia", environment="polysia-qa", ready=True,
+                      mode="shadow", live_enabled=False)
+
+        def reply(data, status=200):
+            response = BytesIO(json.dumps(data).encode())
+            response.status = status
+            return response
+
+        def directory(*rows):
+            return reply({"wallets": rows})
+
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "account.json"
+            path.write_text(json.dumps(dict(trading_wallet=address, label=" Trial ")), encoding="utf-8")
+            argv = ["import_watch", "--file", str(path), "--project", "polysia-qa"]
+            for name, responses, message in (
+                ("existing", [directory(other)], "already exists"),
+                ("created", [directory(), reply(saved)], "created"),
+                ("lost", [directory(), RemoteDisconnected(), directory(saved)], "Readback confirmed"),
+                ("other", [directory(), reply({}, 409), directory(other)], None),
+                ("absent", [directory(), RemoteDisconnected(), directory()], None),
+                ("newer", [directory(), RemoteDisconnected(), directory(dict(saved, revision=3))], None),
+                ("wrong receipt", [directory(), reply(other), directory(other)], None),
+                ("bad revision", [directory(), reply(dict(saved, revision=True)), directory()], None),
+            ):
+                with (self.subTest(name=name), patch.object(sys, "argv", argv),
+                      patch.object(import_watch, "uuid4", return_value=command["id"]),
+                      patch.object(import_watch, "HTTPConnection") as factory, redirect_stdout(StringIO()) as out):
+                    client = factory.return_value
+                    client.getresponse.side_effect = [reply(health), *responses]
+                    if message:
+                        import_watch.main()
+                        self.assertIn(message, out.getvalue())
+                    else:
+                        with self.assertRaises(ValueError):
+                            import_watch.main()
+                        self.assertEqual(out.getvalue(), "")
+                    writes = [(url, json.loads(body)) for method, url, body, _ in
+                              (call.args for call in client.request.call_args_list) if method == "POST"]
+                    self.assertEqual(writes, [] if name == "existing" else [("/api/watch", command)])
+                    self.assertEqual(client.request.call_count, 1 + len(responses))
+                    self.assertNotIn(address, out.getvalue())
+
     def test_real_loopback_status_and_json(self):
         state = dict(application="polysia", environment="polysia-qa", live_enabled=False,
                      mode="shadow", ready=True, database="19.0 (fixture)", schema=6)

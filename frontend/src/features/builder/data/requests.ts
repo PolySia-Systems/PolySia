@@ -5,6 +5,7 @@ import {
 } from "@/generated/api/sdk.gen"
 import { identical } from "@/platform/transport/values"
 import { validDecision } from "@/domain/decision"
+import { sampleFacts } from "@/domain/observation"
 import { policy, ReadError } from "@/platform/transport/client"
 import { exact, samePlan, type Draft, type Plan } from "@/domain/strategy"
 export type Assessment = import("@/generated/api/types.gen").ResearchShortlistResponse
@@ -20,13 +21,15 @@ function consistent(result: Assessment["results"][number], entry: string, policy
         projection.address !== address ||
         projection.policy !== policy ||
         projection.entry_usd !== entry ||
-        projection.source !== sample.source ||
+        !projection.source.trim() ||
+        !projection.sample.source.trim() ||
+        !sample.source.trim() ||
         projection.observed_at !== sample.observed_at ||
         projection.status !== status ||
-        projection.reason !== result.reason ||
-        projection.primary_reason !== result.primary_reason ||
+        !projection.reason.trim() ||
+        !projection.primary_reason.trim() ||
         projection.reason_code !== result.reason_code ||
-        !identical(projection.sample, sample) ||
+        !identical(sampleFacts(projection.sample), sampleFacts(sample)) ||
         !identical(projection.entry_quote, q)))
   )
     return false

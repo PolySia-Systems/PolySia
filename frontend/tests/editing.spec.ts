@@ -637,7 +637,8 @@ for (const variant of ["equivalent", "unequal", "incompatible"]) {
     await page.route("**/api/explore-board?*", (r) => {
       const next = new URL(r.request().url()).searchParams.has("cursor")
       const definitions = structuredClone(board.definitions)
-      if (next && variant === "incompatible") definitions.pnl.meaning = "Realized component only"
+      if (next && variant === "incompatible") definitions.pnl.id += ".realized"
+      if (next && variant === "equivalent") definitions.pnl.meaning = "Updated description"
       const observed_at = !next
         ? observed
         : variant === "unequal"
@@ -646,6 +647,7 @@ for (const variant of ["equivalent", "unequal", "incompatible"]) {
       return r.fulfill({
         json: {
           ...board,
+          source: next && variant === "equivalent" ? "Updated provider label" : board.source,
           definitions,
           observed_at,
           rows: next ? [a, b] : [a],
@@ -659,15 +661,15 @@ for (const variant of ["equivalent", "unequal", "incompatible"]) {
       page.getByRole("checkbox", { name: "Compare " + name, exact: true })
     await check(a.name).click()
     await button(page, "Next page").click()
-    await expect(page.getByText(/Total unknown.*2 distinct wallets/)).toBeVisible()
     if (variant === "incompatible") {
-      await expect(page.getByText(/another scope or definition/)).toBeVisible()
-      await expect(check(b.name)).toBeDisabled()
-      await button(page, "Previous page").click()
+      await expect(page.getByText(/results do not match the requested ranking/)).toBeVisible()
+      await expect(check(b.name)).toHaveCount(0)
+      await page.goBack()
       await expect(check(a.name)).toBeChecked()
       expect(assessed).toEqual([])
       return
     }
+    await expect(page.getByText(/Total unknown.*2 distinct wallets/)).toBeVisible()
     await expect(check(a.name)).toBeChecked()
     await check(b.name).click()
     await button(page, "Compare 2 selected traders").click()
@@ -685,7 +687,7 @@ for (const variant of ["equivalent", "unequal", "incompatible"]) {
   })
 }
 
-test("a reused decision ID cannot confirm different evidence or a different wallet", async ({
+test("a reused decision ID accepts new wording but rejects changed facts or a different wallet", async ({
   page,
 }) => {
   const { data, c, a } = await setup(page)
@@ -709,7 +711,8 @@ test("a reused decision ID cannot confirm different evidence or a different wall
     budget_review: choice,
     revision: 2,
   })
-  let reason = "A conflicting sample."
+  const reason = "No matching trade was recorded."
+  let decisionTime = choice.decision_ms + 1
   let address = c.address
   await page.route("**/api/research-shortlist", (r) =>
     r.fulfill({
@@ -736,7 +739,12 @@ test("a reused decision ID cannot confirm different evidence or a different wall
             status: choice.status,
             primary_reason: reason,
             reason_code: choice.reason_code,
-            projection: { ...choice, address, reason, primary_reason: reason },
+            projection: {
+              ...choice,
+              address,
+              decision_ms: decisionTime,
+              sample: { ...choice.sample, source: "Original provider label", reason: "Saved note" },
+            },
             observation_id,
             entry_quote: null,
             sample: { source, observed_at, sample_size: 0, more: false, stale: false, book: null },
@@ -749,11 +757,11 @@ test("a reused decision ID cannot confirm different evidence or a different wall
   await button(page, "Reopen").click()
   await button(page, "Assess budget").click()
   await expect(page.getByText(/conflicts with this assessment/)).toBeVisible()
-  await expect(page.getByText("A conflicting sample.")).toHaveCount(0)
+  await expect(page.getByText(reason)).toHaveCount(0)
   await expect(page.getByText(/Decision on file/)).toHaveCount(0)
   await expect(page.getByText(/conflicts with this assessment/)).toBeVisible()
   await expect(button(page, "Save budget evidence")).toHaveCount(0)
-  reason = choice.reason
+  decisionTime = choice.decision_ms
   await button(page, "Assess budget").click()
   await expect(page.getByText(/Decision on file · bookmark revision 2/)).toBeVisible()
   address = a.address
@@ -877,6 +885,17 @@ for (const kind of ["standing", "budget"] as const) {
       )
       await page.route("**/api/workspace", (r) => {
         const saved = structuredClone(target)
+        if (standing) {
+          saved.evidence.source = "Updated provider label"
+          saved.evidence.definitions.pnl.meaning = "Updated metric description"
+        } else if (saved.first_budget_review && saved.budget_review) {
+          for (const decision of [saved.first_budget_review, saved.budget_review]) {
+            decision.reason = "Activity unavailable"
+            decision.primary_reason = "Updated heading"
+            Object.assign(decision.sample, { reason: "Updated note" })
+            decision.source = "Updated provider label"
+          }
+        }
         if (!correct) {
           if (standing) saved.evidence.pnl = "100.00"
           else if (saved.first_budget_review && saved.budget_review)

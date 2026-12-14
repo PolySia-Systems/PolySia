@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from polysia import pricing
+from polysia import discovery_schema, pricing
 from polysia.web import application
 
 
@@ -14,6 +14,7 @@ ENTRY = Path(__file__).resolve().parents[2] / "contracts" / "polysia.openapi.jso
 def document():
     app = application()
     schema = app.openapi()
+    schema["x-observation-text"] = discovery_schema.OBSERVATION_TEXT
     schema["x-shadow-entry"] = {
         "fee_rate": str(pricing.FEE_RATE),
         "fee_increment_usd": str(pricing.MICRO),

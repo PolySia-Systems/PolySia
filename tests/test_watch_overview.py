@@ -134,6 +134,55 @@ class Overview(unittest.TestCase):
                         watch.read_position_value(address)
 
     @unittest.skipUnless(database_enabled("POLYSIA_TEST_DATABASE"), "requires isolated PostgreSQL")
+    def test_lost_bookmark_replies_are_reconciled_by_identity(self):
+        from http.client import HTTPConnection
+        import json
+        from uuid import uuid4
+        from tests.test_owner_backup import readiness_server, request
+
+        address = "0x" + uuid4().hex + "00000000"
+        create = dict(id=str(uuid4()), address=address, label="Original")
+        with readiness_server() as port:
+            def drop_reply(path, body):
+                client = HTTPConnection("127.0.0.1", port, timeout=5)
+                try:
+                    headers = {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"}
+                    client.request("POST", path, json.dumps(body), headers)
+                    # The handler has committed. Discard its reply before reading the receipt.
+                    client.getresponse().close()
+                finally:
+                    client.close()
+
+            def readback():
+                status, raw = request(port, "/api/watched")
+                self.assertEqual(status, 200)
+                return [w for w in json.loads(raw)["wallets"] if w["address"] == address]
+
+            drop_reply("/api/watch", create)
+            original = dict(create, revision=1)
+            self.assertEqual(readback(), [original])
+            self.assertEqual(request(port, "/api/watch", create)[0], 409)
+            self.assertEqual(readback(), [original])
+
+            rename = dict(original, label="Renamed")
+            drop_reply("/api/watch", rename)
+            renamed = dict(rename, revision=2)
+            self.assertEqual(readback(), [renamed])
+            self.assertEqual(request(port, "/api/watch", rename)[0], 409)
+            self.assertEqual(readback(), [renamed])
+
+            remove = dict(id=create["id"], address=address, revision=2)
+            drop_reply("/api/unwatch", remove)
+            self.assertEqual(readback(), [])
+            replacement = dict(create, id=str(uuid4()))
+            self.assertEqual(request(port, "/api/watch", replacement)[0], 200)
+            status, body = request(port, "/api/unwatch", remove)
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body), {"removed": False})
+            self.assertEqual(readback(), [dict(replacement, revision=1)])
+            self.assertEqual(request(port, "/api/unwatch", dict(remove, id=replacement["id"], revision=1))[0], 200)
+
+    @unittest.skipUnless(database_enabled("POLYSIA_TEST_DATABASE"), "requires isolated PostgreSQL")
     def test_canonical_readd_and_rename_count_once(self):
         from uuid import uuid4
         address = "0x" + uuid4().hex + "abcdef00"

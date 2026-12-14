@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from "react"
 import { identical } from "@/platform/transport/values"
 import type { QueryClient } from "@tanstack/react-query"
-import { instant } from "@/domain/instant"
+import { observation } from "@/domain/observation"
 import { ReadError } from "@/platform/transport/client"
 
 type Workspace = import("@/generated/api/types.gen").WorkspaceResponse
@@ -20,25 +20,6 @@ export function useWorkspaceEvidence(client: QueryClient, check: Check) {
       active.delete(check)
     }
   }, [client, check])
-}
-
-// Compare the entire versioned value. The only representation change we
-// accept for immutable timestamps is an equivalent instant.
-export function observation<T extends { observed_at: string }>(value: T | undefined) {
-  if (!value) return
-  return {
-    ...value,
-    observed_at: instant(value.observed_at),
-    ...("provider_at" in value && typeof value.provider_at === "string"
-      ? { provider_at: instant(value.provider_at) }
-      : {}),
-    ...("stats_observed_at" in value && typeof value.stats_observed_at === "string"
-      ? { stats_observed_at: instant(value.stats_observed_at) }
-      : {}),
-    ...("standing_observed_at" in value && typeof value.standing_observed_at === "string"
-      ? { standing_observed_at: instant(value.standing_observed_at) }
-      : {}),
-  }
 }
 
 // Bind each observation to a single immutable projection across live and saved reads.
@@ -68,7 +49,7 @@ export function checkEvidence(
     bind(value.observation_id, {
       kind: "standing",
       family,
-      evidence: observation({ ...value, family, provider_at: value.provider_at ?? null }),
+      evidence: observation({ ...value, family }),
     })
   }
   function budget(address: string, value: Selection["budget_review"]) {
