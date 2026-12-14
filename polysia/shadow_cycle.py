@@ -11,6 +11,7 @@ from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.foundation import connect, validate_mode
 from polysia.public_identity import public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, ordinary_room, quarantined_future_sale, remember_omitted_sale
+from polysia.shadow_evidence import validate_observation
 from polysia.shadow_store import PollOwner, append, check_control, check_generation, control_version, now_ms, read, save
 
 from polysia.pricing import SIZE_PLACES, MAX_DELAY_MS, MAX_INTENTS, executable_price, fee, fixed_entry, number, timestamp
@@ -180,13 +181,11 @@ def settle_due(db, run_id, state, when):
 def observe(run_id, event, *, source="replay", superseded=False, generation=None):
     """Persist each source identity once. Commit approval before the separate match step."""
     validate_mode()
-    when = timestamp(event["received_ms"])
-    observed = timestamp(event["source_ms"])
+    validate_observation(event)
+    when = event["received_ms"]
+    observed = event["source_ms"]
     asset = event["asset"]
     side = event["side"]
-    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,85}", asset) or not re.fullmatch(
-            r"[a-zA-Z0-9_.:-]{1,220}", event["id"]) or side not in ("BUY", "SELL", "RESOLVE", "TICK", "UNSUPPORTED"):
-        raise ValueError("Invalid source identity, outcome or action")
     with connect() as db:
         cfg, state = read(db, run_id, locked=True)
         check_generation(state, generation)

@@ -340,7 +340,7 @@ class UpdaterOwnership(unittest.TestCase):
             "compose.yaml","deploy/001-owner.sql",
             *("polysia/"+name+".py" for name in (
                 "foundation","initialize","research","projections","pricing","public_identity","discovery_schema",
-                "shadow_store","joint_shadow","watch_accounts","storage_schema","strategy_policy","backup_contract")),
+                "shadow_store","joint_shadow","shadow_evidence","watch_accounts","storage_schema","strategy_policy","backup_contract")),
         })
         self.server = "18|" + PGDATA
         for name in self.agent.COMPATIBLE:

@@ -652,6 +652,11 @@
         "title": "Definitions",
         "type": "object"
       },
+      "Depth": {
+        "maxLength": 80,
+        "pattern": "^(?:[0-9]{1,9}(?:\\.[0-9]{1,2}0*)?|1000000000(?:\\.0+)?)$",
+        "type": "string"
+      },
       "Detail": {
         "additionalProperties": false,
         "properties": {
@@ -1272,6 +1277,10 @@
         "title": "InitialCapacity",
         "type": "object"
       },
+      "LeaderAddress": {
+        "pattern": "^0x[0-9a-f]{40}$",
+        "type": "string"
+      },
       "Leaderboard": {
         "additionalProperties": false,
         "properties": {
@@ -1328,6 +1337,15 @@
         ],
         "title": "Leaderboard",
         "type": "object"
+      },
+      "LevelPrice": {
+        "maxLength": 80,
+        "not": {
+          "pattern": "^0+(?:\\.0+)?$",
+          "type": "string"
+        },
+        "pattern": "^(?:0+\\.[0-9]{1,4}0*|0*1(?:\\.0+)?)$",
+        "type": "string"
       },
       "Levels": {
         "additionalProperties": false,
@@ -1621,6 +1639,10 @@
         "title": "Observed",
         "type": "object"
       },
+      "OutcomeAsset": {
+        "pattern": "^[a-zA-Z0-9_-]{1,85}$",
+        "type": "string"
+      },
       "Packages": {
         "additionalProperties": false,
         "properties": {
@@ -1653,6 +1675,11 @@
         ],
         "title": "Packages",
         "type": "object"
+      },
+      "Payout": {
+        "maxLength": 80,
+        "pattern": "^(?:0+(?:\\.[0-9]{1,6}0*)?|0*1(?:\\.0+)?)$",
+        "type": "string"
       },
       "PersistedDraft": {
         "additionalProperties": false,
@@ -1889,6 +1916,11 @@
         "title": "Progress",
         "type": "object"
       },
+      "ProviderTime": {
+        "format": "date-time",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$",
+        "type": "string"
+      },
       "Quote": {
         "additionalProperties": false,
         "properties": {
@@ -2118,6 +2150,12 @@
         "title": "Receipt",
         "type": "object"
       },
+      "ReceiptTime": {
+        "description": "UTC epoch milliseconds",
+        "exclusiveMaximum": 3900000000000.0,
+        "exclusiveMinimum": 0.0,
+        "type": "integer"
+      },
       "Recording": {
         "additionalProperties": false,
         "properties": {
@@ -2327,20 +2365,17 @@
             "type": "string"
           },
           "start_ms": {
+            "exclusiveMaximum": 3900000000000.0,
             "exclusiveMinimum": 0.0,
-            "maximum": 8640000000000000.0,
             "title": "Start Ms",
             "type": "integer"
           },
           "tape": {
             "contentMediaType": "application/json",
             "contentSchema": {
-              "$ref": "joint-replay.schema.json#/$defs/Tape"
+              "$ref": "#/components/schemas/ReplayTape"
             },
-            "description": "JSON array of replay observations. UTF-8 limit 256 KiB.",
-            "maxLength": 262144,
-            "minLength": 1,
-            "title": "Tape",
+            "description": "Replay observations encoded as JSON. UTF-8 limit 256 KiB.",
             "type": "string"
           }
         },
@@ -2353,6 +2388,29 @@
         ],
         "title": "Replay",
         "type": "object"
+      },
+      "ReplayEvent": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SourceEvent"
+          },
+          {
+            "properties": {
+              "side": {
+                "enum": [
+                  "BUY",
+                  "SELL",
+                  "TICK",
+                  "RESOLVE"
+                ]
+              }
+            },
+            "required": [
+              "side"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "ReplayReceipt": {
         "additionalProperties": false,
@@ -2389,6 +2447,14 @@
         ],
         "title": "ReplayReceipt",
         "type": "object"
+      },
+      "ReplayTape": {
+        "items": {
+          "$ref": "#/components/schemas/ReplayEvent"
+        },
+        "maxItems": 64,
+        "minItems": 1,
+        "type": "array"
       },
       "ResearchBoard": {
         "additionalProperties": false,
@@ -3079,6 +3145,87 @@
         "title": "Settings",
         "type": "object"
       },
+      "ShadowBook": {
+        "additionalProperties": false,
+        "description": "Follower snapshot. Depth and minimum are in shares. Prices and tick are USD per share.",
+        "properties": {
+          "ask": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LevelPrice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ask_size": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Depth"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bid": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LevelPrice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bid_size": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Depth"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hash"
+          },
+          "minimum": {
+            "$ref": "#/components/schemas/Depth",
+            "not": {
+              "pattern": "^0+(?:\\.0+)?$",
+              "type": "string"
+            }
+          },
+          "received_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "source_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "tick": {
+            "$ref": "#/components/schemas/LevelPrice"
+          }
+        },
+        "required": [
+          "source_ms",
+          "received_ms",
+          "tick",
+          "minimum"
+        ],
+        "title": "ShadowBook",
+        "type": "object"
+      },
       "Shortlist": {
         "additionalProperties": false,
         "properties": {
@@ -3143,6 +3290,545 @@
           "results"
         ],
         "title": "Shortlist",
+        "type": "object"
+      },
+      "SourceBuy": {
+        "additionalProperties": false,
+        "properties": {
+          "activity_arrival_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "asset": {
+            "$ref": "#/components/schemas/OutcomeAsset"
+          },
+          "book": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShadowBook"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "book_issue": {
+            "minLength": 1,
+            "title": "Book Issue",
+            "type": "string"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/SourceId"
+          },
+          "leader": {
+            "$ref": "#/components/schemas/LeaderAddress"
+          },
+          "outcome_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Index"
+          },
+          "price": {
+            "$ref": "#/components/schemas/SourcePrice"
+          },
+          "reason": {
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "received_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "shares": {
+            "$ref": "#/components/schemas/SourceShares"
+          },
+          "side": {
+            "const": "BUY",
+            "title": "Side",
+            "type": "string"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "source_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "transaction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transaction"
+          },
+          "unsupported": {
+            "minLength": 1,
+            "title": "Unsupported",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "asset",
+          "leader",
+          "source_ms",
+          "received_ms",
+          "price",
+          "shares",
+          "side"
+        ],
+        "title": "SourceBuy",
+        "type": "object"
+      },
+      "SourceClock": {
+        "additionalProperties": false,
+        "properties": {
+          "activity_arrival_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "asset": {
+            "$ref": "#/components/schemas/OutcomeAsset"
+          },
+          "book": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShadowBook"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "book_issue": {
+            "minLength": 1,
+            "title": "Book Issue",
+            "type": "string"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/SourceId"
+          },
+          "leader": {
+            "$ref": "#/components/schemas/LeaderAddress"
+          },
+          "outcome_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Index"
+          },
+          "payout": {
+            "$ref": "#/components/schemas/Payout"
+          },
+          "price": {
+            "$ref": "#/components/schemas/SourcePrice"
+          },
+          "reason": {
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "received_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "shares": {
+            "$ref": "#/components/schemas/SourceShares"
+          },
+          "side": {
+            "const": "TICK",
+            "title": "Side",
+            "type": "string"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "source_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "transaction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transaction"
+          },
+          "unsupported": {
+            "minLength": 1,
+            "title": "Unsupported",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "asset",
+          "leader",
+          "source_ms",
+          "received_ms",
+          "side"
+        ],
+        "title": "SourceClock",
+        "type": "object"
+      },
+      "SourceEvent": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/SourceBuy"
+          },
+          {
+            "$ref": "#/components/schemas/SourceSignal"
+          },
+          {
+            "$ref": "#/components/schemas/SourceClock"
+          },
+          {
+            "$ref": "#/components/schemas/SourceResolution"
+          }
+        ]
+      },
+      "SourceId": {
+        "pattern": "^[a-zA-Z0-9_.:-]{1,220}$",
+        "type": "string"
+      },
+      "SourcePrice": {
+        "maxLength": 80,
+        "not": {
+          "pattern": "^0+(?:\\.0+)?$",
+          "type": "string"
+        },
+        "pattern": "^(?:0+\\.[0-9]{1,8}0*|0*1(?:\\.0+)?)$",
+        "type": "string"
+      },
+      "SourceResolution": {
+        "additionalProperties": false,
+        "properties": {
+          "activity_arrival_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "asset": {
+            "$ref": "#/components/schemas/OutcomeAsset"
+          },
+          "book": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShadowBook"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "book_issue": {
+            "minLength": 1,
+            "title": "Book Issue",
+            "type": "string"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/SourceId"
+          },
+          "leader": {
+            "$ref": "#/components/schemas/LeaderAddress"
+          },
+          "lifecycle": {
+            "title": "Lifecycle",
+            "type": "string"
+          },
+          "outcome_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Index"
+          },
+          "payout": {
+            "$ref": "#/components/schemas/Payout"
+          },
+          "price": {
+            "$ref": "#/components/schemas/SourcePrice"
+          },
+          "provider_updated": {
+            "$ref": "#/components/schemas/ProviderTime"
+          },
+          "reason": {
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "received_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProviderTime"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "shares": {
+            "$ref": "#/components/schemas/SourceShares"
+          },
+          "side": {
+            "const": "RESOLVE",
+            "title": "Side",
+            "type": "string"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "source_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "transaction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transaction"
+          },
+          "unsupported": {
+            "minLength": 1,
+            "title": "Unsupported",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "asset",
+          "leader",
+          "source_ms",
+          "received_ms",
+          "side",
+          "payout"
+        ],
+        "title": "SourceResolution",
+        "type": "object"
+      },
+      "SourceShares": {
+        "maxLength": 80,
+        "not": {
+          "pattern": "^0+(?:\\.0+)?$",
+          "type": "string"
+        },
+        "pattern": "^(?:[0-9]{1,9}(?:\\.[0-9]{1,8}0*)?|1000000000(?:\\.0+)?)$",
+        "type": "string"
+      },
+      "SourceSignal": {
+        "additionalProperties": false,
+        "properties": {
+          "activity_arrival_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "asset": {
+            "$ref": "#/components/schemas/OutcomeAsset"
+          },
+          "book": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShadowBook"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "book_issue": {
+            "minLength": 1,
+            "title": "Book Issue",
+            "type": "string"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/SourceId"
+          },
+          "leader": {
+            "$ref": "#/components/schemas/LeaderAddress"
+          },
+          "outcome_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Index"
+          },
+          "price": {
+            "$ref": "#/components/schemas/SourcePrice"
+          },
+          "reason": {
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "received_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "shares": {
+            "$ref": "#/components/schemas/SourceShares"
+          },
+          "side": {
+            "enum": [
+              "SELL",
+              "UNSUPPORTED"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "source_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "transaction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transaction"
+          },
+          "unsupported": {
+            "minLength": 1,
+            "title": "Unsupported",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "asset",
+          "leader",
+          "source_ms",
+          "received_ms",
+          "side"
+        ],
+        "title": "SourceSignal",
         "type": "object"
       },
       "Standing": {

@@ -4,6 +4,7 @@ import type {
   RunsResponse,
   RunResponse,
   RunExportResponse,
+  ReplayEvent,
   JointStepResponse,
   JointReportResponse,
   JointPeriodResponse,
@@ -93,3 +94,6 @@ export function inspectShared(
 export const numericReserve: RunExportResponse["intents"][number]["intent"]["reserve"] = 1
 // @ts-expect-error Reports alone lack all three mandatory record collections.
 export const incompleteExport = (report: RunResponse): RunExportResponse => report
+
+// @ts-expect-error Unsupported activity is observable but cannot start a replay.
+export const unsupported: ReplayEvent["side"] = "UNSUPPORTED"

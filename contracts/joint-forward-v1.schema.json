@@ -11,8 +11,8 @@
           "properties": {
             "revisions": {"$ref": "joint-replay.schema.json#/$defs/Revisions"},
             "start_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
-            "starting_cash_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
-            "asset_cap_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}
+            "starting_cash_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Stake"},
+            "asset_cap_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Stake"}
           },
           "required": ["revisions", "start_ms", "starting_cash_usd", "asset_cap_usd"],
           "additionalProperties": false
@@ -83,7 +83,7 @@
                 },
                 "supervised": {"type": "boolean"},
                 "generation": {"type": "integer", "minimum": 0},
-                "remaining_bids": {"type": "object", "additionalProperties": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}},
+                "remaining_bids": {"type": "object", "additionalProperties": {"$ref": "shadow-evidence.schema.json#/$defs/Units"}},
                 "observations": {"type": "array", "items": {"$ref": "shadow-evidence.schema.json"}},
                 "queue": {"$ref": "joint-replay.schema.json#/$defs/Schedule"},
                 "receipts": {"type": "array", "items": {"$ref": "#/$defs/Poll"}, "maxItems": 32},
@@ -234,8 +234,8 @@
             "empty_bid": {
               "type": "array",
               "prefixItems": [
-                {"$ref": "shadow-evidence.schema.json#/$defs/Price"},
-                {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}
+                {"$ref": "shadow-evidence.schema.json#/$defs/TradePrice"},
+                {"$ref": "shadow-evidence.schema.json#/$defs/Units"}
               ],
               "minItems": 2,
               "maxItems": 2,

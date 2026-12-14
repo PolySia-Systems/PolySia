@@ -100,10 +100,13 @@ def report(run_id, *, export=False, dates=None):
 def replay(run_id, events):
     from polysia.foundation import connect
     from polysia.shadow_cycle import observe, recover
+    from polysia.shadow_evidence import MAX_EVENTS, validate_observation
     from polysia.shadow_store import read
 
-    if not isinstance(events, list) or not 1 <= len(events) <= 64:
+    if not isinstance(events, list) or not 1 <= len(events) <= MAX_EVENTS:
         raise ValueError("Supply a finite array of 1â€“64 observations")
+    for event in events:
+        validate_observation(event)
     # Later reliable sales already in the same delivered batch can supersede an unsent entry.
     with connect() as db:
         cfg, _ = read(db, run_id)

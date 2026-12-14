@@ -56,8 +56,14 @@ class ProviderTransport(IsolatedAsyncioTestCase):
                 self.assertEqual(milliseconds(item.timestamp), 1797206400000)
         instant = item.timestamp + timedelta(microseconds=789999)
         page = PublicObservations().list_activity(user=WALLETS[0])
-        page.items = [item.model_copy(update={"timestamp": instant})]
         with patch.object(PublicObservations, "list_activity", return_value=page):
+            for bad in (item, item.model_copy(update={"side": "SELL", "price": Decimal("-0.10")})):
+                page.items = [bad]
+                with self.assertRaises(ValueError):
+                    await shadow_public.activity_rows(
+                        PublicObservations(), dict(leader=WALLETS[0], policy=POLICY), milliseconds(instant) + 1, {}
+                    )
+            page.items = [item.model_copy(update={"timestamp": instant, "price": Decimal("0.1")})]
             rows, _ = await shadow_public.activity_rows(
                 PublicObservations(), dict(leader=WALLETS[0], policy=POLICY), milliseconds(instant) + 1, {}
             )

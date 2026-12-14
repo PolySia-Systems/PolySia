@@ -48,6 +48,20 @@ class ShadowCycle(unittest.TestCase):
             return create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
                           policy=policy, source="replay", start_ms=START)
 
+    def test_ignored_input_is_validated_before_any_replay_or_public_posting(self):
+        run = self.run_id()
+        with foundation.connect() as db:
+            public = create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
+                            policy="hold_to_resolution", source="public", start_ms=START)
+        before = [report(key, export=True) for key in (public, run)]
+        for change in (dict(price="-0.1"), dict(price=0.5), dict(shares=False), dict(extra=0)):
+            bad = event("bad", "SELL", **change)
+            with self.assertRaises(ValueError):
+                observe(public, bad, source="public")
+            with self.assertRaises(ValueError):
+                replay(run, [event("valid"), bad])
+            self.assertEqual(before, [report(key, export=True) for key in (public, run)])
+
     def test_workspace_controls_check_source_under_lock_before_reporting(self):
         from fastapi.testclient import TestClient
         from polysia.web import application

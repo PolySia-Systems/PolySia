@@ -4,13 +4,14 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query
-from pydantic import BeforeValidator, Field, WithJsonSchema, model_validator
+from pydantic import BeforeValidator, Field, Json, WithJsonSchema, model_validator
 
 from polysia import joint_forward, joint_period, joint_shadow, joint_source, joint_workspace
 from polysia.api.boundary import ERRORS, Operation, external, operation
 from polysia.api.runs import Cursor, Day, Page, Run
 from polysia.errors import Failure, WorkspaceError, decode
 from polysia.research import Address, Identifier, Money, ObservationId, Policy, SavedRevision, Strict
+from polysia.shadow_evidence import ReplayTape
 from polysia.shadow_period import bounds
 
 router = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Shared"])
@@ -76,18 +77,18 @@ class Recording(Start):
     window: ObservationId
 
 
+def read_tape(value):
+    if not isinstance(value, str) or not 1 <= len(value.encode()) <= 262144:
+        raise WorkspaceError(Failure.INVALID, "Provide replay JSON up to 256 KiB.")
+    return decode(value)
+
+
 class Replay(Start):
-    start_ms: Annotated[int, Field(gt=0, le=8640000000000000)]
+    start_ms: Annotated[int, Field(gt=0, lt=3_900_000_000_000)]
     tape: Annotated[
-        str,
-        Field(
-            min_length=1, max_length=262144,
-            description="JSON array of replay observations. UTF-8 limit 256 KiB.",
-            json_schema_extra={
-                "contentMediaType": "application/json",
-                "contentSchema": {"$ref": "joint-replay.schema.json#/$defs/Tape"},
-            },
-        ),
+        ReplayTape,
+        BeforeValidator(read_tape, json_schema_input_type=Json[ReplayTape]),
+        Field(description="Replay observations encoded as JSON. UTF-8 limit 256 KiB."),
     ]
 
 
@@ -195,15 +196,10 @@ def start(body: Recording | Replay):
             receipt=True,
         )
     else:
-        if len(body.tape.encode()) > 262144:
-            raise WorkspaceError(Failure.INVALID, "Replay file exceeds 256 KiB.")
-        events = decode(body.tape)
-        try:
-            result = commit(
-                joint_shadow.create, key, body.drafts, body.cash, body.start_ms, events, receipt=True
-            )
-        except (KeyError, TypeError, ArithmeticError, AttributeError) as exc:
-            raise WorkspaceError(Failure.INVALID, "Check the replay observations.") from exc
+        result = commit(
+            joint_shadow.create, key, body.drafts, body.cash, body.start_ms,
+            body.model_dump(exclude_unset=True)["tape"], receipt=True
+        )
     return receipt(key, result)
 
 

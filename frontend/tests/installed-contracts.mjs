@@ -50,6 +50,14 @@ for (const name of ["lifetime", "period"]) {
   reject(name, (record) => (record.journal[0].kind = "matched"))
   reject(name, (record) => (record.observations[0].event.book.ask = 0.5))
   reject(name, (record) => (record.intents[0].intent.reserve = "-0.01"))
+  reject(name, (record) => (record.intents[0].intent.reserve = "0.123456789012345"))
+  reject(name, (record) => (record.intents[0].result.fills = []))
+  reject(name, (record) => (record.intents[0].result.events = []))
+  reject(
+    name,
+    (record) =>
+      (record.observations.find(({ event }) => event.side === "RESOLVE").event.payout = "0.1234567")
+  )
   reject(name, (record) => delete record.intents[0].result.fills[0].trade_id)
   reject(name, (record) => (record.intents[0].result.fills[0].price = "1.01"))
   reject(name, (record) => (record.intents[0].result.fills[0].size = "0.001"))
@@ -61,6 +69,14 @@ assert.equal(checks.lifetime(snapshot), false)
 assert.equal(checks.snapshot(lifetime), false)
 reject("period", (data) => delete data.raw_intent_result_basis)
 reject("period", (data) => (data.period.activity.cash_usd = 1))
+reject("period", (data) => (data.period.activity.fees_usd = "-1.0"))
+assert.ok(
+  checks.period({
+    ...period,
+    period: { ...period.period, activity: { ...period.period.activity, cash_usd: "-1.00" } },
+  })
+)
+assert.ok(lifetime.intents[2].result.fills.length > 0)
 reject("period", (data) => (data.snapshot_at_export = lifetime))
 reject("lifetime", (data) => (data.period = period.period))
 reject("ready", (data) => (data.ready = false))
@@ -72,6 +88,11 @@ reject("paused", (data) => delete data.current)
 reject("matched", (data) => delete data.step_id)
 reject("replay", (data) => delete data.request.events)
 reject("replay", (data) => delete data.request.events[0].price)
+reject("replay", (data) => (data.request.events[0].side = "UNSUPPORTED"))
+for (const price of ["-0.1", 0.5, false, "0.500000001", "0"]) {
+  reject("replay", (data) => Object.assign(data.request.events[0], { side: "SELL", price }))
+  reject("lifetime", (data) => Object.assign(data.observations[0].event, { side: "SELL", price }))
+}
 reject("replay", (data) => delete data.state.journal[1].result)
 reject("replay", (data) => (data.config.schedule[0] = ["0", false]))
 reject("forward", (data) => (data.state.observations[0].shares = "1.00 USD"))

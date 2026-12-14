@@ -46,6 +46,28 @@ class JointReplay(unittest.TestCase):
                             budget_usd=cap, entry_usd="2.02", policy=policy))
         return [(key, 1) for key in ids]
 
+    def test_ignored_sales_cannot_commit_invalid_tape_or_receipts(self):
+        from fastapi.testclient import TestClient
+        from polysia.web import application
+
+        origin = "http://localhost"
+        account = str(uuid4())
+        request = dict(shared_account_id=account, cash="4.04", drafts=self.drafts(), start_ms=START)
+        sale = observation("ignored", side="SELL")
+        with TestClient(application(), base_url=origin, headers={"origin": origin}) as client:
+            for change in (dict(price=0.5), dict(price="-0.01"), dict(shares="-2.5"), dict(shares=False),
+                           dict(extra=True), dict(book=dict(sale["book"], ask=1)), dict(book=dict(sale["book"], extra=0)),
+                           dict(side="RESOLVE", payout="0.1234567"), dict(side="RESOLVE")):
+                with self.subTest(change=change):
+                    tape = json.dumps([observation(), dict(sale, **change)])
+                    response = client.post("/api/joint-start", json=dict(request, tape=tape))
+                    self.assertIn(response.status_code, (400, 409))
+                    self.assertEqual(response.json()["outcome"], "refused")
+                    self.assertEqual(client.get("/api/joint-report", params={"shared_account_id":account}).status_code, 404)
+            good = client.post("/api/joint-start", json=dict(request, tape=json.dumps([sale])))
+            self.assertEqual(good.status_code, 200)
+            self.assertEqual(good.json()["current"]["request"]["events"], [sale])
+
     def test_identical_snapshots_have_distinct_control_authority(self):
         drafts = self.drafts()
         left, right = uuid4(), uuid4()

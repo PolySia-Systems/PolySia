@@ -10,7 +10,7 @@
           "type": "object",
           "properties": {
             "revisions": {"$ref": "#/$defs/Revisions"},
-            "starting_cash_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+            "starting_cash_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Stake"},
             "start_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
             "events": {"$ref": "#/$defs/Tape"},
             "recorded": {"$ref": "recorded-source.schema.json#/$defs/Window"}
@@ -73,7 +73,7 @@
                   "maxProperties": 2
                 },
                 "controls": {"type": "array", "items": {"$ref": "#/$defs/MemberControl"}},
-                "remaining_bids": {"type": "object", "additionalProperties": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}}
+                "remaining_bids": {"type": "object", "additionalProperties": {"$ref": "shadow-evidence.schema.json#/$defs/Units"}}
               },
               "required": ["members", "controls"]
             }
@@ -103,32 +103,7 @@
         }
       ]
     },
-    "Tape": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "allOf": [
-          {"$ref": "shadow-evidence.schema.json"},
-          {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "side": {"const": "BUY"},
-                  "price": {"$ref": "shadow-evidence.schema.json#/$defs/Price"},
-                  "shares": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}
-                },
-                "required": ["side", "price", "shares"]
-              },
-              {"type": "object", "properties": {"side": {"enum": ["SELL", "TICK", "RESOLVE"]}}, "required": ["side"]}
-            ]
-          }
-        ],
-        "unevaluatedProperties": false
-      },
-      "minItems": 1,
-      "maxItems": 64
-    },
+    "Tape": {"$ref": "polysia.openapi.json#/components/schemas/ReplayTape"},
     "Terms": {
       "type": "object",
       "properties": {
@@ -155,7 +130,7 @@
     "Terminal": {
       "type": "object",
       "properties": {
-        "payout": {"$ref": "shadow-evidence.schema.json#/$defs/Price"},
+        "payout": {"$ref": "polysia.openapi.json#/components/schemas/Payout"},
         "source_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"}
       },
       "required": ["payout", "source_ms"]
@@ -163,18 +138,18 @@
     "Lot": {
       "type": "object",
       "properties": {
-        "shares": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+        "shares": {"$ref": "shadow-evidence.schema.json#/$defs/Units"},
         "entered_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
-        "acquired_shares": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
-        "cost_basis_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+        "acquired_shares": {"$ref": "shadow-evidence.schema.json#/$defs/Units"},
+        "cost_basis_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
         "source_entry_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
         "condition": {"anyOf": [{"type": "string"}, {"type": "null"}]},
         "outcome_index": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
         "return_due_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
         "returned_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
-        "payout": {"$ref": "shadow-evidence.schema.json#/$defs/Price"},
+        "payout": {"$ref": "polysia.openapi.json#/components/schemas/Payout"},
         "receivable_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
-        "settlement_shares": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}
+        "settlement_shares": {"$ref": "shadow-evidence.schema.json#/$defs/Units"}
       },
       "required": ["shares", "entered_ms", "acquired_shares", "cost_basis_usd"]
     },
@@ -182,7 +157,7 @@
       "type": "object",
       "properties": {
         "available_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
-        "fees_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+        "fees_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
         "paused": {"type": "boolean"},
         "floor_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"}
       },
@@ -229,7 +204,7 @@
             "member": {"type": "string", "format": "uuid"},
             "source_id": {"$ref": "shadow-evidence.schema.json#/$defs/SourceId"},
             "received_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
-            "reserve_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+            "reserve_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
             "cash_before_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
             "order": {
               "type": "object",
@@ -249,7 +224,7 @@
               "type": "object",
               "properties": {
                 "ask_key": {"type": "string", "minLength": 1},
-                "ask_before": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}
+                "ask_before": {"$ref": "shadow-evidence.schema.json#/$defs/Units"}
               },
               "required": ["ask_key", "ask_before"]
             },
@@ -257,7 +232,7 @@
               "type": "object",
               "properties": {
                 "bid_key": {"type": "string", "minLength": 1},
-                "bid_before": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}
+                "bid_before": {"$ref": "shadow-evidence.schema.json#/$defs/Units"}
               },
               "required": ["bid_key", "bid_before"]
             }
@@ -300,7 +275,7 @@
                   "source_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
                   "condition": {"anyOf": [{"type": "string"}, {"type": "null"}]},
                   "outcome_index": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
-                  "payout": {"anyOf": [{"$ref": "shadow-evidence.schema.json#/$defs/Price"}, {"type": "null"}]}
+                  "payout": {"anyOf": [{"$ref": "polysia.openapi.json#/components/schemas/Payout"}, {"type": "null"}]}
                 },
                 "required": ["leader", "id", "source_ms", "condition", "outcome_index", "payout"],
                 "additionalProperties": false
@@ -349,8 +324,8 @@
                 "intent_id": {"type": "string", "format": "uuid"},
                 "asset": {"$ref": "shadow-evidence.schema.json#/$defs/Asset"},
                 "side": {"enum": ["BUY", "SELL"]},
-                "size": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
-                "reserve_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}
+                "size": {"$ref": "shadow-evidence.schema.json#/$defs/Units"},
+                "reserve_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"}
               },
               "required": ["kind", "financial_effect", "intent_id", "asset", "side", "size", "reserve_usd"]
             },
@@ -405,8 +380,8 @@
                 "financial_effect": {"const": "match"},
                 "booked_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
                 "result": {"$ref": "shadow-evidence.schema.json#/$defs/Match"},
-                "gross_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
-                "fee_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+                "gross_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
+                "fee_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
                 "cash_after_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}
               },
               "required": ["kind", "financial_effect", "booked_ms", "result", "gross_usd", "fee_usd", "cash_after_usd"]
@@ -415,12 +390,12 @@
               "anyOf": [
                 {
                   "type": "object",
-                  "properties": {"ask_after": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}},
+                  "properties": {"ask_after": {"$ref": "shadow-evidence.schema.json#/$defs/Units"}},
                   "required": ["ask_after"]
                 },
                 {
                   "type": "object",
-                  "properties": {"bid_after": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}},
+                  "properties": {"bid_after": {"$ref": "shadow-evidence.schema.json#/$defs/Units"}},
                   "required": ["bid_after"]
                 }
               ]
@@ -485,14 +460,14 @@
         "cursor": {"type": "integer", "minimum": 0},
         "clock_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
         "cash_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
-        "fees_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+        "fees_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
         "pending": {
           "anyOf": [
             {"type": "object", "allOf": [{"$ref": "#/$defs/Pending"}], "unevaluatedProperties": false},
             {"type": "null"}
           ]
         },
-        "remaining_asks": {"type": "object", "additionalProperties": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}},
+        "remaining_asks": {"type": "object", "additionalProperties": {"$ref": "shadow-evidence.schema.json#/$defs/Units"}},
         "last_fills": {"type": "object", "additionalProperties": {"$ref": "#/$defs/LastFill"}},
         "terminal": {
           "type": "object",
@@ -521,7 +496,7 @@
         "shared_account_id": {"type": "string", "format": "uuid"},
         "version": {"$ref": "shadow-evidence.schema.json#/$defs/Digest"},
         "shared_spendable_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
-        "reserved_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}
+        "reserved_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"}
       },
       "required": ["shared_account_id", "version", "shared_spendable_usd", "reserved_usd"]
     }

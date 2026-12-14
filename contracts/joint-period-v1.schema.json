@@ -74,9 +74,9 @@
     "Flows": {
       "type": "object",
       "properties": {
-        "buy_gross_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
-        "sale_gross_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
-        "fees_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+        "buy_gross_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
+        "sale_gross_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
+        "fees_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
         "returned_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}
       },
       "required": ["buy_gross_usd", "sale_gross_usd", "fees_usd", "returned_usd"],
@@ -87,8 +87,8 @@
       "properties": {
         "asset": {"$ref": "shadow-evidence.schema.json#/$defs/Asset"},
         "side": {"enum": ["BUY", "SELL"]},
-        "requested_units": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
-        "reserved_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}
+        "requested_units": {"$ref": "shadow-evidence.schema.json#/$defs/Units"},
+        "reserved_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"}
       },
       "required": ["asset", "side", "requested_units", "reserved_usd"],
       "additionalProperties": false
@@ -97,11 +97,11 @@
       "type": "object",
       "properties": {
         "pending_intents": {"type": "integer", "minimum": 0},
-        "reserved_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+        "reserved_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
         "receivable_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
-        "buy_gross_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
-        "sale_gross_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
-        "fees_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+        "buy_gross_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
+        "sale_gross_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
+        "fees_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
         "returned_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}
       },
       "required": [
@@ -157,9 +157,9 @@
     "Activity": {
       "type": "object",
       "properties": {
-        "buy_gross_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
-        "sale_gross_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
-        "fees_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+        "buy_gross_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
+        "sale_gross_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
+        "fees_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
         "returned_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
         "members": {
           "type": "object",

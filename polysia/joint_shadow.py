@@ -12,7 +12,7 @@ from polysia.shadow_store import control_stamp
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, HOLD_TO_RESOLUTION
 from polysia.foundation import connect, required_package_version, validate_mode
 from polysia.joint_tape import PRIORITY, SALE_PRIORITY, canonical_request, current_book, schedule
-from polysia.pricing import MAX_DELAY_MS, executable_price, fee, fixed_entry, number
+from polysia.pricing import MAX_DELAY_MS, executable_price, fee, fixed_entry
 from polysia.shadow_cycle import sale_policy_identity
 
 
@@ -89,8 +89,8 @@ def create(run, drafts, cash, start_ms, events, *, recorded=None, receipt=False)
             for event in request["events"]:
                 if event["side"] == "SELL" and any(m["policy"] == EXIT_ON_LATER_SALE and m["leader"] == event["leader"]
                                                    for m in members.values()):
-                    number(event.get("price"), maximum=D(1))
-                    number(event.get("shares"))
+                    if "price" not in event or "shares" not in event:
+                        raise ValueError("A later-sale replay requires the leader sale price and shares.")
         config = dict(mode="joint_shadow_replay", source="replay",
                       evidence_model=DEPTH_EVIDENCE if sale_model else QUOTE_EVIDENCE,
                       members=members, priority=SALE_PRIORITY if sale_model else PRIORITY,

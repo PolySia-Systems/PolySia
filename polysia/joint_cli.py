@@ -5,7 +5,8 @@ from polysia.errors import decode
 from uuid import UUID
 
 from polysia import joint_forward, joint_shadow
-from polysia.joint_tape import MAX_EVENTS, PRIORITY
+from polysia.joint_tape import PRIORITY
+from polysia.shadow_evidence import MAX_EVENTS
 
 
 def arguments(commands):

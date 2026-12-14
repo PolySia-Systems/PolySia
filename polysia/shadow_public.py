@@ -17,6 +17,7 @@ from polysia.foundation import connect
 from polysia.public_identity import decimal_text, public_trade_key, same_source_facts
 from polysia import public_books
 from polysia.pricing import MAX_DELAY_MS, milliseconds
+from polysia.shadow_evidence import validate_observation
 from polysia.shadow_cycle import cancel_unsent, control, hold_conflicting_payouts, observe, recover, settle_due
 from polysia.shadow_store import PollOwner, append, check_generation, now_ms, read, remaining_poll_ms, save
 
@@ -78,6 +79,8 @@ async def activity_rows(client, cfg, floor_ms, lots):
         event["book"] = book
         if issue:
             event["book_issue"] = issue
+    for event in rows:
+        validate_observation(event)
     return rows, bool(page.next_cursor)
 
 
