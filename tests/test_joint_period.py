@@ -9,10 +9,11 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from polysia import foundation, joint_cli, joint_forward as forward, joint_period, joint_shadow as joint, joint_workspace
+from polysia import joint_cli, joint_forward as forward, joint_period, joint_shadow as joint
 from tests.research_fixture import save_selection
 from polysia.discovery_schema import save_draft
-from polysia.workspace_http import WorkspaceError
+from fastapi.testclient import TestClient
+from polysia.web import application
 from tests.test_joint_forward import A, B, trade
 
 
@@ -24,7 +25,8 @@ FIRST, SECOND = "2026-08-01", "2026-08-02"
 class JointCalendar(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        foundation.initialize_schema()
+        from polysia.initialize import initialize_schema
+        initialize_schema()
 
     def setUp(self):
         self.drafts = []
@@ -37,7 +39,11 @@ class JointCalendar(unittest.TestCase):
         self.run_id = uuid4()
 
     def export(self, first, last):
-        return joint_workspace.dispatch("joint-period", {"shared_account_id":str(self.run_id),"from":first,"through":last})
+        with TestClient(application(), base_url="http://localhost") as client:
+            response = client.get("/api/joint-period", params={"shared_account_id":str(self.run_id),
+                                                               "from":first,"through":last})
+            self.assertEqual(response.status_code, 400 if first > last else 200, response.text[:160])
+            return response.json()
 
     def test_replay_boundary_pending_cancellation_resolution_and_checked_attribution(self):
         start = MIDNIGHT-30000
@@ -83,8 +89,7 @@ class JointCalendar(unittest.TestCase):
         quiet = self.export("2026-07-30","2026-07-30")["period"]
         self.assertEqual(D(quiet["opening"]["cash_usd"]),0)
         self.assertEqual(quiet["opening"],quiet["closing"])
-        with self.assertRaises(WorkspaceError):
-            self.export(SECOND,FIRST)
+        self.assertEqual(self.export(SECOND,FIRST)["outcome"],"refused")
 
     def test_forward_restart_booking_dispute_and_deficient_journal(self):
         clock = MIDNIGHT-15500

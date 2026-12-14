@@ -1,9 +1,13 @@
-import * as budget from "@/generated/selectionBudget.cjs"
-import { read, ReadError } from "@/platform/transport/read"
+import { selectionBudget as callSelectionBudget } from "@/generated/api/sdk.gen"
+import { policy, ReadError } from "@/platform/transport/client"
 import type { Assessment } from "./requests"
-export type BudgetInput = budget.Request["body"] & { assessment: Assessment }
+export type BudgetInput = import("@/generated/api/types.gen").SelectionBudgetData["body"] & {
+  assessment: Assessment
+}
 export async function attachBudget({ address, revision, observation_id }: BudgetInput) {
-  const value = await read(budget, { body: { address, revision, observation_id } })
+  const value = (
+    await callSelectionBudget({ ...policy(), body: { address, revision, observation_id } })
+  ).data
   if (
     value.family !== "predictions" ||
     value.address !== address ||
@@ -13,7 +17,7 @@ export async function attachBudget({ address, revision, observation_id }: Budget
     throw new ReadError("Unverified budget receipt.")
   return value
 }
-type Selection = import("@/generated/workspace.cjs").Result["selections"][number]
+type Selection = import("@/generated/api/types.gen").WorkspaceResponse["selections"][number]
 type History = Pick<Selection, "address" | "first_budget_review" | "budget_review">
 export function decisionState(assessment: Assessment, address: string, records: History[]) {
   const id = assessment.results.find((r) => r.address === address)?.observation_id

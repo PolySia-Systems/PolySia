@@ -1,7 +1,7 @@
 """CLI for a finite joint Shadow account replay with operator-selected starting cash."""
 
-import json
 import sys
+from polysia.errors import decode
 from uuid import UUID
 
 from polysia import joint_forward, joint_shadow
@@ -25,6 +25,8 @@ def arguments(commands):
     ):
         parser = actions.add_parser(name, help=summary, description=summary)
         parser.add_argument("shared_account_id", type=UUID, help="Operator-chosen idempotent shared account UUID.")
+        if name not in ("start", "forward", "export"):
+            parser.add_argument("--version", required=True, help="Observed version from the shared account export.")
         if name == "export":
             parser.add_argument("--from", dest="first", help="First UTC day, inclusive.")
             parser.add_argument("--through", help="Last UTC day, inclusive.")
@@ -46,29 +48,34 @@ def execute(args):
     if action == "forward":
         drafts = [(key, int(rev)) for key, rev in args.draft]
         joint_forward.create(run, drafts, args.cash, args.asset_cap_usd)
-        return joint_shadow.report(run)
+        report = joint_shadow.report(run)
+        return dict(report, version=joint_shadow.state_version(report["state"]))
     if action in ("supervise", "unsupervise"):
-        return joint_forward.subscribe(run, action == "supervise")
+        return joint_forward.subscribe(run, action == "supervise", expected=args.version)
     if action == "start":
         payload = sys.stdin.buffer.read(262145)
         if len(payload) > 262144:
             raise ValueError("Joint tape exceeds 256 KiB")
         drafts = [(key, int(rev)) for key, rev in args.draft]
-        joint_shadow.create(run, drafts, args.cash, args.start_ms, json.loads(payload))
+        joint_shadow.create(run, drafts, args.cash, args.start_ms, decode(payload.decode("utf-8")))
         config = joint_shadow.report(run)["config"]
         return dict(shared_account_id=str(run), mode=config["mode"], starting_cash_usd=args.cash, priority=config["priority"])
     if action == "export":
         if args.first is not None or args.through is not None:
             from polysia.joint_period import report
             return report(run, args.first, args.through)
-        return joint_shadow.report(run)
+        report = joint_shadow.report(run)
+        return dict(report, version=joint_shadow.state_version(report["state"]))
     if action == "step":
-        return dict(shared_account_id=str(run), decision=joint_shadow.advance(run))
+        return dict(shared_account_id=str(run), decision=joint_shadow.advance(run, expected=args.version))
     if action == "run":
+        version = args.version
         for _ in range(MAX_EVENTS * 4 + 1):
-            if joint_shadow.advance(run) == "finished":
+            decision, version = joint_shadow.advance(run, expected=version, receipt=True)
+            if decision == "finished":
                 break
         else:
             raise RuntimeError("Bounded joint replay did not finish")
-        return joint_shadow.report(run)
-    return joint_shadow.control(run, action, getattr(args, "member", None))
+        report = joint_shadow.report(run)
+        return dict(report, version=joint_shadow.state_version(report["state"]))
+    return joint_shadow.control(run, action, getattr(args, "member", None), expected=args.version)

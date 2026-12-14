@@ -12,6 +12,7 @@ import { spawnSync } from "node:child_process"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { test } from "node:test"
+import { parseSync } from "@swc/core"
 import postcss from "postcss"
 
 const source = (path) => readFileSync(path, "utf8")
@@ -59,10 +60,10 @@ test("features can move views and share navigation while peer, history and hook 
   put("src/features/ledger/index.tsx", 'import "./navigation/filter"; import "./ui/compact/total"')
   const moved = graph()
   assert.equal(moved.code, 0, moved.log)
-  put("src/generated/receipt.cjs", 'exports.method="POST"')
+  put("src/generated/api/sdk.gen.ts", "export const save = 1, check = 2")
   put("src/features/report/index.tsx", 'import "./state/save";import "@/domain/count"')
   put("src/features/report/state/save.ts", 'import "../data/save"')
-  put("src/features/report/data/save.ts", 'import "@/generated/receipt.cjs"')
+  put("src/features/report/data/save.ts", 'import { save } from "@/generated/api/sdk.gen"')
   put("src/features/report/state/check.ts", 'import "../data/save"')
   put(
     "src/features/report/index.tsx",
@@ -71,10 +72,19 @@ test("features can move views and share navigation while peer, history and hook 
   const owned = graph()
   assert.equal(owned.code, 0, owned.log)
   put("src/features/report/state/save.ts", 'import "../data/save";import "../data/second"')
-  put("src/features/report/data/second.ts", 'import "@/generated/receipt.cjs"')
+  put("src/features/report/data/second.ts", 'import { check } from "@/generated/api/sdk.gen"')
+  assert.deepEqual([...owners(dir.path)].sort(), ["check", "save"])
+  put(
+    "src/features/report/data/second.ts",
+    'import { save as retry } from "@/generated/api/sdk.gen"'
+  )
+  assert.throws(() => owners(dir.path), /one-operation-owner/)
+  put("src/features/report/data/second.ts", 'import * as sdk from "@/generated/api/sdk.gen"')
+  assert.throws(() => owners(dir.path), /named/)
+  put("src/features/report/data/second.ts", 'import "@/generated/api/obsolete"')
   const duplicate = graph()
   assert.notEqual(duplicate.code, 0)
-  assert.match(duplicate.log, /one-operation-owner/)
+  assert.match(duplicate.log, /resolve-every-import/)
   put(
     "src/features/report/index.tsx",
     'import("@/features/ledger/ui/compact/total"); history.back()'
@@ -194,11 +204,46 @@ test("shared CSS and product code keep control styling and financial presentatio
   assert.doesNotMatch(source("index.html"), /<style\b|<script(?![^>]*\bsrc=)/i)
 })
 
-test("generated dimensions match both contract definitions and returned values", async () => {
-  const api = JSON.parse(source("../contracts/research.openapi.json"))
-  const { sort, definitions, rows } = api.components.schemas.ResearchBoard.properties
-  const { metricKeys } = await import("../src/generated/metrics.ts")
-  assert.deepEqual(metricKeys, sort.enum)
-  assert.deepEqual(new Set(metricKeys), new Set(Object.keys(definitions.properties)))
-  for (const metric of metricKeys) assert.ok(rows.items.required.includes(metric), metric)
+function owners(cwd) {
+  const claimed = new Set()
+  for (const file of globSync("src/**/*.{ts,tsx,js,jsx,mjs,cjs}", {
+    cwd,
+    exclude: ["src/generated/**"],
+  })) {
+    const tree = parseSync(source(join(cwd, file)), {
+      syntax: "typescript",
+      tsx: file.endsWith("x"),
+    })
+    for (const statement of tree.body) {
+      if (!statement.source?.value.match(/\/sdk\.gen(?:\.ts)?$/) || statement.typeOnly) continue
+      assert.equal(statement.type, "ImportDeclaration", file)
+      assert.ok(statement.specifiers.length, file)
+      for (const specifier of statement.specifiers) {
+        if (specifier.isTypeOnly) continue
+        assert.equal(specifier.type, "ImportSpecifier", "Use named SDK imports")
+        const id = (specifier.imported ?? specifier.local).value
+        assert.ok(!claimed.has(id), "one-operation-owner " + id + " in " + file)
+        claimed.add(id)
+      }
+    }
+  }
+  return claimed
+}
+
+test("every shipped operation has one binding and one validator", () => {
+  const ids = owners(".")
+  assert.deepEqual(ids, new Set(Object.keys(JSON.parse(source("src/generated/operations.json")))))
+  assert.deepEqual(
+    globSync("*.validator.js", { cwd: "src/generated/checks" }).sort(),
+    [...ids, "failures"].map((id) => id + ".validator.js").sort()
+  )
+})
+
+test("generated dimensions match both contract definitions and returned values", () => {
+  const api = JSON.parse(source("../contracts/polysia.openapi.json"))
+  const { ResearchBoard, Definitions, Ranking } = api.components.schemas
+  const keys = JSON.parse(source("src/generated/metrics.json"))
+  assert.deepEqual(keys, ResearchBoard.properties.sort.enum)
+  assert.deepEqual(new Set(keys), new Set(Object.keys(Definitions.properties)))
+  for (const key of keys) assert.ok(Ranking.required.includes(key), key)
 })

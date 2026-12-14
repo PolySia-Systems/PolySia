@@ -1,8 +1,15 @@
+import { runs } from "../src/generated/api/sdk.gen.ts"
+import operations from "../src/generated/operations.json" with { type: "json" }
+import type { Workspace, Shortlist, PersistedDraft } from "../src/generated/api/types.gen.ts"
 import { exerciseWorkbench } from "./substitution.ts"
 import { test, expect, type Page } from "@playwright/test"
-import * as workspace from "../src/generated/workspace.cjs"
-import * as shortlist from "../src/generated/researchShortlist.cjs"
-import * as draft from "../src/generated/draft.cjs"
+import * as workspace from "../src/generated/checks/workspace.validator.js"
+import * as shortlist from "../src/generated/checks/researchShortlist.validator.js"
+import * as draft from "../src/generated/checks/draft.validator.js"
+
+function verified<T>(test: (x: unknown) => boolean, x: unknown): x is T {
+  return test(x)
+}
 
 const aspen = "0x" + "1".repeat(40)
 const cedar = "0x" + "3".repeat(40)
@@ -32,7 +39,7 @@ async function snapshot(page: Page) {
   const response = await page.request.get("/api/workspace", { maxRedirects: 0 })
   expect(response.status()).toBe(200)
   const value: unknown = await response.json()
-  if (!workspace.valid(value)) throw Error("Invalid durable snapshot")
+  if (!verified<Workspace>(workspace.status200, value)) throw Error("Invalid durable snapshot")
   return value
 }
 
@@ -111,7 +118,7 @@ test("ordered research survives a denied save and a committed create with a lost
     [aspen, 1, aspen],
   ])
   await button("Check budget in Builder").click()
-  const result = page.waitForResponse((r) => r.url().endsWith(shortlist.path))
+  const result = page.waitForResponse((r) => r.url().endsWith(operations.researchShortlist.path))
   await button("Assess budget").click()
   const assessment = await result
   expect(assessment.status()).toBe(200)
@@ -123,11 +130,28 @@ test("ordered research survives a denied save and a committed create with a lost
     policy: "hold_to_resolution",
   })
   const data: unknown = await assessment.json()
-  if (!shortlist.valid(data)) throw Error("Invalid assessment")
+  if (!verified<Shortlist>(shortlist.status200, data)) throw Error("Invalid assessment")
   expect(data.results.map((r) => [r.address, r.status])).toEqual([
     [aspen, "observed_fit"],
     [cedar, "no_match"],
   ])
+  const mixed = await page.request.post(operations.researchShortlist.path, {
+    headers: { Origin: new URL(page.url()).origin, "X-PolySia-Entry-Illustrations": "1" },
+    data: {
+      ...assessment.request().postDataJSON(),
+      addresses: [aspen, "0x" + "2".repeat(40), cedar],
+    },
+  })
+  expect(mixed.status()).toBe(200)
+  const three: unknown = await mixed.json()
+  if (!verified<Shortlist>(shortlist.status200, three)) throw Error("Invalid mixed assessment")
+  expect(three.results.map((r) => r.status)).toEqual([
+    "observed_fit",
+    "insufficient_evidence",
+    "no_match",
+  ])
+  expect([three.eligible, three.unknown, three.excluded]).toEqual([1, 1, 1])
+  expect(three.results.map((r) => Boolean(r.entry_quote))).toEqual([true, false, false])
   await expect(
     page.getByText("1 observed fit · 1 no match · 0 insufficient evidence")
   ).toBeVisible()
@@ -161,7 +185,7 @@ test("ordered research survives a denied save and a committed create with a lost
     },
     { times: 1 }
   )
-  const denial = page.waitForResponse((r) => r.url().endsWith(draft.path))
+  const denial = page.waitForResponse((r) => r.url().endsWith(operations.draft.path))
   await save.press("Enter")
   try {
     await expect(save).toBeDisabled()
@@ -176,18 +200,19 @@ test("ordered research survives a denied save and a committed create with a lost
   await expect(save).toBeFocused()
   await expect(name).toHaveValue("Weekly check")
   expect((await snapshot(page)).drafts).toEqual([])
-  const reads = () => calls.filter((path) => path === workspace.path).length
+  const reads = () => calls.filter((path) => path === operations.workspace.path).length
   const before = reads()
 
   // Forward once, withhold only the acknowledgement and cross-check in an independent read.
-  let committed: draft.Result | undefined
+  let committed: PersistedDraft | undefined
   const gate = Promise.withResolvers<void>()
   await page.route(
     "**/api/draft",
     async (route) => {
       const response = await route.fetch({ maxRedirects: 0, maxRetries: 0 })
       const body: unknown = await response.json()
-      if (response.status() !== 200 || !draft.valid(body)) throw Error("The write did not commit")
+      if (response.status() !== 200 || !verified<PersistedDraft>(draft.status200, body))
+        throw Error("The write did not commit")
       committed = body
       await gate.promise
       await route.abort("connectionreset")
@@ -215,7 +240,7 @@ test("ordered research survives a denied save and a committed create with a lost
     policy: "hold_to_resolution",
   })
   expect(reads()).toBe(before + 1)
-  expect(calls.filter((path) => path === draft.path)).toHaveLength(2)
+  expect(calls.filter((path) => path === operations.draft.path)).toHaveLength(2)
   await page.reload()
   await button("Reopen").click()
   await expect(name).toHaveValue("Weekly check")
@@ -243,7 +268,7 @@ test("ordered research survives a denied save and a committed create with a lost
   })
   expect(final.linked_runs).toEqual([])
   expect(final.selections).toEqual(bookmarked.selections)
-  expect(calls.filter((path) => path === draft.path)).toHaveLength(3)
+  expect(calls.filter((path) => path === operations.draft.path)).toHaveLength(3)
   await button("Assess budget").click()
   const retained = await interrupt(page, "selection-budget", false)
   await button("Save budget evidence").click()
@@ -389,7 +414,7 @@ test("ordered research survives a denied save and a committed create with a lost
   await expect(inspect).toBeFocused()
   await page.keyboard.press("Escape")
   await lookup.getByRole("button", { name: "Assess this wallet" }).click()
-  const single = page.waitForResponse((r) => r.url().endsWith(shortlist.path))
+  const single = page.waitForResponse((r) => r.url().endsWith(operations.researchShortlist.path))
   await button("Assess budget").click()
   expect((await single).request().postDataJSON().addresses).toEqual(["0x" + "2".repeat(40)])
   await expect(page.getByText(/1 insufficient evidence/)).toBeVisible()
@@ -409,8 +434,28 @@ test("ordered research survives a denied save and a committed create with a lost
     budget_usd: "65.00",
     entry_usd: "7.25",
   })
-  expect(calls.slice(beforeLayout)).toEqual([workspace.path, "/api/preview", draft.path])
+  expect(calls.slice(beforeLayout)).toEqual([
+    operations.workspace.path,
+    "/api/preview",
+    operations.draft.path,
+  ])
   const target = new URL(page.url())
+  // An independent Fetch caller uses the exported directory contract without the UI.
+  const options = {
+    baseUrl: target.origin,
+    redirect: "error",
+    cache: "no-store",
+    throwOnError: false,
+  } as const
+  const directory = await runs(options)
+  expect(directory.response?.status).toBe(200)
+  expect(directory.data).toEqual({ runs: [], next_cursor: null })
+  const invalid = await runs({ ...options, query: { cursor: "invalid" } })
+  expect(invalid.response?.status).toBe(400)
+  expect(invalid.error?.outcome).toBe("refused")
+  expect(invalid.error?.diagnostic.reference).toBe(
+    invalid.response?.headers.get("X-PolySia-Reference")
+  )
   expect(peers.length).toBeGreaterThan(0)
   for (const peer of await Promise.all(peers)) {
     expect(peer).toEqual({ ipAddress: target.hostname, port: Number(target.port) })

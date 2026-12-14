@@ -1,22 +1,21 @@
-import type { Result as Board } from "@/generated/exploreBoard.cjs"
-import { metricKeys } from "@/generated/metrics"
+import type { ExploreBoardResponse as Board } from "@/generated/api/types.gen"
+import dimensions from "@/generated/metrics.json"
+export const metricKeys = dimensions as Board["sort"][]
 import { instant } from "./instant"
-type Saved = import("@/generated/workspace.cjs").Result["selections"][number]
+type Saved = import("@/generated/api/types.gen").WorkspaceResponse["selections"][number]
 type Family = Board["family"]
 export const hasVolume = (family: Family) => family !== "combos"
 export const publicPredictions = "Polymarket Predictions Data API v2"
-export const sampleSource = "Polymarket Predictions Data API v2 and CLOB order book"
-function rankingSource(family: Family) {
-  return family === "perps" ? "Polymarket Perps leaderboard v1" : publicPredictions
-}
 export function validOrigin(
   family: Family,
-  row: { source: string; observed_at: string; provider_at?: string | null }
+  row: Pick<Board, "source_id" | "source_version" | "observed_at" | "provider_at">
 ) {
   const observed = instant(row.observed_at)
   const provider = instant(row.provider_at)
   return (
-    row.source === rankingSource(family) &&
+    (family === "perps"
+      ? row.source_id === "perps_leaderboard" && row.source_version === 1
+      : row.source_id === "data_standing" && row.source_version === 2) &&
     observed !== undefined &&
     (row.provider_at == null || (provider !== undefined && provider <= observed))
   )
@@ -78,35 +77,22 @@ export function matchingScope(
 }
 export function validOriginal({ family, address, name, saved_at, evidence: e }: Saved) {
   const observed = instant(e.observed_at)
-  const standing = instant(e.standing_observed_at),
-    stats = instant(e.stats_observed_at)
-  const category = e.category === undefined ? e.standing_scope?.category : e.category
-  if (
-    observed === undefined ||
-    instant(saved_at) === undefined ||
-    (e.standing_observed_at != null && standing === undefined) ||
-    (e.stats_observed_at != null && stats === undefined)
-  )
-    return false
-  // Combined profile observations can include independently timed statistics.
-  if (
-    standing !== undefined &&
-    standing !== observed &&
-    (e.sort !== undefined || stats !== observed || observed > standing)
-  )
+  const standing = instant(e.standing_observed_at)
+  const category = e.category
+  if (observed === undefined || instant(saved_at) === undefined || standing !== observed)
     return false
   return (
     address === e.address &&
     name === e.name &&
-    (!e.family || family === e.family) &&
+    family === e.family &&
     validOrigin(family, e) &&
     supportedCategory(family, category) &&
     (e.standing_available !== false || (e.rank === null && e.pnl === null && e.volume === null)) &&
     (!e.standing_stale || e.stale) &&
     (!e.observation_id || !e.stale) &&
     validStanding(family, e) &&
-    (!e.sort || e.sort === "pnl") &&
-    (!e.definitions || validDefinitions(family, category, e.period, e.definitions)) &&
-    (!e.standing_scope || matchingScope(e.standing_scope, family, category))
+    e.sort === "pnl" &&
+    validDefinitions(family, category, e.period, e.definitions) &&
+    matchingScope(e.standing_scope, family, category)
   )
 }

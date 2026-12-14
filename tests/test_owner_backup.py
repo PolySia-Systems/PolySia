@@ -3,7 +3,13 @@
 from contextlib import contextmanager
 from hashlib import sha256
 from http.client import HTTPConnection
-from http.server import ThreadingHTTPServer
+import asyncio
+import socket
+from time import monotonic, sleep
+
+from granian.server.embed import Server
+from granian.constants import Interfaces, HTTPModes
+from granian.http import HTTP1Settings
 import json
 from tests.qa_database import database_enabled
 import subprocess
@@ -48,14 +54,31 @@ class BackupHeadroom(unittest.TestCase):
 
 @contextmanager
 def readiness_server():
-    with ThreadingHTTPServer(("127.0.0.1", 0), web.Handler) as server:
-        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
-        thread.start()
-        try:
-            yield server.server_port
-        finally:
-            server.shutdown()
-            thread.join()
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    loop = asyncio.new_event_loop()
+    server = Server(web.application(), port=port, interface=Interfaces.ASGI, http=HTTPModes.http1,
+                    http1_settings=HTTP1Settings(header_read_timeout=4000), log_enabled=False)
+    thread = threading.Thread(target=loop.run_until_complete, args=(server.serve(),))
+    thread.start()
+    try:
+        until = monotonic() + 5
+        while True:
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=.2):
+                    break
+            except OSError:
+                if monotonic() > until:
+                    raise
+                sleep(.02)
+        yield port
+    finally:
+        loop.call_soon_threadsafe(server.stop)
+        thread.join(timeout=8)
+        if thread.is_alive():
+            raise RuntimeError("Server did not stop")
+        loop.close()
 
 
 def request(port, path, body=None):
@@ -146,11 +169,11 @@ class Archive(unittest.TestCase):
             self.assertTrue(body.startswith(backup.HEADER))
             self.assertIn(b"-- Dumped by pg_dump version 19.", body)
 
-    def test_wallet_upsert_requires_a_usable_address_key(self):
+    def test_wallet_creation_requires_a_usable_address_key(self):
         with readiness_server() as port:
             address = "0x" + uuid4().hex.rjust(40, "0")
             def wallet(label):
-                status, raw = request(port, "/api/watch", {"address": address, "label": label})
+                status, raw = request(port, "/api/watch", {"id":str(uuid4()), "address": address, "label": label})
                 return status, json.loads(raw)
 
             status, initial = wallet("Readiness test")
@@ -189,7 +212,8 @@ class Archive(unittest.TestCase):
                     db.execute("CREATE UNIQUE INDEX readiness_test_key ON watched_wallets (address) INCLUDE (label)")
                 try:
                     self.assertEqual(request(port, "/health")[0], 200)
-                    self.assertEqual(wallet("Recovered"), (200, dict(initial, label="Recovered")))
+                    self.assertEqual(wallet("Recovered")[0], 409)
+                    self.assertIn(initial, json.loads(request(port, "/api/watched")[1])["wallets"])
                 finally:
                     with foundation.database() as db:
                         db.execute("DROP INDEX readiness_test_key")
@@ -285,3 +309,23 @@ class Archive(unittest.TestCase):
                 worker.join(10)
         self.assertFalse(errors)
         self.assertFalse(worker.is_alive())
+
+
+class StreamingDeadlines(unittest.IsolatedAsyncioTestCase):
+    async def test_total_budget_releases_even_a_progressing_transfer(self):
+        from contextlib import ExitStack
+        from io import BytesIO
+        self.assertEqual((backup_web.WRITE_SECONDS,backup_web.TRANSFER_SECONDS),(10,120))
+        stream = BytesIO(b"A"*1024**2)
+        resources = ExitStack()
+        resources.callback(stream.close)
+        response = backup_web.Transfer(resources,stream,{})
+        sent = []
+        async def send(message):
+            sent.append(message["type"])
+            await asyncio.sleep(.025)
+        with patch.object(backup_web,"TRANSFER_SECONDS",.15),self.assertRaises(TimeoutError):
+            await response({"type":"http","asgi":{"spec_version":"2.4"}},None,send)
+        self.assertTrue(stream.closed)
+        self.assertEqual(sent.count("http.response.start"),1)
+        self.assertTrue(0 < sent.count("http.response.body") < 16)

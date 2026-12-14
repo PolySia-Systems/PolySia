@@ -28,12 +28,17 @@ The installed root opens Discovery. Browse Predictions, Combos or Perps, search 
 
 ## Preview Discovery
 
-Use Node 26.15.0, npm 12.2.3 and Python 3.14 in a clean checkout. On Windows use `python` for `python3`. Run from the repository root.
+Use Node 26.15.0, npm 12.2.3 and the locked Python environment. Run from the repository root on Linux x86_64. The Python-only API export and the desktop preview use the same application dependencies.
 
 ```sh
+uv sync --locked --no-dev --no-build
+. .venv/bin/activate
+python3 -m polysia.api.export --check
 cd frontend
 npm ci --ignore-scripts --no-fund --no-audit
+npm ci --prefix generator --ignore-scripts --no-fund --no-audit
 npm run build
+npm run verify-contracts
 npm run lint
 npm run architecture
 node node_modules/@playwright/test/cli.js install chromium --only-shell
@@ -72,7 +77,8 @@ Use the installed application image through the host CLI. These commands emit JS
 python3 tools/ops.py shadow --help
 python3 tools/ops.py shadow activate "$DRAFT" "$REVISION"
 python3 tools/ops.py shadow status "$RUN"
-python3 tools/ops.py shadow pause "$RUN"
+# Set CONTROL_VERSION to the control_version just reviewed in status.
+python3 tools/ops.py shadow pause "$RUN" --version "$CONTROL_VERSION"
 python3 tools/ops.py shadow recover "$RUN"
 python3 tools/ops.py shadow export "$RUN"
 ```
@@ -89,12 +95,15 @@ A two-strategy shared replay uses a new account UUID and the current saved revis
 
 ```sh
 python3 tools/ops.py shadow joint start "$ACCOUNT" --draft "$DRAFT_A" "$REV_A" --draft "$DRAFT_B" "$REV_B" --cash 20.00 --start-ms 1800000000000 < tape.json
-python3 tools/ops.py shadow joint step "$ACCOUNT"
-python3 tools/ops.py shadow joint run "$ACCOUNT"
+python3 tools/ops.py shadow joint export "$ACCOUNT"
+# Use the version from the latest reviewed export for each command.
+python3 tools/ops.py shadow joint step "$ACCOUNT" --version "$ACCOUNT_VERSION"
+python3 tools/ops.py shadow joint export "$ACCOUNT"
+python3 tools/ops.py shadow joint run "$ACCOUNT" --version "$NEXT_ACCOUNT_VERSION"
 python3 tools/ops.py shadow joint export "$ACCOUNT" --from 2027-01-15 --through 2027-01-16
 ```
 
-`step` records a decision or settles a pending simulated match. After interruption, inspect the reservation with `export` before advancing. Repeating the same creation request with the same account UUID retrieves the frozen account; changing the inputs requires a new UUID. For a held restored account, inspect it before using `shadow joint release "$ACCOUNT"`. [Replay input and journal semantics](docs/architecture.md#shadow-execution-and-reporting)
+`step` records a decision or settles a pending simulated match. After interruption, inspect the reservation with `export` before advancing. Repeating the same creation request with the same account UUID retrieves the frozen account; changing the inputs requires a new UUID. For a held restored account, inspect it before using `shadow joint release "$ACCOUNT" --version "$ACCOUNT_VERSION"`. [Replay input and journal semantics](docs/architecture.md#shadow-execution-and-reporting)
 
 ## Download and recover a workspace backup
 

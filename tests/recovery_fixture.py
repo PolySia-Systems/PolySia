@@ -7,16 +7,18 @@ from pathlib import Path
 import re
 from uuid import UUID, uuid4
 
-from polysia import joint_shadow
-from polysia.discovery_schema import save_draft, update_settings, workspace
+from polysia import discovery_data, explore, joint_shadow
+from polysia.discovery_schema import observation_identity, save_budget_review, save_draft, update_settings, workspace
 from polysia.foundation import connect, validate_mode
 from polysia.shadow import replay, report
 from polysia.shadow_cycle import observe
 from polysia.shadow_store import ObsoletePoll, activate_draft, create
 from polysia.storage_schema import TABLES
-from polysia.watch_accounts import list_wallets, save_wallet
+from polysia.watch_accounts import list_wallets, create_wallet
+from polysia.research import CreateBookmark
 from tests.qa_database import database_enabled, runtime_matches
 from tests.research_fixture import save_selection
+from tests.installed_research import PublicObservations
 
 
 def _seed(account, events):
@@ -26,9 +28,17 @@ def _seed(account, events):
                        for name in TABLES if name not in ("schema_metadata", "discovery_settings"))):
             raise ValueError("A fresh fixture database is required.")
     leader = events[0]["leader"]
-    save_wallet(dict(address=leader, label="Recovery watch"))
+    create_wallet(CreateBookmark(id=str(uuid4()), address=leader, label="Recovery watch"))
     update_settings(dict(period="month", revision=0))
-    save_selection(dict(address=leader, name="Recovery fixture"))
+    receipt = save_selection(dict(address=leader, name="Recovery fixture"))
+    with discovery_data.sdk_factory.set(PublicObservations):
+        for amount in ("50.00", "65.00"):
+            review = explore.shortlist(dict(addresses=[leader], policy="hold_to_resolution",
+                                            budget_usd=amount, entry_usd="5.00"))["results"][0]
+            receipt = save_budget_review(dict(address=leader, revision=receipt["revision"],
+                                              observation_id=review["observation_id"]))
+    with connect() as db:
+        db.execute("DELETE FROM discovery_observations WHERE kind='budget'")
     keys = sorted(str(uuid4()) for _ in range(3))
     for index, key in enumerate(keys):
         save_draft(dict(id=key, revision=0, address=leader, name=f"Recovery {index}",
@@ -80,4 +90,11 @@ def capture(action, marker):
             pass
         else:
             raise AssertionError("A pre-restore poll retained its subscription.")
-    return dict(workspace=workspace(), watched=list_wallets(), runs=runs, joint=joint)
+    saved = workspace()
+    evidence = saved["selections"][0]
+    for field, amount in (("first_budget_review", "50.00"), ("budget_review", "65.00")):
+        decision = evidence[field]
+        if (decision["budget_usd"] != amount or decision["status"] != "observed_fit"
+                or decision["observation_id"] != observation_identity(decision, "budget")):
+            raise AssertionError("Lost retained budget facts")
+    return dict(workspace=saved, watched=list_wallets(), runs=runs, joint=joint)

@@ -67,14 +67,23 @@ jobs:
           export PATH="$RUNNER_TEMP/npm/node_modules/.bin:$PATH"
           test "$(npm --version)" = 12.2.3
           npm ci --no-fund --no-audit --ignore-scripts
+          npm ci --prefix generator --ignore-scripts --no-fund --no-audit
+          image=$(docker inspect -f '{{.Image}}' "$(docker compose -f ../compose.yaml ps -q app)")
+          docker run --rm --network none "$image" python -m polysia.api.export --stdout | cmp - ../contracts/polysia.openapi.json
           npm run lint
           npm run typecheck
           npm run architecture
+          npm run verify-contracts
           mkdir dist
           docker compose -f ../compose.yaml cp app:/app/polysia/ui/. "$PWD/dist/"
           curl --noproxy '*' -fsS --max-time 10 "$POLYSIA_TEST_URL/" | cmp - dist/index.html
           node node_modules/@playwright/test/cli.js install --with-deps chromium --only-shell
-          npm test
+          preview=$(docker run --rm --detach --publish 127.0.0.1:18791:18791 \
+            -v "$PWD/../tests:/app/tests:ro" -v "$PWD/dist:/app/frontend/dist:ro" \
+            "$image" python -m tests.discovery_preview --container --port 18791)
+          trap 'docker stop "$preview"' EXIT
+          curl --noproxy '*' -fsS --retry 12 --retry-all-errors --retry-delay 1 --max-time 5 http://127.0.0.1:18791/ >/dev/null
+          POLYSIA_SAMPLE_CONTAINER=1 npm test
           find dist -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/assets.txt"
           # Retain hashes of the controlled Discovery views. No raw browser outputs in public artifacts.
           printf 'PRIVATE-TEST-MARKER' > test-results/private-note.png
@@ -156,7 +165,7 @@ jobs:
           test "$image" = "$(docker image inspect -f '{{.Id}}' polysia-ci-tested-app)"
           {
             printf 'run %s\nrevision %s\nimage %s\n' "$POLYSIA_TEST_RUN" "$POLYSIA_TEST_REVISION" "$image"
-            sha256sum polysia/release.txt pyproject.toml uv.lock frontend/package-lock.json
+            sha256sum polysia/release.txt pyproject.toml uv.lock frontend/package-lock.json frontend/generator/package-lock.json contracts/polysia.openapi.json
             cat "$RUNNER_TEMP/assets.txt"
           } > "$RUNNER_TEMP/release-receipt.txt"
       - name: Verify the installed graphical boundary and retired paths

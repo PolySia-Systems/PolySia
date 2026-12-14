@@ -30,6 +30,17 @@
 | A19 | Trusted acceptance and input boundaries | M0 harness; financial effect boundary before M4 | partial | Provider text remained outside authority in controlled checks; protected GitHub check and owner scope. Private consent and funded action remain separate gates. |
 
 
+## Backend and API
+
+The [active assignment](project-state.md#current-source-and-continuation) requires the same installed behavior as [Research to draft](#research-to-draft). The [Repository check](../.github/workflows/ci.yml) and the draft PR own candidate-specific results.
+
+| Obligations | Reproducible checks |
+| --- | --- |
+| R09, R12, R23, R24 | [46 operation bindings and diagnostics](../tests/test_api.py), [real socket deadlines and disconnects](../tests/test_socket.py), [offline generation and client contracts](../frontend/tests/contracts.mjs), [independent Fetch consumer and lost reply](../frontend/tests/installed.spec.ts) |
+| R05, R12, R24 | [Provider precision and clocks](../tests/test_provider_contract.py), [concurrent reads](../tests/test_public_read_sharing.py), [retention and projection safety](../tests/test_research_decisions.py), [browser verification](../frontend/tests/boundary.spec.ts) |
+| A05, A12, A13, A17 | [Independent controls](../tests/test_shadow_cycle.py), [shared step recovery](../tests/test_joint_shadow.py), [wallet identity](../tests/test_watch_overview.py), [held restore](../tools/tests/recovery.py), [protected dependencies](../tools/tests/test_operator_ownership.py) |
+| Change isolation | [Python graph](../tests/test_architecture.py), [browser ownership](../frontend/tests/architecture.mjs), [clean builds and consumer examples](../frontend/tests/contract-consumer.tsx) |
+
 ## Research to draft
 
 The [owner's 4.1 assignment](project-state.md#current-source-and-continuation) applies to Q01, A01, A02, A06, A07, A09, A10 and the applicable A11, A15, A16, A18 and A19 checks. Retain the [interaction requirements](product-interaction-requirements.md), including receipt controls, optional and deferred status. Each row remains open until its observed scope, exact candidate and independent verdict are recorded.

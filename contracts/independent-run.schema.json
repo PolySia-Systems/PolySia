@@ -1,6 +1,7 @@
 {
   "type": "object",
   "properties": {
+    "control_version": {"type":"string","pattern":"^[a-f0-9]{64}$"},
     "run": {"type": "string", "format": "uuid"},
     "entry_capacity": {"$ref":"entry-capacity-v1.schema.json"},
     "settlement_scenarios": {
@@ -287,6 +288,7 @@
     }
   },
   "required": [
+    "control_version",
     "run",
     "config",
     "state",

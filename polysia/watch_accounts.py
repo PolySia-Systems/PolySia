@@ -1,17 +1,19 @@
 """Local public-address bookmarks and bounded official Predictions position reads."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from datetime import UTC, datetime
 from decimal import Decimal, localcontext
 from threading import BoundedSemaphore
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from polymarket.errors import UnexpectedResponseError
 from polysia import discovery_data
-from polysia.discovery_schema import address_value
+from polysia.research import address_value
+from polysia.public_sdk import wallet_kind
 from polysia.foundation import connect
 from polysia.wallet_positions import position_page
-from polysia.workspace_http import WorkspaceError
+from polysia.errors import Failure, WorkspaceError
 
 
 OVERVIEW_LIMIT = 4
@@ -19,34 +21,58 @@ _overview_capacity = BoundedSemaphore(1)
 
 
 def create_schema(db):
+    # Retain only used UUIDs after deletion. A delayed create cannot resurrect a bookmark.
+    db.execute("CREATE TABLE watch_identities (id uuid PRIMARY KEY)")
     db.execute("""
         CREATE TABLE watched_wallets (
             id uuid PRIMARY KEY,
             address text UNIQUE NOT NULL CHECK (address ~ '^0x[0-9a-f]{40}$'),
-            label text NOT NULL CHECK (length(label) BETWEEN 1 AND 60)
+            label text NOT NULL CHECK (length(label) BETWEEN 1 AND 60),
+            revision integer NOT NULL DEFAULT 1 CHECK (revision > 0)
         )
     """)
 
 
 def list_wallets():
     with connect() as db:
-        return [{"id": str(key), "address": address, "label": label}
-                for key, address, label in db.execute("SELECT id,address,label FROM watched_wallets ORDER BY label,id")]
+        return [{"id": str(key), "address": address, "label": label, "revision":revision}
+                for key, address, label, revision in db.execute("SELECT id,address,label,revision FROM watched_wallets ORDER BY label,id")]
 
 
-def save_wallet(fields):
-    if set(fields) != {"address", "label"}:
-        raise WorkspaceError(400, "Provide one public trading wallet address and a label.")
-    address = address_value(fields["address"])
-    label = fields["label"].strip() if isinstance(fields["label"], str) else ""
-    if not 1 <= len(label) <= 60 or not label.isprintable():
-        raise WorkspaceError(400, "Use a label of 1 to 60 printable characters.")
+def create_wallet(bookmark):
     with connect() as db:
-        key = db.execute("""
+        if not db.execute("INSERT INTO watch_identities VALUES (%s) ON CONFLICT DO NOTHING RETURNING id",
+                          (bookmark.id,)).fetchone():
+            raise WorkspaceError(Failure.CONFLICT, "This bookmark identity has already been used.")
+        if not db.execute("""
             INSERT INTO watched_wallets (id,address,label) VALUES (%s,%s,%s)
-            ON CONFLICT(address) DO UPDATE SET label=EXCLUDED.label RETURNING id
-        """, (uuid4(), address, label)).fetchone()[0]
-    return {"id":str(key), "address":address, "label":label}
+            ON CONFLICT(address) DO NOTHING RETURNING id
+        """, (bookmark.id, bookmark.address, bookmark.label)).fetchone():
+            raise WorkspaceError(Failure.CONFLICT, "This address is already watched.")
+    return bookmark.model_dump() | {"revision":1}
+
+
+def rename_wallet(bookmark):
+    with connect() as db:
+        row = db.execute("""
+            UPDATE watched_wallets SET label=%s, revision=revision+1
+            WHERE id=%s AND address=%s AND revision=%s RETURNING revision
+        """, (bookmark.label, bookmark.id, bookmark.address, bookmark.revision)).fetchone()
+        if not row:
+            raise WorkspaceError(Failure.CONFLICT, "Refresh the saved bookmark before renaming it.")
+    return bookmark.model_dump() | {"revision":row[0]}
+
+
+def remove_wallet(bookmark):
+    with connect() as db:
+        row = db.execute("SELECT address,revision FROM watched_wallets WHERE id=%s FOR UPDATE",
+                         (bookmark.id,)).fetchone()
+        if not row:
+            return {"removed":False}
+        if row != (bookmark.address, bookmark.revision):
+            raise WorkspaceError(Failure.CONFLICT, "Refresh the saved bookmark before removing it.")
+        removed = db.execute("DELETE FROM watched_wallets WHERE id=%s RETURNING id", (bookmark.id,)).fetchone()
+        return {"removed":removed is not None}
 
 
 def key_value(fields):
@@ -55,16 +81,16 @@ def key_value(fields):
             return UUID(str(fields["id"]))
     except ValueError:
         pass
-    raise WorkspaceError(400, "Choose one saved wallet.")
+    raise WorkspaceError(Failure.INVALID, "Choose one saved wallet.")
 
 
 def saved_wallet(fields):
     key = key_value(fields)
     with connect() as db:
-        row = db.execute("SELECT address,label FROM watched_wallets WHERE id=%s", (key,)).fetchone()
+        row = db.execute("SELECT address,label,revision FROM watched_wallets WHERE id=%s", (key,)).fetchone()
     if not row:
-        raise WorkspaceError(404, "This watched wallet is unavailable.")
-    return {"id":str(key), "address":row[0], "label":row[1]}
+        raise WorkspaceError(Failure.ABSENT, "This watched wallet is unavailable.")
+    return {"id":str(key), "address":row[0], "label":row[1], "revision":row[2]}
 
 
 def report(fields):
@@ -72,7 +98,7 @@ def report(fields):
     try:
         output["positions"] = position_page(output)
     except WorkspaceError as error:
-        output["positions"] = {"unavailable":True, "temporary":error.status == 503}
+        output["positions"] = {"unavailable":True, "temporary":error.kind is Failure.UNAVAILABLE}
     output["portfolio"] = read_position_value(output["address"])
     output.update(confirmed_wallet(fields, output))
     return output
@@ -82,7 +108,7 @@ def confirmed_wallet(fields, original):
     # A removal, re-add or rename can commit while the provider is responding.
     current = saved_wallet(fields)
     if current["address"] != original["address"]:
-        raise WorkspaceError(409, "The saved wallet has changed.")
+        raise WorkspaceError(Failure.CONFLICT, "The saved wallet has changed.")
     return current
 
 
@@ -101,12 +127,12 @@ def read_position_value(address):
     try:
         return discovery_data.public_read(("watch", "portfolio", address), portfolio)
     except WorkspaceError as error:
-        return {"unavailable":True, "temporary":error.status == 503}
+        return {"unavailable":True, "temporary":error.kind is Failure.UNAVAILABLE}
 
 
 def overview(page=1):
     if not _overview_capacity.acquire(blocking=False):
-        raise WorkspaceError(503, "A wallet overview is being read. Retry shortly.")
+        raise WorkspaceError(Failure.UNAVAILABLE, "A wallet overview is being read. Retry shortly.")
     try:
         wallets = sorted(list_wallets(), key=lambda row: row["address"])
         # The unique canonical address in watched_wallets is the counting identity.
@@ -119,7 +145,7 @@ def overview(page=1):
         if batch:
             with ThreadPoolExecutor(max_workers=len(batch)) as pool:
                 values = {row["id"]: (row["address"], value) for row, value in
-                          zip(batch, pool.map(read_position_value, [row["address"] for row in batch]))}
+                          zip(batch, (task.result() for task in [pool.submit(copy_context().run, read_position_value, w["address"]) for w in batch]))}
         # A removal, replacement or rename may have committed while reads were in flight.
         current = list_wallets()
     finally:
@@ -166,54 +192,28 @@ def overview(page=1):
 def resolve_wallet(fields):
     """Resolve public provider identity without opening an account session."""
     if set(fields) != {"address"}:
-        raise WorkspaceError(400, "Provide one public signer or profile address.")
+        raise WorkspaceError(Failure.INVALID, "Provide one public signer or profile address.")
     address = address_value(fields["address"])
 
     async def lookup(client):
         row = await client.get_public_profile(address)
         if not row or not row.wallet:
-            raise WorkspaceError(404, "Polymarket has no public trading wallet for this address.")
+            raise WorkspaceError(Failure.ABSENT, "Polymarket has no public trading wallet for this address.")
         wallet = address_value(str(row.wallet))
         kind = None
         if wallet != address:
             canonical = await client.get_public_profile(wallet)
             if not canonical or not canonical.wallet or canonical.wallet.lower() != wallet:
                 raise UnexpectedResponseError("The provider profile and trading-wallet lookups disagree.")
-            # This pure SDK classifier compares the actual deployed-format addresses.
-            # The generic classifier can infer session-key authority on a mismatch.
-            from polymarket._internal.environment import PRODUCTION_CONFIG
-            from polymarket._internal.wallet import try_classify_wallet_type
-            kind = try_classify_wallet_type(signer=address, wallet=wallet,
-                                            config=PRODUCTION_CONFIG.wallet_derivation)
-        return {"trading_wallet":wallet, "wallet_type":kind, "access":"view_only"}
+            kind = wallet_kind(address, wallet)
+        return {"requested_address":address, "trading_wallet":wallet, "wallet_type":kind, "access":"view_only"}
 
     return discovery_data.public_read(("watch-resolve",address), lookup,
                                       source="Polymarket Gamma public profile", provider="gamma")
 
 
-def dispatch(name, fields):
-    if name == "watch-positions":
-        args = dict(fields)
-        cursor = args.pop("cursor", None)
-        wallet = saved_wallet(args)
-        page = position_page(wallet, cursor)
-        confirmed_wallet(args, wallet)
-        return page
-    if name == "resolve-wallet":
-        return resolve_wallet(fields)
-    if name == "watched":
-        if fields.get("overview") == "1" and set(fields) <= {"overview", "page"}:
-            page = fields.get("page", "1")
-            if not isinstance(page, str) or not page.isascii() or not page.isdigit() or not 1 <= len(page) <= 8 or int(page) < 1:
-                raise WorkspaceError(400, "Choose a positive overview page.")
-            return overview(int(page))
-        if fields:
-            raise WorkspaceError(400, "Wallet listing takes no filters.")
-        return {"wallets":list_wallets()}
-    if name == "watch":
-        return save_wallet(fields)
-    if name == "unwatch":
-        with connect() as db:
-            db.execute("DELETE FROM watched_wallets WHERE id=%s", (key_value(fields),))
-        return {"removed":True}
-    return report(fields)
+def positions(fields, cursor=None):
+    wallet = saved_wallet(fields)
+    page = position_page(wallet, cursor)
+    confirmed_wallet(fields, wallet)
+    return page

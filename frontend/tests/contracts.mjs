@@ -1,0 +1,137 @@
+import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
+import { execFileSync } from "node:child_process"
+import { globSync, mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs"
+import { join, resolve } from "node:path"
+import { test } from "node:test"
+import { createRequire } from "node:module"
+import { registry, uri, base } from "../generator/registry.mjs"
+
+const require = createRequire(import.meta.url)
+const entry = JSON.parse(readFileSync("../contracts/polysia.openapi.json", "utf8"))
+const ajv = await registry(entry)
+const validator = (id) => require("../src/generated/checks/" + id + ".validator.js")
+
+test("wire identities, status variants and independently owned representations stay reviewed", () => {
+  // Review the contract diff before accepting a new fingerprint, even when generation matches.
+  const files = [
+    ...globSync("../contracts/*.json").sort(),
+    "../docs/api/selection-review-v1.schema.json",
+  ]
+  const documents = files.map((file) => JSON.parse(readFileSync(file, "utf8")))
+  assert.equal(
+    createHash("sha256").update(JSON.stringify(documents)).digest("hex"),
+    "39261ce1b6ca11a5e1fd3afd0bd596acdd4a347010a93fb29546f80823490a43"
+  )
+})
+
+test("a previously populated output must equal clean generation byte for byte", () => {
+  using sandbox = mkdtempDisposableSync("../.contract-")
+  const output = join(sandbox.path, "src/generated")
+  function compare() {
+    const files = (cwd) =>
+      globSync("**/*", { cwd: resolve(cwd), withFileTypes: true })
+        .filter((e) => e.isFile())
+        .map((e) => join(e.parentPath, e.name).slice(resolve(cwd).length + 1))
+        .sort()
+    const expected = files("src/generated")
+    assert.ok(expected.length > 0)
+    assert.deepEqual(files(output), expected)
+    for (const name of expected)
+      assert.ok(
+        readFileSync(join(output, name)).equals(readFileSync(join("src/generated", name))),
+        name
+      )
+  }
+  function generate() {
+    execFileSync(process.execPath, [resolve("generator/generate.mjs")], {
+      cwd: sandbox.path,
+      stdio: "pipe",
+    })
+    compare()
+  }
+  generate()
+  mkdirSync(join(output, "obsolete"))
+  writeFileSync(join(output, "obsolete/stale.ts"), "export const stale = true")
+  assert.throws(compare)
+  generate()
+})
+
+test("all JSON representations and local references compile in strict mode", () => {
+  const failures = []
+  for (const [path, methods] of Object.entries(entry.paths)) {
+    for (const [method, op] of Object.entries(methods)) {
+      const prefix = uri + "#/paths/" + path.replaceAll("/", "~1") + "/" + method
+      for (const [status, response] of Object.entries(op.responses)) {
+        if (!response.content["application/json"]) continue
+        try {
+          assert.ok(
+            ajv.getSchema(prefix + "/responses/" + status + "/content/application~1json/schema")
+          )
+        } catch (e) {
+          failures.push(op.operationId + " " + e.message)
+          break
+        }
+      }
+      if (op.requestBody)
+        assert.ok(ajv.getSchema(prefix + "/requestBody/content/application~1json/schema"))
+    }
+  }
+  assert.deepEqual(failures, [])
+})
+
+test("directory, nullable wallet kind, exact initial capacity and command errors", () => {
+  const directory = ajv.getSchema(new URL("run-directory-v1.schema.json", base).href)
+  assert.ok(directory({ runs: [], next_cursor: null }))
+  assert.equal(directory({ runs: [] }), false)
+  const lookup = ajv.getSchema(new URL("wallet-lookup-v1.schema.json", base).href)
+  const address = "0x" + "1".repeat(40)
+  const observed_at = "2026-12-01T10:00:00Z"
+  const identity = {
+    requested_address: address,
+    trading_wallet: address,
+    access: "view_only",
+    observed_at,
+    stale: false,
+    source: "Polymarket Gamma public profile",
+  }
+  assert.ok(lookup({ ...identity, wallet_type: null }))
+  assert.equal(lookup(identity), false)
+  const initial = ajv.getSchema(uri + "#/components/schemas/InitialCapacity")
+  const capacity = {
+    basis: "initial_budget",
+    remaining_approvals: 64,
+    hold: null,
+    spendable_usd: "50.00",
+    entry_usd: "5.00",
+    cash_allowances: 10,
+    full_allowance_entries: 10,
+  }
+  assert.ok(initial(capacity))
+  for (const edit of [
+    { hold: undefined },
+    { basis: "running" },
+    { remaining_approvals: 63 },
+    { funded: true },
+  ])
+    assert.equal(initial({ ...capacity, ...edit }), false)
+  const diagnostic = {
+    scope: "draft",
+    reason: "rejected",
+    reference: "a".repeat(32),
+    observed_at,
+    next_action: "Check inputs.",
+  }
+  const refusal = { error: "Check inputs.", diagnostic, outcome: "refused" }
+  const draft = validator("draft")
+  const errors = require("../src/generated/operations.json").draft.errors
+  const conflict = validator("failures")[errors[409]]
+  assert.ok(conflict(refusal))
+  assert.equal(draft.status200(refusal), false)
+  assert.equal(conflict({ ...refusal, diagnostic: 5 }), false)
+  assert.equal(conflict({ ...refusal, diagnostic: { ...diagnostic, reference: "bad" } }), false)
+  assert.equal(draft.status201, undefined)
+  const settings = validator("settings")
+  assert.equal(settings.request({ body: { revision: 1 } }), false)
+  assert.ok(settings.request({ body: { revision: 1, period: "week" } }))
+})

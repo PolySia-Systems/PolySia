@@ -2,7 +2,7 @@
   "type": "object",
   "properties": {
     "shared_account_id": {"type": "string", "format": "uuid"},
-    "version": {"type": "string"},
+    "version": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "finished": {"type": "boolean"},
     "shared_spendable_usd": {"$ref": "#/$defs/replayDecimal"},
     "reserved_usd": {"$ref": "#/$defs/replayDecimal"},
@@ -164,6 +164,8 @@
             "type": "object",
             "properties": {
               "kind": {"type": "string"},
+              "step_id": {"type": "string", "format": "uuid"},
+              "expected_version": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
               "member": {
                 "anyOf": [
                   {"type": "string"},

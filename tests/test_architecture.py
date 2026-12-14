@@ -1,67 +1,79 @@
-"""Keep the public research, presentation and financial runtime boundaries independently testable."""
+"""Check package reachability, external provider boundaries and the sole submission owner."""
 
 import ast
 from pathlib import Path
+import sys
+import tempfile
 import tomllib
 import unittest
 
+import grimp
+
 
 PACKAGE = Path(__file__).resolve().parents[1] / "polysia"
-FINANCIAL_ROOTS = {"shadow_worker", "shadow_match", "joint_forward", "strategy_policy", "shadow_cycle"}
-PRESENTATION = {"web", "workspace_api", "joint_workspace", "shadow_workspace", "backup_web"}
-RESEARCH = {"explore", "discovery_data", "discovery_detail", "selection_review"}
+FINANCIAL = {"shadow_worker", "shadow_match", "joint_forward", "joint_shadow", "strategy_policy", "shadow_cycle"}
+PRESENTATION = {"server", "web", "api", "graphical", "backup_web", "monitoring"}
+RESEARCH = {"explore", "discovery_data", "discovery_detail", "selection_review", "watch_accounts", "discovery_schema"}
+ADAPTERS = {"public_sdk", "public_books", "perps", "discovery_data", "discovery_detail", "explore", "wallet_positions",
+            "watch_accounts", "shadow_public"}
+PROVIDER_CALLS = {"get_market", "get_order_book", "list_activity", "list_positions", "list_trader_leaderboard",
+                  "get_trader_leaderboard_standing", "get_public_profile", "AsyncPublicClient"}
 
 
-def imported_names(tree):
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            yield from (alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            if node.level == 1 and node.module:
-                yield "polysia." + node.module
-            elif (node.level == 1 and node.module is None) or node.module == "polysia":
-                yield from ("polysia." + alias.name for alias in node.names)
-            elif node.module:
-                yield node.module
-
-
-def violations(sources):
-    imports = {}
+def violations(package):
+    graph = grimp.build_graph(package.name, include_external_packages=True, cache_dir=None)
     issues = []
-    for name, source in sources.items():
-        tree = ast.parse(source)
-        imports[name] = set(imported_names(tree))
-        for node in ast.walk(tree):
+    targets = {"fastapi", "starlette", "rich", "granian"}
+    roots = set()
+    for module in graph.modules:
+        if not module.startswith(package.name + "."):
+            continue
+        name = module.removeprefix(package.name + ".")
+        role = name.split(".")[0]
+        if role in FINANCIAL:
+            roots.add(module)
+        if role in PRESENTATION | RESEARCH:
+            targets.add(module)
+        path = package.joinpath(*name.split("."))
+        source = path / "__init__.py" if path.is_dir() else path.with_suffix(".py")
+        for node in ast.walk(ast.parse(source.read_bytes())):
+            if isinstance(node, (ast.ImportFrom, ast.Import)):
+                imports = [node.module or ""] if isinstance(node, ast.ImportFrom) else [a.name for a in node.names]
+                if any(i.startswith("opentelemetry.exporter") for i in imports):
+                    targets.add(module)
+                if role not in ADAPTERS and any(i.split(".")[0] in {"polymarket", "httpx"} for i in imports):
+                    issues.append(f"{name}:{node.lineno} imports a provider outside its adapter")
             if isinstance(node, ast.Attribute):
                 native = node.attr in {"submit_order", "submit_order_list"}
                 sdk = node.attr in {"place_limit_order", "place_market_order", "place_order", "post_order", "post_orders"}
                 if sdk or (native and name != "shadow_match"):
                     issues.append(f"{name}:{node.lineno} introduces a second submission path")
-    # foundation initializes all schemas through local imports. Those imports are not invoked by
-    # a worker opening its connection. Its eager imports still participate in the runtime graph.
-    if "foundation" in sources:
-        tree = ast.parse(sources["foundation"])
-        tree.body = [node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))]
-        imports["foundation"] = set(imported_names(tree))
-    for root in sorted(FINANCIAL_ROOTS & sources.keys()):
-        queue = [(root,)]
-        seen = set()
-        while queue:
-            path = queue.pop()
-            name = path[-1]
-            if name in seen:
-                continue
-            seen.add(name)
-            for target in imports.get(name, ()):
-                if target.startswith("polysia."):
-                    local = target.split(".")[1]
-                    if local in PRESENTATION | RESEARCH:
-                        issues.append(" -> ".join((*path, local)))
-                    elif local not in seen:
-                        queue.append((*path, local))
-                elif target.split(".")[0] == "rich" or target.startswith("opentelemetry.exporter"):
-                    issues.append(" -> ".join((*path, target)))
+                if node.attr in PROVIDER_CALLS and role not in ADAPTERS:
+                    issues.append(f"{name}:{node.lineno} calls a provider outside its adapter")
+    if not roots:
+        raise AssertionError("No financial modules were checked")
+    for root in sorted(roots):
+        for target in sorted(targets & graph.modules):
+            chain = (root,) if root == target else graph.find_shortest_chain(root, target)
+            if chain:
+                issues.append(" -> ".join(chain))
     return issues
+
+
+def check_fixture(**sources):
+    with tempfile.TemporaryDirectory() as directory:
+        package = Path(directory) / "fixture"
+        package.mkdir()
+        (package / "__init__.py").touch()
+        for name, body in sources.items():
+            path = package.joinpath(*name.split(".")).with_suffix(".py")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body, encoding="utf-8")
+        sys.path.insert(0, directory)
+        try:
+            return violations(package)
+        finally:
+            sys.path.remove(directory)
 
 
 class Architecture(unittest.TestCase):
@@ -74,31 +86,28 @@ class Architecture(unittest.TestCase):
         self.assertIn("opentelemetry-api", pins)
 
     def test_application_graph_and_single_submission_boundary(self):
-        sources = {p.stem: p.read_text(encoding="utf-8") for p in PACKAGE.glob("*.py")}
-        self.assertEqual(violations(sources), [])
-        # Presence and effects of native submission are exercised through the
-        # real matching engine and durable journal in test_shadow_cycle.
+        self.assertEqual(violations(PACKAGE), [])
 
     def test_native_call_can_be_bound_without_allowing_a_second_submitter(self):
-        self.assertEqual(violations({"shadow_match": "def send(engine, approved):\n"
-                                   "    submit = engine.submit_order\n    submit(approved)"}), [])
+        self.assertEqual(check_fixture(shadow_match="submit = engine.submit_order"), [])
         for module, attribute in (("shadow_match", "post_order"), ("another_worker", "submit_order"),
                                   ("another_worker", "place_limit_order"), ("shadow_match", "place_market_order")):
             with self.subTest(module=module, attribute=attribute):
-                source = f"def send(client, approved):\n    submit = client.{attribute}\n    submit(approved)"
-                self.assertEqual(violations({module: source}),
-                                 [f"{module}:2 introduces a second submission path"])
+                source = f"def send(client, order): client.{attribute}(order)"
+                self.assertEqual(check_fixture(shadow_worker="", **{module:source}),
+                                 [f"{module}:1 introduces a second submission path"])
 
-    def test_presentation_leak_through_helper_and_parallel_submitter_are_detected(self):
-        deficient = {"shadow_cycle": "from polysia import extra_adapter",
-                     "extra_adapter": "from polysia.web import Handler",
-                     "other_route": "def send(client, order): client.post_order(order)"}
-        self.assertCountEqual(violations(deficient), [
-            "shadow_cycle -> extra_adapter -> web",
-            "other_route:1 introduces a second submission path",
-        ])
+    def test_nested_import_and_reexport_report_the_full_chain(self):
+        sources = {"shadow_worker": "def later(): from .helpers import acquire",
+                   "helpers.__init__": "from .nested import acquire",
+                   "helpers.nested": "from fixture.explore import acquire", "explore": "acquire = None"}
+        self.assertEqual(check_fixture(**sources), [
+            "fixture.shadow_worker -> fixture.helpers -> fixture.helpers.nested -> fixture.explore"])
+        sources["helpers.nested"] = "def acquire(): pass"
+        self.assertEqual(check_fixture(**sources), [])
 
-    def test_relative_imports_preserve_the_same_financial_boundary(self):
-        imports = {"shadow_worker": "from . import adapter",
-                   "adapter": "from .explore import board"}
-        self.assertEqual(violations(imports), ["shadow_worker -> adapter -> explore"])
+    def test_direct_and_qualified_external_violations(self):
+        for source in ("import fixture.web", "from opentelemetry.exporter.otlp import x",
+                       "import rich", "import fastapi", "client.list_activity()", "import polymarket"):
+            with self.subTest(source=source):
+                self.assertTrue(check_fixture(shadow_worker=source, web=""))

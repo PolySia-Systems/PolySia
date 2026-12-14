@@ -1,5 +1,7 @@
 """Shadow run snapshots, durable intent and append-only decision evidence."""
 
+from hashlib import sha256
+import json
 import re
 from decimal import Decimal
 from time import time_ns
@@ -63,11 +65,15 @@ def save(db, run_id, state):
     db.execute("UPDATE shadow_runs SET state=%s WHERE id=%s", (Jsonb(state), run_id))
 
 
+class RunMissing(ValueError):
+    pass
+
+
 def read(db, run_id, *, locked=False):
     row = db.execute("SELECT config,state FROM shadow_runs WHERE id=%s" + (" FOR UPDATE" if locked else ""),
                      (run_id,)).fetchone()
     if not row:
-        raise ValueError("Shadow run not found")
+        raise RunMissing("Shadow run not found")
     return row
 
 
@@ -133,9 +139,25 @@ def reserve_subscription_slots(db, requested):
         raise ValueError("Two supervised public wallet readers fit this workspace. Stop another subscription first.")
 
 
-def set_subscription(db, run_id, enabled):
+def control_version(db, run_id, state):
+    sequence = db.execute("""
+        SELECT max(seq) FROM shadow_journal WHERE run_id=%s AND kind IN
+        ('activated','pause','resume','gap','subscription_started','subscription_stopped','restored_paused')
+    """, (run_id,)).fetchone()[0]
+    facts = {key: state.get(key) for key in ("generation", "supervised", "paused", "gap", "floor_ms",
+                                            "capacity_reached", "intent_limit", "disputes")}
+    return sha256(json.dumps([str(run_id), sequence, facts], sort_keys=True).encode()).hexdigest()
+
+
+def check_control(db, run_id, state, expected):
+    if expected is not None and expected != control_version(db, run_id, state):
+        raise ValueError("Control state changed. Inspect the current run before continuing.")
+
+
+def set_subscription(db, run_id, enabled, *, expected=None):
     db.execute("SELECT pg_advisory_xact_lock(81074021)")
     cfg, state = read(db, run_id, locked=True)
+    check_control(db, run_id, state, expected)
     if cfg["source"] != "public":
         raise ValueError("Supervision requires a public Shadow run")
     if bool(state.get("supervised")) == enabled:
@@ -155,10 +177,11 @@ def set_subscription(db, run_id, enabled):
     return state
 
 
-def subscribe(run_id, enabled):
+def subscribe(run_id, enabled, *, expected=None, receipt=False):
     validate_mode()
     with connect() as db:
-        return set_subscription(db, run_id, enabled)
+        state = set_subscription(db, run_id, enabled, expected=expected)
+        return control_version(db, run_id, state) if receipt else state
 
 
 def activate_draft(draft_id, revision, *, supervised=False):

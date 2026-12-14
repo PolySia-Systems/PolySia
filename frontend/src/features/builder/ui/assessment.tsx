@@ -194,7 +194,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
             {row && (
               <>
                 <h3 className="mb-1">{outcomes[row.status]}</h3>
-                <p>{row.reason.split("\n")[0]}</p>
+                <p>{row.primary_reason}</p>
                 {sample && (
                   <p className="mt-2 text-muted-foreground text-caption">
                     {sample.stale ? "Stale · " : ""}

@@ -1,0 +1,123 @@
+"""Coalesce concurrent public reads without retaining quotes for execution."""
+
+import asyncio
+from concurrent.futures import Future
+from decimal import Decimal, DecimalException, ROUND_DOWN
+from threading import Lock
+
+from polymarket import PolymarketError
+
+from polysia.pricing import milliseconds, number
+from polysia.public_identity import decimal_text
+from polysia.shadow_store import now_ms
+
+
+_in_flight = {}
+_read_lock = Lock()
+
+
+async def public_read(client, method, **query):
+    """Share one in-flight SDK response and its arrival time across polling loops."""
+    key = (type(client), id(client.environment), method, tuple(sorted(query.items())))
+    while True:
+        with _read_lock:
+            shared = _in_flight.get(key)
+            if shared is None:
+                shared = Future()
+                # Cancelling one asyncio waiter cannot cancel this running producer.
+                shared.set_running_or_notify_cancel()
+                _in_flight[key] = shared
+                break
+        receipt = await asyncio.wrap_future(shared)
+        if receipt is not None:
+            return receipt
+        # The producer's poll was cancelled. A remaining caller still has its
+        # own SDK client and deadline, and can take over the abandoned read.
+
+    receipt = error = None
+    try:
+        request = getattr(client, method)(**query)
+        if method == "list_activity":
+            request = request.first_page()
+        receipt = await request, now_ms()
+        return receipt
+    except Exception as exc:
+        error = exc
+        raise
+    finally:
+        with _read_lock:
+            del _in_flight[key]
+        if error is not None:
+            shared.set_exception(error)
+        else:
+            shared.set_result(receipt)
+
+
+async def executable_book(client, row, *, allow_one_sided):
+    """Return observed liquidity and a scoped provider failure for one market."""
+    try:
+        async with asyncio.timeout(4):
+            market, _ = await public_read(client, "get_market", slug=row.slug)
+            if (
+                str(market.version) != "v2"
+                or market.condition_id != row.condition_id
+                or market.state.accepting_orders is not True
+                or market.state.closed is not False
+                or row.outcome_index not in (0, 1)
+            ):
+                return None, None
+            outcome = (market.outcomes.yes, market.outcomes.no)[row.outcome_index]
+            if outcome.position_id != row.asset_id or outcome.label != row.outcome:
+                return None, None
+            book, received = await public_read(client, "get_order_book", asset_id=row.asset_id)
+    except (TimeoutError, PolymarketError) as exc:
+        return None, "market evidence unavailable: " + type(exc).__name__
+
+    if book.asset_id != row.asset_id or book.condition_id != row.condition_id or not book.timestamp:
+        return None, None
+    if not allow_one_sided:
+        if not (book.asks or book.bids):
+            return None, "book has no executable two-sided depth"
+        if not book.asks:
+            return None, "no executable ask depth"
+        if not book.bids:
+            return None, "no executable bid depth"
+    return public_book_values(book, received)
+
+
+def public_book_values(book, received):
+    # The SDK decodes wire decimals. The matcher supports a narrower price,
+    # tick and size domain. Reject one unsupported quote before it reaches a run.
+    try:
+        tick = number(decimal_text(book.tick_size), maximum=Decimal(1), places=4)
+        number(decimal_text(book.min_order_size), places=2)
+        evidence = dict(
+            minimum=decimal_text(book.min_order_size),
+            tick=decimal_text(book.tick_size),
+            received_ms=received,
+            source_ms=milliseconds(book.timestamp),
+            hash=book.hash,
+        )
+        prices = {}
+        for name, levels in (("bid", book.bids), ("ask", book.asks)):
+            if not levels:
+                continue
+            level = levels[-1]
+            price = number(decimal_text(level.price), maximum=Decimal(1), places=4)
+            if price >= 1 or price % tick:
+                raise ValueError("price increment")
+            size = level.size
+            if (
+                not isinstance(size, Decimal)
+                or not size.is_finite()
+                or not 0 <= size <= Decimal("1000000000")
+            ):
+                raise ValueError("level size")
+            prices[name] = price
+            evidence[name] = format(price, "f")
+            evidence[name + "_size"] = format(size.quantize(Decimal(".01"), rounding=ROUND_DOWN), "f")
+        if "bid" in prices and "ask" in prices and prices["ask"] <= prices["bid"]:
+            raise ValueError("crossed book")
+    except ValueError, DecimalException, OverflowError:
+        return None, "market evidence unavailable: unsupported book price, increment or size"
+    return evidence, None

@@ -2,44 +2,40 @@
 
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
-from email.message import Message
-import json
+from fastapi.testclient import TestClient
 from tests.qa_database import database_enabled
 from tests.research_fixture import save_selection
 import unittest
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from polysia import workspace_api, discovery_data as data, discovery_schema as store, selection_review as review
-from polysia.workspace_http import WorkspaceError
+from polysia import web, discovery_data as data, discovery_schema as store, selection_review as review
+from polysia.errors import Failure, WorkspaceError
 
 
 ADDR = "0x" + "5" * 40
 T = datetime(2026, 3, 1, tzinfo=UTC)
 def saved(**edits):
-    return dict({"address":ADDR, "name":"Public fixture", "source":data.SOURCE, "period":"week",
+    return dict({"address":ADDR, "name":"Public fixture", "source":data.SOURCE, **data.STANDING_SOURCE, "period":"week",
                  "standing_scope":dict(data.PNL_RANK_SCOPE), "standing_observed_at":(T-timedelta(seconds=2)).isoformat(),
                  "standing_available":True, "standing_stale":False, "rank":12}, **edits)
 
 
 def observed(rank=12, **edits):
-    return dict({"rank":rank, "source":data.SOURCE, "observed_at":(T+timedelta(days=1)).isoformat(),
+    return dict({"rank":rank, "source":data.SOURCE, **data.STANDING_SOURCE, "observed_at":(T+timedelta(days=1)).isoformat(),
                  "available":True, "stale":False}, **edits)
 
 
 def request(address, *, fields=""):
-    handler = Mock(path="/api/selection-review?address="+address+fields)
-    handler.headers = Message()
-    handler.headers["Host"] = "127.0.0.1:19879"
-    workspace_api.handle(handler, "GET", "/api/selection-review")
-    status, _, body = handler.reply.call_args.args
-    return status, json.loads(body)
+    response = TestClient(web.application(), base_url="http://localhost").get(
+        "/api/selection-review?address=" + address + fields)
+    return response.status_code, response.json()
 
 
 class SelectionReview(unittest.TestCase):
     def test_strict_scope_and_dedicated_timestamp(self):
         for evidence, reason in [
-            (saved(source="Polymarket Gamma public profile"),"baseline_scope"),
+            (saved(source_id="gamma_profile"),"baseline_scope"),
             (saved(standing_scope=None),"baseline_scope"),
             (saved(standing_scope={**data.PNL_RANK_SCOPE,"category":"combos"}),"baseline_scope"),
             (saved(standing_scope={**data.PNL_RANK_SCOPE,"metric":"volume_rank"}),"baseline_scope"),
@@ -70,7 +66,7 @@ class SelectionReview(unittest.TestCase):
             (observed(None), "missing_evidence", "unranked", None),
             (observed(0), "missing_evidence", "current_contract", None),
             (observed(True), "missing_evidence", "current_contract", None),
-            (observed(4,source="other"), "missing_evidence", "current_contract", None),
+            (observed(4,source_version=1), "missing_evidence", "current_contract", None),
         ]
         for obs,state,reason,change in cases:
             with self.subTest(observation=obs):
@@ -98,14 +94,14 @@ class SelectionReview(unittest.TestCase):
         address = "0x" + uuid4().hex + "00abcdef"
         save_selection(saved(address=address))
         save_selection(saved(address=address, period="all", rank=99))
-        draft = store.save_draft(store.draft_definition(dict(id=str(uuid4()), revision=0, address=address,
-                               name="Selection qualification", budget_usd="50", entry_usd="5", policy='hold_to_resolution')))
+        draft = store.save_draft(dict(id=str(uuid4()), revision=0, address=address,
+                               name="Selection qualification", budget_usd="50", entry_usd="5", policy='hold_to_resolution'))
         run = activate_draft(draft["id"], 1)
         before = store.workspace()
         account = report(run, export=True)
         for obs,expected in [(observed(rank=10,observed_at=(datetime.now(UTC)+timedelta(seconds=1)).isoformat()),"rank_changed"),
-                             (WorkspaceError(503,"timeout"),"current_unavailable"),
-                             (WorkspaceError(502,"wallet mismatch"),"current_contract")]:
+                             (WorkspaceError(Failure.UNAVAILABLE,"timeout"),"current_unavailable"),
+                             (WorkspaceError(Failure.INCOMPATIBLE,"wallet mismatch"),"current_contract")]:
             with patch.object(data, "pnl_standing",side_effect=[obs]) as sdk:
                 status, result = request(address)
                 self.assertEqual(status,200)

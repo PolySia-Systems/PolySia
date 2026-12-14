@@ -29,24 +29,33 @@ export default {
   },
   forbidden: [
     {
-      name: "one-operation-owner",
-      severity: "error",
-      from: { path: clients },
-      module: { path: "^src/generated/.*\\.cjs$", numberOfDependentsMoreThan: 1 },
-    },
-    {
       name: "operation-runtime-at-boundary",
       severity: "error",
-      from: { path: "^src/", pathNot: clients },
-      to: { path: "^src/generated/.*\\.cjs$", dependencyTypesNot: ["type-only"] },
+      from: { path: "^src/", pathNot: [clients, "^src/generated/"] },
+      to: { path: "^src/generated/api/sdk\\.gen\\.ts$", dependencyTypesNot: ["type-only"] },
     },
-    { name: "no-cycle", severity: "error", from: {}, to: { circular: true } },
+    {
+      name: "named-sdk-imports",
+      severity: "error",
+      from: { path: clients },
+      to: { path: "^src/generated/api/sdk\\.gen\\.ts$", dynamic: true },
+    },
+    {
+      name: "no-cycle",
+      severity: "error",
+      from: { pathNot: "^src/generated/" },
+      to: { circular: true },
+    },
     { name: "resolve-every-import", severity: "error", from: {}, to: { couldNotResolve: true } },
     {
       name: "no-dead-modules",
       severity: "error",
       from: { path: root },
-      to: { reachable: false, path: "^src/", pathNot: [root, "\\.d\\.[cm]?ts$"] },
+      to: {
+        reachable: false,
+        path: "^src/",
+        pathNot: [root, "^src/generated/(?:checks/|api/index[.]ts$)", "\\.d\\.[cm]?ts$"],
+      },
     },
     {
       name: "feature-isolation",
@@ -70,9 +79,19 @@ export default {
       "^src/(?:domain|platform/navigation)/",
     ]),
     edge(feature + "data/", [feature + "(?:data|model)/", "^src/domain/"]),
-    edge(feature + "model/", [feature + "model/", "^src/(?:domain|generated)/"]),
+    edge(feature + "model/", [
+      feature + "model/",
+      "^src/domain/",
+      "^src/generated/api/types[.]gen[.]ts$",
+    ]),
     edge([platform + "preferences/", feature + "state/"], platform + "workspace/"),
-    edge(clients, ["^src/generated/", platform + "transport/"]),
+    edge(clients, ["^src/generated/api/(?:sdk|types)[.]gen[.]ts$", platform + "transport/"]),
+    edge(platform + "transport/", [
+      "^src/generated/api/(?:client/index|types[.]gen)[.]ts$",
+      "^src/generated/operations[.]json$",
+    ]),
+    edge("^src/generated/api/", "^src/generated/api/"),
+    edge(platform + "transport/values[.]ts$", modules + "@tanstack/react-query/"),
     edge(platform + "([^/]+)/", platform + "$1/"),
     edge("^src/workspace/", [
       "^src/workspace/",
@@ -82,7 +101,10 @@ export default {
       "^\\.\\./brand/",
     ]),
     edge("^src/financial/", shared),
-    edge("^src/domain/", ["^src/domain/", "^src/generated/"]),
+    edge("^src/domain/", [
+      "^src/domain/",
+      "^src/generated/(?:api/types[.]gen[.]ts|metrics[.]json)$",
+    ]),
     edge(platform + "workspace/", "^src/domain/"),
     edge(ui, ui),
     edge("^src/components/(?!ui/)", design),

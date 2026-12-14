@@ -5,7 +5,7 @@ import re
 from uuid import UUID
 
 from polysia.strategy_policy import EXIT_ON_LATER_SALE
-from polysia.shadow_cycle import number, timestamp
+from polysia.pricing import number, timestamp
 
 MAX_EVENTS = 64
 PRIORITY = ("Earliest receiver timestamp first. At equal receipt time, terminal evidence and clock "

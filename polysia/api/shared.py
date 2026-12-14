@@ -1,0 +1,243 @@
+"""Shared account commands carry their own receipts across optional report reads."""
+
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Query
+from pydantic import BeforeValidator, Field, model_validator
+
+from polysia import joint_forward, joint_period, joint_shadow, joint_source, joint_workspace
+from polysia.api.boundary import ERRORS, Operation, external, operation
+from polysia.api.runs import Day, Page, Run
+from polysia.errors import Failure, WorkspaceError, decode
+from polysia.research import Address, Identifier, Money, ObservationId, SavedRevision, Strict
+from polysia.shadow_period import bounds
+
+router = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Shared"])
+REPORTS = ("joint-forward-v1.schema.json", "joint-replay.schema.json")
+Mode = Literal["joint_shadow_replay", "joint_shadow_forward"]
+
+
+class Directory(Page):
+    mode: Mode = None
+
+
+class Member(Strict):
+    revision: SavedRevision
+    leader: Address
+    name: str
+    budget_usd: Money
+    entry_usd: Money
+    policy: str
+
+
+class Summary(Strict):
+    id: Identifier
+    mode: Mode
+    members: dict[Identifier, Member]
+    start_ms: int
+
+
+class Accounts(Strict):
+    accounts: list[Summary]
+    next_cursor: str | None
+
+
+class Account(Strict):
+    shared_account_id: Identifier
+
+
+class Period(Account):
+    first: Annotated[Day, Field(alias="from")]
+    through: Day
+
+    @model_validator(mode="after")
+    def dates(self):
+        bounds(self.first, self.through)
+        return self
+
+
+Draft = Annotated[
+    tuple[Identifier, SavedRevision], BeforeValidator(lambda v: tuple(v) if isinstance(v, list) else v)
+]
+
+
+class Start(Account):
+    drafts: Annotated[list[Draft], Field(min_length=2, max_length=2)]
+    cash: Money
+
+
+class Forward(Start):
+    asset_cap_usd: Money
+
+
+class Recording(Start):
+    source: Identifier
+    window: ObservationId
+
+
+class Replay(Start):
+    start_ms: Annotated[int, Field(gt=0, le=8640000000000000)]
+    tape: Annotated[str, Field(min_length=1, max_length=262144)]
+
+
+class Observed(Account):
+    version: ObservationId
+
+
+class MemberControl(Observed):
+    member: Identifier
+
+
+class Step(Observed):
+    step_id: Identifier
+    compact: bool = False
+
+
+class Progress(Observed):
+    finished: bool
+
+
+class Receipt(Account):
+    outcome: Literal["committed", "unchanged"]
+    current: (
+        Progress
+        | Annotated[dict, Field(json_schema_extra={"anyOf": [{"$ref": ref} for ref in REPORTS]})]
+        | None
+    )
+    step_id: Identifier = None
+    decision: str = None
+
+
+def current(account_id):
+    report = joint_shadow.report(account_id)
+    return dict(report, version=joint_shadow.state_version(report["state"]))
+
+
+def receipt(account_id, result, *, compact=False):
+    # The acknowledged SQL transaction is independent of this later snapshot.
+    try:
+        if compact:
+            state, done = joint_workspace.replay_progress(account_id)
+            view = Progress(
+                shared_account_id=str(account_id), version=joint_shadow.state_version(state), finished=done
+            ).model_dump()
+        else:
+            view = current(account_id)
+    except Exception:
+        view = None
+    return Receipt(shared_account_id=str(account_id), current=view, **result)
+
+
+def commit(command, *args, **kwargs):
+    try:
+        return command(*args, **kwargs)
+    except joint_shadow.SharedAccountMissing:
+        raise
+    except ValueError as exc:
+        raise WorkspaceError(
+            Failure.CONFLICT, "Check the selected inputs, version and account holds."
+        ) from exc
+
+
+@router.get("/joint-source", **operation("jointSource", responses=external("recorded-source.schema.json")))
+def source(query: Annotated[Run, Query()]):
+    return joint_source.preview(UUID(query.run))
+
+
+@router.get("/joint-list", **operation("jointList", response_model=Accounts))
+def accounts(query: Annotated[Directory, Query()]):
+    try:
+        return joint_workspace.listing(query.model_dump(exclude_none=True))
+    except ValueError as exc:
+        raise WorkspaceError(Failure.INVALID, "Invalid shared directory cursor.") from exc
+
+
+@router.get("/joint-report", **operation("jointReport", responses=external(*REPORTS)))
+def report(query: Annotated[Account, Query()]):
+    return current(UUID(query.shared_account_id))
+
+
+@router.get("/joint-period", **operation("jointPeriod", responses=external("joint-period-v1.schema.json")))
+def period(query: Annotated[Period, Query()]):
+    return joint_period.report(UUID(query.shared_account_id), query.first, query.through)
+
+
+@router.post("/joint-start", **operation("jointStart", "activate", limit=790528, response_model=Receipt))
+def start(body: Recording | Replay):
+    key = UUID(body.shared_account_id)
+    if isinstance(body, Recording):
+        result = commit(
+            joint_shadow.create,
+            key,
+            body.drafts,
+            body.cash,
+            None,
+            None,
+            recorded=(UUID(body.source), body.window),
+            receipt=True,
+        )
+    else:
+        if len(body.tape.encode()) > 262144:
+            raise WorkspaceError(Failure.INVALID, "Replay file exceeds 256 KiB.")
+        events = decode(body.tape)
+        try:
+            result = commit(
+                joint_shadow.create, key, body.drafts, body.cash, body.start_ms, events, receipt=True
+            )
+        except (KeyError, TypeError, ArithmeticError, AttributeError) as exc:
+            raise WorkspaceError(Failure.INVALID, "Check the replay observations.") from exc
+    return receipt(key, result)
+
+
+@router.post("/joint-forward-start", **operation("jointForwardStart", "activate", response_model=Receipt))
+def forward(body: Forward):
+    key = UUID(body.shared_account_id)
+    return receipt(
+        key, commit(joint_forward.create, key, body.drafts, body.cash, body.asset_cap_usd, receipt=True)
+    )
+
+
+@router.post("/joint-step", **operation("jointStep", "step", response_model=Receipt))
+def step(body: Step):
+    key = UUID(body.shared_account_id)
+    return receipt(key, commit(joint_workspace.step, key, body.version, body.step_id), compact=body.compact)
+
+
+def control(body, action):
+    key = UUID(body.shared_account_id)
+    result = commit(joint_shadow.control, key, action, getattr(body, "member", None), expected=body.version)
+    return receipt(key, {"outcome": result["outcome"]})
+
+
+@router.post("/joint-release", **operation("jointRelease", "control", response_model=Receipt))
+def release(body: Observed):
+    return control(body, "release")
+
+
+@router.post("/joint-pause", **operation("jointPause", "control", response_model=Receipt))
+def pause(body: MemberControl):
+    return control(body, "pause")
+
+
+@router.post("/joint-resume", **operation("jointResume", "control", response_model=Receipt))
+def resume(body: MemberControl):
+    return control(body, "resume")
+
+
+def subscription(body, enabled):
+    key = UUID(body.shared_account_id)
+    state = commit(joint_forward.subscribe, key, enabled, expected=body.version)
+    return receipt(
+        key, {"outcome": "unchanged" if joint_shadow.state_version(state) == body.version else "committed"}
+    )
+
+
+@router.post("/joint-supervise", **operation("jointSupervise", "control", response_model=Receipt))
+def supervise(body: Observed):
+    return subscription(body, True)
+
+
+@router.post("/joint-unsupervise", **operation("jointUnsupervise", "control", response_model=Receipt))
+def unsupervise(body: Observed):
+    return subscription(body, False)

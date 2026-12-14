@@ -13,9 +13,9 @@ from uuid import uuid4
 from psycopg import sql
 
 from polysia import discovery_data as data, discovery_schema as store, explore
-from polysia import graphical, shadow_store, workspace_api
+from polysia import graphical, shadow_store
 from polysia.foundation import connect
-from polysia.workspace_http import WorkspaceError
+from polysia.errors import Failure, WorkspaceError
 
 
 WALLET = "0x" + "4"*40
@@ -46,7 +46,7 @@ class ResearchDecisions(unittest.TestCase):
               *(datetime.fromtimestamp((NOW+offset)/1000, UTC).isoformat() for offset in (-30001, -1, 1)))),
         ):
             with self.subTest(state=state, entry=entry):
-                verdict, reason, quote = explore.evaluate_sample(state, entry, "hold_to_resolution", NOW)
+                verdict, reason, quote, _, _ = explore.evaluate_sample(state, entry, "hold_to_resolution", NOW)
                 self.assertEqual(verdict, status)
                 self.assertIsNone(quote)
                 for fact in facts:
@@ -59,7 +59,7 @@ class ResearchDecisions(unittest.TestCase):
             for age, expected in ((-1, "insufficient_evidence"), (30_000, "observed_fit"),
                                   (30_001, "insufficient_evidence")):
                 with self.subTest(policy=policy, age=age):
-                    status, _, quote = explore.evaluate_sample(state, "5", policy, NOW + age)
+                    status, _, quote, _, _ = explore.evaluate_sample(state, "5", policy, NOW + age)
                     self.assertEqual(status, expected)
                     self.assertEqual(quote is not None, age == 30_000)
 
@@ -96,7 +96,7 @@ class ResearchDecisions(unittest.TestCase):
     def test_decision_records_spread_separately_from_adverse_price_and_fee(self):
         state = dict(sample(ask="0.9980", bid="0.9920", ask_size="2.73", depth="2.73", tick="0.0001"),
                      outcome="No",price="0.9962")
-        status, reason, quote = explore.evaluate_sample(state,"4.18","hold_to_resolution",NOW)
+        status, reason, quote, _, _ = explore.evaluate_sample(state,"4.18","hold_to_resolution",NOW)
         self.assertEqual((status,quote),("no_match",None))
         for fact in ("Leader buy · No", "bid 0.9920", "ask 0.9980 USD/share (2.73 shares)",
                      "spread 0.0060 USD/share", "Ask minus leader 0.0018 USD/share",
@@ -108,13 +108,13 @@ class ResearchDecisions(unittest.TestCase):
         book = state["book"]
         del book["bid"],book["bid_size"]
         for policy, expected in (("hold_to_resolution","insufficient_evidence"),("exit_on_later_sale","observed_fit")):
-            status, reason, _ = explore.evaluate_sample(state,"5",policy,NOW)
+            status, reason, _, _, _ = explore.evaluate_sample(state,"5",policy,NOW)
             self.assertEqual(status,expected)
             for fact in ("bid unavailable","ask 0.5 USD/share (20 shares)","spread unavailable"):
                 self.assertIn(fact,reason)
         for levels, known in ((dict(bid="0.39",bid_size="3.00"),"bid 0.39 USD/share (3.00 shares)"),
                               ({},"bid unavailable")):
-            status,reason,quote = explore.evaluate_sample(dict(state,book=None,observed_levels=levels),
+            status,reason,quote, _, _ = explore.evaluate_sample(dict(state,book=None,observed_levels=levels),
                                                          "5","exit_on_later_sale",NOW)
             self.assertEqual((status,quote),("insufficient_evidence",None))
             for fact in (known,"ask unavailable","spread unavailable","Ask minus leader unavailable"):
@@ -137,7 +137,7 @@ class ResearchDecisions(unittest.TestCase):
 
     def test_quote_uses_rounded_size_and_fee_only_for_an_observed_fit(self):
         quote = sample(ask="0.3999", tick="0.0001", bid="0.39", depth="5.00", ask_size="5.00")
-        status, _, entry = explore.evaluate_sample(quote, "2.03", "exit_on_later_sale", NOW)
+        status, _, entry, _, _ = explore.evaluate_sample(quote, "2.03", "exit_on_later_sale", NOW)
         self.assertEqual(status, "observed_fit")
         self.assertEqual(entry, dict(ask_usd_per_share="0.3999",
                                     source_at=datetime.fromtimestamp((NOW-60)/1000, UTC).isoformat(),
@@ -158,7 +158,7 @@ class ResearchDecisions(unittest.TestCase):
     def test_shortlist_starts_with_full_capacity_under_either_policy(self):
         for policy in ("hold_to_resolution", "exit_on_later_sale"):
             body = dict(addresses=[WALLET],budget_usd="500",entry_usd="5",policy=policy)
-            with self.subTest(policy=policy), patch.object(explore, "market_sample", side_effect=WorkspaceError(503,"Unavailable")):
+            with self.subTest(policy=policy), patch.object(explore, "market_sample", side_effect=WorkspaceError(Failure.UNAVAILABLE,"Unavailable")):
                 capacity = explore.shortlist(body, illustrations=True)["entry_capacity"]
                 self.assertEqual(capacity, dict(basis="initial_budget", spendable_usd="500.00",
                                                 entry_usd="5.00", cash_allowances=100, hold=None,
@@ -168,7 +168,7 @@ class ResearchDecisions(unittest.TestCase):
         body = dict(addresses=[WALLET,"0x"+"7"*40],budget_usd="10",entry_usd="2",policy="hold_to_resolution")
         def read(address,_):
             if address==WALLET:
-                raise WorkspaceError(503,"Unavailable")
+                raise WorkspaceError(Failure.UNAVAILABLE,"Unavailable")
             return dict(sample_size=0,more=False,book=None,stale=False,reason="No buy in the sampled activity.")
         with patch.object(explore,"market_sample",side_effect=read), patch.object(explore,"capture_if_available",return_value=None):
             r=explore.shortlist(body, illustrations=True)
@@ -202,7 +202,7 @@ class ResearchDecisions(unittest.TestCase):
 
 @unittest.skipUnless(database_enabled("POLYSIA_TEST_DATABASE"),"requires a disposable PostgreSQL workspace")
 class ResearchPersistence(unittest.TestCase):
-    def test_bind_save_replay_edit_hide_and_preferences(self):
+    def setUp(self):
         schema=sql.Identifier("research_test_"+uuid4().hex)
         with connect() as db:
             db.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
@@ -217,87 +217,145 @@ class ResearchPersistence(unittest.TestCase):
             with connect() as db:
                 db.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(schema))
         self.addCleanup(cleanup)
-        with patch.object(store,"connect",scoped):
-            with scoped() as db:
-                store.create_schema(db)
-                shadow_store.create_schema(db)
-            now=datetime.now(UTC)
-            evidence=dict(address=WALLET,family="predictions",name="Same display",period="week",rank=7,
-                          source=data.SOURCE,pnl="10",volume="0",observed_at=(now-timedelta(seconds=4)).isoformat(),stale=False)
-            old=store.capture(evidence,"standing")
-            self.assertEqual(old,store.capture(evidence,"standing"))
-            arg=dict(address=WALLET,family="predictions",period="week",observation_id=old)
-            for change in (dict(family="perps"),dict(address="0x"+"3"*40),dict(period="all"),dict(rank=2)):
-                with self.assertRaises(WorkspaceError):
-                    store.save_observation(arg|change)
-            newer=store.capture(dict(evidence,rank=8,observed_at=(now-timedelta(seconds=2)).isoformat()),"standing")
+        self.scoped = scoped
+        self.enterContext(patch.object(store, "connect", scoped))
+        with scoped() as db:
+            store.create_schema(db)
+            shadow_store.create_schema(db)
+
+    def test_projection_metadata_rejects_duplicate_missing_and_extra_names(self):
+        from polysia.projections import projected
+        from polysia.research import SelectionReceipt
+        columns = "'predictions' AS family, 'x' AS address, 1 AS revision, true AS visible"
+        with self.scoped() as db:
+            for extra in ("", ", 'a' AS name, 'b' AS name", ", 'a' AS name, 'b' AS extra"):
+                with self.subTest(extra=extra), self.assertRaises(ValueError):
+                    projected(db, SelectionReceipt, "SELECT "+columns+extra)
+            row = projected(db, SelectionReceipt, "SELECT 'label' AS name, "+columns).fetchone()
+            self.assertEqual(row["name"], "label")
+
+    def test_capture_admission_under_pressure_and_ties(self):
+        now = datetime.now(UTC)
+        earlier = now - timedelta(seconds=2)
+        newer = earlier + timedelta(seconds=1)
+        with self.scoped() as db:
+            db.execute("""
+                INSERT INTO discovery_observations
+                SELECT lpad(to_hex(i),64,'0'), 'predictions', %s, 'standing', 'month', %s, '{}'::jsonb
+                FROM generate_series(1,512) AS i
+            """, (WALLET,newer))
+        evidence = dict(address=WALLET, family="predictions", observed_at=earlier.isoformat(),
+                        name="Sample", period="week", rank=2)
+        for kind in ("standing", "budget"):
+            self.assertIsNone(store.capture(evidence, kind))
+        state = sample()
+        state.update(observed_at=earlier.isoformat(), source=explore.SAMPLE)
+        instant = int(earlier.timestamp()*1000)
+        state["trade_at"] = earlier.isoformat()
+        state["book"].update(received_ms=instant, source_ms=instant)
+        with patch.object(explore, "market_sample", return_value=state):
+            result = explore.shortlist(dict(addresses=[WALLET],budget_usd="50",entry_usd="5",
+                                             policy="hold_to_resolution"),illustrations=True)["results"][0]
+        self.assertEqual(result["reason_code"], "not_retained")
+        self.assertEqual(result["sample"],state)
+        for key in ("entry_quote","observation_id","projection"):
+            self.assertIsNone(result[key])
+        tied = dict(evidence, observed_at=now.isoformat())
+        with ThreadPoolExecutor(4) as pool:
+            receipts = list(pool.map(lambda rank: store.capture(dict(tied,rank=rank),"standing"), [2,3,4,2]))
+        self.assertEqual(receipts[0],receipts[-1])
+        self.assertEqual(len(set(receipts)),3)
+        with self.scoped() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM discovery_observations").fetchone()[0],512)
+            self.assertEqual(db.execute("SELECT count(*) FROM discovery_observations WHERE id=ANY(%s)",
+                                        (receipts,)).fetchone()[0],3)
+        request = dict(family="predictions",address=WALLET,period="week",observation_id=max(receipts))
+        saved = store.save_observation(request)
+        with self.scoped() as db:
+            db.execute("DELETE FROM discovery_observations")
+        self.assertEqual(store.save_observation(request), saved)
+        with self.assertRaises(WorkspaceError):
+            store.save_observation(dict(request, observation_id=min(receipts)))
+
+    def test_bind_save_replay_edit_hide_and_preferences(self):
+        scoped = self.scoped
+        now=datetime.now(UTC)
+        evidence=dict(address=WALLET,family="predictions",name="Same display",period="week",rank=7,
+                      source=data.SOURCE,pnl="10",volume="0",observed_at=(now-timedelta(seconds=4)).isoformat(),stale=False)
+        old=store.capture(evidence,"standing")
+        self.assertEqual(old,store.capture(evidence,"standing"))
+        arg=dict(address=WALLET,family="predictions",period="week",observation_id=old)
+        for change in (dict(family="perps"),dict(address="0x"+"3"*40),dict(period="all"),dict(rank=2)):
             with self.assertRaises(WorkspaceError):
-                store.save_observation(arg)
-            arg["observation_id"]=newer
-            receipt=store.save_observation(arg)
-            self.assertEqual(store.save_observation(arg),receipt)
-            budget=dict(family="predictions",address=WALLET,policy="hold_to_resolution",budget_usd="50.00",
-                        entry_usd="2.50",status="insufficient_evidence",reason="No fresh book.",source="fixture",
-                        observed_at=now.isoformat(),book=None)
-            first_budget=store.capture(budget,"budget")
-            attach=dict(address=WALLET,revision=1,observation_id=first_budget)
-            with self.assertRaises(WorkspaceError):
-                store.save_budget_review(dict(attach,observation_id=newer))
-            attachment=store.save_budget_review(attach)
-            self.assertEqual(store.save_budget_review(attach),attachment)
-            second_budget=store.capture(dict(budget,entry_usd="5.00"),"budget")
-            with self.assertRaises(WorkspaceError):
-                store.save_budget_review(dict(attach,observation_id=second_budget))
-            attachment=store.save_budget_review(dict(attach,revision=attachment["revision"],observation_id=second_budget))
-            with scoped() as db:
-                db.execute("DELETE FROM discovery_observations WHERE kind='budget'")
-            latest=store.capture(dict(evidence,rank=10,observed_at=now.isoformat()),"standing")
-            self.assertEqual(store.save_observation(arg),attachment)
-            store.save_observation(dict(arg,observation_id=latest))
-            draft=store.save_draft(store.draft_definition(dict(id=str(uuid4()),revision=0,name="My simulation",
-                                    address=WALLET,budget_usd="25",entry_usd="5",policy="hold_to_resolution")))
-            with scoped() as db:
-                linked=shadow_store.create(db,leader=WALLET,budget=Decimal("25"),entry=Decimal("5"),policy="hold_to_resolution",
-                                           source="public",start_ms=NOW,draft=dict(id=draft["id"],revision=1,name=draft["name"]))
-            links=store.workspace()["linked_runs"]
-            self.assertEqual(links,[dict(run_id=str(linked),draft_id=draft["id"],draft_revision=1,address=WALLET,
-                                         name=draft["name"],source="public",start_ms=NOW)])
-            edit=dict(address=WALLET,family="predictions",revision=attachment["revision"],label="My label",note="Observe for one week.",visible=False)
-            store.edit_selection(edit)
-            with self.assertRaises(WorkspaceError):
-                store.edit_selection(dict(edit,visible=True))
-            same_address=store.capture(dict(evidence,family="combos"),"standing")
-            store.save_observation(dict(arg,family="combos",observation_id=same_address))
-            expired=store.capture(dict(evidence,period="day",observed_at=(now-timedelta(hours=1)).isoformat()),"standing")
-            with self.assertRaises(WorkspaceError):
-                store.save_observation(dict(arg,period="day",observation_id=expired))
-            self.assertEqual(workspace_api.initial_appearance(), "system")
-            settings=store.update_settings(dict(revision=0,preferences=dict(time_zone="Asia/Tehran",appearance="dark")))
-            self.assertEqual(workspace_api.initial_appearance(), "dark")
-            if (graphical.ROOT / "index.html").is_file():
-                from tests.test_owner_backup import readiness_server, request
-                with readiness_server() as port:
+                store.save_observation(arg|change)
+        newer=store.capture(dict(evidence,rank=8,observed_at=(now-timedelta(seconds=2)).isoformat()),"standing")
+        with self.assertRaises(WorkspaceError):
+            store.save_observation(arg)
+        arg["observation_id"]=newer
+        receipt=store.save_observation(arg)
+        self.assertEqual(store.save_observation(arg),receipt)
+        budget=dict(family="predictions",address=WALLET,policy="hold_to_resolution",budget_usd="50.00",
+                    entry_usd="2.50",status="insufficient_evidence",reason="No fresh book.",source="fixture",
+                    observed_at=now.isoformat(),book=None)
+        first_budget=store.capture(budget,"budget")
+        attach=dict(address=WALLET,revision=1,observation_id=first_budget)
+        with self.assertRaises(WorkspaceError):
+            store.save_budget_review(dict(attach,observation_id=newer))
+        attachment=store.save_budget_review(attach)
+        self.assertEqual(store.save_budget_review(attach),attachment)
+        second_budget=store.capture(dict(budget,entry_usd="5.00"),"budget")
+        with self.assertRaises(WorkspaceError):
+            store.save_budget_review(dict(attach,observation_id=second_budget))
+        attachment=store.save_budget_review(dict(attach,revision=attachment["revision"],observation_id=second_budget))
+        with scoped() as db:
+            db.execute("DELETE FROM discovery_observations WHERE kind='budget'")
+        latest=store.capture(dict(evidence,rank=10,observed_at=now.isoformat()),"standing")
+        self.assertEqual(store.save_observation(arg),attachment)
+        store.save_observation(dict(arg,observation_id=latest))
+        draft=store.save_draft(dict(id=str(uuid4()),revision=0,name="My simulation",
+                                address=WALLET,budget_usd="25",entry_usd="5",policy="hold_to_resolution"))
+        with scoped() as db:
+            linked=shadow_store.create(db,leader=WALLET,budget=Decimal("25"),entry=Decimal("5"),policy="hold_to_resolution",
+                                       source="public",start_ms=NOW,draft=dict(id=draft["id"],revision=1,name=draft["name"]))
+        links=store.workspace()["linked_runs"]
+        self.assertEqual(links,[dict(run_id=str(linked),draft_id=draft["id"],draft_revision=1,address=WALLET,
+                                     name=draft["name"],source="public",start_ms=NOW)])
+        edit=dict(address=WALLET,family="predictions",revision=attachment["revision"],label="My label",note="Observe for one week.",visible=False)
+        store.edit_selection(edit)
+        with self.assertRaises(WorkspaceError):
+            store.edit_selection(dict(edit,visible=True))
+        same_address=store.capture(dict(evidence,family="combos"),"standing")
+        store.save_observation(dict(arg,family="combos",observation_id=same_address))
+        expired=store.capture(dict(evidence,period="day",observed_at=(now-timedelta(hours=1)).isoformat()),"standing")
+        with self.assertRaises(WorkspaceError):
+            store.save_observation(dict(arg,period="day",observation_id=expired))
+        self.assertEqual(store.initial_appearance(), "system")
+        settings=store.update_settings(dict(revision=0,preferences=dict(time_zone="Asia/Tehran",appearance="dark")))
+        self.assertEqual(store.initial_appearance(), "dark")
+        if (graphical.ROOT / "index.html").is_file():
+            from tests.test_owner_backup import readiness_server, request
+            with readiness_server() as port:
+                code, html = request(port, "/")
+                self.assertEqual(code, 200)
+                self.assertIn(b'data-workspace-appearance="dark"', html)
+                with patch.object(store, "connect", side_effect=OSError):
                     code, html = request(port, "/")
                     self.assertEqual(code, 200)
-                    self.assertIn(b'data-workspace-appearance="dark"', html)
-                    with patch.object(store, "connect", side_effect=OSError):
-                        code, html = request(port, "/")
-                        self.assertEqual(code, 200)
-                        self.assertIn(b'data-workspace-appearance="system"', html)
-            store.update_settings(dict(revision=settings["revision"],preferences=dict(budget_usd="100")))
-            with self.assertRaises(WorkspaceError):
-                store.update_settings(dict(revision=settings["revision"],preferences=dict(time_zone="UTC")))
-            state=store.workspace()
-            saved=next(row for row in state["selections"] if row["family"]=="predictions")
-            self.assertEqual((saved["evidence"]["rank"],saved["label"],saved["visible"]),(8,"My label",False))
-            self.assertEqual(saved["first_budget_review"]["entry_usd"],"2.50")
-            self.assertEqual(saved["budget_review"]["entry_usd"],"5.00")
-            combo=next(row for row in state["selections"] if row["family"]=="combos")
-            self.assertNotIn("budget_review",combo)
-            hidden=store.edit_selection(dict(edit,revision=combo["revision"],family="combos"))
-            store.edit_selection(dict(edit,revision=hidden["revision"],family="combos",visible=True))
-            self.assertFalse(next(x for x in store.workspace()["selections"] if x["family"]=="predictions")["visible"])
-            self.assertTrue(next(x for x in store.workspace()["selections"] if x["family"]=="combos")["visible"])
-            self.assertEqual(len(state["selections"]),2)
-            self.assertEqual(state["preferences"]|{},dict(store.DEFAULT_PREFERENCES,time_zone="Asia/Tehran",appearance="dark",budget_usd="100.00"))
-            self.assertEqual(state["drafts"],[draft])
+                    self.assertIn(b'data-workspace-appearance="system"', html)
+        store.update_settings(dict(revision=settings["revision"],preferences=dict(budget_usd="100")))
+        with self.assertRaises(WorkspaceError):
+            store.update_settings(dict(revision=settings["revision"],preferences=dict(time_zone="UTC")))
+        state=store.workspace()
+        saved=next(row for row in state["selections"] if row["family"]=="predictions")
+        self.assertEqual((saved["evidence"]["rank"],saved["label"],saved["visible"]),(8,"My label",False))
+        self.assertEqual(saved["first_budget_review"]["entry_usd"],"2.50")
+        self.assertEqual(saved["budget_review"]["entry_usd"],"5.00")
+        combo=next(row for row in state["selections"] if row["family"]=="combos")
+        self.assertNotIn("budget_review",combo)
+        hidden=store.edit_selection(dict(edit,revision=combo["revision"],family="combos"))
+        store.edit_selection(dict(edit,revision=hidden["revision"],family="combos",visible=True))
+        self.assertFalse(next(x for x in store.workspace()["selections"] if x["family"]=="predictions")["visible"])
+        self.assertTrue(next(x for x in store.workspace()["selections"] if x["family"]=="combos")["visible"])
+        self.assertEqual(len(state["selections"]),2)
+        self.assertEqual(state["preferences"]|{},dict(store.DEFAULT_PREFERENCES,time_zone="Asia/Tehran",appearance="dark",budget_usd="100.00"))
+        self.assertEqual(state["drafts"],[draft])

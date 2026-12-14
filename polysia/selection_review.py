@@ -3,9 +3,10 @@
 from datetime import datetime
 
 from polysia import discovery_data as data
-from polysia.discovery_schema import PERIODS
+from typing import get_args
+from polysia.research import Period
 from polysia.foundation import connect
-from polysia.workspace_http import WorkspaceError
+from polysia.errors import Failure, WorkspaceError
 
 
 MESSAGES = {
@@ -54,10 +55,10 @@ def saved_comparison(address, saved_at, evidence):
                   context=None, baseline=prior, current=None, rank_change=None)
     scope = evidence.get("standing_scope")
     if (not isinstance(scope,dict) or scope.get("category") not in data.PREDICTION_CATEGORIES
-            or evidence.get("address") != address or evidence.get("source") != data.SOURCE or period not in PERIODS
+            or evidence.get("address") != address or not data.STANDING_SOURCE.items() <= evidence.items() or period not in get_args(Period)
             or scope != dict(data.PNL_RANK_SCOPE,category=scope["category"])):
         return finish(result, "missing_evidence", "baseline_scope")
-    result["context"] = dict(scope, source=data.SOURCE, period=period, unit="ordinal")
+    result["context"] = dict(scope, **data.STANDING_SOURCE, source=data.SOURCE, period=period, unit="ordinal")
     stamp = timestamp(evidence.get("standing_observed_at"))
     if not stamp or stamp > saved_at:
         return finish(result, "missing_evidence", "baseline_clock")
@@ -75,7 +76,7 @@ def compare(result, observation):
     current = {"rank":None, "observed_at":None}
     result = dict(result, current=current)
     stamp = timestamp(observation.get("observed_at"))
-    if observation.get("source") != result["context"]["source"] or not stamp:
+    if not data.STANDING_SOURCE.items() <= observation.items() or not stamp:
         return finish(result, "missing_evidence", "current_contract")
     current["observed_at"] = stamp.isoformat()
     rank = observation.get("rank")
@@ -110,12 +111,12 @@ def review(address):
         db.execute("SET TRANSACTION READ ONLY")
         row = db.execute("SELECT saved_at,evidence FROM discovery_selections WHERE family='predictions' AND address=%s", (address,)).fetchone()
     if not row:
-        raise WorkspaceError(404, "This trader has no saved selection.")
+        raise WorkspaceError(Failure.ABSENT, "This trader has no saved selection.")
     result = saved_comparison(address, *row)
     if "status" in result:
         return result
     try:
         current = data.pnl_standing(address, result["context"]["period"], result["context"]["category"])
     except WorkspaceError as error:
-        return finish(result, "missing_evidence", "current_unavailable" if error.status == 503 else "current_contract")
+        return finish(result, "missing_evidence", "current_unavailable" if error.kind is Failure.UNAVAILABLE else "current_contract")
     return compare(result, current)

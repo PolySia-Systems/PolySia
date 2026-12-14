@@ -1,123 +1,215 @@
-"""Loopback development service. The host publishes this through an SSH tunnel."""
+"""One local ASGI application for the installed workspace and detached core."""
 
-import json
-import os
-import signal
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Timer
-from time import monotonic
-from urllib.parse import urlsplit
+import asyncio
+from contextlib import asynccontextmanager
+from typing import Annotated, Literal
 
-from polysia import diagnostics, workspace_api
-from polysia.foundation import initialize_schema, status
-from polysia.graphical import serve_asset
+from fastapi import APIRouter, Depends, FastAPI, Request, Response, HTTPException as Refusal
+from pydantic import Field
+from starlette.exceptions import HTTPException
 
-
-STOP_BUDGET = 8.0  # Leave headroom before the container runtime sends KILL.
-
-
-class Handler(BaseHTTPRequestHandler):
-    # A client can open a socket without ever sending its request headers.
-    timeout = 4
-
-    def reply(self, status_code: int, content_type: str, body: bytes, *, etag=None):
-        diagnostics.http_result(status_code)
-        self.send_response(status_code)
-        reference = diagnostics.reference()
-        if reference:
-            self.send_header("Server-Timing", f"app;dur={(monotonic() - self.request_started) * 1000:.3f}")
-            self.send_header("X-PolySia-Reference", reference)
-        self.send_header("Content-Type", content_type)
-        if status_code != 304:
-            self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "public, no-cache" if etag else "no-store")
-        if etag:
-            self.send_header("ETag", etag)
-        if content_type.startswith("text/html"):
-            self.send_header("X-Frame-Options", "DENY")
-            self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_request(self, code="-", size="-"):
-        # Scoped diagnostics records the result without exporting request paths or peer addresses.
-        pass
-
-    def log_error(self, format, *args):
-        diagnostics.http_result(400)
-
-    def do_GET(self):
-        self.dispatch("GET")
-
-    def do_POST(self):
-        self.dispatch("POST")
-
-    def dispatch(self, method):
-        self.connection.settimeout(None)  # Body reads and backup transfers own their deadlines.
-        path = urlsplit(self.path).path
-        self.request_started = monotonic()
-        with diagnostics.operation("request", diagnostics.http_scope(path)):
-            self.route(method, path)
-
-    def route(self, method, path):
-        if path == "/operations/backup":
-            from polysia.backup_web import download
-            return download(self, method)
-        if method == "GET" and path == "/health":
-            state = status()
-            state["diagnostic"] = diagnostics.health_observation(state)
-            return self.reply(200 if state["ready"] else 503, "application/json", json.dumps(state).encode())
-        if workspace_api.handle(self, method, path):
-            return
-        if method == "GET" and serve_asset(self, path, appearance=workspace_api.initial_appearance):
-            return
-        self.reply(404, "text/plain; charset=utf-8", b"Page not found.")
+from polysia import (
+    backup_web,
+    diagnostics,
+    discovery_data,
+    discovery_schema,
+    foundation,
+    graphical,
+    perps,
+    release_request,
+)
+from polysia.api import research, runs, shared, wallets
+from polysia import joint_workspace
+from polysia.api.boundary import Diagnostic, ERRORS, Operation, operation, unmatched
+from polysia.initialize import initialize_schema
+from polysia.research import Strict
 
 
-class Server(ThreadingHTTPServer):
-    # server_close waits for accepted handlers before their last records are drained.
-    daemon_threads = False
-    timeout = 0.2
-    stopping = False
-
-    def stop(self, *_):
-        self.stopping = True
-
-    def verify_request(self, request, client_address):
-        return not self.stopping
+class Packages(Strict):
+    engine: Annotated[str | None, Field(alias="nautilus-trader")]
+    sdk: Annotated[str | None, Field(alias="polymarket-client")]
 
 
-def interrupted():
-    # The installed app is PID 1 in its own PID namespace. Exiting also stops
-    # a wedged matcher or dump child. Never infer rollback from a lost response.
+class Release(Strict):
+    source_revision: str | None
+    packages: Packages
+
+
+class Health(Strict):
+    application: Literal["polysia"]
+    environment: str | None
+    mode: Literal["shadow"]
+    live_enabled: Literal[False]
+    python: str
+    release: Release
+    ready: bool
+    monitoring_port: Annotated[int, Field(ge=1, le=65535)] = None
+    database: str | None = None
+    schema_version: Annotated[int | None, Field(alias="schema")] = None
+    error: str = None
+    components: list[str] = None
+    diagnostic: Diagnostic
+
+
+class ReleaseRequest(Strict):
+    id: Annotated[str, Field(pattern="^[a-f0-9]{32}$")]
+
+
+class Notice(Strict):
+    phase: Literal[*release_request.HOST_PHASES, "requested", "unconfigured"]
+    id: Annotated[str, Field(pattern="^[a-f0-9]{32}$")] = None
+    target: Annotated[str, Field(pattern="^[a-f0-9]{40}$")] = None
+    detail: str = None
+
+
+operations = APIRouter(route_class=Operation, responses=ERRORS)
+assets = APIRouter(route_class=Operation, include_in_schema=False)
+
+
+@operations.get("/health", **operation("health", response_model=Health, responses={503: {"model": Health}}))
+def health(response: Response):
+    state = foundation.status()
+    if not state["ready"]:
+        response.status_code = 503
+    return dict(state, diagnostic=diagnostics.health_observation(state))
+
+
+@operations.get("/api/release-status", **operation("releaseStatus", response_model=Notice))
+def release_status():
+    return release_request.notice()
+
+
+@operations.post("/api/release-request", **operation("requestRelease", "save", response_model=Notice))
+def request_release(body: ReleaseRequest):
+    return release_request.request(body.model_dump())
+
+
+@operations.post(
+    "/operations/backup",
+    **operation(
+        "prepareBackup",
+        "transfer",
+        limit=0,
+        response_class=Response,
+        responses={
+            200: {
+                "headers": {
+                    "X-Backup-SHA256": {
+                        "required": True,
+                        "schema": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                    },
+                    "Content-Length": {
+                        "required": True,
+                        "schema": {"type": "integer", "minimum": 1, "exclusiveMaximum": 268435456},
+                    },
+                    "X-Backup-Capacity-Warning": {"schema": {"type": "string"}},
+                    "Content-Disposition": {"required": True, "schema": {"type": "string"}},
+                    "Cache-Control": {
+                        "required": True,
+                        "schema": {"type": "string", "const": "private, no-store"},
+                    },
+                },
+                "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
+            }
+        },
+    ),
+)
+def backup():
+    return backup_web.download()
+
+
+def appearance():
+    return discovery_schema.initial_appearance
+
+
+@assets.get("/")
+def entry(request: Request, palette=Depends(appearance)):
+    return graphical.asset_response("/", request.app.state.assets, appearance=palette)
+
+
+@assets.get("/notices.txt")
+@assets.get("/assets/{filename}")
+def asset(request: Request, filename: str = ""):
+    return graphical.asset_response(
+        request.scope["path"],
+        request.app.state.assets,
+        appearance=None,
+        if_none_match=request.headers.get("if-none-match"),
+    )
+
+
+def public_provider(request: Request):
+    return request.app.state.provider
+
+
+async def providers(request: Request, factory=Depends(public_provider)):
+    sdk = discovery_data.sdk_factory.set(factory)
+    client = perps.current.set(getattr(request.app.state, "perps", None))
     try:
-        os.write(2, b"HTTP stop deadline exceeded. Diagnostics may be incomplete. "
-                    b"Read back saved state before retrying interrupted requests.\n")
+        yield
     finally:
-        os._exit(1)
+        perps.current.reset(client)
+        discovery_data.sdk_factory.reset(sdk)
 
 
-def serve(server, providers):
-    """Run the HTTP process through shutdown, including the final diagnostic drain."""
-    with server:
-        signal.signal(signal.SIGTERM, server.stop)
-        print(f"PolySia development HTTP service listening on port {server.server_port}. "
-              "Check /health for readiness.", flush=True)
-        # shutdown() would deadlock on the serving thread. Check TERM between accepts.
-        while not server.stopping:
-            server.handle_request()
-        # One deadline across handler joins, optional export and interpreter pool joins.
-        drain_by = monotonic() + STOP_BUDGET - 0.5
-        deadline = Timer(STOP_BUDGET, interrupted)
-        deadline.daemon = True
-        deadline.start()
-    # An optional sink must not consume the time needed to exit after a late response.
-    diagnostics.flush_before_exit(providers or (), timeout=max(0, min(3, drain_by - monotonic())))
+def application(*, installed=False, provider=None, assets_root=graphical.ROOT, sample=False):
+    @asynccontextmanager
+    async def lifespan(app):
+        sinks = ()
+        if installed:
+            from polysia.monitoring import enable
+
+            sinks = enable("polysia-app")
+            await asyncio.to_thread(initialize_schema)
+        app.state.perps = perps.PublicPerps() if provider is None and not sample else None
+        try:
+            yield
+        finally:
+            if app.state.perps:
+                await app.state.perps.client.aclose()
+            if installed:
+                joint_workspace.shutdown()
+                diagnostics.flush_before_exit(sinks or (), timeout=3)
+
+    app = FastAPI(
+        title="PolySia",
+        version="1",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        redirect_slashes=False,
+        exception_handlers={HTTPException: unmatched},
+    )
+    app.state.provider = provider
+    app.state.assets = assets_root
+    bindings, identities = set(), set()
+
+    def include(router, **options):
+        for route in router.routes:
+            for method in route.methods:
+                address = method, route.path
+                if address in bindings or route.include_in_schema and route.operation_id in identities:
+                    raise ValueError(f"Duplicate operation: {method} {route.path}")
+                bindings.add(address)
+                identities.add(route.operation_id)
+        app.include_router(router, **options)
+
+    include(assets)
+
+    async def isolated(request: Request):
+        if request.scope["endpoint"] not in (research.board, research.workspace):
+            raise Refusal(404)
+
+    include(research.router, dependencies=[Depends(isolated if sample else providers)])
+    if not sample:
+        include(research.public, dependencies=[Depends(providers)])
+        include(wallets.router, dependencies=[Depends(providers)])
+        include(runs.router)
+        include(shared.router)
+        include(operations)
+    return app
 
 
-if __name__ == "__main__":
-    from polysia.monitoring import enable
-    providers = enable("polysia-app")
-    initialize_schema()
-    serve(Server(("0.0.0.0", 8000), Handler), providers)
+def installed():
+    return application(installed=True)

@@ -4,6 +4,7 @@ import re
 from uuid import UUID
 
 from polysia.foundation import connect
+from polysia.errors import Failure, WorkspaceError
 
 
 RUN_PAGE_SIZE = 50
@@ -47,3 +48,19 @@ def read_page(cursor=None):
         run_id, config, _ = page[-1]
         next_cursor = f"{config['start_ms']}:{run_id}"
     return page, next_cursor
+
+
+def summary(run_id, config, state):
+    return {"id":str(run_id), "name":(config.get("draft") or {}).get("name") or "Replay",
+            "source":config["source"], "leader":config["leader"], "paused":state["paused"],
+            "gap":state["gap"], "started_ms":config["start_ms"], "last_poll_ms":state["last_poll_ms"]}
+
+
+def run_page(fields):
+    if set(fields) - {"cursor"}:
+        raise WorkspaceError(Failure.INVALID, "The run directory accepts one continuation cursor.")
+    try:
+        rows, following = read_page(fields.get("cursor"))
+    except ValueError as exc:
+        raise WorkspaceError(Failure.INVALID, "Invalid run directory cursor.") from exc
+    return {"runs":[summary(*row) for row in rows], "next_cursor":following}

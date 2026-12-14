@@ -1,9 +1,10 @@
+import { standingFacts, budgetFacts, rejection } from "./observations.ts"
 import { exerciseWorkbench } from "./substitution.ts"
 import { test, expect, type Page } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
-import type { Result as Workspace } from "../src/generated/workspace.cjs"
-import type { Result as Board } from "../src/generated/exploreBoard.cjs"
-import type { Request as Draft } from "../src/generated/draft.cjs"
+import type { WorkspaceResponse as Workspace } from "../src/generated/api/types.gen.ts"
+import type { ExploreBoardResponse as Board } from "../src/generated/api/types.gen.ts"
+import type { DraftData as Draft } from "../src/generated/api/types.gen.ts"
 const sample = "http://127.0.0.1:18791"
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
 async function setup(page: Page) {
@@ -24,6 +25,7 @@ async function setup(page: Page) {
     family: "predictions",
     saved_at: board.observed_at,
     evidence: {
+      ...standingFacts(board, { address, name, ...row }, address.slice(2).padStart(64, "0")),
       address,
       name,
       ...row,
@@ -86,6 +88,9 @@ async function setup(page: Page) {
               status: "insufficient_evidence",
               sample: null,
               observation_id: null,
+              projection: null,
+              primary_reason: "No verified activity.",
+              reason_code: "unavailable",
               entry_quote: null,
               reason: "No verified activity.",
             })),
@@ -142,6 +147,32 @@ test("a draft wallet and ordered comparison remain distinct across history and r
   await expect(page.getByRole("article")).toContainText(b.address)
   await expect(page.getByLabel("Draft name")).toHaveValue("Plan C")
 })
+test("a verified changed preview preserves typed inputs and requires review again", async ({
+  page,
+}) => {
+  const { saved, writes } = await setup(page)
+  const refusal = rejection("draft", "Preview changed")
+  refusal.diagnostic.reason = "preview_changed"
+  await page.route("**/api/draft", (r) => r.fulfill({ status: 400, json: refusal }), { times: 1 })
+  await page.goto("/?tool=builder")
+  await button(page, "Reopen").click()
+  const entry = page.getByLabel("Per entry · USD", { exact: true })
+  await entry.fill("7.5")
+  await button(page, "Preview draft").click()
+  const save = button(page, "Save inactive draft")
+  await save.click()
+  await expect(page.getByText(/preview is no longer current/)).toBeVisible()
+  await expect(entry).toHaveValue("7.5")
+  await expect(save).toBeDisabled()
+  expect(writes).toHaveLength(0)
+  saved.preview = "Current draft at $7.50"
+  await button(page, "Preview draft").click()
+  await expect(page.getByText(saved.preview, { exact: true })).toBeVisible()
+  await save.click()
+  await expect(page.getByText(/Inactive draft saved/)).toBeVisible()
+  expect(writes).toMatchObject([{ entry_usd: "7.50", preview: saved.preview }])
+})
+
 test("a late commit stays recoverable after negative readback, discard and navigation", async ({
   page,
 }) => {
@@ -271,6 +302,7 @@ test("public searches distinguish names and wallets and verify rules for just th
       json: {
         ...standing,
         source: "Polymarket Predictions Data API v2",
+        projection: standingFacts(board, b, "7".repeat(64)),
         rows: [b],
         address: b.address,
         observation_id: "7".repeat(64),
@@ -448,6 +480,13 @@ test("replacing the editor subtree keeps pending and invalid input bound to the 
   page,
 }, info) => {
   const { saved, writes } = await setup(page)
+  await page.route("**/api/preview", (route) =>
+    route.fulfill({ json: { preview: "Inactive draft at $7.25" } })
+  )
+  await page.route("**/api/draft", (route) => {
+    saved.preview = "Inactive draft at $7.25"
+    return route.fallback()
+  })
   await exerciseWorkbench(page, info, saved)
   expect(writes).toHaveLength(1)
 })
@@ -618,6 +657,7 @@ test("a reused decision ID cannot confirm different evidence or a different wall
     observation_id = "1".repeat(64)
   const plan = { budget_usd: "50.00", entry_usd: "5.00", policy: "hold_to_resolution" as const }
   const choice = {
+    ...budgetFacts(c.address, observed_at, "No verified activity."),
     ...plan,
     source,
     observed_at,
@@ -657,6 +697,9 @@ test("a reused decision ID cannot confirm different evidence or a different wall
             address,
             reason,
             status: choice.status,
+            primary_reason: reason,
+            reason_code: choice.reason_code,
+            projection: { ...choice, address, reason, primary_reason: reason },
             observation_id,
             entry_quote: null,
             sample: { source, observed_at, sample_size: 0, more: false, stale: false, book: null },
@@ -699,6 +742,7 @@ for (const kind of ["standing", "budget"] as const) {
         reason = "Insufficient activity"
       const reviewed = { ...a, pnl: "2.00" }
       const evidence = {
+        ...standingFacts(board, reviewed, observation_id),
         ...reviewed,
         observation_id,
         observed_at,
@@ -718,6 +762,7 @@ for (const kind of ["standing", "budget"] as const) {
       if (standing) data.selections.shift()
       const row = { ...original, name: a.name, address: a.address, evidence }
       const summary = {
+        ...budgetFacts(c.address, observed_at, reason),
         ...plan,
         status,
         reason,
@@ -748,6 +793,7 @@ for (const kind of ["standing", "budget"] as const) {
             address: a.address,
             observation_id,
             rows: [reviewed],
+            projection: evidence,
           },
         })
       })
@@ -773,6 +819,9 @@ for (const kind of ["standing", "budget"] as const) {
               {
                 address: c.address,
                 reason,
+                primary_reason: reason,
+                reason_code: summary.reason_code,
+                projection: summary,
                 status,
                 observation_id,
                 entry_quote: null,
@@ -1074,7 +1123,7 @@ test("the first denied draft keeps keyboard recovery reachable on a phone", asyn
   const finish = Promise.withResolvers<void>()
   await page.route("**/api/draft", async (r) => {
     await finish.promise
-    await r.fulfill({ status: 415, json: { error: "Unsupported input" } })
+    await r.fulfill({ status: 415, json: rejection("draft", "Unsupported input") })
   })
   await page.goto("/?tool=builder")
   await button(page, "Reopen").click()
@@ -1100,7 +1149,49 @@ test("a retained minimum must support the saved fit, independently for first and
 }) => {
   const { data, saved, c } = await setup(page)
   const record = data.selections.find((r) => r.address === saved.address)!
+  const at = record.saved_at
+  const seed = budgetFacts(c.address, at, "Sampled fit", "Sample")
+  const book = {
+    ask: "0.5",
+    depth: "5",
+    minimum: "1",
+    at,
+    minimum_cost: "0.505000",
+    bid: "0.49",
+    bid_size: "1.25",
+    ask_size: "5.00",
+    tick: "0.01",
+    source_ms: Date.parse(at),
+    received_ms: Date.parse(at),
+  }
+  const sample = {
+    ...seed.sample,
+    sample_size: 1,
+    book,
+    trade_at: at,
+    transaction: "0x" + "7".repeat(64),
+    condition: "0x" + "a".repeat(64),
+    outcome_index: 1,
+    outcome: "Yes",
+    side: "BUY" as const,
+    price: "0.50",
+    shares: "10",
+    asset: "11",
+  }
   const fit = {
+    ...seed,
+    sample,
+    reason_code: "fit" as const,
+    entry_quote: {
+      source_at: at,
+      ask_usd_per_share: "0.5",
+      requested_shares: "9.90",
+      gross_usd: "4.950",
+      assumed_fee_usd: "0.049500",
+      reserve_usd: "4.999500",
+      minimum_shares: "1",
+      ask_depth_shares: "5",
+    },
     policy: saved.policy,
     budget_usd: "41.25",
     entry_usd: saved.entry_usd,
@@ -1114,7 +1205,14 @@ test("a retained minimum must support the saved fit, independently for first and
   }
   const different = { ...fit, observation_id: "8".repeat(64) }
   const impossible = { ...fit, minimum_cost: "5.000000000000000001" }
-  const rejected = { ...different, status: "no_match" as const, minimum_cost: "99999.00" }
+  const rejected = {
+    ...different,
+    status: "no_match" as const,
+    reason_code: "minimum" as const,
+    sample: { ...sample, book: { ...book, minimum: "198000", minimum_cost: "99990.00" } },
+    entry_quote: null,
+    minimum_cost: "99990.00",
+  }
   const open = async () => {
     await page.goto("/?tool=library")
     await page.locator("summary").filter({ hasText: c.name }).click()
@@ -1136,8 +1234,14 @@ test("a retained minimum must support the saved fit, independently for first and
   for (const detail of await page.getByText("Recorded decision", { exact: true }).all())
     await detail.click()
   await expect(page.getByText("Minimum cost · 0.505000 USD")).toBeVisible()
-  await expect(page.getByText("Minimum cost · 99999.00 USD")).toBeVisible()
-  record.budget_review = { ...different, status: "insufficient_evidence", minimum_cost: null }
+  await expect(page.getByText("Minimum cost · 99990.00 USD")).toBeVisible()
+  record.budget_review = {
+    ...different,
+    ...seed,
+    entry_quote: null,
+    status: "insufficient_evidence",
+    minimum_cost: null,
+  }
   await open()
   await page.getByText("Recorded decision", { exact: true }).last().click()
   await expect(page.getByText("Minimum cost unavailable")).toBeVisible()
@@ -1146,7 +1250,7 @@ test("a retained minimum must support the saved fit, independently for first and
 test("ranking source and provider clock must belong to the requested board", async ({ page }) => {
   const { board, a } = await setup(page)
   for (const changed of [
-    { source: "Polymarket Perps leaderboard v1" },
+    { source_id: "perps_leaderboard" },
     { provider_at: "2026-12-13T14:32:18.001003Z" },
   ]) {
     await page.route(
@@ -1222,6 +1326,7 @@ for (const first of ["standing", "budget", "pending budget", "pending standing"]
           address: standingRow.address,
           observation_id: standing,
           rows: [standingRow],
+          projection: standingFacts(board, standingRow, standing),
         },
       })
     )
@@ -1251,6 +1356,19 @@ for (const first of ["standing", "budget", "pending budget", "pending standing"]
           results: addresses.map((address: string, i: number) => ({
             address,
             observation_id: i === addresses.length - 1 ? decision : "9".repeat(64),
+            primary_reason: "No verified activity.",
+            reason_code: "missing_book",
+            projection: {
+              ...budgetFacts(address, observed_at, "No verified activity.", market, more),
+              ...plan,
+              observation_id: i === addresses.length - 1 ? decision : "9".repeat(64),
+              market,
+              observed_at,
+              source: sampleSource,
+              status: "insufficient_evidence",
+              minimum_cost: null,
+              reason: "No verified activity.",
+            },
             status: "insufficient_evidence",
             entry_quote: null,
             reason: "No verified activity.",

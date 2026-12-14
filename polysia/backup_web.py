@@ -1,63 +1,64 @@
-"""Download a private database archive through the loopback owner workspace."""
+"""One private streaming transfer per application process."""
 
+import asyncio
+from contextlib import ExitStack
 import hashlib
-import json
 import subprocess
 from threading import BoundedSemaphore
-from time import monotonic
 
+from fastapi.responses import StreamingResponse
 import psycopg
 
 from polysia.backup import BackupBusy, archive
 from polysia.backup_capacity import capacity_warning
-from polysia.workspace_http import local_host, same_workspace_origin
+from polysia.errors import Failure, WorkspaceError
 
+
+WRITE_SECONDS = 10
+TRANSFER_SECONDS = 120
 DOWNLOAD = BoundedSemaphore(1)
 
 
-def reply_error(handler, status, message):
-    handler.reply(status, "application/json; charset=utf-8", json.dumps({"error":message}).encode())
+class Transfer(StreamingResponse):
+    def __init__(self, resources, stream, headers):
+        self.resources = resources
+        super().__init__(
+            iter(lambda: stream.read(65536), b""), media_type="application/octet-stream", headers=headers
+        )
+
+    async def __call__(self, scope, receive, send):
+        async def bounded(message):
+            async with asyncio.timeout(WRITE_SECONDS):
+                await send(message)
+
+        try:
+            async with asyncio.timeout(TRANSFER_SECONDS):
+                await super().__call__(scope, receive, bounded)
+        finally:
+            self.resources.close()
 
 
-def download(handler, method):
-    if method != "POST":
-        return reply_error(handler, 405, "Use the authorized POST /operations/backup request or the host backup command.")
-    if not same_workspace_origin(handler.headers, local_host(handler.headers)):
-        return reply_error(handler, 403, "Use the same local PolySia workspace to download a backup.")
-    if (handler.path != "/operations/backup" or handler.headers.get("Transfer-Encoding")
-            or handler.headers.get_all("Content-Length", []) != ["0"]):
-        return reply_error(handler, 400, "The backup request must have an empty body and no parameters.")
+def download():
     if not DOWNLOAD.acquire(blocking=False):
-        return reply_error(handler, 409, "A backup download is in progress. Try again after it finishes.")
-    sent = False
-    try:
-        with archive() as (stream, size):
+        raise WorkspaceError(Failure.CONFLICT, "A backup download is in progress.")
+    with ExitStack() as resources:
+        resources.callback(DOWNLOAD.release)
+        try:
+            stream, size = resources.enter_context(archive())
             checksum = hashlib.file_digest(stream, "sha256").hexdigest()
             stream.seek(0)
-            handler.send_response(200)
-            handler.send_header("Content-Type", "application/octet-stream")
-            handler.send_header("Content-Disposition", f'attachment; filename="polysia-{checksum}.sql"')
-            handler.send_header("X-Backup-SHA256", checksum)
-            handler.send_header("Cache-Control", "private, no-store")
-            handler.send_header("X-Content-Type-Options", "nosniff")
-            warning = capacity_warning(size)
-            if warning:
-                handler.send_header("X-Backup-Capacity-Warning", warning)
-            handler.send_header("Content-Length", str(size))
-            sent = True
-            handler.end_headers()
-            deadline = monotonic() + 120
-            while chunk := stream.read(65536):
-                remaining = deadline - monotonic()
-                if remaining <= 0:
-                    raise TimeoutError("Transfer deadline exceeded")
-                handler.connection.settimeout(min(10, remaining))
-                handler.wfile.write(chunk)
-    except BackupBusy as error:
-        reply_error(handler, 409, str(error))
-    except (OSError, psycopg.Error, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        handler.log_message("Backup interrupted (%s)", type(error).__name__)
-        if not sent:
-            reply_error(handler, 503, "Backup unavailable. Check storage, workspace compatibility and free space, then retry.")
-    finally:
-        DOWNLOAD.release()
+            headers = {
+                "Content-Disposition": f'attachment; filename="polysia-{checksum}.sql"',
+                "X-Backup-SHA256": checksum,
+                "Content-Length": str(size),
+                "Cache-Control": "private, no-store",
+            }
+            if warning := capacity_warning(size):
+                headers["X-Backup-Capacity-Warning"] = warning
+            return Transfer(resources.pop_all(), stream, headers)
+        except BackupBusy as error:
+            raise WorkspaceError(Failure.CONFLICT, str(error)) from None
+        except OSError, psycopg.Error, RuntimeError, ValueError, subprocess.SubprocessError:
+            raise WorkspaceError(
+                Failure.UNAVAILABLE, "Backup unavailable. Check storage and workspace readiness."
+            ) from None

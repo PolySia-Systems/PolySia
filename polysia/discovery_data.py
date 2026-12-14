@@ -2,19 +2,21 @@
 
 import asyncio
 from collections import OrderedDict
+from contextvars import ContextVar
 from concurrent.futures import Future
 from datetime import UTC, datetime
 from threading import BoundedSemaphore, Lock
 from time import monotonic
 
-from polymarket import AsyncPublicClient
+from polysia.public_sdk import public_client
 from polymarket.errors import PolymarketError, RateLimitError, RequestRejectedError, UnexpectedResponseError, UserInputError
 from pydantic import ValidationError
 
 from polysia import diagnostics
-from polysia.workspace_http import WorkspaceError
+from polysia.errors import Failure, WorkspaceError
 
 
+sdk_factory = ContextVar("sdk_factory", default=None)
 PAGE_SIZE = 12
 FRESH_SECONDS = 60
 MAX_STALE_SECONDS = 3600
@@ -26,13 +28,20 @@ _latest_read = {}
 _flights = {}
 SOURCE = "Polymarket Predictions Data API v2"
 PREDICTION_CATEGORIES = ("overall", "sports", "esports")
+STANDING_SOURCE = dict(source_id="data_standing", source_version=2)
 PNL_RANK_SCOPE = {"family":"predictions", "category":"overall", "metric":"pnl_rank"}
+
+
+def scope(key):
+    # Issued cursors, stale fallbacks and in-flight writes belong to the same provider.
+    factory = sdk_factory.get()
+    return (factory, *key) if factory and key is not None else key
 
 
 def fresh_cached_read(key):
     """Reuse a completed public observation without initiating another provider read."""
     with _lock:
-        item = _cache.get(key)
+        item = _cache.get(scope(key))
         if item and monotonic() - item[0] < FRESH_SECONDS:
             return dict(item[1])
     return None
@@ -40,6 +49,7 @@ def fresh_cached_read(key):
 
 def issued_continuation(prefix, cursor):
     """Only resume a cursor previously observed for this exact public query."""
+    prefix = scope(prefix)
     with _lock:
         now = monotonic()
         return any(key[:-1] == prefix and now - stamp <= MAX_STALE_SECONDS
@@ -50,24 +60,25 @@ def issued_continuation(prefix, cursor):
 def retry_pnl_projection(key, receipt, family):
     """Keep the other series available at its original observation time."""
     with _lock:
-        item = _cache.get(key)
+        item = _cache.get(scope(key))
         if item and item[1]["observed_at"] == receipt["observed_at"] and item[1]["points"] is receipt["points"]:
             item[1]["retry_projections"] = item[1].get("retry_projections", frozenset()) | {family}
 
 
-def remember_first_page(scope, shared_key, page):
+def remember_first_page(prefix, shared_key, page):
     """Issue a shared first page's cursor only to a caller that received that page."""
     with _lock:
-        item = _cache.get(shared_key)
+        item = _cache.get(scope(shared_key))
         if item and item[1]["observed_at"] == page["observed_at"]:
             # Both issuer and observation expire from the original capture time.
-            _cache[(*scope, None)] = (item[0], {"next_cursor": page["next_cursor"]})
-            _cache.move_to_end((*scope, None))
+            _cache[scope((*prefix, None))] = (item[0], {"next_cursor": page["next_cursor"]})
+            _cache.move_to_end(scope((*prefix, None)))
             if len(_cache) > 160:
                 _cache.popitem(last=False)
 
 
 def discard_rejected_continuation(prefix, cursor, *, shared_first=None):
+    prefix, shared_first = scope(prefix), scope(shared_first)
     with _lock:
         issuers = [key for key, (_, result) in _cache.items()
                    if (key[:-1] == prefix or key == shared_first) and result.get("next_cursor") == cursor]
@@ -75,10 +86,11 @@ def discard_rejected_continuation(prefix, cursor, *, shared_first=None):
             del _cache[key]
 
 
-def public_read(key, operation, *, source=SOURCE, provider="data", projection=None):
+def public_read(key, operation, *, source=SOURCE, provider="data", projection=None, reusable=None):
+    key = scope(key)
     with diagnostics.operation("provider", "public_read") as observation:
         try:
-            return _shared_read(key, operation, source, provider, observation, projection)
+            return _shared_read(key, operation, source, provider, observation, projection, reusable)
         except _AcquisitionUnavailable as error:
             # One failed provider request can affect callers with different usable evidence.
             with _lock:
@@ -90,13 +102,14 @@ def public_read(key, operation, *, source=SOURCE, provider="data", projection=No
             raise
 
 
-def _shared_read(key, operation, source, provider, observation, projection):
+def _shared_read(key, operation, source, provider, observation, projection, reusable):
     # Call sites own their normalization, so only matching operations may share a receipt.
-    flight_key = (key, operation.__code__)
+    flight_key = (sdk_factory.get(), provider, source, key, operation.__code__)
     with _lock:
         cached = _cache.get(key)
         if (cached and monotonic() - cached[0] < FRESH_SECONDS
-                and projection not in cached[1].get("retry_projections", ())):
+                and projection not in cached[1].get("retry_projections", ())
+                and (reusable is None or reusable(cached[1]))):
             _cache.move_to_end(key)
             observation.result("cache_hit")
             return cached[1]
@@ -109,7 +122,7 @@ def _shared_read(key, operation, source, provider, observation, projection):
             return deferred.result(timeout=14)
         except TimeoutError:
             observation.result("timeout")
-            raise WorkspaceError(503, "This public read is still in progress. Retry shortly.")
+            raise WorkspaceError(Failure.UNAVAILABLE, "This public read is still in progress. Retry shortly.")
     try:
         with diagnostics.operation("provider", "public_acquisition") as acquisition:
             try:
@@ -129,7 +142,7 @@ def _shared_read(key, operation, source, provider, observation, projection):
 
 class _AcquisitionUnavailable(WorkspaceError):
     def __init__(self, reason):
-        super().__init__(503, "Public data is temporarily unavailable. Please try again shortly.", reason)
+        super().__init__(Failure.UNAVAILABLE, "Public data is temporarily unavailable. Please try again shortly.", reason)
 
 
 def _read(key, operation, source, provider, observation):
@@ -138,8 +151,10 @@ def _read(key, operation, source, provider, observation):
         return _AcquisitionUnavailable(reason)
 
     token = object()
+    query = key[1:] if sdk_factory.get() else key
+    rate_scope = (sdk_factory.get(),provider) if sdk_factory.get() else provider
     with _lock:
-        if monotonic() < _retry_after.get(provider, 0):
+        if monotonic() < _retry_after.get(rate_scope, 0):
             raise unavailable("rate_limited")
         if not _capacity.acquire(blocking=False):
             raise unavailable("capacity")
@@ -152,8 +167,11 @@ def _read(key, operation, source, provider, observation):
 
     try:
         async def fetch():
-            async with asyncio.timeout(12), AsyncPublicClient() as client:
-                return await operation(client)
+            async with asyncio.timeout(12):
+                if provider == "perps":
+                    return await operation(None)
+                async with (sdk_factory.get() or public_client)() as client:
+                    return await operation(client)
 
         payload = asyncio.run(fetch())
         result = dict(payload, source=source, observed_at=datetime.now(UTC).isoformat(), stale=False)
@@ -167,30 +185,30 @@ def _read(key, operation, source, provider, observation):
         return result
     except RateLimitError as error:
         with _lock:
-            _retry_after[provider] = max(_retry_after.get(provider, 0), monotonic() + (error.retry_after or 30))
+            _retry_after[rate_scope] = max(_retry_after.get(rate_scope, 0), monotonic() + (error.retry_after or 30))
             raise unavailable("rate_limited")
     except UserInputError:
         observation.result("rejected")
-        if key[0] in ("board","profile-search","detail") and key[-1]:
-            discard_rejected_continuation(key[:-1], key[-1])
+        if query[0] in ("board","profile-search","detail") and key[-1]:
+            discard_rejected_continuation(query[:-1], query[-1])
         invalidate()
-        raise WorkspaceError(400, "The continuation cursor is invalid for this query. Reload the first page.")
+        raise WorkspaceError(Failure.INVALID, "The continuation cursor is invalid for this query. Reload the first page.")
     except RequestRejectedError as error:
-        if error.status == 400 and key[0] in ("board","profile-search","detail") and key[-1]:
-            discard_rejected_continuation(key[:-1], key[-1])
+        if error.status == 400 and query[0] in ("board","profile-search","detail") and key[-1]:
+            discard_rejected_continuation(query[:-1], query[-1])
             invalidate()
             observation.result("rejected")
-            raise WorkspaceError(409, "This cursor expired or changed. Reload the first page.")
+            raise WorkspaceError(Failure.CONFLICT, "This cursor expired or changed. Reload the first page.")
         with _lock:
             raise unavailable()
     except WorkspaceError as error:
-        if error.status in (400, 404, 409, 502):
+        if error.kind is not Failure.UNAVAILABLE:
             invalidate()
         raise
     except (UnexpectedResponseError, ValidationError) as error:
         observation.result("incompatible_response")
         invalidate()
-        raise WorkspaceError(502, "The provider response is incompatible with the expected public data contract.") from error
+        raise WorkspaceError(Failure.INCOMPATIBLE, "The provider response is incompatible with the expected public data contract.") from error
     except (TimeoutError, PolymarketError) as error:
         with _lock:
             raise unavailable("timeout" if isinstance(error,TimeoutError) else "provider_unavailable")
@@ -203,7 +221,7 @@ def _read(key, operation, source, provider, observation):
 
 def continuation(prefix, cursor):
     if cursor is not None and not issued_continuation(prefix,cursor):
-        raise WorkspaceError(409, "This continuation expired or belongs to another query. Reload the first page.")
+        raise WorkspaceError(Failure.CONFLICT, "This continuation expired or belongs to another query. Reload the first page.")
 
 
 def valid_cursor(cursor):
@@ -245,7 +263,7 @@ def pnl_standing(address, period, category="overall"):
         row = await client.get_trader_leaderboard_standing(user=address, category=category, window=period)
         if row and row.wallet.lower() != address:
             raise UnexpectedResponseError("Returned standing belongs to another wallet.")
-        return {"available": row is not None, "rank": row.pnl_rank if row else None,
+        return {**STANDING_SOURCE, "available": row is not None, "rank": row.pnl_rank if row else None,
                 "volume_rank": row.volume_rank if row else None, "pnl": format(row.pnl,"f") if row else None,
                 "volume": format(row.volume,"f") if row else None, "name": row.user_name if row else None}
 
@@ -271,22 +289,22 @@ def trader(address, period):
     try:
         board = pnl_standing(address, period)
     except WorkspaceError as error:
-        if error.status != 503:
+        if error.kind is not Failure.UNAVAILABLE:
             raise
         board = {}
         failures += 1
     try:
         stats = profile_stats(address)
     except WorkspaceError as error:
-        if error.status != 503:
+        if error.kind is not Failure.UNAVAILABLE:
             raise
         stats = {}
         failures += 1
 
     if not board.get("available") and not stats.get("available"):
         if failures:
-            raise WorkspaceError(503, "Wallet evidence is temporarily unavailable. Try again shortly.")
-        raise WorkspaceError(404, "Polymarket returned no standing or profile statistics for this address.")
+            raise WorkspaceError(Failure.UNAVAILABLE, "Wallet evidence is temporarily unavailable. Try again shortly.")
+        raise WorkspaceError(Failure.ABSENT, "Polymarket returned no standing or profile statistics for this address.")
     times = [value["observed_at"] for value in (board, stats) if value.get("available")]
     return {"address": address, "period": period, "name": board.get("name") or address,
             "rank": board.get("rank"), "volume_rank": board.get("volume_rank"),

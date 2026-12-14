@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from polymarket.models.data.activity import TradeActivity
-from polysia import foundation, shadow_public
+from polysia import foundation, public_books, shadow_public
 from polysia.shadow import report
 from polysia.shadow_cycle import control
 from polysia.shadow_store import append, create, now_ms
@@ -66,7 +66,7 @@ class PublicBookIdentity(unittest.IsolatedAsyncioTestCase):
     async def test_only_the_sampled_market_and_token_can_supply_levels(self):
         client = feed(21)
         row = (await client.list_activity(page_size=10).first_page()).items[0]
-        read = shadow_public.executable_book
+        read = public_books.executable_book
         levels, issue = await read(client, row, allow_one_sided=True)
         self.assertIsNone(issue)
         self.assertEqual(Decimal(levels["ask"]), Decimal(".40"))
@@ -90,7 +90,8 @@ class PublicBookIdentity(unittest.IsolatedAsyncioTestCase):
 class ColdBurst(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        foundation.initialize_schema()
+        from polysia.initialize import initialize_schema
+        initialize_schema()
 
     def test_complete_native_matches_and_clipped_page(self):
         for count, clipped in ((21,False),(64,False),(64,True),(21,True),(65,True)):
@@ -98,7 +99,7 @@ class ColdBurst(unittest.TestCase):
                 run = new_run()
                 client = feed(count,continuation=clipped)
                 started = monotonic()
-                with patch.object(shadow_public,"AsyncPublicClient",return_value=client):
+                with patch.object(shadow_public,"public_client",return_value=client):
                     receipt = shadow_public.poll(run)
                 duration = monotonic()-started
                 snap = report(run,export=True)
@@ -133,7 +134,7 @@ class ColdBurst(unittest.TestCase):
         for run, source in zip(runs, (trade, supplied), strict=True):
             client.list_activity.side_effect = lambda **_: Record(
                 first_page=AsyncMock(return_value=Record(items=[source], next_cursor=None)))
-            with patch.object(shadow_public, "AsyncPublicClient", return_value=client):
+            with patch.object(shadow_public, "public_client", return_value=client):
                 receipt = shadow_public.poll(run)
             self.assertEqual(receipt["decisions"], ["recorded"])
             snapshot = report(run, export=True)
@@ -153,7 +154,7 @@ class ColdBurst(unittest.TestCase):
                          source="public", start_ms=1_577_836_799_000)
         control(run, "resume")
         client = feed(2, continuation=True)
-        with patch.object(shadow_public, "AsyncPublicClient", return_value=client):
+        with patch.object(shadow_public, "public_client", return_value=client):
             first = shadow_public.poll(run)
             second = shadow_public.poll(run)
         self.assertEqual(second["decisions"], ["duplicate", "duplicate"])
@@ -190,7 +191,7 @@ class ColdBurst(unittest.TestCase):
             return await get_market(slug=slug)
 
         client.get_market.side_effect = partial_outage
-        with patch.object(shadow_public, "AsyncPublicClient", return_value=client):
+        with patch.object(shadow_public, "public_client", return_value=client):
             receipt = shadow_public.poll(run)
 
         snap = report(run, export=True)
@@ -222,7 +223,7 @@ class ColdBurst(unittest.TestCase):
                 timestamp=datetime.fromtimestamp(stamp+index+1, timezone.utc),
                 asks=[quote] if side=="BUY" else [], bids=[quote] if side=="SELL" else [],
                 min_order_size=1,tick_size=Decimal("0.01"),hash="side-"+side)
-            with patch.object(shadow_public,"AsyncPublicClient",return_value=client):
+            with patch.object(shadow_public,"public_client",return_value=client):
                 receipt = shadow_public.poll(run)
             self.assertEqual(receipt["decisions"], ["recorded"])
         # Redelivery changes decimal scale and available depth while the transaction is identical.
@@ -230,7 +231,7 @@ class ColdBurst(unittest.TestCase):
         client.list_activity.side_effect = lambda **_: Record(first_page=AsyncMock(
             return_value=Record(items=[repeat], next_cursor=None)))
         client.get_order_book.return_value.bids = [Record(price=Decimal(".390"), size=Decimal("5"))]
-        with patch.object(shadow_public, "AsyncPublicClient", return_value=client):
+        with patch.object(shadow_public, "public_client", return_value=client):
             self.assertEqual(shadow_public.poll(run)["decisions"], ["duplicate"])
         snap = report(run,export=True)
         self.assertEqual([intent["intent"]["side"] for intent in snap["intents"]], ["BUY","SELL"])
@@ -240,7 +241,7 @@ class ColdBurst(unittest.TestCase):
 
     def test_activity_outage_preserves_terminal_read_and_due_capital(self):
         run = new_run()
-        with patch.object(shadow_public, "AsyncPublicClient", return_value=feed(21)):
+        with patch.object(shadow_public, "public_client", return_value=feed(21)):
             shadow_public.poll(run)
         before = report(run, export=True)
         lot = before["state"]["lots"]["120"]
@@ -253,7 +254,7 @@ class ColdBurst(unittest.TestCase):
         failed.get_resolutions.return_value = [Record(
             condition_id=lot["condition"], status="resolved", payouts=[Decimal(1), Decimal(0)],
             was_disputed=False, last_updated_at=stamp, resolved_at=stamp)]
-        with patch.object(shadow_public, "AsyncPublicClient", return_value=failed):
+        with patch.object(shadow_public, "public_client", return_value=failed):
             with self.assertRaises(RuntimeError):
                 shadow_public.poll(run)
             gap = report(run, export=True)
@@ -276,7 +277,7 @@ class ColdBurst(unittest.TestCase):
         for late in (False, True):
             with self.subTest(previously_returned=late):
                 run = new_run()
-                with patch.object(shadow_public, "AsyncPublicClient", return_value=feed(21)):
+                with patch.object(shadow_public, "public_client", return_value=feed(21)):
                     shadow_public.poll(run)
                 entry = report(run)
                 held = entry["state"]["lots"]["120"]
@@ -287,7 +288,7 @@ class ColdBurst(unittest.TestCase):
                                   was_disputed=False, last_updated_at=stamp, resolved_at=stamp)
                 terminal = feed(0)
                 terminal.get_resolutions.return_value = [resolution(Decimal(1))]
-                with patch.object(shadow_public, "AsyncPublicClient", return_value=terminal):
+                with patch.object(shadow_public, "public_client", return_value=terminal):
                     if late:
                         shadow_public.poll(run)
                         due = report(run)["state"]["receivables"][0]["due_ms"]
@@ -316,7 +317,7 @@ class ColdBurst(unittest.TestCase):
         for case in ("challenge first", "challenge last", "after terminal, activity failed"):
             with self.subTest(case=case):
                 run = new_run()
-                with patch.object(shadow_public, "AsyncPublicClient", return_value=feed(21)):
+                with patch.object(shadow_public, "public_client", return_value=feed(21)):
                     shadow_public.poll(run)
                 before = report(run)["state"]
                 condition = before["lots"]["120"]["condition"]
@@ -329,7 +330,7 @@ class ColdBurst(unittest.TestCase):
 
                 terminal, challenge = claim("resolved", [1000000,0]), claim("challenged", None)
                 provider = feed(0)
-                with patch.object(shadow_public, "AsyncPublicClient", return_value=provider):
+                with patch.object(shadow_public, "public_client", return_value=provider):
                     if case.startswith("after"):
                         provider.get_resolutions.return_value = [terminal]
                         shadow_public.poll(run)
@@ -355,7 +356,7 @@ class ColdBurst(unittest.TestCase):
         from polymarket.models.data.resolutions import Resolution
 
         run = new_run()
-        with patch.object(shadow_public, "AsyncPublicClient", return_value=feed(21)):
+        with patch.object(shadow_public, "public_client", return_value=feed(21)):
             shadow_public.poll(run)
         before = report(run)["state"]
         condition = before["lots"]["120"]["condition"]
@@ -368,7 +369,7 @@ class ColdBurst(unittest.TestCase):
             return [Resolution.parse_response(raw)]
 
         provider.get_resolutions.side_effect = resolution
-        with patch.object(shadow_public, "AsyncPublicClient", return_value=provider):
+        with patch.object(shadow_public, "public_client", return_value=provider):
             shadow_public.poll(run)
             due = report(run)["state"]["receivables"][0]["due_ms"]
             raw["payouts"] = [1000000]
@@ -396,7 +397,7 @@ class ColdBurst(unittest.TestCase):
                 min_order_size="1", tick_size=".01", neg_risk=False, hash="off-grid-test"))
 
         client.get_order_book.side_effect = books
-        with patch.object(shadow_public, "AsyncPublicClient", return_value=client):
+        with patch.object(shadow_public, "public_client", return_value=client):
             receipt = shadow_public.poll(run)
         snap = report(run, export=True)
         self.assertEqual(len(snap["observations"]), 22)
@@ -409,7 +410,7 @@ class ColdBurst(unittest.TestCase):
 
     def test_ask_only_book_reports_missing_bid_for_two_sided_policy(self):
         client = feed(21)
-        with patch.object(shadow_public, "AsyncPublicClient", return_value=client):
+        with patch.object(shadow_public, "public_client", return_value=client):
             normal_book = client.get_order_book.side_effect
             async def no_bid(**query):
                 book = await normal_book(**query)
@@ -424,7 +425,7 @@ class ColdBurst(unittest.TestCase):
     def test_failed_markets_and_books_consume_attempt_budget(self):
         run = new_run()
         client = feed(64,misses=True)
-        with patch.object(shadow_public,"AsyncPublicClient",return_value=client):
+        with patch.object(shadow_public,"public_client",return_value=client):
             receipt = shadow_public.poll(run)
         self.assertFalse(receipt["clipped"])
         self.assertEqual(len(receipt["decisions"]),64)
@@ -442,7 +443,7 @@ class ColdBurst(unittest.TestCase):
                 # The real SDK deadline cancels this hung first page.
                 client.list_activity.side_effect = lambda **_: Record(first_page=lambda: asyncio.sleep(40))
             started = monotonic()
-            with patch.object(shadow_public,"AsyncPublicClient",return_value=client), self.assertRaises(RuntimeError):
+            with patch.object(shadow_public,"public_client",return_value=client), self.assertRaises(RuntimeError):
                 shadow_public.poll(run)
             duration = monotonic()-started
             snap = report(run,export=True)

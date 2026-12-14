@@ -5,7 +5,7 @@ import unittest
 
 from hypothesis import example, given, settings, strategies as st
 
-from polysia.shadow_cycle import executable_price, fixed_entry
+from polysia.pricing import executable_price, fixed_entry
 
 
 class ShadowProperties(unittest.TestCase):

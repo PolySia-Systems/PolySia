@@ -38,7 +38,8 @@ def trade(i, side, wallet, when, depth, asset="11"):
 class Forward(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        foundation.initialize_schema()
+        from polysia.initialize import initialize_schema
+        initialize_schema()
 
     def setUp(self):
         self.clock = now_ms()

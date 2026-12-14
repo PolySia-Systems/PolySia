@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import sys
+from uuid import uuid4
 
 
 def main():
@@ -48,7 +49,11 @@ def main():
     if (health.get("application") != "polysia" or health.get("environment") != args.project
             or health.get("mode") != "shadow" or health.get("ready") is not True or health.get("live_enabled") is not False):
         raise ValueError("Unexpected installation or readiness.")
-    result = call("POST", "/api/watch", {"address":cfg["trading_wallet"], "label":cfg["label"]})
+    address = cfg["trading_wallet"].lower()
+    existing = next((w for w in call("GET", "/api/watched")["wallets"] if w["address"] == address), None)
+    if existing and existing["label"] != cfg["label"].strip():
+        raise ValueError("Review and rename the existing bookmark explicitly.")
+    result = existing or call("POST", "/api/watch", {"id":str(uuid4()), "address":address, "label":cfg["label"]})
     if result.get("address") != cfg["trading_wallet"].lower() or result.get("label") != cfg["label"].strip():
         raise ValueError("Wallet bookmark response mismatch.")
     print("Public wallet bookmark saved. Read its provider report through the documented workspace API.")
@@ -58,4 +63,4 @@ if __name__ == "__main__":
     try:
         main()
     except (OSError, ValueError, UnicodeError):
-        sys.exit("Import failed. Check the public-only JSON, the SSH tunnel and the expected workspace.")
+        sys.exit("Import unconfirmed. Inspect the saved directory before retrying. Rename existing bookmarks explicitly.")

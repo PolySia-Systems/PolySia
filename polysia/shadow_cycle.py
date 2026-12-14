@@ -1,6 +1,6 @@
 """One bounded Shadow run. PostgreSQL owns approvals and cash, Nautilus owns matching."""
 
-from decimal import Decimal, ROUND_CEILING, ROUND_DOWN
+from decimal import Decimal
 from typing import NamedTuple
 from uuid import UUID, uuid4
 import re
@@ -11,33 +11,12 @@ from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.foundation import connect, validate_mode
 from polysia.public_identity import public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, ordinary_room, quarantined_future_sale, remember_omitted_sale
-from polysia.shadow_store import PollOwner, append, check_generation, now_ms, read, save
+from polysia.shadow_store import PollOwner, append, check_control, check_generation, control_version, now_ms, read, save
+
+from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS, executable_price, fee, fixed_entry, number, timestamp
 
 D = Decimal
-CENT = D("0.01")
-MICRO = D("0.000001")
-MAX_DELAY_MS = 30_000
-MAX_INTENTS = 64
 MAX_OBSERVATIONS = 512
-
-
-def fee(notional):
-    return (notional * D("0.01")).quantize(MICRO, rounding=ROUND_CEILING)
-
-
-def number(value, *, maximum=D("1000000000"), places=8, zero=False):
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,10}(?:\.[0-9]{1,8})?", value):
-        raise ValueError("Expected bounded decimal strings")
-    n = D(value)
-    if n > maximum or (not zero and n == 0) or n != n.quantize(D(1).scaleb(-places)):
-        raise ValueError("Number outside supported range or precision")
-    return n
-
-
-def timestamp(value):
-    if type(value) is not int or not 1 <= value < 3_900_000_000_000:
-        raise ValueError("Expected a positive epoch timestamp in milliseconds")
-    return value
 
 
 class CashShortfall(NamedTuple):
@@ -84,17 +63,11 @@ def cancel_unsent(db, run_id, state, reason, when, *, include_sale=False):
     append(db, run_id, kind, when, dict(intent_id=pending, reason=reason))
 
 
-class RunMissing(ValueError):
-    """The control target was absent at the locked read."""
-
-
-def control(run_id, action, replay_ms=None, reason=None, *, generation=None, public_only=False):
+def control(run_id, action, replay_ms=None, reason=None, *, generation=None, public_only=False, expected=None, receipt=False):
     validate_mode()
     with connect() as db:
-        try:
-            cfg, state = read(db, run_id, locked=True)
-        except ValueError as exc:
-            raise RunMissing("Shadow run not found") from exc
+        cfg, state = read(db, run_id, locked=True)
+        check_control(db, run_id, state, expected)
         if public_only and cfg["source"] != "public":
             raise ValueError("Use the explicit replay clock in the operator command for replay runs.")
         check_generation(state, generation)
@@ -117,7 +90,7 @@ def control(run_id, action, replay_ms=None, reason=None, *, generation=None, pub
         state["cursor_ms"] = when
         save(db, run_id, state)
         append(db, run_id, action, when, dict(reason=reason, floor_ms=state["floor_ms"]))
-        return state
+        return control_version(db, run_id, state) if receipt else state
 
 
 def resolution_conflict(details, payouts, outcome_index):
@@ -317,51 +290,6 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
         reason = decide(db, run_id, cfg, state, dict(event, received_ms=when), superseded)
         save(db, run_id, state)
         return journal_skip(db, run_id, event, reason) if reason else "recorded"
-
-
-def executable_price(event, book, *, one_sided):
-    side, when = event["side"], event["received_ms"]
-    if not book or not (event["source_ms"] <= book["received_ms"] <= when
-                        and 0 <= when - book["received_ms"] <= MAX_DELAY_MS
-                        and 0 <= book["received_ms"] - book["source_ms"] <= MAX_DELAY_MS):
-        return None, "missing or stale follower book timing"
-    tick = number(book["tick"], maximum=D(1), places=4)
-    executable = "ask" if side == "BUY" else "bid"
-    prices = {}
-    for field in ("bid", "ask"):
-        px, size = book.get(field), book.get(field + "_size")
-        if one_sided and px is None and size is None:
-            continue
-        if px is None or size is None:
-            return None, "incomplete follower book level"
-        value = number(px, maximum=D(1), places=4)
-        if value >= 1 or value % tick != 0:
-            return None, "invalid spread or price increment"
-        if number(size, places=2, zero=True) == 0:
-            if not one_sided:
-                return None, "book has no executable two-sided depth"
-            continue
-        prices[field] = value
-    if "bid" in prices and "ask" in prices and prices["bid"] >= prices["ask"]:
-        return None, "invalid spread or price increment"
-    if executable not in prices:
-        return None, "no executable " + executable + " depth"
-    if one_sided and when - book["source_ms"] > MAX_DELAY_MS:
-        return None, "missing or stale follower book timing"
-    leader_px = number(event["price"], maximum=D(1))
-    limit = prices[executable]
-    if (side == "BUY" and limit > leader_px) or (side == "SELL" and limit < leader_px):
-        return None, "price exceeds zero adverse deviation from leader"
-    return limit, None
-
-
-def fixed_entry(cap, limit):
-    size = (cap / (limit * D("1.01"))).quantize(CENT, rounding=ROUND_DOWN)
-    reserve = size * limit + fee(size * limit)
-    if reserve > cap:
-        size -= CENT
-        reserve = size * limit + fee(size * limit)
-    return size, reserve
 
 
 def resolution_value(shares, payout):

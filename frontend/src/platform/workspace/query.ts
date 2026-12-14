@@ -1,11 +1,13 @@
-import { checkEvidence, identical, observation } from "./evidence"
+import { validDecision } from "@/domain/decision"
+import { workspace as callWorkspace } from "@/generated/api/sdk.gen"
+import { identical } from "@/platform/transport/values"
+import { checkEvidence, observation } from "./evidence"
 import { queryOptions, replaceEqualDeep, type QueryClient } from "@tanstack/react-query"
-import * as workspace from "@/generated/workspace.cjs"
-import { read, ReadError } from "@/platform/transport/read"
-import { validOriginal, sampleSource } from "@/domain/ranking"
+import { policy, ReadError } from "@/platform/transport/client"
+import { validOriginal } from "@/domain/ranking"
 import { amounts, exact } from "@/domain/strategy"
 import { instant } from "@/domain/instant"
-export type ResearchWorkspace = workspace.Result
+export type ResearchWorkspace = import("@/generated/api/types.gen").WorkspaceResponse
 type Stored = ResearchWorkspace["drafts"][number]
 export type Selection = ResearchWorkspace["selections"][number]
 type Defaults = Pick<ResearchWorkspace, "period" | "revision" | "preferences">
@@ -97,7 +99,10 @@ function checkSnapshot(client: QueryClient, data: ResearchWorkspace, previous?: 
             b &&
             (s.family !== "predictions" ||
               !amounts(b) ||
-              b.source !== sampleSource ||
+              !validDecision(b, b.entry_usd, b.policy) ||
+              b.address !== s.address ||
+              b.sample.source !== b.source ||
+              b.sample.observed_at !== b.observed_at ||
               (b.minimum_cost === null
                 ? b.status !== "insufficient_evidence"
                 : exact(b.minimum_cost) === 0n ||
@@ -144,7 +149,7 @@ export const workspaceQuery = queryOptions({
   queryKey,
   queryFn: async ({ signal, client }): Promise<ResearchWorkspace> => {
     const number = ++started
-    const data = await read(workspace, {}, signal)
+    const data = (await callWorkspace({ ...policy(signal) })).data
     signal.throwIfAborted()
     reads.set(data, {
       number,

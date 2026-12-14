@@ -1,15 +1,15 @@
 """Loopback-only preview of the retained build. No database or provider calls."""
 
 import argparse
+import os
 from decimal import Decimal
 from hashlib import sha256
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import json
+from fastapi import Request
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 
-from polysia.graphical import serve_asset
-from polysia.workspace_http import local_host
+from polysia import server, web
+from polysia.api import research
+from polysia.errors import Failure, WorkspaceError
 
 # Fixed observations for exercising the transport and rendered product.
 SAMPLE = [
@@ -90,7 +90,8 @@ def board(query):
                     meaning="The Combos category publishes PnL only." if combos else
                     "Perps traded notional for this account and calendar window." if perps else
                     "Wallet share volume over the same provider window."))
-    return 200, dict(family=family, category=category, period=period, sort=sort, definitions=defs,
+    return 200, dict(source_id="perps_leaderboard" if perps else "data_standing", source_version=1 if perps else 2,
+                     family=family, category=category, period=period, sort=sort, definitions=defs,
                      rows=rows[12:] if cursor else rows[:12],
                      next_cursor=token if not cursor and len(rows) > 12 else None,
                      source="Polymarket Perps leaderboard v1" if perps else "Polymarket Predictions Data API v2",
@@ -100,48 +101,38 @@ def board(query):
                      "One ranking page. The total population is unknown."))
 
 
-class Preview(BaseHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
+def sample():
+    app = web.application(sample=True, assets_root=Path(os.environ.get("POLYSIA_SAMPLE_ASSETS", "frontend/dist")))
 
-    def reply(self, status, content_type, body, *, etag=None):
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
+    def palette(request: Request):
+        return request.headers.get("X-Sample-Appearance", "system")
 
-    def do_GET(self):
-        if not local_host(self.headers):
-            self.send_error(403)
-            return
-        url = urlsplit(self.path)
-        preferences = SETTINGS["preferences"]
-        mode = self.headers.get("X-Sample-Appearance", preferences["appearance"])
-        if serve_asset(self, url.path, self.server.assets, appearance=lambda: mode):
-            return
-        if url.path == "/api/workspace":
-            result = 200, dict(SETTINGS, preferences=dict(preferences, appearance=mode))
-        elif url.path == "/api/explore-board":
-            try:
-                result = board({k: v[0] for k, v in parse_qs(url.query).items()})
-            except KeyError:
-                result = 400, {"error": "Unsupported sample scope."}
-        else:
-            self.send_error(404)
-            return
-        status, data = result
-        self.reply(status, "application/json", json.dumps(data).encode())
+    def snapshot(request: Request):
+        return lambda: dict(SETTINGS, preferences=dict(SETTINGS["preferences"], appearance=palette(request)))
+
+    def rankings():
+        def load(**query):
+            status, result = board(query)
+            if status != 200:
+                raise WorkspaceError(Failure.CONFLICT if status == 409 else Failure.INVALID, result["error"])
+            return result
+        return load
+
+    def appearance(request: Request):
+        return lambda: palette(request)
+    app.dependency_overrides[web.appearance] = appearance
+    app.dependency_overrides[research.snapshot] = snapshot
+    app.dependency_overrides[research.rankings] = rankings
+    return app
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=18785)
+    parser.add_argument("--container", action="store_true")
     parser.add_argument("--assets", type=Path, default=Path("frontend/dist"))
     config = parser.parse_args()
+    os.environ["POLYSIA_SAMPLE_ASSETS"] = str(config.assets.resolve())
     if not (config.assets / "index.html").is_file():
-        parser.error("Build the frontend or provide the extracted installed assets.")
-    with ThreadingHTTPServer(("127.0.0.1", config.port), Preview) as server:
-        server.assets = config.assets.resolve()
-        print(f"Synthetic research preview at http://127.0.0.1:{config.port}/", flush=True)
-        server.serve_forever()
+        parser.error("Build the frontend first.")
+    server.launch("tests.discovery_preview:sample", address="0.0.0.0" if config.container else "127.0.0.1", port=config.port)

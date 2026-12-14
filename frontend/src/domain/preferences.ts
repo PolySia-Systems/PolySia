@@ -1,4 +1,4 @@
-type Workspace = import("@/generated/workspace.cjs").Result
+type Workspace = import("@/generated/api/types.gen").WorkspaceResponse
 export const modes = { system: "System", light: "Light", dark: "Dark" } satisfies Record<
   Workspace["preferences"]["appearance"],
   string

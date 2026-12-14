@@ -1,14 +1,13 @@
-import * as boardOperation from "@/generated/exploreBoard.cjs"
-import { read, ReadError } from "@/platform/transport/read"
+import { exploreBoard as callExploreBoard } from "@/generated/api/sdk.gen"
+import { policy, ReadError } from "@/platform/transport/client"
 import { validDefinitions, validStanding, validOrigin } from "@/domain/ranking"
 import { type Page } from "../model/scope"
 export async function fetchBoard(page: Page, signal: AbortSignal) {
   const { category: topic, ...rest } = page
-  const board = await read(
-    boardOperation,
-    { query: topic ? { ...rest, category: topic } : rest },
-    signal
-  ).catch((error) => {
+  const { data: board } = await callExploreBoard({
+    ...policy(signal),
+    query: topic ? { ...rest, category: topic } : rest,
+  }).catch((error) => {
     if (error instanceof ReadError) {
       if (error.status === 409)
         throw new ReadError("This page expired. Return to the first page to continue.", 409)
@@ -24,7 +23,8 @@ export async function fetchBoard(page: Page, signal: AbortSignal) {
   return board
 }
 export function checkRanking(
-  board: import("../model/markets").Board | import("@/generated/exploreWallet.cjs").Result,
+  board:
+    import("../model/markets").Board | import("@/generated/api/types.gen").ExploreWalletResponse,
   page: Page
 ) {
   const { family, category, sort, period, cursor } = page

@@ -1,0 +1,419 @@
+"""Public observations, retained projections and private workspace commands."""
+
+from typing import Annotated, Literal
+
+from pydantic import Field, StringConstraints, model_validator
+
+from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS
+from polysia.research import (
+    Address,
+    Allocation,
+    DraftCreate,
+    DraftEdit,
+    ExistingRevision,
+    Family,
+    LinkedRun,
+    Money,
+    ObservationId,
+    Period,
+    PersistedDraft,
+    Policy,
+    Revision,
+    SelectionReceipt,
+    Strict,
+)
+
+Instant = Annotated[str, Field(json_schema_extra={"format": "date-time"})]
+Exact = Annotated[str, Field(pattern=r"^-?[0-9]+(?:\.[0-9]+)?$")]
+Amount = Annotated[str, Field(pattern=r"^[0-9]+(?:\.[0-9]+)?$")]
+Cursor = Annotated[str, Field(pattern="^[ -~]{1,4096}$")]
+Hash = Annotated[str, Field(pattern="^0x[0-9a-fA-F]{64}$")]
+Asset = Annotated[str, Field(pattern="^[0-9]{1,78}$")]
+Appearance = Literal["system", "dark", "light"]
+Sort = Literal["pnl", "volume"]
+Panel = Literal["activity", "positions", "closed", "history", "statistics"]
+Status = Literal["observed_fit", "no_match", "insufficient_evidence"]
+
+
+class AddressQuery(Strict):
+    address: Address
+
+
+class RankingQuery(Strict):
+    family: Family
+    period: Period = "week"
+    category: Literal["overall", "sports", "esports", "combos"] = None
+
+
+class BoardQuery(RankingQuery):
+    sort: Sort = "pnl"
+    cursor: Cursor = None
+
+
+class StandingQuery(RankingQuery, AddressQuery):
+    pass
+
+
+class DetailQuery(AddressQuery):
+    family: Family
+    panel: Panel
+    cursor: Cursor = None
+
+
+class SearchQuery(Strict):
+    term: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80)]
+    cursor: Cursor = None
+
+
+class Market(Strict):
+    slug: Annotated[str, Field(max_length=256, pattern="^[a-z0-9]+(?:-[a-z0-9]+)*$")]
+    condition_id: Hash
+    asset_id: Asset
+
+
+class LeaderboardQuery(Strict):
+    period: Period = "week"
+    cursor: Cursor = None
+
+
+class TraderQuery(AddressQuery):
+    period: Period = "week"
+
+
+class Observed(Strict):
+    source: str
+    observed_at: Instant
+    stale: bool
+
+
+class Profile(AddressQuery):
+    name: str
+
+
+class Ranking(Profile):
+    rank: int | None
+    pnl: Exact | None
+    volume: Exact | None
+
+
+class Leaderboard(Observed):
+    period: Period
+    rows: list[Ranking]
+    next_cursor: Cursor | None
+
+
+class Metric(Strict):
+    id: str
+    unit: str
+    meaning: str
+
+
+class Definitions(Strict):
+    pnl: Metric
+    volume: Metric
+
+
+class RankedSource(Observed):
+    source_id: Literal["perps_leaderboard", "data_standing"]
+    source_version: Literal[1, 2]
+
+
+class Page(RankedSource):
+    family: Family
+    period: Period
+    category: str | None
+    sort: Sort
+    definitions: Definitions
+    rows: list[Ranking]
+    provider_at: Instant | None
+    total: int | None
+    coverage: str
+
+
+class ResearchBoard(Page):
+    next_cursor: Cursor | None
+
+
+class Scope(Strict):
+    family: Family
+    category: str | None
+    metric: Literal["pnl_rank"]
+
+
+class StandingEvidence(RankedSource, Ranking):
+    period: Period
+    family: Family
+    observation_id: ObservationId
+    category: str | None
+    sort: Sort
+    definitions: Definitions
+    standing_observed_at: Instant
+    standing_scope: Scope
+    standing_available: bool
+    standing_stale: bool
+    provider_at: Instant | None
+
+
+class Standing(Page):
+    address: Address
+    observation_id: ObservationId | None
+    projection: StandingEvidence | None
+
+
+class Statistics(Strict):
+    markets_traded: int | None
+    trade_count: int | None
+    trade_count_as_of: Instant | None
+    profile_wallet: Address | None
+
+
+class Trader(Observed, Ranking):
+    period: Period
+    volume_rank: int | None
+    stats: Statistics
+    standing_observed_at: Instant | None
+    standing_scope: Scope
+    standing_stale: bool | None
+    standing_available: bool | None
+    stats_observed_at: Instant | None
+    partial: bool
+
+
+class Search(Observed):
+    profiles: list[Profile]
+    next_cursor: Cursor | None
+    depth_limited: bool
+
+
+class DetailRow(Strict):
+    label: str
+    asset_id: Annotated[str, Field(min_length=1, max_length=128)] = None
+    market_identity: Market | None = None
+    event_kind: Annotated[str, Field(min_length=1)] = None
+    value: Exact | None
+    unit: str | None
+    at: Instant | None
+    market: str | None
+    action: str | None
+
+
+class Detail(Observed):
+    family: Family
+    address: Address
+    panel: Panel
+    rows: list[DetailRow]
+    next_cursor: Cursor | None
+    coverage: str
+    reason: str | None
+
+
+class Compare(Allocation):
+    addresses: Annotated[
+        list[Address], Field(min_length=1, max_length=3, json_schema_extra={"uniqueItems": True})
+    ]
+
+
+class Levels(Strict):
+    hash: str | None = None
+    tick: Amount = None
+    minimum: Amount = None
+    bid: Amount = None
+    bid_size: Amount = None
+    source_ms: int = None
+    received_ms: int = None
+
+
+class Book(Levels):
+    tick: Amount
+    minimum: Amount
+    source_ms: int
+    received_ms: int
+    ask: Amount
+    ask_size: Amount
+    depth: Amount
+    at: Instant
+    minimum_cost: Amount
+
+
+class Sample(Observed):
+    sample_size: Annotated[int, Field(ge=0, le=10)]
+    transaction: Hash = None
+    side: Literal["BUY", "SELL"] = None
+    asset: Asset = None
+    condition: Hash = None
+    shares: Amount = None
+    outcome_index: int | None = None
+    trade_at: Instant = None
+    market: str | None = None
+    outcome: str | None = None
+    price: Amount = None
+    reason: str = None
+    observed_levels: Levels = None
+    more: bool
+    book: Book | None
+
+
+class Quote(Strict):
+    source_at: Instant
+    ask_usd_per_share: Amount
+    requested_shares: Amount
+    gross_usd: Amount
+    assumed_fee_usd: Amount
+    reserve_usd: Amount
+    minimum_shares: Amount
+    ask_depth_shares: Amount
+
+
+class Assessment(Strict):
+    address: Address
+    status: Status
+    reason: str
+    primary_reason: str
+    reason_code: Literal[
+        "fit",
+        "minimum",
+        "insufficient_depth",
+        "missing_book",
+        "missing_clock",
+        "invalid_timing",
+        "unsupported_precision",
+        "not_retained",
+        "unavailable",
+        "adverse",
+        "stale",
+        "incomplete",
+        "invalid",
+        "depth",
+        "ask",
+        "bid",
+    ]
+
+
+class BudgetEvidence(Assessment, Allocation):
+    family: Literal["predictions"]
+    observation_id: ObservationId
+    source: str
+    source_id: Literal["predictions_activity_clob"]
+    source_version: Literal[2]
+    observed_at: Instant
+    currency: Literal["USD"]
+    rule_version: Literal["shadow-fixed-entry.v1"]
+    decision_ms: int
+    age_limit_ms: Literal[MAX_DELAY_MS]
+    market: str | None
+    minimum_cost: Amount | None
+    sample: Sample
+    entry_quote: Quote | None
+
+
+class AssessedWallet(Assessment):
+    sample: Sample | None
+    observation_id: ObservationId | None
+    projection: BudgetEvidence | None
+    entry_quote: Quote | None = None
+
+
+class InitialCapacity(Strict):
+    basis: Literal["initial_budget"]
+    spendable_usd: Amount
+    entry_usd: Amount
+    cash_allowances: Annotated[int, Field(ge=0)]
+    remaining_approvals: Literal[MAX_INTENTS]
+    hold: None
+    full_allowance_entries: Annotated[int, Field(ge=0)]
+
+
+class Shortlist(Allocation):
+    entry_capacity: InitialCapacity = None
+    universe: str
+    considered: int
+    eligible: int
+    excluded: int
+    unknown: int
+    results: list[AssessedWallet]
+
+
+class SaveSelection(AddressQuery):
+    family: Family
+    period: Period
+    observation_id: ObservationId
+    category: str | None = None
+
+
+class EditSelection(AddressQuery):
+    family: Family
+    revision: ExistingRevision
+    label: Annotated[str, Field(max_length=80)]
+    note: Annotated[str, Field(max_length=1000)]
+    visible: bool
+
+
+class SaveDecision(AddressQuery):
+    revision: ExistingRevision
+    observation_id: ObservationId
+
+
+class Selection(SelectionReceipt):
+    label: str
+    note: str
+    evidence: StandingEvidence
+    saved_at: Instant
+    budget_review: BudgetEvidence = None
+    first_budget_review: BudgetEvidence = None
+
+
+class Preferences(Allocation):
+    appearance: Appearance
+    time_zone: str
+
+
+class PreferenceChanges(Strict):
+    budget_usd: Money = None
+    entry_usd: Money = None
+    policy: Policy = None
+    appearance: Appearance = None
+    time_zone: str = None
+
+
+class UpdateSettings(
+    Strict,
+    json_schema_extra={
+        "anyOf": [
+            {"type": "object", "properties": {"period": {}}, "required": ["period"]},
+            {"type": "object", "properties": {"preferences": {}}, "required": ["preferences"]},
+        ]
+    },
+):
+    revision: Revision
+    period: Period = None
+    preferences: PreferenceChanges = None
+
+    @model_validator(mode="after")
+    def changed(self):
+        if not (self.period or self.preferences):
+            raise ValueError("Missing changes")
+        return self
+
+
+class Settings(Strict):
+    period: Period
+    revision: Annotated[int, Field(ge=0, le=2147483647)]
+    preferences: Preferences
+
+
+class Workspace(Settings):
+    selections: list[Selection]
+    drafts: list[PersistedDraft]
+    linked_runs: list[LinkedRun]
+
+
+class Preview(Strict):
+    preview: Annotated[str, Field(min_length=1)]
+
+
+class CreateReviewedDraft(DraftCreate, Preview):
+    pass
+
+
+class EditReviewedDraft(DraftEdit, Preview):
+    pass

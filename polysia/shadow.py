@@ -4,16 +4,39 @@ import argparse
 from decimal import Decimal
 import json
 import sys
+from polysia.errors import WorkspaceError, decode
 from uuid import UUID
 
+from pydantic import BaseModel
+
+from polysia.projections import projected
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES
 from polysia.shadow_coverage import observation_coverage
 from polysia.shadow_capacity import entry_capacity
 from polysia.shadow_period import period_evidence
 
 
+class Decision(BaseModel):
+    kind: str
+    occurred_ms: int
+    evidence: dict
+
+
+class JournalRow(Decision):
+    seq: int
+
+
+class ObservationRow(BaseModel):
+    event: dict
+
+
+class IntentRow(BaseModel):
+    intent: dict
+    result: dict | None
+
+
 def run_entry_capacity(db, run_id, cfg, state, spendable):
-    from polysia.shadow_cycle import MAX_INTENTS
+    from polysia.pricing import MAX_INTENTS
 
     if cfg["policy"] == EXIT_ON_LATER_SALE:
         remaining = cfg["capacity"]["entry_intents"] - state["admission"]["entries"]
@@ -27,14 +50,14 @@ def run_entry_capacity(db, run_id, cfg, state, spendable):
 def report(run_id, *, export=False, dates=None):
     from polysia.foundation import connect
     from polysia.shadow_cycle import settlement_scenarios
-    from polysia.shadow_store import read
+    from polysia.shadow_store import control_version, read
 
     with connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         cfg, state = read(db, run_id)
         cash = Decimal(state["cash"])
         reserve = Decimal(state["reserved"])
-        out = dict(run=str(run_id), config=cfg, state=state, spendable_usd="0" if state.get("disputes") else str(cash - reserve),
+        out = dict(run=str(run_id), config=cfg, state=state, control_version=control_version(db, run_id, state), spendable_usd="0" if state.get("disputes") else str(cash - reserve),
                    pending_settlement_usd=str(sum((Decimal(r["amount"]) for r in state["receivables"]), Decimal(0))),
                    valuation="Open shares are unmarked; cash changes alone are not portfolio returns.")
         out["entry_capacity"] = run_entry_capacity(db, run_id, cfg, state, out["spendable_usd"])
@@ -43,11 +66,11 @@ def report(run_id, *, export=False, dates=None):
         for key, predicate in (("last_observation", "kind='observed'"),
                                ("latest_decision", "kind NOT IN ('observed', 'public_poll')"),
                                ("last_gap", "kind='gap'")):
-            row = db.execute(
+            row = projected(db, Decision,
                 "SELECT kind,occurred_ms,evidence FROM shadow_journal WHERE run_id=%s AND " +
                 predicate + " ORDER BY seq DESC LIMIT 1", (run_id,)
             ).fetchone()
-            out[key] = dict(kind=row[0], occurred_ms=row[1], evidence=row[2]) if row else None
+            out[key] = row
         if export:
             window = None
             if dates is not None:
@@ -59,19 +82,18 @@ def report(run_id, *, export=False, dates=None):
                        "snapshot_at_export":out,
                        "raw_intent_result_basis":"Result at export for intents received in the selected window. "
                                                  "Use period balances for the economic date boundaries."}
-            for name, time_field, query in (
-                ("journal", "occurred_ms", "SELECT seq,kind,occurred_ms,evidence FROM shadow_journal WHERE run_id=%s"),
-                ("observations", "(event->>'received_ms')::bigint", "SELECT event FROM shadow_observations WHERE run_id=%s"),
-                ("intents", "(intent->>'received_ms')::bigint", "SELECT intent,result FROM shadow_intents WHERE run_id=%s"),
+            for name, model, time_field, query in (
+                ("journal", JournalRow, "occurred_ms", "SELECT seq,kind,occurred_ms,evidence FROM shadow_journal WHERE run_id=%s"),
+                ("observations", ObservationRow, "(event->>'received_ms')::bigint", "SELECT event FROM shadow_observations WHERE run_id=%s"),
+                ("intents", IntentRow, "(intent->>'received_ms')::bigint", "SELECT intent,result FROM shadow_intents WHERE run_id=%s"),
             ):
                 args = (run_id,)
                 if window:
                     query += f" AND {time_field} >= %s AND {time_field} < %s"
                     args = (run_id, window["start_ms"], window["end_exclusive_ms"])
                 query += " ORDER BY source_id" if name == "observations" else " ORDER BY seq"
-                rows = db.execute(query, args)
-                fields = [c.name for c in rows.description]
-                out[name] = [dict(zip(fields, row)) for row in rows]
+                with projected(db, model, query, args) as cursor:
+                    out[name] = cursor.fetchall()
         return out
 
 
@@ -102,7 +124,8 @@ def replay(run_id, events):
 
 def main(argv=None):
     from polysia.foundation import connect, validate_mode
-    from polysia.shadow_cycle import control, recover, timestamp
+    from polysia.pricing import timestamp
+    from polysia.shadow_cycle import control, recover
     from polysia.shadow_store import activate_draft, create, read, subscribe
 
     parser = argparse.ArgumentParser(description=__doc__)
@@ -142,6 +165,8 @@ def main(argv=None):
     ):
         p = commands.add_parser(name, help=summary, description=summary)
         p.add_argument("run", type=UUID)
+        if name in ("pause", "resume", "gap", "supervise", "unsupervise"):
+            p.add_argument("--version", required=True, help="Observed control_version from status.")
         if name == "export":
             p.add_argument("--from-date", help="First UTC calendar date (inclusive).")
             p.add_argument("--through-date", help="Last UTC calendar date (inclusive).")
@@ -166,7 +191,7 @@ def main(argv=None):
                 return serve(args.cycles, enable)
             return run(args.cycles)
         case "supervise" | "unsupervise":
-            result = subscribe(args.run, args.action == "supervise")
+            result = subscribe(args.run, args.action == "supervise", expected=args.version)
         case "activate":
             run = activate_draft(str(args.draft), args.revision, supervised=args.supervised)
             with connect() as db:
@@ -184,7 +209,7 @@ def main(argv=None):
             payload = sys.stdin.buffer.read(262145)
             if len(payload) > 262144:
                 raise ValueError("Replay input exceeds 256 KiB")
-            result = replay(args.run, json.loads(payload))
+            result = replay(args.run, decode(payload.decode("utf-8")))
         case "status" | "export":
             dates = None
             if args.action == "export" and (args.from_date is not None or args.through_date is not None):
@@ -193,7 +218,7 @@ def main(argv=None):
         case "recover":
             result = dict(reconciliation=recover(args.run))
         case _:
-            result = control(args.run, args.action, args.replay_ms)
+            result = control(args.run, args.action, args.replay_ms, expected=args.version)
     print(json.dumps(result, sort_keys=True))
 
 
@@ -204,5 +229,5 @@ if __name__ == "__main__":
         main()
     except psycopg.Error as error:
         sys.exit(f"Storage failed ({error.sqlstate or 'connection'}). Inspect status, then recover the run.")
-    except (ValueError, KeyError, TypeError, ArithmeticError, RuntimeError) as error:
+    except (ValueError, KeyError, TypeError, ArithmeticError, RuntimeError, WorkspaceError) as error:
         sys.exit(f"Shadow operation failed: {error}")

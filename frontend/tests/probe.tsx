@@ -7,7 +7,8 @@ import {
   type ResearchWorkspace,
 } from "@/platform/workspace/query"
 import { assess } from "@/features/builder/data/requests"
-import { compareSaved } from "@/features/library/data/records"
+import { refused } from "@/platform/transport/client"
+import { updateBookmark, type Bookmark, compareSaved } from "@/features/library/data/records"
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 const api = {
   cold: () => new QueryClient().fetchQuery(workspaceQuery),
@@ -18,6 +19,14 @@ const api = {
   draft: (d: ResearchWorkspace["drafts"][number]) => publishDraft(client, d),
   defaults: (d: ResearchWorkspace) => publishPreferences(client, d),
   assess,
+  edit: async (body: Bookmark) => {
+    try {
+      await updateBookmark(body, "Measured")
+      return "committed"
+    } catch (error) {
+      return (refused(error) ? "refused" : "unknown") + " " + (error as Error).message
+    }
+  },
   compare: (r: ResearchWorkspace["selections"][number]) =>
     compareSaved(r, new AbortController().signal),
 }

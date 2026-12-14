@@ -1,0 +1,210 @@
+"""Verify the frozen public surface and real FastAPI operations without live providers."""
+
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
+import json
+from threading import Barrier
+import unittest
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from hypothesis import given, strategies as st
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+from polysia import diagnostics, discovery_schema, web
+from polysia.api import research
+from polysia.api.export import document
+from polysia.discovery_schema import observation_identity
+from tests.installed_research import PublicObservations, WALLETS
+from tests.test_discovery import draft
+
+ORIGIN = "http://localhost"
+EDIT = dict(family="predictions", address=WALLETS[0], revision=1, label="L" * 80, visible=True)
+
+
+class Api(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = web.application(provider=PublicObservations)
+        cls.client = TestClient(cls.app, base_url=ORIGIN, headers={"origin": ORIGIN})
+        cls.addClassCleanup(cls.client.close)
+
+    def test_baseline_surface_distinct_registration_and_finite_scopes(self):
+        paths = document()["paths"]
+        methods = sorted(method.upper() + " " + path for path, group in paths.items() for method in group)
+        # Sorted method/path pairs from protected 7d7d60b including health and binary backup.
+        self.assertEqual(len(methods), 46)
+        self.assertEqual(
+            sha256("\n".join(methods).encode()).hexdigest(),
+            "692f63533d4dac8aafa820955e6c7ca4a248ae62a5cd6274546e7fb91ba1e895",
+        )
+        route = research.router.routes[0]
+        with (
+            patch.object(research.router, "routes", [*research.router.routes, route]),
+            self.assertRaises(ValueError),
+        ):
+            web.application()
+        with patch.object(diagnostics, "_enqueue"):
+            for path, group in paths.items():
+                for method, op in group.items():
+                    with self.subTest(path=path):
+                        self.assertTrue(op["x-effect"])
+                        self.assertIn("400", op["responses"])
+                        self.assertNotIn("422", op["responses"])
+                        response = self.client.request(method, path, headers={"host": "untrusted.invalid"})
+                        self.assertEqual(response.status_code, 403)
+                        detail = response.json()["diagnostic"]
+                        self.assertEqual(detail["scope"], op["operationId"])
+                        self.assertEqual(detail["reference"], response.headers["X-PolySia-Reference"])
+            for path in ("/docs", "/redoc", "/openapi.json", "/api/workspace/", "/api/private-marker"):
+                response = self.client.get(path, follow_redirects=False)
+                self.assertEqual(response.status_code, 404)
+                self.assertNotIn("private-marker", response.text)
+                if path.startswith("/api/"):
+                    self.assertEqual(response.json()["diagnostic"]["scope"], "other")
+
+    def test_guards_before_capability(self):
+        for headers in (
+            [("host", "localhost"), ("host", "localhost")],
+            [("origin", ORIGIN), ("origin", ORIGIN)],
+            [("transfer-encoding", "chunked")],
+            [("content-type", "application/json"), ("content-type", "text/plain")],
+            [("content-length", "2"), ("content-length", "2")],
+        ):
+            response = self.client.post("/api/preview", content=b"{}", headers=headers)
+            self.assertIn(response.status_code, (400, 403))
+        for payload in (b'{"x":"\xc3"}', b'{"revision":0,"preferences":{"a":1,"a":2}}', b'{"x":NaN}'):
+            self.assertEqual(
+                self.client.post(
+                    "/api/settings", content=payload, headers={"content-type": "application/json"}
+                ).status_code,
+                400,
+            )
+        for query in ("term=a&term=b", "term=%C3", "term=%ZZ", "term=%20a%20", "term=ok&other=1"):
+            self.assertEqual(self.client.get("/api/explore-search?" + query).status_code, 400)
+        self.assertEqual(self.client.get("/api/explore-search?term=" + "x" * 8192).status_code, 414)
+        self.assertEqual(self.client.get("/api/explore-search?term=As").status_code, 200)
+        for sort, expected in (("volume", 400), ("pnl", 200)):
+            reply = self.client.get("/api/explore-board?family=combos&sort=" + sort)
+            self.assertEqual(reply.status_code, expected, reply.text[:150])
+        for revision in (-1, True, "1", 1.0, 1.1, 2147483647, 0, 1, 2147483646):
+            expected = 200 if type(revision) is int and 0 <= revision < 2147483647 else 400
+            self.assertEqual(
+                self.client.post("/api/preview", json=dict(draft(), revision=revision)).status_code, expected
+            )
+        with patch.object(
+            discovery_schema,
+            "update_settings",
+            return_value={
+                "revision": 1,
+                "preferences": discovery_schema.DEFAULT_PREFERENCES,
+                "period": "week",
+            },
+        ) as change:
+            self.assertEqual(self.client.post("/api/settings", json={"revision": 0}).status_code, 400)
+            self.assertEqual(
+                self.client.post("/api/settings", json={"revision": 0, "period": "week"}).status_code, 200
+            )
+            change.assert_called_once()
+
+    @given(st.sampled_from(["A", "é", "🌔"]), st.integers(960, 1001), st.integers(79, 81))
+    def test_utf8_request_limits(self, character, count, label):
+        value = dict(EDIT, note=character * count, label="L" * label)
+        payload = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+        expected = 413 if len(payload) > 4096 else 400 if label > 80 or count > 1000 else 200
+        receipt = dict(address=WALLETS[0], family="predictions", name="A", revision=2, visible=True)
+        with (
+            patch.object(diagnostics, "_enqueue"),
+            patch.object(discovery_schema, "edit_selection", return_value=receipt) as edit,
+        ):
+            result = self.client.post(
+                "/api/selection-edit", content=payload, headers={"content-type": "application/json"}
+            )
+            self.assertEqual(result.status_code, expected)
+            if expected == 200:
+                edit.assert_called_once_with(value)
+            else:
+                edit.assert_not_called()
+
+    def test_identity_excludes_wording_only(self):
+        data = dict(
+            address=WALLETS[0],
+            decision_ms=100,
+            status="no_match",
+            reason_code="minimum",
+            entry_usd="1",
+            reason="Original",
+            primary_reason="Primary",
+            sample=dict(price="0.5", reason="Text"),
+        )
+        digest = observation_identity(data, "budget")
+        changed = dict(
+            data, reason="Translation", primary_reason="Heading", sample=dict(price="0.5", reason="Words")
+        )
+        self.assertEqual(digest, observation_identity(changed, "budget"))
+        for edit in (
+            dict(address=WALLETS[1]),
+            dict(decision_ms=101),
+            dict(status="observed_fit"),
+            dict(entry_usd="2"),
+            dict(sample=dict(price="0.51")),
+        ):
+            self.assertNotEqual(digest, observation_identity(data | edit, "budget"))
+
+    def test_overlapping_shortlists_keep_request_context_and_separate_provider_lifetimes(self):
+        signals, metrics, spans = TracerProvider(), MeterProvider(), InMemorySpanExporter()
+        self.addCleanup(signals.shutdown)
+        self.addCleanup(metrics.shutdown)
+        signals.add_span_processor(SimpleSpanProcessor(spans))
+        closed = []
+        gate = Barrier(4)
+
+        class Provider(PublicObservations):
+            async def __aenter__(self):
+                gate.wait(timeout=5)
+                return self
+
+            async def __aexit__(self, *args):
+                closed.append(self)
+
+        class Other(Provider):
+            environment = object()
+
+        app = web.application()
+
+        def issue(policy, identity):
+            body = dict(addresses=WALLETS[:2], budget_usd="50", entry_usd="5", policy=policy)
+            reply = client.post(
+                "/api/research-shortlist", json=body, headers={"origin": ORIGIN, "x-qa": identity}
+            )
+            self.assertEqual(reply.status_code, 200, reply.text[:120])
+            self.assertEqual(len(reply.json()["results"]), 2)
+            self.assertTrue(all("entry_quote" not in row for row in reply.json()["results"]))
+            return reply.headers["X-PolySia-Reference"]
+
+        def factory(request: web.Request):
+            return Provider if request.headers["x-qa"] == "one" else Other
+
+        app.dependency_overrides[web.public_provider] = factory
+        with (
+            patch.object(diagnostics, "_signals", diagnostics.instruments(signals, metrics)),
+            patch.object(diagnostics, "_enqueue") as events,
+            patch.object(discovery_schema, "capture", return_value="a" * 64) as captures,
+            TestClient(app, base_url=ORIGIN) as client,
+            ThreadPoolExecutor(2) as pool,
+        ):
+            refs = list(pool.map(issue, ["hold_to_resolution"] * 2, ["one", "two"]))
+        self.assertEqual((len(closed), captures.call_count, len(set(refs))), (4, 4, 2))
+        records = [call.args[0] for call in events.call_args_list]
+        collected = spans.get_finished_spans()
+        for reference in refs:
+            trace = {event["trace_id"] for event in records if event["reference"] == reference}
+            self.assertEqual(len(trace), 1)
+            chain = [span for span in collected if format(span.context.trace_id, "032x") in trace]
+            (root,) = [span for span in chain if span.parent is None]
+            children = [span for span in chain if span.parent and span.parent.span_id == root.context.span_id]
+            self.assertEqual([s.name for s in children], ["provider.public_read"] * 2)
+        self.assertIsNone(diagnostics.reference())

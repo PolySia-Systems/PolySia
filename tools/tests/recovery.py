@@ -121,10 +121,11 @@ def compare(before, restored):
         decision = {key: audit[key] for key in ("kind", "occurred_ms", "evidence")}
         capacity = dict(old["entry_capacity"], hold="pending" if state["pending"] else "gap",
                         full_allowance_entries=0)
+        require(old["control_version"] != new["control_version"], "Restore reused a control version.")
         require(audit["kind"] == "restored_paused" and audit["evidence"] == {
                     "pending": state["pending"], "generation": expected["generation"]}
                 and new == dict(old, state=expected, journal=[*old["journal"], audit],
-                                latest_decision=decision, entry_capacity=capacity), "Restored run differs.")
+                                latest_decision=decision, entry_capacity=capacity, control_version=new["control_version"]), "Restored run differs.")
     replay = next(r for r in restored["runs"] if r["config"]["source"] == "replay")
     state = replay["state"]
     require(any(r["state"]["supervised"] for r in before["runs"]) and state["pending"]
@@ -133,7 +134,7 @@ def compare(before, restored):
     pending = before["joint"]
     require(pending["state"]["pending"] and Decimal(pending["reserved_usd"]) > 0
             and pending["state"]["restore_hold"] is False
-            and restored["joint"] == dict(pending, state=dict(pending["state"], restore_hold=True)),
+            and restored["joint"] == dict(pending, state=dict(pending["state"], restore_hold=True, restore_generation=1)),
             "Restored joint reservation or hold differs.")
 
 
@@ -195,13 +196,18 @@ def drill():
         snapshot = capture("restored")
         compare(before, snapshot)
 
-        def joint(action, **options):
-            return invoke("-m", "polysia.shadow", "joint", action, marker, **options)
-        joint("run", restored=True, blocked=True)
-        require(joint("export", restored=True) == snapshot["joint"], "Held state changed.")
-        joint("release", restored=True)
-        final = joint("run")
-        recovered = joint("run", restored=True)
+        def joint(action, version=None, **options):
+            constraint = ("--version", version) if version else ()
+            return invoke("-m", "polysia.shadow", "joint", action, marker, *constraint, **options)
+        held = joint("export", restored=True)
+        joint("run", held["version"], restored=True, blocked=True)
+        require(joint("export", restored=True) == held == dict(snapshot["joint"], version=held["version"]),
+                "Held state changed.")
+        released = joint("release", held["version"], restored=True)
+        final = joint("run", joint("export")["version"])
+        recovered = joint("run", released["version"], restored=True)
+        require(recovered.pop("version") != final.pop("version")
+                and recovered["state"].pop("restore_generation") == 1, "Restore reused a replay version.")
         require(recovered["state"].pop("last_released_cursor") == before["joint"]["state"]["cursor"]
                 and final == recovered and final["finished"]
                 and Decimal(final["shared_spendable_usd"]) == Decimal("1.515")
