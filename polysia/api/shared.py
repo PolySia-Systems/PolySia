@@ -4,13 +4,13 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query
-from pydantic import BeforeValidator, Field, model_validator
+from pydantic import BeforeValidator, Field, WithJsonSchema, model_validator
 
 from polysia import joint_forward, joint_period, joint_shadow, joint_source, joint_workspace
 from polysia.api.boundary import ERRORS, Operation, external, operation
-from polysia.api.runs import Day, Page, Run
+from polysia.api.runs import Cursor, Day, Page, Run
 from polysia.errors import Failure, WorkspaceError, decode
-from polysia.research import Address, Identifier, Money, ObservationId, SavedRevision, Strict
+from polysia.research import Address, Identifier, Money, ObservationId, Policy, SavedRevision, Strict
 from polysia.shadow_period import bounds
 
 router = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Shared"])
@@ -25,10 +25,10 @@ class Directory(Page):
 class Member(Strict):
     revision: SavedRevision
     leader: Address
-    name: str
+    name: Annotated[str, Field(min_length=1, max_length=80)]
     budget_usd: Money
     entry_usd: Money
-    policy: str
+    policy: Policy
 
 
 class Summary(Strict):
@@ -40,7 +40,7 @@ class Summary(Strict):
 
 class Accounts(Strict):
     accounts: list[Summary]
-    next_cursor: str | None
+    next_cursor: Cursor | None
 
 
 class Account(Strict):
@@ -78,7 +78,17 @@ class Recording(Start):
 
 class Replay(Start):
     start_ms: Annotated[int, Field(gt=0, le=8640000000000000)]
-    tape: Annotated[str, Field(min_length=1, max_length=262144)]
+    tape: Annotated[
+        str,
+        Field(
+            min_length=1, max_length=262144,
+            description="JSON array of replay observations. UTF-8 limit 256 KiB.",
+            json_schema_extra={
+                "contentMediaType": "application/json",
+                "contentSchema": {"$ref": "joint-replay.schema.json#/$defs/Tape"},
+            },
+        ),
+    ]
 
 
 class Observed(Account):
@@ -98,15 +108,27 @@ class Progress(Observed):
     finished: bool
 
 
+ForwardReport = Annotated[dict, WithJsonSchema({"$ref": REPORTS[0]})]
+ReplayReport = Annotated[dict, WithJsonSchema({"$ref": REPORTS[1]})]
+
+
 class Receipt(Account):
     outcome: Literal["committed", "unchanged"]
-    current: (
-        Progress
-        | Annotated[dict, Field(json_schema_extra={"anyOf": [{"$ref": ref} for ref in REPORTS]})]
-        | None
-    )
-    step_id: Identifier = None
-    decision: str = None
+    current: ForwardReport | ReplayReport | None
+
+
+class ForwardReceipt(Receipt):
+    current: ForwardReport | None
+
+
+class ReplayReceipt(Receipt):
+    current: ReplayReport | None
+
+
+class StepReceipt(Receipt):
+    step_id: Identifier
+    decision: Annotated[str, Field(min_length=1)]
+    current: Progress | ReplayReport | None
 
 
 def receipt(account_id, result, *, compact=False):
@@ -121,7 +143,7 @@ def receipt(account_id, result, *, compact=False):
             view = joint_shadow.report(account_id)
     except Exception:
         view = None
-    return Receipt(shared_account_id=str(account_id), current=view, **result)
+    return dict(shared_account_id=str(account_id), current=view, **result)
 
 
 def commit(command, *args, **kwargs):
@@ -158,7 +180,7 @@ def period(query: Annotated[Period, Query()]):
     return joint_period.report(UUID(query.shared_account_id), query.first, query.through)
 
 
-@router.post("/joint-start", **operation("jointStart", "activate", limit=790528, response_model=Receipt))
+@router.post("/joint-start", **operation("jointStart", "activate", limit=790528, response_model=ReplayReceipt))
 def start(body: Recording | Replay):
     key = UUID(body.shared_account_id)
     if isinstance(body, Recording):
@@ -185,7 +207,7 @@ def start(body: Recording | Replay):
     return receipt(key, result)
 
 
-@router.post("/joint-forward-start", **operation("jointForwardStart", "activate", response_model=Receipt))
+@router.post("/joint-forward-start", **operation("jointForwardStart", "activate", response_model=ForwardReceipt))
 def forward(body: Forward):
     key = UUID(body.shared_account_id)
     return receipt(
@@ -193,7 +215,7 @@ def forward(body: Forward):
     )
 
 
-@router.post("/joint-step", **operation("jointStep", "step", response_model=Receipt))
+@router.post("/joint-step", **operation("jointStep", "step", response_model=StepReceipt))
 def step(body: Step):
     key = UUID(body.shared_account_id)
     return receipt(key, commit(joint_workspace.step, key, body.version, body.step_id), compact=body.compact)
@@ -225,11 +247,11 @@ def subscription(body, enabled):
     return receipt(key, commit(joint_forward.subscribe, key, enabled, expected=body.version, receipt=True))
 
 
-@router.post("/joint-supervise", **operation("jointSupervise", "control", response_model=Receipt))
+@router.post("/joint-supervise", **operation("jointSupervise", "control", response_model=ForwardReceipt))
 def supervise(body: Observed):
     return subscription(body, True)
 
 
-@router.post("/joint-unsupervise", **operation("jointUnsupervise", "control", response_model=Receipt))
+@router.post("/joint-unsupervise", **operation("jointUnsupervise", "control", response_model=ForwardReceipt))
 def unsupervise(body: Observed):
     return subscription(body, False)

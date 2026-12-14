@@ -1,15 +1,11 @@
 {
-  "$schema":"https://json-schema.org/draft/2020-12/schema",
-  "description":"A persisted Predictions copy draft.",
-  "type":"object","required":["id","revision","address","name","budget_usd","entry_usd","policy","preview"],
-  "properties":{
-    "id":{"type":"string","format":"uuid"},
-    "revision":{"type":"integer","minimum":1},
-    "address":{"type":"string","pattern":"^0x[0-9a-f]{40}$"},
-    "name":{"type":"string","minLength":1,"maxLength":80},
-    "budget_usd":{"type":"string","pattern":"^[0-9]{1,7}(\\.[0-9]{1,2})?$"},
-    "entry_usd":{"type":"string","pattern":"^[0-9]{1,7}(\\.[0-9]{1,2})?$"},
-    "policy":{"enum":["hold_to_resolution","exit_on_later_sale"]},
-    "preview":{"type":"string","minLength":1}
-  }
+  "allOf": [
+    {"$ref": "polysia.openapi.json#/components/schemas/PersistedDraft"},
+    {
+      "type": "object",
+      "properties": {"address": {"type": "string", "pattern": "^0x[0-9a-f]{40}$"}},
+      "required": ["address"]
+    }
+  ],
+  "description": "A persisted Predictions copy draft with a canonical wallet."
 }

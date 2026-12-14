@@ -38,7 +38,8 @@ The [active assignment](project-state.md#current-source-and-continuation) requir
 | --- | --- |
 | R09, R12, R23, R24 | [46 operation bindings and diagnostics](../tests/test_api.py), [real socket deadlines and disconnects](../tests/test_socket.py), [offline generation and client contracts](../frontend/tests/contracts.mjs), [independent Fetch consumer and lost reply](../frontend/tests/installed.spec.ts) |
 | R05, R12, R24 | [Provider precision and clocks](../tests/test_provider_contract.py), [concurrent reads](../tests/test_public_read_sharing.py), [retention and projection safety](../tests/test_research_decisions.py), [browser verification](../frontend/tests/boundary.spec.ts) |
-| A05, A12, A13, A17 | [Independent controls](../tests/test_shadow_cycle.py), [shared step recovery](../tests/test_joint_shadow.py), [wallet identity](../tests/test_watch_overview.py), [held restore](../tools/tests/recovery.py), [protected dependencies](../tools/tests/test_operator_ownership.py) |
+| A16, R09, R24 | [PostgreSQL and engine responses](../tests/api_samples.py) pass through FastAPI and the [published Ajv schemas](../frontend/tests/installed-contracts.mjs). Both exports, pending and completed decisions, exact fractional proceeds, compact receipts and invalid variants are covered. |
+| A05, A12, A13, A17 | [Independent controls](../tests/test_shadow_cycle.py), [shared step recovery](../tests/test_joint_shadow.py), [wallet identity](../tests/test_watch_overview.py), [two restores of one archive](../tools/tests/recovery.py) with [stale and current controls](../tests/recovery_fixture.py), [protected dependencies](../tools/tests/test_operator_ownership.py) |
 | Change isolation | [Python graph](../tests/test_architecture.py), [browser ownership](../frontend/tests/architecture.mjs), [clean builds and consumer examples](../frontend/tests/contract-consumer.tsx) |
 
 ## Research to draft

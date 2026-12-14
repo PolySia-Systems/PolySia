@@ -158,6 +158,9 @@ jobs:
         run: |
           docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app \
             python -m tests.required_unittest tests
+          set -o pipefail
+          docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app \
+            python -m tests.api_samples | (cd frontend && node tests/installed-contracts.mjs)
       - name: Record the tested release and shipped files
         run: |
           cd "$RUNNER_TEMP/polysia-release"

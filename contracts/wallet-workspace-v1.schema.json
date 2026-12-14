@@ -1,49 +1,135 @@
 {
-  "$schema":"https://json-schema.org/draft/2020-12/schema",
-  "title":"Watched wallet workspace",
-  "description":"Version 1 responses for local public wallet bookmarks and bounded Predictions position valuations. Mutations require the existing same-origin POST and never confer financial authority.",
-  "anyOf":[{"$ref":"#/$defs/SavedWallet"},{"$ref":"#/$defs/WalletDirectory"},{"$ref":"#/$defs/WalletOverview"},{"$ref":"#/$defs/WalletPortfolio"},{"$ref":"#/$defs/WalletRemoval"}],
-  "$defs":{
-    "SavedWallet":{
-      "description":"POST /api/watch with unused UUID, address and label (include current revision to rename) returns the saved or renamed local bookmark. GET /api/watch-view?id=UUID returns this identity plus portfolio and positions. Each unavailable part has unavailable=true and temporary indicates whether earlier matching evidence may be retained.",
-      "type":"object","required":["id","address","label","revision"],
-      "properties":{"revision":{"type":"integer","minimum":1,"maximum":2147483647},"id":{"type":"string","format":"uuid"},"address":{"type":"string","pattern":"^0x[0-9a-f]{40}$"},"label":{"type":"string","minLength":1,"maxLength":60}}
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Watched wallet workspace",
+  "description": "Version 1 responses for local public wallet bookmarks and bounded Predictions position valuations. Mutations require the existing same-origin POST and never confer financial authority.",
+  "anyOf": [
+    {"type": "object", "allOf": [{"$ref": "#/$defs/SavedWallet"}], "unevaluatedProperties": false},
+    {"$ref": "#/$defs/View"},
+    {"$ref": "#/$defs/WalletDirectory"},
+    {"$ref": "#/$defs/WalletOverview"},
+    {"$ref": "#/$defs/WalletPortfolio"},
+    {"$ref": "#/$defs/WalletRemoval"}
+  ],
+  "$defs": {
+    "SavedWallet": {
+      "description": "POST /api/watch with unused UUID, address and label (include current revision to rename) returns the saved or renamed local bookmark. GET /api/watch-view?id=UUID returns this identity plus portfolio and positions. Each unavailable part has unavailable=true and temporary indicates whether earlier matching evidence may be retained.",
+      "type": "object",
+      "required": ["id", "address", "label", "revision"],
+      "properties": {
+        "revision": {"$ref": "polysia.openapi.json#/components/schemas/SavedBookmark/properties/revision"},
+        "id": {"$ref": "polysia.openapi.json#/components/schemas/SavedBookmark/properties/id"},
+        "address": {"type": "string", "pattern": "^0x[0-9a-f]{40}$"},
+        "label": {"$ref": "polysia.openapi.json#/components/schemas/SavedBookmark/properties/label"}
+      }
     },
-    "Unavailable":{"type":"object","required":["unavailable","temporary"],"properties":{"unavailable":{"const":true},"temporary":{"type":"boolean"}}},
-    "View":{"allOf":[{"$ref":"#/$defs/SavedWallet"},{"type":"object","required":["positions","portfolio"],"properties":{
-      "positions":{"anyOf":[{"$ref":"wallet-position-page-v1.schema.json"},{"$ref":"#/$defs/Unavailable"}]},
-      "portfolio":{"anyOf":[{"$ref":"#/$defs/WalletPortfolio"},{"$ref":"#/$defs/Unavailable"}]}}}]},
-    "WalletDirectory":{
-      "description":"GET /api/watched returns the saved directory.",
-      "type":"object","required":["wallets"],"properties":{"wallets":{"type":"array","items":{"$ref":"#/$defs/SavedWallet"}}}
+    "Unavailable": {
+      "type": "object",
+      "required": ["unavailable", "temporary"],
+      "properties": {"unavailable": {"const": true}, "temporary": {"type": "boolean"}},
+      "additionalProperties": false
     },
-    "WalletRemoval":{
-      "description":"POST /api/unwatch requires id, address and revision. False means already absent.",
-      "type":"object","required":["removed"],"properties":{"removed":{"type":"boolean"}}
+    "View": {
+      "allOf": [
+        {"$ref": "#/$defs/SavedWallet"},
+        {
+          "type": "object",
+          "required": ["positions", "portfolio"],
+          "properties": {
+            "positions": {"anyOf": [{"$ref": "wallet-position-page-v1.schema.json"}, {"$ref": "#/$defs/Unavailable"}]},
+            "portfolio": {"anyOf": [{"$ref": "#/$defs/WalletPortfolio"}, {"$ref": "#/$defs/Unavailable"}]}
+          }
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false
     },
-    "WalletPortfolio":{
-      "description":"Successful portfolio part of watch-view, public Predictions position value in USDC. The sibling positions part follows wallet-position-page-v1.",
-      "type":"object","required":["usdc","observed_at","stale","source"],
-      "properties":{"usdc":{"$ref":"#/$defs/WalletAmount"},"observed_at":{"type":"string","format":"date-time"},
-        "stale":{"type":"boolean"},"source":{"const":"Polymarket Predictions Data API v2"}}
+    "WalletDirectory": {
+      "description": "GET /api/watched returns the saved directory.",
+      "type": "object",
+      "required": ["wallets"],
+      "properties": {
+        "wallets": {
+          "type": "array",
+          "items": {"type": "object", "allOf": [{"$ref": "#/$defs/SavedWallet"}], "unevaluatedProperties": false}
+        }
+      },
+      "additionalProperties": false
     },
-    "WalletAmount":{"type":"string","pattern":"^[0-9]+(\\.[0-9]+)?$"},
-    "WalletOverviewRow":{
-      "allOf":[{"$ref":"#/$defs/SavedWallet"},{"type":"object","required":["status"],"properties":{
-        "status":{"enum":["fresh","stale","unavailable","incompatible","deferred"]},"usdc":{"$ref":"#/$defs/WalletAmount"},
-        "observed_at":{"type":"string","format":"date-time"}},
-        "if":{"properties":{"status":{"enum":["fresh","stale"]}}},"then":{"properties":{"usdc":{},"observed_at":{}},"required":["usdc","observed_at"]},
-        "else":{"not":{"anyOf":[{"properties":{"usdc":{}},"required":["usdc"]},{"properties":{"observed_at":{}},"required":["observed_at"]}]}}}]
+    "WalletRemoval": {"$ref": "polysia.openapi.json#/components/schemas/Removal"},
+    "WalletPortfolio": {
+      "description": "Successful portfolio part of watch-view, public Predictions position value in USDC. The sibling positions part follows wallet-position-page-v1.",
+      "type": "object",
+      "required": ["usdc", "observed_at", "stale", "source"],
+      "properties": {
+        "usdc": {"$ref": "#/$defs/WalletAmount"},
+        "observed_at": {"type": "string", "format": "date-time"},
+        "stale": {"type": "boolean"},
+        "source": {"const": "Polymarket Predictions Data API v2"}
+      },
+      "additionalProperties": false
     },
-    "WalletOverview":{
-      "description":"GET /api/watched?overview=1[&page=N] returns a bounded group and subtotal over fresh reads. Deferred, unavailable and stale values are excluded.",
-      "type":"object","required":["wallets","currency","source","wallet_count","fresh_count","subtotal_usdc","complete","read_at","oldest_observed_at","newest_observed_at","fresh_seconds","limit","page","pages"],
-      "properties":{"wallets":{"type":"array","items":{"$ref":"#/$defs/WalletOverviewRow"}},"currency":{"const":"USDC"},
-        "source":{"const":"Polymarket Predictions Data API v2"},"wallet_count":{"type":"integer","minimum":0},
-        "fresh_count":{"type":"integer","minimum":0},"subtotal_usdc":{"anyOf":[{"$ref":"#/$defs/WalletAmount"},{"type":"null"}]},
-        "complete":{"type":"boolean"},"read_at":{"type":"string","format":"date-time"},"oldest_observed_at":{"type":["string","null"],"format":"date-time"},
-        "newest_observed_at":{"type":["string","null"],"format":"date-time"},"fresh_seconds":{"type":"integer","minimum":1},
-        "limit":{"type":"integer","minimum":1},"page":{"type":"integer","minimum":1},"pages":{"type":"integer","minimum":1}}
+    "WalletAmount": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$"},
+    "WalletOverviewRow": {
+      "type": "object",
+      "allOf": [
+        {"$ref": "#/$defs/SavedWallet"},
+        {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "status": {"enum": ["fresh", "stale"]},
+                "usdc": {"$ref": "#/$defs/WalletAmount"},
+                "observed_at": {"type": "string", "format": "date-time"}
+              },
+              "required": ["status", "usdc", "observed_at"]
+            },
+            {
+              "type": "object",
+              "properties": {"status": {"enum": ["unavailable", "incompatible", "deferred"]}},
+              "required": ["status"]
+            }
+          ]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "WalletOverview": {
+      "description": "GET /api/watched?overview=1[&page=N] returns a bounded group and subtotal over fresh reads. Deferred, unavailable and stale values are excluded.",
+      "type": "object",
+      "required": [
+        "wallets",
+        "currency",
+        "source",
+        "wallet_count",
+        "fresh_count",
+        "subtotal_usdc",
+        "complete",
+        "read_at",
+        "oldest_observed_at",
+        "newest_observed_at",
+        "fresh_seconds",
+        "limit",
+        "page",
+        "pages"
+      ],
+      "properties": {
+        "wallets": {"type": "array", "items": {"$ref": "#/$defs/WalletOverviewRow"}},
+        "currency": {"const": "USDC"},
+        "source": {"const": "Polymarket Predictions Data API v2"},
+        "wallet_count": {"type": "integer", "minimum": 0},
+        "fresh_count": {"type": "integer", "minimum": 0},
+        "subtotal_usdc": {"anyOf": [{"$ref": "#/$defs/WalletAmount"}, {"type": "null"}]},
+        "complete": {"type": "boolean"},
+        "read_at": {"type": "string", "format": "date-time"},
+        "oldest_observed_at": {"type": ["string", "null"], "format": "date-time"},
+        "newest_observed_at": {"type": ["string", "null"], "format": "date-time"},
+        "fresh_seconds": {"type": "integer", "minimum": 1},
+        "limit": {"type": "integer", "minimum": 1},
+        "page": {"type": "integer", "minimum": 1},
+        "pages": {"type": "integer", "minimum": 1}
+      },
+      "additionalProperties": false
     }
   }
 }

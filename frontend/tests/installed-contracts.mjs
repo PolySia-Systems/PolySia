@@ -1,0 +1,81 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { registry, uri } from "../generator/registry.mjs"
+
+const entry = JSON.parse(readFileSync("../contracts/polysia.openapi.json", "utf8"))
+const ajv = await registry(entry)
+const examples = {}
+const checks = {}
+for (const line of readFileSync(0, "utf8").trim().split(/\r?\n/)) {
+  const [name, path, method, data] = JSON.parse(line)
+  const check = ajv.getSchema(
+    uri +
+      "#/paths/" +
+      path.replaceAll("/", "~1") +
+      "/" +
+      method +
+      "/responses/200/content/application~1json/schema"
+  )
+  assert.ok(check(data), name + " " + JSON.stringify(check.errors?.slice(0, 3)))
+  examples[name] = data
+  checks[name] = check
+}
+
+assert.equal(Object.keys(examples).length, 17)
+const { lifetime, period, snapshot, forward, replay, matched, sharedPeriod, future } = examples
+assert.equal(lifetime.intents[0].result.status, "FILLED")
+assert.equal(lifetime.intents[1].result.suppressed, "pause")
+assert.equal(lifetime.intents[2].result.status, "CANCELED")
+assert.equal(lifetime.pending_settlement_usd, "0.00000001")
+assert.equal(lifetime.intents[3].result, null)
+assert.ok(period.raw_intent_result_basis.includes("export"))
+assert.deepEqual(period.snapshot_at_export, snapshot)
+assert.equal(sharedPeriod.period.status, "reconciled")
+assert.equal(future.period.status, "incomplete")
+assert.equal(forward.state.journal.filter((row) => row.kind === "matched").length, 2)
+assert.equal(matched.decision, "matched")
+assert.deepEqual(matched.current, replay)
+assert.ok(examples.windows.windows[0].entry_floor_ms > 0)
+
+function reject(name, change) {
+  const damaged = structuredClone(examples[name])
+  change(damaged)
+  assert.equal(checks[name](damaged), false, name + " accepted " + change)
+}
+
+for (const name of ["lifetime", "period"]) {
+  for (const key of ["journal", "observations", "intents"])
+    reject(name, (record) => delete record[key])
+  reject(name, (record) => delete record.journal[0].seq)
+  reject(name, (record) => (record.journal[0].kind = "matched"))
+  reject(name, (record) => (record.observations[0].event.book.ask = 0.5))
+  reject(name, (record) => (record.intents[0].intent.reserve = "-0.01"))
+  reject(name, (record) => delete record.intents[0].result.fills[0].trade_id)
+  reject(name, (record) => (record.intents[0].result.fills[0].price = "1.01"))
+  reject(name, (record) => (record.intents[0].result.fills[0].size = "0.001"))
+  reject(name, (record) => (record.intents[0].result.suppressed = "gap"))
+  reject(name, (record) => delete record.intents[3].result)
+}
+
+assert.equal(checks.lifetime(snapshot), false)
+assert.equal(checks.snapshot(lifetime), false)
+reject("period", (data) => delete data.raw_intent_result_basis)
+reject("period", (data) => (data.period.activity.cash_usd = 1))
+reject("period", (data) => (data.snapshot_at_export = lifetime))
+reject("lifetime", (data) => (data.period = period.period))
+reject("ready", (data) => (data.ready = false))
+reject("snapshot", (data) => delete data.state.cash)
+reject("snapshot", (data) => (data.entry_capacity.basis = "initial_budget"))
+reject("started", (data) => (data.current = forward))
+reject("subscribed", (data) => (data.current = replay))
+reject("paused", (data) => delete data.current)
+reject("matched", (data) => delete data.step_id)
+reject("replay", (data) => delete data.request.events)
+reject("replay", (data) => delete data.request.events[0].price)
+reject("replay", (data) => delete data.state.journal[1].result)
+reject("replay", (data) => (data.config.schedule[0] = ["0", false]))
+reject("forward", (data) => (data.state.observations[0].shares = "1.00 USD"))
+reject("forward", (data) => delete data.state.receipts[0].readers)
+reject("sharedPeriod", (data) => delete data.period.decisions[0].evidence.reserve_usd)
+reject("future", (data) => (data.period.status = "reconciled"))
+console.log("Verified installed PostgreSQL responses, export variants and contract regressions.")

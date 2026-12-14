@@ -21,7 +21,7 @@ test("wire identities, status variants and independently owned representations s
   const documents = files.map((file) => JSON.parse(readFileSync(file, "utf8")))
   assert.equal(
     createHash("sha256").update(JSON.stringify(documents)).digest("hex"),
-    "24f3b3b836264532ebb8f5e1e9c8cbd85ed9f0164dc78c394edb98c5c4bfdb92"
+    "604d1b950dcf581e3fac78bc6e3ceed151ceb4fb150739f82e50259dcddb1e4d"
   )
 })
 
@@ -58,6 +58,8 @@ test("a previously populated output must equal clean generation byte for byte", 
 })
 
 test("all JSON representations and local references compile in strict mode", () => {
+  for (const file of globSync("../contracts/*.schema.json"))
+    assert.ok(ajv.getSchema(new URL(file, base).href), file)
   const failures = []
   for (const [path, methods] of Object.entries(entry.paths)) {
     for (const [method, op] of Object.entries(methods)) {

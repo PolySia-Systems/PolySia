@@ -1,0 +1,186 @@
+{
+  "type": "object",
+  "allOf": [
+    {"$ref": "#/$defs/Delivery"},
+    {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "side": {"const": "RESOLVE"},
+            "payout": {"$ref": "#/$defs/Price"},
+            "lifecycle": {"type": "string", "minLength": 1},
+            "provider_updated": {"type": "string", "format": "date-time"},
+            "resolved_at": {"anyOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]}
+          },
+          "required": ["side", "payout"]
+        },
+        {
+          "type": "object",
+          "properties": {"side": {"enum": ["BUY", "SELL", "TICK", "UNSUPPORTED"]}},
+          "required": ["side"]
+        }
+      ]
+    }
+  ],
+  "unevaluatedProperties": false,
+  "description": "One recorded source delivery, preserving the source clock and receiver clock separately. A skipped signal can lack a quote or trade details.",
+  "$defs": {
+    "Amount": {
+      "type": "string",
+      "pattern": "^[0-9]+(?:\\.[0-9]+)?$",
+      "description": "Nonnegative decimal text. Simulated cash and costs are USD. Quantity is in outcome shares."
+    },
+    "Price": {
+      "type": "string",
+      "pattern": "^(?:0(?:\\.[0-9]+)?|1(?:\\.0+)?)$",
+      "description": "USD per outcome share, including terminal payouts of zero or one."
+    },
+    "SourceId": {"type": "string", "pattern": "^[a-zA-Z0-9_.:-]{1,220}$"},
+    "Asset": {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,85}$"},
+    "Leader": {"type": "string", "pattern": "^0x[0-9a-f]{40}$"},
+    "Revision": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+    "Digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "Milliseconds": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 8640000000000000,
+      "description": "Milliseconds since the Unix epoch, UTC."
+    },
+    "Book": {
+      "type": "object",
+      "properties": {
+        "source_ms": {"$ref": "#/$defs/Milliseconds"},
+        "received_ms": {"$ref": "#/$defs/Milliseconds"},
+        "tick": {"$ref": "#/$defs/Price"},
+        "minimum": {"$ref": "#/$defs/Amount"},
+        "hash": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "bid": {"anyOf": [{"$ref": "#/$defs/Price"}, {"type": "null"}]},
+        "ask": {"anyOf": [{"$ref": "#/$defs/Price"}, {"type": "null"}]},
+        "ask_size": {"anyOf": [{"$ref": "#/$defs/Amount"}, {"type": "null"}]},
+        "bid_size": {"anyOf": [{"$ref": "#/$defs/Amount"}, {"type": "null"}]}
+      },
+      "required": ["source_ms", "received_ms", "tick", "minimum"],
+      "description": "Follower snapshot. Minimum and size are shares. Absent levels provide no executable depth.",
+      "additionalProperties": false
+    },
+    "Order": {
+      "type": "object",
+      "properties": {
+        "id": {"type": "string", "format": "uuid"},
+        "side": {"enum": ["BUY", "SELL"]},
+        "asset": {"$ref": "#/$defs/Asset"},
+        "size": {"$ref": "#/$defs/TradeSize"},
+        "limit": {"$ref": "#/$defs/TradePrice"},
+        "book": {"$ref": "#/$defs/Book"},
+        "book_model": {"enum": ["L1_MBP", "L2_MBP"]}
+      },
+      "required": ["id", "side", "asset", "size", "limit", "book", "book_model"]
+    },
+    "Fill": {
+      "type": "object",
+      "properties": {
+        "size": {"$ref": "#/$defs/TradeSize"},
+        "price": {"$ref": "#/$defs/TradePrice"},
+        "trade_id": {"type": "string", "minLength": 1}
+      },
+      "required": ["size", "price", "trade_id"],
+      "additionalProperties": false
+    },
+    "Match": {
+      "type": "object",
+      "properties": {
+        "status": {"enum": ["FILLED", "CANCELED"]},
+        "fills": {"type": "array", "items": {"$ref": "#/$defs/Fill"}},
+        "events": {"type": "array", "items": {"type": "string", "minLength": 1}}
+      },
+      "required": ["status", "fills", "events"],
+      "description": "Final engine order status, attributed fills in shares and event class names in posting order.",
+      "additionalProperties": false
+    },
+    "ClaimFields": {
+      "type": "object",
+      "properties": {
+        "status": {"type": "string", "minLength": 1},
+        "disputed": {"type": "boolean"},
+        "updated": {"type": "string", "format": "date-time"},
+        "payouts_available": {"type": "boolean"},
+        "payouts_valid": {"type": "boolean"},
+        "payouts": {
+          "anyOf": [
+            {"type": "array", "items": {"$ref": "#/$defs/Price"}, "maxItems": 0},
+            {"type": "array", "items": {"$ref": "#/$defs/Price"}, "minItems": 2, "maxItems": 2}
+          ]
+        }
+      },
+      "required": ["status", "disputed", "updated", "payouts_available", "payouts_valid", "payouts"]
+    },
+    "Claim": {"type": "object", "allOf": [{"$ref": "#/$defs/ClaimFields"}], "unevaluatedProperties": false},
+    "ResolutionFacts": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {"status": {"enum": ["invalid", "unavailable"]}, "reason": {"type": "string", "minLength": 1}},
+          "required": ["status"]
+        },
+        {"$ref": "#/$defs/ClaimFields"},
+        {
+          "type": "object",
+          "properties": {
+            "status": {"const": "multiple"},
+            "claims": {"type": "array", "items": {"$ref": "#/$defs/Claim"}, "minItems": 2}
+          },
+          "required": ["status", "claims"]
+        }
+      ]
+    },
+    "Resolution": {"type": "object", "allOf": [{"$ref": "#/$defs/ResolutionFacts"}], "unevaluatedProperties": false},
+    "Resolutions": {
+      "type": "object",
+      "additionalProperties": {"$ref": "#/$defs/Resolution"},
+      "description": "Resolution evidence by condition ID."
+    },
+    "SaleHistory": {
+      "type": "object",
+      "properties": {
+        "future_sale_filter": {"type": "string", "pattern": "^[0-9a-f]+$"},
+        "future_sale_coverage_limited": {"type": "boolean"},
+        "omitted_sale_through_ms": {"$ref": "#/$defs/Milliseconds"},
+        "omitted_sales": {"type": "object", "additionalProperties": {"$ref": "#/$defs/Milliseconds"}}
+      },
+      "required": []
+    },
+    "Delivery": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/SourceId"},
+        "leader": {"$ref": "#/$defs/Leader"},
+        "asset": {"$ref": "#/$defs/Asset"},
+        "source_ms": {"$ref": "#/$defs/Milliseconds"},
+        "received_ms": {"$ref": "#/$defs/Milliseconds"},
+        "activity_arrival_ms": {"$ref": "#/$defs/Milliseconds"},
+        "condition": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "outcome_index": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "transaction": {"type": "string"},
+        "slug": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "reason": {"type": "string"},
+        "unsupported": {"type": "string"},
+        "book_issue": {"type": "string", "minLength": 1},
+        "book": {"anyOf": [{"$ref": "#/$defs/Book"}, {"type": "null"}]},
+        "price": {"$ref": "#/$defs/Price"},
+        "shares": {"$ref": "#/$defs/Amount"}
+      },
+      "required": ["id", "leader", "asset", "source_ms", "received_ms"]
+    },
+    "TradePrice": {
+      "type": "string",
+      "pattern": "^0\\.(?=[0-9]*[1-9])[0-9]{1,4}0*$",
+      "description": "Strictly positive execution price below one USD, at most four significant fractional places."
+    },
+    "TradeSize": {
+      "type": "string",
+      "pattern": "^(?=[0-9.]*[1-9])[0-9]+(?:\\.[0-9]{1,2}0*)?$",
+      "description": "Positive share quantity in increments of one hundredth."
+    }
+  }
+}

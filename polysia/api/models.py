@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import Field, StringConstraints, model_validator
+from pydantic import Field, StringConstraints
 
 from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS
 from polysia.research import (
@@ -375,24 +375,18 @@ class PreferenceChanges(Strict):
     time_zone: str = None
 
 
-class UpdateSettings(
-    Strict,
-    json_schema_extra={
-        "anyOf": [
-            {"type": "object", "properties": {"period": {}}, "required": ["period"]},
-            {"type": "object", "properties": {"preferences": {}}, "required": ["preferences"]},
-        ]
-    },
-):
+class ChangePeriod(Strict):
     revision: Revision
-    period: Period = None
+    period: Period
     preferences: PreferenceChanges = None
 
-    @model_validator(mode="after")
-    def changed(self):
-        if not (self.period or self.preferences):
-            raise ValueError("Missing changes")
-        return self
+
+class ChangePreferences(Strict):
+    revision: Revision
+    preferences: PreferenceChanges
+
+
+UpdateSettings = ChangePeriod | ChangePreferences
 
 
 class Settings(Strict):

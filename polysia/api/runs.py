@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query
-from pydantic import Field, model_validator
+from pydantic import Field, WithJsonSchema, model_validator
 
 from polysia import shadow, shadow_directory
 from polysia.api.boundary import ERRORS, Operation, external, operation
@@ -50,7 +50,7 @@ class RunControl(Run):
 
 class RunReceipt(RunControl):
     outcome: Literal["committed", "unchanged"]
-    current: dict | None = Field(json_schema_extra={"anyOf": [{"$ref": RUN}, {"type": "null"}]})
+    current: Annotated[dict, WithJsonSchema({"$ref": RUN})] | None
 
 
 @router.get("/runs", **operation("runs", responses=external("run-directory-v1.schema.json")))
@@ -64,7 +64,8 @@ def status(query: Annotated[Run, Query()]):
 
 
 @router.get(
-    "/run-export", **operation("runExport", responses=external(RUN, "independent-period.schema.json"))
+    "/run-export",
+    **operation("runExport", responses=external("independent-export.schema.json", "independent-period.schema.json"))
 )
 def export(query: Annotated[Export, Query()]):
     dates = (query.first, query.through) if query.first else None

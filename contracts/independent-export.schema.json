@@ -1,0 +1,91 @@
+{
+  "type": "object",
+  "allOf": [{"$ref": "independent-run.schema.json#/$defs/Report"}, {"$ref": "#/$defs/Records"}],
+  "unevaluatedProperties": false,
+  "description": "Complete independent snapshot and records in one repeatable read.",
+  "$defs": {
+    "Records": {
+      "type": "object",
+      "properties": {
+        "journal": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "allOf": [
+              {
+                "type": "object",
+                "properties": {"seq": {"type": "integer", "minimum": 1, "maximum": 9007199254740991}},
+                "required": ["seq"]
+              },
+              {
+                "anyOf": [
+                  {"$ref": "independent-run.schema.json#/$defs/Observed"},
+                  {"$ref": "independent-run.schema.json#/$defs/Decision"},
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {"const": "public_poll"},
+                      "occurred_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+                      "evidence": {
+                        "type": "object",
+                        "properties": {
+                          "count": {"type": "integer", "minimum": 0},
+                          "clipped": {"type": "boolean"},
+                          "duplicates": {"type": "integer", "minimum": 0},
+                          "floor_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+                          "resolutions": {"$ref": "shadow-evidence.schema.json#/$defs/Resolutions"}
+                        },
+                        "required": ["count", "clipped", "duplicates", "floor_ms", "resolutions"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": ["kind", "occurred_ms", "evidence"]
+                  }
+                ]
+              }
+            ],
+            "unevaluatedProperties": false
+          }
+        },
+        "observations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"event": {"$ref": "shadow-evidence.schema.json"}},
+            "required": ["event"],
+            "additionalProperties": false
+          }
+        },
+        "intents": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "intent": {"$ref": "independent-run.schema.json#/$defs/Intent"},
+              "result": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {"$ref": "shadow-evidence.schema.json#/$defs/Match"},
+                      {
+                        "type": "object",
+                        "properties": {"suppressed": {"type": "string", "minLength": 1}},
+                        "required": ["suppressed"],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  {"type": "null"}
+                ],
+                "description": "Null while pending. Suppression and attempted engine matches are mutually exclusive."
+              }
+            },
+            "required": ["intent", "result"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["journal", "observations", "intents"]
+    }
+  }
+}

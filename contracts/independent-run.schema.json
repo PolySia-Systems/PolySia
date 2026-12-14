@@ -1,304 +1,580 @@
 {
   "type": "object",
-  "properties": {
-    "control_version": {"type":"string","pattern":"^[a-f0-9]{64}$"},
-    "run": {"type": "string", "format": "uuid"},
-    "entry_capacity": {"$ref":"entry-capacity-v1.schema.json"},
-    "settlement_scenarios": {
-      "type": "object",
-      "description": "Per-outcome examples from booked open fills, before any subsequent sale. Gross proceeds become receivable on resolution.",
-      "additionalProperties": {
-        "oneOf": [
-          {
-            "type": "object", "additionalProperties": false,
-            "properties": {"status": {"enum": ["disputed", "missing_basis", "previous_sale"]}},
-            "required": ["status"]
-          },
-          {
-            "type": "object", "additionalProperties": false,
-            "properties": {
-              "status": {"const": "illustrated"},
-              "shares": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
-              "purchase_cost_usd": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
-              "win_gross_usd": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
-              "win_net_usd": {"type": "string", "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$"},
-              "loss_gross_usd": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
-              "loss_net_usd": {"type": "string", "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$"}
-            },
-            "required": ["status", "shares", "purchase_cost_usd", "win_gross_usd", "win_net_usd", "loss_gross_usd", "loss_net_usd"]
-          }
-        ]
-      }
-    },
-    "config": {
+  "allOf": [{"$ref": "#/$defs/Report"}],
+  "unevaluatedProperties": false,
+  "$defs": {
+    "HoldLimits": {
       "type": "object",
       "properties": {
-        "mode": {
-          "const": "shadow"
-        },
-        "draft": {
-          "anyOf": [
-            {
-              "type": "object",
-              "properties": {
-                "name": {"type": "string"},
-                "revision": {"type": "integer", "minimum": 0}
-              },
-              "required": ["name"]
-            },
-            {"type": "null"}
-          ]
-        },
-        "source": {
-          "enum": [
-            "public",
-            "replay"
-          ]
-        },
-        "start_ms": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 8640000000000000
-        },
-        "leader": {"type": "string","pattern":"^0x[0-9a-f]{40}$"},
-        "policy": {
-          "enum": [
-            "hold_to_resolution",
-            "exit_on_later_sale"
-          ]
-        },
-        "entry": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
-        "budget": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
-        "fee_model": {"type": "string"},
-        "settlement_model": {"type": "string"},
-        "capacity": {
-          "type": "object",
-          "properties": {
-            "entry_intents": {"type": "integer", "minimum": 0},
-            "sales_per_outcome_per_window": {"type": "integer", "minimum": 0},
-            "window_ms": {"type": "integer", "minimum": 0}
-          }
-        }
+        "leaders": {"const": 1},
+        "pending_orders": {"const": 1},
+        "max_observations": {"const": 512},
+        "max_intents": {"const": 64}
+      },
+      "required": ["leaders", "pending_orders", "max_observations", "max_intents"],
+      "additionalProperties": false
+    },
+    "SaleLimits": {
+      "type": "object",
+      "properties": {
+        "leaders": {"const": 1},
+        "pending_orders": {"const": 1},
+        "admission": {"const": "position-exits-v1"},
+        "window_ms": {"const": 600000},
+        "observations_per_window": {"const": 512},
+        "ordinary_receipt_bytes": {"const": 2097152},
+        "entry_intents": {"const": 64},
+        "sales_per_outcome_per_window": {"const": 4}
       },
       "required": [
-        "mode",
-        "source",
-        "start_ms",
-        "leader",
-        "policy",
-        "entry",
-        "budget",
-        "fee_model",
-        "settlement_model",
-        "capacity"
-      ]
+        "leaders",
+        "pending_orders",
+        "admission",
+        "window_ms",
+        "observations_per_window",
+        "ordinary_receipt_bytes",
+        "entry_intents",
+        "sales_per_outcome_per_window"
+      ],
+      "additionalProperties": false
     },
-    "state": {
+    "Config": {
       "type": "object",
-      "properties": {
-        "paused": {"type": "boolean"},
-        "gap": {"type": "boolean"},
-        "supervised": {"type": "boolean"},
-        "last_poll_ms": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 8640000000000000
-            },
-            {"type": "null"}
-          ]
-        },
-        "reserved": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
-        "fees": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
-        "lots": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "object",
-            "properties": {
-              "size": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
-              "resolved": {"type": "boolean"},
-              "future_sale_coverage_limited": {"type": "boolean"}
-            },
-            "required": [
-              "size"
-            ]
-          }
-        },
-        "receivables": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "asset": {"type": "string"},
-              "amount": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
-              "due_ms": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 8640000000000000
-              }
-            },
-            "required": [
-              "asset",
-              "amount",
-              "due_ms"
-            ]
-          }
-        },
-        "disputes": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "object",
-            "properties": {
-              "restricted_return_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"}
-            },
-            "required": [
-              "restricted_return_usd"
-            ]
-          }
-        },
-        "admission": {
+      "allOf": [
+        {
           "type": "object",
           "properties": {
-            "entries": {"type": "integer", "minimum": 0},
-            "omitted_deliveries": {"type": "integer", "minimum": 0},
-            "entry_capture_closed": {"type": "string"},
-            "last_omission": {
-              "type": "object",
-              "properties": {
-                "reason": {"type": "string"}
-              },
-              "required": [
-                "reason"
+            "mode": {"const": "shadow"},
+            "source": {"enum": ["public", "replay"]},
+            "start_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+            "draft": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {"type": "string", "format": "uuid"},
+                    "name": {"type": "string", "minLength": 1},
+                    "revision": {"$ref": "shadow-evidence.schema.json#/$defs/Revision"}
+                  },
+                  "required": ["id", "name", "revision"],
+                  "additionalProperties": false
+                },
+                {"type": "null"}
               ]
-            }
+            },
+            "leader": {"$ref": "shadow-evidence.schema.json#/$defs/Leader"},
+            "budget": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+            "entry": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+            "latency_limit_ms": {"const": 30000},
+            "fee_model": {"type": "string", "minLength": 1},
+            "settlement_model": {"type": "string", "minLength": 1},
+            "adverse_deviation": {"type": "string", "minLength": 1},
+            "slippage": {"type": "string", "minLength": 1},
+            "allocation": {"type": "string", "minLength": 1},
+            "risk": {"type": "string", "minLength": 1},
+            "engine_version": {"type": "string", "minLength": 1},
+            "sdk_version": {"type": "string", "minLength": 1}
           },
           "required": [
-            "entries",
-            "omitted_deliveries"
+            "mode",
+            "source",
+            "start_ms",
+            "draft",
+            "leader",
+            "budget",
+            "entry",
+            "latency_limit_ms",
+            "fee_model",
+            "settlement_model",
+            "adverse_deviation",
+            "slippage",
+            "allocation",
+            "risk",
+            "engine_version",
+            "sdk_version"
           ]
         },
+        {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "policy": {"const": "hold_to_resolution"},
+                "book_model": {"const": "L1_MBP"},
+                "capacity": {"$ref": "#/$defs/HoldLimits"}
+              },
+              "required": ["policy", "book_model", "capacity"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "policy": {"const": "exit_on_later_sale"},
+                "book_model": {"const": "L2_MBP"},
+                "capacity": {"$ref": "#/$defs/SaleLimits"},
+                "exit_rule": {"type": "string", "minLength": 1}
+              },
+              "required": ["policy", "book_model", "capacity", "exit_rule"]
+            }
+          ]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "Lot": {
+      "type": "object",
+      "allOf": [
+        {"$ref": "shadow-evidence.schema.json#/$defs/SaleHistory"},
+        {
+          "type": "object",
+          "properties": {
+            "size": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+            "original_size": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+            "cost_basis_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+            "resolved": {"type": "boolean"},
+            "source_entry_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+            "condition": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "outcome_index": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+            "sale_window": {"type": "integer", "minimum": 0},
+            "sale_approvals": {"type": "integer", "minimum": 0}
+          },
+          "required": ["size", "original_size", "cost_basis_usd", "resolved", "source_entry_ms", "condition", "outcome_index"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "Receivable": {
+      "type": "object",
+      "properties": {
+        "asset": {"$ref": "shadow-evidence.schema.json#/$defs/Asset"},
+        "amount": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+        "due_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"}
+      },
+      "required": ["asset", "amount", "due_ms"],
+      "additionalProperties": false
+    },
+    "Dispute": {
+      "type": "object",
+      "properties": {
+        "asset": {"$ref": "shadow-evidence.schema.json#/$defs/Asset"},
+        "payouts": {"type": "array", "items": {"$ref": "shadow-evidence.schema.json#/$defs/Price"}},
+        "received_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+        "reason": {"type": "string", "minLength": 1},
+        "resolution": {"anyOf": [{"$ref": "shadow-evidence.schema.json#/$defs/Resolution"}, {"type": "null"}]},
+        "restricted_return_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}
+      },
+      "required": ["asset", "payouts", "received_ms", "reason", "resolution", "restricted_return_usd"],
+      "additionalProperties": false
+    },
+    "Admission": {
+      "type": "object",
+      "properties": {
+        "window": {"type": "integer", "minimum": 0},
+        "observations": {"type": "integer", "minimum": 0},
+        "bytes": {"type": "integer", "minimum": 0},
+        "entries": {"type": "integer", "minimum": 0},
+        "omitted_deliveries": {"type": "integer", "minimum": 0},
+        "entry_capture_closed": {"type": "string", "minLength": 1},
+        "last_omission": {
+          "type": "object",
+          "properties": {
+            "reason": {"type": "string", "minLength": 1},
+            "source_id": {"$ref": "shadow-evidence.schema.json#/$defs/SourceId"},
+            "at_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"}
+          },
+          "required": ["reason", "source_id", "at_ms"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["window", "observations", "bytes", "entries", "omitted_deliveries"],
+      "additionalProperties": false
+    },
+    "State": {
+      "type": "object",
+      "properties": {
+        "cash": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+        "reserved": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+        "fees": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+        "lots": {"type": "object", "additionalProperties": {"$ref": "#/$defs/Lot"}},
+        "receivables": {"type": "array", "items": {"$ref": "#/$defs/Receivable"}},
+        "cursor_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+        "floor_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+        "paused": {"type": "boolean"},
+        "gap": {"type": "boolean"},
+        "pending": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+        "last_poll_ms": {"anyOf": [{"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"}, {"type": "null"}]},
+        "supervised": {"type": "boolean"},
+        "generation": {"type": "integer", "minimum": 0},
+        "last_attempt_ms": {"anyOf": [{"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"}, {"type": "null"}]},
+        "poll_token": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
+        "disputes": {"type": "object", "additionalProperties": {"$ref": "#/$defs/Dispute"}},
+        "admission": {"$ref": "#/$defs/Admission"},
+        "latest_resolution_evidence": {"$ref": "shadow-evidence.schema.json#/$defs/Resolutions"},
         "intent_limit": {"type": "boolean"},
         "truncated": {"type": "boolean"},
         "capacity_reached": {"type": "boolean"}
       },
       "required": [
-        "paused",
-        "gap",
-        "supervised",
-        "last_poll_ms",
+        "cash",
         "reserved",
         "fees",
         "lots",
-        "receivables"
-      ]
+        "receivables",
+        "cursor_ms",
+        "floor_ms",
+        "paused",
+        "gap",
+        "pending",
+        "last_poll_ms",
+        "supervised",
+        "generation",
+        "last_attempt_ms"
+      ],
+      "additionalProperties": false
     },
-    "spendable_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
-    "pending_settlement_usd": {"type": "string", "pattern": "^-?\\d+(\\.\\d+)?$"},
-    "valuation": {"type": "string"},
-    "observation_coverage": {"$ref":"observation-coverage-v1.schema.json"},
-    "last_observation": {
-      "anyOf": [
+    "Intent": {
+      "type": "object",
+      "allOf": [
+        {"$ref": "shadow-evidence.schema.json#/$defs/Order"},
         {
           "type": "object",
           "properties": {
-            "kind": {"type": "string"},
-            "occurred_ms": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 8640000000000000
-            },
-            "evidence": {
+            "reserve": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+            "source_id": {"$ref": "shadow-evidence.schema.json#/$defs/SourceId"},
+            "source_entry_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+            "received_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+            "condition": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "outcome_index": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
+          },
+          "required": ["reserve", "source_id", "source_entry_ms", "received_ms", "condition", "outcome_index"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "Observed": {
+      "type": "object",
+      "properties": {
+        "kind": {"const": "observed"},
+        "occurred_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+        "evidence": {
+          "type": "object",
+          "properties": {
+            "source_id": {"$ref": "shadow-evidence.schema.json#/$defs/SourceId"},
+            "asset": {"$ref": "shadow-evidence.schema.json#/$defs/Asset"},
+            "action": {"enum": ["BUY", "SELL", "RESOLVE", "TICK", "UNSUPPORTED"]}
+          },
+          "required": ["source_id", "asset", "action"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["kind", "occurred_ms", "evidence"]
+    },
+    "Control": {
+      "type": "object",
+      "properties": {
+        "reason": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "floor_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"}
+      },
+      "required": ["reason", "floor_ms"],
+      "additionalProperties": false
+    },
+    "Gap": {
+      "type": "object",
+      "properties": {
+        "kind": {"const": "gap"},
+        "occurred_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+        "evidence": {
+          "anyOf": [
+            {"$ref": "#/$defs/Control"},
+            {
               "type": "object",
               "properties": {
-                "reason": {"type": "string"},
-                "action": {"type": "string"}
+                "reason": {"type": "string", "minLength": 1},
+                "asset": {"$ref": "shadow-evidence.schema.json#/$defs/Asset"},
+                "source_id": {"$ref": "shadow-evidence.schema.json#/$defs/SourceId"}
               },
-              "required": []
+              "required": ["reason", "asset", "source_id"],
+              "additionalProperties": false
             }
-          },
-          "required": [
-            "kind",
-            "occurred_ms",
-            "evidence"
           ]
-        },
-        {"type": "null"}
-      ]
+        }
+      },
+      "required": ["kind", "occurred_ms", "evidence"]
     },
-    "latest_decision": {
+    "Decision": {
       "anyOf": [
+        {"$ref": "#/$defs/Gap"},
         {
           "type": "object",
           "properties": {
-            "kind": {"type": "string"},
-            "occurred_ms": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 8640000000000000
-            },
-            "evidence": {
-              "type": "object",
-              "properties": {
-                "reason": {"type": ["string", "null"]},
-                "action": {"type": "string"},
-                "spendable_usd": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
-                "required_entry_usd": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"}
-              },
-              "required": []
-            }
+            "kind": {"const": "activated"},
+            "occurred_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+            "evidence": {"$ref": "#/$defs/Config"}
           },
-          "required": [
-            "kind",
-            "occurred_ms",
-            "evidence"
-          ]
+          "required": ["kind", "occurred_ms", "evidence"]
         },
-        {"type": "null"}
-      ]
-    },
-    "last_gap": {
-      "anyOf": [
         {
           "type": "object",
           "properties": {
-            "kind": {"type": "string"},
-            "occurred_ms": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 8640000000000000
-            },
+            "kind": {"enum": ["pause", "resume"]},
+            "occurred_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+            "evidence": {"$ref": "#/$defs/Control"}
+          },
+          "required": ["kind", "occurred_ms", "evidence"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"enum": ["subscription_started", "subscription_stopped"]},
+            "occurred_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+            "evidence": {
+              "type": "object",
+              "properties": {"generation": {"type": "integer", "minimum": 0}, "paused": {"type": "boolean"}},
+              "required": ["generation", "paused"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["kind", "occurred_ms", "evidence"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "restored_paused"},
+            "occurred_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
             "evidence": {
               "type": "object",
               "properties": {
-                "reason": {"type": ["string", "null"]},
-                "action": {"type": "string"}
+                "generation": {"type": "integer", "minimum": 0},
+                "pending": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]}
               },
-              "required": []
+              "required": ["generation", "pending"],
+              "additionalProperties": false
             }
           },
-          "required": [
-            "kind",
-            "occurred_ms",
-            "evidence"
+          "required": ["kind", "occurred_ms", "evidence"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "approved"},
+            "occurred_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+            "evidence": {"$ref": "#/$defs/Intent"}
+          },
+          "required": ["kind", "occurred_ms", "evidence"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "matched"},
+            "occurred_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+            "evidence": {
+              "type": "object",
+              "properties": {
+                "intent_id": {"type": "string", "format": "uuid"},
+                "result": {"$ref": "shadow-evidence.schema.json#/$defs/Match"},
+                "gross_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+                "fee_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+                "settled_cash_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}
+              },
+              "required": ["intent_id", "result", "gross_usd", "fee_usd", "settled_cash_usd"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["kind", "occurred_ms", "evidence"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"enum": ["unsent_entry_suppressed", "unsent_sale_suppressed"]},
+            "occurred_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+            "evidence": {
+              "type": "object",
+              "properties": {"intent_id": {"type": "string", "format": "uuid"}, "reason": {"type": "string", "minLength": 1}},
+              "required": ["intent_id", "reason"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["kind", "occurred_ms", "evidence"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "modeled_resolution"},
+            "occurred_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+            "evidence": {
+              "type": "object",
+              "properties": {
+                "asset": {"$ref": "shadow-evidence.schema.json#/$defs/Asset"},
+                "payout": {"$ref": "shadow-evidence.schema.json#/$defs/Price"},
+                "value": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}
+              },
+              "required": ["asset", "payout", "value"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["kind", "occurred_ms", "evidence"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "modeled_capital_return"},
+            "occurred_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+            "evidence": {"$ref": "#/$defs/Receivable"}
+          },
+          "required": ["kind", "occurred_ms", "evidence"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "settlement_disputed"},
+            "occurred_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+            "evidence": {"$ref": "#/$defs/Dispute"}
+          },
+          "required": ["kind", "occurred_ms", "evidence"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "conflicting_identity"},
+            "occurred_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+            "evidence": {
+              "type": "object",
+              "properties": {"source_id": {"$ref": "shadow-evidence.schema.json#/$defs/SourceId"}},
+              "required": ["source_id"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["kind", "occurred_ms", "evidence"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "observation_capacity"},
+            "occurred_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+            "evidence": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {"reason": {"type": "string", "minLength": 1}},
+                  "required": ["reason"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {"max_observations": {"type": "integer", "minimum": 0}},
+                  "required": ["max_observations"],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": ["kind", "occurred_ms", "evidence"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const": "skipped"},
+            "occurred_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+            "evidence": {
+              "type": "object",
+              "properties": {
+                "reason": {"type": "string", "minLength": 1},
+                "source_id": {"$ref": "shadow-evidence.schema.json#/$defs/SourceId"},
+                "spendable_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+                "required_entry_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}
+              },
+              "required": ["reason", "source_id"],
+              "dependentRequired": {"spendable_usd": ["required_entry_usd"], "required_entry_usd": ["spendable_usd"]},
+              "additionalProperties": false
+            }
+          },
+          "required": ["kind", "occurred_ms", "evidence"]
+        }
+      ]
+    },
+    "Report": {
+      "type": "object",
+      "properties": {
+        "run": {"type": "string", "format": "uuid"},
+        "control_version": {"$ref": "shadow-evidence.schema.json#/$defs/Digest"},
+        "config": {"$ref": "#/$defs/Config"},
+        "state": {"$ref": "#/$defs/State"},
+        "spendable_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+        "pending_settlement_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+        "valuation": {"type": "string", "minLength": 1},
+        "entry_capacity": {
+          "allOf": [
+            {"$ref": "entry-capacity-v1.schema.json"},
+            {"type": "object", "properties": {"basis": {"const": "run_spendable"}}, "required": ["basis"]}
           ]
         },
-        {"type": "null"}
+        "settlement_scenarios": {
+          "type": "object",
+          "description": "Per-outcome examples from booked open fills, before any subsequent sale. Gross proceeds become receivable on resolution.",
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {"status": {"enum": ["disputed", "missing_basis", "previous_sale"]}},
+                "required": ["status"]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "status": {"const": "illustrated"},
+                  "shares": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
+                  "purchase_cost_usd": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
+                  "win_gross_usd": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
+                  "win_net_usd": {"type": "string", "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$"},
+                  "loss_gross_usd": {"type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
+                  "loss_net_usd": {"type": "string", "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$"}
+                },
+                "required": [
+                  "status",
+                  "shares",
+                  "purchase_cost_usd",
+                  "win_gross_usd",
+                  "win_net_usd",
+                  "loss_gross_usd",
+                  "loss_net_usd"
+                ]
+              }
+            ]
+          }
+        },
+        "observation_coverage": {"$ref": "observation-coverage-v1.schema.json"},
+        "last_observation": {
+          "anyOf": [
+            {"type": "object", "allOf": [{"$ref": "#/$defs/Observed"}], "unevaluatedProperties": false},
+            {"type": "null"}
+          ]
+        },
+        "last_gap": {
+          "anyOf": [{"type": "object", "allOf": [{"$ref": "#/$defs/Gap"}], "unevaluatedProperties": false}, {"type": "null"}]
+        },
+        "latest_decision": {
+          "anyOf": [
+            {"type": "object", "allOf": [{"$ref": "#/$defs/Decision"}], "unevaluatedProperties": false},
+            {"type": "null"}
+          ]
+        }
+      },
+      "required": [
+        "run",
+        "control_version",
+        "config",
+        "state",
+        "spendable_usd",
+        "pending_settlement_usd",
+        "valuation",
+        "entry_capacity",
+        "settlement_scenarios",
+        "observation_coverage",
+        "last_observation",
+        "last_gap",
+        "latest_decision"
       ]
     }
-  },
-  "required": [
-    "control_version",
-    "run",
-    "config",
-    "state",
-    "spendable_usd",
-    "pending_settlement_usd",
-    "valuation",
-    "observation_coverage",
-    "last_observation",
-    "latest_decision",
-    "last_gap"
-  ],
-  "$schema": "https://json-schema.org/draft/2020-12/schema"
+  }
 }

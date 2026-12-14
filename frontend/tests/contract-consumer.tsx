@@ -2,6 +2,11 @@ import type {
   InitialCapacity,
   ResolveWalletResponse,
   RunsResponse,
+  RunResponse,
+  RunExportResponse,
+  JointStepResponse,
+  JointReportResponse,
+  JointPeriodResponse,
 } from "@/generated/api/types.gen"
 
 export const initial: InitialCapacity = {
@@ -24,3 +29,67 @@ export const extra: InitialCapacity = { ...initial, authority: true }
 export const ambiguous: ResolveWalletResponse["wallet_type"] = null
 export const directory = (page: RunsResponse) =>
   page.runs.map(({ id, last_poll_ms }) => [id, last_poll_ms])
+
+export function inspectExport(report: RunExportResponse) {
+  const snapshot = "period" in report ? report.snapshot_at_export : report
+  const basis = "period" in report ? report.raw_intent_result_basis : snapshot.valuation
+  const result: string | null =
+    "period" in report ? report.period.decision_summary.follower_result_usd : null
+  const receipts = report.journal.map((row) => {
+    const sequence: number = row.seq
+    if (row.kind === "approved")
+      return [sequence, row.evidence.book.source_ms, row.evidence.reserve]
+    if (row.kind === "matched")
+      return [sequence, row.evidence.intent_id, row.evidence.settled_cash_usd]
+    if (row.kind === "observed") return [sequence, row.evidence.source_id, row.evidence.action]
+    return [sequence, row.kind, row.occurred_ms]
+  })
+  const inputs = report.observations.map(({ event }) => [
+    event.id,
+    event.asset,
+    event.received_ms,
+    event.source_ms,
+    event.side === "RESOLVE" ? event.payout : event.book?.ask,
+  ])
+  const orders = report.intents.map(({ intent, result }) => {
+    const reserve: string = intent.reserve
+    if (!result) return [intent.id, reserve, "pending"]
+    if ("suppressed" in result) return [intent.id, result.suppressed]
+    return [
+      intent.id,
+      result.status,
+      result.events,
+      result.fills.map((fill) => {
+        const price: string = fill.price
+        return [fill.trade_id, fill.size, price]
+      }),
+    ]
+  })
+  return { basis, result, receipts, inputs, orders, cash: snapshot.state.cash }
+}
+
+export function inspectShared(
+  account: JointReportResponse,
+  step: JointStepResponse,
+  report: JointPeriodResponse
+) {
+  const observations = "events" in account.request ? account.request.events : []
+  const stepId: string = step.step_id
+  const period = report.period
+  if (period.status === "incomplete") return period.limitations
+  return [
+    stepId,
+    observations.map((event) => event.id),
+    period.closing.cash_usd,
+    period.decisions.map(({ evidence, observation }) =>
+      evidence.financial_effect === "match"
+        ? evidence.result.fills.map((f) => f.price)
+        : observation?.id
+    ),
+  ]
+}
+
+// @ts-expect-error Reserves are exact decimal strings.
+export const numericReserve: RunExportResponse["intents"][number]["intent"]["reserve"] = 1
+// @ts-expect-error Reports alone lack all three mandatory record collections.
+export const incompleteExport = (report: RunResponse): RunExportResponse => report

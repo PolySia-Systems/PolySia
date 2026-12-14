@@ -42,44 +42,69 @@ class Health(Strict):
     live_enabled: Literal[False]
     python: str
     release: Release
-    ready: bool
-    monitoring_port: Annotated[int, Field(ge=1, le=65535)] = None
+    diagnostic: Diagnostic
+
+
+class Ready(Health):
+    ready: Literal[True]
+    database: str | None
+    schema_version: Annotated[int, Field(alias="schema")]
+
+
+class Unready(Health):
+    ready: Literal[False]
     database: str | None = None
     schema_version: Annotated[int | None, Field(alias="schema")] = None
-    error: str = None
+    error: Literal[
+        "runtime_package_missing", "schema_missing", "schema_incompatible",
+        "schema_mismatch", "schema_uninitialized", "database_unavailable",
+    ]
     components: list[str] = None
-    diagnostic: Diagnostic
 
 
 class ReleaseRequest(Strict):
     id: Annotated[str, Field(pattern="^[a-f0-9]{32}$")]
 
 
-class Notice(Strict):
-    phase: Literal[*release_request.HOST_PHASES, "requested", "unconfigured"]
-    id: Annotated[str, Field(pattern="^[a-f0-9]{32}$")] = None
-    target: Annotated[str, Field(pattern="^[a-f0-9]{40}$")] = None
-    detail: str = None
+class Unconfigured(Strict):
+    phase: Literal["unconfigured"]
+
+
+class ReleaseNotice(ReleaseRequest):
+    target: Annotated[str, Field(pattern="^[a-f0-9]{40}$")]
+    detail: str
+
+
+class Notice(ReleaseNotice):
+    phase: Literal[*release_request.HOST_PHASES, "requested"]
+
+
+class AcceptedRequest(ReleaseNotice):
+    phase: Literal["requested", "applying", "verified"]
 
 
 operations = APIRouter(route_class=Operation, responses=ERRORS)
 assets = APIRouter(route_class=Operation, include_in_schema=False)
 
 
-@operations.get("/health", **operation("health", response_model=Health, responses={503: {"model": Health}}))
+@operations.get(
+    "/health", **operation("health", responses={200: {"model": Ready}, 503: {"model": Unready}})
+)
 def health(response: Response):
     state = foundation.status()
+    details = dict(state, diagnostic=diagnostics.health_observation(state))
     if not state["ready"]:
         response.status_code = 503
-    return dict(state, diagnostic=diagnostics.health_observation(state))
+    model = Ready if state["ready"] else Unready
+    return model(**details).model_dump(by_alias=True, exclude_unset=True)
 
 
-@operations.get("/api/release-status", **operation("releaseStatus", response_model=Notice))
+@operations.get("/api/release-status", **operation("releaseStatus", response_model=Notice | Unconfigured))
 def release_status():
     return release_request.notice()
 
 
-@operations.post("/api/release-request", **operation("requestRelease", "save", response_model=Notice))
+@operations.post("/api/release-request", **operation("requestRelease", "save", response_model=AcceptedRequest))
 def request_release(body: ReleaseRequest):
     return release_request.request(body.model_dump())
 

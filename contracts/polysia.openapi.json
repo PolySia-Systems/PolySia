@@ -1,6 +1,42 @@
 {
   "components": {
     "schemas": {
+      "AcceptedRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "phase": {
+            "enum": [
+              "requested",
+              "applying",
+              "verified"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "target": {
+            "pattern": "^[a-f0-9]{40}$",
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "target",
+          "detail",
+          "phase"
+        ],
+        "title": "AcceptedRequest",
+        "type": "object"
+      },
       "Accounts": {
         "additionalProperties": false,
         "properties": {
@@ -14,6 +50,8 @@
           "next_cursor": {
             "anyOf": [
               {
+                "maxLength": 60,
+                "pattern": "^[1-9][0-9]{0,18}:[a-f0-9-]{36}$",
                 "type": "string"
               },
               {
@@ -412,6 +450,56 @@
           "entry_quote"
         ],
         "title": "BudgetEvidence",
+        "type": "object"
+      },
+      "ChangePeriod": {
+        "additionalProperties": false,
+        "properties": {
+          "period": {
+            "enum": [
+              "day",
+              "week",
+              "month",
+              "all"
+            ],
+            "title": "Period",
+            "type": "string"
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/PreferenceChanges"
+          },
+          "revision": {
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "period"
+        ],
+        "title": "ChangePeriod",
+        "type": "object"
+      },
+      "ChangePreferences": {
+        "additionalProperties": false,
+        "properties": {
+          "preferences": {
+            "$ref": "#/components/schemas/PreferenceChanges"
+          },
+          "revision": {
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "preferences"
+        ],
+        "title": "ChangePreferences",
         "type": "object"
       },
       "Compare": {
@@ -1098,100 +1186,40 @@
         "title": "Forward",
         "type": "object"
       },
-      "Health": {
+      "ForwardReceipt": {
         "additionalProperties": false,
         "properties": {
-          "application": {
-            "const": "polysia",
-            "title": "Application",
-            "type": "string"
-          },
-          "components": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Components",
-            "type": "array"
-          },
-          "database": {
+          "current": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "joint-forward-v1.schema.json"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Database"
+            "title": "Current"
           },
-          "diagnostic": {
-            "$ref": "#/components/schemas/Diagnostic"
-          },
-          "environment": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+          "outcome": {
+            "enum": [
+              "committed",
+              "unchanged"
             ],
-            "title": "Environment"
-          },
-          "error": {
-            "title": "Error",
+            "title": "Outcome",
             "type": "string"
           },
-          "live_enabled": {
-            "const": false,
-            "title": "Live Enabled",
-            "type": "boolean"
-          },
-          "mode": {
-            "const": "shadow",
-            "title": "Mode",
+          "shared_account_id": {
+            "format": "uuid",
+            "title": "Shared Account Id",
             "type": "string"
-          },
-          "monitoring_port": {
-            "maximum": 65535.0,
-            "minimum": 1.0,
-            "title": "Monitoring Port",
-            "type": "integer"
-          },
-          "python": {
-            "title": "Python",
-            "type": "string"
-          },
-          "ready": {
-            "title": "Ready",
-            "type": "boolean"
-          },
-          "release": {
-            "$ref": "#/components/schemas/Release"
-          },
-          "schema": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Schema"
           }
         },
         "required": [
-          "application",
-          "environment",
-          "mode",
-          "live_enabled",
-          "python",
-          "release",
-          "ready",
-          "diagnostic"
+          "shared_account_id",
+          "outcome",
+          "current"
         ],
-        "title": "Health",
+        "title": "ForwardReceipt",
         "type": "object"
       },
       "InitialCapacity": {
@@ -1448,10 +1476,16 @@
             "type": "string"
           },
           "name": {
+            "maxLength": 80,
+            "minLength": 1,
             "title": "Name",
             "type": "string"
           },
           "policy": {
+            "enum": [
+              "hold_to_resolution",
+              "exit_on_later_sale"
+            ],
             "title": "Policy",
             "type": "string"
           },
@@ -1546,8 +1580,7 @@
               "rolled_back",
               "rollback_failed",
               "withdrawn",
-              "requested",
-              "unconfigured"
+              "requested"
             ],
             "title": "Phase",
             "type": "string"
@@ -1559,6 +1592,9 @@
           }
         },
         "required": [
+          "id",
+          "target",
+          "detail",
           "phase"
         ],
         "title": "Notice",
@@ -1968,35 +2004,97 @@
         "title": "Ranking",
         "type": "object"
       },
+      "Ready": {
+        "additionalProperties": false,
+        "properties": {
+          "application": {
+            "const": "polysia",
+            "title": "Application",
+            "type": "string"
+          },
+          "database": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Database"
+          },
+          "diagnostic": {
+            "$ref": "#/components/schemas/Diagnostic"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment"
+          },
+          "live_enabled": {
+            "const": false,
+            "title": "Live Enabled",
+            "type": "boolean"
+          },
+          "mode": {
+            "const": "shadow",
+            "title": "Mode",
+            "type": "string"
+          },
+          "python": {
+            "title": "Python",
+            "type": "string"
+          },
+          "ready": {
+            "const": true,
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "release": {
+            "$ref": "#/components/schemas/Release"
+          },
+          "schema": {
+            "title": "Schema",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "application",
+          "environment",
+          "mode",
+          "live_enabled",
+          "python",
+          "release",
+          "diagnostic",
+          "ready",
+          "database",
+          "schema"
+        ],
+        "title": "Ready",
+        "type": "object"
+      },
       "Receipt": {
         "additionalProperties": false,
         "properties": {
           "current": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Progress"
+                "$ref": "joint-forward-v1.schema.json"
               },
               {
-                "additionalProperties": true,
-                "anyOf": [
-                  {
-                    "$ref": "joint-forward-v1.schema.json"
-                  },
-                  {
-                    "$ref": "joint-replay.schema.json"
-                  }
-                ],
-                "type": "object"
+                "$ref": "joint-replay.schema.json"
               },
               {
                 "type": "null"
               }
             ],
             "title": "Current"
-          },
-          "decision": {
-            "title": "Decision",
-            "type": "string"
           },
           "outcome": {
             "enum": [
@@ -2009,11 +2107,6 @@
           "shared_account_id": {
             "format": "uuid",
             "title": "Shared Account Id",
-            "type": "string"
-          },
-          "step_id": {
-            "format": "uuid",
-            "title": "Step Id",
             "type": "string"
           }
         },
@@ -2240,6 +2333,11 @@
             "type": "integer"
           },
           "tape": {
+            "contentMediaType": "application/json",
+            "contentSchema": {
+              "$ref": "joint-replay.schema.json#/$defs/Tape"
+            },
+            "description": "JSON array of replay observations. UTF-8 limit 256 KiB.",
             "maxLength": 262144,
             "minLength": 1,
             "title": "Tape",
@@ -2254,6 +2352,42 @@
           "tape"
         ],
         "title": "Replay",
+        "type": "object"
+      },
+      "ReplayReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "joint-replay.schema.json"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current"
+          },
+          "outcome": {
+            "enum": [
+              "committed",
+              "unchanged"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "shared_account_id": {
+            "format": "uuid",
+            "title": "Shared Account Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shared_account_id",
+          "outcome",
+          "current"
+        ],
+        "title": "ReplayReceipt",
         "type": "object"
       },
       "ResearchBoard": {
@@ -3436,6 +3570,57 @@
         "title": "Step",
         "type": "object"
       },
+      "StepReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Progress"
+              },
+              {
+                "$ref": "joint-replay.schema.json"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current"
+          },
+          "decision": {
+            "minLength": 1,
+            "title": "Decision",
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "committed",
+              "unchanged"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "shared_account_id": {
+            "format": "uuid",
+            "title": "Shared Account Id",
+            "type": "string"
+          },
+          "step_id": {
+            "format": "uuid",
+            "title": "Step Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shared_account_id",
+          "outcome",
+          "current",
+          "step_id",
+          "decision"
+        ],
+        "title": "StepReceipt",
+        "type": "object"
+      },
       "Summary": {
         "additionalProperties": false,
         "properties": {
@@ -3636,53 +3821,119 @@
         "title": "Trader",
         "type": "object"
       },
-      "UpdateSettings": {
+      "Unconfigured": {
         "additionalProperties": false,
-        "anyOf": [
-          {
-            "properties": {
-              "period": {}
-            },
-            "required": [
-              "period"
-            ],
-            "type": "object"
-          },
-          {
-            "properties": {
-              "preferences": {}
-            },
-            "required": [
-              "preferences"
-            ],
-            "type": "object"
-          }
-        ],
         "properties": {
-          "period": {
-            "enum": [
-              "day",
-              "week",
-              "month",
-              "all"
-            ],
-            "title": "Period",
+          "phase": {
+            "const": "unconfigured",
+            "title": "Phase",
             "type": "string"
-          },
-          "preferences": {
-            "$ref": "#/components/schemas/PreferenceChanges"
-          },
-          "revision": {
-            "exclusiveMaximum": 2147483647.0,
-            "minimum": 0.0,
-            "title": "Revision",
-            "type": "integer"
           }
         },
         "required": [
-          "revision"
+          "phase"
         ],
-        "title": "UpdateSettings",
+        "title": "Unconfigured",
+        "type": "object"
+      },
+      "Unready": {
+        "additionalProperties": false,
+        "properties": {
+          "application": {
+            "const": "polysia",
+            "title": "Application",
+            "type": "string"
+          },
+          "components": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Components",
+            "type": "array"
+          },
+          "database": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Database"
+          },
+          "diagnostic": {
+            "$ref": "#/components/schemas/Diagnostic"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment"
+          },
+          "error": {
+            "enum": [
+              "runtime_package_missing",
+              "schema_missing",
+              "schema_incompatible",
+              "schema_mismatch",
+              "schema_uninitialized",
+              "database_unavailable"
+            ],
+            "title": "Error",
+            "type": "string"
+          },
+          "live_enabled": {
+            "const": false,
+            "title": "Live Enabled",
+            "type": "boolean"
+          },
+          "mode": {
+            "const": "shadow",
+            "title": "Mode",
+            "type": "string"
+          },
+          "python": {
+            "title": "Python",
+            "type": "string"
+          },
+          "ready": {
+            "const": false,
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "release": {
+            "$ref": "#/components/schemas/Release"
+          },
+          "schema": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema"
+          }
+        },
+        "required": [
+          "application",
+          "environment",
+          "mode",
+          "live_enabled",
+          "python",
+          "release",
+          "diagnostic",
+          "ready",
+          "error"
+        ],
+        "title": "Unready",
         "type": "object"
       },
       "Workspace": {
@@ -5572,7 +5823,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Receipt"
+                  "$ref": "#/components/schemas/ForwardReceipt"
                 }
               }
             },
@@ -7789,7 +8040,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Receipt"
+                  "$ref": "#/components/schemas/ReplayReceipt"
                 }
               }
             },
@@ -8060,7 +8311,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Receipt"
+                  "$ref": "#/components/schemas/StepReceipt"
                 }
               }
             },
@@ -8330,7 +8581,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Receipt"
+                  "$ref": "#/components/schemas/ForwardReceipt"
                 }
               }
             },
@@ -8600,7 +8851,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Receipt"
+                  "$ref": "#/components/schemas/ForwardReceipt"
                 }
               }
             },
@@ -10001,7 +10252,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Notice"
+                  "$ref": "#/components/schemas/AcceptedRequest"
                 }
               }
             },
@@ -10258,7 +10509,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Notice"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Notice"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Unconfigured"
+                    }
+                  ],
+                  "title": "Response Releasestatus"
                 }
               }
             },
@@ -11646,7 +11905,7 @@
                 "schema": {
                   "anyOf": [
                     {
-                      "$ref": "independent-run.schema.json"
+                      "$ref": "independent-export.schema.json"
                     },
                     {
                       "$ref": "independent-period.schema.json"
@@ -13269,7 +13528,15 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/UpdateSettings"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ChangePeriod"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ChangePreferences"
+                  }
+                ],
+                "title": "Body"
               }
             }
           },
@@ -16021,7 +16288,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Health"
+                  "$ref": "#/components/schemas/Ready"
                 }
               }
             },
@@ -16249,7 +16516,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Health"
+                  "$ref": "#/components/schemas/Unready"
                 }
               }
             },
