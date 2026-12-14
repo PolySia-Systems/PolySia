@@ -6,10 +6,11 @@ from tests.qa_database import database_enabled
 from threading import Barrier
 from types import SimpleNamespace
 import unittest
+from polymarket.errors import RateLimitError
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from polymarket import AsyncPublicClient
-from polysia import discovery_data, explore, foundation, shadow_public
+from polysia import discovery_data, explore, foundation, public_books, shadow_public
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, HOLD_TO_RESOLUTION
 from polysia.shadow import report
 from polysia.shadow_store import create, now_ms
@@ -101,7 +102,7 @@ class ShortlistReceipts(unittest.TestCase):
 
     def test_completed_policy_samples_keep_separate_clocks_through_backoff(self):
         client = feed(21)
-        with patch.object(discovery_data, "AsyncPublicClient", return_value=client), \
+        with patch.object(discovery_data, "public_client", return_value=client), \
                 patch.object(discovery_data, "monotonic", return_value=100) as clock:
             hold = explore.market_sample(LEADER, HOLD_TO_RESOLUTION)
             # The first policy's 60 s cache can outlive the 30 s decision limit.
@@ -109,7 +110,7 @@ class ShortlistReceipts(unittest.TestCase):
             sale = explore.market_sample(LEADER, EXIT_ON_LATER_SALE)
             self.assertEqual(client.list_activity.call_count, 2)
             clock.return_value += 61
-            with patch.object(client, "list_activity", side_effect=explore.RateLimitError("busy", retry_after=60)) as limited:
+            with patch.object(client, "list_activity", side_effect=RateLimitError("busy", retry_after=60)) as limited:
                 for policy, original in ((HOLD_TO_RESOLUTION, hold), (EXIT_ON_LATER_SALE, sale)):
                     stale = explore.market_sample(LEADER, policy)
                     self.assertEqual(stale, dict(original, stale=True))
@@ -133,7 +134,7 @@ class InFlightLifecycle(unittest.IsolatedAsyncioTestCase):
                    SimpleNamespace(environment=origin, get_order_book=AsyncMock(return_value="unused")),
                    SimpleNamespace(environment=origin, get_order_book=AsyncMock(return_value="fresh book"))]
         def read(i):
-            return asyncio.create_task(shadow_public.public_read(clients[i], "get_order_book", asset_id="A"))
+            return asyncio.create_task(public_books.public_read(clients[i], "get_order_book", asset_id="A"))
         producer = read(0)
         await started.wait()
         cancelled, survivor = read(1), read(2)
@@ -156,7 +157,7 @@ class InFlightLifecycle(unittest.IsolatedAsyncioTestCase):
             raise TimeoutError("provider timeout")
         client = SimpleNamespace(environment=object(), get_order_book=AsyncMock(side_effect=unavailable))
         async def read():
-            return await shadow_public.public_read(client, "get_order_book", asset_id="A")
+            return await public_books.public_read(client, "get_order_book", asset_id="A")
         errors = await asyncio.gather(read(), read(), return_exceptions=True)
         self.assertEqual([type(error) for error in errors], [TimeoutError, TimeoutError])
         client.get_order_book.assert_awaited_once()
@@ -177,7 +178,7 @@ class InFlightLifecycle(unittest.IsolatedAsyncioTestCase):
         cases = [(a, LEADER, 20, 64), (a, LEADER, 21, 64), (a, LEADER, 20, 16),
                  (a, "other wallet", 20, 64), (b, LEADER, 20, 64)]
         queries = [dict(user=wallet, start=start, page_size=size) for _, wallet, start, size in cases]
-        receipts = await asyncio.gather(*(shadow_public.public_read(c, "list_activity", **query)
+        receipts = await asyncio.gather(*(public_books.public_read(c, "list_activity", **query)
                                          for (c, *_), query in zip(cases, queries, strict=True)))
         self.assertEqual([r[0] for r in receipts], [(c.environment, q)
                          for (c, *_), q in zip(cases, queries, strict=True)])
@@ -187,7 +188,8 @@ class InFlightLifecycle(unittest.IsolatedAsyncioTestCase):
 @unittest.skipUnless(database_enabled("POLYSIA_SHADOW_TEST_DB"), "requires isolated PostgreSQL and native matcher")
 class IndependentFinancialDecisions(unittest.TestCase):
     def test_each_run_fills_its_own_budget_from_shared_public_input(self):
-        foundation.initialize_schema()
+        from polysia.initialize import initialize_schema
+        initialize_schema()
         start = now_ms() - 5000
         with foundation.connect() as db:
             runs = [create(db, leader=LEADER, budget=Decimal("10"), entry=Decimal(cap), policy='exit_on_later_sale',

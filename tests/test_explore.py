@@ -4,16 +4,16 @@ from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
 
-from polymarket.errors import TransportError, UnexpectedResponseError
+from polymarket.errors import RateLimitError, TransportError, UnexpectedResponseError
 
 from polysia import discovery_data as data, explore
-from polysia.workspace_http import WorkspaceError
+from polysia.errors import Failure, WorkspaceError
 
 
 class ExploreTests(TestCase):
     def test_perps_throttling_does_not_suspend_other_sources(self):
         async def limited(_):
-            raise explore.RateLimitError("temporarily limited", retry_after=60)
+            raise RateLimitError("temporarily limited", retry_after=60)
         async def healthy(_):
             return {"ok":True}
         with patch.object(data, "_retry_after", {}):
@@ -25,21 +25,21 @@ class ExploreTests(TestCase):
                 data.public_read(("perps-limit",str(uuid4())), healthy, provider="perps")
 
     def test_incompatible_source_is_distinct_from_transient_outage(self):
-        for error, expected in ((TransportError("outage"), 503), (UnexpectedResponseError("schema"), 502)):
+        for error, expected in ((TransportError("outage"), Failure.UNAVAILABLE), (UnexpectedResponseError("schema"), Failure.INCOMPATIBLE)):
             async def fail(client):
                 raise error
             with self.assertRaises(WorkspaceError) as caught:
                 data.public_read(("test", str(uuid4())), fail)
-            self.assertEqual(caught.exception.status, expected)
+            self.assertEqual(caught.exception.kind, expected)
 
     def test_perps_rejects_mismatched_window_and_invalid_offset(self):
-        with patch.object(explore, "perps_get", return_value={"window":"day", "sort_by":"pnl"}):
+        with patch.object(explore.perps_provider, "public_info", return_value={"window":"day", "sort_by":"pnl"}):
             with self.assertRaises(WorkspaceError) as caught:
                 explore.perps("week")
-            self.assertEqual(caught.exception.status, 502)
+            self.assertEqual(caught.exception.kind, Failure.INCOMPATIBLE)
         with self.assertRaises(WorkspaceError) as caught:
             explore.perps("week", cursor="1000")
-        self.assertEqual(caught.exception.status, 400)
+        self.assertEqual(caught.exception.kind, Failure.INVALID)
 
     def test_rank_and_zero_metric_are_independent(self):
         wallet = "0x" + "0" * 40

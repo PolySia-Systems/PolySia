@@ -6,14 +6,16 @@ import re
 
 from polymarket.errors import UnexpectedResponseError
 
-from polysia import discovery_data as data
+from polysia import discovery_data as data, perps
 from polysia.wallet_positions import position_page
-from polysia.workspace_http import WorkspaceError
+from polysia.errors import Failure, WorkspaceError
 
 
 def amount(value):
     if value is None:
         return None
+    if type(value) not in (int, str, Decimal):
+        raise UnexpectedResponseError("Expected an exact amount")
     if isinstance(value, str) and not re.fullmatch(r"-?\d{1,32}(?:\.\d{1,64})?", value):
         raise UnexpectedResponseError("Invalid public financial amount")
     n = Decimal(value)
@@ -54,7 +56,7 @@ def fill_row(item):
             or not ((type(instrument) is int and instrument >= 0) or (isinstance(instrument, str) and instrument.strip()))):
         return None
     price = item.get("price")
-    if type(price) not in (int, float, str, Decimal):
+    if type(price) not in (int, str, Decimal):
         return None
     try:
         value = amount(price)
@@ -76,16 +78,16 @@ def activity_coverage(total, rows, ceiling=False):
     return " ".join(notes) or None
 
 
-def public_detail(family, address, panel, cursor, perps_get, *, position_identity=False):
+def public_detail(family, address, panel, cursor, *, position_identity=False):
     if panel not in ("activity","positions","closed","history","statistics"):
-        raise WorkspaceError(400, "Choose an activity, positions, closed positions or history panel.")
+        raise WorkspaceError(Failure.INVALID, "Choose an activity, positions, closed positions or history panel.")
     scope = dict(family=family, address=address, panel=panel)
     prefix = ("detail",family,address,panel)
     if panel == "statistics":
         if cursor:
-            raise WorkspaceError(400,"Wallet statistics are a single observation.")
+            raise WorkspaceError(Failure.INVALID,"Wallet statistics are a single observation.")
         if family != "predictions":
-            raise WorkspaceError(400,"Lifetime profile statistics do not separate these instrument families.")
+            raise WorkspaceError(Failure.INVALID,"Lifetime profile statistics do not separate these instrument families.")
         stats = data.profile_stats(address)
         at = stats.get("trade_count_as_of")
         rows = [] if not stats["available"] else [
@@ -107,7 +109,7 @@ def public_detail(family, address, panel, cursor, perps_get, *, position_identit
                     **{k: page[k] for k in ("source","observed_at","stale")})
     data.continuation(prefix,cursor)
     if family == "perps":
-        return perps_detail(scope, cursor, prefix, perps_get)
+        return perps_detail(scope, cursor, prefix)
 
     if panel == "history":
         async def fetch_history(client):
@@ -126,7 +128,7 @@ def public_detail(family, address, panel, cursor, perps_get, *, position_identit
                     for p in series["points"]]
         except UnexpectedResponseError as error:
             data.retry_pnl_projection(key, series, family)
-            raise WorkspaceError(502, "The provider returned an unsupported public PnL amount.") from error
+            raise WorkspaceError(Failure.INCOMPATIBLE, "The provider returned an unsupported public PnL amount.") from error
         coverage = (f"One-month view, source fidelity {series['fidelity']}. Wallet cumulative realized "
                     + ("Combos only." if family == "combos" else "PnL including Combos."))
         return dict(scope, rows=rows, next_cursor=None, coverage=coverage, reason=None,
@@ -172,7 +174,7 @@ def public_detail(family, address, panel, cursor, perps_get, *, position_identit
     return dict(scope, **data.public_read((*prefix,cursor),fetch))
 
 
-def perps_detail(scope, cursor, prefix, perps_get):
+def perps_detail(scope, cursor, prefix):
     panel = scope["panel"]
     source = "Polymarket Perps public info v1"
     if panel in ("closed","history"):
@@ -185,10 +187,12 @@ def perps_detail(scope, cursor, prefix, perps_get):
         params = dict(address=scope["address"])
         if cursor:
             params["cursor"] = cursor
-        raw = perps_get(params, path="portfolio" if panel=="positions" else "fills")
+        raw = await perps.public_info(params, path="portfolio" if panel=="positions" else "fills")
         try:
             if panel == "positions":
-                stamp = datetime.fromtimestamp(raw["timestamp"]/1000, UTC)
+                if type(raw["timestamp"]) is not int or any(not isinstance(p["unrealized_pnl"], str) for p in raw["positions"]):
+                    raise ValueError("Invalid public position")
+                stamp = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=raw["timestamp"])
                 rows = [detail_row(p["symbol"],p["unrealized_pnl"],"USD",stamp,str(p["instrument_id"]),"Open position")
                         for p in raw["positions"]]
                 return dict(rows=rows,next_cursor=None,coverage="Public open positions at the provider snapshot. Values are unrealized PnL.",reason=None)

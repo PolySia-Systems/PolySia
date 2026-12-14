@@ -21,14 +21,15 @@ export default defineConfig({
     serviceWorkers: "block",
     trace: process.env.GITHUB_ACTIONS && !effects ? "retain-on-failure" : "off",
   },
-  webServer: effects
-    ? undefined
-    : {
-        cwd: "..",
-        command:
-          (process.platform === "win32" ? "python" : "python3") +
-          " -B -m tests.discovery_preview --port 18791",
-        url: sample,
-        reuseExistingServer: false,
-      },
+  webServer:
+    effects || process.env.POLYSIA_SAMPLE_CONTAINER
+      ? undefined
+      : {
+          cwd: "..",
+          command:
+            (process.platform === "win32" ? "python" : "python3") +
+            " -B -m tests.discovery_preview --port 18791",
+          url: sample,
+          reuseExistingServer: false,
+        },
 })

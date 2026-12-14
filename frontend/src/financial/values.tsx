@@ -1,3 +1,5 @@
+import type { EntryQuote } from "@/domain/strategy"
+import { observationTime } from "@/platform/format/time"
 import { Fragment } from "react"
 import { formatDecimal } from "./decimal"
 
@@ -29,5 +31,16 @@ export function MetricValue({ value, kind }: { value: string | null; kind: "amou
             </Fragment>
           ))}
     </bdi>
+  )
+}
+
+export function QuoteCost({ quote: q, zone }: { quote: EntryQuote; zone: string }) {
+  return (
+    <p className="mt-2">
+      At {observationTime(q.source_at, zone, true)}, the modeled request was for{" "}
+      {q.requested_shares} shares at a cost of {q.gross_usd} USD plus {q.assumed_fee_usd} USD
+      assumed fees. Modeled reserve {q.reserve_usd} USD. Shares round down to hundredths and fees up
+      to millionths of a dollar.
+    </p>
   )
 }

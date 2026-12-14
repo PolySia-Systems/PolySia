@@ -56,25 +56,7 @@
           "type": "null"
         },
         {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "places",
-            "direction"
-          ],
-          "properties": {
-            "places": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 9007199254740991
-            },
-            "direction": {
-              "enum": [
-                "toward_first",
-                "away_from_first"
-              ]
-            }
-          }
+          "$ref": "#/$defs/rankChange"
         }
       ]
     },
@@ -122,6 +104,8 @@
         "family",
         "category",
         "metric",
+        "source_id",
+        "source_version",
         "source",
         "period",
         "unit"
@@ -131,13 +115,24 @@
           "const": "predictions"
         },
         "category": {
-          "enum": ["overall", "sports", "esports"]
+          "enum": [
+            "overall",
+            "sports",
+            "esports"
+          ]
         },
         "metric": {
           "const": "pnl_rank"
         },
+        "source_id": {
+          "const": "data_standing"
+        },
+        "source_version": {
+          "const": 2
+        },
         "source": {
-          "const": "Polymarket Predictions Data API v2"
+          "type": "string",
+          "minLength": 1
         },
         "period": {
           "enum": [
@@ -184,6 +179,27 @@
       "type": "string",
       "format": "date-time",
       "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:[0-5]\\d(?:\\.\\d{1,6})?(?:Z|[+-]\\d{2}:\\d{2})$"
+    },
+    "rankChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "places",
+        "direction"
+      ],
+      "properties": {
+        "places": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "direction": {
+          "enum": [
+            "toward_first",
+            "away_from_first"
+          ]
+        }
+      }
     }
   },
   "oneOf": [
@@ -201,9 +217,15 @@
           ]
         },
         "rank_change": {
-          "type": "object"
+          "$ref": "#/$defs/rankChange"
         }
-      }
+      },
+      "required": [
+        "status",
+        "next_action",
+        "reason",
+        "rank_change"
+      ]
     },
     {
       "properties": {
@@ -221,7 +243,13 @@
         "rank_change": {
           "type": "null"
         }
-      }
+      },
+      "required": [
+        "status",
+        "next_action",
+        "reason",
+        "rank_change"
+      ]
     },
     {
       "properties": {
@@ -239,7 +267,13 @@
         "rank_change": {
           "type": "null"
         }
-      }
+      },
+      "required": [
+        "status",
+        "next_action",
+        "reason",
+        "rank_change"
+      ]
     },
     {
       "properties": {
@@ -262,7 +296,13 @@
         "rank_change": {
           "type": "null"
         }
-      }
+      },
+      "required": [
+        "status",
+        "next_action",
+        "reason",
+        "rank_change"
+      ]
     },
     {
       "properties": {
@@ -281,7 +321,13 @@
         "rank_change": {
           "type": "null"
         }
-      }
+      },
+      "required": [
+        "status",
+        "next_action",
+        "reason",
+        "rank_change"
+      ]
     }
   ]
 }

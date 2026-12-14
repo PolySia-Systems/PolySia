@@ -1,14 +1,37 @@
 """Exact fixed-entry reservations and causal Shadow book boundaries."""
 
 from decimal import Decimal
+from itertools import product
 import unittest
 
 from hypothesis import example, given, settings, strategies as st
 
-from polysia.shadow_cycle import executable_price, fixed_entry
+from polysia.pricing import executable_price, fixed_entry
+from polysia.shadow_evidence import validate_observation, validate_replay
 
 
 class ShadowProperties(unittest.TestCase):
+    def test_each_observed_level_is_wholly_present_or_unavailable(self):
+        metadata = dict(source_ms=1000, received_ms=1001, minimum="1", tick="0.01")
+        event = dict(id="trade", asset="11", leader="0x" + "1" * 40, side="BUY", price="0.50",
+                     shares="0.01", source_ms=999, received_ms=1002)
+        omitted = object()
+        keys = ("ask", "ask_size", "bid", "bid_size")
+        fields = [(omitted, None, v) for v in ("0.50", "0", "0.49", "1000000000.00")]
+        for values in product(*fields):
+            book = metadata | {k: v for k, v in zip(keys, values, strict=True) if v is not omitted}
+            row = dict(event, book=book)
+            quoted = {k for k in keys if isinstance(book.get(k), str)}
+            with self.subTest(book=book):
+                if quoted in (set(), set(keys[:2]), set(keys[2:]), set(keys)):
+                    validate_observation(row)
+                    validate_replay([row])
+                else:
+                    with self.assertRaises(ValueError):
+                        validate_observation(row)
+                    with self.assertRaises(ValueError):
+                        validate_replay([row])
+
     @settings(max_examples=150, derandomize=True, deadline=None)
     @given(cents=st.integers(1, 100_000_000), ticks=st.integers(1, 9999))
     @example(cents=2, ticks=1)  # Rounding the modeled fee down loses one microdollar.

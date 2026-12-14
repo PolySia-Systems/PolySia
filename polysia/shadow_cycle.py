@@ -1,6 +1,6 @@
 """One bounded Shadow run. PostgreSQL owns approvals and cash, Nautilus owns matching."""
 
-from decimal import Decimal, ROUND_CEILING, ROUND_DOWN
+from decimal import Decimal
 from typing import NamedTuple
 from uuid import UUID, uuid4
 import re
@@ -11,33 +11,13 @@ from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.foundation import connect, validate_mode
 from polysia.public_identity import public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, ordinary_room, quarantined_future_sale, remember_omitted_sale
-from polysia.shadow_store import PollOwner, append, check_generation, now_ms, read, save
+from polysia.shadow_evidence import require_sale_terms, validate_observation
+from polysia.shadow_store import PollOwner, append, check_control, check_generation, control_version, now_ms, read, save
+
+from polysia.pricing import SIZE_PLACES, MAX_DELAY_MS, MAX_INTENTS, executable_price, fee, fixed_entry, number, timestamp
 
 D = Decimal
-CENT = D("0.01")
-MICRO = D("0.000001")
-MAX_DELAY_MS = 30_000
-MAX_INTENTS = 64
 MAX_OBSERVATIONS = 512
-
-
-def fee(notional):
-    return (notional * D("0.01")).quantize(MICRO, rounding=ROUND_CEILING)
-
-
-def number(value, *, maximum=D("1000000000"), places=8, zero=False):
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,10}(?:\.[0-9]{1,8})?", value):
-        raise ValueError("Expected bounded decimal strings")
-    n = D(value)
-    if n > maximum or (not zero and n == 0) or n != n.quantize(D(1).scaleb(-places)):
-        raise ValueError("Number outside supported range or precision")
-    return n
-
-
-def timestamp(value):
-    if type(value) is not int or not 1 <= value < 3_900_000_000_000:
-        raise ValueError("Expected a positive epoch timestamp in milliseconds")
-    return value
 
 
 class CashShortfall(NamedTuple):
@@ -84,17 +64,11 @@ def cancel_unsent(db, run_id, state, reason, when, *, include_sale=False):
     append(db, run_id, kind, when, dict(intent_id=pending, reason=reason))
 
 
-class RunMissing(ValueError):
-    """The control target was absent at the locked read."""
-
-
-def control(run_id, action, replay_ms=None, reason=None, *, generation=None, public_only=False):
+def control(run_id, action, replay_ms=None, reason=None, *, generation=None, public_only=False, expected=None, receipt=False):
     validate_mode()
     with connect() as db:
-        try:
-            cfg, state = read(db, run_id, locked=True)
-        except ValueError as exc:
-            raise RunMissing("Shadow run not found") from exc
+        cfg, state = read(db, run_id, locked=True)
+        check_control(db, run_id, state, expected)
         if public_only and cfg["source"] != "public":
             raise ValueError("Use the explicit replay clock in the operator command for replay runs.")
         check_generation(state, generation)
@@ -117,7 +91,7 @@ def control(run_id, action, replay_ms=None, reason=None, *, generation=None, pub
         state["cursor_ms"] = when
         save(db, run_id, state)
         append(db, run_id, action, when, dict(reason=reason, floor_ms=state["floor_ms"]))
-        return state
+        return control_version(db, run_id, state) if receipt else state
 
 
 def resolution_conflict(details, payouts, outcome_index):
@@ -183,7 +157,7 @@ def hold_conflicting_payouts(run_id, rows, generation, when, metadata):
                                   "WHERE run_id=%s AND kind='modeled_capital_return' AND evidence->>'asset'=%s",
                                   (run_id, asset)).fetchone()[0]
             dispute = dict(asset=asset, payouts=[str(v) for v in sorted(values)], received_ms=when,
-                           reason=issue, resolution=detail, restricted_return_usd=str(returned))
+                           reason=issue, resolution=detail, restricted_return_usd=format(returned, "f"))
             changed = True
             state.setdefault("disputes", {})[asset] = dispute
             state.update(paused=True, gap=True)
@@ -199,7 +173,7 @@ def settle_due(db, run_id, state, when):
         if item["due_ms"] > when or item["asset"] in state.get("disputes", {}):
             remaining.append(item)
         else:
-            state["cash"] = str(D(state["cash"]) + D(item["amount"]))
+            state["cash"] = format(D(state["cash"]) + D(item["amount"]), "f")
             append(db, run_id, "modeled_capital_return", when, item)
     state["receivables"] = remaining
 
@@ -207,18 +181,18 @@ def settle_due(db, run_id, state, when):
 def observe(run_id, event, *, source="replay", superseded=False, generation=None):
     """Persist each source identity once. Commit approval before the separate match step."""
     validate_mode()
-    when = timestamp(event["received_ms"])
-    observed = timestamp(event["source_ms"])
+    validate_observation(event)
+    when = event["received_ms"]
+    observed = event["source_ms"]
     asset = event["asset"]
     side = event["side"]
-    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,85}", asset) or not re.fullmatch(
-            r"[a-zA-Z0-9_.:-]{1,220}", event["id"]) or side not in ("BUY", "SELL", "RESOLVE", "TICK", "UNSUPPORTED"):
-        raise ValueError("Invalid source identity, outcome or action")
     with connect() as db:
         cfg, state = read(db, run_id, locked=True)
         check_generation(state, generation)
         if cfg["source"] != source or cfg["leader"] != event["leader"]:
             raise ValueError("Input source or leader differs from run snapshot")
+        if cfg["policy"] == EXIT_ON_LATER_SALE:
+            require_sale_terms(event)
         if side == "RESOLVE" and cfg["policy"] == EXIT_ON_LATER_SALE:
             issue = terminal_identity_issue(event, state["lots"].get(asset))
             if issue:
@@ -319,51 +293,6 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
         return journal_skip(db, run_id, event, reason) if reason else "recorded"
 
 
-def executable_price(event, book, *, one_sided):
-    side, when = event["side"], event["received_ms"]
-    if not book or not (event["source_ms"] <= book["received_ms"] <= when
-                        and 0 <= when - book["received_ms"] <= MAX_DELAY_MS
-                        and 0 <= book["received_ms"] - book["source_ms"] <= MAX_DELAY_MS):
-        return None, "missing or stale follower book timing"
-    tick = number(book["tick"], maximum=D(1), places=4)
-    executable = "ask" if side == "BUY" else "bid"
-    prices = {}
-    for field in ("bid", "ask"):
-        px, size = book.get(field), book.get(field + "_size")
-        if one_sided and px is None and size is None:
-            continue
-        if px is None or size is None:
-            return None, "incomplete follower book level"
-        value = number(px, maximum=D(1), places=4)
-        if value >= 1 or value % tick != 0:
-            return None, "invalid spread or price increment"
-        if number(size, places=2, zero=True) == 0:
-            if not one_sided:
-                return None, "book has no executable two-sided depth"
-            continue
-        prices[field] = value
-    if "bid" in prices and "ask" in prices and prices["bid"] >= prices["ask"]:
-        return None, "invalid spread or price increment"
-    if executable not in prices:
-        return None, "no executable " + executable + " depth"
-    if one_sided and when - book["source_ms"] > MAX_DELAY_MS:
-        return None, "missing or stale follower book timing"
-    leader_px = number(event["price"], maximum=D(1))
-    limit = prices[executable]
-    if (side == "BUY" and limit > leader_px) or (side == "SELL" and limit < leader_px):
-        return None, "price exceeds zero adverse deviation from leader"
-    return limit, None
-
-
-def fixed_entry(cap, limit):
-    size = (cap / (limit * D("1.01"))).quantize(CENT, rounding=ROUND_DOWN)
-    reserve = size * limit + fee(size * limit)
-    if reserve > cap:
-        size -= CENT
-        reserve = size * limit + fee(size * limit)
-    return size, reserve
-
-
 def resolution_value(shares, payout):
     """Simulated USD receivable for this holding at a stated payout per share."""
     return D(shares) * payout
@@ -444,9 +373,9 @@ def decide(db, run_id, cfg, state, event, superseded):
             state["gap"] = True
             return "position opened after terminal evidence; review simulated ledger"
         value = resolution_value(lot["size"], payout)
-        state["receivables"].append(dict(asset=asset, amount=str(value), due_ms=when + 60_000))
+        state["receivables"].append(dict(asset=asset, amount=format(value, "f"), due_ms=when + 60_000))
         lot.update(size="0", resolved=True)
-        append(db, run_id, "modeled_resolution", when, dict(asset=asset, payout=str(payout), value=str(value)))
+        append(db, run_id, "modeled_resolution", when, dict(asset=asset, payout=str(payout), value=format(value, "f")))
         return None
     if event.get("unsupported"):
         return event["unsupported"]
@@ -503,7 +432,7 @@ def decide(db, run_id, cfg, state, event, superseded):
     limit, reason = executable_price(event, book, one_sided=sale_trigger)
     if reason:
         return reason
-    minimum = number(book["minimum"], places=2)
+    minimum = number(book["minimum"], places=SIZE_PLACES)
     if db.execute("SELECT 1 FROM shadow_intents WHERE run_id=%s AND asset=%s "
                   "AND intent->'book'->>'source_ms'=%s AND NOT(coalesce(result, '{}'::jsonb) ? 'suppressed')",
                   (run_id, asset, str(book["source_ms"]))).fetchone():
@@ -602,9 +531,9 @@ def recover_locked(db, run_id, cfg, state):
             raise RuntimeError("Sale exceeds attributable shares")
         lot["size"] = str(D(lot["size"]) - size)
         cash += gross - cost
-    state.update(pending=None, cash=str(cash), reserved="0", fees=str(D(state["fees"]) + cost))
+    state.update(pending=None, cash=format(cash, "f"), reserved="0", fees=str(D(state["fees"]) + cost))
     db.execute("UPDATE shadow_intents SET result=%s WHERE id=%s", (Jsonb(result), pending))
     save(db, run_id, state)
     append(db, run_id, "matched", intent["received_ms"], dict(intent_id=str(pending), result=result,
-           gross_usd=str(gross), fee_usd=str(cost), settled_cash_usd=str(cash)))
+           gross_usd=str(gross), fee_usd=str(cost), settled_cash_usd=format(cash, "f")))
     return result

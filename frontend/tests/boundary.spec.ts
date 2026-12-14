@@ -1,9 +1,13 @@
+import { budgetFacts } from "./observations.ts"
 import { test, expect } from "@playwright/test"
 import { resolve } from "node:path"
-import type { Result as Workspace } from "../src/generated/workspace.cjs"
+import type { WorkspaceResponse as Workspace } from "../src/generated/api/types.gen.ts"
 declare global {
   interface Window {
     probe: {
+      edit: (
+        body: import("../src/generated/api/types.gen.ts").SelectionEditData["body"]
+      ) => Promise<string>
       cold: () => Promise<Workspace>
       refresh: () => Promise<Workspace>
       cancel: () => Promise<void>
@@ -16,7 +20,7 @@ declare global {
         plan: Pick<typeof plan, "budget_usd" | "entry_usd"> & {
           policy: "hold_to_resolution" | "exit_on_later_sale"
         }
-      }) => Promise<unknown>
+      }) => Promise<import("../src/generated/api/types.gen.ts").ResearchShortlistResponse>
       compare: (record: Workspace["selections"][number]) => Promise<unknown>
     }
   }
@@ -43,6 +47,17 @@ const original = {
   saved_at: "2026-12-01T10:00:00.002000Z",
   evidence: {
     address,
+    family: "predictions" as const,
+    source_id: "data_standing" as const,
+    source_version: 2 as const,
+    observation_id: "b".repeat(64),
+    sort: "pnl" as const,
+    category: "overall",
+    provider_at: null,
+    definitions: {
+      pnl: { id: "predictions.overall.pnl.week.v1", meaning: "Window", unit: "USDC" },
+      volume: { id: "predictions.overall.volume.week.v1", meaning: "Window", unit: "shares" },
+    },
     name: "Observed",
     period: "week" as const,
     source: "Polymarket Predictions Data API v2",
@@ -54,13 +69,18 @@ const original = {
     standing_observed_at: "2026-12-01T10:00:00.001001Z",
     standing_available: true,
     standing_stale: false,
-    standing_scope: { family: "predictions" as const, category: "overall", metric: "pnl_rank" },
+    standing_scope: {
+      family: "predictions" as const,
+      category: "overall",
+      metric: "pnl_rank" as const,
+    },
   },
 }
 const initial: Workspace = {
   revision: 0,
   period: "week",
   preferences: { ...plan, time_zone: "UTC", appearance: "system" },
+  linked_runs: [],
   selections: [original],
   drafts: [],
 }
@@ -225,6 +245,7 @@ test("verified observations can advance independently without losing first decis
   page,
 }) => {
   const first = {
+    ...budgetFacts(address, original.saved_at, "Unavailable"),
     ...plan,
     status: "insufficient_evidence",
     observation_id: "1".repeat(64),
@@ -267,9 +288,18 @@ test("verified observations can advance independently without losing first decis
         selections: [
           {
             ...row,
-            revision: 5,
-            budget_review: { ...last, reason: "Changed under the same observation" },
+            first_budget_review: { ...first, reason: "Clarified explanation" },
+            budget_review: { ...last, reason: "Updated wording" },
           },
+        ],
+      },
+      true,
+    ],
+    [
+      {
+        ...latest,
+        selections: [
+          { ...row, revision: 5, budget_review: { ...last, reason_code: "unavailable" } },
         ],
       },
       false,
@@ -379,6 +409,36 @@ test("quote, budget and capacity relationships through generated contracts", asy
     universe: "Selected",
     results: [row],
   }
+  function project(raw: unknown) {
+    const response = raw as typeof result
+    return {
+      ...response,
+      results: response.results.map((r) => {
+        const fields = {
+          ...budgetFacts(r.address, r.sample.observed_at, r.reason),
+          reason_code:
+            "reason_code" in r
+              ? r.reason_code
+              : r.status === "observed_fit"
+                ? "fit"
+                : r.status === "no_match"
+                  ? "adverse"
+                  : "missing_book",
+        }
+        const projection = {
+          ...fields,
+          ...plan,
+          policy: response.policy,
+          ...r,
+          market: r.sample.market ?? null,
+          source: r.sample.source,
+          observed_at: r.sample.observed_at,
+          minimum_cost: r.sample.book?.minimum_cost ?? null,
+        }
+        return { ...r, primary_reason: r.reason, reason_code: fields.reason_code, projection }
+      }),
+    }
+  }
   const invalid = [
     {
       requested_shares: "0.00",
@@ -431,6 +491,39 @@ test("quote, budget and capacity relationships through generated contracts", asy
   })
   for (const [json, ok] of [
     [result, true],
+    [{ ...result, results: [{ ...row, sample: { ...sample, price: "0.500000000" } }] }, true],
+    [{ ...result, results: [{ ...row, sample: { ...sample, price: "0.500000001" } }] }, false],
+    [
+      {
+        ...result,
+        results: [
+          {
+            ...row,
+            sample: { ...sample, book: { ...book, minimum_cost: "0.502500" } },
+            entry_quote: { ...quote, assumed_fee_usd: "0.024750", reserve_usd: "4.974750" },
+          },
+        ],
+      },
+      false,
+    ],
+    [
+      {
+        ...result,
+        results: [
+          {
+            ...row,
+            entry_quote: {
+              ...quote,
+              requested_shares: "2.00",
+              gross_usd: "1.00",
+              assumed_fee_usd: "0.010000",
+              reserve_usd: "1.010000",
+            },
+          },
+        ],
+      },
+      false,
+    ],
     ...timings,
     [
       { ...result, results: [{ ...row, sample: { ...sample, trade_at: "2026-12-01T09:59:59Z" } }] },
@@ -468,6 +561,8 @@ test("quote, budget and capacity relationships through generated contracts", asy
       { price: "0.10" },
       { outcome_index: 2 },
       { shares: "0" },
+      { shares: "0.500000001" },
+      { shares: "1000000001" },
       { transaction: "wrong" },
       { asset: "bad" },
       { condition: "wrong" },
@@ -520,7 +615,7 @@ test("quote, budget and capacity relationships through generated contracts", asy
           },
         ],
       },
-      true,
+      false,
     ],
     [
       {
@@ -545,7 +640,7 @@ test("quote, budget and capacity relationships through generated contracts", asy
         eligible: 0,
         excluded: 1,
       },
-      true,
+      false,
     ],
     [
       {
@@ -566,7 +661,7 @@ test("quote, budget and capacity relationships through generated contracts", asy
   ]) {
     await page.route("**/api/research-shortlist", (r) => {
       expect(r.request().headers()["x-polysia-entry-illustrations"]).toBe("1")
-      return r.fulfill({ json })
+      return r.fulfill({ json: project(json) })
     })
     expect(
       await page.evaluate(
@@ -591,13 +686,46 @@ test("quote, budget and capacity relationships through generated contracts", asy
     ).toBe(ok)
   }
   const other = "0x" + "a".repeat(40)
+  const mixed = [
+    row,
+    {
+      ...row,
+      address: other,
+      observation_id: "8".repeat(64),
+      status: "insufficient_evidence",
+      reason_code: "unsupported_precision",
+      sample: { ...sample, price: "0.5000000000000000001" },
+      entry_quote: null,
+    },
+    {
+      ...row,
+      address: "0x" + "c".repeat(40),
+      observation_id: "9".repeat(64),
+      status: "insufficient_evidence",
+      reason_code: "depth",
+      sample: { ...sample, book: { ...book, depth: "0", ask_size: "0" } },
+      entry_quote: null,
+    },
+  ]
+  await page.route("**/api/research-shortlist", (r) =>
+    r.fulfill({
+      json: project({ ...result, considered: 3, unknown: 2, results: mixed }),
+    })
+  )
+  const observed = await page.evaluate(
+    ({ addresses, plan }) => window.probe.assess({ addresses, plan }),
+    { addresses: mixed.map((r) => r.address), plan }
+  )
+  expect(observed.results.map((r) => [r.status, r.sample?.price])).toEqual(
+    mixed.map((r) => [r.status, r.sample.price])
+  )
   for (const unique of [false, true]) {
     const results = [
       row,
       { ...row, address: other, observation_id: unique ? "9".repeat(64) : row.observation_id },
     ]
     await page.route("**/api/research-shortlist", (r) =>
-      r.fulfill({ json: { ...result, considered: 2, eligible: 2, results } })
+      r.fulfill({ json: project({ ...result, considered: 2, eligible: 2, results }) })
     )
     expect(
       await page.evaluate(
@@ -621,6 +749,8 @@ test("standing changes require a comparable later numerical observation", async 
       category: "overall",
       metric: "pnl_rank",
       source: original.evidence.source,
+      source_id: "data_standing",
+      source_version: 2,
       period: "week",
       unit: "ordinal",
     },
@@ -708,6 +838,7 @@ test("each persisted field is stable at its revision on full reads and scoped re
   page,
 }) => {
   const first = {
+    ...budgetFacts(address, original.saved_at, "Unavailable"),
     ...plan,
     status: "insufficient_evidence" as const,
     observation_id: "1".repeat(64),
@@ -826,7 +957,7 @@ test("run links retain their exact historical draft identity across edits and in
   }
   const saved = { ...initial, drafts: [draft], linked_runs: [link] }
   const edited = { ...saved, drafts: [{ ...draft, revision: 2, name: "Changed later" }] }
-  const read = async (value: Workspace) => {
+  const read = async (value: unknown) => {
     await page.route("**/api/workspace", (r) => r.fulfill({ json: value }), { times: 1 })
     return page.evaluate(() =>
       window.probe.refresh().then(
@@ -882,7 +1013,7 @@ test("saved definitions, identities and original observations stay bound to the 
       },
     },
   }
-  const read = async (value: Workspace) => {
+  const read = async (value: unknown) => {
     await page.route("**/api/workspace", (r) => r.fulfill({ json: value }), { times: 1 })
     return page.evaluate(() =>
       window.probe.cold().then(
@@ -902,7 +1033,7 @@ test("saved definitions, identities and original observations stay bound to the 
     { standing_observed_at: "2026-12-01T09:00:00Z" },
     { standing_available: false },
     { standing_stale: true },
-    { source: "Unrelated provider" },
+    { source_id: "perps_leaderboard" },
     {
       standing_observed_at: "2026-12-01T09:00:00Z",
       standing_available: false,
@@ -958,7 +1089,7 @@ test("saved definitions, identities and original observations stay bound to the 
         },
       ],
     })
-  ).toBe(true)
+  ).toBe(false)
   const third = "0x" + "9".repeat(40)
   const next = { ...row, address: third, evidence: { ...row.evidence, address: third } }
   expect.soft(await read({ ...initial, selections: [original, row, next] })).toBe(false)
@@ -972,4 +1103,61 @@ test("saved definitions, identities and original observations stay bound to the 
       ],
     })
   ).toBe(true)
+})
+
+test("exact UTF-8 bytes and only verified failures establish refusal", async ({ page }) => {
+  const request = {
+    family: "predictions" as const,
+    address,
+    revision: 1,
+    label: "a".repeat(80),
+    visible: true,
+    note: "🌔".repeat(972),
+  }
+  const send = (body = request) => page.evaluate((value) => window.probe.edit(value), body)
+  const success = { family: request.family, address, name: "Measured", revision: 2, visible: true }
+  const reference = "1".repeat(32)
+  const diagnostic = {
+    scope: "selectionEdit",
+    reason: "rejected",
+    observed_at: original.saved_at,
+    reference,
+    next_action: "Review inputs.",
+  }
+  const problem = { error: "private-marker", outcome: "refused", diagnostic }
+  const responses = [
+    { json: success },
+    { status: 201, json: success },
+    { json: problem },
+    { status: 409, json: success },
+    { status: 409, json: { ...problem, diagnostic: 5 } },
+    { status: 400, json: { error: "refused" } },
+    { status: 409, json: problem, headers: { "X-PolySia-Reference": "2".repeat(32) } },
+    { status: 403, body: "private-marker", contentType: "text/plain" },
+    { status: 409, json: { ...problem, outcome: "unknown" } },
+    { status: 400, json: problem },
+    ...["ok", "cache_hit", "preview_changed", "timeout"].map((reason) => ({
+      status: 400,
+      json: { ...problem, diagnostic: { ...diagnostic, reason } },
+      headers: { "X-PolySia-Reference": reference },
+    })),
+    { status: 409, json: problem, headers: { "X-PolySia-Reference": reference } },
+  ]
+  let sent = 0
+  await page.route("**/api/selection-edit", async (route) => {
+    const bytes = route.request().postDataBuffer()!
+    expect(bytes.byteLength).toBe(4096)
+    expect(bytes.toString()).toEqual(JSON.stringify(request))
+    await route.fulfill(responses[sent++])
+  })
+  expect(await send({ ...request, note: request.note + "🌔" })).toContain("too large")
+  expect(sent).toBe(0)
+  expect(await send()).toBe("committed")
+  for (let i = 1; i < responses.length - 1; i++) {
+    const answer = await send()
+    expect(answer).toMatch(/^unknown /)
+    expect(answer).not.toContain("private-marker")
+  }
+  expect(await send()).toContain("Reference " + reference)
+  expect(sent).toBe(responses.length)
 })

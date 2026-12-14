@@ -38,6 +38,7 @@ ACTIONS = {
     "timeout": "Refresh the affected read after the provider responds.",
     "provider_unavailable": "Check the public source and refresh the affected read later.",
     "incompatible_response": "Check the provider contract before using this evidence.",
+    "preview_changed": "Request a fresh preview and review it before saving.",
     "rejected": "Review the request and its scope.",
     "deferred": "Read the current state before continuing.",
     "capacity": "Allow in-flight work to finish before refreshing.",
@@ -136,14 +137,12 @@ def report_degraded():
     _degraded = True
 
 
-def http_scope(path):
-    clean = path.partition("?")[0]
-    if clean == "/operations/backup":
-        return "backup"
-    if clean.startswith("/api/explore"):
-        return "research"
-    name = clean.removeprefix("/api/") if clean.startswith("/api/") else clean.removeprefix("/")
-    return name if name in SCOPES else "other"
+def register_scope(name):
+    """Only application-owned operation IDs are registered at router construction."""
+    global SCOPES
+    if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9]{0,62}", name):
+        raise ValueError("Invalid operation ID")
+    SCOPES = SCOPES | {name}
 
 
 class Observation:

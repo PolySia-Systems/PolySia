@@ -1,10 +1,10 @@
 # Back up and recover the Shadow workspace
 
-Run these commands from the trusted release on the supported Linux Docker Compose host. Product recovery uses an owner-created backup of supported workspace data. For disposable development or QA, create a fresh database from the current release and recreate only needed fixtures.
+Use the trusted release on the supported Linux Docker Compose host. Restore product data from an owner-created backup. For disposable QA or development, rebuild the canonical database with only required fixtures.
 
 ## Match the release before recovery
 
-New workspaces use PostgreSQL 19. The server and dump client come from the same pinned image. Schema revision 5, backup format v1 and server major are independent checks. Current archives identify PostgreSQL 19 in their first line. The older v1 header lacks a server major. For a known 18 backup use its original trusted 18 release, tools, receipt and independent destination. Stop if provenance is unknown.
+Check schema revision 6, archive format v1 and server major independently. Fresh installations pin PostgreSQL 19 and its dump client to the same image. The first header line identifies 19. Older v1 headers omit the major. Restore known PostgreSQL 18 backups only with the original trusted 18 release, tools, receipt and a separate destination. Stop on unknown provenance.
 
 Never attach an old database or socket volume to another major, edit an archive header, or stage a database switch as an application update. A Git revert cannot restore the database. Keep the original release and storage available for recovery. Use a distinct project and free ports for new installations. If setup encounters resources of uncertain ownership, verify the original project, release, mounts and writers before proceeding.
 
@@ -16,11 +16,11 @@ mkdir -p -m 700 "$HOME/polysia-backups"
 python3 tools/maintenance.py backup "$HOME/polysia-backups/workspace-001.dump" --project polysia-dev
 ```
 
-The command writes a new owner-only file and prints one JSON receipt with its SHA-256, byte count and source project. Keep the receipt and matching application revision in protected owner records. The format is a PostgreSQL plain SQL logical dump under a versioned header. Transfer product backups over protected SSH to owner-controlled encrypted storage independent of the host and verify the copied file against the original receipt.
+The owner-only file contains a versioned header and plain SQL. Keep the matching application revision and JSON receipt (SHA-256, bytes and source project) in protected owner records. Transfer product backups by protected SSH to independent owner-controlled encrypted storage. Verify the copy against the original receipt.
 
 The snapshot includes workspace settings, selections, strategy drafts, watched wallets, Shadow run state, intents, results, observations, journal, shared accounts and database sequences. It excludes OS accounts, SSH keys, Docker configuration, provider credentials and PostgreSQL roles. Treat the archive as sensitive, including names and associated public wallet addresses. The command accepts the supported schema and Shadow mode, requires an archive smaller than 256 MiB and refuses to replace an existing filename.
 
-A verified snapshot of 224 MiB or more includes a capacity warning in the backup API header and on the backup command's stderr. The reported bytes measure remaining room in the archive format. Host free space, write rate and time until intervention need separate measurement. The 32 MiB margin accommodates two increments like the measured 24,000-observation and journal fixture. A different payload or faster growth can consume that room sooner. Keep the receipt and verified copy, restore it in a separate project, and review projected growth before adding runs.
+At 224 MiB and above the API header and CLI stderr warn about remaining archive capacity. The 32 MiB margin covers two increments like the measured 24,000-observation and journal fixture. Different payloads may exhaust it sooner. Measure disk space, growth and intervention time separately. Keep the verified copy and receipt, test a separate restore and review growth before adding runs.
 
 ## Restore into an independent installation
 
@@ -30,7 +30,10 @@ Recover owner SSH access and the matching trusted checkout separately. Use a sup
 python3 tools/maintenance.py restore "$HOME/polysia-backups/workspace-001.dump" --sha256 "$ORIGINAL_SHA256"
 ```
 
-Save the generated `project` from the receipt. Recovery creates its own database and socket volumes, restores as the unprivileged database owner, and commits the run interlocks with the data. Every restored run gets a `restored_paused` journal entry, paused entries, a data gap, a new generation and no supervisor or poll token. Pending intents, reservations, lots, cash, receivables and results remain inspectable. Only PostgreSQL starts. Restore has no input for an existing target project.
+Keep the generated `project` from the receipt. Restore accepts no existing target and starts only PostgreSQL. The unprivileged database owner restores into new database and socket volumes.
+
+- One transaction commits data, interlocks and a fresh workspace UUID. Read new control versions for each run or shared account. Versions from another restore of the same archive cannot authorize changes.
+- Each run records `restored_paused`, a gap and a new generation. Entries pause. Supervisor and poll tokens clear. Inspect pending intents, reservations, lots, cash, receivables and results before release.
 
 ```sh
 export POLYSIA_PROJECT="$RESTORED_PROJECT"
@@ -42,11 +45,11 @@ python3 tools/ops.py start
 python3 tools/ops.py status --json
 ```
 
-Inspect the selections and drafts using the [private loopback API](architecture.md#workspace-api-contracts) through the protected tunnel. Compare run IDs, reported cash, reserved amounts and journal against owner records at the snapshot time. Any activity after the snapshot remains outside the archive. Reconcile outstanding obligations and review current data coverage before explicitly resuming a Shadow run. The owner must explicitly re-establish any supervision. This release has no funded authority or credential recovery through the archive.
+Through the protected tunnel inspect selections and drafts in the [private API](architecture.md#workspace-api-contracts). Compare run IDs, cash, reservations and journal with snapshot-time owner records. Reconcile obligations including later activity outside the archive. Review current coverage before explicit Shadow resume. Only the owner can re-establish supervision. The archive restores neither funded authority nor credentials.
 
 On a checksum error, retrieve the verified copy. A rejected import rolls back and the CLI removes its generated target. If a host interruption leaves a generated target visible, verify its project identity, keep it stopped and retry in a new project from the verified copy.
 
-The operator commands cover logical recovery for the supported stored schema. Compare the archive schema against the [current storage identity](../polysia/storage_schema.py). Recover protected data with its matching trusted release. Reconstruct verified disposable state directly from the current schema. A host replacement also requires protected access recovery, the application release and the independent archive. The owner can request the private loopback backup API with an authorized same-origin POST and an empty body. Application updates and reconciliation of actual venue obligations have separate acceptance criteria.
+Check logical backup compatibility against [storage identity](../polysia/storage_schema.py). Host replacement requires protected access recovery, the matching trusted release and an independent archive. See [authorized same-origin backup](../README.md#download-and-recover-a-workspace-backup). Application updates and actual venue reconciliation have separate acceptance criteria.
 
 ## Apply an operator-staged application update
 
@@ -62,7 +65,7 @@ agent=/opt/polysia-dev/maintenance/agent/release_update.py
 python3 "$agent" --project polysia-dev --port 18765 stage "$TARGET_REVISION" "$TESTED_IMAGE_ID"
 ```
 
-Read the exact staged target with `GET /api/release-status` and request that release through the authorized same-origin `POST /api/release-request` described in the [Operations contract](../contracts/operations.openapi.json). The host persists the request. Systemd watches for new requests and also rechecks persisted work every 30 seconds if a filesystem notification is missed. Read release status again for progress and before retrying a request with an uncertain result. The application briefly disconnects during replacement. A completed update checks that both services use the staged image, that HTTP/SQL readiness succeeds, and that the running application reports the expected commit.
+Read the exact staged target with `GET /api/release-status` and request that release through the authorized same-origin `POST /api/release-request` described in the [Operations contract](../contracts/polysia.openapi.json). The host persists the request. Systemd watches for new requests and also rechecks persisted work every 30 seconds if a filesystem notification is missed. Read release status again for progress and before retrying a request with an uncertain result. The application briefly disconnects during replacement. A completed update checks that both services use the staged image, that HTTP/SQL readiness succeeds, and that the running application reports the expected commit.
 
 Before applying, pause monitoring and reconcile pending work. The host controller supports compatible application updates. Accepted requests keep their identity on retry, and the update hold fences writes until the result is verified. For a failed or interrupted update, inspect the recorded phase and readiness, resolve the reported blocker and retry the same release through the operator path.
 
@@ -79,12 +82,12 @@ Verify the target host, administrative and reprovisioning access, and which envi
 
 ## System Monitoring
 
-Quick Install provisions Grafana and its read-only data sources alongside the product. Use the loopback Grafana port reported by Quick Install and sign in as `operator` using the private file it identifies. The default SSH launcher forwards both loopback ports. With a custom installation, forward its workspace port and monitoring port using separate `-L` arguments. The ordinary launch, read-only status, database backup, restore and privileged updater work independently of Grafana.
+Quick Install provisions Grafana and read-only sources. Sign in as `operator` on the reported loopback port using the indicated private file. The default SSH launcher forwards both ports. For custom installations use separate `-L` arguments. Launch, status, backup, restore and the privileged updater work independently of Grafana.
 
 Monitor containers and data belong to the separate `<project>-monitor` Compose project. The only connection to the product network is its OTLP receiver. Only three named Linux counters are mounted from the host. The monitor has no PostgreSQL socket, trading data, Docker socket or mount of the project's update state. Grafana's data sources query only diagnostic services. Its administrative credential stays outside the release. Preserve the private operator state directory in protected storage for recovery. Never include sign-in material in command arguments, screenshots, receipts or exports.
 
-Open the dashboard to see process collection age, recorded operations, latency and backend scrape health. A sample is scoped to the current monitoring installation and interval. A missing worker poll can reflect an idle subscription set. Consult the saved run's journal for eligibility, obligations, actual execution or settlement. The built-in status route reports product readiness during a monitoring outage. For loss of the host, use the independent workspace recovery procedure and the trusted release. Monitoring on the same host cannot report total host loss.
+Check collection age, operations, latency and scrape health for the selected installation and interval. Missing polls may mean idle subscriptions. Use the journal for eligibility, obligations, execution and settlement. During monitoring outages use product status. Same-host monitoring cannot detect total host loss. Follow independent workspace recovery with the trusted release.
 
-To remove only the optional monitoring processes and network attachments, run `python3 tools/ops.py monitoring stop` from the trusted installation. It preserves the monitoring volumes and workspace. To restore it, run `python3 tools/ops.py monitoring start` with the same project and ports. The dashboard and local data source are verified through the host loopback route. Monitor data is short-lived. Keep the saved diagnostic query, window, result, release and investigation outside those stores when it is needed as release evidence.
+From the trusted installation use `python3 tools/ops.py monitoring stop` to remove monitoring processes and network attachments while keeping volumes and the workspace. Restart with `python3 tools/ops.py monitoring start` on the same project and ports. Verify dashboard and data source through host loopback. Keep required release evidence (query, window, result, release and investigation) outside short-lived stores.
 
-For agent investigation, use the official Grafana MCP release with its stdio transport, `--disable-write --enabled-tools search,prometheus --usage-stats disabled` and a short-lived Grafana Viewer service account in the local diagnostic organization. Supply its token through a protected process environment. Read the bounded time range with RFC3339 or relative values, e.g. `now-2m` to `now`. Discover the current tools, search the overview and query `polysia_runtime_collecting_ratio` on `local-metrics`. Cite the interval, service, source revision and missing observations. Revoke temporary credentials when the investigation ends. The read gateway accepts only the listed operational query routes.
+For investigations follow [scoped agent access](operations/monitoring.md#scoped-agent-access). Use only the listed read routes. Revoke temporary credentials when finished.

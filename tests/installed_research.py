@@ -4,11 +4,8 @@ import sys
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace as Record
-from unittest.mock import patch
 
-from polymarket.models.data.activity import TradeActivity
-from polysia import discovery_data, foundation, web
-from tests.qa_database import database_enabled
+from polysia import server
 
 
 WALLETS = ["0x" + digit * 40 for digit in "123"]
@@ -64,6 +61,7 @@ class PublicObservations:
 
     def list_activity(self, *, user, **kwargs):
         token = WALLETS.index(user) + 1
+        from polymarket.models.data.activity import TradeActivity
         return Page([TradeActivity.model_validate(dict(
             proxy_wallet=user, timestamp=int(datetime.now(UTC).timestamp()), transaction_hash=f"0x{token:064x}",
             type="TRADE", condition_id=f"0x{token:064x}", token_id=str(token), side="BUY", size="10",
@@ -95,6 +93,7 @@ class PublicObservations:
 
 
 def verify_storage(after):
+    from polysia import foundation
     with foundation.connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         protected = db.execute("""
@@ -134,14 +133,23 @@ def verify_storage(after):
         print("Verified draft, standing, private edit, visibility, decisions, defaults and protected storage.")
 
 
-if __name__ == "__main__":
+def controlled():
+    from polysia import foundation, web
+    from tests.qa_database import database_enabled
     if not database_enabled("POLYSIA_TEST_DATABASE") or not foundation.status()["ready"]:
-        sys.exit("Requires a verified isolated installation.")
-    if sys.argv[1:] == ["verify"]:
+        raise RuntimeError("Requires a verified isolated installation.")
+    verify_storage(False)
+    return web.application(provider=PublicObservations)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["serve"]:
+        server.launch("tests.installed_research:controlled")
+    elif sys.argv[1:] == ["verify"]:
+        from polysia import foundation
+        from tests.qa_database import database_enabled
+        if not database_enabled("POLYSIA_TEST_DATABASE") or not foundation.status()["ready"]:
+            sys.exit("Requires a verified isolated installation.")
         verify_storage(True)
-    elif sys.argv[1:] == ["serve"]:
-        verify_storage(False)
-        with patch.object(discovery_data, "AsyncPublicClient", PublicObservations):
-            web.serve(web.Server(("0.0.0.0", 8000), web.Handler), ())
     else:
         sys.exit("Choose serve or verify.")

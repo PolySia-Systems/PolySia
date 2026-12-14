@@ -144,27 +144,30 @@ class RecoveryTarget(unittest.TestCase):
 
     def test_only_the_expected_fences_may_change_the_snapshot(self):
         before = dict(workspace=dict(period="month"), watched=["fixture"], runs=[],
-                      joint=dict(state=dict(pending="ioc", restore_hold=False), reserved_usd="2.02"))
+                      joint=dict(version="a"*64, state=dict(pending="ioc", restore_hold=False), reserved_usd="2.02"))
         restored = deepcopy(before)
-        restored["joint"]["state"]["restore_hold"] = True
+        restored["joint"]["state"].update(restore_hold=True)
+        restored["joint"]["version"] = "b"*64
         for public in (True, False):
             pending = None if public else "intent"
-            old = dict(config=dict(source="public" if public else "replay"), journal=[dict(kind="activated")],
+            old = dict(control_version="a"*64, config=dict(source="public" if public else "replay"), journal=[dict(kind="activated")],
                        state=dict(supervised=public, generation=1, pending=pending, reserved="10.00",
                                   lots={"YES01": {"size": "5"}}), pending_settlement_usd="4",
                        entry_capacity=dict(full_allowance_entries=1, hold=None))
             before["runs"].append(old)
             audit = dict(kind="restored_paused", occurred_ms=100, evidence=dict(pending=pending, generation=2))
             new = deepcopy(old)
-            new.update(latest_decision=audit, entry_capacity=dict(full_allowance_entries=0,
+            new.update(control_version="b"*64, latest_decision=audit, entry_capacity=dict(full_allowance_entries=0,
                                                                   hold="gap" if public else "pending"))
             new["journal"].append(dict(audit, seq=2))
             new["state"].update(generation=2, supervised=False, paused=True, gap=True,
                                 poll_token=None, last_attempt_ms=None)
             restored["runs"].append(new)
         drill.compare(before, restored)
-        for obj, change in ((restored["joint"]["state"], dict(restore_hold=False)),
+        for obj, change in ((restored["joint"], dict(version="a"*64)),
+                            (restored["joint"]["state"], dict(restore_hold=False)),
                             (restored["runs"][0]["state"], dict(generation=1)),
+                            (restored["runs"][0], dict(control_version="a"*64)),
                             (restored["runs"][1]["state"], dict(reserved="0")),
                             (restored["runs"][1], dict(pending_settlement_usd="0")),
                             (restored["runs"][0]["journal"][0], dict(kind="modified")),

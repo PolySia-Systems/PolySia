@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 from polymarket._internal.environment import PRODUCTION_CONFIG
 from polymarket._internal.wallet import derive_uups_deposit_wallet_address
 from polysia import discovery_data, watch_accounts
-from polysia.workspace_http import WorkspaceError
+from polysia.errors import Failure, WorkspaceError
 
 
 class WalletIdentity(unittest.TestCase):
@@ -56,7 +56,7 @@ class WalletIdentity(unittest.TestCase):
             return {"wallet":"earlier"}
 
         async def missing(_):
-            raise WorkspaceError(404, "Missing profile.")
+            raise WorkspaceError(Failure.ABSENT, "Missing profile.")
 
         with ThreadPoolExecutor() as pool:
             earlier = pool.submit(discovery_data.public_read, key, slow)
@@ -64,11 +64,11 @@ class WalletIdentity(unittest.TestCase):
                 self.assertTrue(started.wait(5))
                 with self.assertRaises(WorkspaceError) as definitive:
                     discovery_data.public_read(key,missing)
-                self.assertEqual(definitive.exception.status,404)
+                self.assertEqual(definitive.exception.kind,Failure.ABSENT)
             finally:
                 release.set()
             with self.assertRaises(WorkspaceError) as late:
                 earlier.result(timeout=5)
-            self.assertEqual(late.exception.status,503)
+            self.assertEqual(late.exception.kind,Failure.UNAVAILABLE)
         self.assertNotIn(key,discovery_data._cache)
         self.assertNotIn(key,discovery_data._latest_read)

@@ -15,7 +15,8 @@ from test_shadow_sale import LEADER, START, trade
 class PositionCapacity(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        foundation.initialize_schema()
+        from polysia.initialize import initialize_schema
+        initialize_schema()
 
     def new(self):
         with foundation.connect() as db:

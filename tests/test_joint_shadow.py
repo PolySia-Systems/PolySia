@@ -35,7 +35,8 @@ def observation(source="entry", leader=A, received=100, **changes):
 class JointReplay(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        foundation.initialize_schema()
+        from polysia.initialize import initialize_schema
+        initialize_schema()
 
     def drafts(self, leaders=(A, A), cap="20.00", policies=("hold_to_resolution", "hold_to_resolution")):
         ids = sorted([str(uuid4()), str(uuid4())])
@@ -44,6 +45,67 @@ class JointReplay(unittest.TestCase):
             save_draft(dict(id=key, revision=0, address=leader, name="Joint fixture",
                             budget_usd=cap, entry_usd="2.02", policy=policy))
         return [(key, 1) for key in ids]
+
+    def test_ignored_sales_cannot_commit_invalid_tape_or_receipts(self):
+        from fastapi.testclient import TestClient
+        from polysia.web import application
+
+        origin = "http://localhost"
+        account = str(uuid4())
+        request = dict(shared_account_id=account, cash="4.04", drafts=self.drafts(), start_ms=START)
+        sale = observation("ignored", side="SELL")
+        with TestClient(application(), base_url=origin, headers={"origin": origin}) as client:
+            for change in (dict(price=0.5), dict(price="-0.01"), dict(shares="-2.5"), dict(shares=False),
+                           dict(extra=True), dict(book=dict(sale["book"], ask=1)), dict(book=dict(sale["book"], extra=0)),
+                           dict(book=dict(sale["book"], ask_size=None)), dict(book=dict(sale["book"], bid=None)),
+                           dict(side="RESOLVE", payout="0.1234567"), dict(side="RESOLVE")):
+                with self.subTest(change=change):
+                    tape = json.dumps([observation(), dict(sale, **change)])
+                    response = client.post("/api/joint-start", json=dict(request, tape=tape))
+                    self.assertIn(response.status_code, (400, 409))
+                    self.assertEqual(response.json()["outcome"], "refused")
+                    self.assertEqual(client.get("/api/joint-report", params={"shared_account_id":account}).status_code, 404)
+            good = client.post("/api/joint-start", json=dict(request, tape=json.dumps([sale])))
+            self.assertEqual(good.status_code, 200)
+            self.assertEqual(good.json()["current"]["request"]["events"], [sale])
+
+    def test_sale_notices_cannot_override_the_frozen_member_policies(self):
+        sale = observation("notice", side="SELL")
+        hold = self.drafts()
+        mixed = self.drafts(policies=("hold_to_resolution", "exit_on_later_sale"))
+        for key in ("price", "shares"):
+            del sale[key]
+            account = uuid4()
+            joint.create(account, hold, "4.04", START, [sale])
+            report = joint.report(account)
+            self.assertTrue(report["config"]["sale_notices_allowed"])
+            frozen = report["request"]["events"][0]
+            self.assertEqual(frozen, dict(sale, sale_policy="hold_to_resolution"))
+            self.assertEqual(joint.create(account, hold, "4.04", START, [sale]), account)
+            self.assertEqual(joint.create(account, hold, "4.04", START, [frozen]), account)
+            self.assertEqual(joint.report(account), report)
+            for event in (sale, frozen):
+                blocked = uuid4()
+                with self.assertRaises(ValueError):
+                    joint.create(blocked, mixed, "4.04", START, [event])
+                with self.assertRaises(joint.SharedAccountMissing):
+                    joint.report(blocked)
+
+    def test_identical_snapshots_have_distinct_control_authority(self):
+        drafts = self.drafts()
+        left, right = uuid4(), uuid4()
+        for account in (left, right):
+            joint.create(account, drafts, "40", START, [observation()])
+        original, target = joint.report(left), joint.report(right)
+        self.assertEqual(original["state"], target["state"])
+        member = drafts[0][0]
+        with self.assertRaisesRegex(ValueError, "changed"):
+            joint.control(right, "pause", member, expected=original["version"])
+        with self.assertRaisesRegex(ValueError, "changed"):
+            joint.advance(right, expected=original["version"], intent_id=str(uuid4()))
+        self.assertEqual(target, joint.report(right))
+        joint.control(right, "pause", member, expected=target["version"])
+        self.assertTrue(joint.report(right)["state"]["members"][member]["paused"])
 
     def test_directory_paginates_each_mode_before_applying_the_limit(self):
         from psycopg.types.json import Jsonb
@@ -179,6 +241,55 @@ class JointReplay(unittest.TestCase):
                 return joint.report(run)
         self.fail("Replay did not reach its declared bound")
 
+    def test_step_receipts_distinguish_interruption_report_failure_and_replay(self):
+        from fastapi.testclient import TestClient
+        from polysia import joint_workspace
+        from polysia.web import application
+        run = uuid4()
+        joint.create(run, self.drafts(), "4.04", START, [observation()])
+        original = joint.report(run)
+        request = dict(shared_account_id=str(run), step_id=str(uuid4()), version=original["version"])
+        origin = "http://localhost"
+        with TestClient(application(),base_url=origin,headers={"origin":origin}) as client:
+            def post(body):
+                return client.post("/api/joint-step", json=body)
+            with patch.object(joint,"_save",side_effect=TimeoutError()):
+                self.assertEqual(post(request).json()["outcome"],"unknown")
+            self.assertEqual(joint.report(run), original)
+            with patch.object(joint,"report",side_effect=ValueError("private text")):
+                accepted = post(request).json()
+            self.assertEqual((accepted["outcome"],accepted["current"]),("committed",None))
+            reservation = joint.report(run)
+            self.assertEqual(D(reservation["reserved_usd"]),D("2.02"))
+            self.assertEqual(post(request).json()["step_id"],request["step_id"])
+            self.assertEqual(joint.report(run),reservation)
+            version = reservation["version"]
+            self.assertEqual(post(dict(request,version=version)).status_code,409)
+            posting = dict(request, version=version, step_id=str(uuid4()))
+            with patch.object(joint_workspace,"match_pool") as pool:
+                pool.submit.return_value.result.side_effect = joint_workspace.BrokenProcessPool("private text")
+                reply = post(posting)
+                self.assertEqual(reply.json()["outcome"],"unknown")
+                self.assertNotIn("private text",reply.text)
+                pool.kill_workers.assert_called_once()
+            self.assertEqual(joint.report(run),reservation)
+            with patch.object(joint_workspace,"match_pool") as pool:
+                def lose_reply(*,timeout):
+                    self.assertEqual(timeout,45)
+                    joint.advance(run,expected=version,intent_id=posting["step_id"])
+                    raise TimeoutError
+                pool.submit.return_value.result.side_effect = lose_reply
+                self.assertEqual(post(posting).json()["outcome"], "unknown")
+            committed = joint.report(run)
+            self.assertEqual(committed["state"]["cursor"],1)
+            self.assertIsNone(committed["state"]["pending"])
+            self.assertEqual(D(committed["reserved_usd"]),0)
+            self.assertLess(D(committed["state"]["cash_usd"]),D("4.04"))
+            self.assertEqual(committed["state"]["journal"][-1]["step_id"], posting["step_id"])
+            self.assertEqual(post(posting).json()["outcome"],"committed")
+            self.assertEqual(joint.report(run),committed)
+            self.assertEqual(post(dict(posting,step_id=str(uuid4()))).status_code,409)
+
     def test_partial_depth_double_delivery_fault_and_concurrent_restart(self):
         revs = self.drafts()
         run = uuid4()
@@ -191,7 +302,8 @@ class JointReplay(unittest.TestCase):
             receipt = joint_cli.execute(start)
         self.assertEqual(receipt["shared_account_id"], str(run))
         self.assertEqual(receipt["starting_cash_usd"], "4.04")
-        self.assertEqual(joint_cli.execute(parser.parse_args(["joint", "step", str(run)])),
+        self.assertEqual(joint_cli.execute(parser.parse_args(["joint", "step", str(run), "--version",
+                                                        joint.report(run)["version"]])),
                          dict(shared_account_id=str(run), decision="approved"))
         def fail(db, *_):
             db.execute("SELECT 1 / 0")

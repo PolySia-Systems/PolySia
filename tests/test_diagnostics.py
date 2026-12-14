@@ -27,7 +27,7 @@ class DiagnosticContract(unittest.TestCase):
         self.addCleanup(metric.shutdown)
         self.addCleanup(traces.shutdown)
         with patch.object(d, "_signals", d.instruments(traces, metric)), patch.object(d, "_enqueue") as output:
-            with d.operation("request", d.http_scope("/api/leaderboard?wallet=private")) as parent:
+            with d.operation("request", "leaderboard") as parent:
                 with d.operation("provider", "public_read") as child:
                     self.assertEqual(parent.reference, child.reference)
                     child.result("rate_limited")
@@ -90,43 +90,6 @@ class DiagnosticContract(unittest.TestCase):
                 d.flush_before_exit([provider])
         provider.force_flush.assert_called_once()
         degraded.assert_not_called()
-
-    def test_http_term_waits_for_handler_then_drains_its_reference(self):
-        # Use a real signal in a child so the test runner keeps its own handlers.
-        program = r"""
-import os, signal, socket, threading, time
-from polysia import diagnostics, web
-
-events = []
-diagnostics._export_record = events.append
-
-class Request(web.Handler):
-    def route(self, method, path):
-        assert not threading.current_thread().daemon
-        os.kill(os.getpid(), signal.SIGTERM)
-        # Work finishes only after the listening socket closes.
-        while self.server.fileno() != -1:
-            time.sleep(0.01)
-        self.reply(200, "text/plain", b"completed")
-
-class Provider:
-    def force_flush(self, **kwargs):
-        print("flushed", [event["reference"] for event in events])
-        return True
-
-server = web.Server(("127.0.0.1", 0), Request)
-with socket.create_connection(server.server_address, timeout=5) as client:
-    client.sendall(b"GET /api/settings HTTP/1.0\r\n\r\n")
-    web.serve(server, [Provider()])
-    print(client.makefile("rb").read().decode())
-"""
-        result = subprocess.run([sys.executable, "-c", program], check=True, text=True,
-                                capture_output=True, timeout=10)
-        event = json.loads(result.stderr)
-        self.assertEqual((event["scope"], event["reason"]), ("settings", "ok"))
-        self.assertIn(f"flushed {[event['reference']]}", result.stdout)
-        self.assertIn(f"X-PolySia-Reference: {event['reference']}", result.stdout)
-        self.assertTrue(result.stdout.rstrip().endswith("completed"))
 
     def test_blocked_sink_drops_events_without_delaying_process_exit(self):
         # The child's writer is deliberately stuck; core work and shutdown must finish.

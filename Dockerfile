@@ -16,6 +16,8 @@ COPY frontend/package.json frontend/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm install --prefix /tools --ignore-scripts --no-fund --no-audit npm@12.2.3 && \
     node /tools/node_modules/npm/bin/npm-cli.js ci --no-fund --no-audit --ignore-scripts
 ENV PATH="/tools/node_modules/.bin:${PATH}"
+COPY frontend/generator/package*.json ./generator/
+RUN --mount=type=cache,target=/root/.npm npm ci --prefix generator --ignore-scripts --no-fund --no-audit
 COPY contracts/ ../contracts/
 COPY docs/api/selection-review-v1.schema.json ../docs/api/
 COPY brand/ ../brand/
@@ -31,7 +33,7 @@ COPY polysia ./polysia
 ENV PATH="/app/.venv/bin:${PATH}" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER 65534:65534
 RUN LD_LIBRARY_PATH=/opt/pgclient/lib /opt/pgclient/pg_dump --version | grep -F 'pg_dump (PostgreSQL) 19.0 '
-CMD ["python", "-m", "polysia.web"]
+CMD ["python", "-m", "polysia.server"]
 
 FROM core
 COPY --from=graphical /build/frontend/dist/ ./polysia/ui/

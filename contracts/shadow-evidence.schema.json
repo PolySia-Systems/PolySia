@@ -1,0 +1,207 @@
+{
+  "$ref": "polysia.openapi.json#/components/schemas/SourceEvent",
+  "description": "One recorded source delivery, preserving the source clock and receiver clock separately. A skipped signal can lack a quote or trade details.",
+  "$defs": {
+    "Amount": {
+      "type": "string",
+      "pattern": "^[0-9]+(?:\\.[0-9]{1,8}0*)?$",
+      "description": "Nonnegative simulated USD including fractional modeled returns."
+    },
+    "SourceId": {"$ref": "polysia.openapi.json#/components/schemas/SourceId"},
+    "Asset": {"$ref": "polysia.openapi.json#/components/schemas/OutcomeAsset"},
+    "Leader": {"$ref": "polysia.openapi.json#/components/schemas/LeaderAddress"},
+    "Revision": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+    "Digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "Milliseconds": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 8640000000000000,
+      "description": "Milliseconds since the Unix epoch, UTC."
+    },
+    "RequestedBuy": {
+      "type": "string",
+      "pattern": "^(?=[0-9.]*[1-9])(?:(?:[0-9]{1,9}|(?:[1-8][0-9]|9[0-8])[0-9]{8}|9900(?:[0-8][0-9]|9[0-8])[0-9]{4}|99009900(?:[0-8][0-9]|9[0-8]))\\.[0-9]{2}|9900990099\\.00)$",
+      "description": "Requested shares before depth is applied. USD 1,000,000 at 0.0001 plus the modeled fee permits at most 9,900,990,099.00 shares."
+    },
+    "BuyReserve": {
+      "type": "string",
+      "allOf": [{"$ref": "#/$defs/PostingAmount"}],
+      "pattern": "^(?=[0-9.]*[1-9])(?:[0-9]{1,6}(?:\\.[0-9]+)?|1000000(?:\\.0+)?)$",
+      "description": "Simulated USD reserved for the approved purchase and its fee."
+    },
+    "SellReserve": {"const": "0", "description": "A sale commits held shares and reserves no cash."},
+    "Ask": {
+      "type": "object",
+      "properties": {"ask": {"$ref": "#/$defs/TradePrice"}, "ask_size": {"$ref": "#/$defs/TradeSize"}},
+      "required": ["ask", "ask_size"]
+    },
+    "Bid": {
+      "type": "object",
+      "properties": {"bid": {"$ref": "#/$defs/TradePrice"}, "bid_size": {"$ref": "#/$defs/TradeSize"}},
+      "required": ["bid", "bid_size"]
+    },
+    "Order": {
+      "type": "object",
+      "properties": {
+        "id": {"type": "string", "format": "uuid"},
+        "asset": {"$ref": "#/$defs/Asset"},
+        "limit": {"$ref": "#/$defs/TradePrice"},
+        "book": {"$ref": "polysia.openapi.json#/components/schemas/ShadowBook"}
+      },
+      "required": ["id", "asset", "limit", "book"],
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "side": {"const": "BUY"},
+            "size": {"$ref": "#/$defs/RequestedBuy"},
+            "book": {"$ref": "#/$defs/Ask"}
+          },
+          "required": ["side", "size", "book"],
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {"book_model": {"const": "L1_MBP"}, "book": {"$ref": "#/$defs/Bid"}},
+              "required": ["book_model", "book"]
+            },
+            {"type": "object", "properties": {"book_model": {"const": "L2_MBP"}}, "required": ["book_model"]}
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "side": {"const": "SELL"},
+            "size": {"$ref": "#/$defs/TradeSize"},
+            "book_model": {"const": "L2_MBP"},
+            "book": {"$ref": "#/$defs/Bid"}
+          },
+          "required": ["side", "size", "book_model", "book"]
+        }
+      ]
+    },
+    "Fill": {
+      "type": "object",
+      "properties": {
+        "size": {"$ref": "#/$defs/TradeSize"},
+        "price": {"$ref": "#/$defs/TradePrice"},
+        "trade_id": {"type": "string", "minLength": 1}
+      },
+      "required": ["size", "price", "trade_id"],
+      "additionalProperties": false
+    },
+    "Match": {
+      "type": "object",
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {"events": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1}},
+          "required": ["events"]
+        },
+        {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "status": {"const": "FILLED"},
+                "fills": {"type": "array", "items": {"$ref": "#/$defs/Fill"}, "minItems": 1}
+              },
+              "required": ["status", "fills"]
+            },
+            {
+              "type": "object",
+              "properties": {"status": {"const": "CANCELED"}, "fills": {"type": "array", "items": {"$ref": "#/$defs/Fill"}}},
+              "required": ["status", "fills"]
+            }
+          ]
+        }
+      ],
+      "unevaluatedProperties": false,
+      "description": "Engine events in posting order. A canceled IOC can carry a partial fill."
+    },
+    "ClaimFields": {
+      "type": "object",
+      "properties": {
+        "status": {"type": "string", "minLength": 1},
+        "disputed": {"type": "boolean"},
+        "updated": {"type": "string", "format": "date-time"},
+        "payouts_available": {"type": "boolean"},
+        "payouts_valid": {"type": "boolean"},
+        "payouts": {
+          "anyOf": [
+            {"type": "array", "items": {"$ref": "polysia.openapi.json#/components/schemas/Payout"}, "maxItems": 0},
+            {
+              "type": "array",
+              "items": {"$ref": "polysia.openapi.json#/components/schemas/Payout"},
+              "minItems": 2,
+              "maxItems": 2
+            }
+          ]
+        }
+      },
+      "required": ["status", "disputed", "updated", "payouts_available", "payouts_valid", "payouts"]
+    },
+    "Claim": {"type": "object", "allOf": [{"$ref": "#/$defs/ClaimFields"}], "unevaluatedProperties": false},
+    "ResolutionFacts": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {"status": {"enum": ["invalid", "unavailable"]}, "reason": {"type": "string", "minLength": 1}},
+          "required": ["status"]
+        },
+        {"$ref": "#/$defs/ClaimFields"},
+        {
+          "type": "object",
+          "properties": {
+            "status": {"const": "multiple"},
+            "claims": {"type": "array", "items": {"$ref": "#/$defs/Claim"}, "minItems": 2}
+          },
+          "required": ["status", "claims"]
+        }
+      ]
+    },
+    "Resolution": {"type": "object", "allOf": [{"$ref": "#/$defs/ResolutionFacts"}], "unevaluatedProperties": false},
+    "Resolutions": {
+      "type": "object",
+      "additionalProperties": {"$ref": "#/$defs/Resolution"},
+      "description": "Resolution evidence by condition ID."
+    },
+    "SaleHistory": {
+      "type": "object",
+      "properties": {
+        "future_sale_filter": {"type": "string", "pattern": "^[0-9a-f]+$"},
+        "future_sale_coverage_limited": {"type": "boolean"},
+        "omitted_sale_through_ms": {"$ref": "#/$defs/Milliseconds"},
+        "omitted_sales": {"type": "object", "additionalProperties": {"$ref": "#/$defs/Milliseconds"}}
+      },
+      "required": []
+    },
+    "TradePrice": {
+      "type": "string",
+      "allOf": [{"$ref": "polysia.openapi.json#/components/schemas/LevelPrice"}],
+      "pattern": "^0+\\.",
+      "description": "Strictly positive execution price below one USD, at most four significant fractional places."
+    },
+    "TradeSize": {
+      "type": "string",
+      "allOf": [{"$ref": "polysia.openapi.json#/components/schemas/Depth"}],
+      "pattern": "[1-9]",
+      "description": "Positive executable depth or filled shares, in hundredths and at most one billion."
+    },
+    "CashChange": {"type": "string", "pattern": "^-?[0-9]+(?:\\.[0-9]{1,8}0*)?$", "description": "Signed simulated USD."},
+    "PostingAmount": {
+      "type": "string",
+      "pattern": "^[0-9]+(?:\\.[0-9]{1,6}0*)?$",
+      "description": "Nonnegative simulated USD in increments of one millionth."
+    },
+    "Stake": {
+      "type": "string",
+      "pattern": "^(?=[0-9.]*[1-9])(?:[0-9]{1,6}(?:\\.[0-9]{1,2}0*)?|1000000(?:\\.0+)?)$",
+      "description": "Positive simulated USD in whole cents, up to 1,000,000."
+    },
+    "Units": {
+      "type": "string",
+      "pattern": "^[0-9]+(?:\\.[0-9]{1,2}0*)?$",
+      "description": "Nonnegative outcome shares in increments of one hundredth."
+    }
+  }
+}

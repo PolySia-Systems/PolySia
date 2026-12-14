@@ -1,4 +1,3 @@
-import { publicPredictions } from "@/domain/ranking"
 import { WalletPanels } from "./profile"
 import { metricOptions, metrics, presentation } from "../model/markets"
 import type { Standing } from "../state/use-standing"
@@ -48,7 +47,8 @@ export function Profile({
           !research.error &&
           !data?.stale &&
           data?.family === "predictions" &&
-          data.source === publicPredictions
+          data.source_id === "data_standing" &&
+          data.source_version === 2
         }
       />
       {selected && research.error && (

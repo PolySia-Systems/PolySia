@@ -59,15 +59,21 @@ export function useBuilder(request?: Target) {
   const plan = amounts(input)
   const selected = wallets.find((w) => w.address === input.address)
   const [preview, setPreview] = useState<{ target: typeof target; data: Proposal }>()
-  const effects = useDraftSave(input, drafts, preview?.data, (saved, text) => {
-    const confirmed = edit(saved)
-    setBase(confirmed)
-    setInput(confirmed)
-    setReceipt(saved)
-    setMessage(text)
-    setPreview(undefined)
-    setDiscard(undefined)
-  })
+  const effects = useDraftSave(
+    input,
+    drafts,
+    preview?.data,
+    (intent) => setPreview((current) => (current?.data === intent ? undefined : current)),
+    (saved, text) => {
+      const confirmed = edit(saved)
+      setBase(confirmed)
+      setInput(confirmed)
+      setReceipt(saved)
+      setMessage(text)
+      setPreview(undefined)
+      setDiscard(undefined)
+    }
+  )
 
   const [result, setResult] = useState<{
     target: typeof target
@@ -224,6 +230,7 @@ export function useBuilder(request?: Target) {
     async preview() {
       if (!plan || !input.address || !input.name.trim() || locked || different) return
       if (proposal) return
+      effects.clear()
       if (current && !dirty) {
         setPreview({ target, data: { input: edit(current), preview: current.preview } })
         return

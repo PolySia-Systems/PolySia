@@ -6,7 +6,7 @@ from polymarket.errors import RequestRejectedError, UnexpectedResponseError, Use
 from polymarket.models.types import to_market_condition_id
 
 from polysia import discovery_data
-from polysia.workspace_http import WorkspaceError
+from polysia.errors import Failure, WorkspaceError
 
 
 MARKET_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -27,7 +27,7 @@ def market_identity(slug, condition_id, asset_id):
 def market_rules(fields):
     identity = market_identity(**fields) if set(fields) == {"slug", "condition_id", "asset_id"} else None
     if not identity:
-        raise WorkspaceError(400, "A market slug, condition and outcome token are required.")
+        raise WorkspaceError(Failure.INVALID, "A market slug, condition and outcome token are required.")
     slug = fields["slug"]
 
     async def lookup(client):
@@ -35,7 +35,7 @@ def market_rules(fields):
             market = await client.get_market(slug=slug)
         except RequestRejectedError as error:
             if error.status == 404:
-                raise WorkspaceError(404, "Polymarket no longer supplies this market.") from error
+                raise WorkspaceError(Failure.ABSENT, "Polymarket no longer supplies this market.") from error
             raise
         try:
             condition = to_market_condition_id(market.condition_id)
@@ -57,7 +57,7 @@ def market_rules(fields):
                                         source="Polymarket Gamma market", provider="gamma")
     outcome = result["outcomes"].get(fields["asset_id"])
     if result["condition_id"] != identity["condition_id"] or not outcome:
-        raise WorkspaceError(409, "The public market and outcome no longer match this position.")
+        raise WorkspaceError(Failure.CONFLICT, "The public market and outcome no longer match this position.")
     public = {key: value for key, value in result.items() if key != "outcomes"}
     return dict(public, asset_id=fields["asset_id"], outcome=outcome)
 
@@ -74,9 +74,9 @@ def position_page(wallet, cursor=None):
     first = ("open-positions", address, None)
     if cursor is not None:
         if not discovery_data.valid_cursor(cursor) or " " in cursor:
-            raise WorkspaceError(400, "Invalid position cursor. Start again at the first page.")
+            raise WorkspaceError(Failure.INVALID, "Invalid position cursor. Start again at the first page.")
         if not discovery_data.issued_continuation(prefix, cursor):
-            raise WorkspaceError(409, "This position cursor has expired or changed. Start again at the first page.")
+            raise WorkspaceError(Failure.CONFLICT, "This position cursor has expired or changed. Start again at the first page.")
 
     async def positions(client):
         query = client.list_positions(user=address, status="OPEN", page_size=15)
@@ -85,7 +85,7 @@ def position_page(wallet, cursor=None):
         except (RequestRejectedError, UserInputError) as error:
             if cursor and (isinstance(error, UserInputError) or error.status == 400):
                 discovery_data.discard_rejected_continuation(prefix, cursor, shared_first=first)
-                raise WorkspaceError(409, "This position cursor has changed. Start again at the first page.") from error
+                raise WorkspaceError(Failure.CONFLICT, "This position cursor has changed. Start again at the first page.") from error
             raise
         following = discovery_data.page_cursor(page, cursor)
         ids = {p.asset_id for p in page.items}

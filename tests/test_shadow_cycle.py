@@ -40,33 +40,59 @@ def event(name, side="BUY", asset="YES01", offset=1000, **changes):
 class ShadowCycle(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        foundation.initialize_schema()
+        from polysia.initialize import initialize_schema
+        initialize_schema()
 
     def run_id(self, policy="hold_to_resolution"):
         with foundation.connect() as db:
             return create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
                           policy=policy, source="replay", start_ms=START)
 
+    def test_ignored_input_is_validated_before_any_replay_or_public_posting(self):
+        run = self.run_id()
+        with foundation.connect() as db:
+            public = create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
+                            policy="hold_to_resolution", source="public", start_ms=START)
+        before = [report(key, export=True) for key in (public, run)]
+        book = event("bad")["book"]
+        broken = [dict(book={k: v for k, v in book.items() if k != missing})
+                  for missing in ("ask", "ask_size", "bid", "bid_size")]
+        for change in (dict(price="-0.1"), dict(price=0.5), dict(shares=False), dict(extra=0), *broken):
+            bad = event("bad", "SELL", **change)
+            with self.assertRaises(ValueError):
+                observe(public, bad, source="public")
+            with self.assertRaises(ValueError):
+                replay(run, [event("valid"), bad])
+            self.assertEqual(before, [report(key, export=True) for key in (public, run)])
+
     def test_workspace_controls_check_source_under_lock_before_reporting(self):
-        from polysia.shadow_workspace import dispatch
-        from polysia.workspace_http import WorkspaceError
+        from fastapi.testclient import TestClient
+        from polysia.web import application
 
         replay_id = self.run_id()
         with foundation.connect() as db:
             public = create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
                             policy="hold_to_resolution", source="public", start_ms=START)
-        with patch("polysia.shadow_workspace.report", wraps=report) as reports:
+        origin = "http://localhost"
+        with TestClient(application(), base_url=origin, headers={"origin":origin}) as client:
+            def command(action, uid, version):
+                return client.post("/api/"+action, json={"run":str(uid), "control_version":version})
+            def view():
+                return client.get("/api/run", params={"run":str(public)}).json()
             for action, paused in (("pause", True), ("resume", False)):
-                for uid, status in ((uuid4(), 404), (replay_id, 409)):
-                    with self.assertRaises(WorkspaceError) as error:
-                        dispatch(action, {"run": str(uid)})
-                    self.assertEqual(error.exception.status, status)
-                reports.assert_not_called()
-                result = dispatch(action, {"run": str(public)})
-                reports.assert_called_once()
-                reports.reset_mock()
-                self.assertIs(result["state"]["paused"], paused)
-                self.assertEqual(result["latest_decision"]["kind"], action)
+                self.assertEqual(command(action, uuid4(), "0"*64).status_code, 404)
+                self.assertEqual(command(action, replay_id, report(replay_id)["control_version"]).status_code, 409)
+                version = view()["control_version"]
+                result = command(action, public, version)
+                self.assertEqual(result.status_code, 200, result.text)
+                self.assertIs(result.json()["current"]["state"]["paused"], paused)
+                self.assertEqual(result.json()["current"]["latest_decision"]["kind"], action)
+                before = report(public)
+                self.assertEqual(command(action, public, version).status_code, 409)
+                self.assertEqual(report(public), before)
+            self.assertEqual(command("pause", public, view()["control_version"]).status_code, 200)
+            self.assertEqual(command("resume", public, version).status_code, 409)
+            self.assertTrue(view()["state"]["paused"])
         self.assertFalse(report(replay_id)["state"]["paused"])
         self.assertTrue(control(replay_id, "pause", START + 1)["paused"])
 
@@ -164,8 +190,8 @@ class ShadowCycle(unittest.TestCase):
                 self.run_id()
 
     def test_directory_keeps_timestamp_ties_across_newer_insert(self):
-        from polysia.workspace_http import WorkspaceError
-        from polysia.shadow_workspace import run_page
+        from polysia.errors import WorkspaceError
+        from polysia.shadow_directory import run_page
 
         with foundation.connect() as db:
             db.execute("CREATE TEMP TABLE shadow_runs (LIKE public.shadow_runs INCLUDING ALL)")

@@ -1,9 +1,10 @@
 // The server owns acceptance and all calculations.
 export type Plan = Pick<
-  import("@/generated/draft.cjs").Result,
+  import("@/generated/api/types.gen").DraftResponse,
   "budget_usd" | "entry_usd" | "policy"
 >
-export type Draft = import("@/generated/draft.cjs").Request["body"]
+export type EntryQuote = import("@/generated/api/types.gen").Quote
+export type Draft = import("@/generated/api/types.gen").PreviewData["body"]
 export const policies = {
   hold_to_resolution: "Hold to resolution",
   exit_on_later_sale: "Exit on a later sale",

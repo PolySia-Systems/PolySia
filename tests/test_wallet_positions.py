@@ -10,7 +10,7 @@ from uuid import uuid4
 from polymarket.errors import RequestRejectedError, TransportError
 from polymarket.models.gamma.market import Market
 from polysia import discovery_data as data, wallet_positions as positions, watch_accounts
-from polysia.workspace_http import WorkspaceError
+from polysia.errors import Failure, WorkspaceError
 
 
 class PositionPages(unittest.TestCase):
@@ -27,7 +27,7 @@ class PositionPages(unittest.TestCase):
         self.enterContext(patch.object(data, "_cache", OrderedDict()))
         session = AsyncMock()
         session.__aenter__.return_value = self.client
-        self.enterContext(patch.object(data, "AsyncPublicClient", return_value=session))
+        self.enterContext(patch.object(data, "public_client", return_value=session))
 
     def first(self, items, following=None):
         self.query.first_page = AsyncMock(return_value=SimpleNamespace(items=items,next_cursor=following,limit_reached=False))
@@ -60,7 +60,7 @@ class PositionPages(unittest.TestCase):
                           dict(identity, condition_id="0x"+"c"*64)):
                 with self.assertRaises(WorkspaceError) as mismatch:
                     positions.market_rules(wrong)
-                self.assertEqual(mismatch.exception.status, 409)
+                self.assertEqual(mismatch.exception.kind, Failure.CONFLICT)
             self.client.get_market.assert_awaited_once_with(slug=row.slug)
 
     def test_unavailable_market_and_invalid_selectors_preserve_position(self):
@@ -68,11 +68,11 @@ class PositionPages(unittest.TestCase):
         self.client.get_market = AsyncMock(side_effect=RequestRejectedError("removed", status=404))
         with self.assertRaises(WorkspaceError) as rejected:
             positions.market_rules(dict(identity, slug="a/b"))
-        self.assertEqual(rejected.exception.status, 400)
+        self.assertEqual(rejected.exception.kind, Failure.INVALID)
         self.client.get_market.assert_not_awaited()
         with self.assertRaises(WorkspaceError) as missing:
             positions.market_rules(identity)
-        self.assertEqual(missing.exception.status, 404)
+        self.assertEqual(missing.exception.kind, Failure.ABSENT)
         self.assertEqual(self.first([self.row])["items"][0]["asset_id"], "12")
 
     def test_scoped_one_page_reads_and_exact_values(self):
@@ -80,10 +80,10 @@ class PositionPages(unittest.TestCase):
         for wallet in (dict(self.wallet,id=str(uuid4())),dict(self.wallet,address="0x"+"2"*40)):
             with self.assertRaises(WorkspaceError) as invalid:
                 positions.position_page(wallet, first["next_cursor"])
-            self.assertEqual(invalid.exception.status,409)
+            self.assertEqual(invalid.exception.kind,Failure.CONFLICT)
         with self.assertRaises(WorkspaceError) as invalid:
             positions.position_page(self.wallet, "invented")
-        self.assertEqual(invalid.exception.status, 409)
+        self.assertEqual(invalid.exception.kind, Failure.CONFLICT)
         self.client.list_positions.assert_called_once_with(user=self.wallet["address"],status="OPEN",page_size=15)
         # The provider OPEN filter includes unredeemed, settled holdings.
         second = SimpleNamespace(items=[SimpleNamespace(**(vars(self.row)|{"status":"REDEEMABLE"}))],
@@ -106,10 +106,10 @@ class PositionPages(unittest.TestCase):
             with self.subTest(cursor=cursor):
                 with self.assertRaises(WorkspaceError) as invalid:
                     positions.position_page(self.wallet, cursor)
-                self.assertEqual(invalid.exception.status, 400)
+                self.assertEqual(invalid.exception.kind, Failure.INVALID)
                 with self.assertRaises(WorkspaceError) as incompatible:
                     self.first([self.row], cursor)
-                self.assertEqual(incompatible.exception.status, 502)
+                self.assertEqual(incompatible.exception.kind, Failure.INCOMPATIBLE)
         cursor = "!" + "~"*4095
         self.assertEqual(self.first([self.row], cursor)["next_cursor"], cursor)
         for following, ceiling in ((cursor, False), ("!", True)):
@@ -117,7 +117,7 @@ class PositionPages(unittest.TestCase):
                 items=[self.row], next_cursor=following, limit_reached=ceiling))
             with self.assertRaises(WorkspaceError) as invalid:
                 positions.position_page(self.wallet, cursor)
-            self.assertEqual(invalid.exception.status, 502)
+            self.assertEqual(invalid.exception.kind, Failure.INCOMPATIBLE)
         self.query.from_cursor.assert_called_with(cursor)
 
     def test_shared_cursor_grant_expires_from_original_read(self):
@@ -130,18 +130,18 @@ class PositionPages(unittest.TestCase):
             for wallet in (self.wallet, other):
                 with self.assertRaises(WorkspaceError) as expired:
                     positions.position_page(wallet, "!")
-                self.assertEqual(expired.exception.status, 409)
+                self.assertEqual(expired.exception.kind, Failure.CONFLICT)
         self.client.list_positions.assert_called_once()
         self.query.from_cursor.assert_not_called()
 
     def test_profile_and_saved_wallet_share_only_the_public_first_read(self):
         from polysia.discovery_detail import public_detail
         saved = self.first([self.row], "continue")
-        profile = public_detail("predictions", self.wallet["address"], "positions", None, None)
+        profile = public_detail("predictions", self.wallet["address"], "positions", None)
         self.assertEqual(self.client.list_positions.call_count, 1)
         self.assertEqual(profile["observed_at"], saved["observed_at"])
         self.assertNotIn("market_identity", profile["rows"][0])
-        scoped = public_detail("predictions", self.wallet["address"], "positions", None, None, position_identity=True)
+        scoped = public_detail("predictions", self.wallet["address"], "positions", None, position_identity=True)
         for row, item in zip(scoped["rows"], saved["items"], strict=True):
             self.assertEqual((row["asset_id"], row["market_identity"]), (item["asset_id"], item["market_identity"]))
         self.assertEqual(profile["rows"][0]["value"], saved["items"][0]["shares"])
@@ -159,19 +159,20 @@ class PositionPages(unittest.TestCase):
         redeem = SimpleNamespace(wallet=address, timestamp=when, type="REDEEM", side=None)
         self.client.list_activity.return_value.first_page = AsyncMock(return_value=SimpleNamespace(
             items=[trade, redeem], next_cursor="next", limit_reached=False))
-        page = public_detail("predictions", address, "activity", None, None)
+        page = public_detail("predictions", address, "activity", None)
         self.assertEqual((page["address"], page["next_cursor"]), (address, "next"))
         self.assertEqual([(row["event_kind"], row["action"], row["at"]) for row in page["rows"]],
                          [("TRADE", "BUY", when.isoformat()), ("REDEEM", "REDEEM", when.isoformat())])
         with self.assertRaises(WorkspaceError):
-            public_detail("predictions", "0x"+"2"*40, "activity", None, None)
+            public_detail("predictions", "0x"+"2"*40, "activity", None)
 
         def fills(params, *, path):
             self.assertEqual((params, path), ({"address":address}, "fills"))
             return {"data":[dict(instrument_id="5", timestamp=int(when.timestamp()*1000), price="0.5",
                                  side="sell")], "more":False}
 
-        perps = public_detail("perps", address, "activity", None, fills)
+        with patch("polysia.perps.public_info", side_effect=fills):
+            perps = public_detail("perps", address, "activity", None)
         self.assertEqual((perps["rows"][0]["event_kind"], perps["rows"][0]["action"], perps["rows"][0]["at"]),
                          ("fill", "sell", when.isoformat()))
 
@@ -183,8 +184,8 @@ class PositionPages(unittest.TestCase):
                                 realized_pnl=Decimal("3.10000000000001"), realized_combo_pnl=Decimal("-1.09"))
         series = SimpleNamespace(wallet=address, interval="1m", fidelity="1d", points=[point], source_fidelity="1d")
         self.client.get_user_pnl = AsyncMock(return_value=series)
-        first = public_detail("predictions", address, "history", None, None)
-        second = public_detail("combos", address, "history", None, None)
+        first = public_detail("predictions", address, "history", None)
+        second = public_detail("combos", address, "history", None)
         self.client.get_user_pnl.assert_awaited_once_with(user=address, interval="1m", fidelity="1d")
         self.assertEqual(first["observed_at"], second["observed_at"])
         self.assertEqual(first["rows"][0]["value"], "3.10000000000001")
@@ -203,14 +204,14 @@ class PositionPages(unittest.TestCase):
             parse_activity(row), parse_activity(dict(type="UNATTRIBUTED", timestamp=1796896617)),
             parse_activity(dict(proxy_wallet=address, timestamp=1796896617)),
             parse_activity(dict(proxy_wallet=address, type="UNDATED"))], next_cursor="next tie", limit_reached=False))
-        page = public_detail("predictions", address, "activity", None, None)
+        page = public_detail("predictions", address, "activity", None)
         self.assertEqual([(r["event_kind"], r["at"]) for r in page["rows"]],
                          [("NEW_LIFECYCLE","2026-12-10T09:56:57+00:00"),("UNDATED",None)])
         self.assertEqual((page["address"],page["next_cursor"]), (address,"next tie"))
         self.assertIn("(2)", page["reason"])
         query.from_cursor.return_value.first_page = AsyncMock(return_value=SimpleNamespace(
             items=[parse_activity(row)], next_cursor=None, limit_reached=False))
-        next_page = public_detail("predictions", address, "activity", "next tie", None)
+        next_page = public_detail("predictions", address, "activity", "next tie")
         query.from_cursor.assert_called_once_with("next tie")
         self.assertEqual(next_page["rows"],page["rows"][:1])
 
@@ -226,10 +227,11 @@ class PositionPages(unittest.TestCase):
             if params.get("cursor")=="after-invalid":
                 return dict(data=[good,*bad,good|dict(side="sell")],more=False)
             return dict(data=bad, more=True, cursor="after-invalid")
-        page=public_detail("perps",address,"activity",None,fetch)
+        self.enterContext(patch("polysia.perps.public_info", side_effect=fetch))
+        page=public_detail("perps",address,"activity",None)
         self.assertEqual((page["rows"],page["next_cursor"]),([],"after-invalid"))
         self.assertIn(f"({len(bad)})",page["reason"])
-        mixed=public_detail("perps",address,"activity",page["next_cursor"],fetch)
+        mixed=public_detail("perps",address,"activity",page["next_cursor"])
         self.assertEqual([(r["action"],r["at"],r["market"]) for r in mixed["rows"]],
                          [(s,"2026-12-10T09:56:57.123000+00:00","7") for s in ("buy","sell")])
         self.assertIn(f"({len(bad)})",mixed["reason"])
@@ -239,9 +241,9 @@ class PositionPages(unittest.TestCase):
         fill = dict(timestamp=1796896617123,instrument_id=7,side="buy",price="0.5")
         for more, cursor in ((False,0),(False,""),(True,False),(True,"next\npage"),(True,"\x7f"),(True,"a"*4097)):
             with self.subTest(more=more,cursor=cursor), self.assertRaises(WorkspaceError) as failed:
-                public_detail("perps",self.wallet["address"],"activity",None,
-                              lambda *args,**kwargs:dict(data=[fill],more=more,cursor=cursor))
-            self.assertEqual(failed.exception.status,502)
+                with patch("polysia.perps.public_info", return_value=dict(data=[fill],more=more,cursor=cursor)):
+                    public_detail("perps",self.wallet["address"],"activity",None)
+            self.assertEqual(failed.exception.kind,Failure.INCOMPATIBLE)
 
     def test_retry_incompatible_history_preserves_the_other_family_during_an_outage(self):
         from datetime import UTC, datetime
@@ -260,19 +262,19 @@ class PositionPages(unittest.TestCase):
                 self.client.get_user_pnl = AsyncMock(side_effect=[
                     series(address, *initial), TransportError("Unavailable"),
                     series(address, Decimal("3.25"), Decimal("3.25"))])
-                first = public_detail(good, address, "history", None, None)
+                first = public_detail(good, address, "history", None)
                 with self.assertRaises(WorkspaceError) as rejected:
-                    public_detail(failed, address, "history", None, None)
-                self.assertEqual(rejected.exception.status, 502)
+                    public_detail(failed, address, "history", None)
+                self.assertEqual(rejected.exception.kind, Failure.INCOMPATIBLE)
                 with self.assertRaises(WorkspaceError) as offline:
-                    public_detail(failed, address, "history", None, None)
-                self.assertEqual(offline.exception.status, 503)
+                    public_detail(failed, address, "history", None)
+                self.assertEqual(offline.exception.kind, Failure.UNAVAILABLE)
                 self.assertEqual(offline.exception.reason, "provider_unavailable")
-                sibling = public_detail(good, address, "history", None, None)
+                sibling = public_detail(good, address, "history", None)
                 self.assertEqual(first, sibling)
                 self.assertFalse(sibling["stale"])
                 self.assertEqual(sibling["rows"][0]["value"], "-1.09")
-                corrected = public_detail(failed, address, "history", None, None)
+                corrected = public_detail(failed, address, "history", None)
                 self.assertEqual(corrected["rows"][0]["value"], "3.25")
                 self.assertEqual(self.client.get_user_pnl.await_count, 3)
 
@@ -303,7 +305,7 @@ class PositionPages(unittest.TestCase):
             second = pool.submit(data.public_read, key, offline, projection="combos")
             with self.assertRaises(WorkspaceError) as failed:
                 first.result(timeout=6)
-            self.assertEqual(failed.exception.status, 503)
+            self.assertEqual(failed.exception.kind, Failure.UNAVAILABLE)
             result = second.result(timeout=6)
             self.assertTrue(result["stale"])
             self.assertEqual(result["observed_at"], "2026-12-01T00:00:00Z")
@@ -313,13 +315,13 @@ class PositionPages(unittest.TestCase):
                        {"current_value":Decimal("-3")},{"current_value":Decimal("1e-10000")}):
             with self.subTest(change=change), self.assertRaises(WorkspaceError) as error:
                 self.first([SimpleNamespace(**(vars(self.row)|change))],"unsafe")
-            self.assertEqual(error.exception.status,502)
+            self.assertEqual(error.exception.kind,Failure.INCOMPATIBLE)
         for rows in ([self.row,self.row],[],[self.row]*16):
             with self.assertRaises(WorkspaceError):
                 self.first(rows,"unsafe")
         with self.assertRaises(WorkspaceError) as rejected:
             positions.position_page(self.wallet,"unsafe")
-        self.assertEqual(rejected.exception.status,409)
+        self.assertEqual(rejected.exception.kind,Failure.CONFLICT)
 
     def test_expired_cursor_is_replaced_on_immediate_restart(self):
         prefix = ("watch-positions",self.wallet["id"],self.wallet["address"])
@@ -329,14 +331,14 @@ class PositionPages(unittest.TestCase):
         self.query.from_cursor.return_value.first_page = AsyncMock(side_effect=RequestRejectedError("Expired",status=400))
         with self.assertRaises(WorkspaceError) as rejected:
             positions.position_page(self.wallet,"old")
-        self.assertEqual(rejected.exception.status,409)
+        self.assertEqual(rejected.exception.kind,Failure.CONFLICT)
         self.assertFalse(data.issued_continuation(prefix,"old"))
         self.assertTrue(data.issued_continuation(("watch-positions",other["id"],other["address"]),"old"))
         # An outage cannot resurrect the invalidated issuer as a stale fallback.
         self.query.first_page = AsyncMock(side_effect=TransportError("Interrupted"))
         with self.assertRaises(WorkspaceError) as offline:
             positions.position_page(self.wallet)
-        self.assertEqual(offline.exception.status,503)
+        self.assertEqual(offline.exception.kind,Failure.UNAVAILABLE)
         self.assertEqual(self.first([self.row],"new")["next_cursor"],"new")
         data.discard_rejected_continuation(prefix,"old")
         self.assertTrue(data.issued_continuation(prefix,"new"))
@@ -347,8 +349,8 @@ class PositionPages(unittest.TestCase):
 
     def test_removed_bookmark_during_read_rejects_receipt(self):
         for route in ("watch-view","watch-positions"):
-            with self.subTest(route=route), patch.object(watch_accounts,"saved_wallet",side_effect=[dict(self.wallet),WorkspaceError(404,"Removed")]), \
+            with self.subTest(route=route), patch.object(watch_accounts,"saved_wallet",side_effect=[dict(self.wallet),WorkspaceError(Failure.ABSENT,"Removed")]), \
                     patch.object(watch_accounts,"read_position_value",return_value={"usdc":"3"}), \
                     patch.object(watch_accounts,"position_page",return_value={"items":[]}), self.assertRaises(WorkspaceError) as error:
-                watch_accounts.dispatch(route,{"id":self.wallet["id"]})
-            self.assertEqual(error.exception.status,404)
+                (watch_accounts.report if route == "watch-view" else watch_accounts.positions)({"id":self.wallet["id"]})
+            self.assertEqual(error.exception.kind,Failure.ABSENT)

@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import platform
 import re
-import sys
 
 import psycopg
 
@@ -56,24 +55,6 @@ def connect():
     except BaseException:
         os.close(descriptor)
         raise
-
-
-def initialize_schema():
-    from polysia import discovery_schema, joint_shadow, shadow_store
-
-    validate_mode()
-    with database() as db:
-        db.execute("SELECT pg_advisory_xact_lock(81074001)")
-        if db.execute("SELECT to_regclass('public.schema_metadata')").fetchone()[0]:
-            versions = [row[0] for row in db.execute("SELECT revision FROM public.schema_metadata")]
-            if versions != [SCHEMA_VERSION]:
-                raise RuntimeError("Unsupported workspace schema. Initialize a fresh database for this release.")
-            return
-        discovery_schema.create_schema(db)
-        shadow_store.create_schema(db)
-        joint_shadow.create_schema(db)
-        db.execute("CREATE TABLE schema_metadata (revision integer PRIMARY KEY)")
-        db.execute("INSERT INTO schema_metadata VALUES (%s)", (SCHEMA_VERSION,))
 
 
 @cache
@@ -171,14 +152,3 @@ def status():
     except psycopg.Error:
         return dict(state, ready=False, error="database_unavailable")
     return dict(state, ready=True)
-
-
-if __name__ == "__main__":
-    try:
-        if len(sys.argv) != 1:
-            sys.exit("Usage: python -m polysia.foundation")
-        initialize_schema()
-    except psycopg.Error as error:
-        sys.exit(f"Database operation failed ({error.sqlstate or 'connection'}). Check service status and retry.")
-    except (ValueError, RuntimeError) as error:
-        sys.exit(str(error))

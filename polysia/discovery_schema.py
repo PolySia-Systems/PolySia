@@ -5,33 +5,37 @@ import re
 import hashlib
 import json
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-from uuid import UUID
+from datetime import datetime
+
+import psycopg
 
 from psycopg.types.json import Jsonb
 
-from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, HOLD_TO_RESOLUTION
+from polysia.strategy_policy import EXIT_POLICIES, HOLD_TO_RESOLUTION
 from polysia.foundation import connect
-from polysia.shadow_capacity import sale_capacity
-from polysia.workspace_http import WorkspaceError
+from polysia.preview import with_preview
+from polysia.projections import projected
+from polysia.research import DraftInput, LinkedRun, SelectionReceipt, address_value, money, period_value, revision_value
+from polysia.errors import Failure, WorkspaceError
 
 
 FAMILIES = ("predictions", "combos", "perps")
 DEFAULT_PREFERENCES = dict(budget_usd="50.00", entry_usd="5.00", policy=HOLD_TO_RESOLUTION,
                            appearance="system", time_zone="UTC")
-PERIODS = ("day", "week", "month", "all")
-DRAFT_FIELDS = ("id", "revision", "address", "name", "budget_usd", "entry_usd", "policy")
-EXIT_RULES = {
-    HOLD_TO_RESOLUTION: "Hold eligible positions through resolution.",
-    EXIT_ON_LATER_SALE: ("On a strictly later, fresh sale by this trader in the same outcome, request an exit "
-        "of the remaining copied shares. Partial fills leave the rest exposed. "
-        "Tied timestamps, missing evidence or an ineligible price cannot trigger a fill."),
-}
 
+
+class SelectionRow(SelectionReceipt):
+    label: str
+    note: str
+    saved_at: datetime
+    evidence: dict
+
+
+class RetainedSelection(SelectionReceipt):
+    evidence: dict
 
 
 def create_schema(db):
-    from polysia import watch_accounts
-    watch_accounts.create_schema(db)
     db.execute("""
         CREATE TABLE discovery_selections (
             family text NOT NULL CHECK (family IN ('predictions','combos','perps')),
@@ -85,85 +89,24 @@ def create_schema(db):
     db.execute("INSERT INTO discovery_settings VALUES (true, 'week', 0, %s)", (Jsonb(DEFAULT_PREFERENCES),))
 
 
-def address_value(raw):
-    if not isinstance(raw, str) or not re.fullmatch(r"0x[0-9a-fA-F]{40}", raw):
-        raise WorkspaceError(400, "Enter a wallet address beginning with 0x and containing 40 hexadecimal digits.")
-    return raw.lower()
-
-
-def period_value(raw):
-    if raw not in PERIODS:
-        raise WorkspaceError(400, "Choose day, week, month or all.")
-    return raw
-
-
-def revision_value(raw):
-    if type(raw) is not int or not 0 <= raw < 2147483647:
-        raise WorkspaceError(400, "This revision is invalid. Reload your workspace.")
-    return raw
-
-
-def money(raw, label):
-    if not isinstance(raw, str) or not re.fullmatch(r"[0-9]{1,7}(?:\.[0-9]{1,2})?", raw):
-        raise WorkspaceError(400, f"Enter {label} as a positive dollar amount with up to two decimal places.")
-    value = Decimal(raw)
-    if not Decimal("0.01") <= value <= Decimal("1000000"):
-        raise WorkspaceError(400, f"{label.capitalize()} must be between $0.01 and $1,000,000.")
-    return f"{value:.2f}"
-
-
-def draft_definition(body):
-    if body.keys() != set(DRAFT_FIELDS):
-        raise WorkspaceError(400, "The draft fields are incomplete or unsupported.")
+def initial_appearance():
     try:
-        draft_id = str(UUID(str(body["id"])))
-    except ValueError:
-        raise WorkspaceError(400, "The draft ID is invalid. Read back the draft identity before retrying.")
-    name = body["name"]
-    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80 or not name.isprintable():
-        raise WorkspaceError(400, "Give the draft a name between 1 and 80 printable characters.")
-    budget = money(body["budget_usd"], "budget")
-    entry = money(body["entry_usd"], "entry size")
-    if Decimal(entry) > Decimal(budget):
-        raise WorkspaceError(400, "The entry size exceeds the strategy budget. Reduce the entry or edit the budget.")
-    policy = body["policy"]
-    if policy not in EXIT_POLICIES:
-        raise WorkspaceError(400, "Choose a supported Predictions exit policy.")
-    return dict(id=draft_id, revision=revision_value(body["revision"]), address=address_value(body["address"]),
-                name=name.strip(), budget_usd=budget, entry_usd=entry, policy=policy)
-
-
-def with_preview(draft):
-    policy = draft["policy"]
-    capacity = ""
-    if policy == EXIT_ON_LATER_SALE:
-        limits = sale_capacity()
-        minutes = limits["window_ms"] // 60_000
-        capacity = (f"A new independent run supports {limits['entry_intents']} entry approvals and "
-                    f"{limits['sales_per_outcome_per_window']} sale approvals per holding per {minutes} minutes. "
-                    f"Ordinary capture allows {limits['observations_per_window']} receipts per {minutes} minutes "
-                    f"and {limits['ordinary_receipt_bytes'] // 1048576} MiB in total. The first omitted ordinary "
-                    "receipt closes entries for this run. Exits and settlement continue. ")
-    return dict(draft, preview=(
-        f"{draft['name']} follows {draft['address']} in Predictions. "
-        f"Plan up to ${draft['entry_usd']} per first eligible buy in each outcome, "
-        f"within a total simulated budget of ${draft['budget_usd']} including costs. "
-        "Skip repeats and entries that cannot fit the remaining budget or market minimum. "
-        f"{EXIT_RULES[policy]} {capacity}The entire allocated stake is at risk. "
-        "Draft only. No account is attached and no run or redemption is active."
-    ))
+        with connect() as db:
+            row = db.execute("SELECT preferences->>'appearance' FROM discovery_settings WHERE singleton").fetchone()
+            return row[0] if row else None
+    except (psycopg.Error, OSError):
+        return None
 
 
 def saved_selections(db):
-    fields = ("family","address","name","evidence","saved_at","revision","label","note","visible")
-    rows = db.execute("SELECT family,address,name,evidence,saved_at,revision,label,note,visible "
-                      "FROM discovery_selections ORDER BY saved_at DESC,address,family")
+    rows = projected(db, SelectionRow, """
+        SELECT family,address,name,evidence,saved_at,revision,label,note,visible
+        FROM discovery_selections ORDER BY saved_at DESC,address,family
+    """)
     result = []
-    for row in rows:
-        item = dict(zip(fields,row,strict=True))
+    for item in rows:
         item["saved_at"] = item["saved_at"].isoformat()
-        # Keep the original standing separate from the deliberate budget choices in this receipt.
-        for key in ("first_budget_review","budget_review"):
+        for key in ("first_budget_review", "budget_review"):
             if key in item["evidence"]:
                 item[key] = item["evidence"].pop(key)
         result.append(item)
@@ -173,28 +116,51 @@ def saved_selections(db):
 def workspace():
     with connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        period, revision, prefs = db.execute("SELECT period,revision,preferences FROM discovery_settings "
-                                             "WHERE singleton").fetchone()
-        drafts = [with_preview(dict(zip(DRAFT_FIELDS, row, strict=True))) for row in db.execute(
-            "SELECT id::text,revision,address,name,budget_usd::text,entry_usd::text,policy "
-            "FROM discovery_drafts ORDER BY updated_at DESC,id"
-        )]
-        linked_runs = [dict(zip(("run_id","draft_id","draft_revision","address","name","source","start_ms"),r,strict=True))
-                       for r in db.execute("""
-            SELECT r.id::text, d.id::text, (r.config->'draft'->>'revision')::integer,
-                   r.config->>'leader', r.config->'draft'->>'name', r.config->>'source',
-                   (r.config->>'start_ms')::bigint
+        period, settings_revision, prefs = db.execute("SELECT period,revision,preferences FROM discovery_settings "
+                                                       "WHERE singleton").fetchone()
+        drafts = [with_preview(row) for row in projected(db, DraftInput, """
+            SELECT id::text AS id,revision,address,name,entry_usd::text AS entry_usd,budget_usd::text AS budget_usd,policy
+            FROM discovery_drafts ORDER BY updated_at DESC,id
+        """)]
+        linked_runs = list(projected(db, LinkedRun, """
+            SELECT r.id::text AS run_id, d.id::text AS draft_id,
+                   (r.config->'draft'->>'revision')::integer AS draft_revision,
+                   r.config->>'leader' AS address, r.config->'draft'->>'name' AS name,
+                   r.config->>'source' AS source, (r.config->>'start_ms')::bigint AS start_ms
             FROM shadow_runs r JOIN discovery_drafts d ON r.config->'draft'->>'id'=d.id::text
             WHERE r.config->>'mode'='shadow' AND r.config->>'source' IN ('public','replay')
-            ORDER BY (r.config->>'start_ms')::bigint DESC, r.id
-        """)]
-        return dict(period=period, revision=revision, preferences=prefs, selections=saved_selections(db),
-                    drafts=drafts,linked_runs=linked_runs)
+            ORDER BY start_ms DESC, r.id
+        """))
+        return dict(period=period, revision=settings_revision, preferences=prefs, selections=saved_selections(db),
+                    drafts=drafts, linked_runs=linked_runs)
+
+
+# Export these exclusions to the browser. New fields participate in identity by default.
+OBSERVATION_TEXT = {
+    "observation": ["source", "reason", "primary_reason"],
+    "sample": ["source", "reason"],
+    "metric": ["meaning"],
+}
+
+
+def observation_identity(evidence, kind):
+    def immutable(record, scope):
+        return {key: value for key, value in record.items() if key not in OBSERVATION_TEXT[scope]}
+
+    facts = immutable(evidence, "observation")
+    facts.pop("observation_id", None)
+    if "definitions" in facts:
+        facts["definitions"] = {metric: immutable(value, "metric")
+                                for metric, value in facts["definitions"].items()}
+    if "sample" in facts:
+        facts["sample"] = immutable(facts["sample"], "sample")
+    encoded = json.dumps([kind, facts], sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode()).hexdigest()
 
 
 def capture(evidence, kind):
     """Retain a bounded set of recent source observations. First-saved evidence lives with its selection."""
-    digest = hashlib.sha256(json.dumps(evidence, sort_keys=True, separators=(",",":")).encode()).hexdigest()
+    digest = observation_identity(evidence, kind)
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(724321,5)")
         inserted = db.execute("INSERT INTO discovery_observations(id,family,address,kind,period,observed_at,evidence) "
@@ -204,11 +170,8 @@ def capture(evidence, kind):
         if inserted:
             db.execute("DELETE FROM discovery_observations WHERE id IN (SELECT id FROM discovery_observations "
                        "ORDER BY observed_at DESC,id DESC OFFSET 512)")
-    return digest
-
-
-def selection_receipt(row):
-    return dict(zip(("address","family","name","revision","visible"),row,strict=True))
+        retained = db.execute("SELECT 1 FROM discovery_observations WHERE id=%s", (digest,)).fetchone()
+    return digest if retained else None
 
 
 def insert_selection(db, evidence):
@@ -216,9 +179,9 @@ def insert_selection(db, evidence):
     db.execute("INSERT INTO discovery_selections(family,address,name,evidence) VALUES (%s,%s,%s,%s) "
                "ON CONFLICT (family,address) DO NOTHING",
                (family,evidence["address"],evidence["name"],Jsonb(evidence)))
-    row = db.execute("SELECT address,family,name,revision,visible FROM discovery_selections "
+    row = projected(db, SelectionReceipt, "SELECT address,family,name,revision,visible FROM discovery_selections "
                      "WHERE family=%s AND address=%s", (family,evidence["address"])).fetchone()
-    return selection_receipt(row)
+    return row
 
 
 def save_observation(body):
@@ -228,26 +191,26 @@ def save_observation(body):
     digest = body.get("observation_id")
     if set(body) - {"address","family","period","observation_id","category"} or family not in FAMILIES or not (
             isinstance(digest,str) and re.fullmatch(r"[a-f0-9]{64}",digest)):
-        raise WorkspaceError(400, "Select a verified standing from this research workspace.")
+        raise WorkspaceError(Failure.INVALID, "Select a verified standing from this research workspace.")
     default_category = {"predictions":"overall","combos":"combos","perps":None}[family]
     category = body.get("category", default_category)
     if category is not None and (not isinstance(category,str) or len(category)>32):
-        raise WorkspaceError(400, "Invalid observation category.")
+        raise WorkspaceError(Failure.INVALID, "Invalid observation category.")
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(724321,5)")
         # An interrupted save can be retried after a newer standing or expiration.
-        saved = db.execute("SELECT address,family,name,revision,visible FROM discovery_selections "
+        saved = projected(db, SelectionReceipt, "SELECT address,family,name,revision,visible FROM discovery_selections "
                            "WHERE family=%s AND address=%s AND evidence->>'observation_id'=%s "
                            "AND evidence->>'period'=%s AND coalesce(evidence->>'category',%s) IS NOT DISTINCT FROM %s",
                            (family,address,digest,period,default_category,category)).fetchone()
         if saved:
-            return selection_receipt(saved)
+            return saved
         latest = db.execute("SELECT id,evidence FROM discovery_observations WHERE family=%s AND address=%s "
                             "AND kind='standing' AND period=%s AND coalesce(evidence->>'category',%s) IS NOT DISTINCT FROM %s "
                             "AND observed_at BETWEEN now()-interval '10 minutes' "
                             "AND now() ORDER BY observed_at DESC,id DESC LIMIT 1",(family,address,period,default_category,category)).fetchone()
         if not latest or latest[0] != digest:
-            raise WorkspaceError(409, "This standing changed or expired. Refresh and review it before saving.")
+            raise WorkspaceError(Failure.CONFLICT, "This standing changed or expired. Refresh and review it before saving.")
         return insert_selection(db, dict(latest[1],observation_id=digest))
 
 
@@ -257,57 +220,55 @@ def save_budget_review(body):
     token = body.get("observation_id")
     if set(body) != {"address","revision","observation_id"} or not (
             isinstance(token,str) and re.fullmatch(r"[a-f0-9]{64}",token)):
-        raise WorkspaceError(400,"Choose one recorded budget decision for this saved Predictions wallet.")
+        raise WorkspaceError(Failure.INVALID,"Choose one recorded budget decision for this saved Predictions wallet.")
     with connect() as db:
-        row = db.execute("SELECT address,family,name,revision,visible,evidence FROM discovery_selections "
+        row = projected(db, RetainedSelection, "SELECT address,family,name,revision,visible,evidence FROM discovery_selections "
                          "WHERE family='predictions' AND address=%s FOR UPDATE",(address,)).fetchone()
         if not row:
-            raise WorkspaceError(404,"Save this Predictions trader before attaching a budget decision.")
-        evidence = row[-1]
+            raise WorkspaceError(Failure.ABSENT,"Save this Predictions trader before attaching a budget decision.")
+        evidence = row.pop("evidence")
         if evidence.get("budget_review",{}).get("observation_id") == token:
-            return selection_receipt(row[:-1])
-        if row[3] != revision:
-            raise WorkspaceError(409,"The saved selection changed. Read the current decision before updating.")
+            return row
+        if row["revision"] != revision:
+            raise WorkspaceError(Failure.CONFLICT,"The saved selection changed. Read the current decision before updating.")
         recorded = db.execute("SELECT evidence FROM discovery_observations WHERE id=%s AND kind='budget' "
                               "AND family='predictions' AND address=%s",(token,address)).fetchone()
         if not recorded:
-            raise WorkspaceError(409,"The budget receipt expired or belongs to another wallet. Run the check again.")
-        original = recorded[0]
-        decision = {key:original[key] for key in ("budget_usd","entry_usd","policy","status","reason","observed_at","source")}
-        decision.update(observation_id=token,market=original.get("market"),
-                        minimum_cost=(original.get("book") or {}).get("minimum_cost"))
+            raise WorkspaceError(Failure.CONFLICT,"The budget receipt expired or belongs to another wallet. Run the check again.")
+        decision = dict(recorded[0], observation_id=token)
         evidence.setdefault("first_budget_review",decision)
         evidence["budget_review"] = decision
-        updated = db.execute("UPDATE discovery_selections SET evidence=%s, revision=revision+1 "
+        updated = projected(db, SelectionReceipt, "UPDATE discovery_selections SET evidence=%s, revision=revision+1 "
                              "WHERE family='predictions' AND address=%s RETURNING address,family,name,revision,visible",
                              (Jsonb(evidence),address)).fetchone()
-        return selection_receipt(updated)
+        return updated
 
 
 def edit_selection(body):
     if set(body) != {"family","address","revision","label","note","visible"} or body["family"] not in FAMILIES:
-        raise WorkspaceError(400, "Supply the saved selection and its current revision.")
+        raise WorkspaceError(Failure.INVALID, "Supply the saved selection and its current revision.")
     address = address_value(body["address"])
     revision = revision_value(body["revision"])
     for field, maximum in (("label",80), ("note",1000)):
         value = body[field]
         if not isinstance(value,str) or len(value) > maximum or any(not c.isprintable() and c != "\n" for c in value):
-            raise WorkspaceError(400, f"Use up to {maximum} printable characters for {field}.")
+            raise WorkspaceError(Failure.INVALID, f"Use up to {maximum} printable characters for {field}.")
     if type(body["visible"]) is not bool:
-        raise WorkspaceError(400, "Choose whether to show the bookmark.")
+        raise WorkspaceError(Failure.INVALID, "Choose whether to show the bookmark.")
     with connect() as db:
-        row = db.execute("UPDATE discovery_selections SET label=%s,note=%s,visible=%s,revision=revision+1 "
+        row = projected(db, SelectionReceipt, "UPDATE discovery_selections SET label=%s,note=%s,visible=%s,revision=revision+1 "
                          "WHERE family=%s AND address=%s AND revision=%s RETURNING address,family,name,revision,visible",
                          (body["label"],body["note"],body["visible"],body["family"],address,revision)).fetchone()
         if not row:
-            raise WorkspaceError(409, "This saved selection changed. Reload the workspace.")
-        return selection_receipt(row)
+            raise WorkspaceError(Failure.CONFLICT, "This saved selection changed. Reload the workspace.")
+        return row
 
 
 def save_draft(draft):
+    draft = DraftInput.model_validate(draft).model_dump()
     with connect() as db:
         if not db.execute("SELECT 1 FROM discovery_selections WHERE family='predictions' AND address=%s", (draft["address"],)).fetchone():
-            raise WorkspaceError(400, "Save this trader to your workspace before saving the draft.")
+            raise WorkspaceError(Failure.INVALID, "Save this trader to your workspace before saving the draft.")
         if draft["revision"] == 0:
             result = db.execute("""
                 INSERT INTO discovery_drafts(id,revision,address,name,budget_usd,entry_usd,policy)
@@ -324,34 +285,34 @@ def save_draft(draft):
             """, draft)
         row = result.fetchone()
         if row is None:
-            raise WorkspaceError(409, "This draft has changed. Reload your workspace before saving again.")
+            raise WorkspaceError(Failure.CONFLICT, "This draft has changed. Reload your workspace before saving again.")
         return with_preview(dict(draft, revision=row[0]))
 
 
 def update_settings(body):
     if set(body) - {"period","preferences","revision"} or not ("period" in body or "preferences" in body):
-        raise WorkspaceError(400, "Supply the changed preferences and current revision.")
+        raise WorkspaceError(Failure.INVALID, "Supply the changed preferences and current revision.")
     revision = revision_value(body.get("revision"))
     updates = body.get("preferences", {})
     if not isinstance(updates,dict) or set(updates) - DEFAULT_PREFERENCES.keys():
-        raise WorkspaceError(400, "Unknown research preference.")
+        raise WorkspaceError(Failure.INVALID, "Unknown research preference.")
     with connect() as db:
         current = db.execute("SELECT period,preferences FROM discovery_settings WHERE singleton AND revision=%s "
                              "FOR UPDATE", (revision,)).fetchone()
         if not current:
-            raise WorkspaceError(409, "Settings revision changed. Read back the current settings before retrying.")
+            raise WorkspaceError(Failure.CONFLICT, "Settings revision changed. Read back the current settings before retrying.")
         period = period_value(body.get("period", current[0]))
         prefs = current[1] | updates
         for field in ("budget_usd","entry_usd"):
             prefs[field] = money(prefs[field],field)
         if Decimal(prefs["entry_usd"]) > Decimal(prefs["budget_usd"]):
-            raise WorkspaceError(400, "Per-entry allowance exceeds the total budget.")
+            raise WorkspaceError(Failure.INVALID, "Per-entry allowance exceeds the total budget.")
         if prefs["policy"] not in EXIT_POLICIES or prefs["appearance"] not in ("system","light","dark"):
-            raise WorkspaceError(400, "Choose a supported holding policy and appearance.")
+            raise WorkspaceError(Failure.INVALID, "Choose a supported holding policy and appearance.")
         try:
             ZoneInfo(prefs["time_zone"])
         except (ValueError,TypeError,ZoneInfoNotFoundError):
-            raise WorkspaceError(400, "Choose a recognized IANA display time zone.")
+            raise WorkspaceError(Failure.INVALID, "Choose a recognized IANA display time zone.")
         db.execute("UPDATE discovery_settings SET period=%s,preferences=%s,revision=revision+1 WHERE singleton",
                    (period,Jsonb(prefs)))
         return dict(period=period,revision=revision+1,preferences=prefs)

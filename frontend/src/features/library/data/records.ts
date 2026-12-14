@@ -1,12 +1,14 @@
-import { publicPredictions, matchingScope } from "@/domain/ranking"
+import {
+  selectionEdit as callSelectionEdit,
+  selectionReview as callSelectionReview,
+  settings as callSettings,
+} from "@/generated/api/sdk.gen"
+import { matchingScope } from "@/domain/ranking"
 import { instant } from "@/domain/instant"
-import * as edit from "@/generated/selectionEdit.cjs"
-import * as review from "@/generated/selectionReview.cjs"
-import * as settings from "@/generated/settings.cjs"
-import { read, ReadError } from "@/platform/transport/read"
+import { policy, ReadError } from "@/platform/transport/client"
 import { amounts, samePlan } from "@/domain/strategy"
-export type Options = settings.Result
-export type Bookmark = edit.Request["body"]
+export type Options = import("@/generated/api/types.gen").SettingsResponse
+export type Bookmark = import("@/generated/api/types.gen").SelectionEditData["body"]
 const sameSettings = (a: Options, b: Options) =>
   a.period === b.period &&
   samePlan(a.preferences, b.preferences) &&
@@ -16,13 +18,13 @@ export async function saveOptions(body: Options) {
   const plan = amounts(body.preferences)
   if (!plan) throw new ReadError("Check budget and allowance.", 0)
   const normalized = { ...body, preferences: { ...body.preferences, ...plan } }
-  const value = await read(settings, { body: normalized })
+  const value = (await callSettings({ ...policy(), body: normalized })).data
   if (value.revision !== body.revision + 1 || !sameSettings(normalized, value))
     throw new ReadError("Unverified preferences.")
   return value
 }
 export async function updateBookmark(body: Bookmark, name: string) {
-  const response = await read(edit, { body })
+  const response = (await callSelectionEdit({ ...policy(), body })).data
   if (
     response.address !== body.address ||
     response.family !== body.family ||
@@ -35,10 +37,12 @@ export async function updateBookmark(body: Bookmark, name: string) {
 type Baseline = {
   address: string
   saved_at: string
-  evidence: import("@/generated/workspace.cjs").Result["selections"][number]["evidence"]
+  evidence: import("@/generated/api/types.gen").WorkspaceResponse["selections"][number]["evidence"]
 }
 export async function compareSaved(record: Baseline, signal: AbortSignal) {
-  const data = await read(review, { query: { address: record.address } }, signal)
+  const data = (
+    await callSelectionReview({ ...policy(signal), query: { address: record.address } })
+  ).data
   const { context, baseline, rank_change: change, current, reason } = data
   const original = record.evidence
   const scope = original.standing_scope
@@ -46,13 +50,16 @@ export async function compareSaved(record: Baseline, signal: AbortSignal) {
     prior = instant(baseline.observed_at),
     now = instant(current?.observed_at)
   const scoped =
-    matchingScope(scope, "predictions", original.category) && original.source === publicPredictions
+    matchingScope(scope, "predictions", original.category) &&
+    original.source_id === "data_standing" &&
+    original.source_version === 2
   const comparable =
     scoped &&
     context &&
     context.period === original.period &&
     context.category === scope?.category &&
-    context.source === original.source
+    context.source_id === original.source_id &&
+    context.source_version === original.source_version
   const validRank =
     baseline.rank !== null &&
     baseline.rank === original.rank &&

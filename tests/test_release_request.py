@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from polysia import release_request
-from polysia.workspace_http import WorkspaceError
+from polysia.errors import Failure, WorkspaceError
 
 
 class ReleaseNotice(unittest.TestCase):
@@ -24,7 +24,7 @@ class ReleaseNotice(unittest.TestCase):
         self.assertEqual(release_request.notice(), {"phase": "unconfigured"})
         with self.assertRaises(WorkspaceError) as error:
             release_request.request({"id": self.valid["id"]})
-        self.assertEqual(error.exception.status, 409)
+        self.assertEqual(error.exception.kind, Failure.CONFLICT)
         for phase in ("staged", "applying", "verified", "failed", "rolling_back",
                       "rolled_back", "rollback_failed", "withdrawn"):
             with self.subTest(phase=phase):
@@ -51,14 +51,14 @@ class ReleaseNotice(unittest.TestCase):
                              lambda: release_request.request({"id": self.valid["id"]})):
                     with self.assertRaises(WorkspaceError) as error:
                         call()
-                    self.assertEqual(error.exception.status, 503)
+                    self.assertEqual(error.exception.kind, Failure.UNAVAILABLE)
                 self.assertEqual(list((self.root / "inbox").iterdir()), [])
 
     def test_exact_staged_request_and_idempotent_readback(self):
         self.path.write_text(json.dumps(self.valid), encoding="utf-8")
         with self.assertRaises(WorkspaceError) as error:
             release_request.request({"id": "c" * 32})
-        self.assertEqual(error.exception.status, 409)
+        self.assertEqual(error.exception.kind, Failure.CONFLICT)
         self.assertEqual(list((self.root / "inbox").iterdir()), [])
         expected = dict(self.valid, phase="requested")
         self.assertEqual(release_request.request({"id": self.valid["id"]}), expected)

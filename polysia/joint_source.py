@@ -4,7 +4,7 @@ import hashlib
 import json
 
 from polysia.foundation import connect
-from polysia.joint_tape import MAX_EVENTS
+from polysia.shadow_evidence import MAX_EVENTS
 from polysia.shadow_store import read
 
 

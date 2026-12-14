@@ -14,7 +14,7 @@ services:
       - ./deploy/001-owner.sql:/docker-entrypoint-initdb.d/001-owner.sql:ro
     healthcheck:
       # The image's temporary initialization server also answers pg_isready.
-      test: ["CMD-SHELL", "grep -qx postgres /proc/1/comm && pg_isready -U postgres -d polysia"]
+      test: ["CMD-SHELL", "grep -qx postgres /proc/1/comm && gosu postgres pg_isready -U postgres -d polysia"]
       interval: 2s
       timeout: 2s
       retries: 30

@@ -1,7 +1,9 @@
-import type * as search from "@/generated/exploreSearch.cjs"
-import type * as detail from "@/generated/exploreDetail.cjs"
-import type * as rules from "@/generated/marketRules.cjs"
-import { read, ReadError } from "@/platform/transport/read"
+import {
+  exploreSearch as callExploreSearch,
+  exploreDetail as callExploreDetail,
+  marketRules as callMarketRules,
+} from "@/generated/api/sdk.gen"
+import { policy, ReadError } from "@/platform/transport/client"
 import { instant } from "@/domain/instant"
 import { publicPredictions } from "@/domain/ranking"
 type List = { source: string; observed_at: string; next_cursor: string | null }
@@ -14,22 +16,21 @@ function checkPage(data: List, source: string, cursor?: string) {
   )
     throw new ReadError("Unverified source, time or continuation.")
 }
-export async function searchProfiles(query: search.Request["query"], signal: AbortSignal) {
-  const data = await read(await import("@/generated/exploreSearch.cjs"), { query }, signal)
+export async function searchProfiles(
+  query: import("@/generated/api/types.gen").ExploreSearchData["query"],
+  signal: AbortSignal
+) {
+  const data = (await callExploreSearch({ ...policy(signal), query })).data
   checkPage(data, "Polymarket Gamma public profile search", query.cursor)
   if (data.profiles.some((r) => !r.name.trim()))
     throw new ReadError("These profiles could not be verified.")
   return data
 }
-export type Identity = rules.Request["query"]
-export type PanelQuery = detail.Request["query"]
+export type Identity = import("@/generated/api/types.gen").MarketRulesData["query"]
+export type PanelQuery = import("@/generated/api/types.gen").ExploreDetailData["query"]
 export const options = { "X-PolySia-Position-Identity": "1" } as const
 export async function loadPanel(query: PanelQuery, signal: AbortSignal) {
-  const data = await read(
-    await import("@/generated/exploreDetail.cjs"),
-    { query, header: options },
-    signal
-  )
+  const data = (await callExploreDetail({ ...policy(signal), query, headers: options })).data
   const { panel, family } = query
   const perps = family === "perps"
   checkPage(data, perps ? "Polymarket Perps public info v1" : publicPredictions, query.cursor)
@@ -72,7 +73,7 @@ export async function loadPanel(query: PanelQuery, signal: AbortSignal) {
   return data
 }
 export async function loadRules(query: Identity, outcome: string, signal: AbortSignal) {
-  const data = await read(await import("@/generated/marketRules.cjs"), { query }, signal)
+  const data = (await callMarketRules({ ...policy(signal), query })).data
   if (
     data.asset_id !== query.asset_id ||
     data.slug !== query.slug ||

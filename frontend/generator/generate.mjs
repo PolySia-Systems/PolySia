@@ -1,0 +1,108 @@
+import { createClient } from "@hey-api/openapi-ts"
+import { api, entryPath, registry, uri, base } from "./registry.mjs"
+import standalone from "ajv/dist/standalone/index.js"
+import { mkdir, rm, writeFile } from "node:fs/promises"
+import { resolve } from "node:path"
+
+const output = resolve("src/generated")
+const checks = output + "/checks"
+const clean = async () => {
+  await rm(output, { recursive: true, force: true })
+  await mkdir(checks, { recursive: true })
+}
+await clean()
+await createClient({
+  input: entryPath,
+  output: { path: output + "/api", clean: true, module: { extension: ".ts" } },
+  plugins: [
+    "@hey-api/typescript",
+    "@hey-api/sdk",
+    { name: "@hey-api/client-fetch", responseStyle: "data", throwOnError: true },
+  ],
+})
+await writeFile(checks + "/package.json", JSON.stringify({ type: "commonjs" }))
+const ajv = await registry()
+const object = (properties, required = Object.keys(properties)) => ({
+  type: "object",
+  properties,
+  required,
+  additionalProperties: false,
+})
+const schema = (location) => ({ $ref: uri + "#/" + location })
+const ids = new Set()
+const metadata = {}
+const failures = {}
+for (const [path, methods] of Object.entries(api.paths)) {
+  for (const [method, operation] of Object.entries(methods)) {
+    const { operationId: id, parameters = [], requestBody, responses } = operation
+    if (!/^[a-zA-Z]\w+$/.test(id) || ids.has(id)) throw Error("Duplicate or invalid operation ID")
+    ids.add(id)
+    if (!operation.tags?.includes("Browser")) continue
+    const location = "paths/" + path.replaceAll("/", "~1") + "/" + method
+    const input = {}
+    for (const kind of ["query", "header"]) {
+      const fields = parameters.filter((p) => p.in === kind)
+      if (!fields.length) continue
+      input[kind] = object(
+        Object.fromEntries(
+          fields.map((p) => [
+            p.name,
+            schema(location + "/parameters/" + parameters.indexOf(p) + "/schema"),
+          ])
+        ),
+        fields.filter((p) => p.required).map((p) => p.name)
+      )
+    }
+    if (requestBody) input.body = schema(location + "/requestBody/content/application~1json/schema")
+    const guards = {}
+    const register = (key, value) => {
+      const resource = new URL("checks/" + id + "/" + key, base).href
+      ajv.addSchema(value, resource)
+      guards[key] = resource
+    }
+    register(
+      "request",
+      object(
+        input,
+        Object.keys(input).filter((k) => k !== "header")
+      )
+    )
+    const errors = {}
+    for (const [status, response] of Object.entries(responses)) {
+      if (!response.content?.["application/json"]) throw Error("Missing JSON representation")
+      const value = response.content["application/json"].schema
+      if (Number(status) >= 400 && value.$ref && Object.keys(value).length === 1) {
+        const resource = new URL(value.$ref, uri).href
+        const name =
+          Object.keys(failures).find((key) => failures[key] === resource) ??
+          "error" + Object.keys(failures).length
+        failures[name] = resource
+        errors[status] = name
+      } else
+        register(
+          "status" + status,
+          schema(location + "/responses/" + status + "/content/application~1json/schema")
+        )
+    }
+    metadata[id] = {
+      errors,
+      path,
+      method: method.toUpperCase(),
+      headers: Object.keys(input.header?.properties ?? {}),
+      effect: operation["x-effect"],
+      limit: operation["x-body-limit"] ?? 4096,
+    }
+    await writeFile(checks + "/" + id + ".validator.js", standalone.default(ajv, guards))
+  }
+}
+await writeFile(checks + "/failures.validator.js", standalone.default(ajv, failures))
+const { ResearchBoard, Ranking, Definitions } = api.components.schemas
+const metrics = ResearchBoard.properties.sort.enum
+for (const key of metrics) {
+  if (!Object.hasOwn(Definitions.properties, key) || !Object.hasOwn(Ranking.properties, key))
+    throw Error("Missing ranking definition or value for " + key)
+}
+await writeFile(output + "/operations.json", JSON.stringify(metadata))
+await writeFile(output + "/metrics.json", JSON.stringify(metrics))
+await writeFile(output + "/entry.json", JSON.stringify(api["x-shadow-entry"]))
+await writeFile(output + "/observation.json", JSON.stringify(api["x-observation-text"]))

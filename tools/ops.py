@@ -104,7 +104,7 @@ def compose(project, *args, capture=False, timeout=180, quiet=False, stderr=None
 
 def application(project, image, *, quiet=False, stderr=None):
     from workspace import one_off
-    with one_off(project, image, "foundation") as command:
+    with one_off(project, image, "initialize") as command:
         subprocess.run(command, cwd=ROOT, timeout=180, check=True,
                        stdout=subprocess.DEVNULL if quiet else sys.stderr, stderr=stderr)
 

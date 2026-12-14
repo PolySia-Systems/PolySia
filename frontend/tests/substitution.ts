@@ -56,10 +56,9 @@ export async function substitute(
 export async function exerciseWorkbench(
   page: Page,
   info: TestInfo,
-  existing: import("../src/generated/workspace.cjs").Result["drafts"][number]
+  existing: import("../src/generated/api/types.gen.ts").WorkspaceResponse["drafts"][number]
 ) {
-  const { preview: _, ...previous } = existing
-  const expected = { ...previous, entry_usd: "7.25" }
+  const expected = { ...existing, entry_usd: "7.25" }
   const control = (name: string) => page.getByRole("button", { name, exact: true })
   const sent = Promise.withResolvers<void>(),
     release = Promise.withResolvers<void>()
@@ -86,7 +85,10 @@ export async function exerciseWorkbench(
   await expect(field).toHaveAttribute("aria-invalid", "true")
   await expect(control("Preview draft")).toBeDisabled()
   await field.fill("7.25")
+  const preview = page.waitForResponse("**/api/preview")
   await control("Preview draft").click()
+  expected.preview = (await (await preview).json()).preview
+  expect(expected.preview).toContain("$7.25")
   await expect(save).toBeEnabled()
   await change.click()
   await expect(field).toHaveValue("7.25")

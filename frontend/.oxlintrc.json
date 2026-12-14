@@ -25,18 +25,6 @@
       }
     },
     {
-      "files": ["src/platform/transport/**/*.{ts,tsx,js,jsx,mjs,cjs}"],
-      "rules": {
-        "no-restricted-globals": [
-          "error",
-          {
-            "checkGlobalObject": true,
-            "globals": ["history", "location", "sessionStorage", "localStorage"]
-          }
-        ]
-      }
-    },
-    {
       "files": ["src/platform/preferences/**/*.{ts,tsx,js,jsx,mjs,cjs}"],
       "rules": {
         "no-restricted-globals": [

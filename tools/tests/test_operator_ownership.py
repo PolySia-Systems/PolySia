@@ -236,7 +236,7 @@ class OperatorRecovery(unittest.TestCase):
             client.kill.assert_called_once()
 
     def test_temporary_operations_pin_exact_image_and_keep_stdin(self):
-        for module in ("shadow", "backup", "foundation"):
+        for module in ("shadow", "backup", "initialize"):
             with workspace.one_off(PROJECT, IMAGE, module) as command:
                 override = Path(command[command.index("--project-name") - 1])
                 self.assertIn("image: " + IMAGE, override.read_text())
@@ -336,7 +336,12 @@ class UpdaterOwnership(unittest.TestCase):
         self.hold.assert_not_called()
 
     def test_protected_comparison_precedes_runtime_and_offer(self):
-        self.assertEqual(len(self.agent.COMPATIBLE), 10)
+        self.assertEqual(set(self.agent.COMPATIBLE), {
+            "compose.yaml","deploy/001-owner.sql",
+            *("polysia/"+name+".py" for name in (
+                "foundation","initialize","research","projections","pricing","public_identity","discovery_schema",
+                "shadow_store","joint_shadow","shadow_evidence","watch_accounts","storage_schema","strategy_policy","backup_contract")),
+        })
         self.server = "18|" + PGDATA
         for name in self.agent.COMPATIBLE:
             path = self.new / name
@@ -347,6 +352,15 @@ class UpdaterOwnership(unittest.TestCase):
             path.write_bytes(original)
         self.compose.assert_not_called()
         self.no_effect()
+
+    def test_preview_wording_is_independent_of_storage(self):
+        path = "polysia/preview.py"
+        content = (ops.ROOT / path).read_bytes()
+        (self.old / path).write_bytes(content)
+        revised = content.replace(b"Draft only.", b"Inactive draft.")
+        self.assertNotEqual(content,revised)
+        (self.new / path).write_bytes(revised)
+        self.stage()
 
     def test_stage_rejects_mismatched_runtime_before_tags_or_offer(self):
         self.server = "18|" + PGDATA

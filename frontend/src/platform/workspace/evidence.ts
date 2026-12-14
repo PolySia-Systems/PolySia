@@ -1,11 +1,12 @@
 import { useLayoutEffect, useRef } from "react"
-import { replaceEqualDeep, type QueryClient } from "@tanstack/react-query"
-import { instant } from "@/domain/instant"
-import { ReadError } from "@/platform/transport/read"
+import { identical } from "@/platform/transport/values"
+import type { QueryClient } from "@tanstack/react-query"
+import { observation } from "@/domain/observation"
+import { ReadError } from "@/platform/transport/client"
 
-type Workspace = import("@/generated/workspace.cjs").Result
-type Standing = import("@/generated/exploreWallet.cjs").Result
-type Assessment = import("@/generated/researchShortlist.cjs").Result
+type Workspace = import("@/generated/api/types.gen").WorkspaceResponse
+type Standing = import("@/generated/api/types.gen").ExploreWalletResponse
+type Assessment = import("@/generated/api/types.gen").ResearchShortlistResponse
 type Selection = Workspace["selections"][number]
 type Live = Standing | Assessment
 type Check = (workspace: Workspace, include: (value: Live) => void) => void
@@ -21,43 +22,18 @@ export function useWorkspaceEvidence(client: QueryClient, check: Check) {
   }, [client, check])
 }
 
-export const identical = (a: unknown, b: unknown) => replaceEqualDeep(a, b) === a
-// Compare the entire versioned value. The only representation change we
-// accept for immutable timestamps is an equivalent instant.
-export function observation<T extends { observed_at: string }>(value: T | undefined) {
-  if (!value) return
-  return {
-    ...value,
-    observed_at: instant(value.observed_at),
-    ...("provider_at" in value && typeof value.provider_at === "string"
-      ? { provider_at: instant(value.provider_at) }
-      : {}),
-    ...("stats_observed_at" in value && typeof value.stats_observed_at === "string"
-      ? { stats_observed_at: instant(value.stats_observed_at) }
-      : {}),
-    ...("standing_observed_at" in value && typeof value.standing_observed_at === "string"
-      ? { standing_observed_at: instant(value.standing_observed_at) }
-      : {}),
-  }
-}
-
-// Compare the producer's retained fields for every encounter. Only two
-// live receipts can also be compared on trade, book and illustration detail.
+// Bind each observation to a single immutable projection across live and saved reads.
 export function checkEvidence(
   client: QueryClient,
   workspace: Workspace,
   previous?: Workspace,
   incoming?: Live
 ) {
-  const seen = new Map<string, { summary: object; detail?: object }>()
-  function bind(id: string | undefined, summary: object, detail?: object) {
+  const seen = new Map<string, { summary: object }>()
+  function bind(id: string | undefined, summary: object) {
     if (!id) return
     const known = seen.get(id)
-    if (
-      known &&
-      (!identical(known.summary, summary) ||
-        (known.detail && detail && !identical(known.detail, detail)))
-    ) {
+    if (known && !identical(known.summary, summary)) {
       const subject = !incoming
         ? "the saved workspace"
         : "results" in incoming
@@ -67,18 +43,17 @@ export function checkEvidence(
         "An observation conflicts with " + subject + ". Check the evidence again."
       )
     }
-    if (!known || detail) seen.set(id, { summary, detail })
+    if (!known) seen.set(id, { summary })
   }
   function standing(family: Selection["family"], value: Selection["evidence"]) {
     bind(value.observation_id, {
       kind: "standing",
       family,
-      evidence: observation({ ...value, family, provider_at: value.provider_at ?? null }),
+      evidence: observation({ ...value, family }),
     })
   }
-  function budget(address: string, value: Selection["budget_review"], detail?: object) {
-    if (value)
-      bind(value.observation_id, { kind: "budget", address, decision: observation(value) }, detail)
+  function budget(address: string, value: Selection["budget_review"]) {
+    if (value) bind(value.observation_id, { kind: "budget", address, decision: observation(value) })
   }
   function saved(s: Selection) {
     standing(s.family, s.evidence)
@@ -87,66 +62,11 @@ export function checkEvidence(
   }
   function include(data: Live) {
     if ("rows" in data) {
-      if (!data.observation_id) return
-      const {
-        family,
-        address,
-        category,
-        period,
-        sort,
-        definitions,
-        source,
-        observed_at,
-        provider_at,
-        stale,
-        rows,
-        observation_id,
-      } = data
-      const row = rows[0] ?? { address, name: address, pnl: null, volume: null, rank: null }
-      standing(family, {
-        ...row,
-        observation_id,
-        period,
-        category,
-        sort,
-        definitions,
-        source,
-        observed_at,
-        provider_at,
-        stale,
-        standing_available: !!rows.length,
-        standing_stale: stale,
-        standing_observed_at: observed_at,
-        standing_scope: { family, category: category ?? null, metric: "pnl_rank" },
-      })
+      if (data.projection) standing(data.family, data.projection)
       return
     }
-    const { budget_usd, entry_usd, policy } = data
-    for (const { address, observation_id, status, reason, sample, entry_quote } of data.results) {
-      if (!observation_id || !sample) continue
-      const { source, observed_at, market, book } = sample
-      budget(
-        address,
-        {
-          observation_id,
-          status,
-          reason,
-          source,
-          observed_at,
-          budget_usd,
-          entry_usd,
-          policy,
-          market: market ?? null,
-          minimum_cost: book?.minimum_cost ?? null,
-        },
-        {
-          ...sample,
-          observed_at: instant(observed_at),
-          trade_at: instant(sample.trade_at),
-          book: book && { ...book, at: instant(book.at) },
-          quote: entry_quote && { ...entry_quote, source_at: instant(entry_quote.source_at) },
-        }
-      )
+    for (const { address, projection } of data.results) {
+      if (projection) budget(address, projection)
     }
   }
   previous?.selections.forEach(saved)

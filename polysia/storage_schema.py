@@ -2,7 +2,7 @@
 
 from polysia.strategy_policy import EXIT_POLICIES
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 STRATEGY_CONSTRAINT = f"""
 EXISTS (SELECT FROM pg_constraint
@@ -14,7 +14,7 @@ EXISTS (SELECT FROM pg_constraint
 # Match the columns used by installed workspace queries. Readiness inspects
 # PostgreSQL's catalog only, without scanning any workspace or financial rows.
 REQUIRED_COLUMNS = {
-    "schema_metadata": dict(revision="integer"),
+    "schema_metadata": dict(revision="integer", instance_id="uuid"),
     "discovery_selections": dict(address="text", name="text", evidence="jsonb",
                                  saved_at="timestamp with time zone", family="text",label="text",note="text",
                                  visible="boolean", revision="integer"),
@@ -24,7 +24,8 @@ REQUIRED_COLUMNS = {
                              budget_usd="numeric(10,2)", entry_usd="numeric(10,2)",
                              policy="text", updated_at="timestamp with time zone"),
     "discovery_settings": dict(singleton="boolean", period="text", revision="integer", preferences="jsonb"),
-    "watched_wallets": dict(id="uuid", address="text", label="text"),
+    "watch_identities": dict(id="uuid"),
+    "watched_wallets": dict(id="uuid", address="text", label="text", revision="integer"),
     "shadow_runs": dict(id="uuid", config="jsonb", state="jsonb"),
     "shadow_journal": dict(seq="bigint", run_id="uuid", kind="text", occurred_ms="bigint", evidence="jsonb"),
     "shadow_observations": dict(run_id="uuid", source_id="text", event="jsonb"),
@@ -40,6 +41,7 @@ REQUIRED_KEYS = {
     ("discovery_observations", ("id",)),
     ("discovery_drafts", ("id",)),
     ("discovery_settings", ("singleton",)),
+    ("watch_identities", ("id",)),
     ("watched_wallets", ("id",)),
     ("watched_wallets", ("address",)),
     ("shadow_runs", ("id",)),

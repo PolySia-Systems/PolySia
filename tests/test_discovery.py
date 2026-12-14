@@ -1,8 +1,7 @@
 """M1 public data boundary, faithful preview, and workspace persistence checks."""
 
 from concurrent.futures import ThreadPoolExecutor
-from email.message import Message
-from io import BytesIO
+from fastapi.testclient import TestClient
 import json
 from types import SimpleNamespace
 import unittest
@@ -13,9 +12,10 @@ from psycopg import sql
 from polymarket.errors import TransportError
 from polymarket.models.data.leaderboard import TraderLeaderboardEntry
 
-from polysia import workspace_api as api, discovery_data as data, discovery_schema as store
+from polysia import web, discovery_data as data, discovery_schema as store
 from polysia.foundation import connect
-from polysia.workspace_http import WorkspaceError
+from polysia.research import DraftInput
+from polysia.errors import Failure, WorkspaceError
 from tests.qa_database import database_enabled
 from tests.research_fixture import save_selection
 
@@ -30,16 +30,23 @@ def draft():
 
 class DiscoveryTests(unittest.TestCase):
     def request(self, method, path, body=b"", host="127.0.0.1:8000", origin="http://127.0.0.1:8000"):
-        handler = Mock(path=path, rfile=BytesIO(body))
-        handler.headers = Message()
-        handler.headers["Host"] = host
-        handler.headers["Content-Type"] = "application/json"
-        handler.headers["Content-Length"] = str(len(body))
+        headers = {"Host": host, "Content-Type": "application/json"}
         if origin is not None:
-            handler.headers["Origin"] = origin
-        self.assertTrue(api.handle(handler, method, path.split("?")[0]))
-        status, _, answer = handler.reply.call_args.args
-        return status, json.loads(answer)
+            headers["Origin"] = origin
+        response = TestClient(web.application(), base_url="http://127.0.0.1:8000").request(
+            method, path, headers=headers, content=body)
+        return response.status_code, response.json()
+
+    def test_browser_history_and_api_query_limits_are_distinct(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as root:
+            Path(root, "index.html").write_text("installed")
+            client = TestClient(web.application(assets_root=Path(root)), base_url="http://localhost")
+            params = "?family=predictions&period=week&sort=pnl&category=overall&cursor=next&tool=builder"
+            with patch.object(store, "initial_appearance", return_value="system"):
+                self.assertEqual(client.get("/" + params).text, "installed")
+            self.assertEqual(client.get("/api/explore-board" + params).status_code, 400)
 
     def test_exact_budget_and_preview(self):
         body = draft()
@@ -47,6 +54,11 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(status, 200)
         for expected in (ADDRESS, "First strategy", "$75.00", "$5.25", "resolution", "No account"):
             self.assertIn(expected, answer["preview"])
+        with patch.object(store,"save_draft") as write:
+            changed = dict(body, preview=answer["preview"]+"!")
+            code, refusal = self.request("POST","/api/draft",json.dumps(changed).encode())
+            self.assertEqual((code,refusal["diagnostic"]["reason"]),(400,"preview_changed"))
+            write.assert_not_called()
         for entry in ("75.01", "1.001", "-0.01", 1.01, "NaN", "1e2", "0"):
             with self.subTest(entry=entry):
                 body["entry_usd"] = entry
@@ -100,7 +112,7 @@ class DiscoveryTests(unittest.TestCase):
         entry = TraderLeaderboardEntry.model_validate(dict(
             wallet=ADDRESS, rank=7, pnl="0", volume="5.10", verified=False))
         page = SimpleNamespace(items=[entry], next_cursor="next page", limit_reached=False)
-        with patch.dict(data._cache, clear=True), patch.object(data, "AsyncPublicClient") as session:
+        with patch.dict(data._cache, clear=True), patch.object(data, "public_client") as session:
             client = session.return_value.__aenter__.return_value
             client.list_trader_leaderboard = Mock()
             client.list_trader_leaderboard.return_value.first_page = AsyncMock(return_value=page)
@@ -117,7 +129,7 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_partial_profile_preserves_unknown_and_zero(self):
         stats = {"available": True, "markets_traded": 0, "trade_count": 0, "observed_at": "2026-01-01T12:00:00Z"}
-        with patch.object(data, "public_read", side_effect=[WorkspaceError(503, "outage"), stats]):
+        with patch.object(data, "public_read", side_effect=[WorkspaceError(Failure.UNAVAILABLE, "outage"), stats]):
             status, detail = self.request("GET", "/api/trader?address=" + ADDRESS)
         self.assertEqual(status, 200)
         self.assertIsNone(detail["standing_available"])
@@ -148,7 +160,7 @@ class PostgresTests(unittest.TestCase):
                 store.create_schema(db)
                 from polysia import shadow_store
                 shadow_store.create_schema(db)
-            body = store.draft_definition(draft())
+            body = DraftInput.model_validate(draft()).model_dump()
             with self.assertRaises(WorkspaceError):
                 store.save_draft(body)
             first = {"name": "Public observation", "address": ADDRESS, "period": "week", "rank": 4}
@@ -163,11 +175,11 @@ class PostgresTests(unittest.TestCase):
                 try:
                     return store.save_draft(edit)["revision"]
                 except WorkspaceError as error:
-                    return error.status
+                    return error.kind
 
             with ThreadPoolExecutor(max_workers=2) as pool:
-                self.assertEqual(sorted(task.result() for task in [pool.submit(save_once), pool.submit(save_once)]),
-                                 [2, 409])
+                self.assertCountEqual([task.result() for task in [pool.submit(save_once), pool.submit(save_once)]],
+                                      [2, Failure.CONFLICT])
             self.assertEqual(store.update_settings({"period":"day", "revision":0}), {"period": "day", "revision": 1, "preferences":store.DEFAULT_PREFERENCES})
             with self.assertRaises(WorkspaceError):
                 store.update_settings({"period":"all","revision":0})
@@ -182,7 +194,7 @@ class PostgresTests(unittest.TestCase):
             self.assertEqual(exit_draft["policy"], 'exit_on_later_sale')
             with self.assertRaises(WorkspaceError) as stale_revision:
                 store.save_draft(dict(body, revision=2))
-            self.assertEqual(stale_revision.exception.status, 409)
+            self.assertEqual(stale_revision.exception.kind, Failure.CONFLICT)
             self.assertEqual(store.workspace()["drafts"][0]["policy"], 'exit_on_later_sale')
             duplicate = store.save_draft(dict(body, id=str(uuid4()), revision=0, policy='exit_on_later_sale'))
             self.assertNotEqual(duplicate["id"], exit_draft["id"])

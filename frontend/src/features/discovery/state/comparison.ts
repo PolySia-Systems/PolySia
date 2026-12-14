@@ -8,7 +8,8 @@ function compatible(a: Board, b: Board) {
     a.family === b.family &&
     a.period === b.period &&
     a.category === b.category &&
-    a.source === b.source &&
+    a.source_id === b.source_id &&
+    a.source_version === b.source_version &&
     matchingDefinitions(a.definitions, b.definitions)
   )
 }

@@ -15,7 +15,9 @@ from polysia.foundation import connect, required_package_version, validate_mode
 from polysia.joint_tape import SALE_PRIORITY, canonical_revisions, schedule
 from polysia.public_identity import public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, quarantined_future_sale, remember_omitted_sale
-from polysia.shadow_cycle import MAX_DELAY_MS, number, resolution_conflict
+from polysia.pricing import MAX_DELAY_MS, number
+from polysia.shadow_cycle import resolution_conflict
+from polysia.shadow_evidence import validate_observation
 from polysia.shadow_store import ObsoletePoll, PollOwner, check_generation, now_ms, remaining_poll_ms, reserve_subscription_slots
 
 
@@ -27,7 +29,7 @@ MAX_EXIT_EVENT_BYTES = 4096
 SOURCE_FACTS = ("side", "source_ms", "asset", "condition", "outcome_index", "price", "shares", "payout", "transaction")
 
 
-def create(run, drafts, cash, asset_cap):
+def create(run, drafts, cash, asset_cap, *, receipt=False):
     validate_mode()
     revisions = canonical_revisions(drafts)
     budget = number(cash, maximum=Decimal(1000000), places=2)
@@ -39,7 +41,7 @@ def create(run, drafts, cash, asset_cap):
         if existing:
             if existing[1]["mode"] != "joint_shadow_forward" or any(existing[0].get(k) != v for k,v in request.items()):
                 raise ValueError("This run ID already belongs to a different configuration")
-            return run
+            return {"outcome":"unchanged"} if receipt else run
         members = ledger.load_members(db, revisions)
         if any(m["policy"] != EXIT_ON_LATER_SALE or Decimal(m["entry_usd"]) > cap for m in members.values()):
             raise ValueError("Choose two later-sale drafts with fixed entries within the shared outcome limit.")
@@ -60,7 +62,7 @@ def create(run, drafts, cash, asset_cap):
                      omitted=0, invalid_observations=[], latest_resolution_evidence={})
         db.execute("INSERT INTO shadow_shared_accounts VALUES (%s,%s,%s,%s)",
                    (run, Jsonb(request), Jsonb(config), Jsonb(state)))
-    return run
+    return {"outcome":"committed"} if receipt else run
 
 
 def discard_pending(state, reason):
@@ -70,16 +72,16 @@ def discard_pending(state, reason):
     state.update(pending=None, cursor=state["cursor"] + 1)
 
 
-def subscribe(run, enabled, expected=None):
+def subscribe(run, enabled, expected=None, *, receipt=False):
     validate_mode()
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(81074021)")
         _, cfg, state = ledger._read(db, run, lock=True)
         if cfg["mode"] != "joint_shadow_forward":
             raise ValueError("Only a public forward account can be supervised.")
+        ledger.check_view(ledger.state_version(db, run, state), expected)
         if state["supervised"] == enabled:
-            return state
-        ledger.check_view(state, expected)
+            return {"outcome": "unchanged"} if receipt else state
         if enabled:
             if state["restore_hold"]:
                 raise ValueError("Release the inspected restore hold before starting observation.")
@@ -92,7 +94,7 @@ def subscribe(run, enabled, expected=None):
         state.update(supervised=enabled, generation=state["generation"] + 1, poll_token=None, last_attempt_ms=None)
         state["controls"].append(dict(action="supervise" if enabled else "unsupervise", clock_ms=when))
         ledger._save(db, run, state)
-    return state
+    return {"outcome": "committed"} if receipt else state
 
 
 def holdings(cfg, state, leader):
@@ -119,16 +121,22 @@ def last_reader_ms(state, leader):
 
 async def read_one(leader, floor, lots):
     try:
-        rows, clipped, received, resolutions = await shadow_public.fetch(dict(leader=leader, policy=EXIT_ON_LATER_SALE), floor, lots)
-        return rows, clipped, received, resolutions, None
-    except shadow_public.ActivityUnavailable as exc:
-        return exc.rows, False, exc.received, exc.resolutions, str(exc)
+        try:
+            rows, clipped, received, resolutions = await shadow_public.fetch(
+                dict(leader=leader, policy=EXIT_ON_LATER_SALE), floor, lots
+            )
+            issue = None
+        except shadow_public.ActivityUnavailable as exc:
+            rows, clipped, received, resolutions, issue = exc.rows, False, exc.received, exc.resolutions, str(exc)
+        for row in rows:
+            validate_observation(row, sale_policy=True)
+        return rows, clipped, received, resolutions, issue
     except Exception as exc:
         return [], False, now_ms(), {}, type(exc).__name__
 
 
 def bid_level(book):
-    return [str(Decimal(book["bid"]).normalize()), str(Decimal(book["bid_size"]).normalize())]
+    return [format(Decimal(book["bid"]).normalize(), "f"), format(Decimal(book["bid_size"]).normalize(), "f")]
 
 
 def wire_bytes(value):
@@ -203,7 +211,7 @@ def dispute(state, asset, when, reason, evidence):
         return
     returned = sum((Decimal(j["returned_usd"]) for j in state["journal"]
                     if j["kind"] == "capital_return" and j["asset"] == asset), Decimal(0))
-    record = dict(reason=reason, received_ms=when, evidence=evidence, restricted_return_usd=str(returned))
+    record = dict(reason=reason, received_ms=when, evidence=evidence, restricted_return_usd=format(returned, "f"))
     disputes[asset] = record
     state["journal"].append(dict(record, kind="settlement_disputed", financial_effect="dispute", member=None, asset=asset, booked_ms=when))
     for member in state["members"].values():

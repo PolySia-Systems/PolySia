@@ -1,16 +1,46 @@
-import * as wallet from "@/generated/exploreWallet.cjs"
-import * as save from "@/generated/selection.cjs"
-import { read, ReadError } from "@/platform/transport/read"
+import {
+  exploreWallet as callExploreWallet,
+  selection as callSelection,
+} from "@/generated/api/sdk.gen"
+import { policy, ReadError } from "@/platform/transport/client"
+import { matchingDefinitions } from "@/domain/ranking"
 import { checkRanking } from "./board"
 import type { Scope } from "../model/scope"
-export type Observation = wallet.Result
+export type Observation = import("@/generated/api/types.gen").ExploreWalletResponse
 export async function inspect({ scope, address }: { scope: Scope; address: string }) {
   const { family, period, category } = scope
-  const data = await read(wallet, {
-    query: { family, address, period, ...(category ? { category } : {}) },
-  })
+  const data = (
+    await callExploreWallet({
+      ...policy(),
+      query: { family, address, period, ...(category ? { category } : {}) },
+    })
+  ).data
   checkRanking(data, { ...scope, sort: "pnl" })
+  const e = data.projection,
+    row = data.rows[0]
   if (
+    data.observation_id !== (e?.observation_id ?? null) ||
+    (e &&
+      (e.address !== address ||
+        e.family !== family ||
+        e.period !== period ||
+        e.category !== category ||
+        e.standing_scope.family !== family ||
+        e.standing_scope.category !== category ||
+        e.sort !== data.sort ||
+        e.source_id !== data.source_id ||
+        e.source_version !== data.source_version ||
+        e.stale !== data.stale ||
+        e.standing_available !== !!row ||
+        e.standing_stale !== data.stale ||
+        e.standing_observed_at !== data.observed_at ||
+        e.observed_at !== data.observed_at ||
+        e.provider_at !== data.provider_at ||
+        !matchingDefinitions(data.definitions, e.definitions) ||
+        e.rank !== (row?.rank ?? null) ||
+        e.name !== (row?.name ?? address) ||
+        e.pnl !== (row?.pnl ?? null) ||
+        e.volume !== (row?.volume ?? null))) ||
     data.address !== address ||
     data.rows.length > 1 ||
     data.rows.some((r) => r.address !== address) ||
@@ -23,7 +53,12 @@ export async function saveObservation(data: Observation) {
   const { family, address, period, category, observation_id } = data
   if (!observation_id || data.stale)
     throw new ReadError("Review fresh evidence to save this wallet.", 0)
-  const receipt = await read(save, { body: { family, address, period, category, observation_id } })
+  const receipt = (
+    await callSelection({
+      ...policy(),
+      body: { family, address, period, category, observation_id },
+    })
+  ).data
   if (
     receipt.family !== family ||
     receipt.address !== address ||

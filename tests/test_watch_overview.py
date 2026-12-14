@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from polymarket.errors import UnexpectedResponseError
 from polysia import discovery_data as data, watch_accounts as watch
-from polysia.workspace_http import WorkspaceError
+from polysia.errors import Failure, WorkspaceError
 
 
 def member(i):
@@ -29,7 +29,7 @@ class Overview(unittest.TestCase):
             return results[address]
         with patch.object(watch, "list_wallets", side_effect=[wallets, wallets if current is None else current]), \
                 patch.object(watch, "read_position_value", side_effect=read) as reads:
-            result = watch.dispatch("watched", {"overview":"1"})
+            result = watch.overview()
         return result, reads
 
     def test_exact_value_coverage_staleness_zero_and_deferred(self):
@@ -71,7 +71,7 @@ class Overview(unittest.TestCase):
                 patch.object(watch, "read_position_value", side_effect=priced):
             first = watch.overview()
             self.assertEqual((first["page"], first["pages"], first["fresh_count"]), (1, 2, 4))
-            next_page = watch.dispatch("watched", {"overview":"1", "page":"2"})
+            next_page = watch.overview(2)
             self.assertEqual(next_page["fresh_count"], 5)
             self.assertTrue(next_page["complete"])
             self.assertEqual(next_page["subtotal_usdc"], "6.0")
@@ -82,8 +82,9 @@ class Overview(unittest.TestCase):
                 self.assertEqual(expired["subtotal_usdc"], "1.2")
                 self.assertEqual(expired["fresh_count"], 1)
         for page in ("0", "-1", "abc", "100000000"):
-            with self.assertRaises(WorkspaceError):
-                watch.dispatch("watched", {"overview":"1", "page":page})
+            from polysia.api.wallets import Directory
+            with self.assertRaises(ValueError):
+                Directory(overview="1", page=page)
 
     def test_mutation_during_read_relabels_and_discards_removed_or_readded_values(self):
         a,b,c = [member(i) for i in range(1,4)]
@@ -110,7 +111,7 @@ class Overview(unittest.TestCase):
                     self.assertTrue(entered.wait(4))
                     with self.assertRaises(WorkspaceError) as busy:
                         watch.overview()
-                    self.assertEqual(busy.exception.status, 503)
+                    self.assertEqual(busy.exception.kind, Failure.UNAVAILABLE)
                 finally:
                     release.set()
                 self.assertTrue(earlier.result()["complete"])
@@ -133,13 +134,79 @@ class Overview(unittest.TestCase):
                         watch.read_position_value(address)
 
     @unittest.skipUnless(database_enabled("POLYSIA_TEST_DATABASE"), "requires isolated PostgreSQL")
+    def test_lost_bookmark_replies_are_reconciled_by_identity(self):
+        from http.client import HTTPConnection
+        import json
+        from uuid import uuid4
+        from tests.test_owner_backup import readiness_server, request
+
+        address = "0x" + uuid4().hex + "00000000"
+        create = dict(id=str(uuid4()), address=address, label="Original")
+        with readiness_server() as port:
+            def drop_reply(path, body):
+                client = HTTPConnection("127.0.0.1", port, timeout=5)
+                try:
+                    headers = {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"}
+                    client.request("POST", path, json.dumps(body), headers)
+                    # The handler has committed. Discard its reply before reading the receipt.
+                    client.getresponse().close()
+                finally:
+                    client.close()
+
+            def readback():
+                status, raw = request(port, "/api/watched")
+                self.assertEqual(status, 200)
+                return [w for w in json.loads(raw)["wallets"] if w["address"] == address]
+
+            drop_reply("/api/watch", create)
+            original = dict(create, revision=1)
+            self.assertEqual(readback(), [original])
+            self.assertEqual(request(port, "/api/watch", create)[0], 409)
+            self.assertEqual(readback(), [original])
+
+            rename = dict(original, label="Renamed")
+            drop_reply("/api/watch", rename)
+            renamed = dict(rename, revision=2)
+            self.assertEqual(readback(), [renamed])
+            self.assertEqual(request(port, "/api/watch", rename)[0], 409)
+            self.assertEqual(readback(), [renamed])
+
+            remove = dict(id=create["id"], address=address, revision=2)
+            drop_reply("/api/unwatch", remove)
+            self.assertEqual(readback(), [])
+            replacement = dict(create, id=str(uuid4()))
+            self.assertEqual(request(port, "/api/watch", replacement)[0], 200)
+            status, body = request(port, "/api/unwatch", remove)
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body), {"removed": False})
+            self.assertEqual(readback(), [dict(replacement, revision=1)])
+            self.assertEqual(request(port, "/api/unwatch", dict(remove, id=replacement["id"], revision=1))[0], 200)
+
+    @unittest.skipUnless(database_enabled("POLYSIA_TEST_DATABASE"), "requires isolated PostgreSQL")
     def test_canonical_readd_and_rename_count_once(self):
         from uuid import uuid4
         address = "0x" + uuid4().hex + "abcdef00"
-        a = watch.save_wallet({"address":address, "label":"Temporary overview"})
-        try:
-            b = watch.save_wallet({"address":"0x"+address[2:].upper(), "label":"Renamed overview"})
-            self.assertEqual(a["id"], b["id"])
-            self.assertEqual([w["label"] for w in watch.list_wallets() if w["address"] == address], ["Renamed overview"])
-        finally:
-            watch.dispatch("unwatch", {"id":a["id"]})
+        from polysia.research import CreateBookmark, RenameBookmark, RemoveBookmark
+        from concurrent.futures import ThreadPoolExecutor
+        create = CreateBookmark(id=str(uuid4()), address=address, label="Temporary overview")
+        a = watch.create_wallet(create)
+        change = RenameBookmark(**dict(a, address="0x"+address[2:].upper(), label="Renamed overview"))
+        with ThreadPoolExecutor(2) as pool:
+            futures = [pool.submit(watch.rename_wallet, change) for _ in range(2)]
+        self.assertEqual(sum(isinstance(f.exception(), WorkspaceError) for f in futures), 1)
+        b = next(f.result() for f in futures if not f.exception())
+        c = watch.rename_wallet(RenameBookmark(**dict(b, label=a["label"])))
+        self.assertEqual(c["revision"], 3)
+        def removal(row):
+            return RemoveBookmark(**{k:row[k] for k in ("id", "address", "revision")})
+        with self.assertRaises(WorkspaceError):
+            watch.remove_wallet(removal(a))
+        self.assertTrue(watch.remove_wallet(removal(c))["removed"])
+        with self.assertRaises(WorkspaceError):
+            watch.create_wallet(create)
+        new = watch.create_wallet(create.model_copy(update={"id":str(uuid4())}))
+        self.assertFalse(watch.remove_wallet(removal(c))["removed"])
+        with self.assertRaises(WorkspaceError):
+            watch.rename_wallet(change)
+        self.assertIn(new, watch.list_wallets())
+        self.assertTrue(watch.remove_wallet(removal(new))["removed"])

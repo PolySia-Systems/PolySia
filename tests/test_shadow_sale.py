@@ -31,7 +31,8 @@ def trade(i, side, *, source=None, asset="11", liquidity="10", shares="0.01", **
 class LaterSale(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        foundation.initialize_schema()
+        from polysia.initialize import initialize_schema
+        initialize_schema()
 
     def new(self, source="replay", policy='exit_on_later_sale'):
         with foundation.connect() as db:
@@ -44,6 +45,21 @@ class LaterSale(unittest.TestCase):
                 patch("polysia.shadow_public.now_ms", return_value=when), \
                 patch("polysia.shadow_public.fetch", return_value=([trade_event], False, when, {})):
             return poll(run)["decisions"][0]
+
+    def test_sale_terms_are_required_before_an_actionable_batch_can_write(self):
+        run = self.new()
+        ignored = self.new(policy="hold_to_resolution")
+        before = report(run, export=True)
+        for missing in ("price", "shares"):
+            sale = trade(2, "SELL")
+            del sale[missing]
+            with self.subTest(missing=missing):
+                with self.assertRaises(ValueError):
+                    replay(run, [trade(1, "BUY"), sale])
+                with self.assertRaises(ValueError):
+                    observe(run, sale)
+                self.assertEqual(report(run, export=True), before)
+        self.assertIn("policy holds", observe(ignored, sale))
 
     def test_native_held_quantity_partial_exit_retry_and_settlement(self):
         run = self.new("public")

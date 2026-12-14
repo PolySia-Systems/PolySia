@@ -5,6 +5,9 @@ requires-python = "==3.14.11"
 dependencies = [
     "nautilus-trader==2.0.0rc10",
     "polymarket-client==0.23.0",
+    "fastapi==0.168.0",
+    "granian==2.8.10",
+    "httpx==0.29.0",
     "pydantic==2.14.4",
     "opentelemetry-api==1.46.1",
     "opentelemetry-exporter-otlp-proto-http==1.46.1",
@@ -14,7 +17,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-test = ["hypothesis==6.173.2"]
+test = ["grimp==3.21", "hypothesis==6.173.2"]
 operator = ["rich==15.0.0"]
 
 [tool.uv]

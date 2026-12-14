@@ -21,7 +21,9 @@ import workspace
 SHA = r"[a-f0-9]{40}"
 IMAGE = r"sha256:[a-f0-9]{64}"
 COMPATIBLE = ("compose.yaml", "deploy/001-owner.sql", "polysia/foundation.py",
-              "polysia/discovery_schema.py", "polysia/shadow_store.py", "polysia/joint_shadow.py",
+              "polysia/initialize.py", "polysia/research.py", "polysia/projections.py", "polysia/pricing.py",
+              "polysia/public_identity.py", "polysia/discovery_schema.py", "polysia/shadow_store.py", "polysia/joint_shadow.py",
+              "polysia/shadow_evidence.py",
               "polysia/watch_accounts.py", "polysia/storage_schema.py", "polysia/strategy_policy.py",
               "polysia/backup_contract.py")
 SERVICES = ("app", "shadow-worker")

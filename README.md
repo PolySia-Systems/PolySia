@@ -1,39 +1,67 @@
 # PolySia
 
-PolySia is a self-hosted workspace for researching Polymarket traders, saving strategy drafts and running simulations in NautilusTrader V2. Public research covers Predictions, Combos and Perps standings, saved research, editable strategy drafts, and inspection and monitoring of public wallet addresses. Shadow runs, Shared Forward and Recorded Replay simulate Predictions strategies. Funded trading is disabled. [Verified product scope](docs/acceptance.md)
+Research Polymarket traders, save drafts and simulate Predictions strategies in a self-hosted [NautilusTrader V2 workspace](docs/acceptance.md). Browse Predictions, Combos and Perps standings, monitor public wallets or run Independent Shadow, Shared Forward and Recorded Replay. Funded trading is disabled.
 
-For a simple Persian owner guide, read [START_HERE_FA.md](START_HERE_FA.md).
+**Current source.** [Backend and API](https://github.com/PolySia-Systems/PolySia/pull/59) uses schema 6 on PostgreSQL 19. The [last verified owner installation](docs/project-state.md#foundation-v25-release) ran Foundation v2.5 on schema 5. Check the running revision before choosing commands or recovery tools.
+
+| Goal | Start here |
+| --- | --- |
+| Open an existing workspace | [Connect and verify](#connect-and-verify) |
+| Install a qualified release on a fresh host | [Quick Install](#quick-install) |
+| Build the SDK or try Discovery without credentials | [Local preview](#preview-discovery) |
+| Inspect or resume simulated activity | [Shadow commands](#shadow-operator-commands) |
+| Restore data or handle a failed update | [Match the release first](docs/recovery.md#match-the-release-before-recovery) |
+| Check delivery status | [Current assignment](docs/project-state.md) · [Acceptance evidence](docs/acceptance.md#backend-and-api) |
+
+## Connect and verify
+
+For the default owner installation, run this from the laptop checkout in PowerShell. Use your configured SSH alias.
+
+```powershell
+.\tools\connect.ps1 -Server Hetzner-Finland-Helsinki-01
+```
+
+Leave the terminal open. The launcher forwards the workspace on port 18765 and monitoring on 18766, checks for an existing workspace and retries transient disconnects. Press Ctrl+C to disconnect. For a single workspace-only session use `ssh -NT -L 127.0.0.1:18765:127.0.0.1:18765 YOUR_HELSINKI_ALIAS`.
+
+1. Open [health](http://127.0.0.1:18765/health). Check the expected project and release, readiness, Shadow mode and disabled Live. [Compare both service images](docs/project-state.md#foundation-v25-release) on the host if the identity is uncertain.
+2. On releases with Discovery, open the [workspace](http://127.0.0.1:18765/). Inspect standings or search for a public wallet. Library keeps original evidence, private notes and defaults.
+3. Compare up to three Predictions wallets, assess a simulated budget and preview a draft in Builder. Saving an inactive draft requires a saved wallet and starts no run. If interrupted, keep the tab open and verify the exact record before retrying.
+
+Use the [private API](docs/architecture.md#workspace-api-contracts) or [operator commands](#shadow-operator-commands) for simulation. Public research requires no trading credentials. Private account access and funded trading require separate authorization.
 
 ## Quick Install
 
 Use a fresh project with unused volumes and loopback ports for PostgreSQL 19. Keep existing PostgreSQL 18 installations on their matching release. Follow [recovery and update boundaries](docs/recovery.md) before touching a populated workspace.
 
-On the supported Linux x86_64 host, open the trusted release directory exported with `git archive` from the qualified commit. The host needs Python 3.10 or later, Docker Engine with the Compose plugin, and an operator who can access that daemon. Run:
+Open the trusted `git archive` export of the qualified commit on Linux x86_64. The host needs Python 3.10+, Docker Engine with Compose and operator access to the daemon.
 
 ```sh
 python3 tools/ops.py install
 ```
 
-Interactive Quick Install first verifies a small Rich display against the operator wheel hashes from the release lock. On first use it downloads up to 1.7 MB from the locked PyPI files into the operator’s private cache. Host Python runs the verified wheels directly. The installer continues in plain text if the display is unavailable.
+On first interactive use, Quick Install downloads up to 1.7 MB of locked PyPI wheels into the operator’s private cache. Host Python runs the verified Rich display directly after a hash check. Installation continues in plain text if the display is unavailable.
 
-The installer builds the locked runtime, initializes PostgreSQL, provisions local Grafana, starts both application services and checks their release and Shadow readiness. It reports monitoring failures separately. It prints the readiness endpoint and monitoring port. On the owner laptop, open the protected tunnel with `.\tools\connect.ps1 -Server YOUR_HELSINKI_ALIAS`. After an interruption, repeat Quick Install from the same directory using the same project and port. The Grafana port defaults to the workspace port plus one. Set `POLYSIA_MONITOR_PORT` when you need a different loopback port. Use the [staged update and recovery route](docs/recovery.md) to change an existing release.
+Quick Install builds the locked runtime, initializes PostgreSQL, provisions Grafana, starts both application services and checks them for release identity and Shadow readiness. It reports monitoring failures separately and prints the readiness endpoint and Grafana port. The default monitoring port is the workspace port plus one. Override it with `POLYSIA_MONITOR_PORT`.
 
-## Start
-
-1. Open a local checkout of this repository on the development laptop.
-2. Read the current task and evidence in [project state](docs/project-state.md).
-3. Develop locally and validate the identified revision on the authorized Helsinki host.
-
-The installed root opens Discovery. Browse Predictions, Combos or Perps, search for a public wallet, inspect standings and save research. Library holds original observations, private notes and workspace defaults. For Predictions, compare up to three wallets, assess a simulated budget and preview a draft in Builder. Saving an inactive draft requires a saved wallet and starts no run. After an interrupted operation keep the tab open and check the exact record before retrying. [Current scope](docs/project-state.md#current-source-and-continuation) · [API contracts](docs/architecture.md#workspace-api-contracts)
+[Connect from the laptop](#connect-and-verify). After interruption, repeat Quick Install with the same directory, project and port. For an existing release follow [staged update and recovery](docs/recovery.md).
 
 ## Preview Discovery
 
-Use Node 26.15.0, npm 12.2.3 and Python 3.14 in a clean checkout. On Windows use `python` for `python3`. Run from the repository root.
+For development, check the [authorized assignment](docs/project-state.md#current-source-and-continuation) and [execution rules](AGENTS.md). Develop on the laptop. Qualify an immutable release in isolated Helsinki QA.
+
+Use Linux x86_64, CPython 3.14.11, uv, Node 26.15.0 and npm 12.2.3. Run from the repository root. After changing API definitions, run `python3 -m polysia.api.export` in the locked environment before the check.
+
+The [OpenAPI 3.1.0 entry](contracts/polysia.openapi.json) and relative schemas describe all 46 operations of API version 1. The build generates the Fetch SDK and standalone browser validators offline. Shared errors use `Problem`. A 503 from `/health` uses `Unready`. [Status, evidence and readback rules](docs/architecture.md#workspace-api-contracts)
 
 ```sh
+uv sync --locked --no-dev --no-build
+. .venv/bin/activate
+python3 -m polysia.api.export --check
 cd frontend
 npm ci --ignore-scripts --no-fund --no-audit
+npm ci --prefix generator --ignore-scripts --no-fund --no-audit
 npm run build
+npm run verify-contracts
 npm run lint
 npm run architecture
 node node_modules/@playwright/test/cli.js install chromium --only-shell
@@ -42,11 +70,13 @@ cd ..
 python3 -B -m tests.discovery_preview
 ```
 
-Open [Discovery](http://127.0.0.1:18785/). This loopback preview supplies synthetic rankings and initial settings only, without a database, credentials or provider. Use `--assets PATH` for an extracted installed `/app/polysia/ui` directory. Keep the preview port separate from any installation. The isolated browser suite exercises controlled API responses and alternate compositions. Repository check also runs the [installed journey](frontend/tests/installed.spec.ts) in a fresh nontrading workspace with a controlled external provider and independent PostgreSQL checks. Use only a verified disposable installation for this mutating suite. [Scope and evidence](docs/acceptance.md#research-to-draft)
+Open [Discovery](http://127.0.0.1:18785/) on a separate loopback port. This preview uses synthetic rankings and initial settings without a database, credentials or provider. Pass `--assets PATH` for extracted `/app/polysia/ui` assets. The browser suite tests controlled responses and alternate compositions.
+
+CI also runs the [installed journey](frontend/tests/installed.spec.ts) with a controlled provider and [independent PostgreSQL checks](docs/acceptance.md#research-to-draft). Only run this mutating test on a verified fresh disposable nontrading installation.
 
 ## Run the development release
 
-Use the Linux x86_64 checkout on the designated host with Docker Compose and host Python 3.10+ for operator commands. Docker builds the [locked runtime](docs/technical-baseline.md). PostgreSQL uses a local Unix socket. Compose publishes the installed development HTTP service on host loopback.
+Use the [Quick Install prerequisites](#quick-install). Docker builds the [locked runtime](docs/technical-baseline.md). PostgreSQL uses a local Unix socket. HTTP listens on host loopback.
 
 ```sh
 python3 tools/ops.py setup
@@ -54,11 +84,13 @@ python3 tools/ops.py start
 python3 tools/ops.py status --json
 ```
 
-Quick Install, setup, start, stop, status and monitoring use the verified display on an unprivileged interactive terminal. Start reads the actual workspace identity and Shadow protection after the services become ready. Backup and restore report progress on stderr and write their JSON receipts on stdout. The privileged updater uses its independent plain display. Use `NO_COLOR=1` for plain output. Read workspace readiness with `python3 tools/ops.py status` and use `status --json` for its machine receipt. After an interruption or a lost receipt, inspect the named project from the same release directory before retrying.
+Quick Install, setup, start, stop, status and monitoring use the verified display on unprivileged interactive terminals. Set `NO_COLOR=1` for plain output. The privileged updater has its own plain display. Backup and restore send progress to stderr and JSON receipts to stdout.
 
-On Windows, run `.\tools\connect.ps1 -Server YOUR_HELSINKI_ALIAS` in PowerShell to keep the owner SSH tunnel connected. Leave that terminal open and use Ctrl+C to disconnect. The launcher retries transient disconnects and checks an existing local workspace. For a single SSH session, forward port 18765 with `ssh -NT -L 127.0.0.1:18765:127.0.0.1:18765 YOUR_HELSINKI_ALIAS`. Read [local readiness and release identity](http://127.0.0.1:18765/health). Run `python3 tools/ops.py stop` on the host to stop services and retain data. For diagnosis, use `docker compose ps`, `docker compose logs --tail 60 app` and `python3 tools/ops.py --help` in the same checkout.
+Start checks workspace identity and Shadow protection after readiness. Use `python3 tools/ops.py status` for a summary. After an interruption or lost receipt, inspect the named project from the same release directory before retrying.
 
-Wallet reads and watches use public addresses. Authorized operators can import public-only records with `python tools/import_watch.py` over the owner SSH tunnel. Linked venue accounts and simulated cash remain separate. [Account authority](docs/architecture.md#public-wallets-and-account-authority)
+[Connect and verify](#connect-and-verify). Run `python3 tools/ops.py stop` on the host to stop services and retain data. For diagnosis use `docker compose ps`, `docker compose logs --tail 60 app` and `python3 tools/ops.py --help` in the same checkout.
+
+Public wallet bookmarks are separate from linked accounts and simulated cash. Authorized operators can use the owner tunnel to run `python tools/import_watch.py --file PATH` with a local JSON object containing only `trading_wallet` and `label`. The importer reports an existing bookmark, confirmed creation, matching readback or an unconfirmed outcome. It never retries a write. [Check identity before retrying](docs/architecture.md#workspace-api-contracts) · [Authority](docs/architecture.md#public-wallets-and-account-authority)
 
 Read the installed engine, SDK, database schema and revision with `python3 tools/ops.py status --json` or `GET /health`. Release archives embed the source revision. Direct working-copy builds report an unversioned build. [Verify running revisions and image IDs](docs/project-state.md#foundation-v25-release)
 
@@ -72,7 +104,8 @@ Use the installed application image through the host CLI. These commands emit JS
 python3 tools/ops.py shadow --help
 python3 tools/ops.py shadow activate "$DRAFT" "$REVISION"
 python3 tools/ops.py shadow status "$RUN"
-python3 tools/ops.py shadow pause "$RUN"
+# Set CONTROL_VERSION to the control_version just reviewed in status.
+python3 tools/ops.py shadow pause "$RUN" --version "$CONTROL_VERSION"
 python3 tools/ops.py shadow recover "$RUN"
 python3 tools/ops.py shadow export "$RUN"
 ```
@@ -89,12 +122,15 @@ A two-strategy shared replay uses a new account UUID and the current saved revis
 
 ```sh
 python3 tools/ops.py shadow joint start "$ACCOUNT" --draft "$DRAFT_A" "$REV_A" --draft "$DRAFT_B" "$REV_B" --cash 20.00 --start-ms 1800000000000 < tape.json
-python3 tools/ops.py shadow joint step "$ACCOUNT"
-python3 tools/ops.py shadow joint run "$ACCOUNT"
+python3 tools/ops.py shadow joint export "$ACCOUNT"
+# Use the version from the latest reviewed export for each command.
+python3 tools/ops.py shadow joint step "$ACCOUNT" --version "$ACCOUNT_VERSION"
+python3 tools/ops.py shadow joint export "$ACCOUNT"
+python3 tools/ops.py shadow joint run "$ACCOUNT" --version "$NEXT_ACCOUNT_VERSION"
 python3 tools/ops.py shadow joint export "$ACCOUNT" --from 2027-01-15 --through 2027-01-16
 ```
 
-`step` records a decision or settles a pending simulated match. After interruption, inspect the reservation with `export` before advancing. Repeating the same creation request with the same account UUID retrieves the frozen account; changing the inputs requires a new UUID. For a held restored account, inspect it before using `shadow joint release "$ACCOUNT"`. [Replay input and journal semantics](docs/architecture.md#shadow-execution-and-reporting)
+`step` records a decision or settles a pending simulated match. After interruption, inspect the reservation with `export` before advancing. Repeating the same creation request with the same account UUID retrieves the frozen account. Changing the inputs requires a new UUID. For a held restored account, inspect it before using `shadow joint release "$ACCOUNT" --version "$ACCOUNT_VERSION"`. [Replay input and journal semantics](docs/architecture.md#shadow-execution-and-reporting)
 
 ## Download and recover a workspace backup
 
@@ -116,9 +152,9 @@ For recovery, use `python3 tools/maintenance.py restore /private/owner-backups/w
 | [.codex/config.toml](.codex/config.toml) | Project model preferences and support-agent routing |
 | [.codex/agents/polysia-routine-executor.toml](.codex/agents/polysia-routine-executor.toml) | Routine executor role |
 | [.codex/agents/polysia-executor.toml](.codex/agents/polysia-executor.toml) | Complex/core executor role |
-| [.codex/agents/polysia-reviewer.toml](.codex/agents/polysia-reviewer.toml) | Independent reviewer for all due scopes; instructions alone are not a security sandbox |
+| [.codex/agents/polysia-reviewer.toml](.codex/agents/polysia-reviewer.toml) | Independent review scope and isolation limits |
 
-Third-party skill bodies are not included. Install reviewed, pinned, stage-relevant skills through the supported route; repo-local skill assets normally belong in `.agents/skills/`. Record the verified choices and versions with the assignment that adopts them. Do not install a whole overlapping ecosystem just to complete a checklist.
+Install only reviewed, pinned skills needed for the stage. Third-party bodies are excluded. Use the supported route and record verified versions with the assignment. Repository skills normally live in `.agents/skills/`.
 
 ## Delivery order
 
@@ -126,6 +162,6 @@ The [Master Plan](POLYSIA_MASTER_PLAN.md#10-delivery-sequence-and-engineering-ha
 
 ## Project truth and operating state
 
-Git records everything needed to understand, reproduce, evaluate and continue engineering work. Runtime financial data and secrets remain in durable operational/protected stores with documented recovery. A Git checkout is not a wallet ledger or a backup of external financial activity.
+Keep reproducible source and essential evidence in Git. Use protected operational stores and documented recovery for secrets, financial records and external commitments.
 
-Runtime artifacts are pinned in the Docker and package lockfiles. Verify changes against the [technical baseline](docs/technical-baseline.md) and the installed build. Public discovery needs no trading key. Funded authority and paid provider use are never implied by this package.
+Runtime artifacts are pinned in the Docker and package lockfiles. Verify changes against the [technical baseline](docs/technical-baseline.md) and the installed build. Paid provider use requires explicit permission.

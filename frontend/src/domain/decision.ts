@@ -1,0 +1,165 @@
+import rule from "@/generated/entry.json"
+import { instant, sameTime } from "./instant"
+import { exact, unit, type Plan } from "./strategy"
+
+const shareStep = exact(rule.share_increment)
+const maxShares = exact(rule.max_shares)
+const feeStep = exact(rule.fee_increment_usd)
+const rate = exact(rule.fee_rate)
+const tradeStep = unit / 10n ** BigInt(rule.trade_price_places)
+const priceStep = unit / 10n ** BigInt(rule.book_price_places)
+const validSize = (n: bigint) => n <= maxShares && n % shareStep === 0n
+
+// The exact charge must fall in the supplied fee's upward rounding interval.
+function validFee(gross: bigint, fee: bigint) {
+  return fee % feeStep === 0n && (fee - feeStep) * unit < gross * rate && gross * rate <= fee * unit
+}
+
+// Check supplied identities and arithmetic. Never approve an entry here.
+const validMilliseconds = (n: number) =>
+  Number.isSafeInteger(n) && n >= 0 && Number.isFinite(new Date(n).valueOf())
+type Item = import("@/generated/api/types.gen").AssessedWallet
+type Evidence = import("@/generated/api/types.gen").BudgetEvidence
+
+export function validDecision(result: Item | Evidence, entry: string, policy: Plan["policy"]) {
+  const { sample, entry_quote: q, observation_id: id, status, reason_code } = result
+  const projection = "projection" in result ? result.projection : result
+  if (
+    projection &&
+    (!validMilliseconds(projection.decision_ms) ||
+      projection.market !== (sample?.market ?? null) ||
+      projection.minimum_cost !== (sample?.book?.minimum_cost ?? null))
+  )
+    return false
+  if (
+    (status === "observed_fit") !== (reason_code === "fit") ||
+    (status === "no_match") !== ["minimum", "adverse", "insufficient_depth"].includes(reason_code)
+  )
+    return false
+  const maximumAgeMs = BigInt(projection?.age_limit_ms ?? 0)
+  const decision = BigInt(projection?.decision_ms ?? 0)
+  const book = sample?.book
+  const levels = book ?? sample?.observed_levels
+  const bid = levels?.bid === undefined ? undefined : exact(levels.bid)
+  const tick = levels?.tick === undefined ? undefined : exact(levels.tick)
+  const trade = instant(sample?.trade_at)
+  const observed = instant(sample?.observed_at)
+  const qualifying = status !== "insufficient_evidence"
+  const ms = 1000000n
+  if (
+    q === undefined ||
+    id === undefined ||
+    (!sample && id !== null) ||
+    (sample &&
+      (observed === undefined ||
+        (sample.trade_at !== undefined && trade === undefined) ||
+        // Unsupported observations remain exact strings. Only a decision that
+        // used the trade price may require it to fit the pricing arithmetic.
+        (sample.price !== undefined && !/^(?:0+(?:\.[0-9]+)?|0*1(?:\.0+)?)$/.test(sample.price)) ||
+        (book && sample.observed_levels !== undefined) ||
+        (bid !== undefined && (bid <= 0n || bid >= unit)) ||
+        (tick !== undefined &&
+          (!tick ||
+            tick > unit ||
+            tick % priceStep !== 0n ||
+            (bid !== undefined && bid % tick !== 0n))) ||
+        (levels?.bid_size !== undefined) !== (bid !== undefined) ||
+        (levels?.source_ms !== undefined && !validMilliseconds(levels.source_ms)) ||
+        (levels?.received_ms !== undefined && !validMilliseconds(levels.received_ms)) ||
+        (levels?.bid_size !== undefined && !validSize(exact(levels.bid_size))) ||
+        (sample.side !== undefined && sample.side !== "BUY") ||
+        (sample.shares !== undefined && !/[1-9]/.test(sample.shares)) ||
+        (levels && sample.outcome_index !== 0 && sample.outcome_index !== 1) ||
+        (qualifying &&
+          (!id ||
+            !book ||
+            sample.stale ||
+            !sample.sample_size ||
+            !sample.transaction ||
+            !sample.condition ||
+            !sample.asset ||
+            sample.side !== "BUY" ||
+            !sample.shares ||
+            exact(sample.shares) > maxShares ||
+            exact(sample.shares) % tradeStep !== 0n ||
+            !sample.price ||
+            !exact(sample.price) ||
+            exact(sample.price) % tradeStep !== 0n ||
+            sample.outcome == null ||
+            !sample.outcome.trim() ||
+            !tick ||
+            book.ask_size === undefined ||
+            book.source_ms === undefined ||
+            book.received_ms === undefined ||
+            trade === undefined ||
+            trade > observed ||
+            // Receipt and source are provided in whole milliseconds. Neither
+            // orders the trade relative to the quote.
+            BigInt(book.received_ms) < trade / ms ||
+            book.received_ms < book.source_ms ||
+            BigInt(book.received_ms) * ms > observed ||
+            decision < observed / ms ||
+            decision - trade / ms > maximumAgeMs ||
+            decision - BigInt(book.source_ms) > maximumAgeMs ||
+            decision - BigInt(book.received_ms) > maximumAgeMs ||
+            (policy === "hold_to_resolution" &&
+              (bid === undefined || exact(book.bid_size) === 0n)))))) ||
+    (qualifying && !sample) ||
+    (status === "observed_fit") !== !!q
+  )
+    return false
+  if (!book) return true
+  const ask = exact(book.ask),
+    minimum = exact(book.minimum),
+    depth = exact(book.depth),
+    cost = exact(book.minimum_cost)
+  const stamp = instant(book.at)
+  if (
+    stamp === undefined ||
+    ask === 0n ||
+    ask >= unit ||
+    minimum === 0n ||
+    ask % priceStep !== 0n ||
+    !validSize(minimum) ||
+    !validSize(depth) ||
+    !validFee((ask * minimum) / unit, cost - (ask * minimum) / unit) ||
+    (bid !== undefined && bid >= ask) ||
+    (tick !== undefined && ask % tick !== 0n) ||
+    (book.source_ms !== undefined && stamp / ms !== BigInt(book.source_ms)) ||
+    (qualifying && (observed === undefined || stamp > observed)) ||
+    (book.ask_size !== undefined && exact(book.ask_size) !== depth)
+  )
+    return false
+  if (!qualifying) return true
+  const leader = exact(sample?.price)
+  const allowance = exact(entry)
+  if (!depth) return false
+  if (reason_code === "adverse") return ask > leader
+  if (ask > leader) return false
+  if (reason_code === "minimum") return cost > allowance
+  if (cost > allowance) return false
+  if (reason_code === "insufficient_depth") return depth < minimum
+  if (!q) return false
+  const shares = exact(q.requested_shares),
+    gross = exact(q.gross_usd),
+    fee = exact(q.assumed_fee_usd),
+    reserve = exact(q.reserve_usd)
+  // At cent-aligned allowances a further share step must exceed the allowance
+  // even before upward fee rounding. Otherwise the supplied request is undersized.
+  const nextGross = gross + (shareStep * ask) / unit
+  return (
+    sameTime(q.source_at, book.at) &&
+    exact(q.minimum_shares) === minimum &&
+    exact(q.ask_depth_shares) === depth &&
+    exact(q.ask_usd_per_share) === ask &&
+    shares >= minimum &&
+    depth >= minimum &&
+    shares % shareStep === 0n &&
+    gross * unit === shares * ask &&
+    validFee(gross, fee) &&
+    reserve === gross + fee &&
+    reserve <= allowance &&
+    nextGross * (unit + rate) > allowance * unit &&
+    cost <= reserve
+  )
+}

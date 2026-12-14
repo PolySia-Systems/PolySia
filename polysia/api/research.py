@@ -1,0 +1,147 @@
+"""Public observations and private research operations."""
+
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, Header, Query
+
+from polysia import (
+    discovery_data,
+    discovery_detail,
+    discovery_schema as store,
+    explore,
+    selection_review,
+    wallet_positions,
+)
+from polysia.api import models as m
+from polysia.api.boundary import ERRORS, Operation, operation
+from polysia.errors import Failure, WorkspaceError
+from polysia.preview import with_preview
+from polysia.research import DraftCreate, DraftEdit, PersistedDraft, SelectionReceipt
+
+router = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Research", "Browser"])
+
+
+public = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Research"])
+
+
+def rankings():
+    return explore.board
+
+
+def snapshot():
+    return store.workspace
+
+
+@router.get("/explore-board", **operation("exploreBoard", response_model=m.ResearchBoard))
+def board(query: Annotated[m.BoardQuery, Query()], load=Depends(rankings)):
+    return load(**query.model_dump(exclude_none=True))
+
+
+@router.get("/explore-wallet", **operation("exploreWallet", "capture", response_model=m.Standing))
+def standing(query: Annotated[m.StandingQuery, Query()]):
+    return explore.wallet(**query.model_dump(exclude_none=True))
+
+
+@router.get("/explore-detail", **operation("exploreDetail", response_model=m.Detail))
+def detail(
+    query: Annotated[m.DetailQuery, Query()],
+    identity: Annotated[Literal["1"], Header(alias="X-PolySia-Position-Identity")] = None,
+):
+    return discovery_detail.public_detail(
+        query.family, query.address, query.panel, query.cursor, position_identity=identity == "1"
+    )
+
+
+@router.get("/explore-search", **operation("exploreSearch", response_model=m.Search))
+def search(query: Annotated[m.SearchQuery, Query()]):
+    if not query.term.isprintable():
+        raise WorkspaceError(Failure.INVALID, "Enter a printable profile name.")
+    return explore.profile_search(query.term, query.cursor)
+
+
+@public.get("/leaderboard", **operation("leaderboard", response_model=m.Leaderboard))
+def leaderboard(query: Annotated[m.LeaderboardQuery, Query()]):
+    return discovery_data.leaderboard(query.period, query.cursor)
+
+
+@public.get("/trader", **operation("trader", response_model=m.Trader))
+def trader(query: Annotated[m.TraderQuery, Query()]):
+    return discovery_data.trader(query.address, query.period)
+
+
+@router.post(
+    "/research-shortlist", **operation("researchShortlist", "assessment", response_model=m.Shortlist)
+)
+def assess(
+    body: m.Compare,
+    illustrations: Annotated[Literal["1"], Header(alias="X-PolySia-Entry-Illustrations")] = None,
+):
+    return explore.shortlist(body.model_dump(), illustrations=illustrations == "1")
+
+
+@router.get("/workspace", **operation("workspace", response_model=m.Workspace))
+def workspace(load=Depends(snapshot)):
+    return load()
+
+
+@router.post("/selection", **operation("selection", "save", response_model=SelectionReceipt))
+def select(body: m.SaveSelection):
+    return store.save_observation(body.model_dump(exclude_unset=True))
+
+
+@router.post("/selection-edit", **operation("selectionEdit", "save", response_model=SelectionReceipt))
+def edit_selection(body: m.EditSelection):
+    return store.edit_selection(body.model_dump())
+
+
+@router.post("/selection-budget", **operation("selectionBudget", "save", response_model=SelectionReceipt))
+def save_decision(body: m.SaveDecision):
+    return store.save_budget_review(body.model_dump())
+
+
+@router.post("/settings", **operation("settings", "save", response_model=m.Settings))
+def change_settings(body: m.UpdateSettings):
+    return store.update_settings(body.model_dump(exclude_unset=True))
+
+
+@router.post("/preview", **operation("preview", "preview", response_model=m.Preview))
+def preview(body: DraftCreate | DraftEdit):
+    return {"preview": with_preview(body.model_dump())["preview"]}
+
+
+@router.post("/draft", **operation("draft", "save", response_model=PersistedDraft))
+def save_draft(body: m.CreateReviewedDraft | m.EditReviewedDraft):
+    draft = body.model_dump(exclude={"preview"})
+    if body.preview != with_preview(draft)["preview"]:
+        raise WorkspaceError(Failure.INVALID, "Review the current preview before saving.", "preview_changed")
+    return store.save_draft(draft)
+
+
+@router.get(
+    "/market-rules",
+    **operation(
+        "marketRules",
+        responses={
+            200: {"content": {"application/json": {"schema": {"$ref": "market-rules-v1.schema.json"}}}}
+        },
+    ),
+)
+def rules(query: Annotated[m.Market, Query()]):
+    return wallet_positions.market_rules(query.model_dump())
+
+
+@router.get(
+    "/selection-review",
+    **operation(
+        "selectionReview",
+        responses={
+            200: {
+                "content": {
+                    "application/json": {"schema": {"$ref": "../docs/api/selection-review-v1.schema.json"}}
+                }
+            }
+        },
+    ),
+)
+def review(query: Annotated[m.AddressQuery, Query()]):
+    return selection_review.review(query.address)

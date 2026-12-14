@@ -11,6 +11,7 @@ export function useDraftSave(
   input: Draft,
   drafts: Saved[],
   reviewed: Proposal | undefined,
+  invalidate: (intent: Proposal) => void,
   accept: (saved: Saved, message: string) => void
 ) {
   const client = useQueryClient()
@@ -58,6 +59,18 @@ export function useDraftSave(
           }
         } catch (error) {
           if (refused(error)) {
+            if (error instanceof Error && "reason" in error && error.reason === "preview_changed") {
+              invalidate(intent)
+              // A refused retry cannot settle an earlier interrupted attempt.
+              setOpen((old) =>
+                old.map((item) =>
+                  item.intent === intent
+                    ? { ...item, retry: false, conflict: true, message: error.message }
+                    : item
+                )
+              )
+              throw error
+            }
             if (!(error instanceof Error && "status" in error && error.status === 409)) throw error
             conflict = true
           }

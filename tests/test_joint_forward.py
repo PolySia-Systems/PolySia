@@ -38,7 +38,8 @@ def trade(i, side, wallet, when, depth, asset="11"):
 class Forward(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        foundation.initialize_schema()
+        from polysia.initialize import initialize_schema
+        initialize_schema()
 
     def setUp(self):
         self.clock = now_ms()
@@ -84,6 +85,21 @@ class Forward(unittest.TestCase):
         if side:
             self.feed[A] = [trade(self.clock, side, A, self.clock, depth)]
         return forward.poll(run, generation)
+
+    def test_partial_and_complete_readers_enforce_the_same_source_contract(self):
+        from polysia.shadow_public import ActivityUnavailable
+
+        valid = dict(trade(1, "BUY", A, self.clock, "5"), side="RESOLVE", payout="1", book=None)
+        malformed = trade(2, "SELL", A, self.clock, "5")
+        del malformed["book"]["bid_size"]
+        incomplete = trade(3, "SELL", A, self.clock, "5")
+        del incomplete["price"]
+        for rows in ([valid], [malformed], [incomplete]):
+            for partial in (True, False):
+                self.feed[A] = ActivityUnavailable(TimeoutError(), rows, self.clock, {}) if partial else rows
+                observed, _, _, _, issue = asyncio.run(forward.read_one(A, self.clock, {}))
+                self.assertEqual(observed, rows if rows == [valid] else [])
+                self.assertEqual(issue is not None, partial or rows != [valid])
 
     def test_one_reader_two_claims_restart_partial_sale_and_settlement(self):
         run, gen = self.new()

@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query"
 import { useEffect, useRef, useState } from "react"
-export { refused } from "@/platform/transport/read"
-import { connected } from "@/platform/transport/read"
+export { refused } from "@/platform/transport/client"
+import { connected } from "@/platform/transport/client"
 
 // Never let an offline first dispatch turn into a queued action on reconnect.
 export function useAction<I, O>(execute: (input: I) => Promise<O>) {

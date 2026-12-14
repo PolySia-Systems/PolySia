@@ -1,8 +1,9 @@
+import { standingFacts, rejection } from "./observations.ts"
 import { test, expect } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
-import type { Result as Workspace } from "../src/generated/workspace.cjs"
-import type { Result as Board } from "../src/generated/exploreBoard.cjs"
-import type { Request as Draft } from "../src/generated/draft.cjs"
+import type { WorkspaceResponse as Workspace } from "../src/generated/api/types.gen.ts"
+import type { ExploreBoardResponse as Board } from "../src/generated/api/types.gen.ts"
+import type { DraftData as Draft } from "../src/generated/api/types.gen.ts"
 
 const sample = "http://127.0.0.1:18791"
 // Deliberately isolated browser controls. Intercept every internal route, never claim storage effects here.
@@ -39,6 +40,7 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
             ...standing,
             source: "Polymarket Predictions Data API v2",
             rows: [wallet],
+            projection: standingFacts(pages[0], wallet, digest),
             address: wallet.address,
             observation_id: digest,
           },
@@ -66,6 +68,7 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
           label: "",
           saved_at: pages[0].observed_at,
           evidence: {
+            ...standingFacts(pages[0], pages[0].rows[0], digest),
             address,
             name,
             ...row,
@@ -112,6 +115,9 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
             results: addresses.map((address) => ({
               address,
               observation_id: null,
+              projection: null,
+              primary_reason: "No verified activity in this sample.",
+              reason_code: "unavailable",
               status: "insufficient_evidence",
               entry_quote: null,
               sample: null,
@@ -124,11 +130,14 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
         return route.fulfill({ json: { preview } })
       case "/api/draft": {
         writes++
-        if (writes === 1)
+        if (writes === 1) {
+          const json = rejection("draft", "Secret provider text must not appear")
           return route.fulfill({
             status: 403,
-            json: { error: "Secret provider text must not appear" },
+            headers: { "X-PolySia-Reference": json.diagnostic.reference },
+            json,
           })
+        }
         const input: Draft["body"] = req.postDataJSON()
         expect(input.address).toBe(pages[0].rows[0].address)
         expect(input.revision).toBe(0)

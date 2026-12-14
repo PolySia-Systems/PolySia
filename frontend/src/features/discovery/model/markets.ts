@@ -1,7 +1,7 @@
-import type { Result as ResearchBoard } from "@/generated/exploreBoard.cjs"
+import type { ExploreBoardResponse as ResearchBoard } from "@/generated/api/types.gen"
 import { hasVolume } from "@/domain/ranking"
 export { hasVolume }
-import { metricKeys } from "@/generated/metrics"
+import { metricKeys } from "@/domain/ranking"
 export { metricKeys }
 export type Board = ResearchBoard
 export type Trader = Board["rows"][number]
