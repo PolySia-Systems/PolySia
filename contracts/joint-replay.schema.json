@@ -81,7 +81,32 @@
           "unevaluatedProperties": false
         }
       },
-      "required": ["finished", "request", "config", "state"]
+      "required": ["finished", "request", "config", "state"],
+      "if": {
+        "type": "object",
+        "properties": {
+          "config": {
+            "type": "object",
+            "properties": {
+              "members": {
+                "type": "object",
+                "additionalProperties": {"type": "object", "properties": {"policy": {"const": "exit_on_later_sale"}}}
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "request": {
+            "type": "object",
+            "properties": {
+              "events": {"type": "array", "items": {"$ref": "polysia.openapi.json#/components/schemas/SalePolicyEvent"}}
+            }
+          }
+        }
+      }
     }
   ],
   "unevaluatedProperties": false,
@@ -103,7 +128,12 @@
         }
       ]
     },
-    "Tape": {"$ref": "polysia.openapi.json#/components/schemas/ReplayTape"},
+    "Tape": {
+      "allOf": [
+        {"type": "array", "items": {"$ref": "polysia.openapi.json#/components/schemas/AccountEvent"}},
+        {"$ref": "polysia.openapi.json#/components/schemas/ReplayTape"}
+      ]
+    },
     "Terms": {
       "type": "object",
       "properties": {

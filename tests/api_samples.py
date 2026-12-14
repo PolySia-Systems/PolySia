@@ -100,8 +100,10 @@ def examples(client):
             db, leader=leader, budget=Decimal(limit), entry=Decimal(limit),
             policy="exit_on_later_sale", source="replay", start_ms=START,
         )
-    shadow.replay(maximum, [buy, trade(4, "SELL", leader, START + 200, "15")])
+    sale = trade(4, "SELL", leader, START + 200, "15")
+    shadow.replay(maximum, [buy, sale])
     yield "oneSided", client.get("/api/run-export", params={"run": str(maximum)})
+    yield "salePeriod", client.get("/api/run-export", params={"run": str(maximum)} | DATES)
 
     large = [[str(uuid4()), 1] for _ in range(2)]
     for draft, _ in large:
@@ -117,6 +119,26 @@ def examples(client):
         yield name, step
         version = step.json()["current"]["version"]
     yield "largePeriod", client.get("/api/joint-period", params=account | DATES)
+
+    # A shared replay can mix an actionable sale with an ignored signal for another leader.
+    other = "0x" + uuid4().hex + "abcdef12"
+    save_selection(dict(name="Hold fixture", address=other))
+    hold = [str(uuid4()), 1]
+    save_draft(dict(id=hold[0], revision=0, address=other, name="Hold fixture",
+                    budget_usd="20.00", entry_usd="2.02", policy="hold_to_resolution"))
+    notice = trade(5, "SELL", other, START + 300, "5")
+    del notice["price"], notice["shares"]
+    mixed = dict(shared_account_id=str(uuid4()))
+    start = client.post("/api/joint-start", json=dict(mixed, cash="4.04", drafts=[drafts[0], hold],
+                                                      start_ms=START, tape=json.dumps([event, sale, notice])))
+    start.raise_for_status()
+    current = start.json()["current"]
+    for _ in range(5):
+        step = client.post("/api/joint-step", json=dict(mixed, step_id=str(uuid4()), version=current["version"]))
+        step.raise_for_status()
+        current = step.json()["current"]
+    yield "mixed", client.get("/api/joint-report", params=mixed)
+    yield "mixedPeriod", client.get("/api/joint-period", params=mixed | DATES)
 
 
 if __name__ == "__main__":

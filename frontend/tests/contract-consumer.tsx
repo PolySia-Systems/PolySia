@@ -110,3 +110,28 @@ export const oneSide: RunExportResponse["observations"][number]["event"]["book"]
 export const missingBidDepth: ReplayEvent["book"] = { ...clocks, bid: "0.49" }
 // @ts-expect-error An ask size cannot be paired with an unavailable price.
 export const missingAsk: typeof oneSide = { ...clocks, ask: null, ask_size: "1" }
+
+export function retainedSales(
+  report: Extract<RunExportResponse, { config: { policy: "exit_on_later_sale" } }>,
+  account: JointReportResponse
+) {
+  const terms = report.observations.map(({ event }) => {
+    if (event.side !== "SELL") return null
+    const price: string = event.price
+    const shares: string = event.shares
+    return [price, shares]
+  })
+  const events =
+    "events" in account.request
+      ? account.request.events
+      : "observations" in account.state
+        ? account.state.observations
+        : []
+  for (const event of events) {
+    if (event.side !== "SELL" || "sale_policy" in event) continue
+    const price: string = event.price
+    const shares: string = event.shares
+    terms.push([price, shares])
+  }
+  return terms
+}

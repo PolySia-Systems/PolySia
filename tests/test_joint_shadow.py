@@ -69,6 +69,27 @@ class JointReplay(unittest.TestCase):
             self.assertEqual(good.status_code, 200)
             self.assertEqual(good.json()["current"]["request"]["events"], [sale])
 
+    def test_sale_notices_cannot_override_the_frozen_member_policies(self):
+        sale = observation("notice", side="SELL")
+        hold = self.drafts()
+        mixed = self.drafts(policies=("hold_to_resolution", "exit_on_later_sale"))
+        for key in ("price", "shares"):
+            del sale[key]
+            account = uuid4()
+            joint.create(account, hold, "4.04", START, [sale])
+            report = joint.report(account)
+            frozen = report["request"]["events"][0]
+            self.assertEqual(frozen, dict(sale, sale_policy="hold_to_resolution"))
+            self.assertEqual(joint.create(account, hold, "4.04", START, [sale]), account)
+            self.assertEqual(joint.create(account, hold, "4.04", START, [frozen]), account)
+            self.assertEqual(joint.report(account), report)
+            for event in (sale, frozen):
+                blocked = uuid4()
+                with self.assertRaises(ValueError):
+                    joint.create(blocked, mixed, "4.04", START, [event])
+                with self.assertRaises(joint.SharedAccountMissing):
+                    joint.report(blocked)
+
     def test_identical_snapshots_have_distinct_control_authority(self):
         drafts = self.drafts()
         left, right = uuid4(), uuid4()

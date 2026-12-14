@@ -37,6 +37,16 @@
         "title": "AcceptedRequest",
         "type": "object"
       },
+      "AccountEvent": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/SalePolicyEvent"
+          },
+          {
+            "$ref": "#/components/schemas/IgnoredSale"
+          }
+        ]
+      },
       "Accounts": {
         "additionalProperties": false,
         "properties": {
@@ -1397,6 +1407,131 @@
           "current"
         ],
         "title": "ForwardReceipt",
+        "type": "object"
+      },
+      "IgnoredSale": {
+        "additionalProperties": false,
+        "description": "Frozen replay notice for a leader followed only by hold strategies.",
+        "properties": {
+          "activity_arrival_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "asset": {
+            "$ref": "#/components/schemas/OutcomeAsset"
+          },
+          "book": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShadowBook"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "book_issue": {
+            "minLength": 1,
+            "title": "Book Issue",
+            "type": "string"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/SourceId"
+          },
+          "leader": {
+            "$ref": "#/components/schemas/LeaderAddress"
+          },
+          "outcome_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Index"
+          },
+          "price": {
+            "$ref": "#/components/schemas/SourcePrice"
+          },
+          "reason": {
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "received_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "sale_policy": {
+            "const": "hold_to_resolution",
+            "title": "Sale Policy",
+            "type": "string"
+          },
+          "shares": {
+            "$ref": "#/components/schemas/SourceShares"
+          },
+          "side": {
+            "const": "SELL",
+            "title": "Side",
+            "type": "string"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "source_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "transaction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transaction"
+          },
+          "unsupported": {
+            "minLength": 1,
+            "title": "Unsupported",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "asset",
+          "leader",
+          "source_ms",
+          "received_ms",
+          "side",
+          "sale_policy"
+        ],
+        "title": "IgnoredSale",
         "type": "object"
       },
       "InitialCapacity": {
@@ -2848,6 +2983,141 @@
         "title": "RunReceipt",
         "type": "object"
       },
+      "SaleNotice": {
+        "additionalProperties": false,
+        "description": "A strategy holding through resolution can observe a sale with missing terms.",
+        "properties": {
+          "activity_arrival_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "asset": {
+            "$ref": "#/components/schemas/OutcomeAsset"
+          },
+          "book": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShadowBook"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "book_issue": {
+            "minLength": 1,
+            "title": "Book Issue",
+            "type": "string"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/SourceId"
+          },
+          "leader": {
+            "$ref": "#/components/schemas/LeaderAddress"
+          },
+          "outcome_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Index"
+          },
+          "price": {
+            "$ref": "#/components/schemas/SourcePrice"
+          },
+          "reason": {
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "received_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "shares": {
+            "$ref": "#/components/schemas/SourceShares"
+          },
+          "side": {
+            "const": "SELL",
+            "title": "Side",
+            "type": "string"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "source_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "transaction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transaction"
+          },
+          "unsupported": {
+            "minLength": 1,
+            "title": "Unsupported",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "asset",
+          "leader",
+          "source_ms",
+          "received_ms",
+          "side"
+        ],
+        "title": "SaleNotice",
+        "type": "object"
+      },
+      "SalePolicyEvent": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/SourceTrade"
+          },
+          {
+            "$ref": "#/components/schemas/SourceClock"
+          },
+          {
+            "$ref": "#/components/schemas/SourceResolution"
+          },
+          {
+            "$ref": "#/components/schemas/UnsupportedActivity"
+          }
+        ]
+      },
       "Sample": {
         "additionalProperties": false,
         "properties": {
@@ -3401,126 +3671,6 @@
         "title": "Shortlist",
         "type": "object"
       },
-      "SourceBuy": {
-        "additionalProperties": false,
-        "properties": {
-          "activity_arrival_ms": {
-            "$ref": "#/components/schemas/ReceiptTime"
-          },
-          "asset": {
-            "$ref": "#/components/schemas/OutcomeAsset"
-          },
-          "book": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ShadowBook"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "book_issue": {
-            "minLength": 1,
-            "title": "Book Issue",
-            "type": "string"
-          },
-          "condition": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Condition"
-          },
-          "detail": {
-            "title": "Detail",
-            "type": "string"
-          },
-          "id": {
-            "$ref": "#/components/schemas/SourceId"
-          },
-          "leader": {
-            "$ref": "#/components/schemas/LeaderAddress"
-          },
-          "outcome_index": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Outcome Index"
-          },
-          "price": {
-            "$ref": "#/components/schemas/SourcePrice"
-          },
-          "reason": {
-            "minLength": 1,
-            "title": "Reason",
-            "type": "string"
-          },
-          "received_ms": {
-            "$ref": "#/components/schemas/ReceiptTime"
-          },
-          "shares": {
-            "$ref": "#/components/schemas/SourceShares"
-          },
-          "side": {
-            "const": "BUY",
-            "title": "Side",
-            "type": "string"
-          },
-          "slug": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Slug"
-          },
-          "source_ms": {
-            "$ref": "#/components/schemas/ReceiptTime"
-          },
-          "transaction": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Transaction"
-          },
-          "unsupported": {
-            "minLength": 1,
-            "title": "Unsupported",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "asset",
-          "leader",
-          "source_ms",
-          "received_ms",
-          "price",
-          "shares",
-          "side"
-        ],
-        "title": "SourceBuy",
-        "type": "object"
-      },
       "SourceClock": {
         "additionalProperties": false,
         "properties": {
@@ -3645,16 +3795,10 @@
       "SourceEvent": {
         "anyOf": [
           {
-            "$ref": "#/components/schemas/SourceBuy"
+            "$ref": "#/components/schemas/AccountEvent"
           },
           {
-            "$ref": "#/components/schemas/SourceSignal"
-          },
-          {
-            "$ref": "#/components/schemas/SourceClock"
-          },
-          {
-            "$ref": "#/components/schemas/SourceResolution"
+            "$ref": "#/components/schemas/SaleNotice"
           }
         ]
       },
@@ -3821,8 +3965,9 @@
         "pattern": "^(?:[0-9]{1,9}(?:\\.[0-9]{1,8}0*)?|1000000000(?:\\.0+)?)$",
         "type": "string"
       },
-      "SourceSignal": {
+      "SourceTrade": {
         "additionalProperties": false,
+        "description": "Complete leader trade required for a purchase or a later-sale strategy.",
         "properties": {
           "activity_arrival_ms": {
             "$ref": "#/components/schemas/ReceiptTime"
@@ -3894,8 +4039,8 @@
           },
           "side": {
             "enum": [
-              "SELL",
-              "UNSUPPORTED"
+              "BUY",
+              "SELL"
             ],
             "title": "Side",
             "type": "string"
@@ -3937,9 +4082,11 @@
           "leader",
           "source_ms",
           "received_ms",
+          "price",
+          "shares",
           "side"
         ],
-        "title": "SourceSignal",
+        "title": "SourceTrade",
         "type": "object"
       },
       "Standing": {
@@ -4788,6 +4935,124 @@
           "error"
         ],
         "title": "Unready",
+        "type": "object"
+      },
+      "UnsupportedActivity": {
+        "additionalProperties": false,
+        "properties": {
+          "activity_arrival_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "asset": {
+            "$ref": "#/components/schemas/OutcomeAsset"
+          },
+          "book": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShadowBook"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "book_issue": {
+            "minLength": 1,
+            "title": "Book Issue",
+            "type": "string"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/SourceId"
+          },
+          "leader": {
+            "$ref": "#/components/schemas/LeaderAddress"
+          },
+          "outcome_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Index"
+          },
+          "price": {
+            "$ref": "#/components/schemas/SourcePrice"
+          },
+          "reason": {
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "received_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "shares": {
+            "$ref": "#/components/schemas/SourceShares"
+          },
+          "side": {
+            "const": "UNSUPPORTED",
+            "title": "Side",
+            "type": "string"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "source_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "transaction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transaction"
+          },
+          "unsupported": {
+            "minLength": 1,
+            "title": "Unsupported",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "asset",
+          "leader",
+          "source_ms",
+          "received_ms",
+          "side"
+        ],
+        "title": "UnsupportedActivity",
         "type": "object"
       },
       "Workspace": {

@@ -21,7 +21,7 @@ for (const line of readFileSync(0, "utf8").trim().split(/\r?\n/)) {
   checks[name] = check
 }
 
-assert.equal(Object.keys(examples).length, 21)
+assert.equal(Object.keys(examples).length, 24)
 const { lifetime, period, snapshot, forward, replay, matched, sharedPeriod, future } = examples
 assert.equal(lifetime.intents[0].result.status, "FILLED")
 assert.equal(lifetime.intents[1].result.suppressed, "pause")
@@ -78,6 +78,36 @@ for (const [name, event] of [
   }
   event.book = saved
 }
+
+const { salePeriod, mixed, mixedPeriod } = examples
+assert.equal(salePeriod.observations[1].event.side, "SELL")
+assert.equal(mixed.request.events[1].side, "SELL")
+assert.equal(mixed.request.events[2].sale_policy, "hold_to_resolution")
+assert.equal(mixedPeriod.period.decisions[2].observation.side, "SELL")
+assert.equal(mixedPeriod.period.decisions[4].observation.sale_policy, "hold_to_resolution")
+assert.equal(mixedPeriod.period.decisions[4].evidence.financial_effect, "none")
+for (const key of ["price", "shares"]) {
+  for (const name of ["oneSided", "salePeriod"])
+    reject(name, (record) => delete record.observations[1].event[key])
+  reject("forward", (data) => {
+    const event = data.state.observations[0]
+    event.side = "SELL"
+    delete event[key]
+  })
+  reject("mixed", (data) => delete data.request.events[1][key])
+  reject("mixedPeriod", (data) => delete data.period.decisions[2].observation[key])
+}
+reject("mixed", (data) => delete data.request.events[2].sale_policy)
+reject("mixedPeriod", (data) => (data.period.decisions[2].observation = mixed.request.events[2]))
+reject("replay", (data) => (data.request.events[0] = mixed.request.events[2]))
+reject("forward", (data) => (data.state.observations[0] = mixed.request.events[2]))
+reject("salePeriod", (data) => (data.observations[1].event = mixed.request.events[2]))
+const ignored = structuredClone(lifetime)
+const signal = ignored.observations[0].event
+signal.side = "SELL"
+delete signal.price
+delete signal.shares
+assert.ok(checks.lifetime(ignored))
 
 const { oneSided, requested, partial, largePeriod } = examples
 const [buy, sale] = oneSided.intents

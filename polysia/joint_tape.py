@@ -3,9 +3,9 @@
 from decimal import Decimal
 from uuid import UUID
 
-from polysia.strategy_policy import EXIT_ON_LATER_SALE
+from polysia.strategy_policy import EXIT_ON_LATER_SALE, HOLD_TO_RESOLUTION
 from polysia.pricing import number, timestamp
-from polysia.shadow_evidence import validate_replay
+from polysia.shadow_evidence import SaleNotice, validate_replay
 
 PRIORITY = ("Earliest receiver timestamp first. At equal receipt time, terminal evidence and clock "
             "precede buys, then ascending saved draft UUID, leader and source ID.")
@@ -26,9 +26,13 @@ def canonical_revisions(drafts):
 def canonical_request(drafts, cash, start_ms, events):
     revisions = canonical_revisions(drafts)
     capital = number(cash, maximum=Decimal(1000000), places=2)
-    validate_replay(events)
+    deliveries = validate_replay(events)
     unique, snapshots = {}, {}
-    for event in events:
+    for event, delivery in zip(events, deliveries, strict=True):
+        # A partial notice is never an actionable sale. Freeze its only possible
+        # policy in the digest and verify it against the actual members at creation.
+        if isinstance(delivery, SaleNotice):
+            event = dict(event, sale_policy=HOLD_TO_RESOLUTION)
         book = event.get("book")
         if book is not None:
             identity = (event["asset"], book["source_ms"])

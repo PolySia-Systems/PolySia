@@ -47,15 +47,6 @@
             "unevaluatedProperties": false
           }
         },
-        "observations": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {"event": {"$ref": "shadow-evidence.schema.json"}},
-            "required": ["event"],
-            "additionalProperties": false
-          }
-        },
         "intents": {
           "type": "array",
           "items": {
@@ -85,7 +76,39 @@
           }
         }
       },
-      "required": ["journal", "observations", "intents"]
+      "required": ["journal", "intents"],
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "config": {"type": "object", "properties": {"policy": {"const": "hold_to_resolution"}}, "required": ["policy"]},
+            "observations": {"type": "array", "items": {"$ref": "#/$defs/Observation"}}
+          },
+          "required": ["config", "observations"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "config": {"type": "object", "properties": {"policy": {"const": "exit_on_later_sale"}}, "required": ["policy"]},
+            "observations": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {"event": {"$ref": "polysia.openapi.json#/components/schemas/SalePolicyEvent"}},
+                "required": ["event"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["config", "observations"]
+        }
+      ]
+    },
+    "Observation": {
+      "type": "object",
+      "properties": {"event": {"$ref": "shadow-evidence.schema.json"}},
+      "required": ["event"],
+      "additionalProperties": false
     }
   }
 }

@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, AwareDatetime, BaseModel, Field, TypeAdapter, ValidationError
 
 from polysia.pricing import BOOK_PLACES, SIZE_PLACES, TRADE_PLACES, number
+from polysia.strategy_policy import HOLD_TO_RESOLUTION
 
 
 def price(value, places, *, zero=False):
@@ -138,14 +139,28 @@ class Delivery(BaseModel, strict=True, extra="forbid", hide_input_in_errors=True
     shares: SourceShares = None
 
 
-class SourceBuy(Delivery):
-    side: Literal["BUY"]
+class SourceTrade(Delivery):
+    """Complete leader trade required for a purchase or a later-sale strategy."""
+
+    side: Literal["BUY", "SELL"]
     price: SourcePrice
     shares: SourceShares
 
 
-class SourceSignal(Delivery):
-    side: Literal["SELL", "UNSUPPORTED"]
+class SaleNotice(Delivery):
+    """A strategy holding through resolution can observe a sale with missing terms."""
+
+    side: Literal["SELL"]
+
+
+class IgnoredSale(SaleNotice):
+    """Frozen replay notice for a leader followed only by hold strategies."""
+
+    sale_policy: Literal[HOLD_TO_RESOLUTION]
+
+
+class UnsupportedActivity(Delivery):
+    side: Literal["UNSUPPORTED"]
 
 
 class SourceClock(Delivery):
@@ -161,7 +176,9 @@ class SourceResolution(Delivery):
     resolved_at: ProviderTime | None = None
 
 
-type SourceEvent = SourceBuy | SourceSignal | SourceClock | SourceResolution
+type SalePolicyEvent = SourceTrade | SourceClock | SourceResolution | UnsupportedActivity
+type AccountEvent = SalePolicyEvent | IgnoredSale
+type SourceEvent = AccountEvent | SaleNotice
 
 
 def replay_event(event):
@@ -186,24 +203,25 @@ type ReplayTape = Annotated[
 ]
 
 _OBSERVATION = TypeAdapter(SourceEvent)
+_SALE_POLICY = TypeAdapter(SalePolicyEvent)
 _REPLAY = TypeAdapter(ReplayTape)
 
 
-def validate_observation(event):
+def validate_observation(event, *, sale_policy=False):
     try:
-        _OBSERVATION.validate_python(event)
+        (_SALE_POLICY if sale_policy else _OBSERVATION).validate_python(event)
     except ValidationError:
         raise ValueError("Invalid source observation. Check identity, clocks and decimal evidence.") from None
 
 
 def require_sale_terms(event):
     """Only strategies that can act on a sale require its price and quantity."""
-    if event["side"] == "SELL" and ("price" not in event or "shares" not in event):
-        raise ValueError("A later-sale strategy requires the leader sale price and shares.")
+    if event["side"] == "SELL":
+        validate_observation(event, sale_policy=True)
 
 
 def validate_replay(events):
     try:
-        _REPLAY.validate_python(events, strict=True)
+        return _REPLAY.validate_python(events, strict=True)
     except ValidationError:
         raise ValueError("Invalid replay. Check batch size, identities, clocks and decimal evidence.") from None

@@ -17,7 +17,7 @@ from polysia.public_identity import public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, quarantined_future_sale, remember_omitted_sale
 from polysia.pricing import MAX_DELAY_MS, number
 from polysia.shadow_cycle import resolution_conflict
-from polysia.shadow_evidence import require_sale_terms, validate_observation
+from polysia.shadow_evidence import validate_observation
 from polysia.shadow_store import ObsoletePoll, PollOwner, check_generation, now_ms, remaining_poll_ms, reserve_subscription_slots
 
 
@@ -129,8 +129,7 @@ async def read_one(leader, floor, lots):
         except shadow_public.ActivityUnavailable as exc:
             rows, clipped, received, resolutions, issue = exc.rows, False, exc.received, exc.resolutions, str(exc)
         for row in rows:
-            validate_observation(row)
-            require_sale_terms(row)
+            validate_observation(row, sale_policy=True)
         return rows, clipped, received, resolutions, issue
     except Exception as exc:
         return [], False, now_ms(), {}, type(exc).__name__

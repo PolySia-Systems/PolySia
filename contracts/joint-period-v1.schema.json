@@ -196,9 +196,39 @@
         "occurred_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
         "intent_id": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
         "evidence": {"$ref": "joint-replay.schema.json#/$defs/Posting"},
-        "observation": {"anyOf": [{"$ref": "shadow-evidence.schema.json"}, {"type": "null"}]}
+        "observation": {"anyOf": [{"$ref": "polysia.openapi.json#/components/schemas/AccountEvent"}, {"type": "null"}]}
       },
       "required": ["sequence", "kind", "member", "asset", "source_id", "occurred_ms", "intent_id", "evidence", "observation"],
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "evidence": {"type": "object", "properties": {"financial_effect": {"const": "reserve"}}},
+            "observation": {"$ref": "polysia.openapi.json#/components/schemas/SourceTrade"}
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "evidence": {"type": "object", "properties": {"financial_effect": {"const": "none"}}},
+            "observation": {"$ref": "polysia.openapi.json#/components/schemas/AccountEvent"}
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "evidence": {"type": "object", "properties": {"financial_effect": {"const": "resolve"}}},
+            "observation": {"$ref": "polysia.openapi.json#/components/schemas/SourceResolution"}
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "evidence": {"type": "object", "properties": {"financial_effect": {"enum": ["match", "cancel", "return", "dispute"]}}},
+            "observation": {"type": "null"}
+          }
+        }
+      ],
       "additionalProperties": false
     }
   }
