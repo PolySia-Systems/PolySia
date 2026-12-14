@@ -136,8 +136,9 @@ def restored_controls(marker, other):
     released = joint_shadow.control(forward, "release", expected=issued["forward"])
     issued["released"] = released["version"]
     if other:
+        before = joint_shadow.report(forward)
         stale(joint_forward.subscribe, forward, True, version=other["released"])
-        if joint_shadow.report(forward)["version"] != issued["released"]:
+        if joint_shadow.report(forward) != before:
             raise AssertionError("Stale subscription changed forward evidence.")
     joint_forward.subscribe(forward, True, expected=issued["released"])
     subscribed = joint_shadow.report(forward)
