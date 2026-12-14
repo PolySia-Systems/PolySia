@@ -17,7 +17,9 @@ RESEARCH = {"explore", "discovery_data", "discovery_detail", "selection_review",
 ADAPTERS = {"public_sdk", "public_books", "perps", "discovery_data", "discovery_detail", "explore", "wallet_positions",
             "watch_accounts", "shadow_public"}
 PROVIDER_CALLS = {"get_market", "get_order_book", "list_activity", "list_positions", "list_trader_leaderboard",
-                  "get_trader_leaderboard_standing", "get_public_profile", "AsyncPublicClient"}
+                  "get_trader_leaderboard_standing", "get_public_profile", "AsyncPublicClient",
+                  "get_portfolio_value", "get_resolutions", "get_user_stats", "get_user_pnl",
+                  "list_combo_activity", "list_combo_positions"}
 
 
 def violations(package):
@@ -26,9 +28,14 @@ def violations(package):
     targets = {"fastapi", "starlette", "rich", "granian"}
     roots = set()
     for module in graph.modules:
-        if not module.startswith(package.name + "."):
+        if module == package.name:
+            name = ""
+        elif module.startswith(package.name + "."):
+            name = module.removeprefix(package.name + ".")
+            # Importing any submodule also executes each containing initializer.
+            graph.add_import(importer=module, imported=module.rpartition(".")[0])
+        else:
             continue
-        name = module.removeprefix(package.name + ".")
         role = name.split(".")[0]
         if role in FINANCIAL:
             roots.add(module)
@@ -38,11 +45,19 @@ def violations(package):
         source = path / "__init__.py" if path.is_dir() else path.with_suffix(".py")
         for node in ast.walk(ast.parse(source.read_bytes())):
             if isinstance(node, (ast.ImportFrom, ast.Import)):
-                imports = [node.module or ""] if isinstance(node, ast.ImportFrom) else [a.name for a in node.names]
-                if any(i.startswith("opentelemetry.exporter") for i in imports):
+                if isinstance(node, ast.ImportFrom):
+                    if node.level:
+                        continue
+                    imports = [f"{node.module}.{alias.name}" for alias in node.names]
+                else:
+                    imports = [alias.name for alias in node.names]
+                if any(i == "opentelemetry.exporter" or i.startswith("opentelemetry.exporter.") for i in imports):
                     targets.add(module)
                 if role not in ADAPTERS and any(i.split(".")[0] in {"polymarket", "httpx"} for i in imports):
                     issues.append(f"{name}:{node.lineno} imports a provider outside its adapter")
+            if (role not in ADAPTERS and isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "search" and any(k.arg == "search_profiles" for k in node.keywords)):
+                issues.append(f"{name}:{node.lineno} searches a provider outside its adapter")
             if isinstance(node, ast.Attribute):
                 native = node.attr in {"submit_order", "submit_order_list"}
                 sdk = node.attr in {"place_limit_order", "place_market_order", "place_order", "post_order", "post_orders"}
@@ -106,8 +121,21 @@ class Architecture(unittest.TestCase):
         sources["helpers.nested"] = "def acquire(): pass"
         self.assertEqual(check_fixture(**sources), [])
 
+    def test_package_initializers_are_implicit_dependencies(self):
+        self.assertIn("fixture.shadow_worker -> fixture -> rich",
+                      check_fixture(shadow_worker="", __init__="import rich"))
+        source = {"shadow_worker": "import fixture.tasks.execute",
+                  "tasks.__init__": "from opentelemetry import exporter as telemetry",
+                  "tasks.execute": "def run(): pass"}
+        self.assertIn("fixture.shadow_worker -> fixture.tasks.execute -> fixture.tasks",
+                      check_fixture(**source))
+        source["tasks.__init__"] = "from opentelemetry import trace"
+        self.assertEqual(check_fixture(**source), [])
+
     def test_direct_and_qualified_external_violations(self):
         for source in ("import fixture.web", "from opentelemetry.exporter.otlp import x",
-                       "import rich", "import fastapi", "client.list_activity()", "import polymarket"):
+                       "from opentelemetry import exporter", "import rich", "import fastapi",
+                       "client.list_activity()", "client.get_user_stats()", "client.get_resolutions()",
+                       "client.search(q='test', search_profiles=True)", "import polymarket"):
             with self.subTest(source=source):
                 self.assertTrue(check_fixture(shadow_worker=source, web=""))
