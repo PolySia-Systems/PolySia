@@ -20,7 +20,7 @@ declare global {
         plan: Pick<typeof plan, "budget_usd" | "entry_usd"> & {
           policy: "hold_to_resolution" | "exit_on_later_sale"
         }
-      }) => Promise<unknown>
+      }) => Promise<import("../src/generated/api/types.gen.ts").ResearchShortlistResponse>
       compare: (record: Workspace["selections"][number]) => Promise<unknown>
     }
   }
@@ -408,11 +408,13 @@ test("quote, budget and capacity relationships through generated contracts", asy
         const fields = {
           ...budgetFacts(r.address, r.sample.observed_at, r.reason),
           reason_code:
-            r.status === "observed_fit"
-              ? "fit"
-              : r.status === "no_match"
-                ? "adverse"
-                : "missing_book",
+            "reason_code" in r
+              ? r.reason_code
+              : r.status === "observed_fit"
+                ? "fit"
+                : r.status === "no_match"
+                  ? "adverse"
+                  : "missing_book",
         }
         const projection = {
           ...fields,
@@ -480,6 +482,39 @@ test("quote, budget and capacity relationships through generated contracts", asy
   })
   for (const [json, ok] of [
     [result, true],
+    [{ ...result, results: [{ ...row, sample: { ...sample, price: "0.500000000" } }] }, true],
+    [{ ...result, results: [{ ...row, sample: { ...sample, price: "0.500000001" } }] }, false],
+    [
+      {
+        ...result,
+        results: [
+          {
+            ...row,
+            sample: { ...sample, book: { ...book, minimum_cost: "0.502500" } },
+            entry_quote: { ...quote, assumed_fee_usd: "0.024750", reserve_usd: "4.974750" },
+          },
+        ],
+      },
+      false,
+    ],
+    [
+      {
+        ...result,
+        results: [
+          {
+            ...row,
+            entry_quote: {
+              ...quote,
+              requested_shares: "2.00",
+              gross_usd: "1.00",
+              assumed_fee_usd: "0.010000",
+              reserve_usd: "1.010000",
+            },
+          },
+        ],
+      },
+      false,
+    ],
     ...timings,
     [
       { ...result, results: [{ ...row, sample: { ...sample, trade_at: "2026-12-01T09:59:59Z" } }] },
@@ -517,6 +552,8 @@ test("quote, budget and capacity relationships through generated contracts", asy
       { price: "0.10" },
       { outcome_index: 2 },
       { shares: "0" },
+      { shares: "0.500000001" },
+      { shares: "1000000001" },
       { transaction: "wrong" },
       { asset: "bad" },
       { condition: "wrong" },
@@ -569,7 +606,7 @@ test("quote, budget and capacity relationships through generated contracts", asy
           },
         ],
       },
-      true,
+      false,
     ],
     [
       {
@@ -594,7 +631,7 @@ test("quote, budget and capacity relationships through generated contracts", asy
         eligible: 0,
         excluded: 1,
       },
-      true,
+      false,
     ],
     [
       {
@@ -640,6 +677,39 @@ test("quote, budget and capacity relationships through generated contracts", asy
     ).toBe(ok)
   }
   const other = "0x" + "a".repeat(40)
+  const mixed = [
+    row,
+    {
+      ...row,
+      address: other,
+      observation_id: "8".repeat(64),
+      status: "insufficient_evidence",
+      reason_code: "unsupported_precision",
+      sample: { ...sample, price: "0.5000000000000000001" },
+      entry_quote: null,
+    },
+    {
+      ...row,
+      address: "0x" + "c".repeat(40),
+      observation_id: "9".repeat(64),
+      status: "insufficient_evidence",
+      reason_code: "depth",
+      sample: { ...sample, book: { ...book, depth: "0", ask_size: "0" } },
+      entry_quote: null,
+    },
+  ]
+  await page.route("**/api/research-shortlist", (r) =>
+    r.fulfill({
+      json: project({ ...result, considered: 3, unknown: 2, results: mixed }),
+    })
+  )
+  const observed = await page.evaluate(
+    ({ addresses, plan }) => window.probe.assess({ addresses, plan }),
+    { addresses: mixed.map((r) => r.address), plan }
+  )
+  expect(observed.results.map((r) => [r.status, r.sample?.price])).toEqual(
+    mixed.map((r) => [r.status, r.sample.price])
+  )
   for (const unique of [false, true]) {
     const results = [
       row,
@@ -1056,6 +1126,12 @@ test("exact UTF-8 bytes and only verified failures establish refusal", async ({ 
     { status: 409, json: problem, headers: { "X-PolySia-Reference": "2".repeat(32) } },
     { status: 403, body: "private-marker", contentType: "text/plain" },
     { status: 409, json: { ...problem, outcome: "unknown" } },
+    { status: 400, json: problem },
+    ...["ok", "cache_hit", "preview_changed", "timeout"].map((reason) => ({
+      status: 400,
+      json: { ...problem, diagnostic: { ...diagnostic, reason } },
+      headers: { "X-PolySia-Reference": reference },
+    })),
     { status: 409, json: problem, headers: { "X-PolySia-Reference": reference } },
   ]
   let sent = 0

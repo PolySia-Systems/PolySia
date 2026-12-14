@@ -147,13 +147,50 @@ test("a draft wallet and ordered comparison remain distinct across history and r
   await expect(page.getByRole("article")).toContainText(b.address)
   await expect(page.getByLabel("Draft name")).toHaveValue("Plan C")
 })
+test("an error carrying a success diagnostic cannot disprove a committed edit", async ({
+  page,
+}) => {
+  const { data } = await setup(page)
+  let writes = 0
+  await page.route("**/api/draft", async (r) => {
+    writes++
+    const body = r.request().postDataJSON()
+    data.drafts = [{ ...body, revision: body.revision + 1 }]
+    const problem = rejection("draft", "Rejected")
+    problem.diagnostic.reason = "ok"
+    await r.fulfill({
+      status: 400,
+      headers: { "X-PolySia-Reference": problem.diagnostic.reference },
+      json: problem,
+    })
+  })
+  await page.goto("/?tool=builder")
+  await button(page, "Reopen").click()
+  await page.getByLabel("Per entry · USD", { exact: true }).fill("7")
+  await button(page, "Preview draft").click()
+  const save = button(page, "Save inactive draft")
+  await save.click()
+  await expect(page.getByText(/Readback found the exact inactive draft/)).toBeVisible()
+  await expect(save).toBeDisabled()
+  expect(writes).toBe(1)
+})
+
 test("a verified changed preview preserves typed inputs and requires review again", async ({
   page,
 }) => {
   const { saved, writes } = await setup(page)
   const refusal = rejection("draft", "Preview changed")
   refusal.diagnostic.reason = "preview_changed"
-  await page.route("**/api/draft", (r) => r.fulfill({ status: 400, json: refusal }), { times: 1 })
+  await page.route(
+    "**/api/draft",
+    (r) =>
+      r.fulfill({
+        status: 400,
+        headers: { "X-PolySia-Reference": refusal.diagnostic.reference },
+        json: refusal,
+      }),
+    { times: 1 }
+  )
   await page.goto("/?tool=builder")
   await button(page, "Reopen").click()
   const entry = page.getByLabel("Per entry · USD", { exact: true })
@@ -889,7 +926,7 @@ for (const kind of ["standing", "budget"] as const) {
       else {
         await page.locator("summary").filter({ hasText: c.name }).click()
         await expect(page.getByLabel("Private note")).toBeVisible()
-        await expect(page.getByText(/detailed quote was not saved/)).toHaveCount(0)
+        await expect(page.getByText("Saved budget evidence")).toHaveCount(0)
       }
       correct = true
       await page.goBack()
@@ -900,9 +937,12 @@ for (const kind of ["standing", "budget"] as const) {
       ).toBeVisible()
       await button(page, "Research library").click()
       if (standing) await page.locator("summary").filter({ hasText: a.name }).click()
+      else await page.getByText("Recorded decision", { exact: true }).click()
       await expect(page.getByText(standing ? /100\.00/ : /4\.00 USD/)).toHaveCount(0)
       await expect(
-        page.getByText(standing ? /First saved standing/ : /detailed quote was not saved/).first()
+        page
+          .getByText(standing ? /First saved standing/ : /No entry quote for this decision/)
+          .first()
       ).toBeVisible()
       expect(writes).toBe(1)
     }
@@ -1123,7 +1163,12 @@ test("the first denied draft keeps keyboard recovery reachable on a phone", asyn
   const finish = Promise.withResolvers<void>()
   await page.route("**/api/draft", async (r) => {
     await finish.promise
-    await r.fulfill({ status: 415, json: rejection("draft", "Unsupported input") })
+    const json = rejection("draft", "Unsupported input")
+    await r.fulfill({
+      status: 415,
+      headers: { "X-PolySia-Reference": json.diagnostic.reference },
+      json,
+    })
   })
   await page.goto("/?tool=builder")
   await button(page, "Reopen").click()
@@ -1221,6 +1266,27 @@ test("a retained minimum must support the saved fit, independently for first and
     [impossible, impossible],
     [impossible, different],
     [different, impossible],
+    [fit, { ...different, sample: { ...sample, price: "0.500000001" } }],
+    [
+      fit,
+      {
+        ...different,
+        minimum_cost: "0.502500",
+        sample: { ...sample, book: { ...book, minimum_cost: "0.502500" } },
+        entry_quote: { ...fit.entry_quote, assumed_fee_usd: "0.024750", reserve_usd: "4.974750" },
+      },
+    ],
+    [fit, { ...rejected, sample, minimum_cost: fit.minimum_cost, reason_code: "adverse" as const }],
+    [
+      fit,
+      {
+        ...rejected,
+        sample,
+        minimum_cost: fit.minimum_cost,
+        reason_code: "insufficient_depth" as const,
+      },
+    ],
+    [fit, { ...rejected, sample, minimum_cost: fit.minimum_cost }],
   ]) {
     record.first_budget_review = first
     record.budget_review = latest
@@ -1233,8 +1299,21 @@ test("a retained minimum must support the saved fit, independently for first and
   await open()
   for (const detail of await page.getByText("Recorded decision", { exact: true }).all())
     await detail.click()
+  await expect(page.getByText("Saved ask · 0.5 USD/share · 5 shares available")).toBeVisible()
+  await expect(page.getByText(/9\.90 shares.*Modeled reserve 4\.999500 USD/)).toBeVisible()
+  await expect(page.getByText("No entry quote for this decision.")).toBeVisible()
   await expect(page.getByText("Minimum cost · 0.505000 USD")).toBeVisible()
   await expect(page.getByText("Minimum cost · 99990.00 USD")).toBeVisible()
+  record.budget_review = {
+    ...different,
+    status: "insufficient_evidence",
+    reason_code: "unsupported_precision",
+    sample: { ...sample, price: "0.5000000000000000001" },
+    entry_quote: null,
+  }
+  await open()
+  await page.getByText("Recorded decision", { exact: true }).last().click()
+  await expect(page.getByText("No entry quote for this decision.")).toBeVisible()
   record.budget_review = {
     ...different,
     ...seed,

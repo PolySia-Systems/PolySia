@@ -130,11 +130,14 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
         return route.fulfill({ json: { preview } })
       case "/api/draft": {
         writes++
-        if (writes === 1)
+        if (writes === 1) {
+          const json = rejection("draft", "Secret provider text must not appear")
           return route.fulfill({
             status: 403,
-            json: rejection("draft", "Secret provider text must not appear"),
+            headers: { "X-PolySia-Reference": json.diagnostic.reference },
+            json,
           })
+        }
         const input: Draft["body"] = req.postDataJSON()
         expect(input.address).toBe(pages[0].rows[0].address)
         expect(input.revision).toBe(0)

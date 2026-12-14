@@ -102,12 +102,17 @@ export function policy(cancel?: AbortSignal) {
     if (response && !response.ok && responseCheck(response.status)?.(error)) {
       const problem = error as import("@/generated/api/types.gen").Problem
       const reference = response.headers.get("X-PolySia-Reference")
+      const status = response.status
+      const { scope, reason } = problem.diagnostic
+      const rejection =
+        reason === "rejected" ||
+        (status === 400 && operation === "draft" && reason === "preview_changed")
       if (
-        (reference && reference !== problem.diagnostic.reference) ||
-        problem.diagnostic.scope !== operation
+        reference !== problem.diagnostic.reference ||
+        scope !== operation ||
+        (status < 500 && (status === 408 ? reason !== "timeout" : !rejection))
       )
         return new ReadError("The service returned an unverified response.")
-      const status = response.status
       const message =
         status === 400 && problem.diagnostic.reason === "preview_changed"
           ? "This preview is no longer current. Request a new preview and review it before saving."
@@ -123,7 +128,7 @@ export function policy(cancel?: AbortSignal) {
       return new ReadError(
         message + " Reference " + problem.diagnostic.reference,
         status,
-        problem.outcome === "refused" && status < 500 && status !== 408,
+        problem.outcome === "refused" && status < 500 && rejection,
         problem.diagnostic.reason
       )
     }
