@@ -1,6 +1,6 @@
 # Product interaction requirements
 
-Graphical qualification is open. The [Master Plan](../POLYSIA_MASTER_PLAN.md) owns product and quality gates. The [acceptance index](acceptance.md) records qualified core evidence by revision. Financial decisions, state, limits and authorization come from the [API contracts and their producers](architecture.md#workspace-api-contracts). Core evidence covers only the server behavior it exercises.
+Graphical qualification remains open under the [Master Plan](../POLYSIA_MASTER_PLAN.md). [Core evidence](acceptance.md) covers the server behavior tested at each revision. [API contracts and producers](architecture.md#workspace-api-contracts) own financial decisions, state, limits and authorization.
 
 ## Identity, discovery and continuity
 
@@ -64,6 +64,6 @@ Graphical qualification is open. The [Master Plan](../POLYSIA_MASTER_PLAN.md) ow
 
 ## Qualification
 
-Exercise real public discovery, saved research, inactive drafts, wallet evidence, independent Shadow, shared Forward and Replay, and authorized operations as offered. Verify the same genuine task at desktop and phone sizes, including keyboard and touch, visible focus, meaningful contrast, error recovery and preservation of user input. Ordinary controls require a target of at least 44 CSS pixels. Apply WCAG 2.2 AA to critical flows. Verify offered light, dark and system modes independently, including charts, focus and financial states.
+Run the same real task on desktop and phone for each offered flow. Cover public discovery, saved research, inactive drafts, wallet evidence, independent Shadow, shared Forward, Replay and authorized operations. Check keyboard, touch, visible focus, contrast, recovery and retained input. Require at least 44 CSS pixels for ordinary targets and WCAG 2.2 AA for critical flows. Test charts, focus and financial states in each offered light, dark and system mode.
 
-Use representative financial evidence, independently review actual rendered behavior against Q01 and A10, and record due human observations separately. Obtain owner approval before installing or propagating the new graphical release. Headless checks carry forward only for the unchanged server guarantees their evidence verifies.
+Independently review rendered financial scenarios against Q01 and A10. Record required human observations separately. Obtain owner approval before installation or propagation. Reuse headless evidence only for verified unchanged server guarantees.

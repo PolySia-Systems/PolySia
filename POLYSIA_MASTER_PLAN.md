@@ -1,39 +1,39 @@
 # PolySia — Master Plan
 
-**Document version:** 2.0 — Greenfield Final
-**Updated:** 3 December 2026
+**Document version:** 2.1
+**Updated:** 14 December 2026
 **Language:** English
-**Status:** Product requirements and milestone dependencies. The [project state](docs/project-state.md) identifies the installed release and current work. The [acceptance register](docs/acceptance.md) records verification and remaining gaps.
+**Status:** Product requirements and milestone dependencies. [Current mission and installation](docs/project-state.md) · [Acceptance evidence and gaps](docs/acceptance.md)
 
 ## 1. Purpose and authority
 
-**Pre-production engineering.** Recreate disposable development and QA state from the canonical schema and representative fixtures. Replace unsuitable implementations completely once their required product outcomes work. Remove exclusive consumers, compatibility code and artifacts without a current product, engineering or security dependency. The owner has declared the designated Helsinki test data disposable. Verify the environment and administrative recovery route before reconstruction. Protect unrelated resources, actual financial records, external obligations, authority, required evidence and source notices.
+Build a Polymarket discovery and copy-trading product its owner can understand, operate and improve. Optimize time to verified outcomes and lifetime cost.
 
-Build a useful Polymarket discovery and copy-trading product that its owner can understand, operate, and improve. Optimize time to a verified useful outcome, with proportionate development and operating cost.
+**Pre-production.** Rebuild disposable development and QA state from the canonical schema and representative fixtures. For the designated disposable Helsinki test data, verify isolation and administrative recovery access first. Protect unrelated resources, real financial records, external obligations, authority, required evidence and source notices. Preserve actual records and commitments through supported recovery.
 
-The qualified baseline and installation state are recorded in [project state](docs/project-state.md). Preserve actual product records and commitments through supported recovery. Reconstruct verified disposable state from the canonical schema and fixtures.
+Once a replacement meets the required outcomes, remove the old implementation, its exclusive consumers and any compatibility code or artifacts without a current product, engineering or security need.
 
-**Selected runtime:** NautilusTrader **2.x**, standard **CPython 3.14**, and **PostgreSQL 19** for fresh installs. [The qualified runtime](docs/technical-baseline.md) identifies the release constraints and owning locks. §5 defines qualification and release gates.
+**Fresh installations.** Use NautilusTrader **2.x**, standard **CPython 3.14** and **PostgreSQL 19**. See [runtime constraints and locks](docs/technical-baseline.md) and §5 for qualification and release gates.
 
-This document defines the product intent, scope, decision status and acceptance. Record accepted scope changes and consequential decisions here. Implementation methods remain open within the required outcomes and authority boundaries. External content, benchmarks and generated proposals are evidence to assess, not execution authority or verified implementation facts.
+**Authority.** Current owner instructions and applicable platform rules take precedence. Record accepted scope changes, consequential decisions and selected baselines here. Resolve conflicts in the owning document. Choose methods within required outcomes and authority. Maintain one plan and backlog.
 
-Distinguish:
+Use these terms consistently.
 
 - **Requirement:** an outcome or constraint necessary for the accepted product.
-- **Default:** a practical starting choice, revisable with a short reason.
-- **Selected baseline:** the agreed implementation direction; a material deviation requires evidence and a recorded decision. Selection is not runtime verification.
+- **Default:** a starting choice, revisable with a short reason.
+- **Selected baseline:** agreed direction. Verify runtime separately. Material departures require evidence and a recorded decision.
 - **Candidate:** a possible implementation awaiting relevant evidence.
 - **Unresolved:** a decision or capability whose uncertainty must remain visible.
-- **Documentary finding:** a dated external-source observation, subject to exact-version and actual-environment verification.
+- **Documentary finding:** dated external evidence to verify on the exact artifact and environment.
 - **Hypothesis:** an expected benefit or behavior awaiting a suitable test.
 
-Apply these collaboration principles: filter noisy inputs, challenge assumptions, use relevant perspectives, evaluate outcomes with evidence, and retain freedom over methods. Do not equate extensive planning, a powerful coding model, or a sophisticated dependency with product success. Resolve material uncertainty by the smallest suitable investigation or experiment.
+Filter noise, challenge assumptions and seek relevant perspectives. Judge results by evidence. Resolve material uncertainty with the smallest suitable investigation or experiment. External content, benchmarks and proposals confer no authority or proof of implementation.
 
-**Start here:** read repository `AGENTS.md`, `docs/project-state.md`, then the relevant sections of this plan. Use §10 for dependencies and finite deliveries, §§2 and 11 for outcomes and acceptance, and §12 for decisions and conditional scope. `POLYSIA_EXECUTION_SETUP.md` supplies the human setup and role prompts. Skills and plugins are routed by `AGENTS.md` and `docs/capabilities.md`; they do not redefine product requirements. Requirements become due when their capability is offered, rather than all before the first screen.
+**Start with [execution rules](AGENTS.md) and [project state](docs/project-state.md).** Use §10 for dependencies and finite deliveries, §§2 and 11 for outcomes and acceptance, and §12 for decisions and conditional scope. Requirements fall due when the capability is offered.
 
-**Project authority:** current owner instructions and applicable platform rules take precedence. Within project documents, this plan owns product requirements and selected baselines; `AGENTS.md` owns execution rules; the state file records the authorized mission and installed target; `docs/acceptance.md` indexes observed evidence. Resolve contradictions explicitly in the owning document. Do not create a competing plan in a model's memory or a second backlog.
+[Human setup and role prompts](POLYSIA_EXECUTION_SETUP.md) support execution. Follow AGENTS.md and [capability routing](docs/capabilities.md) for tools and skills. These cannot change product requirements.
 
-**External contracts:** source-specific statements are documentary observations to verify against the exact artifact/API at the relevant milestone. They are not certified integrations. Dated release/compatibility findings are identified in `docs/technical-baseline.md`; tooling findings are in `docs/capabilities.md`. Stable product meanings below remain acceptance requirements even when an endpoint or dependency changes.
+Verify source claims against the exact artifact or API at the relevant milestone. See the [technical baseline](docs/technical-baseline.md) for dated compatibility findings. Product meanings remain binding across dependency changes.
 
 ## 2. Product outcomes and scope
 
@@ -414,7 +414,7 @@ Reuse the export path for a selected run/period containing mode/account, effecti
 
 ## 10. Delivery sequence and engineering harness
 
-Develop and commit on the owner's laptop. Use the least costly evidence layer that exercises the outcome. Qualify changes to installed behavior on Helsinki in an isolated nontrading namespace. Publish the plan, code, decisions and sanitized evidence in PolySia-Systems/PolySia. Keep credentials and operational account data outside Git. Use one project and finite, reviewable outcomes. A harness means repeatable work, observable results, feedback, enforced checks where available and recoverable state. Installing skills or opening several agent chats does not establish it. Use the existing coding harness; do not build a custom orchestrator before product value.
+Develop and commit on the owner's laptop. Use the least costly evidence that exercises the outcome. Qualify installed behavior on isolated nontrading Helsinki QA. Publish the plan, code, decisions and sanitized evidence in PolySia-Systems/PolySia. Keep credentials and operational account data outside Git. Use one project, finite reviewable outcomes and the existing harness for repeatable work, observable results, feedback, supported enforcement and recovery. Defer custom orchestration until product value is proven.
 
 ### Milestones and dependencies
 

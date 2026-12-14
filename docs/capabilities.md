@@ -1,6 +1,6 @@
 # Capability discovery
 
-Use the [execution guide](../POLYSIA_EXECUTION_SETUP.md#assign-work) to determine authority and evidence for an assignment. The entries below are discovery candidates. Local availability and versions after the laptop reset are unverified. Use the [technical baseline](technical-baseline.md) for the retained locked runtime and native qualification tools.
+Check [assignment authority and evidence](../POLYSIA_EXECUTION_SETUP.md#assign-work) and the [locked runtime and qualification tools](technical-baseline.md). Treat the entries below as candidates. Confirm availability and versions on the actual laptop.
 
 | Capability | Candidate sources |
 | --- | --- |
@@ -9,4 +9,4 @@ Use the [execution guide](../POLYSIA_EXECUTION_SETUP.md#assign-work) to determin
 | Tooling to compare if relevant | [Playwright Test](https://github.com/microsoft/playwright), [oxlint](https://github.com/oxc-project/oxc), [Vite React plugin](https://github.com/vitejs/vite-plugin-react), axe-core Playwright |
 | Libraries to compare if relevant | React, React DOM, TypeScript, Vite, Tailwind CSS, Base UI, TanStack Table and Query, Recharts, Lucide, CVA, clsx, tailwind-merge, Hey API, Ajv standalone and ajv-formats |
 
-Discover actual tools and skills in the authorized environment when a decision is due. Verify current instructions, exact version compatibility, provenance, licenses and security boundaries before adoption. A connected Context7 service can help check version-specific documentation. Pin only selected dependencies and qualify them against a representative task and its failure recovery.
+At the point of use, check instructions, version compatibility, provenance, licenses and security boundaries. Use Context7 when connected for version-specific documentation. Pin selected dependencies only and qualify a representative task and recovery.

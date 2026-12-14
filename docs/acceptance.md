@@ -1,6 +1,6 @@
 # Acceptance and evidence
 
-[Master Plan §11](../POLYSIA_MASTER_PLAN.md#11-acceptance-and-evidence-record) owns the criteria. Below are the first due scope and observed limits. Use release-specific evidence for candidate implementation, independent acceptance, protected integration and owner installation.
+[Master Plan §11](../POLYSIA_MASTER_PLAN.md#11-acceptance-and-evidence-record) owns the criteria. Check evidence separately for implementation, independent acceptance, protected integration and owner installation.
 
 ## Requirement map
 
@@ -29,17 +29,16 @@
 | A18 | Execution continuity | M0 and every meaningful handoff | partial | Previously exercised fresh-context continuation and recovery apply to their recorded revisions. Independently exercise the new canonical path on the applicable candidate. |
 | A19 | Trusted acceptance and input boundaries | M0 harness; financial effect boundary before M4 | partial | Provider text remained outside authority in controlled checks; protected GitHub check and owner scope. Private consent and funded action remain separate gates. |
 
-
 ## Backend and API
 
-The [active assignment](project-state.md#current-source-and-continuation) requires the same installed behavior as [Research to draft](#research-to-draft). The [Repository check](../.github/workflows/ci.yml) and the draft PR own candidate-specific results.
+Preserve the [research to draft](#research-to-draft) journey for the [active assignment](project-state.md#current-source-and-continuation). See [Repository check](../.github/workflows/ci.yml) and [PR #59](https://github.com/PolySia-Systems/PolySia/pull/59) for candidate results.
 
 | Obligations | Reproducible checks |
 | --- | --- |
-| R09, R12, R23, R24 | [46 operation bindings and diagnostics](../tests/test_api.py), [real socket deadlines and disconnects](../tests/test_socket.py), [offline generation and client contracts](../frontend/tests/contracts.mjs), [independent Fetch consumer and lost reply](../frontend/tests/installed.spec.ts) |
-| R05, R12, R24 | [Provider precision and clocks](../tests/test_provider_contract.py), [concurrent reads](../tests/test_public_read_sharing.py), [retention and projection safety](../tests/test_research_decisions.py), [browser verification](../frontend/tests/boundary.spec.ts) |
-| A16, R09, R24 | [PostgreSQL and engine responses](../tests/api_samples.py) pass through FastAPI and the [published Ajv schemas](../frontend/tests/installed-contracts.mjs). Both exports, pending and completed decisions, exact fractional proceeds, the maximum buy request against limited depth, one-sided sales, shared-leader policies, posting attribution, residual depth, compact receipts and invalid variants are covered. |
-| A05, A12, A13, A17 | [Independent controls](../tests/test_shadow_cycle.py), [shared step recovery](../tests/test_joint_shadow.py), [wallet identity](../tests/test_watch_overview.py), [two restores of one archive](../tools/tests/recovery.py) with [stale and current controls](../tests/recovery_fixture.py), [protected dependencies](../tools/tests/test_operator_ownership.py) |
+| R09, R12, R23, R24 | [46 operation bindings and diagnostics](../tests/test_api.py), [socket deadlines and disconnects](../tests/test_socket.py), [shared errors, health 503 and client contracts](../frontend/tests/contracts.mjs), [independent Fetch and lost reply](../frontend/tests/installed.spec.ts) |
+| R05, R12, R24 | [Provider precision and clocks](../tests/test_provider_contract.py), [concurrent reads](../tests/test_public_read_sharing.py), [retention and projections](../tests/test_research_decisions.py), [browser verification](../frontend/tests/boundary.spec.ts), [observation identity](../frontend/tests/editing.spec.ts) |
+| A16, R09, R24 | [PostgreSQL and engine responses](../tests/api_samples.py) through FastAPI and [published Ajv schemas](../frontend/tests/installed-contracts.mjs). Both exports, pending and completed decisions, exact fractional proceeds, maximum buy against limited depth, one-sided sales, shared-leader policies, posting attribution, residual depth, compact receipts and invalid variants. |
+| A05, A12, A13, A17 | [Independent controls](../tests/test_shadow_cycle.py), [shared step recovery](../tests/test_joint_shadow.py), [wallet identity and lost replies](../tests/test_watch_overview.py), [import receipts and readback](../tools/tests/test_operator_output.py), [two restores of one archive](../tools/tests/recovery.py) with [stale and current controls](../tests/recovery_fixture.py), [protected dependencies](../tools/tests/test_operator_ownership.py) |
 | Change isolation | [Python graph](../tests/test_architecture.py), [browser ownership](../frontend/tests/architecture.mjs), [clean builds and consumer examples](../frontend/tests/contract-consumer.tsx) |
 
 ## Research to draft

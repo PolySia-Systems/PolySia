@@ -1,6 +1,6 @@
 # Diagnose the Shadow workspace
 
-Open the private Grafana loopback port reported by Quick Install or by the monitoring start command. The overview identifies the installed workspace and links to **Check PolySia health** on its loopback port. Select the affected revision when comparing counts or latency. Host counters and collector queues describe shared infrastructure. The readiness endpoint, operator status, workspace backup and Shadow journal remain available independently of Grafana. [Startup and recovery](../recovery.md)
+Open the Grafana loopback port reported by Quick Install or monitoring start. Check the workspace, select the affected revision and follow **Check PolySia health** for readiness. Host counters and collector queues describe shared infrastructure. Status, backup and the Shadow journal work independently. [Startup and recovery](../recovery.md#system-monitoring)
 
 | Question | Read and act |
 | --- | --- |
@@ -19,7 +19,7 @@ The provisioned alert **Workspace telemetry has stopped arriving** expects recen
 
 The installation has a single diagnostic organization and a private read gateway. Grant an expiring Viewer token for that installation and revoke it when the session ends. The credential belongs in the MCP process environment. Keep it out of command arguments, configuration stored in source control, and output. The qualified Grafana MCP v2.7.0 server offers stdio with `--disable-write --enabled-tools search,prometheus --usage-stats disabled`. Set `GRAFANA_URL` to the forwarded console and `GRAFANA_SERVICE_ACCOUNT_TOKEN` to the Viewer token. Use a protected launcher and an invocation-scoped MCP setting in the development harness. [Grafana MCP v2.7.0](https://github.com/grafana/mcp-grafana/releases/tag/v2.7.0)
 
-Search for `polysia-overview` by dashboard title, then use `query_prometheus` with `local-metrics`. Supply a short UTC window, whole-second RFC3339 timestamps ending in `Z`, and an explicit step. In the following query, replace both placeholders with the actual installed identities. An MCP Explore URL can contain the upstream default origin; use the protected forwarded console origin and retain the path and time parameters.
+Discover the enabled tools and search for `polysia-overview` by title. On `local-metrics`, use `query_prometheus` for `polysia_runtime_collecting_ratio` or the query below. Substitute the installed identities. Bound the window (for example `now-2m` to `now`). Use whole-second RFC3339 UTC timestamps ending in `Z` and an explicit step for range queries. Report interval, service, source revision and missing observations. Open Explore links on the protected forwarded origin, preserving path and time parameters.
 
 ```promql
 sum by (scope, reason) (
