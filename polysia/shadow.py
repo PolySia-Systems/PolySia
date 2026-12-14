@@ -100,18 +100,20 @@ def report(run_id, *, export=False, dates=None):
 def replay(run_id, events):
     from polysia.foundation import connect
     from polysia.shadow_cycle import observe, recover
-    from polysia.shadow_evidence import MAX_EVENTS, validate_observation
+    from polysia.shadow_evidence import MAX_EVENTS, require_sale_terms, validate_observation
     from polysia.shadow_store import read
 
     if not isinstance(events, list) or not 1 <= len(events) <= MAX_EVENTS:
-        raise ValueError("Supply a finite array of 1â€“64 observations")
-    for event in events:
-        validate_observation(event)
-    # Later reliable sales already in the same delivered batch can supersede an unsent entry.
+        raise ValueError(f"Supply a finite array of 1 to {MAX_EVENTS} observations")
     with connect() as db:
         cfg, _ = read(db, run_id)
     if cfg["source"] != "replay":
         raise ValueError("JSON replay is only available to replay runs")
+    for event in events:
+        validate_observation(event)
+        if cfg["policy"] == EXIT_ON_LATER_SALE:
+            require_sale_terms(event)
+    # Later reliable sales already in the same delivered batch can supersede an unsent entry.
     decisions = []
     for event in events:
         superseded = (cfg["policy"] == EXIT_ON_LATER_SALE and event.get("side") == "BUY" and any(

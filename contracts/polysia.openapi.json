@@ -90,6 +90,63 @@
         "title": "Activation",
         "type": "object"
       },
+      "AskOnlyBook": {
+        "additionalProperties": false,
+        "description": "Snapshot with only an ask.",
+        "properties": {
+          "ask": {
+            "$ref": "#/components/schemas/LevelPrice"
+          },
+          "ask_size": {
+            "$ref": "#/components/schemas/Depth"
+          },
+          "bid": {
+            "title": "Bid",
+            "type": "null"
+          },
+          "bid_size": {
+            "title": "Bid Size",
+            "type": "null"
+          },
+          "hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hash"
+          },
+          "minimum": {
+            "$ref": "#/components/schemas/Depth",
+            "not": {
+              "pattern": "^0+(?:\\.0+)?$",
+              "type": "string"
+            }
+          },
+          "received_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "source_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "tick": {
+            "$ref": "#/components/schemas/LevelPrice"
+          }
+        },
+        "required": [
+          "source_ms",
+          "received_ms",
+          "tick",
+          "minimum",
+          "ask",
+          "ask_size"
+        ],
+        "title": "AskOnlyBook",
+        "type": "object"
+      },
       "AssessedWallet": {
         "additionalProperties": false,
         "properties": {
@@ -191,6 +248,63 @@
           "projection"
         ],
         "title": "AssessedWallet",
+        "type": "object"
+      },
+      "BidOnlyBook": {
+        "additionalProperties": false,
+        "description": "Snapshot with only a bid.",
+        "properties": {
+          "ask": {
+            "title": "Ask",
+            "type": "null"
+          },
+          "ask_size": {
+            "title": "Ask Size",
+            "type": "null"
+          },
+          "bid": {
+            "$ref": "#/components/schemas/LevelPrice"
+          },
+          "bid_size": {
+            "$ref": "#/components/schemas/Depth"
+          },
+          "hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hash"
+          },
+          "minimum": {
+            "$ref": "#/components/schemas/Depth",
+            "not": {
+              "pattern": "^0+(?:\\.0+)?$",
+              "type": "string"
+            }
+          },
+          "received_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "source_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "tick": {
+            "$ref": "#/components/schemas/LevelPrice"
+          }
+        },
+        "required": [
+          "source_ms",
+          "received_ms",
+          "tick",
+          "minimum",
+          "bid",
+          "bid_size"
+        ],
+        "title": "BidOnlyBook",
         "type": "object"
       },
       "Book": {
@@ -653,6 +767,7 @@
         "type": "object"
       },
       "Depth": {
+        "description": "Shares available at a quoted level or minimum order size.",
         "maxLength": 80,
         "pattern": "^(?:[0-9]{1,9}(?:\\.[0-9]{1,2}0*)?|1000000000(?:\\.0+)?)$",
         "type": "string"
@@ -1141,6 +1256,63 @@
         "title": "EditSelection",
         "type": "object"
       },
+      "EmptyBook": {
+        "additionalProperties": false,
+        "description": "Snapshot with no quoted levels.",
+        "properties": {
+          "ask": {
+            "title": "Ask",
+            "type": "null"
+          },
+          "ask_size": {
+            "title": "Ask Size",
+            "type": "null"
+          },
+          "bid": {
+            "title": "Bid",
+            "type": "null"
+          },
+          "bid_size": {
+            "title": "Bid Size",
+            "type": "null"
+          },
+          "hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hash"
+          },
+          "minimum": {
+            "$ref": "#/components/schemas/Depth",
+            "not": {
+              "pattern": "^0+(?:\\.0+)?$",
+              "type": "string"
+            }
+          },
+          "received_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "source_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "tick": {
+            "$ref": "#/components/schemas/LevelPrice"
+          }
+        },
+        "required": [
+          "source_ms",
+          "received_ms",
+          "tick",
+          "minimum"
+        ],
+        "title": "EmptyBook",
+        "type": "object"
+      },
       "Forward": {
         "additionalProperties": false,
         "properties": {
@@ -1339,6 +1511,7 @@
         "type": "object"
       },
       "LevelPrice": {
+        "description": "Observed quote or tick in USD per share.",
         "maxLength": 80,
         "not": {
           "pattern": "^0+(?:\\.0+)?$",
@@ -1677,6 +1850,7 @@
         "type": "object"
       },
       "Payout": {
+        "description": "Terminal payout in USD per share, including zero.",
         "maxLength": 80,
         "pattern": "^(?:0+(?:\\.[0-9]{1,6}0*)?|0*1(?:\\.0+)?)$",
         "type": "string"
@@ -3146,85 +3320,20 @@
         "type": "object"
       },
       "ShadowBook": {
-        "additionalProperties": false,
-        "description": "Follower snapshot. Depth and minimum are in shares. Prices and tick are USD per share.",
-        "properties": {
-          "ask": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/LevelPrice"
-              },
-              {
-                "type": "null"
-              }
-            ]
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/TwoSidedBook"
           },
-          "ask_size": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Depth"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          {
+            "$ref": "#/components/schemas/BidOnlyBook"
           },
-          "bid": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/LevelPrice"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          {
+            "$ref": "#/components/schemas/AskOnlyBook"
           },
-          "bid_size": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Depth"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "hash": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Hash"
-          },
-          "minimum": {
-            "$ref": "#/components/schemas/Depth",
-            "not": {
-              "pattern": "^0+(?:\\.0+)?$",
-              "type": "string"
-            }
-          },
-          "received_ms": {
-            "$ref": "#/components/schemas/ReceiptTime"
-          },
-          "source_ms": {
-            "$ref": "#/components/schemas/ReceiptTime"
-          },
-          "tick": {
-            "$ref": "#/components/schemas/LevelPrice"
+          {
+            "$ref": "#/components/schemas/EmptyBook"
           }
-        },
-        "required": [
-          "source_ms",
-          "received_ms",
-          "tick",
-          "minimum"
-        ],
-        "title": "ShadowBook",
-        "type": "object"
+        ]
       },
       "Shortlist": {
         "additionalProperties": false,
@@ -3554,6 +3663,7 @@
         "type": "string"
       },
       "SourcePrice": {
+        "description": "Leader trade price in USD per share.",
         "maxLength": 80,
         "not": {
           "pattern": "^0+(?:\\.0+)?$",
@@ -3702,6 +3812,7 @@
         "type": "object"
       },
       "SourceShares": {
+        "description": "Number of shares in the leader trade.",
         "maxLength": 80,
         "not": {
           "pattern": "^0+(?:\\.0+)?$",
@@ -4505,6 +4616,63 @@
           "partial"
         ],
         "title": "Trader",
+        "type": "object"
+      },
+      "TwoSidedBook": {
+        "additionalProperties": false,
+        "description": "Snapshot with both observed levels. Zero depth is observable.",
+        "properties": {
+          "ask": {
+            "$ref": "#/components/schemas/LevelPrice"
+          },
+          "ask_size": {
+            "$ref": "#/components/schemas/Depth"
+          },
+          "bid": {
+            "$ref": "#/components/schemas/LevelPrice"
+          },
+          "bid_size": {
+            "$ref": "#/components/schemas/Depth"
+          },
+          "hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hash"
+          },
+          "minimum": {
+            "$ref": "#/components/schemas/Depth",
+            "not": {
+              "pattern": "^0+(?:\\.0+)?$",
+              "type": "string"
+            }
+          },
+          "received_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "source_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "tick": {
+            "$ref": "#/components/schemas/LevelPrice"
+          }
+        },
+        "required": [
+          "source_ms",
+          "received_ms",
+          "tick",
+          "minimum",
+          "ask",
+          "ask_size",
+          "bid",
+          "bid_size"
+        ],
+        "title": "TwoSidedBook",
         "type": "object"
       },
       "Unconfigured": {

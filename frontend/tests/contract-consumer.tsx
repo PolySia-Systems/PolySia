@@ -98,3 +98,15 @@ export const incompleteExport = (report: RunResponse): RunExportResponse => repo
 
 // @ts-expect-error Unsupported activity is observable but cannot start a replay.
 export const unsupported: ReplayEvent["side"] = "UNSUPPORTED"
+
+const clocks = { tick: "0.01", minimum: "1", source_ms: 1000, received_ms: 1001 }
+export const noQuote: ReplayEvent["book"] = { ...clocks, ask: null, bid_size: null }
+export const oneSide: RunExportResponse["observations"][number]["event"]["book"] = {
+  ...clocks,
+  ask: "0.50",
+  ask_size: "0",
+}
+// @ts-expect-error A quoted bid always has its depth.
+export const missingBidDepth: ReplayEvent["book"] = { ...clocks, bid: "0.49" }
+// @ts-expect-error An ask size cannot be paired with an unavailable price.
+export const missingAsk: typeof oneSide = { ...clocks, ask: null, ask_size: "1" }

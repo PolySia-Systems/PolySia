@@ -17,7 +17,7 @@ from polysia.public_identity import public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, quarantined_future_sale, remember_omitted_sale
 from polysia.pricing import MAX_DELAY_MS, number
 from polysia.shadow_cycle import resolution_conflict
-from polysia.shadow_evidence import validate_observation
+from polysia.shadow_evidence import require_sale_terms, validate_observation
 from polysia.shadow_store import ObsoletePoll, PollOwner, check_generation, now_ms, remaining_poll_ms, reserve_subscription_slots
 
 
@@ -121,12 +121,17 @@ def last_reader_ms(state, leader):
 
 async def read_one(leader, floor, lots):
     try:
-        rows, clipped, received, resolutions = await shadow_public.fetch(dict(leader=leader, policy=EXIT_ON_LATER_SALE), floor, lots)
+        try:
+            rows, clipped, received, resolutions = await shadow_public.fetch(
+                dict(leader=leader, policy=EXIT_ON_LATER_SALE), floor, lots
+            )
+            issue = None
+        except shadow_public.ActivityUnavailable as exc:
+            rows, clipped, received, resolutions, issue = exc.rows, False, exc.received, exc.resolutions, str(exc)
         for row in rows:
             validate_observation(row)
-        return rows, clipped, received, resolutions, None
-    except shadow_public.ActivityUnavailable as exc:
-        return exc.rows, False, exc.received, exc.resolutions, str(exc)
+            require_sale_terms(row)
+        return rows, clipped, received, resolutions, issue
     except Exception as exc:
         return [], False, now_ms(), {}, type(exc).__name__
 

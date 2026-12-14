@@ -177,7 +177,8 @@
     },
     "TradePrice": {
       "type": "string",
-      "pattern": "^0+\\.(?=[0-9]*[1-9])[0-9]{1,4}0*$",
+      "allOf": [{"$ref": "polysia.openapi.json#/components/schemas/LevelPrice"}],
+      "pattern": "^0+\\.",
       "description": "Strictly positive execution price below one USD, at most four significant fractional places."
     },
     "TradeSize": {

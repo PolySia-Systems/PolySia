@@ -57,6 +57,7 @@ class JointReplay(unittest.TestCase):
         with TestClient(application(), base_url=origin, headers={"origin": origin}) as client:
             for change in (dict(price=0.5), dict(price="-0.01"), dict(shares="-2.5"), dict(shares=False),
                            dict(extra=True), dict(book=dict(sale["book"], ask=1)), dict(book=dict(sale["book"], extra=0)),
+                           dict(book=dict(sale["book"], ask_size=None)), dict(book=dict(sale["book"], bid=None)),
                            dict(side="RESOLVE", payout="0.1234567"), dict(side="RESOLVE")):
                 with self.subTest(change=change):
                     tape = json.dumps([observation(), dict(sale, **change)])

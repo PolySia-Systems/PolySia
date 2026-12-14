@@ -54,7 +54,10 @@ class ShadowCycle(unittest.TestCase):
             public = create(db, leader=LEADER, budget=Decimal("20"), entry=Decimal("10"),
                             policy="hold_to_resolution", source="public", start_ms=START)
         before = [report(key, export=True) for key in (public, run)]
-        for change in (dict(price="-0.1"), dict(price=0.5), dict(shares=False), dict(extra=0)):
+        book = event("bad")["book"]
+        broken = [dict(book={k: v for k, v in book.items() if k != missing})
+                  for missing in ("ask", "ask_size", "bid", "bid_size")]
+        for change in (dict(price="-0.1"), dict(price=0.5), dict(shares=False), dict(extra=0), *broken):
             bad = event("bad", "SELL", **change)
             with self.assertRaises(ValueError):
                 observe(public, bad, source="public")

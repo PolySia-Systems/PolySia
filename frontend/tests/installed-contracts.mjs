@@ -43,6 +43,42 @@ function reject(name, change) {
   assert.equal(checks[name](damaged), false, name + " accepted " + change)
 }
 
+// A level is either quoted with its depth or unavailable. Missing and null both
+// represent absence. Zero depth is observable even when execution is impossible.
+const levels = [
+  [undefined, undefined, true],
+  [undefined, null, true],
+  [null, undefined, true],
+  [null, null, true],
+  ["0.50", "0", true],
+  ["0.50", undefined, false],
+  ["0.50", null, false],
+  [undefined, "1", false],
+  [null, "1", false],
+]
+for (const [name, event] of [
+  ["lifetime", lifetime.observations[0].event],
+  ["period", period.observations[0].event],
+  ["replay", replay.request.events[0]],
+  ["forward", forward.state.observations[0]],
+]) {
+  const saved = event.book
+  const { tick, minimum, received_ms, source_ms } = saved
+  for (const [ask, ask_size, validAsk] of levels) {
+    for (const [bid, bid_size, validBid] of levels) {
+      event.book = JSON.parse(
+        JSON.stringify({ tick, minimum, received_ms, source_ms, ask, ask_size, bid, bid_size })
+      )
+      assert.equal(
+        checks[name](examples[name]),
+        validAsk && validBid,
+        name + JSON.stringify(event.book)
+      )
+    }
+  }
+  event.book = saved
+}
+
 const { oneSided, requested, partial, largePeriod } = examples
 const [buy, sale] = oneSided.intents
 assert.equal(buy.intent.size, "9900990099.00")

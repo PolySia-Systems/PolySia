@@ -8,6 +8,7 @@ from uuid import uuid5
 from psycopg.types.json import Jsonb
 
 from polysia import joint_coverage
+from polysia.shadow_evidence import require_sale_terms
 from polysia.shadow_store import control_stamp
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, HOLD_TO_RESOLUTION
 from polysia.foundation import connect, required_package_version, validate_mode
@@ -84,23 +85,20 @@ def create(run, drafts, cash, start_ms, events, *, recorded=None, receipt=False)
         members = load_members(db, request["revisions"])
         if recorded and any(member["leader"] != origin["leader"] for member in members.values()):
             raise ValueError("Choose two drafts following the recorded wallet.")
-        sale_model = any(m["policy"] == EXIT_ON_LATER_SALE for m in members.values())
-        if sale_model:
-            for event in request["events"]:
-                if event["side"] == "SELL" and any(m["policy"] == EXIT_ON_LATER_SALE and m["leader"] == event["leader"]
-                                                   for m in members.values()):
-                    if "price" not in event or "shares" not in event:
-                        raise ValueError("A later-sale replay requires the leader sale price and shares.")
+        sale_leaders = {m["leader"] for m in members.values() if m["policy"] == EXIT_ON_LATER_SALE}
+        for event in request["events"]:
+            if event["leader"] in sale_leaders:
+                require_sale_terms(event)
         config = dict(mode="joint_shadow_replay", source="replay",
-                      evidence_model=DEPTH_EVIDENCE if sale_model else QUOTE_EVIDENCE,
-                      members=members, priority=SALE_PRIORITY if sale_model else PRIORITY,
+                      evidence_model=DEPTH_EVIDENCE if sale_leaders else QUOTE_EVIDENCE,
+                      members=members, priority=SALE_PRIORITY if sale_leaders else PRIORITY,
                       schedule=schedule(request, members), engine=f"NautilusTrader {required_package_version('nautilus-trader')}",
                       fee_model="1% of gross, rounded up to 0.000001 simulated USD",
                       settlement_model="Payout becomes spendable at the first event at least 60 seconds after receipt.",
                       valuation="Open shares are unmarked. Outcomes apply only to this replay.")
         config["snapshot_sha256"] = snapshot_digest(request, config)
         state = initial_state(start_ms, request["starting_cash_usd"], members)
-        if sale_model:
+        if sale_leaders:
             state["remaining_bids"] = {}
         db.execute("INSERT INTO shadow_shared_accounts VALUES (%s,%s,%s,%s)",
                    (run, Jsonb(request), Jsonb(config), Jsonb(state)))

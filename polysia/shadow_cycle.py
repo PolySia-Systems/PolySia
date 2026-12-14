@@ -11,7 +11,7 @@ from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.foundation import connect, validate_mode
 from polysia.public_identity import public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, ordinary_room, quarantined_future_sale, remember_omitted_sale
-from polysia.shadow_evidence import validate_observation
+from polysia.shadow_evidence import require_sale_terms, validate_observation
 from polysia.shadow_store import PollOwner, append, check_control, check_generation, control_version, now_ms, read, save
 
 from polysia.pricing import SIZE_PLACES, MAX_DELAY_MS, MAX_INTENTS, executable_price, fee, fixed_entry, number, timestamp
@@ -191,6 +191,8 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
         check_generation(state, generation)
         if cfg["source"] != source or cfg["leader"] != event["leader"]:
             raise ValueError("Input source or leader differs from run snapshot")
+        if cfg["policy"] == EXIT_ON_LATER_SALE:
+            require_sale_terms(event)
         if side == "RESOLVE" and cfg["policy"] == EXIT_ON_LATER_SALE:
             issue = terminal_identity_issue(event, state["lots"].get(asset))
             if issue:

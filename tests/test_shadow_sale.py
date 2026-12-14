@@ -46,6 +46,21 @@ class LaterSale(unittest.TestCase):
                 patch("polysia.shadow_public.fetch", return_value=([trade_event], False, when, {})):
             return poll(run)["decisions"][0]
 
+    def test_sale_terms_are_required_before_an_actionable_batch_can_write(self):
+        run = self.new()
+        ignored = self.new(policy="hold_to_resolution")
+        before = report(run, export=True)
+        for missing in ("price", "shares"):
+            sale = trade(2, "SELL")
+            del sale[missing]
+            with self.subTest(missing=missing):
+                with self.assertRaises(ValueError):
+                    replay(run, [trade(1, "BUY"), sale])
+                with self.assertRaises(ValueError):
+                    observe(run, sale)
+                self.assertEqual(report(run, export=True), before)
+        self.assertIn("policy holds", observe(ignored, sale))
+
     def test_native_held_quantity_partial_exit_retry_and_settlement(self):
         run = self.new("public")
         def act(event):

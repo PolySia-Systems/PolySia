@@ -3,7 +3,7 @@
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, AwareDatetime, BaseModel, Field, TypeAdapter, ValidationError, model_validator
+from pydantic import AfterValidator, AwareDatetime, BaseModel, Field, TypeAdapter, ValidationError
 
 from polysia.pricing import BOOK_PLACES, SIZE_PLACES, TRADE_PLACES, number
 
@@ -20,6 +20,7 @@ def quantity(value, places, *, zero=False):
 
 _AWARE = TypeAdapter(AwareDatetime)
 MAX_EVENTS = 64
+_NONZERO = {"not": {"type": "string", "pattern": r"^0+(?:\.0+)?$"}}
 
 
 def instant(value):
@@ -36,31 +37,36 @@ type ProviderTime = Annotated[
                json_schema_extra={"format": "date-time"}), AfterValidator(instant)
 ]
 type SourcePrice = Annotated[
-    str, Field(pattern=r"^(?:0+\.[0-9]{1,8}0*|0*1(?:\.0+)?)$", max_length=80,
-               json_schema_extra={"not": {"type": "string", "pattern": r"^0+(?:\.0+)?$"}}),
+    str, Field(description="Leader trade price in USD per share.",
+               pattern=r"^(?:0+\.[0-9]{1,8}0*|0*1(?:\.0+)?)$", max_length=80,
+               json_schema_extra=_NONZERO),
     AfterValidator(lambda v: price(v, TRADE_PLACES)),
 ]
 type SourceShares = Annotated[
-    str, Field(pattern=r"^(?:[0-9]{1,9}(?:\.[0-9]{1,8}0*)?|1000000000(?:\.0+)?)$", max_length=80,
-               json_schema_extra={"not": {"type": "string", "pattern": r"^0+(?:\.0+)?$"}}),
+    str, Field(description="Number of shares in the leader trade.",
+               pattern=r"^(?:[0-9]{1,9}(?:\.[0-9]{1,8}0*)?|1000000000(?:\.0+)?)$", max_length=80,
+               json_schema_extra=_NONZERO),
     AfterValidator(lambda v: quantity(v, TRADE_PLACES)),
 ]
 type Payout = Annotated[
-    str, Field(pattern=r"^(?:0+(?:\.[0-9]{1,6}0*)?|0*1(?:\.0+)?)$", max_length=80),
+    str, Field(description="Terminal payout in USD per share, including zero.",
+               pattern=r"^(?:0+(?:\.[0-9]{1,6}0*)?|0*1(?:\.0+)?)$", max_length=80),
     AfterValidator(lambda v: price(v, 6, zero=True)),
 ]
 type LevelPrice = Annotated[
-    str, Field(pattern=r"^(?:0+\.[0-9]{1,4}0*|0*1(?:\.0+)?)$", max_length=80,
-               json_schema_extra={"not": {"type": "string", "pattern": r"^0+(?:\.0+)?$"}}),
+    str, Field(description="Observed quote or tick in USD per share.",
+               pattern=r"^(?:0+\.[0-9]{1,4}0*|0*1(?:\.0+)?)$", max_length=80,
+               json_schema_extra=_NONZERO),
     AfterValidator(lambda v: price(v, BOOK_PLACES)),
 ]
 type Depth = Annotated[
-    str, Field(pattern=r"^(?:[0-9]{1,9}(?:\.[0-9]{1,2}0*)?|1000000000(?:\.0+)?)$", max_length=80),
+    str, Field(description="Shares available at a quoted level or minimum order size.",
+               pattern=r"^(?:[0-9]{1,9}(?:\.[0-9]{1,2}0*)?|1000000000(?:\.0+)?)$", max_length=80),
     AfterValidator(lambda v: quantity(v, SIZE_PLACES, zero=True)),
 ]
 
 
-class ShadowBook(BaseModel, strict=True, extra="forbid"):
+class BookSnapshot(BaseModel, strict=True, extra="forbid"):
     """Follower snapshot. Depth and minimum are in shares. Prices and tick are USD per share."""
 
     source_ms: ReceiptTime
@@ -68,19 +74,48 @@ class ShadowBook(BaseModel, strict=True, extra="forbid"):
     tick: LevelPrice
     minimum: Annotated[
         Depth, AfterValidator(lambda v: quantity(v, SIZE_PLACES)),
-        Field(json_schema_extra={"not": {"type": "string", "pattern": r"^0+(?:\.0+)?$"}}),
+        Field(json_schema_extra=_NONZERO),
     ]
     hash: str | None = None
-    bid: LevelPrice | None = None
-    ask: LevelPrice | None = None
-    bid_size: Depth | None = None
-    ask_size: Depth | None = None
 
-    @model_validator(mode="after")
-    def paired(self):
-        if (self.bid is None) != (self.bid_size is None) or (self.ask is None) != (self.ask_size is None):
-            raise ValueError("Incomplete price and size in book snapshot")
-        return self
+
+class BidLevel(BookSnapshot):
+    bid: LevelPrice
+    bid_size: Depth
+
+
+class AskLevel(BookSnapshot):
+    ask: LevelPrice
+    ask_size: Depth
+
+
+class NoBid(BookSnapshot):
+    bid: None = None
+    bid_size: None = None
+
+
+class NoAsk(BookSnapshot):
+    ask: None = None
+    ask_size: None = None
+
+
+class TwoSidedBook(BidLevel, AskLevel):
+    """Snapshot with both observed levels. Zero depth is observable."""
+
+
+class BidOnlyBook(BidLevel, NoAsk):
+    """Snapshot with only a bid."""
+
+
+class AskOnlyBook(NoBid, AskLevel):
+    """Snapshot with only an ask."""
+
+
+class EmptyBook(NoBid, NoAsk):
+    """Snapshot with no quoted levels."""
+
+
+type ShadowBook = TwoSidedBook | BidOnlyBook | AskOnlyBook | EmptyBook
 
 
 class Delivery(BaseModel, strict=True, extra="forbid", hide_input_in_errors=True):
@@ -159,6 +194,12 @@ def validate_observation(event):
         _OBSERVATION.validate_python(event)
     except ValidationError:
         raise ValueError("Invalid source observation. Check identity, clocks and decimal evidence.") from None
+
+
+def require_sale_terms(event):
+    """Only strategies that can act on a sale require its price and quantity."""
+    if event["side"] == "SELL" and ("price" not in event or "shares" not in event):
+        raise ValueError("A later-sale strategy requires the leader sale price and shares.")
 
 
 def validate_replay(events):
