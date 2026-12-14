@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Identity, WalletAddress } from "@/financial/identity"
-import { MetricValue } from "@/financial/values"
+import { MetricValue, QuoteCost } from "@/financial/values"
 import { observationTime } from "@/platform/format/time"
 import { policies } from "@/domain/strategy"
 import type { Saved, useBookmark } from "../state/use-library"
@@ -147,13 +147,25 @@ export function BookmarkView({
                           ? "Minimum cost unavailable"
                           : "Minimum cost · " + item.minimum_cost + " USD"}
                       </p>
+                      {item.entry_quote ? (
+                        <>
+                          <p>
+                            Saved ask · {item.entry_quote.ask_usd_per_share} USD/share ·{" "}
+                            {item.entry_quote.ask_depth_shares} shares available
+                          </p>
+                          <QuoteCost quote={item.entry_quote} zone={zone} />
+                        </>
+                      ) : (
+                        <p>No entry quote for this decision.</p>
+                      )}
+                      <p>Assessed {at(new Date(item.decision_ms).toISOString())}</p>
                       <p>{item.source}</p>
                       <code>{item.observation_id}</code>
                     </details>
                   </div>
                 ) : null
               )}
-              <p>The detailed quote was not saved. A new assessment uses new observations.</p>
+              <p>These are historical observations. Reassess to check current conditions.</p>
             </div>
           )}
         </>

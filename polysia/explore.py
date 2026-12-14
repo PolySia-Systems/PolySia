@@ -16,7 +16,7 @@ from polymarket.models.data.activity import TradeActivity
 from polysia import discovery_data as data, discovery_schema as store, public_books
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES
 from polysia.shadow_capacity import entry_capacity, sale_capacity
-from polysia.pricing import PriceIssue, number, milliseconds, MAX_DELAY_MS, MAX_INTENTS, executable_price, fee, fixed_entry
+from polysia.pricing import MAX_AMOUNT, SIZE_PLACES, PriceIssue, number, milliseconds, MAX_DELAY_MS, MAX_INTENTS, executable_price, fee, fixed_entry
 from polysia.public_identity import public_trade_key, decimal_text
 from polysia.errors import Failure, WorkspaceError
 
@@ -147,6 +147,12 @@ def market_sample(address,policy):
             return dict(sample,reason="No supported binary buy in the ten most recent wallet activity rows.")
         trade = dict(transaction=str(buy.transaction_hash),side=str(buy.side),asset=str(buy.asset_id),
                      shares=decimal_text(buy.shares),price=decimal_text(buy.price))
+        # A provider Decimal may be negative or outside the bounded plain
+        # representation. Reject just that wallet before caching or capturing it.
+        for value, maximum in ((trade["price"], Decimal(1)), (trade["shares"], MAX_AMOUNT)):
+            if (not isinstance(value, str) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", value)
+                    or not 0 < Decimal(value) <= maximum):
+                raise UnexpectedResponseError("Invalid sampled trade amount.")
         if not public_trade_key(trade):
             return dict(sample,reason="The participant buy lacks a supported source identity.")
         sample.update(trade,market=buy.title,trade_at=buy.timestamp.isoformat(),
@@ -263,6 +269,7 @@ def evaluate_sample(sample,entry,policy,now):
 
 
 def assess_entry(sample,entry,policy,now):
+    number(sample["shares"])
     book = sample["book"]
     trade_ms = milliseconds(datetime.fromisoformat(sample["trade_at"]))
     limit,reason = executable_price(dict(side="BUY",received_ms=now,source_ms=trade_ms,price=sample["price"]),
@@ -272,8 +279,8 @@ def assess_entry(sample,entry,policy,now):
         return "no_match", "The sampled ask exceeded the leader's buy price.", None, "adverse"
     if reason:
         return "insufficient_evidence", str(reason), None, reason.name.lower()
-    minimum = number(book["minimum"], places=2, zero=True)
-    depth = number(book["depth"], places=2, zero=True)
+    minimum = number(book["minimum"], places=SIZE_PLACES, zero=True)
+    depth = number(book["depth"], places=SIZE_PLACES, zero=True)
     if not minimum or not depth:
         return "insufficient_evidence", "Missing positive executable depth or order minimum.", None, "depth"
     size,reserve = fixed_entry(Decimal(entry),limit)
@@ -317,7 +324,8 @@ def shortlist(body, *, illustrations=False):
         try:
             sample = market_sample(address,policy)
         except WorkspaceError as error:
-            return dict(address=address,status="insufficient_evidence",reason=str(error),primary_reason=str(error),reason_code="unavailable",sample=None,observation_id=None,projection=None,
+            return dict(address=address,status="insufficient_evidence",reason=str(error),primary_reason=str(error),reason_code="invalid" if error.kind is Failure.INCOMPATIBLE else "unavailable",
+                        sample=None,observation_id=None,projection=None,
                         entry_quote=None)
         now = milliseconds(datetime.now(UTC))
         status,reason,quote,code,primary = evaluate_sample(sample,entry,policy,now)

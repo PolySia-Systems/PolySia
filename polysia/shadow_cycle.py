@@ -13,7 +13,7 @@ from polysia.public_identity import public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, ordinary_room, quarantined_future_sale, remember_omitted_sale
 from polysia.shadow_store import PollOwner, append, check_control, check_generation, control_version, now_ms, read, save
 
-from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS, executable_price, fee, fixed_entry, number, timestamp
+from polysia.pricing import SIZE_PLACES, MAX_DELAY_MS, MAX_INTENTS, executable_price, fee, fixed_entry, number, timestamp
 
 D = Decimal
 MAX_OBSERVATIONS = 512
@@ -431,7 +431,7 @@ def decide(db, run_id, cfg, state, event, superseded):
     limit, reason = executable_price(event, book, one_sided=sale_trigger)
     if reason:
         return reason
-    minimum = number(book["minimum"], places=2)
+    minimum = number(book["minimum"], places=SIZE_PLACES)
     if db.execute("SELECT 1 FROM shadow_intents WHERE run_id=%s AND asset=%s "
                   "AND intent->'book'->>'source_ms'=%s AND NOT(coalesce(result, '{}'::jsonb) ? 'suppressed')",
                   (run_id, asset, str(book["source_ms"]))).fetchone():

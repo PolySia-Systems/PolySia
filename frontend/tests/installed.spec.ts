@@ -323,7 +323,26 @@ test("ordered research survives a denied save and a committed create with a lost
   await button("Research library").click()
   const summary = page.locator("summary").filter({ hasText: "Aspen" })
   await summary.click()
-  await expect(page.getByText(/The detailed quote was not saved/)).toBeVisible()
+  const checkQuotes = async () => {
+    const receipts = page.getByText("Recorded decision", { exact: true }).locator("..")
+    await expect(receipts).toHaveCount(2)
+    for (const [i, decision] of [changed.first_budget_review, changed.budget_review].entries()) {
+      const q = decision?.entry_quote
+      if (!q) throw Error("Expected both retained Aspen quotes")
+      const receipt = receipts.nth(i)
+      await receipt.locator("summary").click()
+      await expect(receipt).toContainText(
+        "Saved ask · " +
+          q.ask_usd_per_share +
+          " USD/share · " +
+          q.ask_depth_shares +
+          " shares available"
+      )
+      await expect(receipt).toContainText("Modeled reserve " + q.reserve_usd + " USD")
+      await expect(receipt).toContainText(decision.observation_id)
+    }
+  }
+  await checkQuotes()
   await button("Check for change").click()
   await expect(page.getByText(/no new standing observation|same numerical PnL rank/)).toBeVisible()
   const note = page.getByLabel("Private note")
@@ -380,7 +399,7 @@ test("ordered research survives a denied save and a committed create with a lost
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark")
   await summary.click()
   await expect(note).toHaveValue("Synthetic research note")
-  await expect(page.getByText(/The detailed quote was not saved/)).toBeVisible()
+  await checkQuotes()
   const restored = await snapshot(page)
   expect(restored.selections[0].evidence).toEqual(bookmarked.selections[0].evidence)
   expect(restored.selections[0].visible).toBe(true)

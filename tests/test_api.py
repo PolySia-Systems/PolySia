@@ -1,6 +1,7 @@
 """Verify the frozen public surface and real FastAPI operations without live providers."""
 
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 from hashlib import sha256
 import json
 from threading import Barrier
@@ -128,6 +129,49 @@ class Api(unittest.TestCase):
                 edit.assert_called_once_with(value)
             else:
                 edit.assert_not_called()
+
+    def test_one_unsupported_trade_cannot_qualify_or_suppress_siblings(self):
+        for field, raw, expected in (
+            ("price", "0.4000000000000000001", "unsupported_precision"),
+            ("price", "1E-82", "invalid"),
+            ("price", "-0.1", "invalid"),
+            ("shares", "-1", "invalid"),
+            ("shares", "0", "invalid"),
+            ("shares", "0.500000001", "unsupported_precision"),
+            ("shares", "0.500000000", "fit"),
+        ):
+            class Mixed(PublicObservations):
+                def list_activity(self, *, user, **query):
+                    page = super().list_activity(user=user, **query)
+                    if user == WALLETS[1]:
+                        page.items[0] = page.items[0].model_copy(update={field: Decimal(raw)})
+                    return page
+
+                async def get_order_book(self, *, asset_id):
+                    book = await super().get_order_book(asset_id=asset_id)
+                    book.asks = (await super().get_order_book(asset_id="1")).asks
+                    if asset_id == "3":
+                        book.asks[0].size = Decimal(0)
+                    return book
+
+            with (
+                self.subTest(field=field, token=raw),
+                patch.object(discovery_schema, "capture", side_effect=observation_identity) as capture,
+                TestClient(web.application(provider=Mixed), base_url=ORIGIN) as client,
+            ):
+                response = client.post(
+                    "/api/research-shortlist",
+                    headers={"Origin": ORIGIN, "X-PolySia-Entry-Illustrations": "1"},
+                    json=dict(addresses=WALLETS, budget_usd="50.00", entry_usd="5.00", policy="hold_to_resolution"),
+                )
+                self.assertEqual(response.status_code, 200)
+                rows = response.json()["results"]
+                self.assertEqual([r["address"] for r in rows], list(WALLETS))
+                self.assertEqual([r["reason_code"] for r in rows], ["fit", expected, "depth"])
+                self.assertEqual([bool(r["entry_quote"]) for r in rows], [True, expected == "fit", False])
+                self.assertEqual(capture.call_count, 2 if expected == "invalid" else 3)
+                if expected == "unsupported_precision":
+                    self.assertEqual(rows[1]["projection"]["sample"][field], raw)
 
     def test_identity_excludes_wording_only(self):
         data = dict(

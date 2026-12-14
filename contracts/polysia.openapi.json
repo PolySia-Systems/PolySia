@@ -16562,5 +16562,13 @@
         "x-effect": "transfer"
       }
     }
+  },
+  "x-shadow-entry": {
+    "book_price_places": 4,
+    "fee_increment_usd": "0.000001",
+    "fee_rate": "0.01",
+    "max_shares": "1000000000",
+    "share_increment": "0.01",
+    "trade_price_places": 8
   }
 }

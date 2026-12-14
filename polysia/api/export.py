@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
+from polysia import pricing
 from polysia.web import application
 
 
@@ -13,6 +14,14 @@ ENTRY = Path(__file__).resolve().parents[2] / "contracts" / "polysia.openapi.jso
 def document():
     app = application()
     schema = app.openapi()
+    schema["x-shadow-entry"] = {
+        "fee_rate": str(pricing.FEE_RATE),
+        "fee_increment_usd": str(pricing.MICRO),
+        "share_increment": str(pricing.CENT),
+        "max_shares": str(pricing.MAX_AMOUNT),
+        "trade_price_places": pricing.TRADE_PLACES,
+        "book_price_places": pricing.BOOK_PLACES,
+    }
     for path in schema["paths"].values():
         for operation in path.values():
             # The shared boundary translates all framework validation errors to 400.

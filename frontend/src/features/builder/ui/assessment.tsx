@@ -6,7 +6,7 @@ import { Field, FieldGroup, FieldLabel, FieldDescription } from "@/components/ui
 import { Input } from "@/components/ui/input"
 import { ChoiceMenu } from "@/components/controls"
 import { policies } from "@/domain/strategy"
-import { MetricValue } from "@/financial/values"
+import { MetricValue, QuoteCost } from "@/financial/values"
 import { Identity, WalletAddress } from "@/financial/identity"
 import { observationTime } from "@/platform/format/time"
 import { ArrowRight, ScanLine, Check } from "lucide-react"
@@ -275,14 +275,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                       · ask unavailable
                     </p>
                   )}
-                  {q && (
-                    <p className="mt-2">
-                      At {observationTime(q.source_at, preferences.time_zone, true)},{" "}
-                      {q.requested_shares} shares cost {q.gross_usd} USD plus {q.assumed_fee_usd}{" "}
-                      USD assumed fees. Modeled reserve {q.reserve_usd} USD. Shares round down to
-                      hundredths and fees up to millionths of a dollar.
-                    </p>
-                  )}
+                  {q && <QuoteCost quote={q} zone={preferences.time_zone} />}
                   {book && (
                     <p>
                       Minimum {book.minimum} shares · quote{" "}

@@ -7,7 +7,7 @@ from threading import Lock
 
 from polymarket import PolymarketError
 
-from polysia.pricing import milliseconds, number
+from polysia.pricing import BOOK_PLACES, CENT, MAX_AMOUNT, SIZE_PLACES, milliseconds, number
 from polysia.public_identity import decimal_text
 from polysia.shadow_store import now_ms
 
@@ -89,8 +89,8 @@ def public_book_values(book, received):
     # The SDK decodes wire decimals. The matcher supports a narrower price,
     # tick and size domain. Reject one unsupported quote before it reaches a run.
     try:
-        tick = number(decimal_text(book.tick_size), maximum=Decimal(1), places=4)
-        number(decimal_text(book.min_order_size), places=2)
+        tick = number(decimal_text(book.tick_size), maximum=Decimal(1), places=BOOK_PLACES)
+        number(decimal_text(book.min_order_size), places=SIZE_PLACES)
         evidence = dict(
             minimum=decimal_text(book.min_order_size),
             tick=decimal_text(book.tick_size),
@@ -103,19 +103,19 @@ def public_book_values(book, received):
             if not levels:
                 continue
             level = levels[-1]
-            price = number(decimal_text(level.price), maximum=Decimal(1), places=4)
+            price = number(decimal_text(level.price), maximum=Decimal(1), places=BOOK_PLACES)
             if price >= 1 or price % tick:
                 raise ValueError("price increment")
             size = level.size
             if (
                 not isinstance(size, Decimal)
                 or not size.is_finite()
-                or not 0 <= size <= Decimal("1000000000")
+                or not 0 <= size <= MAX_AMOUNT
             ):
                 raise ValueError("level size")
             prices[name] = price
             evidence[name] = format(price, "f")
-            evidence[name + "_size"] = format(size.quantize(Decimal(".01"), rounding=ROUND_DOWN), "f")
+            evidence[name + "_size"] = format(size.quantize(CENT, rounding=ROUND_DOWN), "f")
         if "bid" in prices and "ask" in prices and prices["ask"] <= prices["bid"]:
             raise ValueError("crossed book")
     except ValueError, DecimalException, OverflowError:

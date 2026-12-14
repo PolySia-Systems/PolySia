@@ -27,7 +27,7 @@ def sample(**book):
                  received_ms=NOW-50,source_ms=NOW-60)
     quote.update(book)
     at = datetime.fromtimestamp((NOW-100)/1000, UTC).isoformat()
-    return dict(trade_at=at,price="0.5",stale=False,book=quote)
+    return dict(trade_at=at,price="0.5",shares="10",stale=False,book=quote)
 
 
 class ResearchDecisions(unittest.TestCase):

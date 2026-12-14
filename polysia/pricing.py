@@ -8,7 +8,12 @@ import re
 from polysia.public_identity import decimal_text
 
 D = Decimal
-CENT = D("0.01")
+FEE_RATE = D("0.01")
+MAX_AMOUNT = D("1000000000")
+TRADE_PLACES = 8
+BOOK_PLACES = 4
+SIZE_PLACES = 2
+CENT = D(1).scaleb(-SIZE_PLACES)
 MICRO = D("0.000001")
 MAX_DELAY_MS = 30_000
 MAX_INTENTS = 64
@@ -33,10 +38,10 @@ def milliseconds(instant):
 
 
 def fee(notional):
-    return (notional * D("0.01")).quantize(MICRO, rounding=ROUND_CEILING)
+    return (notional * FEE_RATE).quantize(MICRO, rounding=ROUND_CEILING)
 
 
-def number(value, *, maximum=D("1000000000"), places=8, zero=False):
+def number(value, *, maximum=MAX_AMOUNT, places=TRADE_PLACES, zero=False):
     if isinstance(value, str) and len(value) <= 80 and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", value):
         value = decimal_text(value)
     if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,10}(?:\.[0-9]{1,8})?", value):
@@ -61,7 +66,7 @@ def executable_price(event, book, *, one_sided):
         and 0 <= book["received_ms"] - book["source_ms"] <= MAX_DELAY_MS
     ):
         return None, PriceIssue.STALE
-    tick = number(book["tick"], maximum=D(1), places=4)
+    tick = number(book["tick"], maximum=D(1), places=BOOK_PLACES)
     executable = "ask" if side == "BUY" else "bid"
     prices = {}
     for field in ("bid", "ask"):
@@ -70,10 +75,10 @@ def executable_price(event, book, *, one_sided):
             continue
         if px is None or size is None:
             return None, PriceIssue.INCOMPLETE
-        value = number(px, maximum=D(1), places=4)
+        value = number(px, maximum=D(1), places=BOOK_PLACES)
         if value >= 1 or value % tick != 0:
             return None, PriceIssue.INVALID
-        if number(size, places=2, zero=True) == 0:
+        if number(size, places=SIZE_PLACES, zero=True) == 0:
             if not one_sided:
                 return None, PriceIssue.DEPTH
             continue
@@ -92,7 +97,7 @@ def executable_price(event, book, *, one_sided):
 
 
 def fixed_entry(cap, limit):
-    size = (cap / (limit * D("1.01"))).quantize(CENT, rounding=ROUND_DOWN)
+    size = (cap / (limit * (1 + FEE_RATE))).quantize(CENT, rounding=ROUND_DOWN)
     reserve = size * limit + fee(size * limit)
     if reserve > cap:
         size -= CENT
