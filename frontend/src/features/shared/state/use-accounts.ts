@@ -23,6 +23,7 @@ export function useStart(active: boolean) {
   const [pending, retain] = useState<api.Start>()
   const [status, show] = useState("")
   const [found, remember] = useState<string>()
+  useProtect(!!pending)
   const check = useAction(api.source)
   const review = useAction(async (input: Parameters<typeof api.preview>[0]) => {
     set(undefined)
@@ -114,13 +115,29 @@ export function usePeriod(run: api.Account, dates?: { from: string; through: str
   })
   return { query, aligned: query.data && alignedPeriod(run, query.data) }
 }
-export function useCommands(run: api.Account) {
+export function useStepHistory() {
+  const [unconfirmed, set] = useState<Record<string, api.Step>>({})
+  useProtect(Object.keys(unconfirmed).length > 0)
+  return {
+    unconfirmed,
+    retain: (step: api.Step) => set((old) => ({ ...old, [step.shared_account_id]: step })),
+    settle: (step: api.Step) =>
+      set((old) => {
+        if (old[step.shared_account_id]?.step_id !== step.step_id) return old
+        const next = { ...old }
+        delete next[step.shared_account_id]
+        return next
+      }),
+  }
+}
+export type Steps = ReturnType<typeof useStepHistory>
+
+export function useCommands(run: api.Account, steps: Steps) {
   const client = useQueryClient()
   const id = run.shared_account_id
   const [review, set] = useState<Action>()
   const [message, show] = useState("")
-  const [pending, retain] = useState<api.Step>()
-  useProtect(!!pending)
+  const pending = steps.unconfirmed[id]
   const slots = useQuery({ ...readers, enabled: review?.action === "supervise" })
   async function inspect() {
     await client.cancelQueries({ queryKey: ["jointReport", id] })
@@ -158,7 +175,7 @@ export function useCommands(run: api.Account) {
       version: run.version,
       step_id: crypto.randomUUID(),
     }
-    retain(command)
+    steps.retain(command)
     show(input ? "Checking journal…" : "Waiting for one decision…")
     let receipt
     if (!input) {
@@ -166,7 +183,7 @@ export function useCommands(run: api.Account) {
         receipt = await api.step(command)
       } catch (e) {
         if (refused(e)) {
-          retain(undefined)
+          steps.settle(command)
           show(e instanceof Error ? e.message : "Step refused.")
           void client.invalidateQueries({ queryKey: ["jointReport", id] })
           return
@@ -180,12 +197,12 @@ export function useCommands(run: api.Account) {
           "step_id" in r && r.step_id === command.step_id && r.expected_version === command.version
       )
       if (rows.length === 1 && (!receipt || receipt.decision === rows[0].kind)) {
-        retain(undefined)
+        steps.settle(command)
         show("Step " + command.step_id + " verified · " + rows[0].kind.replaceAll("_", " "))
         return
       }
       if (receipt?.outcome === "unchanged" && data.finished) {
-        retain(undefined)
+        steps.settle(command)
         show("Replay finished. No additional decision.")
         return
       }

@@ -1622,3 +1622,108 @@ for (const first of ["standing", "budget", "pending budget", "pending standing"]
     expect(writes).toBe(pending ? 1 : 0)
   })
 }
+
+test("separate run visits restore their own page, filter and row across origins", async ({
+  page,
+}) => {
+  const { a } = await setup(page)
+  const rows = Array.from({ length: 24 }, (_, i) => ({
+    id: "946f1b41-e9fc-4ccb-a32d-" + String(i).padStart(12, "0"),
+    name: (i < 12 ? "North" : "South") + " route " + i,
+    source: "public",
+    leader: a.address,
+    paused: false,
+    gap: false,
+    started_ms: 1700000000000 - i,
+    last_poll_ms: null,
+  }))
+  const cursor = "1700000000000:" + rows[11].id
+  await page.route("**/api/runs*", (route) => {
+    const second = new URL(route.request().url()).searchParams.get("cursor")
+    if (second) expect(second).toBe(cursor)
+    return route.fulfill({
+      json: {
+        runs: second ? rows.slice(12) : rows.slice(0, 12),
+        next_cursor: second ? null : cursor,
+      },
+    })
+  })
+  const opened: string[] = []
+  await page.route("**/api/run-export?*", (route) => {
+    opened.push(new URL(route.request().url()).searchParams.get("run")!)
+    return route.abort()
+  })
+  await page.goto("/?tool=independent")
+  const filter = page.getByLabel("Filter this page")
+  await filter.fill("North")
+  const one = page.locator("#row-" + rows[10].id)
+  await one.click()
+  await expect(button(page, "Back to simulations")).toBeVisible()
+  await button(page, "Builder").click()
+  await page.getByLabel("Draft name").fill("Kept change")
+  await button(page, "Independent").click()
+  await button(page, "Next page").click()
+  await filter.fill("South")
+  const two = page.locator("#row-" + rows[21].id)
+  await two.click()
+  await expect(button(page, "Back to simulations")).toBeVisible()
+  await page.goBack()
+  await expect(filter).toHaveValue("South")
+  await expect(two).toBeFocused()
+  await expect(two).toBeInViewport()
+  const y = await page.evaluate(() => window.scrollY)
+  expect(y).toBeGreaterThan(0)
+  await page.goBack()
+  await expect(page.getByLabel("Draft name")).toHaveValue("Kept change")
+  await page.goBack()
+  await expect(button(page, "Back to simulations")).toBeVisible()
+  await page.goBack()
+  await expect(filter).toHaveValue("North")
+  await expect(one).toBeFocused()
+  await expect(one).toBeInViewport()
+  for (let n = 0; n < 3; n++) await page.goForward()
+  await expect(filter).toHaveValue("South")
+  await expect(two).toBeFocused()
+  expect(await page.evaluate(() => window.scrollY)).toBe(y)
+  await page.goForward()
+  await expect.poll(() => opened.at(-1)).toBe(rows[21].id)
+  expect(
+    await page.evaluate(() =>
+      JSON.stringify([history.state, location.href, sessionStorage, localStorage])
+    )
+  ).not.toMatch(/Kept change|South|946f1b41/)
+})
+
+test("Builder handoffs expire as whole visits without losing the live edit", async ({ page }) => {
+  test.setTimeout(80000)
+  const { a, b, writes } = await setup(page)
+  await page.goto("/")
+  for (let i = 0; i < 11; i++) {
+    if (i > 0) {
+      await button(page, "Settings").click()
+      await button(page, "Discovery").click()
+    }
+    if (i > 0)
+      await page
+        .getByRole("checkbox", { name: "Compare " + (i % 2 ? a : b).name, exact: true })
+        .uncheck()
+    await page
+      .getByRole("checkbox", { name: "Compare " + (i % 2 ? b : a).name, exact: true })
+      .check()
+    await button(page, "Compare 1 selected trader").click()
+    await button(page, "Check budget in Builder").click()
+    if (i === 0) await page.getByLabel("Draft name").fill("Never evict this edit")
+    await expect(page.getByRole("article")).toContainText((i % 2 ? b : a).address)
+  }
+  await button(page, "Settings").click()
+  await button(page, "Discovery").click()
+  // The first Builder is now 32 visits back. The second is still inside the bound.
+  await page.evaluate(() => history.go(-29))
+  await expect(page.getByRole("article")).toContainText(b.address)
+  await page.evaluate(() => history.go(-3))
+  await expect(page.getByText(/selection is unavailable/i)).toBeVisible()
+  await expect(page.getByRole("article")).toHaveCount(0)
+  await expect(page.getByLabel("Draft name")).toHaveValue("Never evict this edit")
+  await expect(button(page, "Assess budget")).toBeDisabled()
+  expect(writes).toHaveLength(0)
+})

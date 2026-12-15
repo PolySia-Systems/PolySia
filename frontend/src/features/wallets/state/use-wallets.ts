@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { useState } from "react"
+import { coverage, inScope } from "../data/coverage"
+import { useMemo, useState } from "react"
 import { useAction, refused } from "@/platform/workspace/action"
 import { workspaceQuery } from "@/platform/workspace/query"
 import * as api from "../data/wallets"
@@ -24,12 +25,18 @@ export function useWallets(active: boolean) {
   const [page, setPage] = useState(0)
   const totals = useQuery({
     queryKey: ["overview", page],
+    select: coverage,
     queryFn: ({ signal }) => api.overview(page, signal),
     enabled: active && page > 0,
     retry: false,
     staleTime: 15000,
     refetchInterval: 60000,
   })
+  const reading = useMemo(
+    () =>
+      records.data && totals.data && inScope(records.data, totals.data) ? totals.data : undefined,
+    [records.data, totals.data]
+  )
   const check = useAction(api.resolve)
   const [notice, set] = useState("")
   const [pending, hold] = useState<api.Edit>()
@@ -85,7 +92,7 @@ export function useWallets(active: boolean) {
     } else
       set(proof + " Outcome unknown for " + input.id + ". Check the same watch before continuing.")
   })
-  return { records, check, page, setPage, totals, save, pending, notice, research }
+  return { records, check, page, setPage, totals, reading, save, pending, notice, research }
 }
 export function useView(wallet: api.Wallet, cursor?: string) {
   const view = useQuery({

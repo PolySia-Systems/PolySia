@@ -5,7 +5,7 @@ import { Alert } from "@/components/ui/alert"
 import { ReadFailure } from "@/components/controls"
 import { ExactEvidence, ExportReport } from "@/financial/report"
 import { policies } from "@/domain/strategy"
-import { useCommands, usePeriod, type Account } from "../state/use-accounts"
+import { useCommands, usePeriod, type Steps, type Account } from "../state/use-accounts"
 
 const descriptions = {
   pause: [
@@ -96,14 +96,16 @@ function ReportPeriod({ run }: { run: Account }) {
 
 export function Detail({
   run,
+  steps,
   blocked,
   refresh,
 }: {
   run: Account
+  steps: Steps
   blocked: boolean
   refresh: () => void
 }) {
-  const controls = useCommands(run)
+  const controls = useCommands(run, steps)
   const { review, slots } = controls
   const { config, state, shared_account_id: id } = run
   const forward = "supervised" in state

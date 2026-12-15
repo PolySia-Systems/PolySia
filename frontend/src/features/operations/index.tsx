@@ -110,6 +110,7 @@ export default function Operations({
                 {slots.holders.map((h) => (
                   <button
                     key={h.target}
+                    id={"row-" + h.target}
                     className="text-start grid gap-1 p-4 bg-surface border rounded-panel hover:border-primary"
                     onClick={() =>
                       h.mode === "independent" ? openRun(h.target) : openShared(h.target)

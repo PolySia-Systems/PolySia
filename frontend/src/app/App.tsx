@@ -1,4 +1,5 @@
 import { Component, type ReactNode, lazy, Suspense, useState, useRef, useLayoutEffect } from "react"
+import { useVisits } from "./visits"
 import { Menu } from "lucide-react"
 import { destinations, type Destination } from "./destinations"
 import { PrimaryNavigation, navigationItem } from "@/workspace/navigation"
@@ -59,51 +60,36 @@ export function App() {
   const operations = route === "operations"
   const discovering = route === "discovery"
   const [menu, setMenu] = useState(false)
-  const [targets, setTargets] = useState<Record<string, string>>({})
-  const visit = entry.state?.visit
-  const run = (independent || shared) && visit ? targets[visit] : undefined
-  const [restore, setRestore] = useState<{ origin: Destination; id: string }>()
+  const key: string = entry.state.visit
+  const { current, next, saveDirectory } = useVisits(route, key, !!entry.state.context)
+  const { run, target } = current
   const [visited, setVisited] = useState({ library, building, shared, preferences, wallets })
-  const [requests, setRequests] = useState<Record<string, Target>>({})
-  const intentId = entry.state?.research
-  const target = intentId && Object.hasOwn(requests, intentId) ? requests[intentId] : undefined
-  const view = run ?? route
   useLayoutEffect(() => {
     document.title = (destinations.find((d) => d.id === route)?.label ?? "Workspace") + " · PolySia"
   }, [route])
-  const previous = useRef(view)
-  const scroll = useRef(new Map<string, number>())
+  const previous = useRef(route)
   useLayoutEffect(() => {
-    if (previous.current === view) return
-    previous.current = view
-    const anchor =
-      restore && route === restore.origin && !run ? document.getElementById(restore.id) : null
-    if (!anchor) document.getElementById("workspace")?.focus({ preventScroll: true })
-    window.scrollTo(0, scroll.current.get(view) ?? 0)
-    if (anchor) {
-      anchor.focus({ preventScroll: true })
-      anchor.scrollIntoView({ block: "nearest" })
-    }
-  }, [view, route, run, restore])
-  useLayoutEffect(() => {
-    const remember = () => scroll.current.set(view, window.scrollY)
-    window.addEventListener("scroll", remember)
-    return () => window.removeEventListener("scroll", remember)
-  }, [view])
+    if (previous.current !== route && !current.anchor && !building)
+      document.getElementById("workspace")?.focus({ preventScroll: true })
+    previous.current = route
+  }, [route, current, building])
   function openAccount(id: string, destination: "shared" | "independent") {
-    const token = crypto.randomUUID()
-    setRestore({ origin: route, id: (building ? "linked-" : "row-") + id })
-    setTargets((old) => Object.fromEntries([...Object.entries(old).slice(-31), [token, id]]))
+    if (destination === "shared") setVisited((v) => ({ ...v, shared: true }))
+    const visit = next(destination, target, id, (building ? "linked-" : "row-") + id)
     params.set("tool", destination)
-    push("?" + params.toString(), { ...entry.state, visit: token, backTo: route })
+    push("?" + params.toString(), { ...entry.state, visit, context: true, backTo: route })
   }
   const openRun = (id: string) => openAccount(id, "independent")
   const openShared = (id: string) => openAccount(id, "shared")
   function navigate(tool: Destination, intent?: Target) {
     setMenu(false)
-    setRestore(undefined)
     if (tool === route && run) {
-      push("?" + params.toString(), { ...entry.state, visit: undefined, backTo: route })
+      push("?" + params.toString(), {
+        ...entry.state,
+        visit: next(tool, target),
+        context: true,
+        backTo: route,
+      })
       return
     }
     if (route === tool) return
@@ -118,15 +104,10 @@ export function App() {
       building: old.building || tool === "builder",
       library: old.library || tool === "library",
     }))
-    let research = intentId
-    if (intent) {
-      research = crypto.randomUUID()
-      setRequests((old) => ({ ...old, [research]: intent }))
-      scroll.current.delete("builder")
-    }
+    const visit = next(tool, intent ?? target)
     if (tool === "discovery") params.delete("tool")
     else params.set("tool", tool)
-    push("?" + params.toString(), { ...entry.state, visit: undefined, research, backTo: route })
+    push("?" + params.toString(), { ...entry.state, visit, context: true, backTo: route })
   }
   const open = (intent?: Target) => navigate("builder", intent)
   const returnToDiscovery = () => navigate("discovery")
@@ -185,6 +166,9 @@ export function App() {
       }
     >
       <Workspace home={returnToDiscovery}>
+        {current.expired && !building && (
+          <p role="status">Earlier visit unavailable. Choose a record again. No action was sent.</p>
+        )}
         {operations && (
           <Surface>
             <Operations openRun={openRun} openShared={openShared} />
@@ -200,12 +184,24 @@ export function App() {
           ))}
         {(visited.shared || shared) && (
           <Surface>
-            <Shared active={shared} id={shared ? run : undefined} open={openShared} back={back} />
+            <Shared
+              visit={key}
+              directory={current.directory}
+              remember={saveDirectory}
+              resume={() => navigate("shared")}
+              active={shared}
+              id={shared ? run : undefined}
+              open={openShared}
+              back={back}
+            />
           </Surface>
         )}
         {independent && (
           <Surface>
             <Independent
+              directory={current.directory}
+              remember={saveDirectory}
+              key={key}
               id={run}
               open={openRun}
               fromBuilder={entry.state?.backTo === "builder"}
@@ -249,7 +245,8 @@ export function App() {
             {(visited.building || building) && (
               <Surface>
                 <Builder
-                  unavailable={!!intentId && !target}
+                  resume={() => navigate("builder")}
+                  unavailable={!!current.expired}
                   active={building}
                   openRun={openRun}
                   picks={target}

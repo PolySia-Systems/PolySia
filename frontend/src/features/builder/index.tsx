@@ -4,6 +4,7 @@ import type { Target } from "@/domain/target"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Identity } from "@/financial/identity"
+import { WorkspaceNotice } from "@/workspace/shell"
 import { Workbench } from "@/features/builder/ui/workbench"
 import { SaveHistory } from "./ui/history"
 import { ActivationReview } from "./ui/activation"
@@ -13,12 +14,14 @@ import { useBuilder } from "./state/use-builder"
 export default function Builder({
   active,
   unavailable,
+  resume,
   picks,
   returnToDiscovery,
   openRun,
 }: {
   active: boolean
   unavailable: boolean
+  resume: () => void
   picks?: Target
   returnToDiscovery: () => void
   openRun: (id: string) => void
@@ -36,12 +39,43 @@ export default function Builder({
   useLayoutEffect(() => {
     if (active && (action.stage || action.error)) review.current?.focus()
   }, [active, action.stage, action.error])
-  if (!active)
-    return action.stage?.kind === "unknown" || action.busy ? (
-      <Alert>Open Builder to check a Shadow request.</Alert>
-    ) : state.effects.open.length || state.decisions.pending.length || state.effects.saving ? (
-      <Alert>Builder has a pending save. Open Builder to check it before retrying.</Alert>
-    ) : null
+  if (!active) {
+    function inspect(id: string) {
+      resume()
+      requestAnimationFrame(() => document.getElementById(id)?.focus())
+    }
+    return (
+      <>
+        {action.stage?.kind === "unknown" && (
+          <WorkspaceNotice>
+            <Alert>
+              Shadow activation unconfirmed · {action.stage.intent.saved.id} · revision{" "}
+              {action.stage.intent.saved.revision}
+              <Button onClick={() => inspect("activation-answer")}>Review activation</Button>
+            </Alert>
+          </WorkspaceNotice>
+        )}
+        {state.effects.open.map(({ intent }) => (
+          <WorkspaceNotice key={intent.input.id}>
+            <Alert>
+              Builder has a pending save · {intent.input.id} · revision {intent.input.revision + 1}
+              <Button onClick={() => inspect("save-" + intent.input.id)}>Review draft save</Button>
+            </Alert>
+          </WorkspaceNotice>
+        ))}
+        {state.decisions.pending.map(({ value }) => (
+          <WorkspaceNotice key={value.address}>
+            <Alert>
+              Builder has a pending save · Budget evidence for {value.address}
+              <Button onClick={() => inspect("decision-" + value.address)}>
+                Review budget save
+              </Button>
+            </Alert>
+          </WorkspaceNotice>
+        ))}
+      </>
+    )
+  }
   return (
     <>
       <div className="flex items-center flex-wrap justify-between gap-3 mb-6">
@@ -62,15 +96,15 @@ export default function Builder({
       </div>
       {unavailable && !state.single && (
         <Alert>
-          The original selection is unavailable after this page was reopened. Choose wallets in
-          Discovery or select a saved wallet.
+          The earlier selection is unavailable. Choose wallets in Discovery or select a saved
+          wallet.
         </Alert>
       )}
       {state.readError && (
         <Alert>Workspace refresh failed. Showing the last verified records.</Alert>
       )}
       <Workbench state={state}>
-        <div ref={review} tabIndex={-1} className="empty:hidden">
+        <div id="activation-answer" ref={review} tabIndex={-1} className="empty:hidden">
           <ActivationReview editor={state} action={action} openRun={openRun} />
         </div>
         <section id="saved-drafts" tabIndex={-1} className="min-w-0 text-sm wrap-anywhere">

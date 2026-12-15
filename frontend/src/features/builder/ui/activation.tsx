@@ -49,6 +49,14 @@ export function ActivationReview({
           {editor.dirty && (
             <Alert>
               Your unfinished changes stay in Builder. Only the saved values above apply.
+              {editor.input.id === saved.id && (
+                <p>
+                  Unsubmitted · {editor.input.name || "Unnamed"} ·{" "}
+                  {editor.input.budget_usd || "Unset"} USD budget ·{" "}
+                  {editor.input.entry_usd || "Unset"} USD per entry ·{" "}
+                  {policies[editor.input.policy]} · <bdi>{editor.input.address}</bdi>
+                </p>
+              )}
             </Alert>
           )}
           <Terms draft={saved} />

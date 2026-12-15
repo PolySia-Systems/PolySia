@@ -2,11 +2,13 @@ import { useState } from "react"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { ReadFailure } from "@/components/controls"
-import { useStart, useAccount, useList } from "./state/use-accounts"
+import { WorkspaceNotice } from "@/workspace/shell"
+import { Alert } from "@/components/ui/alert"
+import { useStart, useAccount, useList, useStepHistory, type Steps } from "./state/use-accounts"
 import { Start } from "./ui/start"
 import { Detail } from "./ui/detail"
 
-function Account({ id }: { id: string }) {
+function Account({ id, steps }: { id: string; steps: Steps }) {
   const query = useAccount(id)
   return (
     <>
@@ -17,6 +19,7 @@ function Account({ id }: { id: string }) {
       {query.data && (
         <Detail
           run={query.data}
+          steps={steps}
           blocked={!!query.error || query.isFetching}
           refresh={() => query.refetch()}
         />
@@ -30,25 +33,59 @@ export default function Shared({
   back,
   active,
   sourceId,
+  visit,
+  directory,
+  remember,
+  resume,
 }: {
   id?: string
   open: (id: string) => void
   back: () => void
   active: boolean
   sourceId?: string
+  visit: string
+  directory?: { pages: string[]; filter: string }
+  remember: (view: { pages: string[]; filter: string }) => void
+  resume: () => void
 }) {
   const [reference, find] = useState("")
-  const [pages, set] = useState<string[]>([])
+  const [view, save] = useState({ visit, pages: directory?.pages ?? [] })
+  if (active && !id && view.visit !== visit) save({ visit, pages: directory?.pages ?? [] })
+  const pages = view.pages
+  function set(next: string[]) {
+    remember({ pages: next, filter: "" })
+    save({ visit, pages: next })
+  }
   const list = useList(pages.at(-1), active && !id)
   const state = useStart(active && !id)
+  const steps = useStepHistory()
   return (
     <div hidden={!active} className="max-w-6xl mx-auto wrap-anywhere">
+      {state.pending && (!active || id) && !state.commit.isPending && (
+        <WorkspaceNotice>
+          <Alert>
+            Shared start unconfirmed · {state.pending.request.shared_account_id}
+            <Button onClick={resume}>Review shared start</Button>
+          </Alert>
+        </WorkspaceNotice>
+      )}
+      {Object.values(steps.unconfirmed).map(
+        (command) =>
+          (!active || command.shared_account_id !== id) && (
+            <WorkspaceNotice key={command.step_id}>
+              <Alert>
+                Replay step unconfirmed · {command.step_id} · Account {command.shared_account_id}
+                <Button onClick={() => open(command.shared_account_id)}>Review Replay step</Button>
+              </Alert>
+            </WorkspaceNotice>
+          )
+      )}
       {active && id && (
         <>
           <Button variant="ghost" className="mb-4" onClick={back}>
             Back
           </Button>
-          <Account key={id} id={id} />
+          <Account key={id} id={id} steps={steps} />
         </>
       )}
       <div hidden={!!id}>

@@ -10,9 +10,21 @@ import { useDirectory, useReport } from "./state/use-report"
 import { Controls } from "./ui/controls"
 import { Journal, utc } from "./ui/journal"
 
-function Directory({ open }: { open: (id: string) => void }) {
-  const [pages, setPages] = useState<string[]>([])
-  const [text, filter] = useState("")
+type Browse = {
+  directory?: { pages: string[]; filter: string }
+  remember: (view: { pages: string[]; filter: string }) => void
+}
+function Directory({ open, directory, remember }: Browse & { open: (id: string) => void }) {
+  const [pages, savePages] = useState<string[]>(directory?.pages ?? [])
+  const [text, saveText] = useState(directory?.filter ?? "")
+  function filter(value: string) {
+    saveText(value)
+    remember({ pages, filter: value })
+  }
+  function setPages(value: string[]) {
+    savePages(value)
+    remember({ pages: value, filter: text })
+  }
   const list = useDirectory(pages.at(-1))
   const data = list.data
   const matches = data?.runs.filter((r) =>
@@ -65,7 +77,7 @@ function Directory({ open }: { open: (id: string) => void }) {
       </div>
       <div className="flex gap-2">
         {pages.length > 0 && (
-          <Button variant="outline" onClick={() => setPages((p) => p.slice(0, -1))}>
+          <Button variant="outline" onClick={() => setPages(pages.slice(0, -1))}>
             Previous page
           </Button>
         )}
@@ -283,31 +295,23 @@ export default function Independent({
   back,
   fromBuilder,
   fromOperations,
-}: {
+  directory,
+  remember,
+}: Browse & {
   id?: string
   open: (id: string) => void
   back: () => void
   fromBuilder: boolean
   fromOperations: boolean
 }) {
-  const [listed, remember] = useState(!id)
-  if (!id && !listed) remember(true)
+  if (!id) return <Directory open={open} directory={directory} remember={remember} />
   return (
-    <>
-      {listed && (
-        <div hidden={!!id}>
-          <Directory open={open} />
-        </div>
-      )}
-      {id && (
-        <div className="max-w-6xl mx-auto">
-          <Button variant="ghost" className="mb-3" onClick={back}>
-            <ArrowLeft aria-hidden />
-            Back to {fromBuilder ? "Builder" : fromOperations ? "Operations" : "simulations"}
-          </Button>
-          <Detail key={id} id={id} />
-        </div>
-      )}
-    </>
+    <div className="max-w-6xl mx-auto">
+      <Button variant="ghost" className="mb-3" onClick={back}>
+        <ArrowLeft aria-hidden />
+        Back to {fromBuilder ? "Builder" : fromOperations ? "Operations" : "simulations"}
+      </Button>
+      <Detail key={id} id={id} />
+    </div>
   )
 }

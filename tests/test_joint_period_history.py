@@ -11,11 +11,11 @@ DAY = 1785628800000  # 2026-08-02 00:00 UTC
 
 
 def saved_account():
-    members = {key:dict(name=key,budget_usd="10",revision=1) for key in ("first","second")}
+    members = {key:dict(name=key,budget_usd="10",revision=1,leader="0x"+"1"*40) for key in ("first","second")}
     request = dict(revisions={k:1 for k in members}, start_ms=DAY, starting_cash_usd="5.00")
     config = dict(mode="joint_shadow_forward", source="public", evidence_model=joint_shadow.DEPTH_EVIDENCE, members=members)
     config["snapshot_sha256"] = joint_shadow.snapshot_digest(request,config)
-    event = dict(id="observed",side="BUY",asset="held",received_ms=DAY+1)
+    event = dict(id="observed",leader=members["first"]["leader"],side="BUY",asset="held",received_ms=DAY+1)
     reservation = dict(id="original",asset="held",side="BUY",size="4")
     state = joint_shadow.initial_state(DAY, "5.00", members)
     state.update(observations=[event], disputes={"held":{"reason":"challenged"}}, cash_usd="2.98",fees_usd="0.02")
@@ -38,6 +38,15 @@ def saved_account():
 class SharedHistory(unittest.TestCase):
     def period(self, source):
         return joint_period.period_report("account", *source, "2026-08-02","2026-08-02", DAY+200)["period"]
+
+    def test_link_must_follow_the_member_and_original_receipt(self):
+        for changes in ({"event_index":-1}, {"received_ms":DAY+2}, {"source_id":"different"}):
+            source = saved_account()
+            source[2]["journal"][0].update(changes)
+            self.assertEqual(self.period(source)["status"], "incomplete")
+        source = saved_account()
+        source[2]["observations"][0]["leader"] = "0x"+"2"*40
+        self.assertEqual(self.period(source)["status"], "incomplete")
 
     def test_fill_total_must_fit_the_approved_quantity(self):
         for approved, sizes, status in (
@@ -82,7 +91,7 @@ class SharedHistory(unittest.TestCase):
 
     def test_event_reference_does_not_certify_an_unknown_financial_effect(self):
         source = saved_account()
-        row = dict(kind="missing or stale follower book timing",received_ms=DAY+3,member="second",event_index=0,source_id="observed",
+        row = dict(kind="missing or stale follower book timing",received_ms=DAY+1,member="second",event_index=0,source_id="observed",
                    booked_ms=DAY+3,financial_effect="none")
         source[2]["journal"].append(row)
         self.assertEqual(self.period(source)["status"],"reconciled")

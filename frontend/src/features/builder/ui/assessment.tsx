@@ -332,7 +332,11 @@ export function Assessment({ state: s }: { state: BuilderState }) {
           {record.conflict ? "Conflict. " : ""}Budget evidence unconfirmed for{" "}
           <code className="wrap-anywhere">{record.value.address}</code> · revision{" "}
           {record.value.revision}. The earlier request may still complete.{" "}
-          <Button disabled={s.busy} onClick={() => s.decisions.check(record)}>
+          <Button
+            id={"decision-" + record.value.address}
+            disabled={s.busy}
+            onClick={() => s.decisions.check(record)}
+          >
             Check saved decision
           </Button>
           {record.retry &&

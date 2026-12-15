@@ -200,7 +200,12 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
           </div>
         )}
         {s.effects.open.map((record) => (
-          <div key={record.intent.input.id} className="grid gap-2">
+          <div
+            id={"save-" + record.intent.input.id}
+            tabIndex={-1}
+            key={record.intent.input.id}
+            className="grid gap-2"
+          >
             <p role="status">{record.message}</p>
             <p>
               Pending ID <code>{record.intent.input.id}</code> · requested from revision{" "}

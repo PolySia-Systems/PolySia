@@ -58,20 +58,32 @@ export async function overview(page: number, signal: AbortSignal) {
   unique(data.wallets)
   const fresh = data.wallets.filter((r) => r.status === "fresh")
   const total = fresh.reduce((sum, r) => sum + ("usdc" in r ? scaled(r.usdc) : 0n), 0n)
+  const at = instant(data.read_at)
+  requireMatch(at !== undefined && Number.isSafeInteger(data.fresh_seconds))
+  let oldest: bigint | null = null,
+    newest: bigint | null = null
+  for (const row of fresh) {
+    const stamp = "observed_at" in row ? instant(row.observed_at) : undefined
+    requireMatch(
+      stamp !== undefined && stamp <= at && at - stamp < BigInt(data.fresh_seconds) * 1000000000n
+    )
+    if (oldest === null || stamp < oldest) oldest = stamp
+    if (newest === null || stamp > newest) newest = stamp
+  }
   requireMatch(
-    data.page === Math.min(page, data.pages) &&
+    data.pages === Math.max(1, Math.ceil(data.wallets.length / data.limit)) &&
+      data.page === Math.min(page, data.pages) &&
       data.wallet_count === data.wallets.length &&
       data.fresh_count === fresh.length &&
       data.complete === (fresh.length > 0 && fresh.length === data.wallet_count) &&
       (fresh.length
-        ? data.subtotal_usdc !== null && scaled(data.subtotal_usdc) === total
-        : data.subtotal_usdc === null) &&
-      fresh.every(
-        (r) =>
-          "observed_at" in r &&
-          Date.parse(data.read_at) >= Date.parse(r.observed_at) &&
-          Date.parse(data.read_at) - Date.parse(r.observed_at) < data.fresh_seconds * 1000
-      )
+        ? data.subtotal_usdc !== null &&
+          scaled(data.subtotal_usdc) === total &&
+          instant(data.oldest_observed_at) === oldest &&
+          instant(data.newest_observed_at) === newest
+        : data.subtotal_usdc === null &&
+          data.oldest_observed_at === null &&
+          data.newest_observed_at === null)
   )
   return data
 }

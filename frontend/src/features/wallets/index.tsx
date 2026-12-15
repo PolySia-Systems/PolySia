@@ -221,7 +221,7 @@ export default function Wallets({ active, resume, build }: Props) {
   const rows = s.records.data
   const item = rows?.find((w) => w.id === id)
   const existing = rows?.find((w) => w.address === lookup?.trading_wallet)
-  const totals = s.totals.data
+  const totals = s.reading?.report
   if (!active)
     return s.pending || s.save.isPending ? (
       <WorkspaceNotice>
@@ -262,6 +262,9 @@ export default function Wallets({ active, resume, build }: Props) {
             <ReadFailure error={s.totals.error} retry={() => s.totals.refetch()} />
           )}
           {s.totals.isFetching && <p role="status">Checking values…</p>}
+          {s.totals.data && !totals && (
+            <Alert>The valuation covers a different watch list. Check public values again.</Alert>
+          )}
           {totals && (
             <div className="grid gap-2">
               <h3>
@@ -270,8 +273,8 @@ export default function Wallets({ active, resume, build }: Props) {
                   : totals.subtotal_usdc + " USDC fresh subtotal"}
               </h3>
               <p>
-                {totals.fresh_count} of {totals.wallet_count} watches fresh across the directory ·
-                Public position values only.{" "}
+                {totals.fresh_count} of {totals.wallet_count} watches fresh at check across the
+                directory · Public position values only.{" "}
                 {totals.complete ? "Complete at check." : "Partial coverage."}
               </p>
               <p>
@@ -295,9 +298,7 @@ export default function Wallets({ active, resume, build }: Props) {
             </div>
           )}
           {rows?.map((w) => {
-            const value = totals?.wallets.find(
-              (row) => row.id === w.id && row.address === w.address
-            )
+            const value = s.reading?.values.get(w.id)
             return (
               <button
                 aria-pressed={id === w.id}

@@ -1,4 +1,6 @@
 import { test, expect, type Page } from "@playwright/test"
+import { coverage, inScope } from "../src/features/wallets/data/coverage.js"
+import type { WalletOverview, WalletOverviewRow } from "../src/generated/api/types.gen.ts"
 import { destinations } from "../src/app/destinations.js"
 import { AxeBuilder } from "@axe-core/playwright"
 import { createHash } from "node:crypto"
@@ -235,3 +237,145 @@ for (const width of [1440, 375])
       await expect(menu).toBeFocused()
     }
   })
+
+function watches(n: number) {
+  return Array.from({ length: n }, (_, i) => ({
+    id: "b0000000-1212-4c34-8dcb-" + String(i).padStart(12, "0"),
+    address: "0x" + (i + 1).toString(16).padStart(40, "0"),
+    revision: 1,
+    label: "Watch " + (i + 1),
+  }))
+}
+function values(wallets: WalletOverviewRow[], subtotal: string | null): WalletOverview {
+  return {
+    wallets,
+    wallet_count: wallets.length,
+    fresh_count: subtotal === null ? 0 : 1,
+    subtotal_usdc: subtotal,
+    currency: "USDC",
+    complete: wallets.length === 1 && subtotal !== null,
+    read_at: now,
+    newest_observed_at: subtotal === null ? null : now,
+    oldest_observed_at: subtotal === null ? null : now,
+    source: "Polymarket Predictions Data API v2",
+    page: 1,
+    pages: Math.ceil(wallets.length / 4),
+    limit: 4,
+    fresh_seconds: 60,
+  }
+}
+
+test("wallet coverage uses one index and bounded lookups regardless of order", () => {
+  for (const n of [1, 5, 1000]) {
+    const rows = watches(n)
+    let reads = 0
+    const input = values(
+      rows.toReversed().map((w) => ({
+        ...w,
+        get id() {
+          reads++
+          return w.id
+        },
+        status: "deferred",
+      })),
+      null
+    )
+    const result = coverage(input)
+    expect(inScope(rows, result)).toBe(true)
+    expect(rows.map((w) => result.values.get(w.id)?.address)).toEqual(rows.map((w) => w.address))
+    expect(reads).toBe(n)
+    expect(
+      inScope([{ ...rows[0], address: "0x" + "f".repeat(40) }, ...rows.slice(1)], result)
+    ).toBe(false)
+    expect(inScope([{ ...rows[0], revision: 2 }, ...rows.slice(1)], result)).toBe(false)
+  }
+})
+
+test("wallet valuation and held positions stay with the original directory", async ({ page }) => {
+  const original = watches(5)
+  let rows = original
+  const replacement = { ...original[0], label: "Replacement", id: watches(6)[5].id }
+  const pending = Promise.withResolvers<void>(),
+    finish = Promise.withResolvers<void>()
+  let reads = 0,
+    views = 0
+  await page.route("**/api/watched*", async (route) => {
+    if (!route.request().url().includes("overview"))
+      return route.fulfill({ json: { wallets: rows } })
+    const amount = ["0", null, "7.50", "2.50"][reads++]
+    const reading = values(
+      rows
+        .map((w, i): WalletOverviewRow =>
+          i === 0 && amount !== null
+            ? { ...w, status: "fresh", usdc: amount, observed_at: now }
+            : i === 1
+              ? { ...w, status: "stale", usdc: "90", observed_at: now }
+              : { ...w, status: i === 2 ? "incompatible" : i === 3 ? "unavailable" : "deferred" }
+        )
+        .reverse(),
+      amount
+    )
+    if (reads === 3) {
+      pending.resolve()
+      await finish.promise
+    }
+    await route.fulfill({ json: reading })
+  })
+  const held = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>()
+  await page.route("**/api/watch-view?*", async (route) => {
+    const wallet = rows.find((w) => w.id === new URL(route.request().url()).searchParams.get("id"))!
+    views++
+    if (wallet.id === original[0].id) {
+      held.resolve()
+      await release.promise
+    }
+    await route.fulfill({
+      json: {
+        ...wallet,
+        portfolio: {
+          source: "Polymarket Predictions Data API v2",
+          usdc: wallet === original[0] ? "888" : "123",
+          observed_at: now,
+          stale: false,
+        },
+        positions: { unavailable: true, temporary: true },
+      },
+    })
+  })
+  await page.goto("/?tool=wallets")
+  const check = button(page, "Check public values")
+  await check.click()
+  await expect(page.getByText("0 USDC fresh subtotal")).toBeVisible()
+  await expect(page.getByText(/1 of 5 watches fresh/)).toBeVisible()
+  await expect(page.getByText("Watch 1", { exact: true }).locator("..")).toContainText(
+    "fresh 0 USDC"
+  )
+  for (const status of ["stale 90 USDC", "incompatible", "unavailable", "deferred"])
+    await expect(page.getByText(status, { exact: false })).toBeVisible()
+  await check.click()
+  await expect(page.getByText("No fresh valuation")).toBeVisible()
+  await page.getByText("Watch 1", { exact: true }).click()
+  await held.promise
+  const other = page.getByText("Watch 2", { exact: true }).locator("..")
+  await other.click()
+  await expect(page.getByText(/123 USDC/)).toBeVisible()
+  release.resolve()
+  await expect(other).toBeFocused()
+  await expect(page.getByText(/888 USDC/)).toHaveCount(0)
+  expect(views).toBe(2)
+  await check.click()
+  await pending.promise
+  rows = [replacement, ...rows.slice(1)]
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("offline"))
+    window.dispatchEvent(new Event("online"))
+  })
+  await expect(page.getByText("Replacement", { exact: true })).toBeVisible()
+  finish.resolve()
+  await expect(page.getByText(/different watch list/)).toBeVisible()
+  await expect(page.getByText(/7.50 USDC/)).toHaveCount(0)
+  await check.click()
+  await expect(page.getByText("2.50 USDC fresh subtotal")).toBeVisible()
+  expect(reads).toBe(4)
+})

@@ -41,7 +41,17 @@ function Logo({ home }: { home?: () => void }) {
 const NoticeSlot = createContext<HTMLDivElement | null>(null)
 export function WorkspaceNotice({ children }: { children: ReactNode }) {
   const slot = useContext(NoticeSlot)
-  return slot && createPortal(children, slot)
+  const [shown] = useState(() => new Date().toISOString())
+  return (
+    slot &&
+    createPortal(
+      <section className="min-w-0 wrap-anywhere" aria-label="Needs review">
+        <p className="text-caption text-muted-foreground mb-1">Needs review · Shown {shown}</p>
+        {children}
+      </section>,
+      slot
+    )
+  )
 }
 const HeaderSlots = createContext<{
   actions: HTMLSpanElement | null
