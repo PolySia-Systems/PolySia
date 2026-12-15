@@ -3,6 +3,14 @@ import { useState, type ReactNode } from "react"
 import { Input } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+export function OfflineReport() {
+  return (
+    <p role="status" className="font-medium">
+      Offline. Reconnect to verify the latest balances and controls.
+    </p>
+  )
+}
+
 export function ExportReport({ value, label }: { value: object; label: string }) {
   return (
     <Button

@@ -49,6 +49,9 @@ export default function Operations({
             Operations · {health?.environment ?? "Workspace unknown"}
           </p>
           <h1>{issue}</h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Worker progress unknown here. Check scans separately.
+          </p>
         </div>
         <Button
           variant="outline"
@@ -173,10 +176,7 @@ export default function Operations({
                   : "Reader occupancy unknown. Refresh status or check the operator console."}
               </p>
             )}
-            <p>
-              Worker progress unknown here. Monitoring is a saved instruction. A poll cannot prove
-              current coverage.
-            </p>
+            <p>Monitoring is a saved instruction. A poll cannot prove current coverage.</p>
             <details>
               <summary className="cursor-pointer min-h-target py-3">
                 Check worker progress privately
@@ -197,7 +197,7 @@ export default function Operations({
                 installation’s project selected, run{" "}
                 <code>docker compose ps --all shadow-worker</code> from its release directory on the
                 host. An exited worker cannot schedule polls. Check the operator’s recovery
-                instructions and verify new scans and existing pauses after restart.
+                instructions and verify new scans and existing pauses after restart.{" "}
                 <code>python3 tools/ops.py status --json</code> checks application readiness only.
               </p>
             </details>

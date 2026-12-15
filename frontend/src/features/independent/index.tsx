@@ -4,6 +4,7 @@ import { useState } from "react"
 import { ArrowLeft, ArrowRight, RefreshCw, Radio } from "lucide-react"
 import {
   ExportReport,
+  OfflineReport,
   ExactEvidence,
   PeriodForm,
   Coverage,
@@ -14,7 +15,7 @@ import { ReadFailure } from "@/components/controls"
 import { Input } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
 import { policies } from "@/domain/strategy"
-import { useDirectory, useReport } from "./state/use-report"
+import { useDirectory, useReport, useReportOffline } from "./state/use-report"
 import { Controls } from "./ui/controls"
 import { Journal, utc } from "./ui/journal"
 
@@ -115,9 +116,13 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
   const { query: result, lastVerified } = useReport(id, dates, !!dates)
   const report = (dates && lastVerified) || all.data
   const active = dates ? result : all
+  const offline = useReportOffline() || active.isPaused
+  const historical = offline || active.isFetching || !!active.error
   const now = report && ("period" in report ? report.snapshot_at_export : report)
   if (!report || !now)
-    return all.error ? (
+    return offline ? (
+      <OfflineReport />
+    ) : all.error ? (
       <ReadFailure error={all.error} retry={() => all.refetch()} />
     ) : (
       <p role="status">Reading decisions and cash…</p>
@@ -128,6 +133,7 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
   const short = capacity.cash_allowances === 0
   return (
     <div className="grid gap-6 @max-[36rem]:gap-4 wrap-anywhere">
+      {offline && <OfflineReport />}
       {active.error && <ReadFailure error={active.error} retained retry={() => active.refetch()} />}
       {dates && !result.data && (
         <p role="status">
@@ -157,7 +163,7 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
       <section className="rounded-panel border bg-surface p-6 @max-[36rem]:p-4 grid grid-cols-[1fr_1.2fr_1fr] @max-[49rem]:grid-cols-1 gap-5 @max-[36rem]:gap-3 items-center">
         <div>
           <p className="text-sm font-medium text-muted-foreground">
-            {active.error
+            {historical
               ? "Last verified available cash"
               : "period" in report
                 ? "Available at export"
@@ -205,7 +211,7 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
         <Controls
           activity={activity}
           run={report}
-          blocked={!!all.error || all.isFetching || all.isPaused}
+          blocked={offline || !!all.error || all.isFetching || all.isPaused}
         />
       )}
       {state.gap && <Alert>Observation gap. Check the journal before relying on coverage.</Alert>}

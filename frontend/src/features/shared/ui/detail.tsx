@@ -38,7 +38,9 @@ function ReportPeriod({ run }: { run: Account }) {
       <PeriodForm select={select} />
       {query.isFetching && <p role="status">Reading UTC period…</p>}
       {query.error && <ReadFailure error={query.error} retry={() => query.refetch()} />}
-      {data && (query.error || !query.data) && <p>Showing the last verified period below.</p>}
+      {data && (query.error || query.isPaused || !query.data) && (
+        <p>Showing the last verified period below.</p>
+      )}
       {data && p && (
         <>
           <h3>
@@ -105,7 +107,7 @@ export function Detail({
       </div>
       <section className="bg-surface border rounded-panel p-5 flex flex-wrap gap-6 justify-between">
         <div>
-          <p>Available · simulated USD</p>
+          <p>{blocked ? "Last verified available cash" : "Available"} · simulated USD</p>
           <p className="text-4xl font-semibold tracking-tight tabular-nums">
             {run.shared_spendable_usd}
           </p>

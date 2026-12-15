@@ -5,15 +5,28 @@ import { ReadFailure } from "@/components/controls"
 import { ControlNotices } from "@/workspace/control-notices"
 import { WorkspaceNotice } from "@/workspace/shell"
 import { Alert } from "@/components/ui/alert"
-import { useStart, useAccount, useList, useStepHistory, type Steps } from "./state/use-accounts"
+import { OfflineReport } from "@/financial/report"
+import {
+  useReportOffline,
+  useStart,
+  useAccount,
+  useList,
+  useStepHistory,
+  type Steps,
+} from "./state/use-accounts"
 import { Start } from "./ui/start"
 import { Detail } from "./ui/detail"
 
 function Account({ id, steps }: { id: string; steps: Steps }) {
   const query = useAccount(id)
+  const offline = useReportOffline() || query.isPaused
   return (
     <>
-      {query.isPending && <p role="status">Reading shared account…</p>}
+      {offline ? (
+        <OfflineReport />
+      ) : (
+        query.isPending && <p role="status">Reading shared account…</p>
+      )}
       {query.error && (
         <ReadFailure error={query.error} retained={!!query.data} retry={() => query.refetch()} />
       )}
@@ -21,7 +34,7 @@ function Account({ id, steps }: { id: string; steps: Steps }) {
         <Detail
           run={query.data}
           steps={steps}
-          blocked={!!query.error || query.isFetching}
+          blocked={offline || !!query.error || query.isFetching}
           refresh={() => query.refetch()}
         />
       )}

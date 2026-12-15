@@ -1,3 +1,4 @@
+export { useReportOffline } from "@/platform/workspace/reports"
 import { useVerifiedReport } from "@/platform/workspace/reports"
 import { workspaceQuery } from "@/platform/workspace/query"
 import { useQuery } from "@tanstack/react-query"

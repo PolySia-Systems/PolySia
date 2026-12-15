@@ -1,5 +1,35 @@
-import { test, expect } from "@playwright/test"
+import { test, expect, type Page, type Request } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
+
+async function checkDisconnect(page: Page, shared: boolean) {
+  const endpoint = shared ? "/api/joint-report?" : "/api/run-export?"
+  const control = page
+    .getByRole("button", { name: shared ? /^(Pause|Resume) member$/ : /^Pause entries$/ })
+    .first()
+  await expect(control).toBeEnabled()
+  const traffic: string[] = []
+  const track = (request: Request) => {
+    if (request.method() !== "GET" || request.url().includes(endpoint))
+      traffic.push(request.method())
+  }
+  page.on("request", track)
+  const status = page.getByText(/Offline. Reconnect to verify/)
+  await page.context().setOffline(true)
+  await expect(status).toBeVisible()
+  await expect(control).toBeDisabled()
+  await page.getByRole("button", { name: "Refresh", exact: true }).click()
+  await expect(page.getByText(/Last verified available cash/)).toBeVisible()
+  await expect(page.getByText(/Available now/)).toHaveCount(0)
+  expect(traffic).toEqual([])
+  const read = page.waitForResponse((r) => r.url().includes(endpoint))
+  await page.context().setOffline(false)
+  expect((await read).status()).toBe(200)
+  await expect(control).toBeEnabled()
+  await expect(status).toHaveCount(0)
+  await expect(page.getByText(/Last verified available cash/)).toHaveCount(0)
+  page.off("request", track)
+  expect(traffic).toEqual(["GET"])
+}
 
 test("saved work, frozen cash decision and both interrupted activations", async ({ page }) => {
   expect(process.env.POLYSIA_TEST_EFFECTS).toBe("1")
@@ -152,6 +182,8 @@ test("retain verified cash and focus when evidence, dates or the connection fail
     await button("Retry").click()
     await expect(page.getByText(/Showing the last verified page/)).toHaveCount(0)
   }
+  await checkDisconnect(page, false)
+  await expect(cash).toBeVisible()
   await page.setViewportSize({ width: 375, height: 812 })
   const original = page.getByText("Original evidence").filter({ visible: true })
   await original.click()
@@ -570,6 +602,8 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
         )
       ).toBeVisible()
     }
+    expect(await exported("lifetime")).toEqual(report)
+    await checkDisconnect(page, true)
     expect(await exported("lifetime")).toEqual(report)
     const refresh = async (json: typeof report) => {
       await page.route("**/api/joint-report?*", (route) => route.fulfill({ json }), { times: 1 })

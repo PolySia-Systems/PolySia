@@ -1,3 +1,4 @@
+export { useReportOffline } from "@/platform/workspace/reports"
 import { useVerifiedReport } from "@/platform/workspace/reports"
 import { useControlActivity, useControlResult } from "@/platform/workspace/control-activity"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
