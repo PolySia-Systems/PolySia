@@ -148,7 +148,7 @@ function Detail({ wallet: w, s, build }: { wallet: Wallet; s: State; build: Prop
     (r) => r.visible && r.address === w.address && r.family === "predictions"
   )
   const e = match?.evidence
-  const busy = !!s.pending || s.save.isPending
+  const busy = s.blocked(w.address)
   return (
     <section className="grid gap-4 min-w-0 content-start text-sm">
       <h2>{w.label} · View only</h2>
@@ -168,7 +168,12 @@ function Detail({ wallet: w, s, build }: { wallet: Wallet; s: State; build: Prop
       <div className="flex flex-wrap gap-2">
         <Button
           disabled={busy || !!conflict || !label.trim() || label.trim() === w.label}
-          onClick={() => s.save.run({ kind: "save", input: { ...w, label: label.trim() } })}
+          onClick={() =>
+            s.save.run({
+              action: "send",
+              edit: { kind: "save", input: { ...w, label: label.trim() } },
+            })
+          }
         >
           Rename watch
         </Button>
@@ -190,7 +195,10 @@ function Detail({ wallet: w, s, build }: { wallet: Wallet; s: State; build: Prop
       {confirm && !edit && (
         <Alert>
           Remove this watch only? Saved research and simulations stay intact.
-          <Button disabled={busy} onClick={() => s.save.run({ kind: "remove", input: w })}>
+          <Button
+            disabled={busy}
+            onClick={() => s.save.run({ action: "send", edit: { kind: "remove", input: w } })}
+          >
             Confirm removal
           </Button>
           <Button variant="outline" onClick={() => remove(false)}>
@@ -244,12 +252,10 @@ export default function Wallets({ active, resume, build }: Props) {
   const edits = Object.values(s.edits)
   const ids = new Set(rows?.map((row) => row.id))
   if (!active)
-    return s.pending || s.save.isPending || edits.length ? (
+    return s.pending.length > 0 || edits.length ? (
       <WorkspaceNotice>
         <Alert>
-          {s.pending || s.save.isPending
-            ? "Wallet watch awaiting confirmation."
-            : "Unsaved watch label."}{" "}
+          {s.pending.length > 0 ? "Wallet watch awaiting confirmation." : "Unsaved watch label."}{" "}
           <Button onClick={resume}>Review watch</Button>
         </Alert>
       </WorkspaceNotice>
@@ -275,11 +281,42 @@ export default function Wallets({ active, resume, build }: Props) {
       {s.records.error && <ReadFailure error={s.records.error} retry={() => s.records.refetch()} />}
       {s.save.error && <Alert>{s.save.error.message}</Alert>}
       {s.notice && <p role="status">{s.notice}</p>}
-      {s.pending && (
-        <Button disabled={s.save.isPending} onClick={() => s.save.run(undefined)}>
-          Check same watch
-        </Button>
-      )}
+      {s.pending.map((record) => (
+        <section
+          key={record.edit.input.id}
+          className="grid gap-2 text-sm"
+          aria-label={"Watch request " + record.edit.input.id}
+        >
+          <strong>
+            {record.edit.kind === "remove"
+              ? "Remove"
+              : "revision" in record.edit.input
+                ? "Rename"
+                : "Add"}{" "}
+            · {record.edit.input.label}
+          </strong>
+          <p>
+            {record.edit.input.address} · {record.edit.input.id}
+          </p>
+          <p role="status">{record.message}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              disabled={record.checking}
+              onClick={() => s.save.run({ edit: record.edit, action: "check" })}
+            >
+              Check same watch
+            </Button>
+            {s.canRetry(record) && (
+              <Button
+                variant="outline"
+                onClick={() => s.save.run({ edit: record.edit, action: "retry" })}
+              >
+                Retry identical request
+              </Button>
+            )}
+          </div>
+        </section>
+      ))}
       <div className="grid gap-6 grid-cols-2 items-start @max-[52rem]:grid-cols-1">
         <div className="grid gap-4 min-w-0 text-sm">
           <h2>Watching · {rows?.length ?? "Checking"}</h2>
@@ -404,14 +441,17 @@ export default function Wallets({ active, resume, build }: Props) {
                       <Input maxLength={60} value={label} onChange={(e) => name(e.target.value)} />
                     </label>
                     <Button
-                      disabled={!label.trim() || !rows || !!s.pending || s.save.isPending}
+                      disabled={!label.trim() || !rows || s.blocked(lookup.trading_wallet)}
                       onClick={() =>
                         s.save.run({
-                          kind: "save",
-                          input: {
-                            address: lookup.trading_wallet,
-                            id: crypto.randomUUID(),
-                            label: label.trim(),
+                          action: "send",
+                          edit: {
+                            kind: "save",
+                            input: {
+                              address: lookup.trading_wallet,
+                              id: crypto.randomUUID(),
+                              label: label.trim(),
+                            },
                           },
                         })
                       }

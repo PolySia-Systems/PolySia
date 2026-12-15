@@ -957,3 +957,93 @@ test("recorded and public starts retain their source on a narrow screen after in
   }
   expect(await (await page.request.get("/api/workspace", { headers })).json()).toEqual(workspace)
 })
+
+test("an absent watch stays uncertain without blocking another address", async ({ page }) => {
+  const a = "0x" + "0a13".repeat(10),
+    b = "0x" + "0b13".repeat(10)
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const directory = async () => (await (await page.request.get("/api/watched")).json()).wallets
+  const workspace = async () => (await page.request.get("/api/workspace")).json()
+  const before = await workspace(),
+    others = await directory()
+  const arrived = Promise.withResolvers<void>(),
+    finish = Promise.withResolvers<void>()
+  const attempts: { id: string; label: string; address: string }[] = []
+  let produced = 0
+  await page.route("**/api/resolve-wallet?*", (route) => {
+    const address = new URL(route.request().url()).searchParams.get("address")
+    return route.fulfill({
+      json: {
+        requested_address: address,
+        trading_wallet: address,
+        wallet_type: null,
+        access: "view_only",
+        source: "Polymarket Gamma public profile",
+        observed_at: new Date().toISOString(),
+        stale: false,
+      },
+    })
+  })
+  await page.route("**/api/watch-view?*", (route) => route.abort())
+  await page.route("**/api/watch", async (route) => {
+    const input = route.request().postDataJSON()
+    if (input.address !== a) return route.continue()
+    attempts.push(input)
+    if (attempts.length === 1) return route.abort("connectionreset")
+    arrived.resolve()
+    await finish.promise
+    const response = await route.fetch({ maxRetries: 0 })
+    expect(response.status()).toBe(200)
+    produced++
+    return route.abort("connectionreset")
+  })
+  async function add(address: string, label: string) {
+    await page.getByLabel("Public signer or profile address").fill(address)
+    await button("Verify public address").click()
+    await page.getByLabel("Private label").fill(label)
+    await button("Watch publicly").click()
+  }
+  await page.goto("/")
+  await button("I know a wallet").click()
+  await add(a, "Delayed A")
+  await expect(page.getByText(/Outcome unknown/)).toBeVisible()
+  await expect(button("Watch publicly")).toBeDisabled()
+  for (let i = 0; i < 2; i++) {
+    const checked = page.waitForResponse((r) => r.url().endsWith("/api/watched"))
+    await button("Check same watch").click()
+    await checked
+    await expect(button("Retry identical request")).toBeEnabled()
+  }
+  expect(await directory()).toEqual(others)
+  expect(attempts.length).toBe(1)
+  await add(b, "Independent B")
+  await button("Open existing watch").click()
+  await expect(page.getByText(/Outcome unknown/)).toBeVisible()
+  const second = (await directory()).find((r: { address: string }) => r.address === b)
+  expect(second).toMatchObject({ label: "Independent B", revision: 1 })
+  await page.getByLabel("Watch label").fill("Revised B")
+  await button("Retry identical request").click()
+  await arrived.promise
+  try {
+    await button("Rename watch").click()
+    await expect(page.getByText(/revision 2 verified/)).toBeVisible()
+    expect(await directory()).toContainEqual({ ...second, label: "Revised B", revision: 2 })
+    await button("Remove watch").click()
+    await button("Confirm removal").click()
+    await expect(page.getByText(/is absent/)).toBeVisible()
+    expect(await directory()).toEqual(others)
+    expect(produced).toBe(0)
+  } finally {
+    finish.resolve()
+  }
+  await expect(page.getByText(/Reply interrupted.*revision 1 verified/)).toBeVisible()
+  await expect(button("Check same watch")).toHaveCount(0)
+  expect(attempts).toEqual([attempts[0], attempts[0]])
+  expect(produced).toBe(1)
+  const after = await directory()
+  expect(after.filter((r: { address: string }) => r.address !== a)).toEqual(others)
+  expect(after.filter((r: { address: string }) => r.address === a)).toEqual([
+    { ...attempts[0], revision: 1 },
+  ])
+  expect(await workspace()).toEqual(before)
+})
