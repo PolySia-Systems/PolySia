@@ -456,8 +456,26 @@ test("ordered research survives a denied save and a committed create with a lost
   await button("Open positions").click()
   expect((await detail).request().headers()["x-polysia-position-identity"]).toBe("1")
   const inspect = button("Inspect market rules")
+  const unexpected: string[] = []
+  page.on("request", (r) => {
+    const target = new URL(r.url())
+    if (
+      target.pathname === "/fixture-inert" ||
+      target.origin !== new URL(page.url()).origin ||
+      r.method() !== "GET"
+    )
+      unexpected.push(target.pathname)
+  })
   await inspect.click()
   await expect(page.getByText(/Final test clause/)).toBeVisible()
+  await expect(page.getByText(/<img src="\/fixture-inert">/)).toBeVisible()
+  await expect(page.locator('img[src="/fixture-inert"]')).toHaveCount(0)
+  expect(unexpected).toEqual([])
+  expect(
+    await page.evaluate(() =>
+      JSON.stringify([location.href, history.state, localStorage, sessionStorage])
+    )
+  ).not.toContain("Synthetic local edit")
   await page.keyboard.press("Escape")
   await expect(inspect).toBeFocused()
   await page.keyboard.press("Escape")
@@ -528,6 +546,18 @@ test("disconnected operator fixture recovers a request and verifies a private tr
   await page.goto("/?tool=operations")
   const button = (name: string) => page.getByRole("button", { name, exact: true })
   await expect(page.getByText("Proposed revision · " + target)).toBeVisible()
+  await page.getByText("Investigate & export diagnostics").click()
+  const preview = await page.locator("pre:visible").innerText()
+  const diagnostic = page.waitForEvent("download")
+  await button("Download this diagnostic").click()
+  const local = await diagnostic
+  const diagnosticBytes = await (
+    await import("node:fs/promises")
+  ).readFile(await local.path(), "utf8")
+  expect(JSON.parse(diagnosticBytes)).toEqual(JSON.parse(preview))
+  expect(diagnosticBytes).not.toMatch(/Synthetic local edit|0x[0-9a-f]{40}|private note/i)
+  await local.delete()
+  expect(writes).toEqual([])
   await page.getByText("Private backup", { exact: true }).click()
   const response = page.waitForResponse("**/operations/backup")
   await button("Receive and verify backup").click()

@@ -42,21 +42,39 @@ export function useOperations() {
     refetchInterval: 60000,
   })
   const workspace = health.data?.environment
-  const [identity, bind] = useState(workspace)
-  if (workspace && !identity) bind(workspace)
-  const moved = !!identity && workspace !== identity
-  const ready = !!workspace && !moved && !health.error && health.data?.ready
+  const revision = health.data?.release.source_revision
+  const [identity, bind] = useState<{ workspace: string; revision: string }>()
+  if (workspace && revision && !identity) bind({ workspace, revision })
+  const moved = !!identity && (workspace !== identity.workspace || revision !== identity.revision)
+  const ready = !!identity && !moved && !health.error && health.data?.ready
+  async function sameInstallation() {
+    const updated = await health.refetch({ cancelRefetch: false })
+    return (
+      !updated.error &&
+      updated.data?.ready &&
+      !!identity &&
+      updated.data.environment === identity.workspace &&
+      updated.data.release.source_revision === identity.revision
+    )
+  }
   const age = geo.data ? Math.max(0, geo.data.age + tick - geo.data.started) : Infinity
   const fresh =
     !!geo.data &&
     !geo.data.stale &&
+    !geo.isFetching &&
     !geo.error &&
     !moved &&
     workspace === geo.data.workspace &&
     age < geo.data.valid_seconds * 1000
   const [result, setResult] = useState("")
+  const [attempt, identify] = useState<string>()
   const submit = useAction(async (offer: Parameters<typeof request>[0]) => {
-    setResult("Requesting this staged revision…")
+    identify(offer.id)
+    setResult("Checking the reviewed installation…")
+    if (!(await sameInstallation())) {
+      setResult("Installation unverified. No request sent.")
+      return
+    }
     try {
       const data = await request(offer)
       setResult(
@@ -77,17 +95,26 @@ export function useOperations() {
     }
   })
   const cancel = useRef<AbortController | null>(null)
-  const [copy, setCopy] = useState<Awaited<ReturnType<typeof transfer>>>()
+  const [copy, setCopy] = useState<
+    Awaited<ReturnType<typeof transfer>> & { workspace: string; revision: string }
+  >()
   const [message, setMessage] = useState("")
   useEffect(() => () => cancel.current?.abort(), [])
+  useEffect(() => {
+    if (moved) cancel.current?.abort()
+  }, [moved])
   const archive = useAction(async () => {
     const controller = new AbortController()
     cancel.current = controller
     setCopy(undefined)
     setMessage("")
     try {
+      if (!identity || !(await sameInstallation())) throw Error()
+      controller.signal.throwIfAborted()
       const value = await transfer(controller.signal)
-      if (!controller.signal.aborted) setCopy(value)
+      if (!(await sameInstallation())) throw Error()
+      controller.signal.throwIfAborted()
+      setCopy({ ...value, ...identity })
     } catch {
       setMessage(
         controller.signal.aborted
@@ -100,10 +127,22 @@ export function useOperations() {
   })
   const server = health.data
   const evidence = [health, notice, slots, geo].map((query, i) => {
-    const detail = diagnostic(query.error) ?? (!i && !query.error ? server?.diagnostic : undefined)
+    const candidate =
+      diagnostic(query.error) ?? (!i && !query.error ? server?.diagnostic : undefined)
+    const detail =
+      !moved && (!candidate?.release || candidate.release === revision) ? candidate : undefined
     return {
       signal: ["health", "releaseStatus", "supervision", "restriction"][i],
-      status: query.error ? "unavailable" : query.data ? "received" : "checking",
+      status:
+        moved || query.error
+          ? "unavailable"
+          : query.isFetching
+            ? "checking"
+            : query.data
+              ? "received"
+              : "unknown",
+      scope: detail?.scope,
+      evidence: detail ? "server diagnostic" : "local observation only",
       reference: detail?.reference,
       reason: detail?.reason,
       observed: detail?.observed_at,
@@ -120,7 +159,12 @@ export function useOperations() {
     moved,
     ready,
     submit,
-    result,
+    result:
+      !moved && notice.data && "id" in notice.data && notice.data.id === attempt
+        ? result
+        : result && !moved
+          ? "Earlier request belongs to a different or unavailable offer. Check host status."
+          : "",
     archive,
     copy,
     message,
@@ -136,7 +180,7 @@ export function useOperations() {
       {
         service: "polysia-app",
         workspace: moved ? undefined : workspace,
-        revision: server?.release.source_revision,
+        revision: moved ? undefined : revision,
         evidence,
       },
       null,

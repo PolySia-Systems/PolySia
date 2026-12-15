@@ -16,9 +16,12 @@ export default function Operations({
   const geo = s.geo.data
   const slots = s.slots.data
   const verified = !!slots && !s.slots.error && !s.moved && health?.environment === slots.workspace
+  const release = s.notice.data?.phase
+  const incident =
+    release === "failed" || release === "rollback_failed" || release === "rolling_back"
   const Icon = !s.fresh ? CircleHelp : geo?.blocked ? ShieldAlert : CircleCheck
   const issue = s.moved
-    ? "Workspace changed"
+    ? "Installation changed"
     : s.health.error
       ? "Readiness unknown"
       : !health
@@ -27,9 +30,11 @@ export default function Operations({
           ? "Workspace unavailable"
           : s.notice.error
             ? "Release status unknown"
-            : s.slots.error
-              ? "Monitoring status unknown"
-              : "Application ready"
+            : incident
+              ? "Check release recovery"
+              : s.slots.error || (slots && !verified)
+                ? "Monitoring status unknown"
+                : "Application ready"
   return (
     <div className="grid gap-6 max-w-6xl mx-auto wrap-anywhere">
       <div className="flex items-center justify-between flex-wrap gap-3">
@@ -55,6 +60,12 @@ export default function Operations({
       {s.moved && (
         <Alert>
           Return to the intended private connection. Verify the workspace before making changes.
+        </Alert>
+      )}
+      {incident && !s.moved && (
+        <Alert>
+          Do not assume the staged release is running. Check the operator’s last verified phase
+          before requesting further maintenance.
         </Alert>
       )}
       {s.health.error && (
@@ -136,9 +147,27 @@ export default function Operations({
               </p>
             )}
             <p>
-              Worker progress unknown here. A poll cannot prove current coverage. Verify the worker
-              and collection in the private console before relying on monitoring.
+              Worker progress unknown here. Monitoring is a saved instruction. A poll cannot prove
+              current coverage.
             </p>
+            <details>
+              <summary className="cursor-pointer min-h-target py-3">
+                Check worker progress privately
+              </summary>
+              <p>
+                In Grafana Viewer, open Inspect worker subscription scans for this workspace and
+                revision. A scan is normally due every 10 seconds. Allow for collection delay.
+              </p>
+              <p>
+                Idle means no eligible subscription at that scan. Deferred work waits for
+                maintenance. Neither is a poll or match.
+              </p>
+              <p>
+                If scans stop advancing, check Recent instrument collection for both services and
+                run <code>python3 tools/ops.py status --json</code> on the host. Missing telemetry
+                leaves progress unknown. Only a host process check can confirm the worker stopped.
+              </p>
+            </details>
           </section>
           <details className="border-t py-2">
             <summary className="cursor-pointer py-3 min-h-target font-semibold">

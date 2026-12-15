@@ -27,10 +27,10 @@ function Directory({ open, directory, remember }: Browse & { open: (id: string) 
   }
   const list = useDirectory(pages.at(-1))
   const data = list.data
+  const lookup = text.trim().toLowerCase()
+  const exactId = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(lookup)
   const matches = data?.runs.filter((r) =>
-    [r.leader, r.name, r.id].some((value) =>
-      value.toLowerCase().includes(text.trim().toLowerCase())
-    )
+    [r.leader, r.name, r.id].some((value) => value.toLowerCase().includes(lookup))
   )
   return (
     <div className="grid gap-5">
@@ -52,6 +52,16 @@ function Directory({ open, directory, remember }: Browse & { open: (id: string) 
             ? "No match on this page."
             : "No simulations here. Open a saved draft in Builder to review it."}
         </p>
+      )}
+      {exactId && !list.isPending && !matches?.some((r) => r.id === lookup) && (
+        <Button
+          id={"row-" + lookup}
+          variant="outline"
+          className="justify-self-start whitespace-normal"
+          onClick={() => open(lookup)}
+        >
+          Open by exact run ID
+        </Button>
       )}
       <div className="grid gap-3">
         {matches?.map((r) => (

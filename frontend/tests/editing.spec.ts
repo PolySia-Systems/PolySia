@@ -1655,6 +1655,14 @@ test("separate run visits restore their own page, filter and row across origins"
   })
   await page.goto("/?tool=independent")
   const filter = page.getByLabel("Filter this page")
+  await filter.fill(rows[21].id)
+  const lookup = button(page, "Open by exact run ID")
+  await expect(lookup).toBeVisible()
+  expect(opened).toHaveLength(0)
+  await lookup.click()
+  await expect.poll(() => opened).toEqual([rows[21].id])
+  await button(page, "Back to simulations").click()
+  await expect(lookup).toBeFocused()
   await filter.fill("North")
   const one = page.locator("#row-" + rows[10].id)
   await one.click()
@@ -1727,3 +1735,55 @@ test("Builder handoffs expire as whole visits without losing the live edit", asy
   await expect(button(page, "Assess budget")).toBeDisabled()
   expect(writes).toHaveLength(0)
 })
+
+for (const [count, per] of [
+  [4, 2],
+  [80, 16],
+])
+  test("Builder mounts only visible links across " + count + " drafts", async ({ page }) => {
+    const { data, writes } = await setup(page)
+    const draft = data.drafts[0]
+    data.drafts = Array.from({ length: count }, (_, i) => ({
+      ...draft,
+      id: "08000000-1234-4555-8000-" + String(i).padStart(12, "0"),
+      name: "Strategy " + (i + 1),
+      revision: per,
+    }))
+    data.linked_runs = Array.from({ length: per }, (_, n) =>
+      data.drafts.map((d, i) => ({
+        draft_id: d.id,
+        draft_revision: per - n,
+        name: d.name,
+        address: d.address,
+        run_id: "50000000-1234-4555-9000-" + String(i * per + n).padStart(12, "0"),
+        source: n % 2 ? ("replay" as const) : ("public" as const),
+        start_ms: 1797206200000 - n,
+      }))
+    ).flat()
+    const reads: string[] = []
+    page.on("request", (r) => {
+      if (r.url().includes("/api/")) reads.push(new URL(r.url()).pathname)
+    })
+    await page.goto("/?tool=builder")
+    const links = page.locator("[id^='linked-']")
+    await expect(links).toHaveCount(count)
+    const row = page.locator("#saved-drafts > div").filter({ hasText: data.drafts[1].id })
+    await row.getByText("Reopen").click()
+    await page.getByLabel("Draft name").fill("Unsaved benchmark")
+    await row.getByText("All linked runs (" + per + ")").click()
+    const expected = data.linked_runs.filter((r) => r.draft_id === data.drafts[1].id)
+    const within = row.locator("[id^='linked-']")
+    expect(await within.evaluateAll((nodes) => nodes.map((el) => el.id))).toEqual(
+      expected.map((r) => "linked-" + r.run_id)
+    )
+    await expect(within).toHaveText(
+      expected.map((r) => "View Shadow · revision " + r.draft_revision + " · " + r.source)
+    )
+    await expect(links).toHaveCount(per + count - 1)
+    await button(page, "Settings").click()
+    await button(page, "Builder").click()
+    await expect(links).toHaveCount(per + count - 1)
+    await expect(page.getByLabel("Draft name")).toHaveValue("Unsaved benchmark")
+    expect(reads).toEqual(["/api/workspace"])
+    expect(writes).toEqual([])
+  })

@@ -78,7 +78,7 @@ class PublicObservations:
     async def get_market(self, *, slug):
         token = slug[2:]
         return Record(version="v2", slug=slug, condition_id=f"0x{int(token):064x}",
-                      description="Synthetic rule.\nFinal test clause.", question="QA market?",
+                      description='Synthetic rule.\n<img src="/fixture-inert">\nFinal test clause.', question="QA market?",
                       state=Record(accepting_orders=True, closed=False, end_date=None),
                       outcomes=Record(yes=Record(position_id=token, label="Yes"),
                                       no=Record(position_id=token+"0", label="No")))

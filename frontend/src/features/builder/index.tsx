@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
 import { ArrowLeft, Plus } from "lucide-react"
 import type { Target } from "@/domain/target"
 import { Alert } from "@/components/ui/alert"
@@ -28,6 +28,7 @@ export default function Builder({
 }) {
   const state = useBuilder(picks)
   const action = useActivation()
+  const [expanded, expand] = useState("")
   const review = useRef<HTMLDivElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => {
@@ -132,16 +133,35 @@ export default function Builder({
                 </p>
                 <code className="block text-xs text-muted-foreground">{d.id}</code>
                 <SaveHistory draft={d} />
-                {(state.links[d.id] ?? []).map((r) => (
-                  <Button
-                    key={r.run_id}
-                    id={"linked-" + r.run_id}
-                    variant="ghost"
-                    onClick={() => openRun(r.run_id)}
-                  >
-                    View Shadow · revision {r.draft_revision} · {r.source}
-                  </Button>
+                {state.links[d.id]?.slice(0, expanded === d.id ? undefined : 1).map((r) => (
+                  <div key={r.run_id} className="grid gap-1 my-1">
+                    <Button
+                      id={"linked-" + r.run_id}
+                      variant="ghost"
+                      className="justify-self-start whitespace-normal text-start"
+                      onClick={() => openRun(r.run_id)}
+                    >
+                      View Shadow · revision {r.draft_revision} · {r.source}
+                    </Button>
+                    {expanded === d.id && (
+                      <p className="text-caption text-muted-foreground">
+                        {r.name} · {new Date(r.start_ms).toISOString()} · <bdi>{r.address}</bdi> ·
+                        Run {r.run_id}
+                      </p>
+                    )}
+                  </div>
                 ))}
+                {state.links[d.id]?.length > 1 && (
+                  <Button
+                    variant="outline"
+                    aria-expanded={expanded === d.id}
+                    onClick={() => expand(expanded === d.id ? "" : d.id)}
+                  >
+                    {expanded === d.id
+                      ? "Show latest only"
+                      : "All linked runs (" + state.links[d.id].length + ")"}
+                  </Button>
+                )}
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button variant="outline" disabled={state.busy} onClick={() => state.open(d)}>

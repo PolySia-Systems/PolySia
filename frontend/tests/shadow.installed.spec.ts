@@ -691,6 +691,7 @@ test("competing controls distinguish a committed request from the later state", 
     "unchanged"
   )
   await page.goto("/?tool=independent")
+  await page.getByLabel("Filter this page").fill(run)
   await page.locator("#row-" + run).click()
   let variant = "lost"
   const sent: string[] = []

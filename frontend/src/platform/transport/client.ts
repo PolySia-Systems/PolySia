@@ -163,7 +163,7 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
             : status === 409
               ? "This record changed or expired. Review the current record before retrying."
               : status === 404
-                ? "Record unavailable. Check the selected wallet."
+                ? "Record unavailable. Check the selected identity."
                 : status < 500
                   ? "Request rejected. Check your inputs and try again."
                   : "The source is unavailable. Try again shortly."

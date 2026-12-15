@@ -16,7 +16,7 @@ export function Maintenance({ state: s }: { state: OperationsState }) {
   const [offered, setOffered] = useState(false)
   const status = s.notice.data
   const change = status && status.phase !== "unconfigured" ? status : null
-  const copy = s.copy
+  const copy = s.moved ? undefined : s.copy
   return (
     <section className="grid gap-4 border-t pt-5">
       <h2>Maintenance</h2>
@@ -53,7 +53,7 @@ export function Maintenance({ state: s }: { state: OperationsState }) {
                 </p>
                 <div className="flex gap-2 flex-wrap">
                   <Button
-                    disabled={s.submit.isPending}
+                    disabled={s.submit.isPending || s.notice.isFetching}
                     onClick={() => {
                       setReview("")
                       void s.submit.run(change)
@@ -69,7 +69,7 @@ export function Maintenance({ state: s }: { state: OperationsState }) {
             ) : (
               <Button
                 variant="outline"
-                disabled={s.submit.isPending}
+                disabled={s.submit.isPending || s.notice.isFetching}
                 onClick={() => setReview(change.id + change.target)}
               >
                 Review staged release
@@ -115,8 +115,8 @@ export function Maintenance({ state: s }: { state: OperationsState }) {
           {copy && (
             <>
               <p>
-                Verified transfer · {s.health.data?.environment} · {copy.received} · {copy.size}{" "}
-                bytes
+                Verified transfer · {copy.workspace} · {copy.revision} · {copy.received} ·{" "}
+                {copy.size} bytes
               </p>
               <p>SHA-256 · {copy.sha}</p>
               <p>Reference · {copy.reference}</p>

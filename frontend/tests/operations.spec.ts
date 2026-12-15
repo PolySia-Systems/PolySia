@@ -108,11 +108,17 @@ test("empty backup request verifies actual bytes before offering a file", async 
   const bytes = Buffer.from("-- Dedicated synthetic transfer fixture")
   const digest = createHash("sha256").update(bytes).digest("hex")
   let kind = "short"
+  const receiving = Promise.withResolvers<void>(),
+    finishTransfer = Promise.withResolvers<void>()
   let count = 0
   await page.route("**/operations/backup", async (route) => {
     expect(route.request().method()).toBe("POST")
     expect(route.request().postDataBuffer()).toBeNull()
     count++
+    if (kind === "held") {
+      receiving.resolve()
+      await finishTransfer.promise
+    }
     if (kind === "json") return route.fulfill({ status: 503, json: { error: "unverified" } })
     return route.fulfill({
       body: kind === "corrupt" ? Buffer.alloc(bytes.length) : bytes,
@@ -138,6 +144,13 @@ test("empty backup request verifies actual bytes before offering a file", async 
     await expect(page.getByText(/Transfer could not be verified/)).toBeVisible()
     await expect(save).toHaveCount(0)
   }
+  kind = "held"
+  await button(page, "Receive and verify backup").click()
+  await receiving.promise
+  await button(page, "Cancel transfer").click()
+  finishTransfer.resolve()
+  await expect(page.getByText(/Transfer cancelled/)).toBeVisible()
+  await expect(save).toHaveCount(0)
   kind = "ok"
   await button(page, "Receive and verify backup").click()
   const downloaded = page.waitForEvent("download")
@@ -148,7 +161,17 @@ test("empty backup request verifies actual bytes before offering a file", async 
   for await (const chunk of await file.createReadStream()) chunks.push(chunk)
   expect(Buffer.concat(chunks)).toEqual(bytes)
   await expect(page.getByText(/cannot confirm the file/)).toBeVisible()
-  expect(count).toBe(5)
+  await page.route("**/health", (route) =>
+    route.fulfill({
+      json: { ...health, ready: true, database: "19", schema: 7, environment: "polysia-qa-other" },
+      headers: header,
+    })
+  )
+  await button(page, "Refresh status").click()
+  await expect(page.getByRole("heading", { name: "Installation changed" })).toBeVisible()
+  await expect(save).toHaveCount(0)
+  await expect(page.getByText(/Verified transfer/)).toHaveCount(0)
+  expect(count).toBe(6)
 })
 
 const pages = {
@@ -378,4 +401,119 @@ test("wallet valuation and held positions stay with the original directory", asy
   await check.click()
   await expect(page.getByText("2.50 USDC fresh subtotal")).toBeVisible()
   expect(reads).toBe(4)
+})
+
+test("restriction evidence expires and cannot travel with a changed installation", async ({
+  page,
+}) => {
+  await signals(page)
+  let mode = "blocked",
+    reads = 0,
+    writes = 0
+  const arrived = Promise.withResolvers<void>(),
+    finish = Promise.withResolvers<void>()
+  page.on("request", (r) => {
+    if (r.method() === "POST") writes++
+  })
+  await page.route("**/api/restriction*", async (route) => {
+    reads++
+    if (reads > 1) expect(new URL(route.request().url()).searchParams.get("refresh")).toBe("1")
+    if (mode === "held") {
+      arrived.resolve()
+      await finish.promise
+    }
+    if (mode === "offline") return route.abort()
+    return route.fulfill({
+      json: {
+        workspace: mode === "different" ? "polysia-qa-other" : workspace,
+        source: "Polymarket geoblock",
+        subject: "server_egress",
+        country: "FI",
+        region: "18",
+        blocked: mode === "blocked",
+        observed_at: mode === "expired" ? new Date(Date.parse(now) - 60000).toISOString() : now,
+        checked_at: now,
+        stale: false,
+        valid_seconds: 60,
+        ...(mode === "invalid" ? { ip: "PRIVATE-TEST-MARKER" } : {}),
+      },
+    })
+  })
+  await page.goto("/?tool=operations")
+  await expect(page.getByText("Restricted", { exact: true })).toBeVisible()
+  await page.getByText("Restriction check", { exact: true }).click()
+  const check = button(page, "Check again")
+  const panel = page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Server connection" }) })
+  for (const sample of ["expired", "different", "invalid", "offline"]) {
+    mode = sample
+    const read = page.waitForRequest("**/api/restriction?refresh=1")
+    await check.click()
+    await (await read).response()
+    await expect(check).toBeEnabled()
+    await expect(panel.getByText("Unknown", { exact: true })).toBeVisible()
+    await expect(panel).not.toContainText("PRIVATE-TEST-MARKER")
+  }
+  mode = "held"
+  await check.click()
+  await arrived.promise
+  await expect(panel.getByText("Checking…", { exact: true }).first()).toBeVisible()
+  finish.resolve()
+  await expect(panel.getByText("Not blocked", { exact: true })).toBeVisible()
+  await page.route("**/health", (route) =>
+    route.fulfill({
+      json: { ...health, ready: true, database: "19", schema: 7, environment: "polysia-qa-other" },
+      headers: header,
+    })
+  )
+  await button(page, "Refresh status").click()
+  await expect(page.getByRole("heading", { name: "Installation changed" })).toBeVisible()
+  await expect(panel.getByText("Unknown", { exact: true })).toBeVisible()
+  await expect(panel).not.toContainText("FI · 18")
+  expect(reads).toBe(6)
+  expect(writes).toBe(0)
+})
+
+test("staged approval is withdrawn on a different offer or running revision", async ({ page }) => {
+  await signals(page)
+  let target = "d".repeat(40)
+  const writes: string[] = []
+  page.on("request", (r) => {
+    if (r.method() === "POST") writes.push(r.url())
+  })
+  await page.route("**/api/release-status", (route) =>
+    route.fulfill({
+      json: { id: "a".repeat(32), phase: "staged", target, detail: "Isolated offer" },
+    })
+  )
+  await page.goto("/?tool=operations")
+  const review = button(page, "Review staged release"),
+    confirm = button(page, "Request staged release")
+  await review.click()
+  await expect(confirm).toBeVisible()
+  target = "1".repeat(40)
+  await confirm.click()
+  await expect(page.getByText(/Request refused/)).toBeVisible()
+  await expect(confirm).toHaveCount(0)
+  await review.click()
+  const changed = "2".repeat(40)
+  await page.route("**/health", (route) =>
+    route.fulfill({
+      json: {
+        ...health,
+        ready: true,
+        database: "19",
+        schema: 7,
+        release: { ...health.release, source_revision: changed },
+        diagnostic: { ...health.diagnostic, release: changed },
+      },
+      headers: header,
+    })
+  )
+  await confirm.click()
+  await expect(page.getByRole("heading", { name: "Installation changed" })).toBeVisible()
+  await expect(confirm).toHaveCount(0)
+  await expect(review).toHaveCount(0)
+  expect(writes).toHaveLength(0)
 })
