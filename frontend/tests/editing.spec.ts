@@ -43,6 +43,7 @@ async function setup(page: Page) {
     id: "baba0000-3030-4060-8000-012345678900",
     name: "Plan C",
     preview: "Inactive draft",
+    terms_id: "a".repeat(64),
   }
   data.drafts = [saved]
   const writes: Draft["body"][] = []
@@ -55,11 +56,25 @@ async function setup(page: Page) {
       case "/api/explore-board":
         return r.fulfill({ json: board })
       case "/api/preview":
-        return r.fulfill({ json: { preview: saved.preview } })
+        return r.fulfill({
+          json: {
+            preview: saved.preview,
+            terms_id: saved.terms_id,
+            review: "c".repeat(64),
+            activation_review: null,
+          },
+        })
       case "/api/draft": {
         const value = req.postDataJSON()
         writes.push(value)
-        const receipt = { ...value, revision: value.revision + 1, preview: saved.preview }
+        const { review, ...fields } = value
+        expect(review).toBe("c".repeat(64))
+        const receipt = {
+          ...fields,
+          terms_id: saved.terms_id,
+          revision: value.revision + 1,
+          preview: saved.preview,
+        }
         data.drafts = [receipt, ...data.drafts.filter((d) => d.id !== value.id)]
         return r.fulfill({ json: receipt })
       }
@@ -155,7 +170,10 @@ test("an error carrying a success diagnostic cannot disprove a committed edit", 
   await page.route("**/api/draft", async (r) => {
     writes++
     const body = r.request().postDataJSON()
-    data.drafts = [{ ...body, revision: body.revision + 1 }]
+    delete body.review
+    data.drafts = [
+      { ...body, revision: body.revision + 1, terms_id: "a".repeat(64), preview: "Reworded" },
+    ]
     const problem = rejection("draft", "Rejected")
     problem.diagnostic.reason = "ok"
     await r.fulfill({
@@ -207,7 +225,7 @@ test("a verified changed preview preserves typed inputs and requires review agai
   await expect(page.getByText(saved.preview, { exact: true })).toBeVisible()
   await save.click()
   await expect(page.getByText(/Inactive draft saved/)).toBeVisible()
-  expect(writes).toMatchObject([{ entry_usd: "7.50", preview: saved.preview }])
+  expect(writes).toMatchObject([{ entry_usd: "7.50", review: "c".repeat(64) }])
 })
 
 test("a late commit stays recoverable after negative readback, discard and navigation", async ({
@@ -239,7 +257,9 @@ test("a late commit stays recoverable after negative readback, discard and navig
   await button(page, "Confirm discard").click()
   await button(page, "Research library").click()
   await expect(page.getByText(/Builder has a pending save/)).toBeVisible()
-  data.drafts.push({ ...create!, revision: 1, preview: saved.preview })
+  const { review, ...fields } = create!
+  expect(review).toBe("c".repeat(64))
+  data.drafts.push({ ...fields, revision: 1, preview: saved.preview, terms_id: saved.terms_id })
   await button(page, "Builder").click()
   await expect(page.getByText(create!.id, { exact: true })).toBeVisible()
   await button(page, "Check this draft").click()
@@ -518,7 +538,14 @@ test("replacing the editor subtree keeps pending and invalid input bound to the 
 }, info) => {
   const { saved, writes } = await setup(page)
   await page.route("**/api/preview", (route) =>
-    route.fulfill({ json: { preview: "Inactive draft at $7.25" } })
+    route.fulfill({
+      json: {
+        preview: "Inactive draft at $7.25",
+        terms_id: saved.terms_id,
+        review: "c".repeat(64),
+        activation_review: null,
+      },
+    })
   )
   await page.route("**/api/draft", (route) => {
     saved.preview = "Inactive draft at $7.25"
@@ -1110,7 +1137,7 @@ for (const defaults of [false, true])
 for (const concurrent of [false, true]) {
   test(
     "draft readback before publication with " +
-      (concurrent ? "concurrent inputs" : "contradictory preview"),
+      (concurrent ? "concurrent inputs" : "contradictory terms"),
     async ({ page }) => {
       const { data, saved } = await setup(page)
       const sent = Promise.withResolvers<void>()
@@ -1121,9 +1148,11 @@ for (const concurrent of [false, true]) {
         const input = r.request().postDataJSON()
         expect(input.id).toBe(saved.id)
         expect(input.revision).toBe(1)
+        delete input.review
         data.drafts = [
           {
             ...input,
+            terms_id: "b".repeat(64),
             entry_usd: concurrent ? "7.00" : "6.00",
             revision: 2,
             preview: "A different preview",
@@ -1161,7 +1190,7 @@ for (const concurrent of [false, true]) {
         await expect(field).toHaveValue("6")
         await button(page, "Research library").click()
         await expect(page.getByText(/Builder has a pending save/)).toBeVisible()
-        data.drafts[0].preview = saved.preview
+        data.drafts[0].terms_id = saved.terms_id
         await page.goBack()
         await check.click()
         await expect(page.getByText(/Readback found the exact inactive draft/)).toBeVisible()

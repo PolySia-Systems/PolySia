@@ -223,23 +223,23 @@ class ShadowCycle(unittest.TestCase):
 
     def test_concurrent_activation_keeps_one_run_and_respects_removed_subscription(self):
         from tests.research_fixture import save_selection
-        from polysia.discovery_schema import save_draft
+        from tests.research_fixture import save_draft, review
         save_selection(dict(address=LEADER, name="Shadow qualification"))
         draft = dict(id=str(uuid4()), revision=0, address=LEADER, name="Activation race",
                      budget_usd="20.00", entry_usd="10.00", policy='hold_to_resolution')
-        save_draft(draft)
+        saved = save_draft(draft)
         with ThreadPoolExecutor(4) as pool:
-            runs = list(pool.map(lambda _: activate_draft(draft["id"], 1), range(4)))
+            runs = list(pool.map(lambda _: activate_draft(draft["id"], 1, review=review(saved, "activate")), range(4)))
         self.assertEqual(len(set(runs)), 1)
         self.assertFalse(report(runs[0])["state"]["supervised"])
         subscribe(runs[0], True)
         subscribe(runs[0], False)
-        self.assertEqual(activate_draft(draft["id"], 1, supervised=True), runs[0])
+        self.assertEqual(activate_draft(draft["id"], 1, review=review(saved, "activate_supervised"), supervised=True), runs[0])
         self.assertFalse(report(runs[0])["state"]["supervised"])
-        save_draft(dict(draft, revision=1, entry_usd="5.00"))
+        updated = save_draft(dict(draft, revision=1, entry_usd="5.00"))
         with self.assertRaisesRegex(ValueError, "revised"):
-            activate_draft(draft["id"], 1)
-        newer = activate_draft(draft["id"], 2)
+            activate_draft(draft["id"], 1, review=review(saved, "activate"))
+        newer = activate_draft(draft["id"], 2, review=review(updated, "activate"))
         self.assertNotEqual(newer, runs[0])
         self.assertEqual(Decimal(report(runs[0])["config"]["entry"]), 10)
 

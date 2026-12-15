@@ -18,6 +18,15 @@ function Logo() {
     <a
       className="inline-flex min-w-target min-h-target items-center shrink-0 [&_img]:h-target [&_img]:w-auto @max-[26rem]:[&_img]:w-target @max-[26rem]:[&_img]:object-contain"
       href="/"
+      onClick={(event) => {
+        const home = document.querySelector<HTMLButtonElement>(
+          'header nav button[aria-label="Discovery"]'
+        )
+        if (home && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+          event.preventDefault()
+          home.click()
+        }
+      }}
       aria-label="PolySia home"
     >
       <picture className="dark:hidden">

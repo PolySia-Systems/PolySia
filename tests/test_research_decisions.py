@@ -1,4 +1,5 @@
 """Exercise source binding, preserved decisions, clock boundaries and exact quote affordability."""
+from tests.research_fixture import save_draft
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -312,7 +313,7 @@ class ResearchPersistence(unittest.TestCase):
         latest=store.capture(dict(evidence,rank=10,observed_at=now.isoformat()),"standing")
         self.assertEqual(store.save_observation(arg),attachment)
         store.save_observation(dict(arg,observation_id=latest))
-        draft=store.save_draft(dict(id=str(uuid4()),revision=0,name="My simulation",
+        draft=save_draft(dict(id=str(uuid4()),revision=0,name="My simulation",
                                 address=WALLET,budget_usd="25",entry_usd="5",policy="hold_to_resolution"))
         with scoped() as db:
             linked=shadow_store.create(db,leader=WALLET,budget=Decimal("25"),entry=Decimal("5"),policy="hold_to_resolution",

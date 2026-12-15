@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState, useRef, useLayoutEffect } from "react"
-import { Compass, DraftingCompass, BookMarked } from "lucide-react"
+import { Compass, DraftingCompass, BookMarked, Activity, Menu } from "lucide-react"
 import { PrimaryNavigation, navigationItem } from "@/workspace/navigation"
 import { Workspace } from "@/workspace/shell"
 import { ReadFailure } from "@/components/controls"
@@ -7,6 +7,16 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { usePreferences, tabAppearance } from "@/platform/preferences/settings"
 import { useLocation } from "@/platform/navigation/location"
 import { Discovery, type Target } from "@/features/discovery"
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
+import { Button } from "@/components/ui/button"
+const Independent = lazy(() => import("@/features/independent"))
+const destinations = [
+  { id: "discovery", label: "Discovery", Icon: Compass },
+  { id: "library", label: "Library", Icon: BookMarked },
+  { id: "builder", label: "Builder", Icon: DraftingCompass },
+  { id: "independent", label: "Independent", Icon: Activity },
+] as const
+type Destination = (typeof destinations)[number]["id"]
 const Builder = lazy(() => import("@/features/builder"))
 const Library = lazy(() => import("@/features/library"))
 
@@ -26,26 +36,51 @@ export function App() {
   const params = new URLSearchParams(entry.search)
   const building = params.get("tool") === "builder"
   const library = params.get("tool") === "library"
-  const discovering = !building && !library
+  const independent = params.get("tool") === "independent"
+  const discovering = !building && !library && !independent
+  const [menu, setMenu] = useState(false)
+  const [targets, setTargets] = useState<Record<string, string>>({})
+  const visit = entry.state?.visit
+  const run = independent && visit ? targets[visit] : undefined
+  const [restore, setRestore] = useState<string>()
   const [visited, setVisited] = useState({ library, building })
   const [requests, setRequests] = useState<Record<string, Target>>({})
   const intentId = entry.state?.research
   const target = intentId && Object.hasOwn(requests, intentId) ? requests[intentId] : undefined
-  const route = building ? "builder" : library ? "library" : "discovery"
-  const previous = useRef(route)
+  const route: Destination = independent
+    ? "independent"
+    : building
+      ? "builder"
+      : library
+        ? "library"
+        : "discovery"
+  const view = run ?? route
+  const previous = useRef(view)
   const scroll = useRef(new Map<string, number>())
   useLayoutEffect(() => {
-    if (previous.current === route) return
-    previous.current = route
-    document.getElementById("workspace")?.focus({ preventScroll: true })
-    window.scrollTo(0, scroll.current.get(route) ?? 0)
-  }, [route])
+    if (previous.current === view) return
+    previous.current = view
+    if (!(building && restore)) document.getElementById("workspace")?.focus({ preventScroll: true })
+    window.scrollTo(0, scroll.current.get(view) ?? 0)
+  }, [view, building, restore])
   useLayoutEffect(() => {
-    const remember = () => scroll.current.set(route, window.scrollY)
+    const remember = () => scroll.current.set(view, window.scrollY)
     window.addEventListener("scroll", remember)
     return () => window.removeEventListener("scroll", remember)
-  }, [route])
-  function navigate(tool: "library" | "builder" | "discovery", intent?: Target) {
+  }, [view])
+  function openRun(id: string) {
+    const token = crypto.randomUUID()
+    setRestore("linked-" + id)
+    setTargets((old) => Object.fromEntries([...Object.entries(old).slice(-31), [token, id]]))
+    params.set("tool", "independent")
+    push("?" + params.toString(), { ...entry.state, visit: token, backTo: route })
+  }
+  function navigate(tool: Destination, intent?: Target) {
+    setMenu(false)
+    if (tool === "independent" && run) {
+      push("?" + params.toString(), { ...entry.state, visit: undefined, backTo: route })
+      return
+    }
     if (route === tool) return
     if (tool === "discovery" && entry.state?.backTo === "discovery") {
       back()
@@ -63,7 +98,7 @@ export function App() {
     }
     if (tool === "discovery") params.delete("tool")
     else params.set("tool", tool)
-    push("?" + params.toString(), { ...entry.state, research, backTo: route })
+    push("?" + params.toString(), { ...entry.state, visit: undefined, research, backTo: route })
   }
   const open = (intent?: Target) => navigate("builder", intent)
   const returnToDiscovery = () => navigate("discovery")
@@ -83,41 +118,51 @@ export function App() {
         <ReadFailure error={settings.error} retry={() => settings.refetch()} />
       </Workspace>
     )
+  const links = destinations.map(({ id, label, Icon }) => (
+    <button
+      key={id}
+      className={navigationItem}
+      aria-label={id === "library" ? "Research library" : label}
+      aria-current={route === id ? "page" : undefined}
+      onClick={() => navigate(id)}
+    >
+      <Icon aria-hidden />
+      <span>{label}</span>
+    </button>
+  ))
   return (
     <PrimaryNavigation
       value={
         <>
-          <button
-            className={navigationItem}
-            aria-current={discovering ? "page" : undefined}
-            onClick={returnToDiscovery}
-          >
-            <Compass /> <span className="@max-[52rem]:sr-only">Discovery</span>
-          </button>
-          <button
-            className={navigationItem}
-            title="Research library and defaults"
-            aria-label="Research library"
-            aria-current={library ? "page" : undefined}
-            onClick={() => navigate("library")}
-          >
-            <BookMarked />
-            <span className="@max-[52rem]:sr-only">Library</span>
-          </button>
-          <button
-            className={navigationItem}
-            aria-current={building ? "page" : undefined}
-            onClick={() => open()}
-            title="Builder"
-            aria-label="Builder"
-          >
-            <DraftingCompass />
-            <span className="@max-[52rem]:sr-only">Builder</span>
-          </button>
+          <div className="contents max-[1100px]:hidden">{links}</div>
+          <div className="hidden max-[1100px]:contents">
+            <Sheet open={menu} onOpenChange={setMenu}>
+              <SheetTrigger render={<Button variant="ghost" aria-label="Workspace menu" />}>
+                <Menu aria-hidden />
+                {destinations.find((d) => d.id === route)?.label}
+              </SheetTrigger>
+              <SheetContent side="left" className="w-72 max-w-full">
+                <SheetTitle>Workspace</SheetTitle>
+                <nav className="grid gap-2 justify-items-start" aria-label="Workspace">
+                  {links}
+                </nav>
+              </SheetContent>
+            </Sheet>
+          </div>
         </>
       }
     >
       <Workspace>
+        {independent && (
+          <Suspense fallback={<Opening />}>
+            <Independent
+              id={run}
+              open={openRun}
+              fromBuilder={entry.state?.backTo === "builder"}
+              back={back}
+            />
+          </Suspense>
+        )}
         <Discovery
           visible={discovering}
           savedPeriod={settings.data.period}
@@ -139,6 +184,8 @@ export function App() {
             <Builder
               unavailable={!!intentId && !target}
               active={building}
+              openRun={openRun}
+              restoreFocus={restore}
               picks={target}
               returnToDiscovery={returnToDiscovery}
             />

@@ -124,7 +124,7 @@ function checkSnapshot(client: QueryClient, data: ResearchWorkspace, previous?: 
           return (
             !next ||
             d.revision > next.revision ||
-            (d.revision === next.revision && !identical(d, next))
+            (d.revision === next.revision && !identical({ ...d, preview: next.preview }, next))
           )
         }) ||
         previous.selections.some((s) => !follows(s, selections.get(key(s))))))

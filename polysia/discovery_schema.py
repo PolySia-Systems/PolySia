@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 
 from polysia.strategy_policy import EXIT_POLICIES, HOLD_TO_RESOLUTION
 from polysia.foundation import connect
-from polysia.preview import with_preview
+from polysia.preview import review_stamp, with_preview
 from polysia.projections import projected
 from polysia.research import DraftInput, LinkedRun, SelectionReceipt, address_value, money, period_value, revision_value
 from polysia.errors import Failure, WorkspaceError
@@ -264,9 +264,13 @@ def edit_selection(body):
         return row
 
 
-def save_draft(draft):
+def save_draft(draft, *, review):
     draft = DraftInput.model_validate(draft).model_dump()
     with connect() as db:
+        if draft["revision"]:
+            db.execute("SELECT id FROM discovery_drafts WHERE id=%s FOR UPDATE", (draft["id"],))
+        if review != review_stamp(db, "save", draft):
+            raise WorkspaceError(Failure.INVALID, "Review the current preview before saving.", "preview_changed")
         if not db.execute("SELECT 1 FROM discovery_selections WHERE family='predictions' AND address=%s", (draft["address"],)).fetchone():
             raise WorkspaceError(Failure.INVALID, "Save this trader to your workspace before saving the draft.")
         if draft["revision"] == 0:

@@ -127,7 +127,14 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
         })
       }
       case "/api/preview":
-        return route.fulfill({ json: { preview } })
+        return route.fulfill({
+          json: {
+            preview,
+            terms_id: "a".repeat(64),
+            review: "c".repeat(64),
+            activation_review: null,
+          },
+        })
       case "/api/draft": {
         writes++
         if (writes === 1) {
@@ -141,7 +148,9 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
         const input: Draft["body"] = req.postDataJSON()
         expect(input.address).toBe(pages[0].rows[0].address)
         expect(input.revision).toBe(0)
-        snapshot.drafts.push({ ...input, revision: 1, preview })
+        const { review, ...fields } = input
+        expect(review).toBe("c".repeat(64))
+        snapshot.drafts.push({ ...fields, revision: 1, preview, terms_id: "a".repeat(64) })
         return route.abort("connectionreset")
       }
       default:

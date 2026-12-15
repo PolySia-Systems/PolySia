@@ -191,7 +191,8 @@ def subscribe(run_id, enabled, *, expected=None, receipt=False):
         return control_version(db, run_id, state) if receipt else state
 
 
-def activate_draft(draft_id, revision, *, supervised=False):
+def activate_draft(draft_id, revision, *, review, supervised=False):
+    from polysia.preview import review_stamp
     validate_mode()
     draft_id = str(UUID(str(draft_id)))
     with connect() as db:
@@ -200,6 +201,11 @@ def activate_draft(draft_id, revision, *, supervised=False):
                          "FROM discovery_drafts WHERE id=%s FOR SHARE", (draft_id,)).fetchone()
         if not row or row[0] != revision:
             raise ValueError("Draft missing or revised; reload its preview before activation")
+        draft = dict(id=draft_id, revision=row[0], address=row[1], budget_usd=format(row[2], "f"),
+                     entry_usd=format(row[3], "f"), policy=row[4], name=row[5])
+        action = "activate_supervised" if supervised else "activate"
+        if review != review_stamp(db, action, draft):
+            raise ValueError("Review this saved revision again before activation")
         existing = db.execute("SELECT id FROM shadow_runs WHERE config->>'source'='public' "
                               "AND config->'draft'->>'id'=%s AND config->'draft'->>'revision'=%s "
                               "ORDER BY (config->>'start_ms')::bigint,id LIMIT 1", (draft_id, str(revision))).fetchone()

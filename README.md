@@ -102,7 +102,9 @@ Use the installed application image through the host CLI. These commands emit JS
 
 ```sh
 python3 tools/ops.py shadow --help
-python3 tools/ops.py shadow activate "$DRAFT" "$REVISION"
+python3 tools/ops.py shadow review "$DRAFT"
+# Inspect the terms and use revision and review from the same response.
+python3 tools/ops.py shadow activate "$DRAFT" "$REVISION" --review "$REVIEW"
 python3 tools/ops.py shadow status "$RUN"
 # Set CONTROL_VERSION to the control_version just reviewed in status.
 python3 tools/ops.py shadow pause "$RUN" --version "$CONTROL_VERSION"

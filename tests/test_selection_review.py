@@ -1,4 +1,5 @@
 """Source-bound, ordinal-only selection review through the protected repository API."""
+from tests.research_fixture import save_draft, review
 
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -94,9 +95,9 @@ class SelectionReview(unittest.TestCase):
         address = "0x" + uuid4().hex + "00abcdef"
         save_selection(saved(address=address))
         save_selection(saved(address=address, period="all", rank=99))
-        draft = store.save_draft(dict(id=str(uuid4()), revision=0, address=address,
+        draft = save_draft(dict(id=str(uuid4()), revision=0, address=address,
                                name="Selection qualification", budget_usd="50", entry_usd="5", policy='hold_to_resolution'))
-        run = activate_draft(draft["id"], 1)
+        run = activate_draft(draft["id"], 1, review=review(draft, "activate"))
         before = store.workspace()
         account = report(run, export=True)
         for obs,expected in [(observed(rank=10,observed_at=(datetime.now(UTC)+timedelta(seconds=1)).isoformat()),"rank_changed"),

@@ -1,4 +1,5 @@
 """Private in-container fixture for the host recovery drill. No standalone export command."""
+from tests.research_fixture import save_draft, review as stamp
 
 from decimal import Decimal
 import json
@@ -8,7 +9,7 @@ import re
 from uuid import UUID, uuid4, uuid5
 
 from polysia import discovery_data, explore, joint_forward, joint_shadow
-from polysia.discovery_schema import observation_identity, save_budget_review, save_draft, update_settings, workspace
+from polysia.discovery_schema import observation_identity, save_budget_review, update_settings, workspace
 from polysia.foundation import connect, validate_mode
 from polysia.shadow import replay, report
 from polysia.shadow_cycle import control, observe
@@ -44,7 +45,8 @@ def _seed(account, events):
         save_draft(dict(id=key, revision=0, address=leader, name=f"Recovery {index}",
                         budget_usd="50.00", entry_usd="2.02" if index else "10.00",
                         policy="hold_to_resolution"))
-    activate_draft(keys[0], 1, supervised=True)
+    first = next(d for d in workspace()["drafts"] if d["id"] == keys[0])
+    activate_draft(keys[0], 1, review=stamp(first, "activate_supervised"), supervised=True)
     start = 1_800_000_000_000
     with connect() as db:
         run = create(db, leader=leader, budget=Decimal("50.00"), entry=Decimal("10.00"),

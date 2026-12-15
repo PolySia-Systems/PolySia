@@ -15,7 +15,7 @@ from polysia import (
 from polysia.api import models as m
 from polysia.api.boundary import ERRORS, Operation, operation
 from polysia.errors import Failure, WorkspaceError
-from polysia.preview import with_preview
+from polysia.preview import review_stamp, with_preview
 from polysia.research import DraftCreate, DraftEdit, PersistedDraft, SelectionReceipt
 
 router = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Research", "Browser"])
@@ -106,15 +106,17 @@ def change_settings(body: m.UpdateSettings):
 
 @router.post("/preview", **operation("preview", "preview", response_model=m.Preview))
 def preview(body: DraftCreate | DraftEdit):
-    return {"preview": with_preview(body.model_dump())["preview"]}
+    draft = body.model_dump()
+    rendered = with_preview(draft)
+    with store.connect() as db:
+        return dict(preview=rendered["preview"], terms_id=rendered["terms_id"],
+                    review=review_stamp(db, "save", draft),
+                    activation_review=review_stamp(db, "activate", draft) if body.revision else None)
 
 
 @router.post("/draft", **operation("draft", "save", response_model=PersistedDraft))
 def save_draft(body: m.CreateReviewedDraft | m.EditReviewedDraft):
-    draft = body.model_dump(exclude={"preview"})
-    if body.preview != with_preview(draft)["preview"]:
-        raise WorkspaceError(Failure.INVALID, "Review the current preview before saving.", "preview_changed")
-    return store.save_draft(draft)
+    return store.save_draft(body.model_dump(exclude={"review"}), review=body.review)
 
 
 @router.get(

@@ -16,7 +16,7 @@ import psycopg
 
 from polysia import foundation, joint_cli, joint_shadow as joint
 from tests.research_fixture import save_selection
-from polysia.discovery_schema import save_draft
+from tests.research_fixture import save_draft
 
 START = 1_800_000_000_000
 A = "0x" + "1" * 40

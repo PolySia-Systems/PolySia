@@ -5,7 +5,14 @@ const installed = process.env.POLYSIA_TEST_URL
 const effects = process.env.POLYSIA_TEST_EFFECTS === "1"
 export default defineConfig({
   testDir: "./tests",
-  ...(effects ? { testMatch: "**/installed.spec.ts" } : { testIgnore: "**/installed.spec.ts" }),
+  ...(effects
+    ? {
+        testMatch:
+          process.env.POLYSIA_TEST_SHADOW === "1"
+            ? "**/shadow.installed.spec.ts"
+            : "**/installed.spec.ts",
+      }
+    : { testIgnore: "**/*installed.spec.ts" }),
   forbidOnly: true,
   failOnFlakyTests: true,
   retries: 0,

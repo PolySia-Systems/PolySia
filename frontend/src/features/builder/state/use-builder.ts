@@ -20,13 +20,15 @@ function blank({ budget_usd, entry_usd, policy }: Plan): Draft {
     policy,
   }
 }
-function edit({ id, revision, name, address, budget_usd, entry_usd, policy }: Saved): Draft {
+export function edit({ id, revision, name, address, budget_usd, entry_usd, policy }: Saved): Draft {
   return { id, revision, name, address, budget_usd, entry_usd, policy }
 }
 function selectRecords(w: ResearchWorkspace) {
+  const links: Record<string, ResearchWorkspace["linked_runs"]> = {}
+  for (const link of w.linked_runs) (links[link.draft_id] ??= []).push(link)
   return {
     drafts: w.drafts,
-    links: w.linked_runs,
+    links,
     preferences: w.preferences,
     wallets: w.selections
       .filter((r) => r.family === "predictions")
@@ -231,10 +233,6 @@ export function useBuilder(request?: Target) {
       if (!plan || !input.address || !input.name.trim() || locked || different) return
       if (proposal) return
       effects.clear()
-      if (current && !dirty) {
-        setPreview({ target, data: { input: edit(current), preview: current.preview } })
-        return
-      }
       setPreview(undefined)
       setDescribed(target)
       const data = await previewRequest.run({ ...input, ...plan, name: input.name.trim() })

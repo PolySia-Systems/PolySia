@@ -40,6 +40,7 @@ class Export(Run):
 
 
 class Activation(Strict):
+    review: ObservationId
     draft: Identifier
     revision: SavedRevision
 
@@ -53,29 +54,29 @@ class RunReceipt(RunControl):
     current: Annotated[dict, WithJsonSchema({"$ref": RUN})] | None
 
 
-@router.get("/runs", **operation("runs", responses=external("run-directory-v1.schema.json")))
+@router.get("/runs", tags=["Browser"], **operation("runs", responses=external("run-directory-v1.schema.json")))
 def runs(query: Annotated[Page, Query()]):
     return shadow_directory.run_page(query.model_dump(exclude_none=True))
 
 
-@router.get("/run", **operation("run", responses=external(RUN)))
+@router.get("/run", tags=["Browser"], **operation("run", responses=external(RUN)))
 def status(query: Annotated[Run, Query()]):
     return shadow.report(UUID(query.run))
 
 
 @router.get(
     "/run-export",
-    **operation("runExport", responses=external("independent-export.schema.json", "independent-period.schema.json"))
+    tags=["Browser"], **operation("runExport", responses=external("independent-export.schema.json", "independent-period.schema.json"))
 )
 def export(query: Annotated[Export, Query()]):
     dates = (query.first, query.through) if query.first else None
     return shadow.report(UUID(query.run), export=True, dates=dates)
 
 
-@router.post("/activate", **operation("activate", "activate", response_model=Run))
+@router.post("/activate", tags=["Browser"], **operation("activate", "activate", response_model=Run))
 def activate(body: Activation):
     try:
-        return {"run": str(activate_draft(body.draft, body.revision))}
+        return {"run": str(activate_draft(body.draft, body.revision, review=body.review))}
     except ValueError as exc:
         raise WorkspaceError(Failure.CONFLICT, "Check the saved draft revision before activation.") from exc
 

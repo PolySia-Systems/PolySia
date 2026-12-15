@@ -277,6 +277,11 @@
             "title": "Draft",
             "type": "string"
           },
+          "review": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Review",
+            "type": "string"
+          },
           "revision": {
             "exclusiveMinimum": 0.0,
             "maximum": 2147483647.0,
@@ -285,6 +290,7 @@
           }
         },
         "required": [
+          "review",
           "draft",
           "revision"
         ],
@@ -924,9 +930,9 @@
             "title": "Policy",
             "type": "string"
           },
-          "preview": {
-            "minLength": 1,
-            "title": "Preview",
+          "review": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Review",
             "type": "string"
           },
           "revision": {
@@ -938,14 +944,14 @@
           }
         },
         "required": [
-          "preview",
           "budget_usd",
           "entry_usd",
           "policy",
           "id",
           "revision",
           "address",
-          "name"
+          "name",
+          "review"
         ],
         "title": "CreateReviewedDraft",
         "type": "object"
@@ -1383,9 +1389,9 @@
             "title": "Policy",
             "type": "string"
           },
-          "preview": {
-            "minLength": 1,
-            "title": "Preview",
+          "review": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Review",
             "type": "string"
           },
           "revision": {
@@ -1396,14 +1402,14 @@
           }
         },
         "required": [
-          "preview",
           "budget_usd",
           "entry_usd",
           "policy",
           "id",
           "revision",
           "address",
-          "name"
+          "name",
+          "review"
         ],
         "title": "EditReviewedDraft",
         "type": "object"
@@ -2228,6 +2234,11 @@
             "maximum": 2147483647.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "terms_id": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Terms Id",
+            "type": "string"
           }
         },
         "required": [
@@ -2238,6 +2249,7 @@
           "revision",
           "address",
           "name",
+          "terms_id",
           "preview"
         ],
         "title": "PersistedDraft",
@@ -2329,13 +2341,38 @@
       "Preview": {
         "additionalProperties": false,
         "properties": {
+          "activation_review": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activation Review"
+          },
           "preview": {
             "minLength": 1,
             "title": "Preview",
             "type": "string"
+          },
+          "review": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Review",
+            "type": "string"
+          },
+          "terms_id": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Terms Id",
+            "type": "string"
           }
         },
         "required": [
+          "review",
+          "activation_review",
+          "terms_id",
           "preview"
         ],
         "title": "Preview",
@@ -5377,7 +5414,8 @@
         },
         "summary": "Activate",
         "tags": [
-          "Independent"
+          "Independent",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "activate"
@@ -7679,7 +7717,8 @@
         },
         "summary": "Status",
         "tags": [
-          "Independent"
+          "Independent",
+          "Browser"
         ],
         "x-access": "loopback",
         "x-effect": "read"
@@ -7782,7 +7821,8 @@
         },
         "summary": "Export",
         "tags": [
-          "Independent"
+          "Independent",
+          "Browser"
         ],
         "x-access": "loopback",
         "x-effect": "read"
@@ -7859,7 +7899,8 @@
         },
         "summary": "Runs",
         "tags": [
-          "Independent"
+          "Independent",
+          "Browser"
         ],
         "x-access": "loopback",
         "x-effect": "read"

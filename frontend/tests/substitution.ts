@@ -30,7 +30,7 @@ export async function substitute(
               ...(isolated
                 ? [
                     {
-                      find: /^@\/features\/(builder|library)$/,
+                      find: /^@\/features\/(builder|library|independent)$/,
                       replacement: resolve("tests/preferences-only.tsx"),
                     },
                     { find: "@/features", replacement: resolve(dir, "absent") },
@@ -58,7 +58,9 @@ export async function exerciseWorkbench(
   info: TestInfo,
   existing: import("../src/generated/api/types.gen.ts").WorkspaceResponse["drafts"][number]
 ) {
-  const expected = { ...existing, entry_usd: "7.25" }
+  const { preview: prior, terms_id, ...fields } = existing
+  expect(prior && terms_id).toBeTruthy()
+  const expected = { ...fields, entry_usd: "7.25", review: "" }
   const control = (name: string) => page.getByRole("button", { name, exact: true })
   const sent = Promise.withResolvers<void>(),
     release = Promise.withResolvers<void>()
@@ -87,8 +89,9 @@ export async function exerciseWorkbench(
   await field.fill("7.25")
   const preview = page.waitForResponse("**/api/preview")
   await control("Preview draft").click()
-  expected.preview = (await (await preview).json()).preview
-  expect(expected.preview).toContain("$7.25")
+  const answer = await (await preview).json()
+  expected.review = answer.review
+  expect(answer.preview).toContain("$7.25")
   await expect(save).toBeEnabled()
   await change.click()
   await expect(field).toHaveValue("7.25")

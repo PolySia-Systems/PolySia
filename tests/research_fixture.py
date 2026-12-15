@@ -16,3 +16,15 @@ def save_selection(fields):
     with patch.object(explore,"standing",return_value=provider):
         observed = explore.wallet(**query)
     return discovery_schema.save_observation(dict(query,observation_id=observed["observation_id"]))
+
+
+def review(draft, action="save"):
+    from polysia.preview import review_stamp
+    from polysia.research import DraftInput
+    fields = DraftInput.model_validate({k: draft[k] for k in DraftInput.model_fields}).model_dump()
+    with discovery_schema.connect() as db:
+        return review_stamp(db, action, fields)
+
+
+def save_draft(draft):
+    return discovery_schema.save_draft(draft, review=review(draft))

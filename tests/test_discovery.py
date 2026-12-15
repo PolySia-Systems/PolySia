@@ -1,4 +1,5 @@
 """M1 public data boundary, faithful preview, and workspace persistence checks."""
+from tests.research_fixture import save_draft
 
 from concurrent.futures import ThreadPoolExecutor
 from fastapi.testclient import TestClient
@@ -54,11 +55,9 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(status, 200)
         for expected in (ADDRESS, "First strategy", "$75.00", "$5.25", "resolution", "No account"):
             self.assertIn(expected, answer["preview"])
-        with patch.object(store,"save_draft") as write:
-            changed = dict(body, preview=answer["preview"]+"!")
-            code, refusal = self.request("POST","/api/draft",json.dumps(changed).encode())
-            self.assertEqual((code,refusal["diagnostic"]["reason"]),(400,"preview_changed"))
-            write.assert_not_called()
+        changed = dict(body, budget_usd="70", review=answer["review"])
+        code, refusal = self.request("POST","/api/draft",json.dumps(changed).encode())
+        self.assertEqual((code,refusal["diagnostic"]["reason"]),(400,"preview_changed"))
         for entry in ("75.01", "1.001", "-0.01", 1.01, "NaN", "1e2", "0"):
             with self.subTest(entry=entry):
                 body["entry_usd"] = entry
@@ -162,18 +161,18 @@ class PostgresTests(unittest.TestCase):
                 shadow_store.create_schema(db)
             body = DraftInput.model_validate(draft()).model_dump()
             with self.assertRaises(WorkspaceError):
-                store.save_draft(body)
+                save_draft(body)
             first = {"name": "Public observation", "address": ADDRESS, "period": "week", "rank": 4}
             save_selection(first)
             save_selection(dict(first, rank=7))
-            saved = store.save_draft(body)
+            saved = save_draft(body)
             with self.assertRaises(WorkspaceError):
-                store.save_draft(body)
+                save_draft(body)
             edit = dict(body, revision=saved["revision"], budget_usd="50.00")
 
             def save_once():
                 try:
-                    return store.save_draft(edit)["revision"]
+                    return save_draft(edit)["revision"]
                 except WorkspaceError as error:
                     return error.kind
 
@@ -190,13 +189,13 @@ class PostgresTests(unittest.TestCase):
             self.assertIn("$50.00", workspace["drafts"][0]["preview"])
             self.assertEqual(workspace["drafts"][0]["revision"], 2)
 
-            exit_draft = store.save_draft(dict(body, revision=2, policy='exit_on_later_sale'))
+            exit_draft = save_draft(dict(body, revision=2, policy='exit_on_later_sale'))
             self.assertEqual(exit_draft["policy"], 'exit_on_later_sale')
             with self.assertRaises(WorkspaceError) as stale_revision:
-                store.save_draft(dict(body, revision=2))
+                save_draft(dict(body, revision=2))
             self.assertEqual(stale_revision.exception.kind, Failure.CONFLICT)
             self.assertEqual(store.workspace()["drafts"][0]["policy"], 'exit_on_later_sale')
-            duplicate = store.save_draft(dict(body, id=str(uuid4()), revision=0, policy='exit_on_later_sale'))
+            duplicate = save_draft(dict(body, id=str(uuid4()), revision=0, policy='exit_on_later_sale'))
             self.assertNotEqual(duplicate["id"], exit_draft["id"])
             self.assertEqual(duplicate["revision"], 1)
 

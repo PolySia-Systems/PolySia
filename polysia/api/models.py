@@ -402,12 +402,15 @@ class Workspace(Settings):
 
 
 class Preview(Strict):
+    review: ObservationId
+    activation_review: ObservationId | None
+    terms_id: ObservationId
     preview: Annotated[str, Field(min_length=1)]
 
 
-class CreateReviewedDraft(DraftCreate, Preview):
-    pass
+class CreateReviewedDraft(DraftCreate):
+    review: ObservationId
 
 
-class EditReviewedDraft(DraftEdit, Preview):
-    pass
+class EditReviewedDraft(DraftEdit):
+    review: ObservationId

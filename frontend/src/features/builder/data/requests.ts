@@ -2,6 +2,8 @@ import {
   researchShortlist as callResearchShortlist,
   preview as callPreview,
   draft as callDraft,
+  activate as callActivate,
+  run as callRun,
 } from "@/generated/api/sdk.gen"
 import { identical } from "@/platform/transport/values"
 import { validDecision } from "@/domain/decision"
@@ -10,7 +12,7 @@ import { policy, ReadError } from "@/platform/transport/client"
 import { exact, samePlan, type Draft, type Plan } from "@/domain/strategy"
 export type Assessment = import("@/generated/api/types.gen").ResearchShortlistResponse
 export type Saved = import("@/generated/api/types.gen").DraftResponse
-export type Proposal = { input: Draft; preview: string }
+export type Proposal = { input: Draft } & import("@/generated/api/types.gen").PreviewResponse
 
 function consistent(result: Assessment["results"][number], entry: string, policy: Plan["policy"]) {
   const { address, sample, entry_quote: q, observation_id: id, status, projection } = result
@@ -83,21 +85,43 @@ export async function assess({ addresses, plan }: { addresses: string[]; plan: P
 export async function describe(input: Draft): Promise<Proposal> {
   const result = (await callPreview({ ...policy(), body: input })).data
   if (!result.preview.trim()) throw new ReadError("The preview is empty. Request a new preview.")
-  return { input, preview: result.preview }
+  return { input, ...result }
 }
-export function confirmed({ input, preview }: Proposal, value: Saved) {
+export function confirmed({ input, terms_id }: Proposal, value: Saved) {
   const expected = { ...input, revision: input.revision + 1 }
   if (!Object.entries(expected).every(([key, field]) => value[key as keyof Saved] === field))
     return false
-  // The server derives this text from the same inputs in this release. A
-  // different writer can change the inputs, but cannot change only the preview.
-  if (value.preview !== preview) throw new ReadError("Inconsistent draft preview.")
+  if (value.terms_id !== terms_id) throw new ReadError("Inconsistent saved terms.")
   return true
 }
 export async function save(proposal: Proposal) {
   const result = (
-    await callDraft({ ...policy(), body: { ...proposal.input, preview: proposal.preview } })
+    await callDraft({ ...policy(), body: { ...proposal.input, review: proposal.review } })
   ).data
   if (!confirmed(proposal, result)) throw new ReadError("Draft receipt mismatch.")
+  return result
+}
+
+export async function activate(saved: Saved, review: string) {
+  return (
+    await callActivate({ ...policy(), body: { draft: saved.id, revision: saved.revision, review } })
+  ).data.run
+}
+
+export async function inspectActivation(saved: Saved, id: string) {
+  const result = (await callRun({ ...policy(), query: { run: id } })).data
+  const { config } = result
+  if (
+    result.run !== id ||
+    config.source !== "public" ||
+    config.draft?.id !== saved.id ||
+    config.draft.revision !== saved.revision ||
+    config.draft.name !== saved.name ||
+    config.leader !== saved.address ||
+    config.budget !== saved.budget_usd ||
+    config.entry !== saved.entry_usd ||
+    config.policy !== saved.policy
+  )
+    throw new ReadError("The simulation does not match the saved terms.")
   return result
 }

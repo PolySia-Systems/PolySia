@@ -29,9 +29,23 @@
 | A18 | Execution continuity | M0 and every meaningful handoff | partial | Previously exercised fresh-context continuation and recovery apply to their recorded revisions. Independently exercise the new canonical path on the applicable candidate. |
 | A19 | Trusted acceptance and input boundaries | M0 harness; financial effect boundary before M4 | partial | Provider text remained outside authority in controlled checks; protected GitHub check and owner scope. Private consent and funded action remain separate gates. |
 
+## Block 03
+
+[Current assignment and installed status](project-state.md#current-source-and-continuation). The following gates remain open until supported by exact evidence.
+
+| Scope | Due observation and progress |
+| --- | --- |
+| B03.1 · Q01, A10 | [Working example and required check](product-interaction-requirements.md#shadow-decision). On base 4132d79, a synthetic reset to revision 1 and the maintenance FENCE followed by revision 2 accepted the old direct activation for 60.00 USD with both 75.00 and unchanged 60.00 terms. Both returned 200 twice, with the replacement budget on detail. This isolates identity reuse. Full archive restore still due. The base updater accepted identical definitions and refused one changed byte in each of discovery_schema, shadow_store and backup_contract. Rebuild disposable QA. |
+| B03.2–3 | Preserve research and settings, distinguish private edits, public watches and independent runs, verify control and interrupted write outcomes. |
+| B03.4–6 | Forward and Replay review, occupancy, overlap, journal, settlement and period attribution with independent readback. |
+| B03.7 | Outage, location, privacy, disconnected maintenance requests and synthetic verified transfer. |
+| B03.8–10 | All due interactions, accessibility, actual newcomer understanding, owner visual decision, efficiency, delay, change isolation, installed checks and independent acceptance. |
+
+**First view, 15 December.** The owner approved propagation of the cash, limiting rule and decision evidence arrangement shown at 1440 and 390 CSS pixels. Laptop development build on the base runtime, separate from immutable qualification. Browser return retained an unfinished name and focus on the same linked run. The matcher spent 3.999600 of 6.00 simulated USD. The next 4.00 buy was skipped. Two intercepted 200 responses for same-name drafts produced two POSTs. Direct PostgreSQL readback found one activation each, the existing supervised run at 2.000400 with one intent and the new unsupervised run at 25.00 with zero intents. [Fixture](../tests/installed_shadow.py) and [browser checks](../frontend/tests/shadow.installed.spec.ts). No physical device or newcomer claim. The locked shadcn 4.24.1 matched the registry release. Inspected Base Nova sidebar-07 and reused the installed Sheet and visible destination labels without the sample account data. Context7 exhausted its quota. Independent usability, Taste critique and exact artifact checks remain open.
+
 ## Backend and API
 
-Preserve the [research to draft](#research-to-draft) journey for the [active assignment](project-state.md#current-source-and-continuation). See [Repository check](../.github/workflows/ci.yml) and [PR #59](https://github.com/PolySia-Systems/PolySia/pull/59) for candidate results.
+Preserve the [research to draft](#research-to-draft) journey for the [active assignment](project-state.md#current-source-and-continuation). See [Repository check](../.github/workflows/ci.yml) and [PR #59](https://github.com/PolySia-Systems/PolySia/pull/59) for the integrated backend baseline.
 
 | Obligations | Reproducible checks |
 | --- | --- |
@@ -43,7 +57,7 @@ Preserve the [research to draft](#research-to-draft) journey for the [active ass
 
 ## Research to draft
 
-The [owner's 4.1 assignment](project-state.md#current-source-and-continuation) applies to Q01, A01, A02, A06, A07, A09, A10 and the applicable A11, A15, A16, A18 and A19 checks. Retain the [interaction requirements](product-interaction-requirements.md), including receipt controls, optional and deferred status. Each row remains open until its observed scope, exact candidate and independent verdict are recorded.
+The integrated research scope applies to Q01, A01, A02, A06, A07, A09, A10 and the applicable A11, A15, A16, A18 and A19 checks. Retain the [interaction requirements](product-interaction-requirements.md), including receipt controls, optional and deferred status. Each row remains open until its observed scope, exact candidate and independent verdict are recorded.
 
 | ID | Deciding observation | Evidence and open gates |
 | --- | --- | --- |

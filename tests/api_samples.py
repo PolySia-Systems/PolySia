@@ -8,7 +8,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from polysia import foundation, joint_forward, joint_workspace, shadow, shadow_cycle, shadow_store, web
-from polysia.discovery_schema import save_draft
+from tests.research_fixture import save_draft
 from tests.qa_database import database_enabled
 from tests.research_fixture import save_selection
 from tests.test_joint_forward import trade
@@ -48,7 +48,10 @@ def examples(client):
     for draft, _ in drafts:
         save_draft(dict(id=draft, revision=0, address=leader, name="Contract fixture",
                         budget_usd="20.00", entry_usd="2.02", policy="exit_on_later_sale"))
-    activated = client.post("/api/activate", json=dict(draft=drafts[0][0], revision=1))
+    saved = next(d for d in client.get("/api/workspace").json()["drafts"] if d["id"] == drafts[0][0])
+    preview = client.post("/api/preview", json={k: v for k, v in saved.items() if k not in ("preview", "terms_id")})
+    activated = client.post("/api/activate", json=dict(draft=drafts[0][0], revision=1,
+                                                       review=preview.json()["activation_review"]))
     yield "activated", activated
     public = activated.json()
     current = client.get("/api/run", params=public)

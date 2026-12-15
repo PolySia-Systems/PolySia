@@ -1,0 +1,247 @@
+import { useState } from "react"
+import { ArrowLeft, ArrowRight, RefreshCw, Radio } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { ReadFailure } from "@/components/controls"
+import { Input } from "@/components/ui/input"
+import { Alert } from "@/components/ui/alert"
+import { policies } from "@/domain/strategy"
+import { useDirectory, useReport } from "./state/use-report"
+import { Journal, utc } from "./ui/journal"
+
+function Directory({ open }: { open: (id: string) => void }) {
+  const [pages, setPages] = useState<string[]>([])
+  const [text, filter] = useState("")
+  const list = useDirectory(pages.at(-1))
+  const data = list.data
+  const matches = data?.runs.filter((r) =>
+    [r.leader, r.name, r.id].some((value) =>
+      value.toLowerCase().includes(text.trim().toLowerCase())
+    )
+  )
+  return (
+    <div className="grid gap-5">
+      <h1>Independent Shadow</h1>
+      <p>Each simulation has its own cash. Open one to check decisions and monitoring.</p>
+      <Input
+        className="max-w-md"
+        type="search"
+        aria-label="Filter this page"
+        placeholder="Find by name, run ID or wallet on this page"
+        value={text}
+        onChange={(e) => filter(e.target.value)}
+      />
+      {list.error && <ReadFailure error={list.error} retry={() => list.refetch()} />}
+      {list.isPending && <p role="status">Reading simulations…</p>}
+      {data && !matches?.length && (
+        <p>
+          {text
+            ? "No match on this page."
+            : "No simulations here. Open a saved draft in Builder to review it."}
+        </p>
+      )}
+      <div className="grid gap-3">
+        {matches?.map((r) => (
+          <button
+            key={r.id}
+            id={"row-" + r.id}
+            onClick={() => open(r.id)}
+            className="flex items-center justify-between gap-3 text-start rounded-panel border bg-surface p-5 hover:border-primary wrap-anywhere"
+          >
+            <span className="grid gap-1">
+              <strong>
+                {r.name} · {r.source === "public" ? "Public reading" : "Recorded"}
+              </strong>
+              <span className="text-sm">
+                {r.paused ? "Entries paused" : "Entries enabled"} {r.gap ? " · Coverage gap" : ""} ·
+                Started {utc(r.started_ms)}
+              </span>
+              <bdi className="text-caption text-muted-foreground">Run {r.id}</bdi>
+            </span>
+            <ArrowRight aria-hidden className="shrink-0 size-5" />
+          </button>
+        ))}
+      </div>
+      <div className="flex gap-2">
+        {pages.length > 0 && (
+          <Button variant="outline" onClick={() => setPages((p) => p.slice(0, -1))}>
+            Previous page
+          </Button>
+        )}
+        {data?.next_cursor && (
+          <Button variant="outline" onClick={() => setPages([...pages, data.next_cursor!])}>
+            Next page
+          </Button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function Detail({ id }: { id: string }) {
+  const [dates, setDates] = useState<{ from: string; through: string }>()
+  const result = useReport(id, dates)
+  const report = result.data
+  const now = report && ("period" in report ? report.snapshot_at_export : report)
+  if (!report || !now)
+    return result.error ? (
+      <ReadFailure error={result.error} retry={() => result.refetch()} />
+    ) : (
+      <p role="status">Reading decisions and cash…</p>
+    )
+  const { config, state, entry_capacity: capacity } = now
+  const cash = now.spendable_usd
+  const draft = config.draft
+  const short = capacity.cash_allowances === 0
+  return (
+    <div className="grid gap-6 @max-[36rem]:gap-4 wrap-anywhere">
+      {result.error && <ReadFailure error={result.error} retained retry={() => result.refetch()} />}
+      <div className="flex items-start justify-between gap-3 flex-wrap">
+        <div>
+          <p className="text-sm text-muted-foreground mb-1">Independent Shadow · Simulation only</p>
+          <h1>
+            {draft?.name ?? "Independent simulation"}{" "}
+            {draft && (
+              <span className="text-muted-foreground text-lg tracking-normal font-medium">
+                · Frozen revision {draft.revision}
+              </span>
+            )}
+          </h1>
+        </div>
+        <Button variant="outline" disabled={result.isFetching} onClick={() => result.refetch()}>
+          <RefreshCw aria-hidden />
+          Refresh
+        </Button>
+      </div>
+      <section className="rounded-panel border bg-surface p-6 @max-[36rem]:p-4 grid grid-cols-[1fr_1.2fr_1fr] @max-[49rem]:grid-cols-1 gap-5 @max-[36rem]:gap-3 items-center">
+        <div>
+          <p className="text-sm font-medium text-muted-foreground">Available now · Simulated USD</p>
+          <p className="text-4xl font-semibold tracking-tight tabular-nums mt-1">
+            <bdi>{cash}</bdi>
+          </p>
+          <p className="text-caption text-muted-foreground mt-1">
+            {state.reserved} reserved · {now.pending_settlement_usd} awaiting settlement
+          </p>
+        </div>
+        <div className="text-sm">
+          <h2 className="mb-1">
+            {capacity.hold
+              ? "Entry hold · " + capacity.hold
+              : short
+                ? "Below the entry amount"
+                : !capacity.remaining_approvals
+                  ? "Entry limit reached"
+                  : "Cash available for entries"}
+          </h2>
+          <p>
+            Each buy needs {config.entry} simulated USD.
+            {short ? " Review the skipped buy below." : " Other rules still apply."}
+          </p>
+        </div>
+        <div className="text-sm border-s ps-5 @max-[49rem]:border-s-0 @max-[49rem]:ps-0">
+          <p className="flex gap-2 items-center font-semibold">
+            <Radio className="size-4 shrink-0" aria-hidden />
+            {config.source === "replay"
+              ? "Recorded replay"
+              : state.supervised
+                ? "Monitoring enabled"
+                : "Monitoring off"}
+          </p>
+          <p className="mt-1 text-muted-foreground">
+            {state.paused ? "Entries paused" : "Entries enabled"} ·{" "}
+            {state.last_poll_ms ? "Last poll " + utc(state.last_poll_ms) : "No poll recorded"}
+          </p>
+        </div>
+      </section>
+      {state.gap && <Alert>Observation gap. Check the journal before relying on coverage.</Alert>}
+      <Journal key={JSON.stringify(dates) ?? "lifetime"} report={report} />
+      <details className="border-t text-sm">
+        <summary className="min-h-target cursor-pointer py-3 font-medium">
+          Frozen terms & coverage
+        </summary>
+        <p>
+          {policies[config.policy]} · Starting budget {config.budget} simulated USD · Fees paid{" "}
+          {state.fees} USD
+        </p>
+        <p>
+          {config.fee_model} · {config.settlement_model}
+        </p>
+        <p>{now.valuation}</p>
+        <p>
+          Wallet <bdi>{config.leader}</bdi>
+        </p>
+        <p>Run {report.run}</p>
+        {draft && (
+          <p>
+            Draft {draft.id} · revision {draft.revision}
+          </p>
+        )}
+        <p>
+          Simulation started {utc(config.start_ms)} · Engine {config.engine_version}
+        </p>
+        <p>
+          Lifetime observations {now.observation_coverage.recorded_observations} · Declared gaps{" "}
+          {now.observation_coverage.gap_declarations}
+        </p>
+      </details>
+      <form
+        className="grid gap-3"
+        onSubmit={(e) => {
+          e.preventDefault()
+          const form = new FormData(e.currentTarget)
+          setDates({ from: String(form.get("from")), through: String(form.get("through")) })
+        }}
+      >
+        <h2>UTC report</h2>
+        <div className="flex flex-wrap gap-3 items-end text-sm">
+          <label>
+            From
+            <Input name="from" type="date" required />
+          </label>
+          <label>
+            Through
+            <Input name="through" type="date" required />
+          </label>
+          <Button variant="outline" type="submit">
+            Show period
+          </Button>
+          {dates && (
+            <Button variant="outline" type="button" onClick={() => setDates(undefined)}>
+              Lifetime
+            </Button>
+          )}
+        </div>
+        {"period" in report && (
+          <p>
+            From {report.period.first_utc} through {report.period.last_utc} UTC · Opening cash{" "}
+            {report.period.opening?.cash_usd ?? "unknown"} · Closing cash{" "}
+            {report.period.closing?.cash_usd ?? "unknown"} simulated USD · Exported{" "}
+            {report.period.exported_at_utc}
+          </p>
+        )}
+      </form>
+    </div>
+  )
+}
+export default function Independent({
+  id,
+  open,
+  back,
+  fromBuilder,
+}: {
+  id?: string
+  open: (id: string) => void
+  back: () => void
+  fromBuilder: boolean
+}) {
+  return id ? (
+    <div className="max-w-6xl mx-auto">
+      <Button variant="ghost" className="mb-3" onClick={back}>
+        <ArrowLeft aria-hidden />
+        Back to {fromBuilder ? "Builder" : "simulations"}
+      </Button>
+      <Detail key={id} id={id} />
+    </div>
+  ) : (
+    <Directory open={open} />
+  )
+}

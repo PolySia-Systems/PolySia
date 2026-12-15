@@ -139,6 +139,10 @@ def main(argv=None):
     listing.add_argument("--page", action="store_true", help="Return runs with the next continuation cursor.")
     listing.add_argument("--cursor", help="Continue from an earlier directory response. Implies --page.")
     activate = commands.add_parser("activate", help="Snapshot a supported saved draft for one public Shadow run.")
+    review = commands.add_parser("review", help="Review a saved draft before activation.")
+    review.add_argument("draft", type=UUID)
+    review.add_argument("--supervised", action="store_true", help="Review creation with supervised reading.")
+    activate.add_argument("--review", required=True, help="Precondition from the matching review.")
     activate.add_argument("draft", type=UUID)
     activate.add_argument("revision", type=int)
     activate.add_argument("--supervised", action="store_true", help="Subscribe this newly created run to the worker.")
@@ -195,8 +199,17 @@ def main(argv=None):
             return run(args.cycles)
         case "supervise" | "unsupervise":
             result = subscribe(args.run, args.action == "supervise", expected=args.version)
+        case "review":
+            from polysia.discovery_schema import workspace
+            from polysia.preview import review_stamp
+            result = next((d for d in workspace()["drafts"] if d["id"] == str(args.draft)), None)
+            if result is None:
+                raise ValueError("Saved draft unavailable.")
+            with connect() as db:
+                action = "activate_supervised" if args.supervised else "activate"
+                result.update(review=review_stamp(db, action, result), action=action)
         case "activate":
-            run = activate_draft(str(args.draft), args.revision, supervised=args.supervised)
+            run = activate_draft(str(args.draft), args.revision, review=args.review, supervised=args.supervised)
             with connect() as db:
                 cfg, _ = read(db, run)
             result = dict(run=str(run), source=cfg["source"], policy=cfg["policy"])

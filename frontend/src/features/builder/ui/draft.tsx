@@ -75,6 +75,11 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
           </Field>
           {current && !receipt && (
             <div className="bg-muted p-3 rounded-lg">
+              {s.dirty && (
+                <p className="font-medium text-warning">
+                  Unsaved changes · Simulations stay as they were
+                </p>
+              )}
               <p className="font-medium">
                 Saved revision {current.revision} · {current.name}
               </p>
@@ -169,7 +174,9 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
                   <code>{receipt.id}</code>
                 </p>
                 <details>
-                  <summary className="min-h-target cursor-pointer py-3">Confirmed preview</summary>
+                  <summary className="min-h-target cursor-pointer py-3">
+                    Current explanation of saved terms
+                  </summary>
                   {receipt.preview}
                 </details>
               </>

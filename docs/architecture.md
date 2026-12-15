@@ -18,6 +18,10 @@ The Node stage builds [one Vite entry](../frontend/index.html). Only the package
 
 The uncached document reads one appearance value from Workspace settings after the installed file and local host checks. Only Light and Dark can replace the System default. A tab override takes precedence. The shared resolver paints before the bundle and keeps the same scheme through startup. With the database unavailable the entry still serves System and the client exposes retry. The full validated Workspace stays in the existing query cache.
 
+### Reviewed simulation actions
+
+Python normalizes the draft and identifies material terms independently of rendered prose. A preview identifies the rule set and returns action-specific preconditions for the reviewed base, including database lifetime. Saving requires the save precondition and produces the next positive revision. A fresh activation review uses saved fields only. Check the activation precondition against the locked revision before creating or returning any run. The same applies to CLI actions. Reopening regenerates the explanation. A frozen run owns its own recorded terms. An unavailable historical rule must remain unknown. Reads never start monitoring.
+
 ### Composable UI Architecture
 
 This is the minimum for all graphical work. Compose each surface from existing native controls, shadcn components, shared patterns and domain blocks. Give every shared behavior, token and rule one owner. Keep page layout and reading order free. Prove a shared change at its real consumers. Adopt more automation, including schema-driven rendering, only where it measurably removes complexity and cost while preserving product guarantees.
@@ -31,7 +35,7 @@ This is the minimum for all graphical work. Compose each surface from existing n
 
 Run `npm run lint` and `npm run architecture` in `frontend` after typecheck. Oxlint enforces React hook order, dependency completeness and restricted platform globals. Only platform navigation may use browser history. The [dependency graph](../frontend/.dependency-cruiser.mjs) governs roles and peer isolation for relative, aliased, lazy and type imports. Add features under `src/features/<name>` and compose their public entries in the app. A feature owns its navigation and can omit unneeded roles. Shared capabilities have no reverse feature imports. [Tests](../frontend/tests/architecture.mjs) exercise valid additions, rejected edges, token ownership and contract alignment. The required Repository check exercises substitution and core reads with graphical assets absent. Build the detached service with `docker build --target core .` from the root. The ordinary final stage adds only static files.
 
-[Library](../frontend/src/features/library) owns private edits, standing review and defaults. [Builder](../frontend/src/features/builder) keeps assessment targets separate from draft input and dispatched saves. The server owns pricing, eligibility and derived preview text. Compare normalized form input when deciding whether to save. Validate complete equal-revision records including their preview within the running release. Preserve independent confirmed edits and require a decision when the same field changed on both sides. Durable records retain their [recovery path](recovery.md).
+[Library](../frontend/src/features/library) owns private edits, standing review and defaults. [Builder](../frontend/src/features/builder) keeps assessment targets separate from draft input and dispatched saves. The server owns pricing, eligibility and derived preview text. Compare normalized form input when deciding whether to save. Validate equal-revision facts and terms identity independently of regenerated preview wording. Preserve independent confirmed edits and require a decision when the same field changed on both sides. Durable records retain their [recovery path](recovery.md).
 
 ## Workspace API contracts
 
@@ -43,7 +47,7 @@ Run `npm run lint` and `npm run architecture` in `frontend` after typecheck. Oxl
 
 **Balances.** Lifetime exports add journal, observations and intents to the report. UTC exports include those records for the window and a complete export-time snapshot. Use period balances for the selected dates. Raw intents can still be pending or reflect a later match or suppression.
 
-Use the observed revision for private edits. Save normalized draft fields with the reviewed preview. Review any changed preview again. A transport failure or unverifiable diagnosis leaves the effect unknown. Read back the ID, revision and input. State can change independently of the receipt.
+Use the observed revision for private edits. Save normalized draft fields with the preview's save precondition. Review changed material terms again. A transport failure or unverifiable diagnosis leaves the effect unknown. Read back the ID, revision and input. State can change independently of the receipt.
 
 - A control version includes the target identity and the database instance UUID. Restoring even the same archive rotates the UUID in the transaction that sets the holds. Financial calculations and journal evidence remain independent of it.
 - For an independent run use the `control_version` from `GET /api/run`. Changes to the control journal, holds or polling generation fence stale commands under the same row lock. Read the current report when a committed receipt has a null view.

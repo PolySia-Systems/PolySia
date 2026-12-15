@@ -1,5 +1,9 @@
 """Render the complete inactive strategy before and after saving."""
 
+import json
+from hashlib import sha256
+
+from polysia import pricing
 from polysia.shadow_capacity import sale_capacity
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, HOLD_TO_RESOLUTION
 
@@ -14,11 +18,36 @@ EXIT_RULES = {
 }
 
 
+RULE_VERSION = "predictions-shadow-v1"
+
+
+def terms(draft):
+    return dict(
+        rule=RULE_VERSION, unit="simulated USD", allocation="independent",
+        name=draft["name"], address=draft["address"], budget_usd=draft["budget_usd"],
+        entry_usd=draft["entry_usd"], policy=draft["policy"],
+        fee_rate=str(pricing.FEE_RATE), fee_increment=str(pricing.MICRO),
+        share_increment=str(pricing.CENT), max_delay_ms=pricing.MAX_DELAY_MS,
+        adverse_deviation="0", max_intents=pricing.MAX_INTENTS,
+        sale_limits=sale_capacity() if draft["policy"] == EXIT_ON_LATER_SALE else None,
+    )
+
+
+def terms_id(draft):
+    return sha256(json.dumps(terms(draft), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def review_stamp(db, action, draft):
+    from polysia.shadow_store import control_stamp
+    return control_stamp(db, action, draft["id"], [draft["revision"], terms_id(draft)])
+
+
 def with_preview(draft):
-    policy = draft["policy"]
+    facts = terms(draft)
+    policy = facts["policy"]
     capacity = ""
     if policy == EXIT_ON_LATER_SALE:
-        limits = sale_capacity()
+        limits = facts["sale_limits"]
         minutes = limits["window_ms"] // 60_000
         capacity = (
             f"A new independent run supports {limits['entry_intents']} entry approvals and "
@@ -29,10 +58,13 @@ def with_preview(draft):
         )
     return dict(
         draft,
+        terms_id=terms_id(draft),
         preview=(
             f"{draft['name']} follows {draft['address']} in Predictions. "
             f"Plan up to ${draft['entry_usd']} per first eligible buy in each outcome, "
             f"within a total simulated budget of ${draft['budget_usd']} including costs. "
+            f"Model a {pricing.FEE_RATE * 100:g}% fee on gross value, rounded up to {facts['fee_increment']} USD. "
+            f"Allow no worse price than the trader and at most {facts['max_delay_ms'] // 1000} seconds of delay. "
             "Skip repeats and entries that cannot fit the remaining budget or market minimum. "
             f"{EXIT_RULES[policy]} {capacity}The entire allocated stake is at risk. "
             "Draft only. No account is attached and no run or redemption is active."
