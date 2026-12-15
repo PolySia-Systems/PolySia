@@ -67,6 +67,7 @@ export default {
   allowedSeverity: "error",
   allowed: [
     // Composition roots import public features. Each feature controls its own layout.
+    { from: { path: "^src/app/" }, to: { path: "^src/domain/", dependencyTypes: ["type-only"] } },
     edge("^src/app/", [
       "^src/(?:app|workspace|components|platform/(?:preferences|navigation))/",
       page,

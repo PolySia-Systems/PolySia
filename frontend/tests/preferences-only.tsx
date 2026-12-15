@@ -13,7 +13,7 @@ import { MetricValue } from "@/financial/values"
 import { usePreferences } from "@/platform/preferences/settings"
 
 // A different consumer of the same workspace contract, with no ranking feature.
-export function Discovery() {
+export function Discovery(_props: Record<string, unknown>) {
   const { data } = usePreferences()
   const revision = useQuery({
     ...workspaceQuery,

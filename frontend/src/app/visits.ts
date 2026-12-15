@@ -1,4 +1,4 @@
-import type { Target } from "@/features/discovery"
+import type { Target } from "@/domain/target"
 import type { Destination } from "./destinations"
 import { useLayoutEffect, useMemo, useState } from "react"
 

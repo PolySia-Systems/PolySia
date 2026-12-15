@@ -40,7 +40,6 @@ import { navigationItem } from "@/workspace/navigation"
 import { useStanding } from "./state/use-standing"
 import { comparisonLimit } from "./state/comparison"
 import type { Target } from "@/domain/target"
-export type { Target }
 const families = {
   predictions: <ChartNoAxesCombined />,
   combos: <Layers3 />,
