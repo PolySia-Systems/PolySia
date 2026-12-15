@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { coverage, inScope } from "../data/coverage"
 import { useMemo, useState } from "react"
-import { useAction, refused } from "@/platform/workspace/action"
+import { useAction, refused, useProtect } from "@/platform/workspace/action"
 import { workspaceQuery } from "@/platform/workspace/query"
 import * as api from "../data/wallets"
 export { useRules } from "@/platform/workspace/market"
@@ -40,6 +40,20 @@ export function useWallets(active: boolean) {
   const check = useAction(api.resolve)
   const [notice, set] = useState("")
   const [pending, hold] = useState<api.Edit>()
+  const [edits, setEdits] = useState<Record<string, { original: api.Wallet; label: string }>>({})
+  function discard(id: string) {
+    setEdits((before) => {
+      if (!(id in before)) return before
+      const next = { ...before }
+      delete next[id]
+      return next
+    })
+  }
+  function rename(original: api.Wallet, label: string) {
+    if (label === original.label) discard(original.id)
+    else setEdits((before) => ({ ...before, [original.id]: { original, label } }))
+  }
+  useProtect(!!pending || Object.keys(edits).length > 0)
   const save = useAction(async (command?: api.Edit) => {
     const edit = command ?? pending
     if (!edit) return
@@ -72,6 +86,7 @@ export function useWallets(active: boolean) {
           current.label === input.label &&
           current.revision === ("revision" in input ? input.revision + 1 : 1)
     ) {
+      if (edit.kind === "save" && "revision" in input) discard(input.id)
       set(
         proof +
           " " +
@@ -92,7 +107,21 @@ export function useWallets(active: boolean) {
     } else
       set(proof + " Outcome unknown for " + input.id + ". Check the same watch before continuing.")
   })
-  return { records, check, page, setPage, totals, reading, save, pending, notice, research }
+  return {
+    edits,
+    discard,
+    rename,
+    records,
+    check,
+    page,
+    setPage,
+    totals,
+    reading,
+    save,
+    pending,
+    notice,
+    research,
+  }
 }
 export function useView(wallet: api.Wallet, cursor?: string) {
   const view = useQuery({

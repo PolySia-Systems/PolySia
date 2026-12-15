@@ -112,6 +112,8 @@ def change(body, action):
             version = control(run_id, action, public_only=True, expected=body.control_version, receipt=True)
     except RunMissing:
         raise
+    except shadow_store.ReaderLimit as exc:
+        raise WorkspaceError(Failure.CONFLICT, str(exc), 'reader_limit') from exc
     except ValueError as exc:
         raise WorkspaceError(
             Failure.CONFLICT, "Review the run source, controls and holds before continuing."

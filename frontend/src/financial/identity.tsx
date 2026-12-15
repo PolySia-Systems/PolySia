@@ -42,7 +42,10 @@ export function Identity({ row, compact = false }: { row: WalletIdentity; compac
           {name}
         </b>
         {compact && name !== shortAddress(row.address) && (
-          <span className="font-mono text-xs text-muted-foreground wrap-anywhere @max-[36rem]:text-[.6875rem]">
+          <span
+            dir="ltr"
+            className="font-mono text-xs text-muted-foreground wrap-anywhere @max-[36rem]:text-[.6875rem]"
+          >
             {shortAddress(row.address)}
           </span>
         )}

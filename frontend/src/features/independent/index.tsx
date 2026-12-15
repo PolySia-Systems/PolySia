@@ -1,3 +1,5 @@
+import { useControlActivity, type ControlActivity } from "./state/use-controls"
+import { ControlNotices } from "@/workspace/control-notices"
 import { useState } from "react"
 import { ArrowLeft, ArrowRight, RefreshCw, Radio } from "lucide-react"
 import { ExportReport, ExactEvidence } from "@/financial/report"
@@ -81,7 +83,7 @@ function Directory({ open, directory, remember }: Browse & { open: (id: string) 
               </span>
               <bdi className="text-caption text-muted-foreground">Run {r.id}</bdi>
             </span>
-            <ArrowRight aria-hidden className="shrink-0 size-5" />
+            <ArrowRight aria-hidden className="rtl:-scale-x-100 shrink-0 size-5" />
           </button>
         ))}
       </div>
@@ -101,7 +103,7 @@ function Directory({ open, directory, remember }: Browse & { open: (id: string) 
   )
 }
 
-function Detail({ id }: { id: string }) {
+function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
   const [dates, setDates] = useState<{ from: string; through: string }>()
   const [dateError, setDateError] = useState("")
   const all = useReport(id)
@@ -192,7 +194,11 @@ function Detail({ id }: { id: string }) {
         </div>
       </section>
       {!("period" in report) && (
-        <Controls run={report} blocked={!!all.error || all.isFetching || all.isPaused} />
+        <Controls
+          activity={activity}
+          run={report}
+          blocked={!!all.error || all.isFetching || all.isPaused}
+        />
       )}
       {state.gap && <Alert>Observation gap. Check the journal before relying on coverage.</Alert>}
       {"period" in report && (
@@ -300,6 +306,8 @@ function Detail({ id }: { id: string }) {
   )
 }
 export default function Independent({
+  active,
+  visit,
   id,
   open,
   back,
@@ -308,20 +316,30 @@ export default function Independent({
   directory,
   remember,
 }: Browse & {
+  active: boolean
+  visit: string
   id?: string
   open: (id: string) => void
   back: () => void
   fromBuilder: boolean
   fromOperations: boolean
 }) {
-  if (!id) return <Directory open={open} directory={directory} remember={remember} />
+  const activity = useControlActivity()
   return (
-    <div className="max-w-6xl mx-auto">
-      <Button variant="ghost" className="mb-3" onClick={back}>
-        <ArrowLeft aria-hidden />
-        Back to {fromBuilder ? "Builder" : fromOperations ? "Operations" : "simulations"}
-      </Button>
-      <Detail key={id} id={id} />
-    </div>
+    <>
+      <ControlNotices activity={activity} visible={id} mode="Independent" open={open} />
+      {active &&
+        (!id ? (
+          <Directory key={visit} open={open} directory={directory} remember={remember} />
+        ) : (
+          <div className="max-w-6xl mx-auto">
+            <Button variant="ghost" className="mb-3" onClick={back}>
+              <ArrowLeft className="rtl:-scale-x-100" aria-hidden />
+              Back to {fromBuilder ? "Builder" : fromOperations ? "Operations" : "simulations"}
+            </Button>
+            <Detail key={visit} id={id} activity={activity} />
+          </div>
+        ))}
+    </>
   )
 }

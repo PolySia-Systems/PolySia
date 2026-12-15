@@ -39,6 +39,7 @@ ACTIONS = {
     "provider_unavailable": "Check the public source and refresh the affected read later.",
     "incompatible_response": "Check the provider contract before using this evidence.",
     "preview_changed": "Request a fresh preview and review it before saving.",
+    "reader_limit": "Check current reader holders before requesting supervision.",
     "rejected": "Review the request and its scope.",
     "deferred": "Read the current state before continuing.",
     "capacity": "Allow in-flight work to finish before refreshing.",

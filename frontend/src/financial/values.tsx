@@ -15,6 +15,7 @@ export function MetricValue({ value, kind }: { value: string | null; kind: "amou
   const formatted = formatDecimal(value, tone === "gain")
   return (
     <bdi
+      dir="ltr"
       data-metric={kind}
       className={
         "tabular-nums wrap-anywhere tracking-[-.012em] " +

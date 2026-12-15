@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
-import { useControls, type Run } from "../state/use-controls"
+import { useControls, type Run, type ControlActivity } from "../state/use-controls"
 
 const labels = {
   pause: "Pause entries",
@@ -19,14 +19,22 @@ const effects = {
     "Stop automatic public reading and pause entries. Cancel unsent buys, not pending sales. Existing holdings and settlement obligations remain. Restart reading and resume entries separately.",
 }
 
-export function Controls({ run, blocked }: { run: Run; blocked: boolean }) {
-  const { review, slots, submit, outcome, open, close } = useControls(run)
+export function Controls({
+  run,
+  blocked,
+  activity,
+}: {
+  run: Run
+  blocked: boolean
+  activity: ControlActivity
+}) {
+  const { review, slots, submit, current, open, close } = useControls(run, activity, blocked)
   if (run.config.source !== "public") return null
   const { state, config } = run
   const held =
     !!Object.keys(state.disputes ?? {}).length || state.capacity_reached || state.intent_limit
   const stale = blocked || (review && review.version !== run.control_version)
-  const busy = submit.isPending || !!review || blocked
+  const busy = (!!current && !current.result) || submit.isPending || !!review || blocked
   return (
     <section className="text-sm grid gap-2">
       <div className="flex items-center gap-2 flex-wrap">
@@ -87,7 +95,11 @@ export function Controls({ run, blocked }: { run: Run; blocked: boolean }) {
         </div>
       )}
       {submit.error && <Alert>{submit.error.message}</Alert>}
-      {outcome && <p role="status">{outcome}</p>}
+      {current && (
+        <p role="status">
+          {current.request} · {current.at} · {current.result ?? "Checking the result…"}
+        </p>
+      )}
     </section>
   )
 }

@@ -13,6 +13,7 @@ from polysia.errors import Failure, WorkspaceError, decode
 from polysia.research import Address, Identifier, Money, ObservationId, Policy, SavedRevision, Strict
 from polysia.shadow_evidence import ReplayTape
 from polysia.shadow_period import bounds
+from polysia.shadow_store import ReaderLimit
 
 router = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Shared","Browser"])
 REPORTS = ("joint-forward-v1.schema.json", "joint-replay.schema.json")
@@ -152,6 +153,8 @@ def commit(command, *args, **kwargs):
         return command(*args, **kwargs)
     except joint_shadow.SharedAccountMissing:
         raise
+    except ReaderLimit as exc:
+        raise WorkspaceError(Failure.CONFLICT, str(exc), 'reader_limit') from exc
     except ValueError as exc:
         raise WorkspaceError(
             Failure.CONFLICT, "Check the selected inputs, version and account holds."

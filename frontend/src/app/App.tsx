@@ -63,7 +63,14 @@ export function App() {
   const key: string = entry.state.visit
   const { current, next, saveDirectory } = useVisits(route, key, !!entry.state.context)
   const { run, target } = current
-  const [visited, setVisited] = useState({ library, building, shared, preferences, wallets })
+  const [visited, setVisited] = useState({
+    library,
+    building,
+    shared,
+    preferences,
+    wallets,
+    independent,
+  })
   useLayoutEffect(() => {
     document.title = (destinations.find((d) => d.id === route)?.label ?? "Workspace") + " · PolySia"
   }, [route])
@@ -74,7 +81,7 @@ export function App() {
     previous.current = route
   }, [route, current, building])
   function openAccount(id: string, destination: "shared" | "independent") {
-    if (destination === "shared") setVisited((v) => ({ ...v, shared: true }))
+    setVisited((v) => ({ ...v, [destination]: true }))
     const visit = next(destination, target, id, (building ? "linked-" : "row-") + id)
     params.set("tool", destination)
     push("?" + params.toString(), { ...entry.state, visit, context: true, backTo: route })
@@ -98,6 +105,7 @@ export function App() {
       return
     }
     setVisited((old) => ({
+      independent: old.independent || tool === "independent",
       wallets: old.wallets || tool === "wallets",
       preferences: old.preferences || tool === "settings",
       shared: old.shared || tool === "shared",
@@ -196,13 +204,14 @@ export function App() {
             />
           </Surface>
         )}
-        {independent && (
+        {(visited.independent || independent) && (
           <Surface>
             <Independent
               directory={current.directory}
               remember={saveDirectory}
-              key={key}
-              id={run}
+              visit={key}
+              active={independent}
+              id={independent ? run : undefined}
               open={openRun}
               fromBuilder={entry.state?.backTo === "builder"}
               fromOperations={entry.state?.backTo === "operations"}

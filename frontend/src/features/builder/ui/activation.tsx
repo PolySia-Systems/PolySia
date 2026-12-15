@@ -107,7 +107,7 @@ export function ActivationReview({
           </div>
           <div className="flex flex-wrap gap-2">
             <Button onClick={() => openRun(step.report.run)}>
-              View simulation <ArrowRight aria-hidden />
+              View simulation <ArrowRight className="rtl:-scale-x-100" aria-hidden />
             </Button>
             <Button variant="ghost" onClick={action.close}>
               Done

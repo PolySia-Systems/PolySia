@@ -119,7 +119,7 @@ function Evidence({ row, report }: { row: Entry; report: Report }) {
             Received · {utc(event.received_ms)}
           </p>
         </div>
-      ) : source ? (
+      ) : source || row.kind === "matched" || row.kind === "approved" || row.kind === "skipped" ? (
         <p>Original observation unavailable in this report.</p>
       ) : null}
       <div className="text-caption text-muted-foreground">

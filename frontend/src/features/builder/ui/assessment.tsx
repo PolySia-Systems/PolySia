@@ -299,7 +299,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                 document.getElementById("draft-name")?.focus()
               }}
             >
-              {picked ? <Check /> : <ArrowRight />}
+              {picked ? <Check /> : <ArrowRight className="rtl:-scale-x-100" />}
               {picked ? "Selected for draft" : "Use for draft"}
             </Button>
             {!s.assessError &&

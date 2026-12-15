@@ -148,7 +148,7 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
       column.display({
         id: "detail",
         header: () => <span className="sr-only">Details</span>,
-        cell: () => <ChevronRight size={16} />,
+        cell: () => <ChevronRight className="rtl:-scale-x-100" size={16} />,
       }),
     ])
   }, [board, inspect, sortBy, toggle])

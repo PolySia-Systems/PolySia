@@ -350,7 +350,7 @@ export function Discovery({
                       aria-label="Previous page"
                       onClick={paging.previous}
                     >
-                      <ArrowLeft />
+                      <ArrowLeft className="rtl:-scale-x-100" />
                     </Button>
                     <Button
                       variant="outline"
@@ -359,7 +359,7 @@ export function Discovery({
                       aria-label="Next page"
                       onClick={paging.advance}
                     >
-                      <ArrowRight />
+                      <ArrowRight className="rtl:-scale-x-100" />
                     </Button>
                   </div>
                 </footer>

@@ -693,6 +693,8 @@ test("competing controls distinguish a committed request from the later state", 
   await page.goto("/?tool=independent")
   await page.getByLabel("Filter this page").fill(run)
   await page.locator("#row-" + run).click()
+  const committed = Promise.withResolvers<void>(),
+    interrupt = Promise.withResolvers<void>()
   let variant = "lost"
   const sent: string[] = []
   await page.route(/\/api\/(pause|resume|unsupervise|supervise)$/, async (route) => {
@@ -705,7 +707,11 @@ test("competing controls distinguish a committed request from the later state", 
       maxRetries: 0,
     })
     expect(response.status()).toBe(200)
-    if (variant === "lost") return route.abort("connectionreset")
+    if (variant === "lost") {
+      committed.resolve()
+      await interrupt.promise
+      return route.abort("connectionreset")
+    }
     const json = await response.json()
     expect(json.outcome).toBe("committed")
     if (variant === "wrong effect") {
@@ -723,7 +729,60 @@ test("competing controls distinguish a committed request from the later state", 
     await route.fulfill({ json })
   })
   await press("Pause entries")
+  await committed.promise
+  await button("Operations").click()
+  const notice = page.getByRole("region", { name: "Needs review" }).filter({ hasText: run })
+  await expect(notice).toContainText("pause")
+  interrupt.resolve()
+  await expect(notice).toContainText(/Reply interrupted. The current state alone/)
+  const joint = "9a0a9c11-30ba-426f-8fd9-2424b6c50001"
+  const jointReport = async () =>
+    (await page.request.get("/api/joint-report", { params: { shared_account_id: joint } })).json()
+  const before = await jointReport()
+  const refused = Promise.withResolvers<void>(),
+    deliver = Promise.withResolvers<void>()
+  let subscriptions = 0
+  await page.route("**/api/joint-supervise", async (route) => {
+    subscriptions++
+    expect(route.request().postDataJSON()).toEqual({
+      shared_account_id: joint,
+      version: before.version,
+    })
+    const response = await route.fetch({
+      headers: { ...route.request().headers(), connection: "close" },
+      maxRetries: 0,
+    })
+    expect(response.status()).toBe(409)
+    expect(await response.json()).toMatchObject({
+      outcome: "refused",
+      diagnostic: { reason: "reader_limit" },
+    })
+    refused.resolve()
+    await deliver.promise
+    await route.fulfill({ response })
+  })
+  await button("Forward & Replay").click()
+  await page.getByLabel("Shared account ID").fill(joint)
+  await button("Open account").click()
+  await button("Start supervised reading").click()
+  await expect(page.getByText(/2 readers needed.*1 of 2 in use/)).toBeVisible()
+  await button("Confirm change").click()
+  await refused.promise
+  await button("Operations").click()
+  await expect(page.getByRole("region", { name: "Needs review" })).toHaveCount(2)
+  deliver.resolve()
+  const sharedNotice = page.getByRole("region", { name: "Needs review" }).filter({ hasText: joint })
+  await expect(sharedNotice).toContainText("Not enough reader slots")
+  await expect(page.getByText("1 of 2 reader slots in use")).toBeVisible()
+  await expect(page.locator("#row-" + run)).toBeVisible()
+  await button("Review Shared control").click()
+  await expect(page.getByText(/Not enough reader slots/)).toBeVisible()
+  await expect(button("Start supervised reading")).toBeEnabled()
+  expect(await jointReport()).toEqual(before)
+  expect(subscriptions).toBe(1)
+  await button("Review Independent control").click()
   await expect(page.getByText(/Reply interrupted. The current state alone/)).toBeVisible()
+  await expect(button("Resume entries")).toBeEnabled()
   const paused = await snapshot()
   expect(paused.state.paused).toBe(true)
   expect((await peer("resume", initial.control_version)).status()).toBe(409)

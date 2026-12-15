@@ -1190,6 +1190,7 @@
               "provider_unavailable",
               "incompatible_response",
               "preview_changed",
+              "reader_limit",
               "rejected",
               "deferred",
               "capacity",

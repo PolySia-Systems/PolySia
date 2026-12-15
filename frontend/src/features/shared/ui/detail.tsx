@@ -106,7 +106,7 @@ export function Detail({
   blocked: boolean
   refresh: () => void
 }) {
-  const controls = useCommands(run, steps)
+  const controls = useCommands(run, steps, blocked)
   const { review, slots } = controls
   const { config, state, shared_account_id: id } = run
   const forward = "supervised" in state
@@ -228,6 +228,12 @@ export function Detail({
           )}
         </div>
       )}
+      {controls.current && (
+        <p role="status">
+          {controls.current.request} · {controls.current.at} ·{" "}
+          {controls.current.result ?? "Checking the result…"}
+        </p>
+      )}
       {controls.message && <p role="status">{controls.message}</p>}
       {(controls.commit.error || controls.step.error) && (
         <Alert>{(controls.commit.error ?? controls.step.error)?.message}</Alert>
@@ -286,7 +292,7 @@ export function Detail({
             <p>
               {config.reader_slots} readers needed.{" "}
               {slots.data && !slots.error
-                ? slots.data.occupied + " of 2 in use."
+                ? slots.data.occupied + " of " + slots.data.limit + " in use."
                 : "Occupancy unknown."}{" "}
               Server admission decides.
             </p>

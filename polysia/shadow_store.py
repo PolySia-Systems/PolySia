@@ -129,6 +129,10 @@ def check_generation(state, generation):
         raise ObsoletePoll("This polling generation was stopped")
 
 
+class ReaderLimit(ValueError):
+    """The locked workspace cannot admit this subscription."""
+
+
 READER_LIMIT = 2
 
 
@@ -153,7 +157,7 @@ def reader_snapshot(db):
 def reserve_subscription_slots(db, requested):
     """Caller holds the workspace subscription advisory lock."""
     if reader_snapshot(db)["occupied"] + requested > READER_LIMIT:
-        raise ValueError("Two supervised public wallet readers fit this workspace. Check the current holders.")
+        raise ReaderLimit("Two supervised public wallet readers fit this workspace. Check the current holders.")
 
 
 def control_stamp(db, scope, target, facts):

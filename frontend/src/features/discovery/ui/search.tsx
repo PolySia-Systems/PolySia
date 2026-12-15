@@ -77,7 +77,7 @@ export function SearchWallet({ research, zone }: { research: Standing; zone: str
         {s.selected ? (
           <div className="border-t py-4">
             <Button className="mb-3" variant="ghost" onClick={() => s.select(undefined)}>
-              <ArrowLeft />
+              <ArrowLeft className="rtl:-scale-x-100" />
               Back to search
             </Button>
             <Identity row={s.selected} />

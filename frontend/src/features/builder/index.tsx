@@ -92,7 +92,7 @@ export default function Builder({
           Saved drafts ({state.drafts.length})
         </Button>
         <Button variant="outline" onClick={returnToDiscovery}>
-          <ArrowLeft data-icon="inline-start" /> Back to Discovery
+          <ArrowLeft className="rtl:-scale-x-100" data-icon="inline-start" /> Back to Discovery
         </Button>
       </div>
       {unavailable && !state.single && (

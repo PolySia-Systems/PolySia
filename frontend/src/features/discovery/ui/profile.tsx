@@ -35,7 +35,7 @@ export function Pages({
         disabled={paging.page === 1}
         onClick={paging.back}
       >
-        <ArrowLeft />
+        <ArrowLeft className="rtl:-scale-x-100" />
       </Button>
       Page {paging.page}
       <Button
@@ -44,7 +44,7 @@ export function Pages({
         disabled={!next || paging.cycle(next)}
         onClick={() => next && paging.more(next)}
       >
-        <ArrowRight />
+        <ArrowRight className="rtl:-scale-x-100" />
       </Button>
       {paging.cycle(next) && <p role="alert">Repeated page. Return to earlier results.</p>}
     </div>

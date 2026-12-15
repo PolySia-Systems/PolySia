@@ -380,6 +380,7 @@ test("wallet valuation and held positions stay with the original directory", asy
   await expect(page.getByText("No fresh valuation")).toBeVisible()
   await page.getByText("Watch 1", { exact: true }).click()
   await held.promise
+  await page.getByLabel("Watch label").fill("Private interrupted label")
   const other = page.getByText("Watch 2", { exact: true }).locator("..")
   await other.click()
   await expect(page.getByText(/123 USDC/)).toBeVisible()
@@ -387,6 +388,13 @@ test("wallet valuation and held positions stay with the original directory", asy
   await expect(other).toBeFocused()
   await expect(page.getByText(/888 USDC/)).toHaveCount(0)
   expect(views).toBe(2)
+  await expect(page.getByLabel("Watch label")).toHaveValue("Watch 2")
+  await page.getByLabel("Watch label").fill("Private second edit")
+  await button(page, "Settings").click()
+  await button(page, "Review watch").click()
+  await expect(page.getByLabel("Watch label")).toHaveValue("Private second edit")
+  await button(page, "Discard label edit").click()
+  await expect(page.getByLabel("Watch label")).toHaveValue("Watch 2")
   await check.click()
   await pending.promise
   rows = [replacement, ...rows.slice(1)]
@@ -401,6 +409,12 @@ test("wallet valuation and held positions stay with the original directory", asy
   await check.click()
   await expect(page.getByText("2.50 USDC fresh subtotal")).toBeVisible()
   expect(reads).toBe(4)
+  expect(views).toBe(2)
+  await expect(page.getByText(/no longer listed.*Private interrupted label/)).toBeVisible()
+  await button(page, "Discard label edit").click()
+  await page.getByText("Replacement", { exact: true }).click()
+  await expect(page.getByLabel("Watch label")).toHaveValue("Replacement")
+  await expect(page.getByText(/Private interrupted label/)).toHaveCount(0)
 })
 
 test("restriction evidence expires and cannot travel with a changed installation", async ({

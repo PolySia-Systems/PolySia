@@ -752,3 +752,44 @@ test("ranking controls traverse pages after visiting other destinations", async 
   await page.goForward()
   await expect(second).toBeChecked()
 })
+
+test("a long RTL reading keeps the signed amount, unit and clipboard identity", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await context.grantPermissions(["clipboard-read", "clipboard-write"])
+  const label = "محفظة للمراجعة مع معلومات تجريبية طويلة " + "Alpha 21"
+  let address = ""
+  await page.route(board, async (r) => {
+    const url = new URL(r.request().url())
+    const json = await (await page.request.get(sample + url.pathname + url.search)).json()
+    address = json.rows[0].address
+    json.rows[0].name = label
+    json.rows[0].pnl = "-19002.0100"
+    await r.fulfill({ json })
+  })
+  await page.goto("/")
+  await expect(table(page)).toContainText("−19,002.0100")
+  await page.evaluate(() => {
+    document.documentElement.dir = "rtl"
+  })
+  const trigger = button(page, "Inspect محفظة")
+  await trigger.click()
+  const sheet = page.getByRole("dialog")
+  await expect(sheet).toContainText(label)
+  await expect(sheet.locator("code")).toHaveText(address)
+  await expect(sheet.locator("code")).toHaveCSS("direction", "ltr")
+  await expect(sheet.getByText("−19,002.0100", { exact: true })).toHaveCSS("direction", "ltr")
+  await expect(sheet).toContainText("USDC")
+  await button(page, "Copy full wallet address").click()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(address)
+  await page.keyboard.press("Escape")
+  await expect(trigger).toBeFocused()
+  await reflow(page)
+  await expect(button(page, "Next page").locator("svg")).toHaveCSS("scale", "-1 1")
+  await button(page, "Workspace menu · Discovery").click()
+  await expect(page.getByRole("navigation", { name: "Workspace" })).toHaveCSS("direction", "rtl")
+  await page.keyboard.press("Escape")
+  await expect(button(page, "Workspace menu · Discovery")).toBeFocused()
+})

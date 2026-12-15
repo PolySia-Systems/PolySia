@@ -2,6 +2,7 @@ import { useState } from "react"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { ReadFailure } from "@/components/controls"
+import { ControlNotices } from "@/workspace/control-notices"
 import { WorkspaceNotice } from "@/workspace/shell"
 import { Alert } from "@/components/ui/alert"
 import { useStart, useAccount, useList, useStepHistory, type Steps } from "./state/use-accounts"
@@ -61,6 +62,7 @@ export default function Shared({
   const steps = useStepHistory()
   return (
     <div hidden={!active} className="max-w-6xl mx-auto wrap-anywhere">
+      <ControlNotices activity={steps.activity} mode="Shared" visible={id} open={open} />
       {state.pending && (!active || id) && !state.commit.isPending && (
         <WorkspaceNotice>
           <Alert>

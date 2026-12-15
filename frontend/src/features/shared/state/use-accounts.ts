@@ -1,3 +1,4 @@
+import { useControlActivity, useControlResult } from "@/platform/workspace/control-activity"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { observationLinks, alignedPeriod } from "../data/evidence"
 import { useState, useMemo } from "react"
@@ -119,6 +120,7 @@ export function useStepHistory() {
   const [unconfirmed, set] = useState<Record<string, api.Step>>({})
   useProtect(Object.keys(unconfirmed).length > 0)
   return {
+    activity: useControlActivity(),
     unconfirmed,
     retain: (step: api.Step) => set((old) => ({ ...old, [step.shared_account_id]: step })),
     settle: (step: api.Step) =>
@@ -132,12 +134,13 @@ export function useStepHistory() {
 }
 export type Steps = ReturnType<typeof useStepHistory>
 
-export function useCommands(run: api.Account, steps: Steps) {
+export function useCommands(run: api.Account, steps: Steps, blocked: boolean) {
   const client = useQueryClient()
   const id = run.shared_account_id
   const [review, set] = useState<Action>()
   const [message, show] = useState("")
   const pending = steps.unconfirmed[id]
+  const current = useControlResult(steps.activity, id, blocked)
   const slots = useQuery({ ...readers, enabled: review?.action === "supervise" })
   async function inspect() {
     await client.cancelQueries({ queryKey: ["jointReport", id] })
@@ -148,6 +151,11 @@ export function useCommands(run: api.Account, steps: Steps) {
   const commit = useAction(async (input: Action) => {
     if (run.version !== input.version) return
     set(undefined)
+    show("")
+    const finish = steps.activity.begin(
+      id,
+      [input.action, input.member].filter(Boolean).join(" · ")
+    )
     let status = ""
     try {
       status =
@@ -163,9 +171,9 @@ export function useCommands(run: api.Account, steps: Steps) {
     void client.invalidateQueries({ queryKey: readers.queryKey })
     try {
       await inspect()
-      show(status + " Current account checked.")
+      finish(status + " Current account checked.")
     } catch {
-      show(status + " Current account unknown. Refresh before continuing.")
+      finish(status + " Readback failed. Verify the current account before continuing.")
       void client.invalidateQueries({ queryKey: ["jointReport", id] })
     }
   })
@@ -218,8 +226,9 @@ export function useCommands(run: api.Account, steps: Steps) {
     commit,
     step,
     message,
+    current,
     pending,
-    busy: commit.isPending || step.isPending,
+    busy: (!!current && !current.result) || commit.isPending || step.isPending,
     open: (action: api.Control, member?: string) => set({ action, member, version: run.version }),
     close: () => set(undefined),
   }

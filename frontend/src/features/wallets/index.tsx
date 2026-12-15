@@ -139,7 +139,10 @@ function Holdings({ wallet }: { wallet: Wallet }) {
 }
 
 function Detail({ wallet: w, s, build }: { wallet: Wallet; s: State; build: Props["build"] }) {
-  const [label, rename] = useState(w.label)
+  const edit = s.edits[w.id]
+  const label = edit?.label ?? w.label
+  const conflict =
+    edit && (edit.original.revision !== w.revision || edit.original.address !== w.address)
   const [confirm, remove] = useState(false)
   const match = s.research.data?.find(
     (r) => r.visible && r.address === w.address && r.family === "predictions"
@@ -155,20 +158,36 @@ function Detail({ wallet: w, s, build }: { wallet: Wallet; s: State; build: Prop
       </p>
       <label>
         Watch label
-        <Input maxLength={60} value={label} onChange={(event) => rename(event.target.value)} />
+        <Input
+          maxLength={60}
+          disabled={busy || !!conflict}
+          value={label}
+          onChange={(event) => s.rename(w, event.target.value)}
+        />
       </label>
       <div className="flex flex-wrap gap-2">
         <Button
-          disabled={busy || !label.trim() || label.trim() === w.label}
+          disabled={busy || !!conflict || !label.trim() || label.trim() === w.label}
           onClick={() => s.save.run({ kind: "save", input: { ...w, label: label.trim() } })}
         >
           Rename watch
         </Button>
-        <Button variant="outline" disabled={busy} onClick={() => remove(true)}>
+        {edit && (
+          <Button variant="ghost" disabled={busy} onClick={() => s.discard(w.id)}>
+            Discard label edit
+          </Button>
+        )}
+        <Button variant="outline" disabled={busy || !!edit} onClick={() => remove(true)}>
           Remove watch
         </Button>
       </div>
-      {confirm && (
+      {conflict && (
+        <Alert>
+          Watch changed since revision {edit.original.revision}. Your label was kept separately.
+          Check the current watch before editing again.
+        </Alert>
+      )}
+      {confirm && !edit && (
         <Alert>
           Remove this watch only? Saved research and simulations stay intact.
           <Button disabled={busy} onClick={() => s.save.run({ kind: "remove", input: w })}>
@@ -222,17 +241,33 @@ export default function Wallets({ active, resume, build }: Props) {
   const item = rows?.find((w) => w.id === id)
   const existing = rows?.find((w) => w.address === lookup?.trading_wallet)
   const totals = s.reading?.report
+  const edits = Object.values(s.edits)
+  const ids = new Set(rows?.map((row) => row.id))
   if (!active)
-    return s.pending || s.save.isPending ? (
+    return s.pending || s.save.isPending || edits.length ? (
       <WorkspaceNotice>
         <Alert>
-          Wallet watch awaiting confirmation. <Button onClick={resume}>Review watch</Button>
+          {s.pending || s.save.isPending
+            ? "Wallet watch awaiting confirmation."
+            : "Unsaved watch label."}{" "}
+          <Button onClick={resume}>Review watch</Button>
         </Alert>
       </WorkspaceNotice>
     ) : null
   return (
     <div className="grid gap-5 wrap-anywhere">
       <h1>Public wallets</h1>
+      {rows &&
+        edits
+          .filter((e) => !ids.has(e.original.id))
+          .map(({ original, label }) => (
+            <Alert key={original.id}>
+              Watch {original.id} no longer listed. Unsaved label · {label}
+              <Button variant="outline" onClick={() => s.discard(original.id)}>
+                Discard label edit
+              </Button>
+            </Alert>
+          ))}
       <p>
         View only · Public holdings do not prove ownership or available cash. Watching a wallet
         leaves research and simulations unchanged.
@@ -307,6 +342,7 @@ export default function Wallets({ active, resume, build }: Props) {
                 onClick={() => select(w.id)}
               >
                 <strong>{w.label}</strong>
+                {s.edits[w.id] && <span>Unsaved label</span>}
                 <span>{w.address}</span>
                 {value && (
                   <span>
