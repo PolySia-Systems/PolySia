@@ -130,8 +130,8 @@ export function Coverage({
       {poll ? (
         <>
           <p>
-            {poll.completed} complete poll receipts · {poll.page_receipts} page receipts ·
-            Incomplete pages {poll.incomplete_pages ?? "unknown"}
+            {poll.completed} completed polls · {poll.page_receipts} page receipts · Incomplete pages{" "}
+            {poll.incomplete_pages ?? "unknown"}
           </p>
           <p>
             Duplicate deliveries {poll.duplicate_deliveries ?? "unknown"} · Deferred attempts{" "}
@@ -142,9 +142,13 @@ export function Coverage({
               ? "No completed poll confirms coverage."
               : !value.recorded_observations &&
                   !value.gap_declarations &&
-                  poll.incomplete_pages === 0
+                  poll.page_receipts === poll.completed &&
+                  poll.incomplete_pages === 0 &&
+                  poll.duplicate_deliveries === 0
                 ? "No activity recorded in completed reads."
-                : "These counts cannot establish a missed trade."}
+                : poll.incomplete_pages
+                  ? "Some pages had more results. Missing activity is possible. No missed trade is proven."
+                  : "These counts cannot establish a missed trade."}
           </p>
         </>
       ) : (

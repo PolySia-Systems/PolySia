@@ -5,6 +5,11 @@ import type { Entry, Report } from "../state/use-report"
 export function utc(ms: number) {
   return new Date(ms).toISOString().replace("T", " ").replace("Z", " UTC")
 }
+function matchLabel(result: Extract<Entry, { kind: "matched" }>["evidence"]["result"]) {
+  if (result.status === "FILLED") return "Filled"
+  return result.fills.length ? "Partially filled · remainder canceled" : "Canceled without a fill"
+}
+
 function summary(row: Entry) {
   switch (row.kind) {
     case "skipped":
@@ -22,8 +27,39 @@ function summary(row: Entry) {
     case "matched":
       return {
         label: "Order checked",
-        detail: row.evidence.result.status + " · " + row.evidence.settled_cash_usd + " USD cash",
+        detail:
+          matchLabel(row.evidence.result) + " · " + row.evidence.settled_cash_usd + " USD cash",
         Icon: CircleCheck,
+      }
+    case "settlement_disputed":
+      return {
+        label: "Payout disputed",
+        detail: "Outcome " + row.evidence.asset + " · Cash held",
+        Icon: CircleSlash,
+      }
+    case "modeled_resolution":
+      return {
+        label: "Payout recorded",
+        detail: row.evidence.value + " USD awaiting return",
+        Icon: CircleDot,
+      }
+    case "modeled_capital_return":
+      return { label: "Cash returned", detail: row.evidence.amount + " USD", Icon: CircleCheck }
+    case "gap":
+      return {
+        label: "Coverage gap",
+        detail: row.evidence.reason ?? "Check coverage",
+        Icon: CircleSlash,
+      }
+    case "public_poll":
+      return {
+        label: "Public read",
+        detail: row.evidence.clipped
+          ? "More results were available"
+          : row.evidence.count === 1
+            ? "1 row received"
+            : row.evidence.count + " rows received",
+        Icon: Eye,
       }
     case "observed":
       return {
@@ -51,9 +87,13 @@ function summary(row: Entry) {
 }
 
 function Evidence({ row, report }: { row: Entry; report: Report }) {
+  const intent =
+    row.kind === "matched"
+      ? report.intents.find((i) => i.intent.id === row.evidence.intent_id)?.intent
+      : undefined
   const source =
     row.kind === "matched"
-      ? report.intents.find((i) => i.intent.id === row.evidence.intent_id)?.intent.source_id
+      ? intent?.source_id
       : row.kind === "skipped" || row.kind === "approved" || row.kind === "observed"
         ? row.evidence.source_id
         : undefined
@@ -97,9 +137,40 @@ function Evidence({ row, report }: { row: Entry; report: Report }) {
         </p>
       )}
       {row.kind === "matched" && (
+        <div className="grid gap-1">
+          <strong>{matchLabel(row.evidence.result)}</strong>
+          {intent && (
+            <p>
+              {intent.side} · Requested {intent.size} shares · Available at best price{" "}
+              {intent.side === "SELL" ? intent.book.bid_size : intent.book.ask_size} shares
+            </p>
+          )}
+          {row.evidence.result.fills.map((fill) => (
+            <p key={fill.trade_id}>
+              Filled {fill.size} shares at {fill.price} USD
+            </p>
+          ))}
+          <p>
+            Gross {row.evidence.gross_usd} USD · Fee {row.evidence.fee_usd} USD · Cash after match{" "}
+            {row.evidence.settled_cash_usd} USD
+          </p>
+        </div>
+      )}
+      {row.kind === "settlement_disputed" && (
         <p>
-          {row.evidence.result.status} · Gross {row.evidence.gross_usd} USD · Fee{" "}
-          {row.evidence.fee_usd} USD · Cash after match {row.evidence.settled_cash_usd} USD
+          {row.evidence.reason} · Restricted return {row.evidence.restricted_return_usd} USD
+        </p>
+      )}
+      {row.kind === "modeled_resolution" && (
+        <p>
+          Outcome {row.evidence.asset} · {row.evidence.payout} USD per share. This is a receivable
+          until the return is recorded.
+        </p>
+      )}
+      {row.kind === "public_poll" && (
+        <p>
+          {row.evidence.count} rows received · {row.evidence.duplicates} duplicate deliveries. This
+          read does not change cash by itself.
         </p>
       )}
       {event ? (
@@ -139,16 +210,21 @@ function Evidence({ row, report }: { row: Entry; report: Report }) {
 }
 
 export function Journal({ report }: { report: Report }) {
-  const rows = report.journal.toReversed()
+  const journal = report.journal
+  const newest = journal.at(-1)?.seq
+  const [count, show] = useState(12)
+  const [latest, mark] = useState(newest)
+  // Pin the slice being read. New arrivals still update balances and control versions.
+  const end =
+    latest === newest ? journal.length : journal.findLastIndex((row) => row.seq === latest) + 1
+  const rows = journal.slice(Math.max(0, end - count), end).reverse()
   const [selected, select] = useState<number | undefined>(
     () =>
       rows.find((r) => r.kind === "skipped" || r.kind === "approved" || r.kind === "matched")
         ?.seq ?? rows[0]?.seq
   )
   const current = rows.find((r) => r.seq === selected)
-  const [count, show] = useState(12)
-  const [latest, mark] = useState(rows[0]?.seq)
-  if (!rows.length)
+  if (!journal.length)
     return (
       <p className="py-6">
         No journal entries in this report. This alone cannot confirm complete coverage.
@@ -158,12 +234,12 @@ export function Journal({ report }: { report: Report }) {
     <section className="grid gap-4">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <h2>Activity & decisions</h2>
-        {rows[0].seq !== latest && (
+        {newest !== latest && (
           <button
             className="text-primary min-h-target"
             onClick={() => {
-              mark(rows[0].seq)
-              select(rows[0].seq)
+              mark(newest)
+              select(newest)
             }}
           >
             Show latest activity
@@ -173,51 +249,49 @@ export function Journal({ report }: { report: Report }) {
       </div>
       <div className="grid grid-cols-[1.4fr_1fr] @max-[49rem]:grid-cols-1 items-start gap-5">
         <ol className="bg-surface rounded-panel border divide-y overflow-clip min-w-0">
-          {rows
-            .slice(0, Math.max(count, rows.findIndex((r) => r.seq === selected) + 1))
-            .map((r) => {
-              const { Icon, label, detail } = summary(r)
-              const active = r.seq === selected
-              return (
-                <li key={r.seq}>
-                  <button
-                    className="text-start flex items-start gap-3 p-4 w-full hover:bg-muted aria-pressed:bg-picked aria-pressed:shadow-current focus-visible:-outline-offset-3 text-sm wrap-anywhere"
-                    aria-pressed={active}
-                    onClick={(e) => {
-                      const anchor = e.currentTarget
-                      const top = anchor.getBoundingClientRect().top
-                      select(r.seq)
-                      requestAnimationFrame(() => {
-                        if (anchor.isConnected)
-                          window.scrollBy(
-                            0,
-                            anchor.getBoundingClientRect().top -
-                              Math.max(
-                                8,
-                                Math.min(top, window.innerHeight - anchor.offsetHeight - 8)
-                              )
-                          )
-                      })
-                    }}
-                  >
-                    <Icon aria-hidden className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
-                    <span className="grow grid gap-1">
-                      <strong className="font-semibold">{label}</strong>
-                      <span className="text-muted-foreground">{detail}</span>
-                    </span>
-                    <span className="text-caption text-muted-foreground tabular-nums">
-                      {utc(r.occurred_ms).slice(11, 19)}
-                    </span>
-                  </button>
-                  {active && (
-                    <div className="@min-[49rem]:hidden">
-                      <Evidence report={report} row={r} />
-                    </div>
-                  )}
-                </li>
-              )
-            })}
-          {rows.length > count && (
+          {rows.map((r) => {
+            const { Icon, label, detail } = summary(r)
+            const active = r.seq === selected
+            return (
+              <li key={r.seq}>
+                <button
+                  className="text-start flex items-start gap-3 p-4 w-full hover:bg-muted aria-pressed:bg-picked aria-pressed:shadow-current focus-visible:-outline-offset-3 text-sm wrap-anywhere"
+                  aria-pressed={active}
+                  onClick={(e) => {
+                    const anchor = e.currentTarget
+                    const top = anchor.getBoundingClientRect().top
+                    select(r.seq)
+                    requestAnimationFrame(() => {
+                      if (anchor.isConnected)
+                        window.scrollBy(
+                          0,
+                          anchor.getBoundingClientRect().top -
+                            Math.max(
+                              8,
+                              Math.min(top, window.innerHeight - anchor.offsetHeight - 144)
+                            )
+                        )
+                    })
+                  }}
+                >
+                  <Icon aria-hidden className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+                  <span className="grow grid gap-1">
+                    <strong className="font-semibold">{label}</strong>
+                    <span className="text-muted-foreground">{detail}</span>
+                  </span>
+                  <span className="text-caption text-muted-foreground tabular-nums shrink-0 whitespace-nowrap">
+                    {utc(r.occurred_ms).slice(11, 19)}
+                  </span>
+                </button>
+                {active && (
+                  <div className="@min-[49rem]:hidden">
+                    <Evidence report={report} row={r} />
+                  </div>
+                )}
+              </li>
+            )
+          })}
+          {end > count && (
             <li>
               <button className="text-primary min-h-target px-4" onClick={() => show(count + 24)}>
                 Show earlier records

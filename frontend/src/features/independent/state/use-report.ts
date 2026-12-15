@@ -4,6 +4,7 @@ import { workspaceQuery } from "@/platform/workspace/query"
 import { useQuery } from "@tanstack/react-query"
 import { directory, report } from "../data/reads"
 export type Report = Awaited<ReturnType<typeof report>>
+export type Snapshot = import("@/generated/api/types.gen").RunResponse
 export type Entry = Report["journal"][number]
 export function useDirectory(cursor?: string) {
   return useQuery({

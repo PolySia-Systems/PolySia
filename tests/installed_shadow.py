@@ -20,6 +20,7 @@ def seed():
                       (FIRST, SECOND)).fetchone()[0]:
             raise RuntimeError("Use a fresh exercise.")
     shared_evidence()
+    settlement_evidence()
     save_selection(dict(name="Atlas", address=LEADER))
     draft = dict(id=FIRST, revision=0, address=LEADER, name="Harbor",
                  budget_usd="6.00", entry_usd="4.00", policy="hold_to_resolution")
@@ -55,6 +56,44 @@ def verify():
         assert actual == [(SECOND, "1", "false", "25.00", "0", 1, 0),
                           (FIRST, "1", "true", "2.000400", "0", 1, 1)], actual
         print("Verified both activations, monitoring, balances, reservations and intents.")
+
+
+def settlement_evidence():
+    """One quiet receipt, native partial fills and an unresolved public payout."""
+    from decimal import Decimal
+    from uuid import UUID
+    from polysia import shadow_public
+    from tests.test_shadow_sale import LEADER as trader, trade
+
+    if not database_enabled("POLYSIA_SHADOW_TEST_DB"):
+        raise RuntimeError("Require isolated nontrading QA.")
+    identity = UUID("f63bc09c-bf4f-4696-9dc8-7fd382fc48ae")
+    before_midnight = CLOCK + 199000
+    with foundation.connect() as db, patch.object(shadow_store, "uuid4", return_value=identity):
+        run = shadow_store.create(db, leader=trader, budget=Decimal("20.00"), entry=Decimal("10.00"),
+                                  policy="exit_on_later_sale", source="public", start_ms=before_midnight)
+
+    def poll(at, *events, clipped=False):
+        with patch.object(shadow_public, "fetch", return_value=(list(events), clipped, at, {})), \
+                patch.object(shadow_public, "now_ms", return_value=at), \
+                patch.object(shadow_cycle, "now_ms", return_value=at):
+            shadow_public.poll(run)
+
+    poll(before_midnight + 500)
+    with patch("tests.test_shadow_sale.START", before_midnight):
+        disputed = dict(asset="12", condition="0x" + "3" * 64)
+        for event in (trade(1, "BUY"), trade(2, "SELL", liquidity="2"),
+                      trade(3, "BUY", **disputed), trade(4, "BUY", asset="13", condition="0x" + "4" * 64)):
+            poll(event["received_ms"], event)
+        poll(before_midnight + 6100, trade(5, "RESOLVE", payout="1", **disputed),
+             trade(6, "RESOLVE", payout="0", **disputed), clipped=True)
+    actual = shadow.report(run, export=True)
+    assert actual["spendable_usd"] == "0" and actual["state"]["paused"]
+    assert Decimal(actual["state"]["lots"]["11"]["size"]) == 8
+    assert actual["settlement_scenarios"]["11"]["status"] == "previous_sale"
+    assert actual["settlement_scenarios"]["12"]["status"] == "disputed"
+    assert actual["settlement_scenarios"]["13"]["status"] == "illustrated"
+    assert actual["observation_coverage"]["public_polls"]["incomplete_pages"] == 1
 
 
 def shared_evidence():

@@ -16,6 +16,42 @@ export async function directory(signal: AbortSignal, cursor?: string) {
   return page
 }
 
+function covered(result: RunExportResponse) {
+  const coverage =
+    "period" in result ? result.period.observation_coverage : result.observation_coverage
+  const { public_polls: polls } = coverage
+  const receipts = result.journal.filter((row) => row.kind === "public_poll")
+  const count = receipts.length
+  if (
+    coverage.source !== result.config.source ||
+    coverage.recorded_observations !==
+      result.journal.filter((row) => row.kind === "observed").length ||
+    coverage.gap_declarations !== result.journal.filter((row) => row.kind === "gap").length
+  )
+    return false
+  if (!polls) return count === 0
+  let incomplete = 0,
+    duplicates = 0,
+    first = Infinity,
+    last = -Infinity
+  for (const { occurred_ms, evidence } of receipts) {
+    if (evidence.duplicates > evidence.count) return false
+    incomplete += Number(evidence.clipped)
+    duplicates += evidence.duplicates
+    first = Math.min(first, occurred_ms)
+    last = Math.max(last, occurred_ms)
+  }
+  return (
+    polls.completed === count &&
+    polls.page_receipts === count &&
+    polls.duplicate_receipts === count &&
+    polls.incomplete_pages === (count ? incomplete : null) &&
+    polls.duplicate_deliveries === (count ? duplicates : null) &&
+    polls.first_receipt_ms === (count ? first : null) &&
+    polls.last_receipt_ms === (count ? last : null)
+  )
+}
+
 export async function report(
   signal: AbortSignal,
   run: string,
@@ -30,7 +66,7 @@ export async function report(
   )
   const observation = result.journal.findLast((row) => row.kind === "observed")
   const events = new Map(result.observations.map(({ event }) => [event.id, event]))
-  const intents = new Map(result.intents.map(({ intent }) => [intent.id, intent]))
+  const intents = new Map(result.intents.map((item) => [item.intent.id, item]))
   const window = dates && utcBounds(dates)
   const outside = (t: number) =>
     !Number.isSafeInteger(t) || (!!window && (t < window.start || t >= window.end))
@@ -47,6 +83,7 @@ export async function report(
         link.name !== snapshot.config.draft.name ||
         link.start_ms !== snapshot.config.start_ms)) ||
     (frozen && !identical(result.config, frozen)) ||
+    !covered(result) ||
     !verifiedRun(snapshot, "period" in result ? undefined : result.intents.length) ||
     !identical(result.config, snapshot.config) ||
     (!("period" in result) &&
@@ -66,11 +103,15 @@ export async function report(
     }) ||
     result.journal.some((row) => {
       if (outside(row.occurred_ms)) return true
-      if (row.kind === "approved" && !identical(intents.get(row.evidence.id), row.evidence))
+      if (row.kind === "approved" && !identical(intents.get(row.evidence.id)?.intent, row.evidence))
         return true
       if (row.kind === "matched") {
-        const intent = intents.get(row.evidence.intent_id)
-        return !!intent && intent.received_ms !== row.occurred_ms
+        const posting = intents.get(row.evidence.intent_id)
+        return (
+          !!posting &&
+          (posting.intent.received_ms !== row.occurred_ms ||
+            !identical(posting.result, row.evidence.result))
+        )
       }
       if (row.kind === "skipped") {
         const event = events.get(row.evidence.source_id)
@@ -113,7 +154,7 @@ export async function report(
       (r, i, rows) => !Number.isSafeInteger(r.seq) || (i > 0 && rows[i - 1].seq >= r.seq)
     ) ||
     result.observations.some(({ event }) => event.leader !== result.config.leader) ||
-    new Set(result.observations.map((o) => o.event.id)).size !== result.observations.length ||
+    events.size !== result.observations.length ||
     result.observations.some(({ event }) => outside(event.received_ms))
   )
     throw new ReadError("This report does not match the requested simulation or period.")

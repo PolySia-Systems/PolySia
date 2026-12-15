@@ -91,6 +91,9 @@ export function Detail({
   const paused = state.restore_hold
   const disabled = blocked || controls.busy || !!review || !!controls.pending
   const [limit, more] = useState(12)
+  const [pinned, pin] = useState<number>()
+  const total = state.journal.length
+  const end = Math.min(pinned ?? total, total)
   const { lookup } = controls
   const selected = review?.member ? config.members[review.member] : undefined
   return (
@@ -177,7 +180,30 @@ export function Detail({
             {state.supervised ? "Stop supervised reading" : "Start supervised reading"}
           </Button>
           {"observation_coverage" in run && (
-            <ExactEvidence title="Reader coverage and omissions" value={run.observation_coverage} />
+            <div className="grid gap-1">
+              <p>
+                {run.state.poll_count} completed polls · {run.observation_coverage.partial_receipts}{" "}
+                partial receipts · {run.state.omitted} omitted observations
+              </p>
+              {!!run.observation_coverage.earlier_unknown && (
+                <p>
+                  Earlier coverage unknown for {run.observation_coverage.earlier_unknown} polls.
+                </p>
+              )}
+              {Object.entries(run.observation_coverage.wallets).map(
+                ([leader, issue]) =>
+                  issue && (
+                    <p key={leader}>
+                      Wallet <bdi>{leader}</bdi> · {issue.affected_receipts} affected reads ·{" "}
+                      {issue.last_reason} · {new Date(issue.last_ms).toISOString()}
+                    </p>
+                  )
+              )}
+              <ExactEvidence
+                title="Reader coverage and omissions"
+                value={run.observation_coverage}
+              />
+            </div>
           )}
         </div>
       ) : (
@@ -293,19 +319,30 @@ export function Detail({
       )}
       <section>
         <h2>Decisions · newest first</h2>
+        {end < total && (
+          <Button variant="outline" onClick={() => pin(undefined)}>
+            Show latest activity
+          </Button>
+        )}
         {!state.journal.length && (
           <p>No decisions recorded. This does not prove complete coverage.</p>
         )}
         {state.journal
-          .slice(-limit)
+          .slice(Math.max(0, end - limit), end)
           .reverse()
           .map((row, index) => {
             const source = lookup(row)
             return (
-              <details key={state.journal.length - index} className="py-2 border-b">
+              <details
+                key={end - index}
+                className="py-2 border-b"
+                onToggle={(event) => {
+                  if (event.currentTarget.open) pin(end)
+                }}
+              >
                 <summary className="min-h-target cursor-pointer py-3">
-                  #{state.journal.length - index} · {row.kind.replaceAll("_", " ")} ·{" "}
-                  {row.financial_effect} · {new Date(row.booked_ms).toISOString()}
+                  #{end - index} · {row.kind.replaceAll("_", " ")} · {row.financial_effect} ·{" "}
+                  {new Date(row.booked_ms).toISOString()}
                 </summary>
                 {"member" in row && <p>Member {row.member}</p>}
                 {row.financial_effect === "match" && (
@@ -330,7 +367,7 @@ export function Detail({
               </details>
             )
           })}
-        {state.journal.length > limit && (
+        {end > limit && (
           <Button variant="ghost" onClick={() => more(limit + 20)}>
             Earlier decisions
           </Button>

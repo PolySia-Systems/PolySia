@@ -15,7 +15,7 @@ import { ReadFailure } from "@/components/controls"
 import { Input } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
 import { policies } from "@/domain/strategy"
-import { useDirectory, useReport, useReportOffline } from "./state/use-report"
+import { type Snapshot, useDirectory, useReport, useReportOffline } from "./state/use-report"
 import { Controls } from "./ui/controls"
 import { Journal, utc } from "./ui/journal"
 
@@ -107,6 +107,66 @@ function Directory({ open, directory, remember }: Browse & { open: (id: string) 
         )}
       </div>
     </div>
+  )
+}
+
+function Positions({ snapshot }: { snapshot: Snapshot }) {
+  const { state, settlement_scenarios: scenarios } = snapshot
+  const positions = Object.entries(state.lots)
+  return (
+    <>
+      {Object.values(state.disputes ?? {}).map((issue) => (
+        <Alert key={issue.asset}>
+          Payout disputed for outcome {issue.asset}. {issue.reason}. {state.cash} simulated USD in
+          the ledger. Entries and disputed returns are held. Check the original resolution evidence.
+        </Alert>
+      ))}
+      {positions.length > 0 && (
+        <details className="text-sm border-t">
+          <summary className="min-h-target cursor-pointer py-3 font-medium">
+            Holdings and payout examples
+          </summary>
+          <p>
+            {snapshot.valuation} Examples assume a binary payout of 1 or 0 USD per share. Net
+            amounts subtract the original purchase cost including fees.
+          </p>
+          {positions.map(([asset, lot]) => {
+            const example = scenarios[asset]
+            return (
+              <div key={asset} className="grid gap-1 py-3 border-b">
+                <h3>
+                  Outcome {asset} · {lot.size} shares remaining
+                </h3>
+                <p>
+                  Original purchase · {lot.original_size} shares for {lot.cost_basis_usd} simulated
+                  USD
+                </p>
+                {state.disputes?.[asset] ? (
+                  <p>Disputed. No payout estimate.</p>
+                ) : lot.resolved ? (
+                  <p>Resolved. Check the journal for the recorded return.</p>
+                ) : example?.status === "illustrated" ? (
+                  <>
+                    <p>
+                      Win · Gross {example.win_gross_usd} USD · Net{" "}
+                      <bdi>{example.win_net_usd} USD</bdi>
+                    </p>
+                    <p>
+                      Loss · Gross {example.loss_gross_usd} USD · Net{" "}
+                      <bdi>{example.loss_net_usd} USD</bdi>
+                    </p>
+                  </>
+                ) : example?.status === "previous_sale" ? (
+                  <p>Previous sale. The original payout example no longer applies.</p>
+                ) : (
+                  <p>No payout example available for this holding.</p>
+                )}
+              </div>
+            )
+          })}
+        </details>
+      )}
+    </>
   )
 }
 
@@ -225,6 +285,7 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
         key={"period" in report ? report.period.first_utc + report.period.last_utc : "lifetime"}
         report={report}
       />
+      <Positions snapshot={now} />
       <details className="border-t text-sm">
         <summary className="min-h-target cursor-pointer py-3 font-medium">
           Frozen terms & coverage
