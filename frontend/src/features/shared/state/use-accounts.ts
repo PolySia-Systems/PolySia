@@ -1,6 +1,7 @@
+import { useVerifiedReport } from "@/platform/workspace/reports"
 import { useControlActivity, useControlResult } from "@/platform/workspace/control-activity"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { observationLinks, alignedPeriod } from "../data/evidence"
+import { observationLinks } from "../data/evidence"
 import { useState, useMemo } from "react"
 import { workspaceQuery } from "@/platform/workspace/query"
 import { readers } from "@/platform/workspace/readers"
@@ -111,10 +112,10 @@ export function usePeriod(run: api.Account, dates?: { from: string; through: str
   const query = useQuery({
     queryKey: ["jointPeriod", id, dates],
     enabled: !!dates,
-    queryFn: ({ signal }) => api.period(id, dates!, signal),
+    queryFn: ({ signal }) => api.period(run, dates!, signal),
     retry: false,
   })
-  return { query, aligned: query.data && alignedPeriod(run, query.data) }
+  return { query, data: useVerifiedReport(id, query.data) }
 }
 export function useStepHistory() {
   const [unconfirmed, set] = useState<Record<string, api.Step>>({})

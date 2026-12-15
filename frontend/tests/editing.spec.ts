@@ -1787,3 +1787,40 @@ for (const [count, per] of [
     expect(reads).toEqual(["/api/workspace"])
     expect(writes).toEqual([])
   })
+
+test("a missing release chunk leaves the current edit and other destinations usable", async ({
+  page,
+}) => {
+  const { writes } = await setup(page)
+  let documents = 0
+  page.on("request", (r) => {
+    if (r.resourceType() === "document") documents++
+  })
+  await page.goto("/?tool=builder")
+  await button(page, "Reopen").click()
+  await page.getByLabel("Draft name").fill("Unsaved in original tab")
+  const missing: string[] = []
+  await page.route(
+    /\/assets\/[^/]+\.js$/,
+    async (route) => {
+      missing.push(route.request().url())
+      await route.fulfill({
+        status: 404,
+        contentType: "text/plain",
+        body: "Asset is no longer available",
+      })
+    },
+    { times: 1 }
+  )
+  await button(page, "Operations").click()
+  const failure = page.getByText(/This view could not open/)
+  await expect(failure).toBeVisible()
+  expect(missing).toHaveLength(1)
+  await button(page, "Settings").click()
+  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible()
+  await expect(failure).toHaveCount(0)
+  await button(page, "Builder").click()
+  await expect(page.getByLabel("Draft name")).toHaveValue("Unsaved in original tab")
+  expect(documents).toBe(1)
+  expect(writes).toEqual([])
+})

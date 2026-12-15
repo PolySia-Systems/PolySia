@@ -26,7 +26,7 @@ def seed():
     saved = save_draft(draft)
     with patch.object(shadow_store, "now_ms", return_value=CLOCK):
         run = shadow_store.activate_draft(FIRST, 1, review=review(saved, "activate_supervised"), supervised=True)
-    for n, offset in enumerate((1400, 187000), 1):
+    for n, offset in enumerate((200005, 387000), 1):
         event = observation("fill-" + str(n), LEADER, CLOCK - START + offset,
                             asset=str(8010 + n), transaction="0x" + str(n) * 64)
         event["book"]["ask_size"] = "20"

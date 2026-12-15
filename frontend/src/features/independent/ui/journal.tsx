@@ -54,7 +54,7 @@ function Evidence({ row, report }: { row: Entry; report: Report }) {
   const source =
     row.kind === "matched"
       ? report.intents.find((i) => i.intent.id === row.evidence.intent_id)?.intent.source_id
-      : "source_id" in row.evidence
+      : row.kind === "skipped" || row.kind === "approved" || row.kind === "observed"
         ? row.evidence.source_id
         : undefined
   const event = source ? report.observations.find((o) => o.event.id === source)?.event : undefined
@@ -120,7 +120,10 @@ function Evidence({ row, report }: { row: Entry; report: Report }) {
           </p>
         </div>
       ) : source || row.kind === "matched" || row.kind === "approved" || row.kind === "skipped" ? (
-        <p>Original observation unavailable in this report.</p>
+        <p>
+          Original observation unavailable in this report. Inspect lifetime evidence for wider
+          context.
+        </p>
       ) : null}
       <div className="text-caption text-muted-foreground">
         Recorded · {utc(row.occurred_ms)}

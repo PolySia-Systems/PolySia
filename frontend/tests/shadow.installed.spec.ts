@@ -166,10 +166,48 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   await button("Show period").click()
   await expect(page.getByText(/Choose an end date/)).toBeVisible()
   await expect(cash).toBeVisible()
+  async function download(label: string) {
+    const file = page.waitForEvent("download")
+    await button("Download independent-" + label + " JSON").click()
+    const { readFile } = await import("node:fs/promises")
+    return JSON.parse(await readFile(await (await file).path(), "utf8"))
+  }
+  const lifetime = await download("lifetime")
+  expect(lifetime).toEqual(
+    await (await page.request.get("/api/run-export", { params: { run } })).json()
+  )
   await from.fill("2026-12-14")
+  const actual = page.waitForResponse(
+    (r) => r.url().includes("run-export?") && r.url().includes("from=")
+  )
+  await button("Show period").click()
+  const served = await (await actual).json()
+  await expect(page.getByText(/Opening cash 6.00.*Closing cash 2.000400/)).toBeVisible()
+  expect(await download("period")).toEqual(served)
+  expect(served.period.journal_through_seq).toBe(lifetime.journal.at(-1).seq)
+  expect(served.observations[0].event.source_ms).toBe(Date.parse("2026-12-13T23:59:59.995Z"))
+  await page.getByRole("button", { name: /Order checked/ }).click()
+  const evidence = page.getByRole("listitem").filter({ hasText: "Order checked" })
+  await expect(evidence).toContainText("Outcome 8011")
+  await expect(evidence).toContainText("2026-12-14 00:00:00.005 UTC")
+  await expect(evidence).not.toContainText("Outcome 8012")
+  await from.fill("2026-12-13")
+  await page.locator("input[name=through]").fill("2026-12-13")
+  await page.route("**/api/run-export?*", (route) => route.fulfill({ json: served }), { times: 1 })
+  await button("Show period").click()
+  await expect(page.getByText("Showing the last verified period below.")).toBeVisible()
+  expect(await download("period")).toEqual(served)
+  await button("Retry").click()
+  await expect(page.getByText(/Opening cash 0.*Closing cash 6.00/)).toBeVisible()
+  const prior = await download("period")
+  expect(prior.period.end_exclusive_ms).toBe(served.period.start_ms)
+  expect(prior.period.closing).toEqual(served.period.opening)
+  expect(prior.observations).toEqual([])
+  await from.fill("2026-12-15")
+  await page.locator("input[name=through]").fill("2026-12-15")
   await button("Show period").click()
   await expect(page.getByText(/No journal entries/)).toBeVisible()
-  await expect(from).toHaveValue("2026-12-14")
+  await expect(from).toHaveValue("2026-12-15")
   // The period contains no intents. The snapshot still includes the whole run's capacity.
   for (const [amount, whole, remaining, hold, full, expected] of [
     ["4.000000", 1, 12, null, 1, "Cash available for entries"],
@@ -532,6 +570,19 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
     ).json()
     const saved = await exported("period")
     expect(saved.period.decisions).toEqual(period.period.decisions)
+    expect(saved.period.journal_through_seq).toBe(report.state.journal.length)
+    await expect(
+      page.getByText(
+        "Through record 4 · Exported " + new Date(saved.period.exported_ms).toISOString()
+      )
+    ).toBeVisible()
+    await page.route("**/api/joint-period?*", (route) => route.fulfill({ json: saved }), {
+      times: 1,
+    })
+    await page.locator("input[name=from]").fill("2026-12-12")
+    await button("Show period").click()
+    await expect(page.getByText(/Showing the last verified period below/)).toBeVisible()
+    expect(await exported("period")).toEqual(saved)
     expect(saved.period.decisions.map((d: { asset: string }) => d.asset)).toEqual([
       "8020",
       "8020",
@@ -817,4 +868,86 @@ test("competing controls distinguish a committed request from the later state", 
   expect(end.state.cash).toBe(initial.state.cash)
   expect(end.state.reserved).toBe(initial.state.reserved)
   expect(sent).toEqual(["pause", "resume", "pause", "resume", "unsupervise", "supervise", "resume"])
+})
+
+test("recorded and public starts retain their source on a narrow screen after interrupted commits", async ({
+  page,
+}) => {
+  const headers = { connection: "close" }
+  const workspace = await (await page.request.get("/api/workspace", { headers })).json()
+  const drafts = ["550abb4a-116e-49b6-9f8b-b47e7987e921", "1688a5f4-665b-44b5-bcdf-1e4fd5de40aa"]
+  const source = workspace.linked_runs.find(
+    (r: { draft_id: string }) => r.draft_id === drafts[0]
+  ).run_id
+  const windows = await (
+    await page.request.get("/api/joint-source", { params: { run: source }, headers })
+  ).json()
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  await page.setViewportSize({ width: 375, height: 812 })
+  for (const forward of [false, true]) {
+    const ids = forward ? [0, 1].map((n) => "78f23215-80e1-4ad3-9bc5-b17b5d99460" + n) : drafts
+    const writes: string[] = []
+    const path = forward ? "/api/joint-forward-start" : "/api/joint-start"
+    await page.route("**" + path, async (route) => {
+      const body = route.request().postDataJSON()
+      writes.push(body.shared_account_id)
+      expect(body.drafts).toEqual(ids.map((id) => [id, 1]))
+      if (forward) expect(body.asset_cap_usd).toBe("6.00")
+      else expect(body).toMatchObject({ source, window: windows.windows[0].digest })
+      const response = await route.fetch({
+        headers: { ...route.request().headers(), ...headers },
+        maxRetries: 0,
+      })
+      expect(response.status()).toBe(200)
+      expect((await response.json()).outcome).toBe("committed")
+      await route.abort("connectionreset")
+    })
+    await page.goto("/?tool=shared")
+    if (!forward) await button("Recorded window").click()
+    await page.getByLabel("Member 1").selectOption(ids[0])
+    await page.getByLabel("Member 2").selectOption(ids[1])
+    await page.getByLabel("Shared cash").fill("10.00")
+    if (forward) {
+      await page.getByLabel("Per outcome").fill("1.00")
+      await button("Review shared simulation").click()
+      await expect(page.getByText(/Fit both entry amounts/)).toBeVisible()
+      await page.getByLabel("Per outcome").fill("6.00")
+    } else {
+      await page.getByLabel("Independent run ID").fill(source)
+      await button("Inspect recording").click()
+      await page.getByRole("radio").first().check()
+    }
+    await button("Review shared simulation").click()
+    const risk = page.getByRole("region", { name: "Shared exposure" })
+    await expect(risk).toContainText(
+      forward ? "No holdings or pending commitments" : "Recorded window"
+    )
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
+    await button(forward ? "Start Forward" : "Start Replay").click()
+    await expect(page.getByText(/creating request is unknown/)).toBeVisible()
+    await button("Open verified account").click()
+    expect(writes).toHaveLength(1)
+    await expect(
+      page.getByText("Account " + writes[0], { exact: true }).filter({ visible: true })
+    ).toBeVisible()
+    const record = await (
+      await page.request.get("/api/joint-report", {
+        params: { shared_account_id: writes[0] },
+        headers,
+      })
+    ).json()
+    expect(record.state.journal).toEqual([])
+    if (forward) {
+      expect(record.config.reader_slots).toBe(2)
+      expect(record.state.supervised).toBe(false)
+      expect(ids.map((id) => record.state.members[id].paused)).toEqual([true, true])
+      await expect(page.getByRole("heading", { name: "Monitoring off" })).toBeVisible()
+    } else {
+      expect(record.request.recorded).toEqual(windows.windows[0])
+      expect(record.request.events).toHaveLength(windows.windows[0].count)
+      await expect(button("Advance one step")).toBeEnabled()
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
+  }
+  expect(await (await page.request.get("/api/workspace", { headers })).json()).toEqual(workspace)
 })

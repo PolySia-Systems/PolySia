@@ -11,19 +11,21 @@ import { useLocation } from "@/platform/navigation/location"
 import { Discovery, type Target } from "@/features/discovery"
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
 import { Button } from "@/components/ui/button"
-class Surface extends Component<{ children: ReactNode }, { failed: boolean }> {
+class Surface extends Component<{ children: ReactNode; active: boolean }, { failed: boolean }> {
   state = { failed: false }
   static getDerivedStateFromError() {
     return { failed: true }
   }
   render() {
     return this.state.failed ? (
-      <div role="alert">
-        This view could not open. Other sections are available. Check the connection and protect
-        unfinished edits before refreshing.
-      </div>
+      this.props.active && (
+        <div role="alert">
+          This view could not open. Other sections are available. Check the connection and protect
+          unfinished edits before refreshing.
+        </div>
+      )
     ) : (
-      <Suspense fallback={<Opening />}>{this.props.children}</Suspense>
+      <Suspense fallback={this.props.active && <Opening />}>{this.props.children}</Suspense>
     )
   }
 }
@@ -178,7 +180,7 @@ export function App() {
           <p role="status">Earlier visit unavailable. Choose a record again. No action was sent.</p>
         )}
         {operations && (
-          <Surface>
+          <Surface active={operations}>
             <Operations openRun={openRun} openShared={openShared} />
           </Surface>
         )}
@@ -191,7 +193,7 @@ export function App() {
             <ReadFailure error={settings.error} retry={() => settings.refetch()} />
           ))}
         {(visited.shared || shared) && (
-          <Surface>
+          <Surface active={shared}>
             <Shared
               visit={key}
               directory={current.directory}
@@ -205,7 +207,7 @@ export function App() {
           </Surface>
         )}
         {(visited.independent || independent) && (
-          <Surface>
+          <Surface active={independent}>
             <Independent
               directory={current.directory}
               remember={saveDirectory}
@@ -222,16 +224,16 @@ export function App() {
         {settings.data && (
           <>
             {(visited.wallets || wallets) && (
-              <Surface>
+              <Surface active={wallets}>
                 <Wallets active={wallets} resume={() => navigate("wallets")} build={open} />
               </Surface>
             )}
             {(visited.preferences || preferences) && (
-              <Surface>
+              <Surface active={preferences}>
                 <Settings active={preferences} resume={() => navigate("settings")} />
               </Surface>
             )}
-            <Surface>
+            <Surface active={discovering}>
               <Discovery
                 startBudget={() => navigate("builder")}
                 startWallet={() => navigate("wallets")}
@@ -242,7 +244,7 @@ export function App() {
               />
             </Surface>
             {(visited.library || library) && (
-              <Surface>
+              <Surface active={library}>
                 <Library
                   resume={() => navigate("library")}
                   active={library}
@@ -252,7 +254,7 @@ export function App() {
               </Surface>
             )}
             {(visited.building || building) && (
-              <Surface>
+              <Surface active={building}>
                 <Builder
                   resume={() => navigate("builder")}
                   unavailable={!!current.expired}

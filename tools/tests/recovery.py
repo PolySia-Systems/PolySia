@@ -9,6 +9,7 @@ Only the generated clones are removed. Keep source writers stopped until the dis
 installation is retired. The fixture includes a supervised public Shadow subscription.
 """
 
+from datetime import datetime, UTC
 from decimal import Decimal
 import errno
 import json
@@ -48,6 +49,13 @@ def target():
 
 
 def idle(db):
+    # The required pg_isready probe is also a client, sometimes still authenticating.
+    # Schedule the single zero-client gate away from its next two-second tick.
+    health = ws.inspect("container", db)["State"].get("Health", {})
+    if health.get("Log"):
+        elapsed = (datetime.now(UTC) - datetime.fromisoformat(health["Log"][-1]["End"])).total_seconds()
+        if 1.4 < elapsed <= 2.1:
+            sleep(2.2 - elapsed)
     result = ws.docker("exec", "--user", "postgres", db, "psql", "-XqAt", "-d", "polysia", "-c",
                        "SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend' "
                        "AND pid <> pg_backend_pid()")

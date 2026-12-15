@@ -22,7 +22,7 @@ import type {
 } from "@/generated/api/types.gen"
 import { policy, ReadError } from "@/platform/transport/client"
 import { identical } from "@/platform/transport/values"
-import { verifiedExposure } from "./evidence"
+import { alignedPeriod, verifiedExposure } from "./evidence"
 import { sameAmount } from "@/domain/strategy"
 export type Input = JointReviewData["body"]
 export type Account = JointReportResponse
@@ -145,10 +145,11 @@ export async function account(id: string, signal?: AbortSignal, reviewed?: Start
   return data
 }
 export async function period(
-  id: string,
+  run: Account,
   dates: { from: string; through: string },
   signal: AbortSignal
 ) {
+  const id = run.shared_account_id
   const { data } = await jointPeriod({
     ...policy(signal),
     query: { shared_account_id: id, ...dates },
@@ -156,7 +157,8 @@ export async function period(
   assertMatch(
     data.shared_account_id === id &&
       dates.from === data.period.from &&
-      dates.through === data.period.through
+      dates.through === data.period.through &&
+      alignedPeriod(run, data)
   )
   return data
 }

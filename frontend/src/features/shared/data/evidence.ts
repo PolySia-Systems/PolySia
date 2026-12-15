@@ -3,6 +3,7 @@ import type {
   JointPeriodResponse as Period,
   Posting,
 } from "@/generated/api/types.gen"
+import { utcBounds } from "@/domain/interval"
 import { exact } from "@/domain/strategy"
 import { identical } from "@/platform/transport/values"
 
@@ -110,7 +111,12 @@ export function observationLinks(run: Account) {
 }
 
 export function alignedPeriod(run: Account, data: Period) {
+  const { start, end } = utcBounds(data.period)
+  const p = data.period
   if (
+    end !== p.end_exclusive_ms ||
+    p.journal_through_seq > run.state.journal.length ||
+    (data.version === run.version && p.journal_through_seq !== run.state.journal.length) ||
     data.mode !== run.config.mode ||
     data.shared_account_id !== run.shared_account_id ||
     !Object.entries(run.config.members).every(
@@ -119,8 +125,13 @@ export function alignedPeriod(run: Account, data: Period) {
   )
     return false
   if (data.period.status !== "reconciled") return true
+  const expected = run.state.journal
+    .slice(0, p.journal_through_seq)
+    .flatMap((row, i) => (row.booked_ms >= start && row.booked_ms < end ? [i + 1] : []))
+  if (expected.length !== p.decisions.length) return false
   const link = observationLinks(run)
-  return data.period.decisions.every((d) => {
+  return p.decisions.every((d, i) => {
+    if (d.sequence !== expected[i] || d.occurred_ms !== d.evidence.booked_ms) return false
     const row = run.state.journal[d.sequence - 1]
     if (!row || row.member !== d.member || row.kind !== d.kind || !identical(row, d.evidence))
       return false

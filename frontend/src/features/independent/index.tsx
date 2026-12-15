@@ -2,7 +2,13 @@ import { useControlActivity, type ControlActivity } from "./state/use-controls"
 import { ControlNotices } from "@/workspace/control-notices"
 import { useState } from "react"
 import { ArrowLeft, ArrowRight, RefreshCw, Radio } from "lucide-react"
-import { ExportReport, ExactEvidence } from "@/financial/report"
+import {
+  ExportReport,
+  ExactEvidence,
+  PeriodForm,
+  Coverage,
+  type Interval,
+} from "@/financial/report"
 import { Button } from "@/components/ui/button"
 import { ReadFailure } from "@/components/controls"
 import { Input } from "@/components/ui/input"
@@ -104,11 +110,10 @@ function Directory({ open, directory, remember }: Browse & { open: (id: string) 
 }
 
 function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
-  const [dates, setDates] = useState<{ from: string; through: string }>()
-  const [dateError, setDateError] = useState("")
-  const all = useReport(id)
-  const result = useReport(id, dates, !!dates)
-  const report = (dates && result.data) || all.data
+  const [dates, setDates] = useState<Interval>()
+  const { query: all } = useReport(id)
+  const { query: result, lastVerified } = useReport(id, dates, !!dates)
+  const report = (dates && lastVerified) || all.data
   const active = dates ? result : all
   const now = report && ("period" in report ? report.snapshot_at_export : report)
   if (!report || !now)
@@ -126,7 +131,10 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
       {active.error && <ReadFailure error={active.error} retained retry={() => active.refetch()} />}
       {dates && !result.data && (
         <p role="status">
-          {result.isFetching ? "Reading period…" : "Period unavailable."} Showing lifetime evidence.
+          {result.isFetching ? "Reading period…" : "Period unavailable."}{" "}
+          {"period" in report
+            ? "Showing the last verified period below."
+            : "Showing lifetime evidence."}
         </p>
       )}
       <div className="flex items-start justify-between gap-3 flex-wrap">
@@ -207,7 +215,10 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
           are at export
         </p>
       )}
-      <Journal key={"period" in report ? JSON.stringify(dates) : "lifetime"} report={report} />
+      <Journal
+        key={"period" in report ? report.period.first_utc + report.period.last_utc : "lifetime"}
+        report={report}
+      />
       <details className="border-t text-sm">
         <summary className="min-h-target cursor-pointer py-3 font-medium">
           Frozen terms & coverage
@@ -232,10 +243,8 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
         <p>
           Simulation started {utc(config.start_ms)} · Engine {config.engine_version}
         </p>
-        <p>
-          Lifetime observations {now.observation_coverage.recorded_observations} · Declared gaps{" "}
-          {now.observation_coverage.gap_declarations}
-        </p>
+        <p>Lifetime coverage at export</p>
+        <Coverage value={now.observation_coverage} />
       </details>
       <ExactEvidence
         value={{
@@ -251,57 +260,31 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
         value={report}
         label={"period" in report ? "independent-period" : "independent-lifetime"}
       />
-      <form
-        className="grid gap-3"
-        onSubmit={(e) => {
-          e.preventDefault()
-          const form = new FormData(e.currentTarget)
-          const from = String(form.get("from")),
-            through = String(form.get("through"))
-          if (from > through) {
-            setDateError("Choose an end date on or after the start. The report has not changed.")
-            return
-          }
-          setDateError("")
-          setDates({ from, through })
-        }}
-      >
-        <h2>UTC report</h2>
-        {dateError && <Alert>{dateError}</Alert>}
-        <div className="flex flex-wrap gap-3 items-end text-sm">
-          <label>
-            From
-            <Input name="from" type="date" defaultValue={dates?.from} required />
-          </label>
-          <label>
-            Through
-            <Input name="through" type="date" defaultValue={dates?.through} required />
-          </label>
-          <Button variant="outline" type="submit">
-            Show period
-          </Button>
-          {(dates || dateError) && (
-            <Button
-              variant="outline"
-              type="button"
-              onClick={() => {
-                setDates(undefined)
-                setDateError("")
-              }}
-            >
-              Lifetime
-            </Button>
-          )}
-        </div>
+      <PeriodForm select={setDates} reset={dates ? () => setDates(undefined) : undefined}>
         {"period" in report && (
-          <p>
-            From {report.period.first_utc} through {report.period.last_utc} UTC · Opening cash{" "}
-            {report.period.opening?.cash_usd ?? "unknown"} · Closing cash{" "}
-            {report.period.closing?.cash_usd ?? "unknown"} simulated USD · Exported{" "}
-            {report.period.exported_at_utc}
-          </p>
+          <>
+            <p>
+              From {report.period.first_utc} through {report.period.last_utc} UTC · Opening cash{" "}
+              {report.period.opening?.cash_usd ?? "unknown"} · Closing cash{" "}
+              {report.period.closing?.cash_usd ?? "unknown"} simulated USD
+            </p>
+            {report.period.evidence_issue ? (
+              <Alert>Balances unavailable. {report.period.evidence_issue.message}</Alert>
+            ) : (
+              <p>
+                Cash change {report.period.cash_change_usd} · Fees {report.period.modeled_fees_usd}{" "}
+                simulated USD
+              </p>
+            )}
+            <p>
+              Through record {report.period.journal_through_seq ?? "unknown"} · Exported{" "}
+              {report.period.exported_at_utc}
+            </p>
+            <p>{report.period.basis}</p>
+            <Coverage value={report.period.observation_coverage} />
+          </>
         )}
-      </form>
+      </PeriodForm>
     </div>
   )
 }

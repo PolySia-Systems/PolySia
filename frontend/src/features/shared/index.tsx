@@ -33,7 +33,6 @@ export default function Shared({
   open,
   back,
   active,
-  sourceId,
   visit,
   directory,
   remember,
@@ -43,7 +42,6 @@ export default function Shared({
   open: (id: string) => void
   back: () => void
   active: boolean
-  sourceId?: string
   visit: string
   directory?: { pages: string[]; filter: string }
   remember: (view: { pages: string[]; filter: string }) => void
@@ -162,7 +160,7 @@ export default function Shared({
               )}
             </div>
           </section>
-          <Start s={state} open={open} sourceId={sourceId} />
+          <Start s={state} open={open} />
         </div>
       </div>
     </div>

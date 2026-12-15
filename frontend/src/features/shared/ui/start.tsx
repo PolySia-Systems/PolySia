@@ -9,20 +9,12 @@ import type { StartState, Input as Request, Pair } from "../state/use-accounts"
 
 const modes = { forward: "Shared Forward", recorded: "Recorded window", tape: "Replay JSON" }
 type Mode = keyof typeof modes
-export function Start({
-  s,
-  open,
-  sourceId,
-}: {
-  s: StartState
-  open: (id: string) => void
-  sourceId?: string
-}) {
-  const [mode, setMode] = useState<Mode>(sourceId ? "recorded" : "forward")
+export function Start({ s, open }: { s: StartState; open: (id: string) => void }) {
+  const [mode, setMode] = useState<Mode>("forward")
   const [chosen, select] = useState(["", ""])
   const [cash, setCash] = useState("")
   const [cap, setCap] = useState("")
-  const [source, setSource] = useState(sourceId ?? "")
+  const [source, setSource] = useState("")
   const [window, choose] = useState("")
   const [tape, load] = useState("")
   const [start, time] = useState("")

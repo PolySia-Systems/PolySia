@@ -1,10 +1,9 @@
 import { Exposure } from "./exposure"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
 import { ReadFailure } from "@/components/controls"
-import { ExactEvidence, ExportReport } from "@/financial/report"
+import { ExactEvidence, ExportReport, PeriodForm, type Interval } from "@/financial/report"
 import { policies } from "@/domain/strategy"
 import { useCommands, usePeriod, type Steps, type Account } from "../state/use-accounts"
 
@@ -31,42 +30,15 @@ const descriptions = {
   ],
 }
 function ReportPeriod({ run }: { run: Account }) {
-  const [dates, select] = useState<{ from: string; through: string }>()
-  const [problem, warn] = useState("")
-  const { query, aligned } = usePeriod(run, dates)
-  const data = query.data
-  const p = aligned && data?.period
+  const [dates, select] = useState<Interval>()
+  const { query, data } = usePeriod(run, dates)
+  const p = data?.period
   return (
     <section className="grid gap-3 border-t pt-5">
-      <h2>UTC report</h2>
-      <form
-        className="flex items-end flex-wrap gap-3"
-        onSubmit={(e) => {
-          e.preventDefault()
-          const fields = new FormData(e.currentTarget)
-          const from = String(fields.get("from")),
-            through = String(fields.get("through"))
-          if (from > through) return warn("Choose an end date on or after the start.")
-          warn("")
-          select({ from, through })
-        }}
-      >
-        <label>
-          From
-          <Input name="from" type="date" required />
-        </label>
-        <label>
-          Through
-          <Input name="through" type="date" required />
-        </label>
-        <Button variant="outline" type="submit">
-          Show period
-        </Button>
-      </form>
-      {problem && <Alert>{problem}</Alert>}
+      <PeriodForm select={select} />
       {query.isFetching && <p role="status">Reading UTC period…</p>}
       {query.error && <ReadFailure error={query.error} retry={() => query.refetch()} />}
-      {data && !aligned && <Alert>The report does not match these frozen members.</Alert>}
+      {data && (query.error || !query.data) && <p>Showing the last verified period below.</p>}
       {data && p && (
         <>
           <h3>
@@ -74,6 +46,10 @@ function ReportPeriod({ run }: { run: Account }) {
           </h3>
           <p>
             As of {new Date(p.as_of_ms).toISOString()} · {p.status}
+          </p>
+          <p>
+            Through record {p.journal_through_seq} · Exported{" "}
+            {new Date(p.exported_ms).toISOString()}
           </p>
           {p.status === "reconciled" ? (
             <>

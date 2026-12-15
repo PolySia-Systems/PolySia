@@ -383,6 +383,41 @@ class Forward(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Two supervised"):
             forward.subscribe(run, True)
 
+    def test_last_slot_is_atomic_across_independent_and_shared_accounts(self):
+        from polysia.api.runs import supervision
+        from polysia.shadow_store import ReaderLimit
+        from threading import Barrier
+
+        shared, _ = self.new((A,A))
+        self.assertEqual(supervision()["occupied"], 1)
+        occupants = []
+        for leader in (A,B):
+            with foundation.connect() as db:
+                target = create(db, leader=leader, budget=Decimal(10), entry=Decimal(1),
+                                policy="hold_to_resolution", source="public", start_ms=self.clock)
+            occupants.append(target)
+            self.addCleanup(subscribe, target, False)
+        start = Barrier(2, timeout=5)
+
+        def compete(run):
+            start.wait()
+            try:
+                subscribe(run, True)
+                return run
+            except ReaderLimit:
+                return None
+
+        with ThreadPoolExecutor(2) as pool:
+            winner, = filter(None, pool.map(compete, occupants))
+        mixed = supervision()
+        self.assertEqual(mixed["occupied"], mixed["limit"])
+        self.assertCountEqual([(h["target"], h["mode"], h["slots"]) for h in mixed["holders"]],
+                              [(str(shared),"joint_shadow_forward",1), (str(winner),"independent",1)])
+        self.assertEqual({row[0] for row in shadow_worker.subscriptions()}, {shared, winner})
+        for member in joint.report(shared)["config"]["members"]:
+            joint.control(shared, "pause", member)
+        self.assertEqual(supervision(), mixed)
+
     def test_scheduled_early_wakeup_reads_at_due_time_and_fences_replacement(self):
         self.start_patch("polysia.shadow_public.now_ms", side_effect=lambda: self.clock)
         shared, _ = self.new()

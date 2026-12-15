@@ -1,3 +1,4 @@
+import { useVerifiedReport } from "@/platform/workspace/reports"
 import { workspaceQuery } from "@/platform/workspace/query"
 import { useQuery } from "@tanstack/react-query"
 import { directory, report } from "../data/reads"
@@ -12,7 +13,7 @@ export function useDirectory(cursor?: string) {
   })
 }
 export function useReport(id: string, dates?: { from: string; through: string }, enabled = true) {
-  return useQuery<Report>({
+  const query = useQuery<Report>({
     queryKey: ["runExport", id, dates],
     enabled,
     refetchOnWindowFocus: "always",
@@ -38,4 +39,5 @@ export function useReport(id: string, dates?: { from: string; through: string },
     retry: false,
     staleTime: 0,
   })
+  return { query, lastVerified: useVerifiedReport(id, query.data) }
 }

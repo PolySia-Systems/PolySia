@@ -41,6 +41,7 @@ class RecoveryTarget(unittest.TestCase):
                                                Env=[])) for key in self.ids}
         replace("workspace.inspect", side_effect=lambda kind, key: (
             {"Config": {"Env": []}} if kind == "image" else self.services[key]))
+        self.services["restored"] = deepcopy(self.services[DB])
         self.acquired = ("restored", {CLONE + "_" + n: ("fresh", "/clone/" + n)
                                       for n in ("database", "socket")}, None)
 
@@ -88,6 +89,20 @@ class RecoveryTarget(unittest.TestCase):
             refused()
         self.docker.return_value = "1"
         refused()
+
+    def test_schedule_before_one_strict_idle_check(self):
+        from datetime import UTC, datetime, timedelta
+
+        clock = datetime.now(UTC)
+        self.services[DB]["State"]["Health"] = {"Log": [{"End": (clock - timedelta(seconds=1.8)).isoformat()}]}
+        with patch.object(drill, "sleep") as delay, patch.object(drill, "datetime", wraps=datetime) as now:
+            now.now.return_value = clock
+            self.docker.return_value = "1"
+            with self.assertRaisesRegex(drill.InstallError, "Another database client"):
+                drill.idle(DB)
+            self.assertAlmostEqual(delay.call_args.args[0], 0.4)
+            self.docker.assert_called_once()
+            self.assertIn("pid <> pg_backend_pid()", self.docker.call_args.args[-1])
 
     def test_failed_private_command_does_not_export_a_snapshot(self):
         output = StringIO()
