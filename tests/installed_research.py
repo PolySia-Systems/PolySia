@@ -138,7 +138,9 @@ def controlled():
     from tests.qa_database import database_enabled
     if not database_enabled("POLYSIA_TEST_DATABASE") or not foundation.status()["ready"]:
         raise RuntimeError("Requires a verified isolated installation.")
+    from tests.installed_operations import fixture
     verify_storage(False)
+    fixture()
     return web.application(provider=PublicObservations)
 
 
@@ -150,6 +152,8 @@ if __name__ == "__main__":
         from tests.qa_database import database_enabled
         if not database_enabled("POLYSIA_TEST_DATABASE") or not foundation.status()["ready"]:
             sys.exit("Requires a verified isolated installation.")
+        from tests.installed_operations import verify
         verify_storage(True)
+        verify()
     else:
         sys.exit("Choose serve or verify.")

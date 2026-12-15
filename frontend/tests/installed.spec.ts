@@ -509,3 +509,70 @@ test("ordered research survives a denied save and a committed create with a lost
     expect(peer).toEqual({ ipAddress: target.hostname, port: Number(target.port) })
   }
 })
+
+test("disconnected operator fixture recovers a request and verifies a private transfer", async ({
+  page,
+  browser,
+  baseURL,
+  request,
+}) => {
+  const id = "c60af032".repeat(4),
+    target = "a7d44e23".repeat(5)
+  const offer = await (await request.get("/api/release-status")).json()
+  expect(offer).toEqual({ id, target, phase: "staged", detail: "Isolated QA offer." })
+  const protectedBefore = await snapshot(page)
+  const writes: string[] = []
+  page.on("request", (r) => {
+    if (r.method() === "POST") writes.push(new URL(r.url()).pathname)
+  })
+  await page.goto("/?tool=operations")
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  await expect(page.getByText("Proposed revision · " + target)).toBeVisible()
+  await page.getByText("Private backup", { exact: true }).click()
+  const response = page.waitForResponse("**/operations/backup")
+  await button("Receive and verify backup").click()
+  const transfer = await response
+  expect(transfer.request().postDataBuffer()).toBeNull()
+  expect(transfer.status()).toBe(200)
+  const download = page.waitForEvent("download")
+  await button("Download verified file").click()
+  const file = await download
+  const hash = (await import("node:crypto")).createHash("sha256")
+  let count = 0
+  for await (const chunk of await file.createReadStream()) {
+    hash.update(chunk)
+    count += chunk.length
+  }
+  expect(count).toBeGreaterThan(0)
+  expect(count).toBeLessThan(268435456)
+  expect(transfer.headers()["content-length"]).toBe(String(count))
+  const digest = hash.digest("hex")
+  expect(transfer.headers()["x-backup-sha256"]).toBe(digest)
+  expect(file.suggestedFilename()).toBe("polysia-" + digest + ".sql")
+  await expect(page.getByText("SHA-256 · " + digest)).toBeVisible()
+  await expect(page.getByText(/cannot confirm the file/)).toBeVisible()
+  await file.delete()
+  await button("Discard local copy").click()
+  await button("Review staged release").click()
+  await expect(
+    page.getByText("Request " + target + " on " + process.env.POLYSIA_TEST_PROJECT + "?")
+  ).toBeVisible()
+  const accepted = page.waitForResponse("**/api/release-request")
+  await button("Request staged release").click()
+  const result = await accepted
+  expect(result.request().postDataJSON()).toEqual({ id })
+  expect(result.status()).toBe(200)
+  expect(await result.json()).toMatchObject({ id, target, phase: "requested" })
+  await page.context().close()
+  const reopened = await browser.newPage({ baseURL, viewport: { width: 375, height: 812 } })
+  reopened.on("request", (r) => {
+    if (r.method() === "POST") writes.push(new URL(r.url()).pathname)
+  })
+  await reopened.goto("/?tool=operations")
+  await expect(reopened.getByText("Release · requested")).toBeVisible()
+  await expect(reopened.getByText("Proposed revision · " + target)).toBeVisible()
+  await expect(reopened.getByText("Request staged release")).toHaveCount(0)
+  expect(await snapshot(reopened)).toEqual(protectedBefore)
+  expect(writes).toEqual(["/operations/backup", "/api/release-request"])
+  await reopened.close()
+})

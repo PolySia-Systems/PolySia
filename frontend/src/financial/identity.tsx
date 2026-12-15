@@ -56,7 +56,7 @@ export function WalletAddress({ address }: { address: string }) {
 }
 function AddressCopy({ address }: { address: string }) {
   const attempt = useRef(0)
-  const [message, setMessage] = useState("")
+  const [result, setResult] = useState<"copied" | "denied">()
   return (
     <div>
       <div className="my-2.5 flex items-center justify-between gap-2">
@@ -73,21 +73,21 @@ function AddressCopy({ address }: { address: string }) {
           title="Copy full wallet address"
           onClick={async () => {
             const current = ++attempt.current
-            setMessage("")
+            setResult(undefined)
             try {
               await navigator.clipboard.writeText(address)
-              if (attempt.current === current) setMessage("Address copied.")
+              if (attempt.current === current) setResult("copied")
             } catch {
-              if (attempt.current === current)
-                setMessage("Copy unavailable. Select the full address above to copy it.")
+              if (attempt.current === current) setResult("denied")
             }
           }}
         >
-          {message === "Address copied." ? <Check /> : <Copy />}
+          {result === "copied" ? <Check /> : <Copy />}
         </Button>
       </div>
       <span className="text-caption text-muted-foreground empty:hidden" role="status">
-        {message}
+        {result === "copied" && "Wallet address copied."}
+        {result === "denied" && "Copy unavailable. Select the full address above to copy it."}
       </span>
     </div>
   )

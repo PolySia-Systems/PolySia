@@ -224,6 +224,16 @@ class ResearchPersistence(unittest.TestCase):
             store.create_schema(db)
             shadow_store.create_schema(db)
 
+    def test_locked_appearance_falls_back_without_holding_the_entry_page(self):
+        from time import monotonic
+        store.update_settings(dict(revision=0, preferences=dict(appearance="dark")))
+        with self.scoped() as writer:
+            writer.execute("LOCK TABLE discovery_settings IN ACCESS EXCLUSIVE MODE")
+            start = monotonic()
+            self.assertIsNone(store.initial_appearance())
+            self.assertLess(monotonic() - start, 2)
+        self.assertEqual(store.initial_appearance(), "dark")
+
     def test_projection_metadata_rejects_duplicate_missing_and_extra_names(self):
         from polysia.projections import projected
         from polysia.research import SelectionReceipt

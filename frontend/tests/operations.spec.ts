@@ -1,4 +1,6 @@
 import { test, expect, type Page } from "@playwright/test"
+import { destinations } from "../src/app/destinations.js"
+import { AxeBuilder } from "@axe-core/playwright"
 import { createHash } from "node:crypto"
 
 const reference = "e".repeat(32)
@@ -28,7 +30,7 @@ const health = {
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
 async function signals(page: Page) {
   await page.route("**/health", (route) =>
-    route.fulfill({ json: { ...health, ready: true, database: "19", schema: 6 }, headers: header })
+    route.fulfill({ json: { ...health, ready: true, database: "19", schema: 7 }, headers: header })
   )
   await page.route("**/api/release-status", (route) =>
     route.fulfill({ json: { phase: "unconfigured" } })
@@ -146,3 +148,90 @@ test("empty backup request verifies actual bytes before offering a file", async 
   await expect(page.getByText(/cannot confirm the file/)).toBeVisible()
   expect(count).toBe(5)
 })
+
+const pages = {
+  discovery: "Trader discovery",
+  library: "Research library",
+  wallets: "Public wallets",
+  builder: "Strategy Builder",
+  independent: "Independent Shadow",
+  shared: "Forward & Replay",
+  operations: "Application ready",
+  settings: "Settings",
+}
+for (const width of [1440, 375])
+  test("all workspace destinations remain readable and usable at " + width, async ({ page }) => {
+    test.setTimeout(80000)
+    expect(destinations.map((d) => d.id).sort()).toEqual(Object.keys(pages).sort())
+    await page.setViewportSize({ width, height: 900 })
+    await signals(page)
+    for (const [path, json] of Object.entries({
+      runs: { runs: [], next_cursor: null },
+      "joint-list": { accounts: [], next_cursor: null },
+      watched: { wallets: [] },
+    }))
+      await page.route("**/api/" + path + "*", (route) => route.fulfill({ json }))
+    await page.goto("/")
+    const menu = page.getByRole("button", { name: /Workspace menu/ })
+    const phone = width === 375
+    if (phone) await menu.click()
+    for (const { id, label } of destinations) {
+      const nav = phone
+        ? page.getByRole("dialog")
+        : page.getByRole("navigation", { name: "Workspace" })
+      const link = nav.getByRole("button", { name: new RegExp(label, "i") })
+      const caption = link
+        .locator("span")
+        .getByText(label, { exact: true })
+        .or(link.getByText(label, { exact: true }))
+      await expect(link).toBeVisible()
+      await expect(link).toHaveAccessibleName(new RegExp(label, "i"))
+      await expect(caption).toBeVisible()
+      const readable = () =>
+        caption.evaluate((el) => {
+          const rect = el.getBoundingClientRect()
+          const range = document.createRange()
+          range.selectNodeContents(el)
+          const ink = range.getBoundingClientRect()
+          return (
+            rect.width >= ink.width - 1 &&
+            rect.height >= 14 &&
+            ink.width > 20 &&
+            rect.left >= 0 &&
+            rect.right <= innerWidth + 1 &&
+            el.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+          )
+        })
+      await expect.poll(readable, { message: label }).toBe(true)
+      if (phone && id === "wallets") {
+        await caption.evaluate((el) => (el.style.opacity = "0"))
+        await expect(link).toHaveAccessibleName(label)
+        expect(await readable()).toBe(false)
+        await caption.evaluate((el) => el.style.removeProperty("opacity"))
+      }
+      await link.click()
+      if (phone) await expect(page.getByRole("dialog")).toHaveCount(0)
+      await expect(
+        page.getByRole("heading", { level: 1, name: pages[id], exact: true })
+      ).toBeVisible()
+      await expect(page).toHaveTitle(label + " · PolySia")
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width
+      )
+      const audit = await new AxeBuilder({ page })
+        .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+        .analyze()
+      expect
+        .soft(
+          audit.violations.map((v) => [v.id, v.nodes.slice(0, 2).map((n) => n.target)]),
+          id
+        )
+        .toEqual([])
+      if (phone) await menu.click()
+      await expect(link).toHaveAttribute("aria-current", "page")
+    }
+    if (phone) {
+      await page.keyboard.press("Escape")
+      await expect(menu).toBeFocused()
+    }
+  })

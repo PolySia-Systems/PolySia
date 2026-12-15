@@ -234,20 +234,29 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
   const button = (name: string) => page.getByRole("button", { name, exact: true })
   const primary = "550abb4a-116e-49b6-9f8b-b47e7987e921"
   const other = "1688a5f4-665b-44b5-bcdf-1e4fd5de40aa"
-  const workspace = await (await page.request.get("/api/workspace")).json()
+  // Keep the witness connection separate from every faulted command.
+  const witness = { connection: "close" }
+  const workspace = await (await page.request.get("/api/workspace", { headers: witness })).json()
   const run = workspace.linked_runs.find((r: { draft_id: string }) => r.draft_id === primary).run_id
-  const report = await (await page.request.get("/api/run-export", { params: { run } })).json()
+  const report = await (
+    await page.request.get("/api/run-export", { params: { run }, headers: witness })
+  ).json()
   const event = report.observations[0].event
   const steps: string[] = []
   let account = ""
   let starts = 0,
     checks = 0
-  const windows = await (await page.request.get("/api/joint-source", { params: { run } })).json()
+  const windows = await (
+    await page.request.get("/api/joint-source", { params: { run }, headers: witness })
+  ).json()
   expect(windows.windows[0].run).toBe(run)
   await page.route(
     "**/api/joint-report?*",
     async (route) => {
-      const read = await route.fetch()
+      const read = await route.fetch({
+        headers: { ...route.request().headers(), ...witness },
+        maxRetries: 0,
+      })
       const json = await read.json()
       expect(json.shared_account_id).toBe(account)
       expect(json.request.events).toEqual([event])
@@ -260,7 +269,10 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
   await page.route("**/api/joint-start", async (route) => {
     starts++
     account = route.request().postDataJSON().shared_account_id
-    const response = await route.fetch({ maxRetries: 0 })
+    const response = await route.fetch({
+      headers: { ...route.request().headers(), ...witness },
+      maxRetries: 0,
+    })
     expect(response.status()).toBe(200)
     await route.abort("connectionreset")
   })
@@ -269,7 +281,11 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
     expect(command.shared_account_id).toBe(account)
     expect(command.compact).toBe(true)
     steps.push(command.step_id)
-    const result = await route.fetch({ maxRetries: 0, timeout: 50000 })
+    const result = await route.fetch({
+      headers: { ...route.request().headers(), ...witness },
+      maxRetries: 0,
+      timeout: 50000,
+    })
     expect(result.status()).toBe(200)
     if (steps.length === 1) return route.abort("connectionreset")
     if (steps.length === 2) await new Promise((resolve) => setTimeout(resolve, 19000))

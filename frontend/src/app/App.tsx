@@ -1,15 +1,6 @@
 import { Component, type ReactNode, lazy, Suspense, useState, useRef, useLayoutEffect } from "react"
-import {
-  Compass,
-  DraftingCompass,
-  BookMarked,
-  Activity,
-  Menu,
-  Server,
-  Layers,
-  Settings2,
-  Wallet,
-} from "lucide-react"
+import { Menu } from "lucide-react"
+import { destinations, type Destination } from "./destinations"
 import { PrimaryNavigation, navigationItem } from "@/workspace/navigation"
 import { Workspace } from "@/workspace/shell"
 import { ReadFailure } from "@/components/controls"
@@ -40,17 +31,6 @@ const Settings = lazy(() => import("@/features/settings"))
 const Shared = lazy(() => import("@/features/shared"))
 const Operations = lazy(() => import("@/features/operations"))
 const Independent = lazy(() => import("@/features/independent"))
-const destinations = [
-  { id: "discovery", label: "Discovery", Icon: Compass },
-  { id: "library", label: "Library", Icon: BookMarked },
-  { id: "wallets", label: "Wallets", Icon: Wallet },
-  { id: "builder", label: "Builder", Icon: DraftingCompass },
-  { id: "independent", label: "Independent", Icon: Activity },
-  { id: "shared", label: "Forward & Replay", Icon: Layers },
-  { id: "operations", label: "Operations", Icon: Server },
-  { id: "settings", label: "Settings", Icon: Settings2 },
-] as const
-type Destination = (typeof destinations)[number]["id"]
 const Builder = lazy(() => import("@/features/builder"))
 const Library = lazy(() => import("@/features/library"))
 
@@ -68,15 +48,16 @@ export function App() {
   const settings = usePreferences()
   const { entry, push, back } = useLocation()
   const params = new URLSearchParams(entry.search)
-  const building = params.get("tool") === "builder"
-  const library = params.get("tool") === "library"
-  const independent = params.get("tool") === "independent"
-  const wallets = params.get("tool") === "wallets"
-  const preferences = params.get("tool") === "settings"
-  const shared = params.get("tool") === "shared"
-  const operations = params.get("tool") === "operations"
-  const discovering =
-    !building && !library && !independent && !operations && !shared && !preferences && !wallets
+  const route: Destination =
+    destinations.find((item) => item.id === params.get("tool"))?.id ?? "discovery"
+  const building = route === "builder"
+  const library = route === "library"
+  const independent = route === "independent"
+  const wallets = route === "wallets"
+  const preferences = route === "settings"
+  const shared = route === "shared"
+  const operations = route === "operations"
+  const discovering = route === "discovery"
   const [menu, setMenu] = useState(false)
   const [targets, setTargets] = useState<Record<string, string>>({})
   const visit = entry.state?.visit
@@ -86,21 +67,6 @@ export function App() {
   const [requests, setRequests] = useState<Record<string, Target>>({})
   const intentId = entry.state?.research
   const target = intentId && Object.hasOwn(requests, intentId) ? requests[intentId] : undefined
-  const route: Destination = wallets
-    ? "wallets"
-    : preferences
-      ? "settings"
-      : shared
-        ? "shared"
-        : operations
-          ? "operations"
-          : independent
-            ? "independent"
-            : building
-              ? "builder"
-              : library
-                ? "library"
-                : "discovery"
   const view = run ?? route
   useLayoutEffect(() => {
     document.title = (destinations.find((d) => d.id === route)?.label ?? "Workspace") + " · PolySia"
@@ -260,26 +226,28 @@ export function App() {
                 <Settings active={preferences} resume={() => navigate("settings")} />
               </Surface>
             )}
-            <Discovery
-              startBudget={() => navigate("builder")}
-              startWallet={() => navigate("wallets")}
-              visible={discovering}
-              savedPeriod={settings.data.period}
-              zone={settings.data.zone}
-              build={open}
-            />
+            <Surface>
+              <Discovery
+                startBudget={() => navigate("builder")}
+                startWallet={() => navigate("wallets")}
+                visible={discovering}
+                savedPeriod={settings.data.period}
+                zone={settings.data.zone}
+                build={open}
+              />
+            </Surface>
             {(visited.library || library) && (
-              <Suspense fallback={library ? <Opening /> : null}>
+              <Surface>
                 <Library
                   resume={() => navigate("library")}
                   active={library}
                   zone={settings.data.zone}
                   build={open}
                 />
-              </Suspense>
+              </Surface>
             )}
             {(visited.building || building) && (
-              <Suspense fallback={building ? <Opening /> : null}>
+              <Surface>
                 <Builder
                   unavailable={!!intentId && !target}
                   active={building}
@@ -287,7 +255,7 @@ export function App() {
                   picks={target}
                   returnToDiscovery={returnToDiscovery}
                 />
-              </Suspense>
+              </Surface>
             )}
           </>
         )}

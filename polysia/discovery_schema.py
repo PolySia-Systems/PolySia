@@ -102,6 +102,8 @@ def create_schema(db):
 def initial_appearance():
     try:
         with connect() as db:
+            # A locked preference must not block initial access to Operations.
+            db.execute("SET LOCAL statement_timeout = '250ms'")
             row = db.execute("SELECT preferences->>'appearance' FROM discovery_settings WHERE singleton").fetchone()
             return row[0] if row else None
     except (psycopg.Error, OSError):
