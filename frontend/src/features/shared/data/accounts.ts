@@ -69,8 +69,13 @@ export async function preview({ request, pair }: { request: Input; pair: Pair })
       sameAmount(request.cash, data.cash) &&
       (forward
         ? data.mode === "joint_shadow_forward" &&
+          data.replay === null &&
           sameAmount(request.asset_cap_usd, data.asset_cap_usd ?? "")
-        : data.mode === "joint_shadow_replay" && data.observations !== null) &&
+        : data.mode === "joint_shadow_replay" &&
+          data.replay !== null &&
+          ("tape" in request
+            ? data.replay.source === "supplied" && data.replay.start_ms === request.start_ms
+            : data.replay.source === "recorded")) &&
       pair[0].id !== pair[1].id &&
       Object.keys(data.members).length === 2 &&
       data.leaders === new Set(pair.map((d) => d.address)).size &&
@@ -113,6 +118,13 @@ export async function account(id: string, signal?: AbortSignal, reviewed?: Start
       assertMatch(
         "asset_cap_usd" in data.request && data.request.asset_cap_usd === review.asset_cap_usd
       )
+    if (review.replay)
+      assertMatch(
+        "events" in data.request &&
+          data.request.start_ms === review.replay.start_ms &&
+          identical(data.request.events, review.replay.events) &&
+          (review.replay.source === "recorded") === "recorded" in data.request
+      )
     if ("source" in request)
       assertMatch(
         "recorded" in data.request &&
@@ -123,7 +135,8 @@ export async function account(id: string, signal?: AbortSignal, reviewed?: Start
       assertMatch(
         "events" in data.request &&
           data.request.start_ms === request.start_ms &&
-          data.request.events.length === review.observations
+          !("recorded" in data.request) &&
+          review.replay?.source === "supplied"
       )
   }
   return data

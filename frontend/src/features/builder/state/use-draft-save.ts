@@ -4,7 +4,7 @@ import { useWorkspaceEvidence } from "@/platform/workspace/evidence"
 import { readBack, publishDraft } from "@/platform/workspace/query"
 import { refused, useAction, useProtect } from "@/platform/workspace/action"
 import { sameDraftInput, type Draft } from "@/domain/strategy"
-import { save, confirmed, type Proposal, type Saved } from "../data/requests"
+import { save, confirmed, receipt, type Proposal, type Saved } from "../data/requests"
 
 type OpenSave = { intent: Proposal; conflict: boolean; retry: boolean; message: string }
 export function useDraftSave(
@@ -88,10 +88,33 @@ export function useDraftSave(
               "Readback found the exact inactive draft. The request that produced it cannot be identified. No retry needed."
           )
         } else if (value && value.revision > revision) {
-          resolve(
-            undefined,
-            prefix + "A different revision is saved. Review the saved version before another edit."
-          )
+          const proof = await receipt(id, revision + 1)
+          if (
+            proof &&
+            proof.reference === intent.save_reference &&
+            proof.terms_id === intent.terms_id
+          ) {
+            resolve(
+              undefined,
+              prefix +
+                "Save recorded at " +
+                proof.recorded_at +
+                " for revision " +
+                proof.revision +
+                ". " +
+                (proof.same_lifetime ? "" : "Historical before restore. ") +
+                "Revision " +
+                value.revision +
+                " is now saved. Your edit remains here. Review it before another change."
+            )
+          } else if (proof && proof.reference !== intent.save_reference) {
+            resolve(
+              undefined,
+              prefix +
+                "A different revision is saved. Review the saved version before another edit."
+            )
+          } else
+            pending(prefix + "Save evidence unavailable or inconsistent. Check this draft again.")
         } else if (conflict) {
           pending(
             "Revision conflict. No matching revision could be verified. Check the current record again."

@@ -2,16 +2,17 @@ import {
   researchShortlist as callResearchShortlist,
   preview as callPreview,
   draft as callDraft,
+  draftReceipt,
   activate as callActivate,
   run as callRun,
 } from "@/generated/api/sdk.gen"
 import { reviewRules } from "@/domain/strategy"
-import { verifiedRun } from "@/domain/run"
+import { verifiedCapacity, verifiedRun } from "@/domain/run"
 import { identical } from "@/platform/transport/values"
 import { validDecision } from "@/domain/decision"
 import { sampleFacts } from "@/domain/observation"
 import { policy, ReadError } from "@/platform/transport/client"
-import { exact, samePlan, type Draft, type Plan } from "@/domain/strategy"
+import { samePlan, type Draft, type Plan } from "@/domain/strategy"
 export type Assessment = import("@/generated/api/types.gen").ResearchShortlistResponse
 export type Saved = import("@/generated/api/types.gen").DraftResponse
 export type Proposal = { input: Draft } & import("@/generated/api/types.gen").PreviewResponse
@@ -54,14 +55,14 @@ export async function assess({ addresses, plan }: { addresses: string[]; plan: P
   if (
     !samePlan(result, plan) ||
     !capacity ||
-    capacity.spendable_usd !== plan.budget_usd ||
-    capacity.entry_usd !== plan.entry_usd ||
-    !Number.isSafeInteger(capacity.cash_allowances) ||
+    capacity.basis !== "initial_budget" ||
     capacity.cash_allowances < 1 ||
-    capacity.full_allowance_entries !==
-      Math.min(capacity.cash_allowances, capacity.remaining_approvals) ||
-    exact(plan.entry_usd) * BigInt(capacity.cash_allowances) > exact(plan.budget_usd) ||
-    exact(plan.entry_usd) * (BigInt(capacity.cash_allowances) + 1n) <= exact(plan.budget_usd) ||
+    !verifiedCapacity(
+      capacity,
+      plan.budget_usd,
+      plan.entry_usd,
+      reviewRules[plan.policy].sale_limits?.entry_intents ?? reviewRules[plan.policy].max_intents
+    ) ||
     !result.universe.trim() ||
     new Set(receipts).size !== receipts.length ||
     new Set(addresses).size !== addresses.length ||
@@ -105,6 +106,16 @@ export async function save(proposal: Proposal) {
   ).data
   if (!confirmed(proposal, result)) throw new ReadError("Draft receipt mismatch.")
   return result
+}
+
+export async function receipt(id: string, revision: number) {
+  const { data } = await draftReceipt({
+    ...policy(),
+    query: { draft: id, revision: String(revision) },
+  })
+  if (data.receipt && (data.receipt.draft_id !== id || data.receipt.revision !== revision))
+    throw new ReadError("Save evidence does not match the requested draft and revision.")
+  return data.receipt
 }
 
 export async function activate(saved: Saved, review: string) {

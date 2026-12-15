@@ -193,12 +193,18 @@ class ReviewedReplay(Replay):
     review: ObservationId
 
 
+class FrozenReplay(Strict):
+    start_ms: int
+    source: Literal["recorded", "supplied"]
+    events: ReplayTape
+
+
 class StartReview(Account):
     mode: Mode
     members: dict[Identifier, Member]
     cash: Money
     asset_cap_usd: Money | None
-    observations: int | None
+    replay: FrozenReplay | None
     leaders: int
     review: ObservationId
 

@@ -1,16 +1,63 @@
 import rules from "@/generated/entry.json"
+import type { EntryCapacityV1Schema, RunResponse } from "@/generated/api/types.gen"
 import { exact } from "./strategy"
 
-export function verifiedRun(run: import("@/generated/api/types.gen").RunResponse) {
+export function verifiedCapacity(
+  capacity: EntryCapacityV1Schema,
+  spendable: string,
+  entry: string,
+  remaining: number,
+  hold: EntryCapacityV1Schema["hold"] = null
+) {
+  const size = exact(entry)
+  const whole = capacity.cash_allowances
+  return (
+    capacity.spendable_usd === spendable &&
+    capacity.entry_usd === entry &&
+    size > 0n &&
+    Number.isSafeInteger(whole) &&
+    BigInt(whole) === exact(spendable) / size &&
+    Number.isSafeInteger(remaining) &&
+    remaining >= 0 &&
+    capacity.remaining_approvals === remaining &&
+    capacity.hold === hold &&
+    capacity.full_allowance_entries === (hold ? 0 : Math.min(whole, remaining))
+  )
+}
+
+export function verifiedRun(run: RunResponse, lifetimeIntents?: number) {
   const { config, state, entry_capacity: capacity } = run
   const cash = exact(state.cash)
   const held = exact(state.reserved)
+  const disputes = Object.keys(state.disputes ?? {}).length > 0
+  const hold = disputes
+    ? "disputes"
+    : state.pending
+      ? "pending"
+      : state.gap
+        ? "gap"
+        : state.paused
+          ? "paused"
+          : null
+  const sale = config.policy === "exit_on_later_sale"
+  const limit = sale ? config.capacity.entry_intents : config.capacity.max_intents
+  // Only a lifetime export carries every hold strategy intent. Never count a period as lifetime.
+  const used = sale ? state.admission?.entries : lifetimeIntents
+  if (sale && used === undefined) return false
+  if (used !== undefined && (!Number.isSafeInteger(used) || used < 0 || used > limit)) return false
   return (
     config.fee_model === rules.independent_fee_model &&
     config.settlement_model === rules.independent_settlement_model &&
     held <= cash &&
-    exact(run.spendable_usd) === (Object.keys(state.disputes ?? {}).length ? 0n : cash - held) &&
-    capacity.spendable_usd === run.spendable_usd &&
-    capacity.entry_usd === config.entry
+    exact(run.spendable_usd) === (disputes ? 0n : cash - held) &&
+    capacity.basis === "run_spendable" &&
+    capacity.remaining_approvals <= limit &&
+    verifiedCapacity(
+      capacity,
+      run.spendable_usd,
+      config.entry,
+      used === undefined ? capacity.remaining_approvals : limit - used,
+      hold
+    )
   )
 }

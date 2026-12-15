@@ -19,6 +19,7 @@ def seed():
         if db.execute("SELECT EXISTS(SELECT FROM discovery_drafts WHERE id IN (%s,%s))",
                       (FIRST, SECOND)).fetchone()[0]:
             raise RuntimeError("Use a fresh exercise.")
+    shared_evidence()
     save_selection(dict(name="Atlas", address=LEADER))
     draft = dict(id=FIRST, revision=0, address=LEADER, name="Harbor",
                  budget_usd="6.00", entry_usd="4.00", policy="hold_to_resolution")
@@ -54,3 +55,50 @@ def verify():
         assert actual == [(SECOND, "1", "false", "25.00", "0", 1, 0),
                           (FIRST, "1", "true", "2.000400", "0", 1, 1)], actual
         print("Verified both activations, monitoring, balances, reservations and intents.")
+
+
+def shared_evidence():
+    """Distinct wallets deliver the same source ID in two independent accounts."""
+    from uuid import UUID
+    from tests.research_fixture import reviewed
+    from tests.test_joint_forward import trade
+    from polysia import joint_forward, joint_shadow
+
+    if not database_enabled("POLYSIA_SHADOW_TEST_DB"):
+        raise RuntimeError("Require isolated nontrading QA.")
+    forward = UUID("9a0a9c11-30ba-426f-8fd9-2424b6c50001")
+    replay = UUID("9a0a9c11-30ba-426f-8fd9-2424b6c50002")
+    members = []
+    feed = {}
+    for n in range(2):
+        leader = "0x" + ("e03" + str(n)) * 10
+        key = f"78f23215-80e1-4ad3-9bc5-b17b5d99460{n}"
+        save_selection(dict(name="Partner", address=leader))
+        save_draft(dict(id=key, revision=0, address=leader, name="Partner", budget_usd="10.00",
+                        entry_usd="2.02", policy="exit_on_later_sale"))
+        members.append((key, 1))
+        feed[leader] = dict(trade(8+n, "BUY", leader, CLOCK + 10_001, "10", str(8020+n)), id="ref-8")
+
+    async def read(cfg, *_):
+        return [feed[cfg["leader"]]], False, CLOCK + 10_001, {}
+
+    with patch.object(joint_forward, "now_ms", return_value=CLOCK) as clock, \
+            patch.object(shadow_store, "now_ms", return_value=CLOCK), \
+            patch("polysia.shadow_public.fetch", side_effect=read):
+        reviewed(joint_forward.create, forward, members, "10.00", "6.00")
+        generation = joint_forward.subscribe(forward, True)["generation"]
+        try:
+            for key, _ in members:
+                joint_shadow.control(forward, "resume", key)
+            clock.return_value = CLOCK + 10_001
+            joint_forward.poll(forward, generation)
+        finally:
+            joint_forward.subscribe(forward, False)
+    reviewed(joint_shadow.create, replay, members, "10.00", CLOCK, list(reversed(feed.values())))
+    for _ in range(4):
+        joint_shadow.advance(replay)
+    for account in (forward, replay):
+        report = joint_shadow.report(account)
+        rows = report["state"]["journal"]
+        assert [r["financial_effect"] for r in rows] == ["reserve", "match"] * 2
+        assert [r["order"]["asset"] for r in rows if "order" in r] == ["8020", "8021"]

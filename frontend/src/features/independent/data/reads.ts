@@ -42,7 +42,7 @@ export async function report(
         link.name !== snapshot.config.draft.name ||
         link.start_ms !== snapshot.config.start_ms)) ||
     (frozen && !identical(result.config, frozen)) ||
-    !verifiedRun(snapshot) ||
+    !verifiedRun(snapshot, "period" in result ? undefined : result.intents.length) ||
     !identical(result.config, snapshot.config) ||
     (!("period" in result) &&
       (!matches(last, snapshot.latest_decision) ||

@@ -22,7 +22,11 @@ The uncached document reads one appearance value from Workspace settings after t
 
 Python normalizes the draft and identifies material terms independently of rendered prose. A preview identifies the rule set and returns action-specific preconditions for the reviewed base, including database lifetime. Saving requires the save precondition and produces the next positive revision. A fresh activation review uses saved fields only. Check the activation precondition against the locked revision before creating or returning any run. The same applies to CLI actions. Reopening regenerates the explanation. A frozen run owns its own recorded terms. An unavailable historical rule must remain unknown. Reads never start monitoring.
 
-For Shared Forward and both Replay sources, review the canonical request and both member snapshots before confirmation. The server binds the database lifetime, selected mode, account UUID, terms and frozen request. Repeating an earlier command checks the stored request and members, even after newer draft edits. A changed input under a used UUID is a conflict. Neither a review nor a repeated start changes monitoring. Read occupancy under the same slot accounting rule as admission. Only locked admission allocates readers.
+Schema 7 retains exactly one receipt per successful inactive draft revision. Its public reference is a one-way digest of the lifetime-bound save review, separate from the precondition. Store the reference, draft UUID, resulting revision, terms digest and server recording time in the same transaction. No form content, owner identity or generic action log. Read one receipt by UUID and resulting revision via the workspace boundary. A restored receipt remains historical. Repeating a used revision cannot write again. Read the receipt and current revision separately. Neither missing evidence nor a matching change identifies the sender. An earlier save never authorizes activation.
+
+For Shared Forward and both Replay sources, review the canonical request and both member snapshots before confirmation. The server binds the database lifetime, selected mode, account UUID, terms and frozen request. Repeating an earlier command checks the stored request and members, even after newer draft edits. A changed input under a used UUID is a conflict. Neither a review nor a repeated start changes monitoring. Shared report links must agree with the leader-scoped source ID, journal index where defined and originating intent. A supplied Replay start is verified against the server's frozen canonical observations and source kind. Match the content of the recovered account before confirming a lost reply. Independent and Builder capacity checks share exact whole-entry arithmetic. Reconcile remaining limits and holds against the producing snapshot. Reject inconsistent reports, exports and command results before adoption.
+
+Read occupancy under the same slot accounting rule as admission. Only locked admission allocates readers.
 
 ### Composable UI Architecture
 
@@ -74,7 +78,7 @@ Change the owning schema and verify actual producer and consumer behavior when a
 
 The repository is public. On 2026-12-03 the owner deferred choosing a project-wide license for original PolySia code. Third-party notices remain attached to their components.
 
-Fresh PostgreSQL deployments start from the canonical schema revision 6. Reconstruct disposable test state from fixtures. Workspace backup v1 and compatible application updates require representative fixture qualification and separate recovery safeguards. [Operator recovery](recovery.md)
+Fresh PostgreSQL deployments start from the canonical schema revision 7. Reconstruct disposable test state from fixtures. Workspace backup v1 and compatible application updates require representative fixture qualification and separate recovery safeguards. [Operator recovery](recovery.md)
 
 ## Shadow execution and reporting
 

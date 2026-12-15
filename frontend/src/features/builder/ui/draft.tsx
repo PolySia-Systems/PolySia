@@ -123,6 +123,21 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
               <p className="text-muted-foreground">From saved revision {current.revision}</p>
             )}
             <Terms draft={proposal.input} />
+            {proposal.review && (
+              <details className="wrap-anywhere">
+                <summary className="min-h-target cursor-pointer py-3">
+                  Save reference · revision {proposal.input.revision + 1}
+                </summary>
+                <p>
+                  Draft <bdi>{proposal.input.id}</bdi>
+                </p>
+                <code>{proposal.save_reference}</code>
+                <p>
+                  After interruption, compare this reference in Saved drafts. A reference cannot
+                  authorize a change.
+                </p>
+              </details>
+            )}
           </div>
         )}
       </div>

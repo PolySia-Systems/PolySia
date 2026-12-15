@@ -127,12 +127,16 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   const button = (name: string) => page.getByRole("button", { name, exact: true })
   const cash = page.getByText("2.000400", { exact: true })
   await expect(cash).toBeVisible()
-  for (const field of ["draft", "amount"]) {
+  for (const field of ["draft", "amount", "capacity", "approvals", "hold"]) {
     await page.route(
       "**/api/run-export?*",
       async (route) => {
         const json = await (await route.fetch()).json()
         if (field === "draft") json.config.draft.id = "1688a5f4-665b-44b5-bcdf-1e4fd5de40aa"
+        else if (field === "capacity")
+          Object.assign(json.entry_capacity, { cash_allowances: 1, full_allowance_entries: 1 })
+        else if (field === "approvals") json.entry_capacity.remaining_approvals = 12
+        else if (field === "hold") json.entry_capacity.hold = "paused"
         else
           json.journal.find((r: { kind: string }) => r.kind === "skipped").evidence.spendable_usd =
             "20.000400"
@@ -143,6 +147,8 @@ test("retain verified cash and focus when evidence, dates or the connection fail
     await button("Refresh").click()
     await expect(page.getByText(/Showing the last verified page/)).toBeVisible()
     await expect(cash).toBeVisible()
+    await expect(page.getByText("Cash available for entries")).toHaveCount(0)
+    await expect(page.getByText(/Last verified available cash/)).toBeVisible()
     await button("Retry").click()
     await expect(page.getByText(/Showing the last verified page/)).toHaveCount(0)
   }
@@ -164,6 +170,56 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   await button("Show period").click()
   await expect(page.getByText(/No journal entries/)).toBeVisible()
   await expect(from).toHaveValue("2026-12-14")
+  // The period contains no intents. The snapshot still includes the whole run's capacity.
+  for (const [amount, whole, remaining, hold, full, expected] of [
+    ["4.000000", 1, 12, null, 1, "Cash available for entries"],
+    ["4.000000", 0, 12, null, 0, null],
+    ["3.999999", 0, 12, null, 0, "Below the entry amount"],
+    ["3.999999", 1, 12, null, 1, null],
+    ["4.000000", 1, 0, null, 0, "Entry limit reached"],
+    ["4.000000", 1, 12, "paused", 1, null],
+    ["4.000000", 1, 12, "paused", 0, "Entry hold · paused"],
+    ["4.000000", 1, 12, "disputes", 0, null],
+    ["0", 0, 12, "disputes", 0, "Entry hold · disputes"],
+  ] as const) {
+    await page.route(
+      "**/api/run-export?*",
+      async (route) => {
+        const json = await (await route.fetch()).json()
+        const current = json.snapshot_at_export
+        current.state.cash = hold === "disputes" ? "4.000000" : amount
+        current.state.paused = hold === "paused" || hold === "disputes"
+        if (hold === "disputes")
+          current.state.disputes = {
+            "8011": {
+              asset: "8011",
+              payouts: ["0", "1"],
+              received_ms: 1797206200000,
+              reason: "Conflict",
+              resolution: null,
+              restricted_return_usd: "0",
+            },
+          }
+        current.spendable_usd = amount
+        Object.assign(current.entry_capacity, {
+          spendable_usd: amount,
+          cash_allowances: whole,
+          remaining_approvals: remaining,
+          hold,
+          full_allowance_entries: full,
+        })
+        await route.fulfill({ json })
+      },
+      { times: 1 }
+    )
+    const read = page.waitForResponse(
+      (r) => r.url().includes("/api/run-export?") && r.url().includes("from=")
+    )
+    await button("Refresh").click()
+    await read
+    await expect(page.getByText(/Showing the last verified page/)).toHaveCount(expected ? 0 : 1)
+    if (expected) await expect(page.getByRole("heading", { name: expected })).toBeVisible()
+  }
   await button("Lifetime").click()
   await button("Back to simulations").click()
   await expect(filter).toHaveValue(run)
@@ -184,7 +240,25 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
   const event = report.observations[0].event
   const steps: string[] = []
   let account = ""
+  let starts = 0,
+    checks = 0
+  const windows = await (await page.request.get("/api/joint-source", { params: { run } })).json()
+  expect(windows.windows[0].run).toBe(run)
+  await page.route(
+    "**/api/joint-report?*",
+    async (route) => {
+      const read = await route.fetch()
+      const json = await read.json()
+      expect(json.shared_account_id).toBe(account)
+      expect(json.request.events).toEqual([event])
+      if (++checks === 1) json.request.events[0].asset = "8021"
+      else if (checks === 2) json.request.recorded = windows.windows[0]
+      await route.fulfill({ json })
+    },
+    { times: 3 }
+  )
   await page.route("**/api/joint-start", async (route) => {
+    starts++
     account = route.request().postDataJSON().shared_account_id
     const response = await route.fetch({ maxRetries: 0 })
     expect(response.status()).toBe(200)
@@ -211,10 +285,20 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
   await page.locator("textarea").fill("[{}]")
   await button("Review shared simulation").click()
   await expect(page.getByText(/Check the Replay JSON/)).toBeVisible()
-  await page.locator("textarea").fill(JSON.stringify([event]))
+  await page.locator("textarea").fill(JSON.stringify([event, event]))
   await button("Review shared simulation").click()
   await button("Start Replay").click()
+  for (const n of [1, 2]) {
+    await expect(button("Check account")).toBeEnabled()
+    await expect(page.getByText(/Current account unverified/)).toBeVisible()
+    await expect(button("Open verified account")).toHaveCount(0)
+    await expect(button("Start Replay")).toHaveCount(0)
+    expect(checks).toBe(n)
+    await button("Check account").click()
+  }
   await button("Open verified account").click()
+  expect(starts).toBe(1)
+  expect(checks).toBe(3)
   await button("Advance one step").click()
   await expect(page.getByText(/verified · approved/)).toBeVisible()
   await expect(page.getByText("Match pending", { exact: true })).toBeVisible()
@@ -227,6 +311,14 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
   ).json()
   expect(current.state.journal.map((r: { step_id: string }) => r.step_id)).toEqual(steps)
   expect(current.state.pending).toBeNull()
+  expect(current.request.events).toEqual([event])
+  const match = page
+    .locator("details")
+    .filter({ has: page.locator("summary").filter({ hasText: "#2 · matched" }) })
+  await match.locator("summary").first().click()
+  await expect(
+    match.getByText("Observation " + event.id + " · Asset " + event.asset, { exact: false })
+  ).toBeVisible()
   expect(current.state.journal[1].financial_effect).toBe("match")
   expect(current.reserved_usd).toBe("0")
   await page.reload()
@@ -299,4 +391,174 @@ test("interrupted watch changes and re-add retain independent records", async ({
   expect(await removed.json()).toEqual({ removed: false })
   expect(await directory()).toEqual([next])
   expect(await workspace()).toEqual(before)
+})
+
+test("each leader retains ref-8 in Forward and Replay decisions, matches and exports", async ({
+  page,
+}) => {
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const exported = async (label: string) => {
+    const download = page.waitForEvent("download")
+    await button("Download shared-" + label + " JSON").click()
+    const { readFile } = await import("node:fs/promises")
+    return JSON.parse(await readFile(await (await download).path(), "utf8"))
+  }
+  for (const suffix of [1, 2]) {
+    const id = "9a0a9c11-30ba-426f-8fd9-2424b6c5000" + suffix
+    const params = { shared_account_id: id }
+    const report = await (await page.request.get("/api/joint-report", { params })).json()
+    await page.goto("/")
+    await button("Forward & Replay").click()
+    await page.getByLabel("Shared account ID").fill(id)
+    await button("Open account").click()
+    const decision = (n: number) =>
+      page
+        .locator("details")
+        .filter({ has: page.locator("summary").filter({ hasText: "#" + n + " ·" }) })
+    for (const n of [1, 2, 3, 4]) {
+      const row = decision(n)
+      await row.locator("summary").first().click()
+      const index = n < 3 ? 0 : 1
+      await expect(
+        row.getByText(
+          "Observation ref-8 · Asset 802" + index + " · Wallet 0x" + ("e03" + index).repeat(10)
+        )
+      ).toBeVisible()
+    }
+    expect(await exported("lifetime")).toEqual(report)
+    const dates = { from: "2026-12-13", through: "2026-12-13" }
+    for (const [key, value] of Object.entries(dates))
+      await page.locator("input[name=" + key + "]").fill(value)
+    await button("Show period").click()
+    await expect(page.getByText("4 recorded decisions in this period")).toBeVisible()
+    const period = await (
+      await page.request.get("/api/joint-period", { params: { ...params, ...dates } })
+    ).json()
+    const saved = await exported("period")
+    expect(saved.period.decisions).toEqual(period.period.decisions)
+    expect(saved.period.decisions.map((d: { asset: string }) => d.asset)).toEqual([
+      "8020",
+      "8020",
+      "8021",
+      "8021",
+    ])
+    for (const variant of ["other order", "wrong index", "missing origin"]) {
+      await page.route(
+        "**/api/joint-report?*",
+        async (route) => {
+          const json = structuredClone(report)
+          const rows = json.state.journal
+          if (variant === "other order") {
+            ;(json.request.events ?? json.state.observations).reverse()
+            rows[0].event_index = 1
+            rows[2].event_index = 0
+          } else if (variant === "wrong index") rows[0].event_index = 1
+          else rows[1].order.id = "060f9b9e-6cc0-402a-a480-6f138a3d3292"
+          await route.fulfill({ json })
+        },
+        { times: 1 }
+      )
+      const read = page.waitForResponse((r) => r.url().includes("/api/joint-report?"))
+      await button("Refresh").click()
+      await read
+      await expect(
+        decision(2).getByText(
+          variant === "other order"
+            ? /Observation ref-8 · Asset 8020/
+            : /Original observation not linked/
+        )
+      ).toBeVisible()
+      await expect(decision(2).getByText(/Observation ref-8 · Asset 8021/)).toHaveCount(0)
+    }
+  }
+})
+
+test("an overwritten save is identifiable after closing every tab", async ({
+  browser,
+  page,
+  request,
+  baseURL,
+}) => {
+  const draft = {
+    id: crypto.randomUUID(),
+    revision: 0,
+    address: "0x" + "e03a".repeat(10),
+    name: "Archive sample",
+    budget_usd: "30.00",
+    entry_usd: "2.00",
+    policy: "hold_to_resolution",
+  }
+  const headers = { origin: new URL(baseURL!).origin }
+  async function save(data: typeof draft) {
+    const proposal = await (await request.post("/api/preview", { data, headers })).json()
+    const result = await request.post("/api/draft", {
+      data: { ...data, review: proposal.review },
+      headers,
+    })
+    expect(result.status()).toBe(200)
+    return proposal
+  }
+  await save(draft)
+  await page.goto("/")
+  await page.getByRole("button", { name: "Builder", exact: true }).click()
+  const row = page.locator("#saved-drafts > div").filter({ hasText: draft.id })
+  await row.getByText("Reopen").click()
+  await page.getByLabel("Draft name").fill("Revised")
+  const preview = page.waitForResponse((r) => r.url().endsWith("/api/preview"))
+  await page.getByRole("button", { name: "Preview draft" }).click()
+  const approved = await (await preview).json()
+  await page.getByText("Save reference · revision 2").click()
+  await expect(page.getByText(approved.save_reference, { exact: true })).toBeVisible()
+  const wait = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  const committed = Promise.withResolvers<void>()
+  let writes = 0
+  await page.route("**/api/draft", async (route) => {
+    writes++
+    started.resolve()
+    await wait.promise
+    const response = await route.fetch({ maxRetries: 0 })
+    expect(response.status()).toBe(200)
+    await route.abort("connectionreset")
+    committed.resolve()
+  })
+  const read = async () =>
+    (
+      await (
+        await request.get("/api/draft-receipt", { params: { draft: draft.id, revision: "2" } })
+      ).json()
+    ).receipt
+  expect(await read()).toBeNull()
+  await page.getByRole("button", { name: "Save inactive draft" }).click()
+  await started.promise
+  expect(await read()).toBeNull()
+  wait.resolve()
+  await committed.promise
+  await page.context().close()
+  await save({ ...draft, revision: 2 })
+  const peer = { ...draft, id: crypto.randomUUID() }
+  await save(peer)
+  const similar = await save({ ...peer, name: "Revised", revision: 1 })
+  await save({ ...peer, revision: 2 })
+  const before = await (await request.get("/api/workspace")).json()
+  const proof = await read()
+  expect(proof.reference).toBe(approved.save_reference)
+  expect(proof.reference).not.toBe(similar.save_reference)
+  const fresh = await browser.newPage({ baseURL })
+  fresh.on("request", (r) => {
+    if (r.method() === "POST") writes++
+  })
+  await fresh.goto("/")
+  await fresh.getByRole("button", { name: "Builder", exact: true }).click()
+  const target = fresh.locator("#saved-drafts > div").filter({ hasText: draft.id })
+  await expect(target.getByText(/Archive sample · revision 3/)).toBeVisible()
+  await target.getByText("Check earlier saves").click()
+  await target.getByLabel("Saved revision").fill("2")
+  await target.getByRole("button", { name: "Check save receipt" }).click()
+  await expect(target.getByText(proof.reference, { exact: true })).toBeVisible()
+  await expect(target.getByText(proof.terms_id, { exact: true })).toBeVisible()
+  await expect(target.getByText(/Recorded · revision 2/)).toContainText(proof.recorded_at)
+  expect(writes).toBe(1)
+  expect(await (await request.get("/api/workspace")).json()).toEqual(before)
+  await fresh.close()
 })

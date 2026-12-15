@@ -64,6 +64,7 @@ async function setup(page: Page) {
             rules: rules.reviews[req.postDataJSON().policy as keyof typeof rules.reviews],
             terms_id: saved.terms_id,
             review: "c".repeat(64),
+            save_reference: "d".repeat(64),
             activation_review: null,
           },
         })
@@ -548,6 +549,7 @@ test("replacing the editor subtree keeps pending and invalid input bound to the 
         rules: rules.reviews[route.request().postDataJSON().policy as keyof typeof rules.reviews],
         terms_id: saved.terms_id,
         review: "c".repeat(64),
+        save_reference: "d".repeat(64),
         activation_review: null,
       },
     })
@@ -1150,6 +1152,24 @@ for (const concurrent of [false, true]) {
       (concurrent ? "concurrent inputs" : "contradictory terms"),
     async ({ page }) => {
       const { data, saved } = await setup(page)
+      if (concurrent)
+        await page.route("**/api/draft-receipt?*", async (route) => {
+          const query = new URL(route.request().url()).searchParams
+          expect(query.get("draft")).toBe(saved.id)
+          expect(query.get("revision")).toBe("2")
+          await route.fulfill({
+            json: {
+              receipt: {
+                draft_id: saved.id,
+                revision: 2,
+                terms_id: "b".repeat(64),
+                reference: "e".repeat(64),
+                same_lifetime: true,
+                recorded_at: "2026-12-13T23:57:00.000Z",
+              },
+            },
+          })
+        })
       const sent = Promise.withResolvers<void>()
       const release = Promise.withResolvers<void>()
       let writes = 0

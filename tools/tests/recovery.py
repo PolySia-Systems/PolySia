@@ -110,6 +110,8 @@ def cleanup(project, acquired):
 
 
 def compare(before, restored):
+    require(before["receipts"] == restored["receipts"] and len(before["receipts"]) ==
+            sum(d["revision"] for d in before["workspace"]["drafts"]), "Draft save evidence differs.")
     require(before["workspace"] == restored["workspace"] and before["workspace"]["period"] == "month"
             and len(before["watched"]) == 1 and before["watched"] == restored["watched"]
             and len(before["runs"]) == len(restored["runs"]) == 2, "Workspace recovery differs.")

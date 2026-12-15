@@ -89,6 +89,8 @@ def capture(action, marker):
             _seed(account, events)
     joint = joint_shadow.report(account)
     with connect() as db:
+        receipts = db.execute("SELECT draft_id::text,revision,reference,terms_id,recorded_at::text "
+                              "FROM draft_receipts ORDER BY draft_id,revision").fetchall()
         ids = [row[0] for row in db.execute("SELECT id FROM shadow_runs ORDER BY id")]
     runs = [report(run, export=True) for run in ids]
     if action == "restored":
@@ -106,7 +108,7 @@ def capture(action, marker):
         if (decision["budget_usd"] != amount or decision["status"] != "observed_fit"
                 or decision["observation_id"] != observation_identity(decision, "budget")):
             raise AssertionError("Lost retained budget facts")
-    return dict(workspace=saved, watched=list_wallets(), runs=runs, joint=joint)
+    return dict(receipts=receipts, workspace=saved, watched=list_wallets(), runs=runs, joint=joint)
 
 
 def restored_controls(marker, other):
@@ -173,7 +175,8 @@ def restored_reviews(snapshot, other):
 
     def evidence():
         with connect() as db:
-            return [db.execute(f"SELECT * FROM {name} ORDER BY id").fetchall()
+            return [db.execute("SELECT * FROM draft_receipts ORDER BY draft_id,revision").fetchall()] + [
+                    db.execute(f"SELECT * FROM {name} ORDER BY id").fetchall()
                     for name in ("discovery_drafts", "shadow_runs", "shadow_shared_accounts", "shadow_intents")]
 
     with patch.object(diagnostics, "_enqueue"), TestClient(web.application(), base_url="http://localhost",

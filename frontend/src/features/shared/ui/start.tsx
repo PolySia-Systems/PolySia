@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
+import { ExactEvidence } from "@/financial/report"
 import { Input } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
 import { policies, sameAmount, exact } from "@/domain/strategy"
@@ -247,7 +248,13 @@ export function Start({
               The server checks availability when monitoring starts.
             </p>
           ) : (
-            <p>{reviewed.review.observations} observations · No automatic steps.</p>
+            <>
+              <p>{reviewed.review.replay?.events.length} observations · No automatic steps.</p>
+              <ExactEvidence
+                value={reviewed.review.replay}
+                title="Reviewed observations and source"
+              />
+            </>
           )}
           {stale && <Alert>Saved drafts changed. Review the current revisions.</Alert>}
           <div className="flex gap-2 flex-wrap">

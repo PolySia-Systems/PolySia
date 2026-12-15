@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 
 from polysia.strategy_policy import EXIT_POLICIES, HOLD_TO_RESOLUTION
 from polysia.foundation import connect
-from polysia.preview import review_stamp, with_preview
+from polysia.preview import review_stamp, save_reference, with_preview
 from polysia.projections import projected
 from polysia.research import DraftInput, LinkedRun, SelectionReceipt, address_value, money, period_value, revision_value
 from polysia.errors import Failure, WorkspaceError
@@ -76,6 +76,16 @@ def create_schema(db):
             entry_usd numeric(10,2) NOT NULL CHECK (entry_usd > 0 AND entry_usd <= budget_usd),
             policy text NOT NULL CHECK (policy IN ({choices})),
             updated_at timestamptz NOT NULL DEFAULT now()
+        )
+    """)
+    db.execute("""
+        CREATE TABLE draft_receipts (
+            draft_id uuid REFERENCES discovery_drafts(id),
+            revision integer CHECK (revision > 0),
+            reference text NOT NULL UNIQUE CHECK (reference ~ '^[0-9a-f]{64}$'),
+            terms_id text NOT NULL CHECK (terms_id ~ '^[0-9a-f]{64}$'),
+            recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+            PRIMARY KEY (draft_id,revision)
         )
     """)
     db.execute("""
@@ -290,7 +300,25 @@ def save_draft(draft, *, review):
         row = result.fetchone()
         if row is None:
             raise WorkspaceError(Failure.CONFLICT, "This draft has changed. Reload your workspace before saving again.")
-        return with_preview(dict(draft, revision=row[0]))
+        saved = with_preview(dict(draft, revision=row[0]))
+        db.execute("""INSERT INTO draft_receipts(draft_id,revision,reference,terms_id)
+                      VALUES (%s,%s,%s,%s)""",
+                   (draft["id"], row[0], save_reference(review), saved["terms_id"]))
+        return saved
+
+
+def draft_receipt(draft, revision):
+    from polysia.shadow_store import control_stamp
+    with connect() as db:
+        row = db.execute("""SELECT reference,terms_id,recorded_at
+                            FROM draft_receipts WHERE draft_id=%s AND revision=%s""",
+                         (draft, revision)).fetchone()
+        if row is None:
+            return None
+        reference, digest, recorded = row
+        current = control_stamp(db, "save", draft, [revision - 1, digest])
+        return dict(draft_id=draft, revision=revision, reference=reference, terms_id=digest,
+                    recorded_at=recorded.isoformat(), same_lifetime=reference == save_reference(current))
 
 
 def update_settings(body):

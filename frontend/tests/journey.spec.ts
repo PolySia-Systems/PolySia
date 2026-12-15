@@ -135,6 +135,7 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
             rules: rules.reviews[req.postDataJSON().policy as keyof typeof rules.reviews],
             terms_id: "a".repeat(64),
             review: "c".repeat(64),
+            save_reference: "d".repeat(64),
             activation_review: null,
           },
         })

@@ -15,7 +15,7 @@ from polysia import (
 from polysia.api import models as m
 from polysia.api.boundary import ERRORS, Operation, operation
 from polysia.errors import Failure, WorkspaceError
-from polysia.preview import review_stamp, rules as review_rules, with_preview
+from polysia.preview import review_stamp, rules as review_rules, save_reference, with_preview
 from polysia.research import DraftCreate, DraftEdit, PersistedDraft, SelectionReceipt
 
 router = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Research", "Browser"])
@@ -109,9 +109,17 @@ def preview(body: DraftCreate | DraftEdit):
     draft = body.model_dump()
     rendered = with_preview(draft)
     with store.connect() as db:
+        review = review_stamp(db, "save", draft)
         return dict(base=draft, rules=review_rules(body.policy), preview=rendered["preview"], terms_id=rendered["terms_id"],
-                    review=review_stamp(db, "save", draft),
+                    review=review, save_reference=save_reference(review),
                     activation_review=review_stamp(db, "activate", draft) if body.revision else None)
+
+
+@router.get("/draft-receipt", **operation("draftReceipt", response_model=m.DraftResult))
+def saved_transition(query: Annotated[m.DraftLookup, Query()]):
+    if int(query.revision) > 2147483647:
+        raise WorkspaceError(Failure.INVALID, "Enter a valid saved revision.")
+    return {"receipt": store.draft_receipt(query.draft, int(query.revision))}
 
 
 @router.post("/draft", **operation("draft", "save", response_model=PersistedDraft))

@@ -32,15 +32,9 @@ const descriptions = {
 function ReportPeriod({ run }: { run: Account }) {
   const [dates, select] = useState<{ from: string; through: string }>()
   const [problem, warn] = useState("")
-  const query = usePeriod(run.shared_account_id, dates)
+  const { query, aligned } = usePeriod(run, dates)
   const data = query.data
-  const aligned =
-    data &&
-    data.mode === run.config.mode &&
-    Object.entries(run.config.members).every(
-      ([id, m]) => data.revisions[id] === m.revision && data.member_names[id] === m.name
-    )
-  const p = aligned && data.period
+  const p = aligned && data?.period
   return (
     <section className="grid gap-3 border-t pt-5">
       <h2>UTC report</h2>
@@ -116,9 +110,7 @@ export function Detail({
   const paused = state.restore_hold
   const disabled = blocked || controls.busy || !!review || !!controls.pending
   const [limit, more] = useState(12)
-  const events =
-    "events" in run.request ? run.request.events : "observations" in state ? state.observations : []
-  const sources = new Map(events.map((event) => [event.id, event]))
+  const { lookup } = controls
   const selected = review?.member ? config.members[review.member] : undefined
   return (
     <div className="grid gap-5 text-sm wrap-anywhere">
@@ -320,7 +312,7 @@ export function Detail({
           .slice(-limit)
           .reverse()
           .map((row, index) => {
-            const source = "source_id" in row ? sources.get(row.source_id) : undefined
+            const source = lookup(row)
             return (
               <details key={state.journal.length - index} className="py-2 border-b">
                 <summary className="min-h-target cursor-pointer py-3">
@@ -335,6 +327,12 @@ export function Detail({
                 )}
                 {row.financial_effect === "reserve" && (
                   <p>Reserved {row.reserve_usd} simulated USD. No fill yet.</p>
+                )}
+                {source && (
+                  <p>
+                    Observation {source.id} · Asset {source.asset} · Wallet{" "}
+                    <bdi>{source.leader}</bdi>
+                  </p>
                 )}
                 {!source && <p>Original observation not linked in this view.</p>}
                 <ExactEvidence value={{ row, source }} />

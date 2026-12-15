@@ -46,6 +46,10 @@ def review_stamp(db, action, draft):
     return control_stamp(db, action, draft["id"], [draft["revision"], terms_id(draft)])
 
 
+def save_reference(review):
+    return sha256(("draft-save-v1:" + review).encode("ascii")).hexdigest()
+
+
 def with_preview(draft):
     facts = terms(draft)
     policy = facts["policy"]

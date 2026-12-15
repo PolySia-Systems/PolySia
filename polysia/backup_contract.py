@@ -30,6 +30,12 @@ BEGIN
              AND n.nspname <> 'information_schema')
            IS DISTINCT FROM ARRAY[{", ".join("'public." + name + "'" for name in TABLES)}]::text[]
        OR NOT {STRATEGY_CONSTRAINT}
+       OR EXISTS (SELECT FROM public.discovery_drafts d
+          LEFT JOIN public.draft_receipts r ON r.draft_id=d.id
+          GROUP BY d.id, d.revision
+          HAVING count(r.revision) <> d.revision OR max(r.revision) <> d.revision)
+       OR EXISTS (SELECT FROM public.draft_receipts WHERE reference !~ '^[0-9a-f]{{64}}$'
+          OR terms_id !~ '^[0-9a-f]{{64}}$' OR recorded_at IS NULL)
        OR EXISTS (SELECT FROM public.shadow_runs WHERE config->>'mode' IS DISTINCT FROM 'shadow'
           OR (config->>'source' IN ('public','replay')) IS DISTINCT FROM true
           OR jsonb_typeof(state) IS DISTINCT FROM 'object')

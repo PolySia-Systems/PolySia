@@ -12,6 +12,8 @@ from polysia.research import (
     DraftEdit,
     ExistingRevision,
     Family,
+    Identifier,
+    SavedRevision,
     LinkedRun,
     Money,
     ObservationId,
@@ -419,9 +421,28 @@ class Preview(Strict):
     base: DraftCreate | DraftEdit
     rules: ReviewRules
     review: ObservationId
+    save_reference: ObservationId
     activation_review: ObservationId | None
     terms_id: ObservationId
     preview: Annotated[str, Field(min_length=1)]
+
+
+class DraftLookup(Strict):
+    draft: Identifier
+    revision: Annotated[str, Field(pattern="^[1-9][0-9]{0,9}$")]
+
+
+class DraftReceipt(Strict):
+    draft_id: Identifier
+    revision: SavedRevision
+    reference: ObservationId
+    terms_id: ObservationId
+    recorded_at: Instant
+    same_lifetime: bool
+
+
+class DraftResult(Strict):
+    receipt: DraftReceipt | None
 
 
 class CreateReviewedDraft(DraftCreate):

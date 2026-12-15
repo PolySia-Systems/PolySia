@@ -63,7 +63,9 @@ def check_start(db, run, mode, request, members, review):
     if review is PREVIEW:
         return dict(shared_account_id=str(run), mode=mode, members=members, review=stamp,
                     cash=request["starting_cash_usd"], asset_cap_usd=request.get("asset_cap_usd"),
-                    observations=len(request["events"]) if "events" in request else None,
+                    replay=(dict(start_ms=request["start_ms"], events=request["events"],
+                                 source="recorded" if "recorded" in request else "supplied")
+                            if "events" in request else None),
                     leaders=len({m["leader"] for m in members.values()}))
     if review != stamp:
         raise ValueError("Shared terms changed. Review the current members and request again.")

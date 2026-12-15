@@ -124,7 +124,14 @@ function Detail({ id }: { id: string }) {
       </div>
       <section className="rounded-panel border bg-surface p-6 @max-[36rem]:p-4 grid grid-cols-[1fr_1.2fr_1fr] @max-[49rem]:grid-cols-1 gap-5 @max-[36rem]:gap-3 items-center">
         <div>
-          <p className="text-sm font-medium text-muted-foreground">Available now · Simulated USD</p>
+          <p className="text-sm font-medium text-muted-foreground">
+            {active.error
+              ? "Last verified available cash"
+              : "period" in report
+                ? "Available at export"
+                : "Available now"}{" "}
+            · Simulated USD
+          </p>
           <p className="text-4xl font-semibold tracking-tight tabular-nums mt-1">
             <bdi>{cash}</bdi>
           </p>

@@ -38,7 +38,11 @@ class SharedJournal:
         if type(index) is not int or not 0 <= index < len(self.events):
             raise ValueError("Invalid source event index")
         event = self.events[index]
-        if event["id"] != row["source_id"]:
+        member = self.config["members"].get(row["member"])
+        if (event["id"] != row["source_id"] or event["received_ms"] != row["received_ms"]
+                or (row["member"] is not None and (not member or member["leader"] != event["leader"]))
+                or ("asset" in row and row["asset"] != event["asset"])
+                or ("side" in row and row["side"] != event["side"])):
             raise ValueError("Journal decision points to a different source event")
         return event
 

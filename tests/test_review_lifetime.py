@@ -15,6 +15,55 @@ from tests.test_joint_shadow import START, observation
 
 @unittest.skipUnless(database_enabled("POLYSIA_SHADOW_TEST_DB"), "isolated PostgreSQL required")
 class ReviewLifetime(unittest.TestCase):
+    def test_overwritten_draft_receipts(self):
+        leader = "0x" + uuid4().hex + "00112233"
+        save_selection(dict(name="Paired", address=leader))
+
+        def session():
+            return TestClient(web.application(), base_url="http://localhost", headers={"origin": "http://localhost"})
+
+        def lookup():
+            response = client.get("/api/draft-receipt", params={"draft": draft["id"], "revision": 2})
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()["receipt"]
+
+        saved = []
+        for amount in ("25.00", "35.00"):
+            draft = dict(id=str(uuid4()), revision=0, name="Same", address=leader, budget_usd="50.00",
+                         entry_usd="2.00", policy="hold_to_resolution")
+            save_draft(draft)
+            edit = dict(draft, budget_usd=amount, revision=1)
+            with session() as client:
+                self.assertIsNone(lookup())
+                proposal = client.post("/api/preview", json=edit).json()
+                command = dict(edit, review=proposal["review"])
+                self.assertEqual(client.post("/api/draft", json=command).status_code, 200)
+            save_draft(dict(draft, revision=2))
+            saved.append((draft, proposal, command))
+
+        with session() as client:
+            for draft, proposal, command in saved:
+                receipt = lookup()
+                self.assertEqual(receipt["reference"], proposal["save_reference"])
+                self.assertNotEqual(receipt["reference"], proposal["review"])
+                self.assertTrue(receipt["same_lifetime"])
+                self.assertEqual(receipt["terms_id"], proposal["terms_id"])
+                self.assertEqual(client.post("/api/draft", json=command).status_code, 409)
+                self.assertEqual(client.post("/api/draft", json=dict(command, name="Other")).status_code, 400)
+                with foundation.connect() as db:
+                    rows = db.execute("SELECT reference,terms_id,recorded_at FROM draft_receipts WHERE "
+                                      "draft_id=%s ORDER BY revision", (draft["id"],)).fetchall()
+                    self.assertEqual(len(rows), 3)
+                    self.assertEqual((*rows[1][:2], rows[1][2].isoformat()),
+                                     (receipt["reference"], receipt["terms_id"], receipt["recorded_at"]))
+                    self.assertEqual(db.execute("SELECT revision,budget_usd FROM discovery_drafts "
+                                                "WHERE id=%s", (draft["id"],)).fetchone(), (3, Decimal(50)))
+                self.assertEqual(lookup(), receipt)
+            with foundation.connect() as db:
+                db.execute("UPDATE schema_metadata SET instance_id=gen_random_uuid()")
+            self.assertEqual(lookup(), dict(receipt, same_lifetime=False))
+            self.assertEqual(client.post("/api/draft", json=command).status_code, 400)
+
     def test_reused_revision_and_existing_results(self):
         client = TestClient(web.application(), base_url="http://localhost", headers={"origin": "http://localhost"})
         self.addCleanup(client.close)
@@ -90,6 +139,7 @@ class ReviewLifetime(unittest.TestCase):
         for draft in reversed(drafts):
             pending = prepare()
             with foundation.connect() as db:
+                db.execute("DELETE FROM draft_receipts WHERE draft_id=%s AND revision=2", (draft["id"],))
                 db.execute("UPDATE discovery_drafts SET revision=1 WHERE id=%s", (draft["id"],))
             draft["entry_usd"] = "3.00"
             save_draft(dict(draft, revision=1))

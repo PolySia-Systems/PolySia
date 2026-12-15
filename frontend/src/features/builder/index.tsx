@@ -5,6 +5,7 @@ import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Identity } from "@/financial/identity"
 import { Workbench } from "@/features/builder/ui/workbench"
+import { SaveHistory } from "./ui/history"
 import { ActivationReview } from "./ui/activation"
 import { useActivation } from "./state/use-activation"
 import { useBuilder } from "./state/use-builder"
@@ -96,6 +97,7 @@ export default function Builder({
                   {d.budget_usd} USD · {d.entry_usd} USD per entry
                 </p>
                 <code className="block text-xs text-muted-foreground">{d.id}</code>
+                <SaveHistory draft={d} />
                 {(state.links[d.id] ?? []).map((r) => (
                   <Button
                     key={r.run_id}

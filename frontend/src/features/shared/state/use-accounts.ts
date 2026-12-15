@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { useState } from "react"
+import { observationLinks, alignedPeriod } from "../data/evidence"
+import { useState, useMemo } from "react"
 import { workspaceQuery } from "@/platform/workspace/query"
 import { readers } from "@/platform/workspace/readers"
 import { useAction, refused, useProtect } from "@/platform/workspace/action"
@@ -59,11 +60,13 @@ export function useStart(active: boolean) {
         void client.invalidateQueries({ queryKey: ["jointList"] })
         remember(id)
         retain(undefined)
-        show(result + " Verified the frozen account. Current controls are separate.")
-      } catch {
         show(
-          result + " Current account unverified. Keep this ID and check again before another start."
+          result +
+            " Verified the frozen account. Current controls are separate." +
+            (result === "Reply unavailable." ? " The creating request is unknown." : "")
         )
+      } catch {
+        show("Current account unverified. Keep this ID and check again before another start.")
       }
     }
   )
@@ -101,13 +104,15 @@ export function useAccount(id: string) {
         : false,
   })
 }
-export function usePeriod(id: string, dates?: { from: string; through: string }) {
-  return useQuery({
+export function usePeriod(run: api.Account, dates?: { from: string; through: string }) {
+  const id = run.shared_account_id
+  const query = useQuery({
     queryKey: ["jointPeriod", id, dates],
     enabled: !!dates,
     queryFn: ({ signal }) => api.period(id, dates!, signal),
     retry: false,
   })
+  return { query, aligned: query.data && alignedPeriod(run, query.data) }
 }
 export function useCommands(run: api.Account) {
   const client = useQueryClient()
@@ -190,6 +195,7 @@ export function useCommands(run: api.Account) {
     show("Outcome unknown. Check the same step in the journal. No further step has been sent.")
   })
   return {
+    lookup: useMemo(() => observationLinks(run), [run]),
     review,
     slots,
     commit,
