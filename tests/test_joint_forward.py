@@ -53,6 +53,15 @@ class Exposure(unittest.TestCase):
         group, = exposure(request, cfg, state)["events"]
         self.assertEqual((group["event_id"], group["held_usd"], group["proposed_usd"]), ("800", "4.00", "4.00"))
         self.assertEqual(len(group["outcomes"]), 2)
+        self.assertEqual(group["outcomes"][0]["held_by_member"], {A: "4.00"})
+        self.assertEqual(group["outcomes"][1]["held_by_member"], {})
+        partial = dict(shares="1", acquired_shares="3", cost_basis_usd="1.00",
+                       condition=first["condition"], outcome_index=0)
+        state["members"][B]["lots"]["11"] = partial
+        split, = exposure(request, cfg, state)["events"]
+        self.assertEqual(split["outcomes"][0]["held_by_member"][B], "0." + "3" * 28)
+        self.assertEqual(split["held_usd"], "4." + "3" * 28)
+        del state["members"][B]["lots"]["11"]
         for change in ({"event_id":"801"}, {"outcome_index":0}):
             state["observations"].append(dict(second, **change))
             self.assertEqual(len(exposure(request, cfg, state)["unlinked"]), 2)

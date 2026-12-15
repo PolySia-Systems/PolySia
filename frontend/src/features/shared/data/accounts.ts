@@ -22,7 +22,7 @@ import type {
 } from "@/generated/api/types.gen"
 import { policy, ReadError } from "@/platform/transport/client"
 import { identical } from "@/platform/transport/values"
-import { alignedPeriod, verifiedExposure } from "./evidence"
+import { alignedPeriod, verifiedExposure, verifiedStart } from "./evidence"
 import { sameAmount } from "@/domain/strategy"
 export type Input = JointReviewData["body"]
 export type Account = JointReportResponse
@@ -67,6 +67,7 @@ export async function preview({ request, pair }: { request: Input; pair: Pair })
   const forward = "asset_cap_usd" in request
   assertMatch(
     request.shared_account_id === data.shared_account_id &&
+      verifiedStart(data) &&
       data.exposure.source === (data.replay?.source ?? "public") &&
       sameAmount(request.cash, data.cash) &&
       (forward

@@ -378,6 +378,17 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
     "Reserved " + pending.state.pending.reserve_usd + " simulated USD"
   )
   await expect(exposure).not.toContainText("Next possible entry")
+  const absent = structuredClone(pending)
+  absent.exposure.unlinked = []
+  await page.route("**/api/joint-report?*", (route) => route.fulfill({ json: absent }), {
+    times: 1,
+  })
+  await button("Refresh").click()
+  await expect(page.getByText(/Showing the last verified page/)).toBeVisible()
+  await expect(exposure).toContainText("Reserved " + pending.state.pending.reserve_usd)
+  await expect(button("Advance one step")).toBeDisabled()
+  await button("Refresh").click()
+  await expect(button("Advance one step")).toBeEnabled()
   const headers = { origin: new URL(page.url()).origin, ...witness }
   const reviewed = {
     shared_account_id: account,
@@ -560,6 +571,83 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
       ).toBeVisible()
     }
     expect(await exported("lifetime")).toEqual(report)
+    const refresh = async (json: typeof report) => {
+      await page.route("**/api/joint-report?*", (route) => route.fulfill({ json }), { times: 1 })
+      const read = page.waitForResponse((r) => r.url().includes("/api/joint-report?"))
+      await button("Refresh").click()
+      await (await read).finished()
+    }
+    const error = page.getByText(/Showing the last verified page/)
+    for (const change of [
+      "aggregate",
+      "missing",
+      "extra",
+      "duplicated",
+      "unlinked",
+      "conflicting origin",
+      "member",
+      "reserved",
+      "proposed",
+      "conflict",
+    ]) {
+      const bad = structuredClone(report)
+      const group = bad.exposure.events[0],
+        row = group.outcomes[0]
+      if (change === "aggregate") group.held_usd = "0"
+      if (change === "missing") bad.exposure.events = []
+      if (change === "extra")
+        bad.exposure.unlinked = [{ ...row, held_by_member: {}, held_usd: "0", asset: "8099" }]
+      if (change === "duplicated") bad.exposure.unlinked = [row]
+      if (change === "unlinked") {
+        bad.exposure.unlinked = group.outcomes
+        bad.exposure.events = []
+      }
+      if (change === "conflicting origin") {
+        const events = bad.request.events ?? bad.state.observations
+        events.push({ ...events[0], asset: "8025" })
+      }
+      if (change === "member") row.held_by_member = group.outcomes[1].held_by_member
+      if (change === "reserved") group.reserved_usd = "0.000001"
+      if (change === "proposed") group.proposed_usd = "2.02"
+      if (change === "conflict")
+        (bad.request.events ?? bad.state.observations)[1].event_id = "47009"
+      await refresh(bad)
+      await expect(error).toBeVisible()
+      await expect(risk).toContainText("Combined held cost 4.040000")
+      await expect(risk).not.toContainText("No holdings")
+      expect(await exported("lifetime")).toEqual(report)
+      await refresh(report)
+      await expect(error).toHaveCount(0)
+    }
+    const partial = structuredClone(report)
+    const group = partial.exposure.events[0],
+      first = group.outcomes[0]
+    const key = Object.keys(first.held_by_member)[0]
+    Object.assign(partial.state.members[key].lots[first.asset], {
+      shares: "1",
+      acquired_shares: "3",
+      cost_basis_usd: "1.00",
+    })
+    first.held_usd = first.held_by_member[key] = "0." + "3".repeat(28)
+    group.held_usd = "2.35" + "3".repeat(26)
+    await refresh(partial)
+    await expect(risk).toContainText("Combined held cost " + group.held_usd)
+    expect(await exported("lifetime")).toEqual(partial)
+    const wrong = structuredClone(partial)
+    wrong.exposure.events[0].outcomes[0].held_by_member[key] = "0." + "3".repeat(27) + "4"
+    await refresh(wrong)
+    await expect(error).toBeVisible()
+    expect(await exported("lifetime")).toEqual(partial)
+    const unknown = structuredClone(partial)
+    for (const e of unknown.request.events ?? unknown.state.observations) delete e.event_id
+    unknown.exposure.unlinked = unknown.exposure.events[0].outcomes
+    unknown.exposure.events = []
+    await refresh(unknown)
+    await expect(risk).toContainText("Event overlap unknown for 2 outcomes")
+    await expect(risk).toContainText("Held cost " + first.held_usd)
+    expect(await exported("lifetime")).toEqual(unknown)
+    await refresh(report)
+    await expect(risk).toContainText("Combined held cost 4.040000")
     const dates = { from: "2026-12-13", through: "2026-12-13" }
     for (const [key, value] of Object.entries(dates))
       await page.locator("input[name=" + key + "]").fill(value)
@@ -602,7 +690,7 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
           } else if (variant === "wrong index") rows[0].event_index = 1
           else if (variant === "ambiguous origin") {
             const events = json.request.events ?? json.state.observations
-            events.push({ ...events[0], asset: "8025" })
+            events.push({ ...events[0] })
           } else rows[1].order.id = "060f9b9e-6cc0-402a-a480-6f138a3d3292"
           await route.fulfill({ json })
         },

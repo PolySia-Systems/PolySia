@@ -12,6 +12,7 @@ import type {
   WalletPositionPageV1Schema,
 } from "@/generated/api/types.gen"
 import { policy, ReadError } from "@/platform/transport/client"
+import { scaled } from "@/domain/strategy"
 import { instant } from "@/domain/instant"
 
 export type Wallet = SavedBookmark
@@ -43,11 +44,6 @@ export async function directory(signal?: AbortSignal) {
   requireMatch(!("wallet_count" in data))
   unique(data.wallets)
   return data.wallets
-}
-function scaled(raw: string) {
-  const [whole, fraction = ""] = raw.split(".")
-  requireMatch(/^\d{1,512}(?:\.\d{1,256})?$/.test(raw))
-  return BigInt(whole + fraction.padEnd(256, "0"))
 }
 export async function overview(page: number, signal: AbortSignal) {
   const { data } = await watched({

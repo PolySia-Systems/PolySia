@@ -202,11 +202,15 @@ class FrozenReplay(Strict):
     events: ReplayTape
 
 
+ExposureAmount = Annotated[str, Field(pattern=r"^[0-9]+(?:\.[0-9]+)?$")]
+
+
 class OutcomeExposure(Strict):
+    held_by_member: dict[Identifier, ExposureAmount]
     asset: Annotated[str, Field(min_length=1, max_length=85)]
-    held_usd: Annotated[str, Field(pattern=r"^[0-9]+(?:\.[0-9]+)?$")]
-    reserved_usd: Annotated[str, Field(pattern=r"^[0-9]+(?:\.[0-9]+)?$")]
-    sale_shares: Annotated[str, Field(pattern=r"^[0-9]+(?:\.[0-9]+)?$")]
+    held_usd: ExposureAmount
+    reserved_usd: ExposureAmount
+    sale_shares: ExposureAmount
     proposed_usd: Money | Literal["0"]
     proposed_member: Identifier | None
 
@@ -214,8 +218,8 @@ class OutcomeExposure(Strict):
 class EventExposure(Strict):
     event_id: Annotated[str, Field(pattern=r"^[1-9][0-9]{0,30}$")]
     outcomes: Annotated[list[OutcomeExposure], Field(min_length=1)]
-    held_usd: Annotated[str, Field(pattern=r"^[0-9]+(?:\.[0-9]+)?$")]
-    reserved_usd: Annotated[str, Field(pattern=r"^[0-9]+(?:\.[0-9]+)?$")]
+    held_usd: ExposureAmount
+    reserved_usd: ExposureAmount
     proposed_usd: Money | Literal["0"]
 
 

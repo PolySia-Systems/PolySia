@@ -1,7 +1,7 @@
 """Read the same open cost as joint admission. Event groups never authorize an order."""
 
 from collections import defaultdict
-from decimal import Decimal
+from decimal import Decimal, localcontext
 import re
 
 
@@ -11,8 +11,24 @@ def open_cost(lot):
     return Decimal(lot["cost_basis_usd"]) * Decimal(lot["shares"]) / Decimal(lot["acquired_shares"])
 
 
+def _sum(values):
+    # Proportional costs have already been rounded once by Decimal. Preserve all their places.
+    parts = list(values)
+    if not parts:
+        return Decimal(0)
+    places = min(value.as_tuple().exponent for value in parts)
+    with localcontext() as context:
+        context.prec = max(value.adjusted() for value in parts) - places + len(str(len(parts))) + 1
+        return sum(parts, Decimal(0))
+
+
+def _positions(state, asset):
+    return {key: amount for key, member in state["members"].items()
+            if (amount := open_cost(member["lots"].get(asset))) > 0}
+
+
 def held(state, asset):
-    return sum((open_cost(m["lots"].get(asset)) for m in state["members"].values()), Decimal(0))
+    return _sum(_positions(state, asset).values())
 
 
 def exposure(request, config, state):
@@ -78,14 +94,16 @@ def exposure(request, config, state):
             parent = next(iter(parents[scope[0]]))
         order = pending if pending and pending["order"]["asset"] == asset else None
         proposal = next_buy if next_buy and next_buy[0] == asset else None
+        positions = _positions(state, asset)
         groups[parent].append(dict(
-            asset=asset, held_usd=format(held(state, asset), "f"),
+            asset=asset, held_usd=format(_sum(positions.values()), "f"),
+            held_by_member={key:format(amount, "f") for key, amount in positions.items()},
             reserved_usd=order["reserve_usd"] if order else "0",
             sale_shares=order["order"]["size"] if order and order["order"]["side"] == "SELL" else "0",
             proposed_usd=proposal[2] if proposal else "0", proposed_member=proposal[1] if proposal else None,
         ))
     def total(rows, field):
-        return format(sum(Decimal(r[field]) for r in rows), "f")
+        return format(_sum(Decimal(r[field]) for r in rows), "f")
 
     return dict(
         source=("public" if "events" not in request else "recorded" if "recorded" in request else "supplied"),

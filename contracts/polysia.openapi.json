@@ -2357,6 +2357,17 @@
             "title": "Asset",
             "type": "string"
           },
+          "held_by_member": {
+            "additionalProperties": {
+              "pattern": "^[0-9]+(?:\\.[0-9]+)?$",
+              "type": "string"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Held By Member",
+            "type": "object"
+          },
           "held_usd": {
             "pattern": "^[0-9]+(?:\\.[0-9]+)?$",
             "title": "Held Usd",
@@ -2399,6 +2410,7 @@
           }
         },
         "required": [
+          "held_by_member",
           "asset",
           "held_usd",
           "reserved_usd",

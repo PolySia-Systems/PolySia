@@ -10,6 +10,12 @@ function OutcomeRow({ row }: { row: Outcome }) {
       <p>
         Held cost {row.held_usd} · Reserved {row.reserved_usd} simulated USD
       </p>
+      {Object.keys(row.held_by_member).length > 1 &&
+        Object.entries(row.held_by_member).map(([id, value]) => (
+          <p key={id}>
+            Member {id} · {value} simulated USD held
+          </p>
+        ))}
       {row.sale_shares !== "0" && <p>Pending sale · {row.sale_shares} shares still held</p>}
       {row.proposed_member && (
         <p>

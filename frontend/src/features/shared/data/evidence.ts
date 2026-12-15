@@ -2,50 +2,203 @@ import type {
   JointReportResponse as Account,
   JointPeriodResponse as Period,
   Posting,
+  StartReview,
+  SourceEvent,
 } from "@/generated/api/types.gen"
 import { utcBounds } from "@/domain/interval"
-import { exact } from "@/domain/strategy"
+import { exact, scaled } from "@/domain/strategy"
 import { identical } from "@/platform/transport/values"
 
-export function verifiedExposure(run: Account) {
-  const { request, state, exposure } = run
-  const source = "events" in request ? ("recorded" in request ? "recorded" : "supplied") : "public"
-  const pending = state.pending
-  const reserved = exact(run.reserved_usd)
-  const disputed = "disputes" in state && Object.keys(state.disputes ?? {}).length > 0
-  if (
-    source !== exposure.source ||
-    reserved !== exact(pending?.reserve_usd ?? "0") ||
-    exact(run.shared_spendable_usd) !== (disputed ? 0n : exact(state.cash_usd) - reserved)
+type Risk = Account["exposure"]
+type Outcome = Risk["unlinked"][number]
+type Group = Risk["events"][number]
+
+function balanced(group: Group) {
+  return (["held_usd", "reserved_usd", "proposed_usd"] as const).every(
+    (field) =>
+      scaled(group[field]) === group.outcomes.reduce((sum, row) => sum + scaled(row[field]), 0n)
   )
-    return false
-  const observations =
-    "events" in request ? request.events : "observations" in state ? state.observations : []
-  const mapped = new Set(
-    observations.flatMap((e) => ("event_id" in e && e.event_id ? [e.event_id + ":" + e.asset] : []))
+}
+
+function held(row: Outcome, state?: Account["state"]) {
+  const members = new Set(Object.keys(row.held_by_member))
+  let total = 0n
+  for (const [id, member] of Object.entries(state?.members ?? {})) {
+    const lot = member.lots[row.asset]
+    if (!lot || exact(lot.shares) === 0n) continue
+    if (!members.delete(id)) return false
+    const amount = scaled(row.held_by_member[id])
+    const basis = scaled(lot.cost_basis_usd)
+    const acquired = exact(lot.acquired_shares),
+      remaining = exact(lot.shares)
+    if (remaining > acquired || amount <= 0n || amount > basis) return false
+    // Verify the published proportion by cross multiplication. Python Decimal retains
+    // 28 significant digits, including for a non-terminating partial position.
+    const delta = (amount * acquired - basis * remaining) * 2n
+    const step = 10n ** BigInt(Math.max(0, amount.toString().length - 28))
+    const error = delta < 0n ? -delta : delta
+    if (
+      amount % step ||
+      error > step * acquired ||
+      (error === step * acquired && (amount / step) % 2n)
+    )
+      return false
+    total += amount
+  }
+  return !members.size && total === scaled(row.held_usd)
+}
+
+function verifiedRows(
+  risk: Risk,
+  members: StartReview["members"],
+  observations: SourceEvent[],
+  run?: Account
+) {
+  const state = run?.state
+  const pending = state?.pending
+  const invalid = new Set(
+    state && "invalid_observations" in state ? state.invalid_observations : []
   )
-  const assets = new Set<string>()
+  if (invalid.size !== risk.excluded || [...invalid].some((i) => !observations[i])) return false
+  const leaders = new Set(Object.values(members).map((m) => m.leader))
+  const required = new Set<string>()
+  const mapped = new Map<string, string | null>()
+  const conditions = new Map<string, string | null>()
+  const scopes = new Map<string, string | null>()
+  const tokens = new Map<string, string | null>()
+  function bind(index: Map<string, string | null>, key: string, value: string) {
+    index.set(key, !index.has(key) || index.get(key) === value ? value : null)
+  }
+  function scope(
+    asset: string,
+    item: { condition?: string | null; outcome_index?: number | null }
+  ) {
+    const condition = item.condition?.toLowerCase()
+    const index = item.outcome_index
+    if (!condition || !/^0x[0-9a-f]{64}$/.test(condition) || (index !== 0 && index !== 1)) return
+    const key = condition + ":" + index
+    bind(scopes, asset, key)
+    bind(tokens, key, asset)
+    return condition
+  }
+  for (const [index, event] of observations.entries()) {
+    if (event.side !== "BUY" && event.side !== "SELL") continue
+    if (invalid.has(index) || !leaders.has(event.leader)) {
+      mapped.set(event.asset, null)
+      continue
+    }
+    required.add(event.asset)
+    const condition = scope(event.asset, event)
+    if (condition && "event_id" in event && event.event_id) {
+      bind(mapped, event.asset, event.event_id)
+      bind(conditions, condition, event.event_id)
+    }
+  }
+  for (const member of Object.values(state?.members ?? {})) {
+    for (const [asset, lot] of Object.entries(member.lots)) {
+      if (!exact(lot.shares)) continue
+      required.add(asset)
+      scope(asset, lot)
+    }
+  }
+  if (pending) {
+    required.add(pending.order.asset)
+    if ("condition" in pending) scope(pending.order.asset, pending)
+    if (
+      !members[pending.member] ||
+      (pending.order.side === "SELL" &&
+        (exact(pending.reserve_usd) !== 0n ||
+          !state ||
+          exact(pending.order.size) >
+            exact(state.members[pending.member]?.lots[pending.order.asset]?.shares ?? "0")))
+    )
+      return false
+  }
+  function parent(asset: string) {
+    const key = scopes.get(asset)
+    const event = mapped.get(asset)
+    return key && event && tokens.get(key) === asset && conditions.get(key.split(":")[0]) === event
+      ? event
+      : undefined
+  }
   const parents = new Set<string>()
-  for (const group of exposure.events) {
+  for (const group of risk.events) {
     if (
       parents.has(group.event_id) ||
-      group.outcomes.some((row) => !mapped.has(group.event_id + ":" + row.asset))
+      !group.outcomes.length ||
+      !balanced(group) ||
+      group.outcomes.some(({ asset }) => parent(asset) !== group.event_id)
     )
       return false
     parents.add(group.event_id)
   }
-  for (const row of [...exposure.unlinked, ...exposure.events.flatMap((group) => group.outcomes)]) {
-    if (assets.has(row.asset)) return false
-    assets.add(row.asset)
-    if (exact(row.reserved_usd) !== (row.asset === pending?.order.asset ? reserved : 0n))
-      return false
+  if (risk.unlinked.some(({ asset }) => parent(asset))) return false
+  const queue =
+    run &&
+    ("schedule" in run.config
+      ? run.config.schedule
+      : "queue" in run.state
+        ? run.state.queue
+        : undefined)
+  const next = !pending && state && queue ? queue[state.cursor] : undefined
+  const proposed = next && !invalid.has(next[0]) ? observations[next[0]] : undefined
+  const expected =
+    proposed?.side === "BUY" && next && members[next[1]]?.leader === proposed.leader
+      ? next[1]
+      : null
+  let proposal = false
+  for (const row of [...risk.unlinked, ...risk.events.flatMap((group) => group.outcomes)]) {
+    if (!required.delete(row.asset) || !held(row, state)) return false
+    const order = pending?.order.asset === row.asset ? pending : undefined
     if (
-      row.proposed_member &&
-      (pending || run.config.members[row.proposed_member]?.entry_usd !== row.proposed_usd)
+      scaled(row.reserved_usd) !== scaled(order?.reserve_usd ?? "0") ||
+      scaled(row.sale_shares) !== scaled(order?.order.side === "SELL" ? order.order.size : "0")
     )
       return false
+    if (row.proposed_member !== null) {
+      const member = members[row.proposed_member]
+      if (proposal || pending || !member || scaled(member.entry_usd) !== scaled(row.proposed_usd))
+        return false
+      if (
+        run
+          ? row.proposed_member !== expected || row.asset !== proposed?.asset
+          : !observations.some(
+              (e) => e.side === "BUY" && e.asset === row.asset && e.leader === member.leader
+            )
+      )
+        return false
+      proposal = true
+    } else if (scaled(row.proposed_usd) !== 0n) return false
   }
-  return !pending || assets.has(pending.order.asset)
+  return !required.size && (!run || !!expected === proposal)
+}
+
+export function verifiedStart(review: StartReview) {
+  // Existing accounts have a separate current ledger. Inspect it before showing exposure.
+  return (
+    review.existing || verifiedRows(review.exposure, review.members, review.replay?.events ?? [])
+  )
+}
+
+export function verifiedExposure(run: Account) {
+  const { request, state, exposure } = run
+  const replay = "events" in request
+  const source = replay ? ("recorded" in request ? "recorded" : "supplied") : "public"
+  const reserved = exact(run.reserved_usd)
+  const disputed = "disputes" in state && Object.keys(state.disputes ?? {}).length > 0
+  return (
+    source === exposure.source &&
+    replay === "schedule" in run.config &&
+    replay === !("observations" in state) &&
+    reserved === exact(state.pending?.reserve_usd ?? "0") &&
+    exact(run.shared_spendable_usd) === (disputed ? 0n : exact(state.cash_usd) - reserved) &&
+    verifiedRows(
+      exposure,
+      run.config.members,
+      replay ? request.events : "observations" in state ? state.observations : [],
+      run
+    )
+  )
 }
 
 type Reservation = Extract<Posting, { financial_effect: "reserve" }>
