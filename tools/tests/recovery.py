@@ -120,7 +120,13 @@ def cleanup(project, acquired):
 def compare(before, restored):
     require(before["receipts"] == restored["receipts"] and len(before["receipts"]) ==
             sum(d["revision"] for d in before["workspace"]["drafts"]), "Draft save evidence differs.")
-    require(before["workspace"] == restored["workspace"] and before["workspace"]["period"] == "month"
+    old_drafts = before["workspace"]["drafts"]
+    drafts = restored["workspace"]["drafts"]
+    require(len(old_drafts) == len(drafts) and all(a["edit_base"] != b["edit_base"]
+            for a, b in zip(old_drafts, drafts)), "Restore reused a draft edit precondition.")
+    expected = dict(before["workspace"], drafts=[dict(row, edit_base=next_row["edit_base"])
+                                                 for row, next_row in zip(old_drafts, drafts)])
+    require(expected == restored["workspace"] and before["workspace"]["period"] == "month"
             and len(before["watched"]) == 1 and before["watched"] == restored["watched"]
             and len(before["runs"]) == len(restored["runs"]) == 2, "Workspace recovery differs.")
     for old, new in zip(before["runs"], restored["runs"], strict=True):

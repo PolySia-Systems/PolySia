@@ -154,7 +154,13 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
         expect(input.revision).toBe(0)
         const { review, ...fields } = input
         expect(review).toBe("c".repeat(64))
-        snapshot.drafts.push({ ...fields, revision: 1, preview, terms_id: "a".repeat(64) })
+        snapshot.drafts.push({
+          ...fields,
+          revision: 1,
+          edit_base: "e".repeat(64),
+          preview,
+          terms_id: "a".repeat(64),
+        })
         return route.abort("connectionreset")
       }
       default:

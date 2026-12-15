@@ -640,6 +640,12 @@ test("an overwritten save is identifiable after closing every tab", async ({
   }
   const headers = { origin: new URL(baseURL!).origin }
   async function save(data: typeof draft) {
+    if (data.revision) {
+      const current = (await (await request.get("/api/workspace")).json()).drafts.find(
+        (row: typeof draft) => row.id === data.id && row.revision === data.revision
+      )
+      Object.assign(data, { edit_base: current.edit_base })
+    }
     const proposal = await (await request.post("/api/preview", { data, headers })).json()
     const result = await request.post("/api/draft", {
       data: { ...data, review: proposal.review },

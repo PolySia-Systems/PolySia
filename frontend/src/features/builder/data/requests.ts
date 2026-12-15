@@ -95,7 +95,11 @@ export async function describe(input: Draft): Promise<Proposal> {
 }
 export function confirmed({ input, terms_id }: Proposal, value: Saved) {
   const expected = { ...input, revision: input.revision + 1 }
-  if (!Object.entries(expected).every(([key, field]) => value[key as keyof Saved] === field))
+  if (
+    !Object.entries(expected).every(
+      ([key, field]) => key === "edit_base" || value[key as keyof Saved] === field
+    )
+  )
     return false
   if (value.terms_id !== terms_id) throw new ReadError("Inconsistent saved terms.")
   return true

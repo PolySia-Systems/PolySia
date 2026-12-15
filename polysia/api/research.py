@@ -109,6 +109,7 @@ def preview(body: DraftCreate | DraftEdit):
     draft = body.model_dump()
     rendered = with_preview(draft)
     with store.connect() as db:
+        store.check_edit(db, draft)
         review = review_stamp(db, "save", draft)
         return dict(base=draft, rules=review_rules(body.policy), preview=rendered["preview"], terms_id=rendered["terms_id"],
                     review=review, save_reference=save_reference(review),

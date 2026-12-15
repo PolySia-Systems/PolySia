@@ -184,9 +184,19 @@ def restored_reviews(snapshot, other):
         for index, row in enumerate(members):
             assert row["revision"] == 1
             fields = {k: row[k] for k in DraftInput.model_fields}
-            edit = dict(fields, budget_usd="75.00" if other and index else "60.00")
+            edit = dict(fields, edit_base=row["edit_base"], budget_usd="80.00" if other and index else "50.00")
             saved = save_draft(edit)
             assert saved["revision"] == 2
+            base_key = f"edit_{index}"
+            issued[base_key] = saved["edit_base"]
+            if other:
+                before = evidence()
+                form = dict(fields, revision=2, name="Renamed", budget_usd="50.00", edit_base=other[base_key])
+                assert client.post("/api/preview", json=form).status_code == 409
+                fresh = client.post("/api/preview", json=dict(form, edit_base=saved["edit_base"]))
+                assert fresh.status_code == 200
+                assert client.post("/api/draft", json=dict(form, review=fresh.json()["review"])).status_code == 409
+                assert before == evidence()
             tag = f"activate_{index}"
             issued[tag] = stamp(saved, "activate")
             command = dict(draft=row["id"], revision=2)

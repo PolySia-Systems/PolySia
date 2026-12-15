@@ -33,6 +33,7 @@ const draft = {
   address,
   id: "c73016db-a050-453d-8201-930b575c4224",
   revision: 1,
+  edit_base: "e".repeat(64),
   preview: "Inactive draft",
   terms_id: "a".repeat(64),
   name: "Test",

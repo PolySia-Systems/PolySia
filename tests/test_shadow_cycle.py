@@ -295,7 +295,7 @@ class ShadowCycle(unittest.TestCase):
         subscribe(runs[0], False)
         self.assertEqual(activate_draft(draft["id"], 1, review=review(saved, "activate_supervised"), supervised=True), runs[0])
         self.assertFalse(report(runs[0])["state"]["supervised"])
-        updated = save_draft(dict(draft, revision=1, entry_usd="5.00"))
+        updated = save_draft(dict(draft, revision=1, edit_base=saved["edit_base"], entry_usd="5.00"))
         with self.assertRaisesRegex(ValueError, "revised"):
             activate_draft(draft["id"], 1, review=review(saved, "activate"))
         newer = activate_draft(draft["id"], 2, review=review(updated, "activate"))

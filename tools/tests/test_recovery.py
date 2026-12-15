@@ -158,11 +158,12 @@ class RecoveryTarget(unittest.TestCase):
         self.assertEqual(self.claim.call_count, len(mismatches) + 2)
 
     def test_only_the_expected_fences_may_change_the_snapshot(self):
-        before = dict(workspace=dict(period="month", drafts=[dict(revision=1)]),
+        before = dict(workspace=dict(period="month", drafts=[dict(revision=1, edit_base="a"*64)]),
                       receipts=[["draft", 1, "a"*64, "b"*64, "2026-12-15 00:00:00+00"]],
                       watched=["fixture"], runs=[],
                       joint=dict(version="a"*64, state=dict(pending="ioc", restore_hold=False), reserved_usd="2.02"))
         restored = deepcopy(before)
+        restored["workspace"]["drafts"][0]["edit_base"] = "b"*64
         restored["joint"]["state"].update(restore_hold=True)
         restored["joint"]["version"] = "b"*64
         for public in (True, False):
@@ -188,6 +189,7 @@ class RecoveryTarget(unittest.TestCase):
                             (restored["runs"][1]["state"], dict(reserved="0")),
                             (restored["runs"][1], dict(pending_settlement_usd="0")),
                             (restored["runs"][0]["journal"][0], dict(kind="modified")),
+                            (restored["workspace"]["drafts"][0], dict(edit_base="a"*64)),
                             (restored, dict(receipts=[])),
                             (restored, dict(watched=[]))):
             with self.subTest(change=change), patch.dict(obj, change), self.assertRaises(drill.InstallError):

@@ -43,6 +43,7 @@ async function setup(page: Page) {
     revision: 1,
     id: "baba0000-3030-4060-8000-012345678900",
     name: "Plan C",
+    edit_base: "e".repeat(64),
     preview: "Inactive draft",
     terms_id: "a".repeat(64),
   }
@@ -75,6 +76,7 @@ async function setup(page: Page) {
         expect(review).toBe("c".repeat(64))
         const receipt = {
           ...fields,
+          edit_base: "f".repeat(64),
           terms_id: saved.terms_id,
           revision: value.revision + 1,
           preview: saved.preview,
@@ -263,7 +265,13 @@ test("a late commit stays recoverable after negative readback, discard and navig
   await expect(page.getByText(/Builder has a pending save/)).toBeVisible()
   const { review, ...fields } = create!
   expect(review).toBe("c".repeat(64))
-  data.drafts.push({ ...fields, revision: 1, preview: saved.preview, terms_id: saved.terms_id })
+  data.drafts.push({
+    ...fields,
+    revision: 1,
+    edit_base: saved.edit_base,
+    preview: saved.preview,
+    terms_id: saved.terms_id,
+  })
   await button(page, "Builder").click()
   await expect(page.getByText(create!.id, { exact: true })).toBeVisible()
   await button(page, "Check this draft").click()
@@ -1824,3 +1832,45 @@ test("a missing release chunk leaves the current edit and other destinations usa
   expect(documents).toBe(1)
   expect(writes).toEqual([])
 })
+
+for (const budget of ["50.00", "80.00"])
+  test("old form keeps its original base after restore at " + budget, async ({ page }) => {
+    const { saved, data, writes } = await setup(page)
+    saved.revision = 2
+    const name = page.getByLabel("Draft name")
+    await page.goto("/?tool=builder")
+    await button(page, "Reopen").click()
+    await name.fill("Rename only")
+    const current = {
+      ...saved,
+      budget_usd: budget,
+      edit_base: "0".repeat(64),
+      terms_id: budget === "50.00" ? saved.terms_id : "1".repeat(64),
+    }
+    const bases: string[] = []
+    await page.route("**/api/preview", (route) => {
+      const body = route.request().postDataJSON()
+      bases.push(body.edit_base)
+      if (body.edit_base === current.edit_base) return route.fallback()
+      data.drafts = [current]
+      const json = rejection("preview", "Review the saved draft.")
+      return route.fulfill({
+        status: 409,
+        headers: { "X-PolySia-Reference": json.diagnostic.reference },
+        json,
+      })
+    })
+    await button(page, "Preview draft").click()
+    await expect(page.getByText("The draft was restored", { exact: false })).toContainText(budget)
+    await expect(name).toHaveValue("Rename only")
+    expect(writes).toEqual([])
+    await button(page, "Combine independent changes").click()
+    await expect(name).toHaveValue("Rename only")
+    await button(page, "Preview draft").click()
+    await button(page, "Save inactive draft").click()
+    await expect(page.getByText(/Inactive draft saved/)).toBeVisible()
+    expect(writes).toMatchObject([
+      { name: "Rename only", budget_usd: budget, edit_base: current.edit_base, revision: 2 },
+    ])
+    expect(bases).toEqual([saved.edit_base, current.edit_base])
+  })

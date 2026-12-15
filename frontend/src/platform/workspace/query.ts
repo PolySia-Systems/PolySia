@@ -36,6 +36,18 @@ function follows(before: Selection, after?: Selection) {
     (!a.budget_review || !!b.budget_review)
   )
 }
+function followsDraft(before: Stored, after?: Stored) {
+  if (!after || after.revision < before.revision) return false
+  if (after.revision > before.revision) return true
+  const regenerated = { ...before, preview: after.preview }
+  if (before.edit_base === after.edit_base) return identical(regenerated, after)
+  // Reused revision after restore. The editor keeps the former base until explicit review.
+  const sameTerms = identical(
+    { ...regenerated, edit_base: after.edit_base, terms_id: after.terms_id },
+    after
+  )
+  return sameTerms === (before.terms_id === after.terms_id)
+}
 function validLinks(
   data: ResearchWorkspace,
   drafts: Map<string, Stored>,
@@ -119,14 +131,7 @@ function checkSnapshot(client: QueryClient, data: ResearchWorkspace, previous?: 
         (previous.revision === data.revision &&
           (previous.period !== data.period ||
             !identical(previous.preferences, data.preferences))) ||
-        previous.drafts.some((d) => {
-          const next = drafts.get(d.id)
-          return (
-            !next ||
-            d.revision > next.revision ||
-            (d.revision === next.revision && !identical({ ...d, preview: next.preview }, next))
-          )
-        }) ||
+        previous.drafts.some((d) => !followsDraft(d, drafts.get(d.id))) ||
         previous.selections.some((s) => !follows(s, selections.get(key(s))))))
   ) {
     throw new ReadError("Workspace identities, evidence or revisions could not be verified.")

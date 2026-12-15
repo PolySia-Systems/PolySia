@@ -168,7 +168,7 @@ class PostgresTests(unittest.TestCase):
             saved = save_draft(body)
             with self.assertRaises(WorkspaceError):
                 save_draft(body)
-            edit = dict(body, revision=saved["revision"], budget_usd="50.00")
+            edit = dict(body, revision=saved["revision"], edit_base=saved["edit_base"], budget_usd="50.00")
 
             def save_once():
                 try:
@@ -189,10 +189,11 @@ class PostgresTests(unittest.TestCase):
             self.assertIn("$50.00", workspace["drafts"][0]["preview"])
             self.assertEqual(workspace["drafts"][0]["revision"], 2)
 
-            exit_draft = save_draft(dict(body, revision=2, policy='exit_on_later_sale'))
+            current = dict(body, revision=2, edit_base=workspace["drafts"][0]["edit_base"])
+            exit_draft = save_draft(dict(current, policy='exit_on_later_sale'))
             self.assertEqual(exit_draft["policy"], 'exit_on_later_sale')
             with self.assertRaises(WorkspaceError) as stale_revision:
-                save_draft(dict(body, revision=2))
+                save_draft(current)
             self.assertEqual(stale_revision.exception.kind, Failure.CONFLICT)
             self.assertEqual(store.workspace()["drafts"][0]["policy"], 'exit_on_later_sale')
             duplicate = save_draft(dict(body, id=str(uuid4()), revision=0, policy='exit_on_later_sale'))

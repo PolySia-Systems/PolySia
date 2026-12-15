@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useWorkspaceEvidence } from "@/platform/workspace/evidence"
 import { readBack, publishDraft } from "@/platform/workspace/query"
 import { refused, useAction, useProtect } from "@/platform/workspace/action"
-import { sameDraftInput, type Draft } from "@/domain/strategy"
+import { editBase, sameDraftInput, type Draft } from "@/domain/strategy"
 import { save, confirmed, receipt, type Proposal, type Saved } from "../data/requests"
 
 type OpenSave = { intent: Proposal; conflict: boolean; retry: boolean; message: string }
@@ -69,9 +69,15 @@ export function useDraftSave(
                     : item
                 )
               )
+              if (revision) await readBack(client).catch(() => undefined)
               throw error
             }
             if (!(error instanceof Error && "status" in error && error.status === 409)) throw error
+            if (revision && !open.some((r) => r.intent === intent)) {
+              invalidate(intent)
+              await readBack(client).catch(() => undefined)
+              throw error
+            }
             conflict = true
           }
         }
@@ -139,10 +145,15 @@ export function useDraftSave(
           sameDraftInput({ ...value, id: intent.input.id }, intent.input))
     )
   useProtect(!!open.length || action.isPending)
-  const eligible = ({ intent, conflict, retry }: OpenSave) =>
-    !conflict &&
-    retry &&
-    (drafts.find((r) => r.id === intent.input.id)?.revision ?? 0) === intent.input.revision
+  const eligible = ({ intent, conflict, retry }: OpenSave) => {
+    const current = drafts.find((r) => r.id === intent.input.id)
+    return (
+      !conflict &&
+      retry &&
+      (current?.revision ?? 0) === intent.input.revision &&
+      current?.edit_base === editBase(intent.input)
+    )
+  }
   return {
     open,
     notice,

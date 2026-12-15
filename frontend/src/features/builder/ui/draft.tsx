@@ -143,7 +143,14 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
       </div>
       {s.different && (
         <Alert>
-          Another revision is saved. Your input is still here.{" "}
+          {current?.revision === s.base.revision ? (
+            <p>
+              The draft was restored or replaced. Saved budget {current.budget_usd} USD, entry{" "}
+              {current.entry_usd} USD. Your input is still here.
+            </p>
+          ) : (
+            "Another revision is saved. Your input is still here."
+          )}{" "}
           {s.conflict && (
             <>
               <p>

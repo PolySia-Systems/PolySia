@@ -2,7 +2,7 @@ import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { workspaceQuery, type ResearchWorkspace } from "@/platform/workspace/query"
 import { useAction, useProtect } from "@/platform/workspace/action"
-import { amounts, sameDraftInput, type Draft, type Plan } from "@/domain/strategy"
+import { amounts, editBase, sameDraftInput, type Draft, type Plan } from "@/domain/strategy"
 import { compareEdit } from "@/domain/edits"
 import type { Target } from "@/domain/target"
 import { assess, describe, type Proposal, type Saved, type Assessment } from "../data/requests"
@@ -20,8 +20,17 @@ function blank({ budget_usd, entry_usd, policy }: Plan): Draft {
     policy,
   }
 }
-export function edit({ id, revision, name, address, budget_usd, entry_usd, policy }: Saved): Draft {
-  return { id, revision, name, address, budget_usd, entry_usd, policy }
+export function edit({
+  id,
+  revision,
+  name,
+  address,
+  budget_usd,
+  entry_usd,
+  policy,
+  edit_base,
+}: Saved): Draft {
+  return { id, revision, name, address, budget_usd, entry_usd, policy, edit_base }
 }
 function selectRecords(w: ResearchWorkspace) {
   const links: Record<string, ResearchWorkspace["linked_runs"]> = {}
@@ -56,7 +65,8 @@ export function useBuilder(request?: Target) {
   const single = target.single
   const addresses = single ? [single] : (request?.picks.map((p) => p.address) ?? [])
   const current = drafts.find((d) => d.id === input.id)
-  const different = !!current && current.revision !== base.revision
+  const different =
+    !!current && (current.revision !== base.revision || current.edit_base !== editBase(base))
   const dirty = !sameDraftInput(input, base)
   const plan = amounts(input)
   const selected = wallets.find((w) => w.address === input.address)
@@ -93,7 +103,15 @@ export function useBuilder(request?: Target) {
       decisions.verify(received)
       return received
     }),
-    previewRequest = useAction(describe)
+    previewRequest = useAction(async (draft: Draft) => {
+      try {
+        return await describe(draft)
+      } catch (error) {
+        if (error instanceof Error && "status" in error && error.status === 409)
+          await records.refetch()
+        throw error
+      }
+    })
   const proposal =
     preview && preview.target === target && sameDraftInput(preview.data.input, input) && !different
       ? preview.data
@@ -141,12 +159,11 @@ export function useBuilder(request?: Target) {
   }
   function open(value?: Saved, duplicate = false) {
     if (busy) return
-    const next = value ? edit(value) : blank(preferences)
-    if (duplicate) {
-      next.id = crypto.randomUUID()
-      next.revision = 0
-      next.name = next.name.slice(0, 74) + " copy"
-    }
+    const next = !value
+      ? blank(preferences)
+      : duplicate
+        ? { ...blank(value), name: value.name.slice(0, 74) + " copy", address: value.address }
+        : edit(value)
     if (dirty) {
       setDiscard(next)
       return

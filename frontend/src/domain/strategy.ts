@@ -38,7 +38,9 @@ export function sameAmount(left: string, right: string) {
   const value = dollars(left)
   return left === right || (!!value && value.cents === dollars(right)?.cents)
 }
+export const editBase = (draft: Draft) => ("edit_base" in draft ? draft.edit_base : undefined)
 export const sameDraftInput = (a: Draft, b: Draft) =>
+  editBase(a) === editBase(b) &&
   a.id === b.id &&
   a.revision === b.revision &&
   a.address === b.address &&

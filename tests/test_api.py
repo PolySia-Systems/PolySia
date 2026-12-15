@@ -116,10 +116,11 @@ class Api(unittest.TestCase):
             reply = self.client.get("/api/explore-board?family=combos&sort=" + sort)
             self.assertEqual(reply.status_code, expected, reply.text[:150])
         for revision in (-1, True, "1", 1.0, 1.1, 2147483647, 0, 1, 2147483646):
-            expected = 200 if type(revision) is int and 0 <= revision < 2147483647 else 400
-            self.assertEqual(
-                self.client.post("/api/preview", json=dict(draft(), revision=revision)).status_code, expected
-            )
+            body = dict(draft(), revision=revision)
+            expected = 200 if type(revision) is int and revision == 0 else 400
+            self.assertEqual(self.client.post("/api/preview", json=body).status_code, expected)
+            expected = 409 if type(revision) is int and 0 < revision < 2147483647 else 400
+            self.assertEqual(self.client.post("/api/preview", json=dict(body, edit_base="a"*64)).status_code, expected)
         with patch.object(
             discovery_schema,
             "update_settings",

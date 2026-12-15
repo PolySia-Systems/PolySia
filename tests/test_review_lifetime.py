@@ -7,10 +7,15 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from polysia import foundation, joint_source, shadow_cycle, shadow_store, web
+from polysia import discovery_schema, foundation, joint_source, shadow_cycle, shadow_store, web
 from tests.qa_database import database_enabled
 from tests.research_fixture import save_draft, save_selection
 from tests.test_joint_shadow import START, observation
+
+
+def edit_form(draft):
+    current = next(d for d in discovery_schema.workspace()["drafts"] if d["id"] == draft["id"])
+    return dict(draft, edit_base=current["edit_base"])
 
 
 @unittest.skipUnless(database_enabled("POLYSIA_SHADOW_TEST_DB"), "isolated PostgreSQL required")
@@ -32,13 +37,13 @@ class ReviewLifetime(unittest.TestCase):
             draft = dict(id=str(uuid4()), revision=0, name="Same", address=leader, budget_usd="50.00",
                          entry_usd="2.00", policy="hold_to_resolution")
             save_draft(draft)
-            edit = dict(draft, budget_usd=amount, revision=1)
+            edit = edit_form(dict(draft, budget_usd=amount, revision=1))
             with session() as client:
                 self.assertIsNone(lookup())
                 proposal = client.post("/api/preview", json=edit).json()
                 command = dict(edit, review=proposal["review"])
                 self.assertEqual(client.post("/api/draft", json=command).status_code, 200)
-            save_draft(dict(draft, revision=2))
+            save_draft(edit_form(dict(draft, revision=2)))
             saved.append((draft, proposal, command))
 
         with session() as client:
@@ -64,6 +69,55 @@ class ReviewLifetime(unittest.TestCase):
             self.assertEqual(lookup(), dict(receipt, same_lifetime=False))
             self.assertEqual(client.post("/api/draft", json=command).status_code, 400)
 
+    def test_open_rename_cannot_rebase_itself_across_restore_or_intervening_edit(self):
+        client = TestClient(web.application(), base_url="http://localhost", headers={"origin": "http://localhost"})
+        self.addCleanup(client.close)
+        leader = "0x" + uuid4().hex + "00112233"
+        save_selection(dict(name="Original", address=leader))
+        draft = dict(id=str(uuid4()), revision=0, name="Original", address=leader, budget_usd="50.00",
+                     entry_usd="2.00", policy="hold_to_resolution")
+        save_draft(draft)
+        save_draft(edit_form(dict(draft, revision=1)))
+        original = edit_form(dict(draft, revision=2, name="Renamed"))
+
+        def submit(form):
+            response = client.post("/api/preview", json=form)
+            self.assertEqual(response.status_code, 200, response.text)
+            return dict(form, review=response.json()["review"])
+
+        def evidence():
+            with foundation.connect() as db:
+                return (db.execute("SELECT * FROM discovery_drafts WHERE id=%s", (draft["id"],)).fetchone(),
+                        db.execute("SELECT * FROM draft_receipts WHERE draft_id=%s ORDER BY revision",
+                                   (draft["id"],)).fetchall())
+
+        prior = submit(original)
+        with foundation.connect() as db:
+            db.execute("UPDATE schema_metadata SET instance_id=gen_random_uuid()")
+        for amount in ("50.00", "80.00"):
+            before = evidence()
+            self.assertEqual(client.post("/api/preview", json=original).status_code, 409)
+            self.assertEqual(client.post("/api/draft", json=prior).status_code, 400)
+            fresh = submit(edit_form(original))
+            self.assertEqual(client.post("/api/draft", json=dict(fresh, edit_base=original["edit_base"])).status_code, 409)
+            self.assertEqual(before, evidence())
+            if amount == "50.00":
+                with foundation.connect() as db:
+                    db.execute("DELETE FROM draft_receipts WHERE draft_id=%s AND revision=2", (draft["id"],))
+                    db.execute("UPDATE discovery_drafts SET revision=1 WHERE id=%s", (draft["id"],))
+                save_draft(edit_form(dict(draft, revision=1, budget_usd="80.00")))
+                changed = evidence()
+                self.assertEqual(client.post("/api/draft", json=fresh).status_code, 409)
+                self.assertEqual(changed, evidence())
+        terms = edit_form(dict(original, budget_usd="80.00"))
+        response = client.post("/api/draft", json=submit(terms))
+        self.assertEqual(response.status_code, 200)
+        saved = response.json()
+        self.assertEqual((saved["revision"], saved["name"], saved["budget_usd"]), (3, "Renamed", "80.00"))
+        self.assertEqual(evidence()[1][:2], before[1])
+        self.assertEqual(len(evidence()[1]), 3)
+        self.assertEqual(saved, next(d for d in discovery_schema.workspace()["drafts"] if d["id"] == draft["id"]))
+
     def test_reused_revision_and_existing_results(self):
         client = TestClient(web.application(), base_url="http://localhost", headers={"origin": "http://localhost"})
         self.addCleanup(client.close)
@@ -86,13 +140,13 @@ class ReviewLifetime(unittest.TestCase):
             draft = dict(id=str(uuid4()), revision=0, name="Paired", address=leader, budget_usd="10.00",
                          entry_usd="2.00", policy="exit_on_later_sale")
             save_draft(draft)
-            save_draft(dict(draft, revision=1))
+            save_draft(edit_form(dict(draft, revision=1)))
             drafts.append(dict(draft, revision=2))
 
         def prepare():
             commands = []
             for draft in drafts:
-                review = preview("preview", draft)
+                review = preview("preview", edit_form(draft))
                 commands.append(("activate", dict(draft=draft["id"], revision=2, review=review["activation_review"])))
             for path, extra in [
                 ("joint-forward-start", dict(asset_cap_usd="5.00")),
@@ -107,7 +161,7 @@ class ReviewLifetime(unittest.TestCase):
 
         ids = [str(uuid4()) for _ in range(3)]
         old = prepare()
-        edit = dict(drafts[0], name="New")
+        edit = edit_form(dict(drafts[0], name="New"))
         old_edit = dict(edit, review=preview("preview", edit)["review"])
 
         def snapshot():
@@ -142,7 +196,7 @@ class ReviewLifetime(unittest.TestCase):
                 db.execute("DELETE FROM draft_receipts WHERE draft_id=%s AND revision=2", (draft["id"],))
                 db.execute("UPDATE discovery_drafts SET revision=1 WHERE id=%s", (draft["id"],))
             draft["entry_usd"] = "3.00"
-            save_draft(dict(draft, revision=1))
+            save_draft(edit_form(dict(draft, revision=1)))
             reject([pending[drafts.index(draft)], *pending[2:]])
         current = prepare()
         save_draft(dict(drafts[0], revision=0, id=str(uuid4())))

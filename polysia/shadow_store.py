@@ -160,9 +160,16 @@ def reserve_subscription_slots(db, requested):
         raise ReaderLimit("Two supervised public wallet readers fit this workspace. Check the current holders.")
 
 
+def database_instance(db):
+    return db.execute("SELECT instance_id FROM public.schema_metadata").fetchone()[0]
+
+
 def control_stamp(db, scope, target, facts):
+    return instance_stamp(database_instance(db), scope, target, facts)
+
+
+def instance_stamp(instance, scope, target, facts):
     """Bind the observed control state to one resource in one database lifetime."""
-    instance, = db.execute("SELECT instance_id FROM public.schema_metadata").fetchone()
     payload = [scope, str(instance), str(target), facts]
     return sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 

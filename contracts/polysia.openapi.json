@@ -1310,6 +1310,11 @@
             "title": "Budget Usd",
             "type": "string"
           },
+          "edit_base": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Edit Base",
+            "type": "string"
+          },
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Entry Usd",
@@ -1348,7 +1353,8 @@
           "id",
           "revision",
           "address",
-          "name"
+          "name",
+          "edit_base"
         ],
         "title": "DraftEdit",
         "type": "object"
@@ -1431,6 +1437,11 @@
             "title": "Budget Usd",
             "type": "string"
           },
+          "edit_base": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Edit Base",
+            "type": "string"
+          },
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Entry Usd",
@@ -1475,6 +1486,7 @@
           "revision",
           "address",
           "name",
+          "edit_base",
           "review"
         ],
         "title": "EditReviewedDraft",
@@ -2449,6 +2461,11 @@
             "title": "Budget Usd",
             "type": "string"
           },
+          "edit_base": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Edit Base",
+            "type": "string"
+          },
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Entry Usd",
@@ -2498,6 +2515,7 @@
           "revision",
           "address",
           "name",
+          "edit_base",
           "terms_id",
           "preview"
         ],
