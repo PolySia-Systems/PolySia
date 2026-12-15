@@ -1,5 +1,5 @@
 """Private in-container fixture for the host recovery drill. No standalone export command."""
-from tests.research_fixture import save_draft, review as stamp
+from tests.research_fixture import save_draft, reviewed, review as stamp
 
 from decimal import Decimal
 import json
@@ -57,14 +57,14 @@ def _seed(account, events):
     if observe(run, pending) != "recorded":
         raise RuntimeError("The fixture failed to establish a durable pending intent.")
     event = dict(events[0], price="0.50", book=dict(events[0]["book"], ask="0.50", ask_size="5"))
-    joint_shadow.create(account, [(key, 1) for key in keys[1:]], "4.04", start, [event])
+    reviewed(joint_shadow.create, account, [(key, 1) for key in keys[1:]], "4.04", start, [event])
     forward = []
     for index in range(2):
         key = str(uuid4())
         save_draft(dict(id=key, revision=0, address=leader, name=f"Forward {index}",
                         budget_usd="50.00", entry_usd="2.02", policy="exit_on_later_sale"))
         forward.append((key, 1))
-    joint_forward.create(uuid5(account, "forward"), forward, "4.04", "4.04")
+    reviewed(joint_forward.create, uuid5(account, "forward"), forward, "4.04", "4.04")
     if joint_shadow.advance(account) != "approved":
         raise RuntimeError("The shared reservation was not created.")
 

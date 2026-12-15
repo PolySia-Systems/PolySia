@@ -21,16 +21,20 @@ EXIT_RULES = {
 RULE_VERSION = "predictions-shadow-v1"
 
 
-def terms(draft):
+def rules(policy):
     return dict(
         rule=RULE_VERSION, unit="simulated USD", allocation="independent",
-        name=draft["name"], address=draft["address"], budget_usd=draft["budget_usd"],
-        entry_usd=draft["entry_usd"], policy=draft["policy"],
+        policy=policy,
         fee_rate=str(pricing.FEE_RATE), fee_increment=str(pricing.MICRO),
         share_increment=str(pricing.CENT), max_delay_ms=pricing.MAX_DELAY_MS,
         adverse_deviation="0", max_intents=pricing.MAX_INTENTS,
-        sale_limits=sale_capacity() if draft["policy"] == EXIT_ON_LATER_SALE else None,
+        sale_limits=sale_capacity() if policy == EXIT_ON_LATER_SALE else None,
     )
+
+
+def terms(draft):
+    return dict(rules(draft["policy"]), name=draft["name"], address=draft["address"],
+                budget_usd=draft["budget_usd"], entry_usd=draft["entry_usd"])
 
 
 def terms_id(draft):
@@ -67,6 +71,6 @@ def with_preview(draft):
             f"Allow no worse price than the trader and at most {facts['max_delay_ms'] // 1000} seconds of delay. "
             "Skip repeats and entries that cannot fit the remaining budget or market minimum. "
             f"{EXIT_RULES[policy]} {capacity}The entire allocated stake is at risk. "
-            "Draft only. No account is attached and no run or redemption is active."
+            "No account is attached to this draft. Saving it cannot start or change a simulation."
         ),
     )

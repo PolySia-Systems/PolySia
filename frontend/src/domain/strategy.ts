@@ -1,3 +1,5 @@
+import rules from "@/generated/entry.json"
+export const reviewRules = rules.reviews
 // The server owns acceptance and all calculations.
 export type Plan = Pick<
   import("@/generated/api/types.gen").DraftResponse,

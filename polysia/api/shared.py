@@ -181,34 +181,53 @@ def period(query: Annotated[Period, Query()]):
     return joint_period.report(UUID(query.shared_account_id), query.first, query.through)
 
 
-@router.post("/joint-start", **operation("jointStart", "activate", limit=790528, response_model=ReplayReceipt))
-def start(body: Recording | Replay):
+class ReviewedForward(Forward):
+    review: ObservationId
+
+
+class ReviewedRecording(Recording):
+    review: ObservationId
+
+
+class ReviewedReplay(Replay):
+    review: ObservationId
+
+
+class StartReview(Account):
+    mode: Mode
+    members: dict[Identifier, Member]
+    cash: Money
+    asset_cap_usd: Money | None
+    observations: int | None
+    leaders: int
+    review: ObservationId
+
+
+def prepare(body, proof):
     key = UUID(body.shared_account_id)
+    args = (key, body.drafts, body.cash)
+    if isinstance(body, Forward):
+        return commit(joint_forward.create, *args, body.asset_cap_usd, review=proof, receipt=True)
     if isinstance(body, Recording):
-        result = commit(
-            joint_shadow.create,
-            key,
-            body.drafts,
-            body.cash,
-            None,
-            None,
-            recorded=(UUID(body.source), body.window),
-            receipt=True,
-        )
-    else:
-        result = commit(
-            joint_shadow.create, key, body.drafts, body.cash, body.start_ms,
-            body.model_dump(exclude_unset=True)["tape"], receipt=True
-        )
-    return receipt(key, result)
+        return commit(joint_shadow.create, *args, None, None, recorded=(UUID(body.source), body.window),
+                      review=proof, receipt=True)
+    return commit(joint_shadow.create, *args, body.start_ms, body.model_dump(exclude_unset=True)["tape"],
+                  review=proof, receipt=True)
+
+
+@router.post("/joint-review", **operation("jointReview", "preview", limit=790528, response_model=StartReview))
+def review_start(body: Forward | Recording | Replay):
+    return prepare(body, joint_shadow.PREVIEW)
+
+
+@router.post("/joint-start", **operation("jointStart", "activate", limit=790528, response_model=ReplayReceipt))
+def start(body: ReviewedRecording | ReviewedReplay):
+    return receipt(UUID(body.shared_account_id), prepare(body, body.review))
 
 
 @router.post("/joint-forward-start", **operation("jointForwardStart", "activate", response_model=ForwardReceipt))
-def forward(body: Forward):
-    key = UUID(body.shared_account_id)
-    return receipt(
-        key, commit(joint_forward.create, key, body.drafts, body.cash, body.asset_cap_usd, receipt=True)
-    )
+def forward(body: ReviewedForward):
+    return receipt(UUID(body.shared_account_id), prepare(body, body.review))
 
 
 @router.post("/joint-step", **operation("jointStep", "step", response_model=StepReceipt))

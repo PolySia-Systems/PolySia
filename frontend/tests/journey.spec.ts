@@ -1,3 +1,4 @@
+import rules from "../src/generated/entry.json" with { type: "json" }
 import { standingFacts, rejection } from "./observations.ts"
 import { test, expect } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
@@ -130,6 +131,8 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
         return route.fulfill({
           json: {
             preview,
+            base: req.postDataJSON(),
+            rules: rules.reviews[req.postDataJSON().policy as keyof typeof rules.reviews],
             terms_id: "a".repeat(64),
             review: "c".repeat(64),
             activation_review: null,
@@ -188,7 +191,7 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
   await button("Use for draft").first().click()
   await page.getByLabel("Draft name").fill("Synthetic plan")
   await button("Preview draft").click()
-  await expect(page.getByText(preview)).toBeVisible()
+  await expect(page.locator("#preview-answer")).toContainText("Fee 1%")
   await button("Save inactive draft").click()
   await expect(page.getByRole("alert")).toContainText("Access denied")
   await expect(page.getByText(/Secret provider/)).toHaveCount(0)

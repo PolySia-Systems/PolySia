@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from polysia import foundation, joint_forward as forward, joint_shadow as joint, shadow_worker
 from tests.research_fixture import save_selection
-from tests.research_fixture import save_draft
+from tests.research_fixture import save_draft, reviewed
 from polysia.shadow_public import fetch as sdk_fetch
 from polysia.shadow_store import ObsoletePoll, create, now_ms, subscribe
 
@@ -70,8 +70,8 @@ class Forward(unittest.TestCase):
             save_draft(dict(id=key, revision=0, address=wallet, name="Forward QA", budget_usd="20",
                             entry_usd="2.02", policy='exit_on_later_sale'))
             drafts.append((key,1))
-        run = forward.create(uuid4(), drafts, "4.04", cap)
-        self.assertEqual(forward.create(run, drafts, "4.04", cap), run)
+        run = reviewed(forward.create, uuid4(), drafts, "4.04", cap)
+        self.assertEqual(reviewed(forward.create, run, drafts, "4.04", cap), run)
         self.assertFalse(joint.report(run)["state"]["supervised"])
         self.addCleanup(forward.subscribe, run, False)
         generation = forward.subscribe(run, True)["generation"]

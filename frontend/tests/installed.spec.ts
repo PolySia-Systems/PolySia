@@ -320,7 +320,7 @@ test("ordered research survives a denied save and a committed create with a lost
   expect(changed.budget_review?.budget_usd).toBe("70.00")
   await button("Discard changes").click()
   await button("Confirm discard").click()
-  await button("Workspace menu").click()
+  await button(/Workspace menu/).click()
   await button("Research library").click()
   const summary = page.locator("summary").filter({ hasText: "Aspen" })
   await summary.click()

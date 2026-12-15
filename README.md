@@ -51,7 +51,7 @@ For development, check the [authorized assignment](docs/project-state.md#current
 
 Use Linux x86_64, CPython 3.14.11, uv, Node 26.15.0 and npm 12.2.3. Run from the repository root. After changing API definitions, run `python3 -m polysia.api.export` in the locked environment before the check.
 
-The [OpenAPI 3.1.0 entry](contracts/polysia.openapi.json) and relative schemas describe all 46 operations of API version 1. The build generates the Fetch SDK and standalone browser validators offline. Shared errors use `Problem`. A 503 from `/health` uses `Unready`. [Status, evidence and readback rules](docs/architecture.md#workspace-api-contracts)
+The [OpenAPI 3.1.0 entry](contracts/polysia.openapi.json) and relative schemas describe the operations of API version 1. The build generates the Fetch SDK and standalone browser validators offline. Shared errors use `Problem`. A 503 from `/health` uses `Unready`. [Status, evidence and readback rules](docs/architecture.md#workspace-api-contracts)
 
 ```sh
 uv sync --locked --no-dev --no-build
@@ -123,7 +123,9 @@ python3 tools/ops.py shadow export "$RUN"
 A two-strategy shared replay uses a new account UUID and the current saved revisions. Match the leaders in the tape to those drafts.
 
 ```sh
-python3 tools/ops.py shadow joint start "$ACCOUNT" --draft "$DRAFT_A" "$REV_A" --draft "$DRAFT_B" "$REV_B" --cash 20.00 --start-ms 1800000000000 < tape.json
+python3 tools/ops.py shadow joint start "$ACCOUNT" --draft "$DRAFT_A" "$REV_A" --draft "$DRAFT_B" "$REV_B" --cash 20.00 --start-ms 1800000000000 --preview < tape.json
+# Inspect both members, cash, source and mode before using the review from that response.
+python3 tools/ops.py shadow joint start "$ACCOUNT" --draft "$DRAFT_A" "$REV_A" --draft "$DRAFT_B" "$REV_B" --cash 20.00 --start-ms 1800000000000 --review "$REVIEW" < tape.json
 python3 tools/ops.py shadow joint export "$ACCOUNT"
 # Use the version from the latest reviewed export for each command.
 python3 tools/ops.py shadow joint step "$ACCOUNT" --version "$ACCOUNT_VERSION"

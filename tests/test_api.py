@@ -38,11 +38,11 @@ class Api(unittest.TestCase):
     def test_baseline_surface_distinct_registration_and_finite_scopes(self):
         paths = document()["paths"]
         methods = sorted(method.upper() + " " + path for path, group in paths.items() for method in group)
-        # Sorted method/path pairs from protected 7d7d60b including health and binary backup.
-        self.assertEqual(len(methods), 46)
+        # Reviewed method/path pairs including health and binary backup.
+        self.assertEqual(len(methods), 47)
         self.assertEqual(
             sha256("\n".join(methods).encode()).hexdigest(),
-            "692f63533d4dac8aafa820955e6c7ca4a248ae62a5cd6274546e7fb91ba1e895",
+            "37ae3bc3865dce075be13dbcd61e693d07ec352853517d3c170a5c44e67b4eff",
         )
         route = research.router.routes[0]
         with (

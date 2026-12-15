@@ -42,7 +42,7 @@ export function App() {
   const [targets, setTargets] = useState<Record<string, string>>({})
   const visit = entry.state?.visit
   const run = independent && visit ? targets[visit] : undefined
-  const [restore, setRestore] = useState<string>()
+  const [restore, setRestore] = useState<{ origin: Destination; id: string }>()
   const [visited, setVisited] = useState({ library, building })
   const [requests, setRequests] = useState<Record<string, Target>>({})
   const intentId = entry.state?.research
@@ -55,14 +55,23 @@ export function App() {
         ? "library"
         : "discovery"
   const view = run ?? route
+  useLayoutEffect(() => {
+    document.title = (destinations.find((d) => d.id === route)?.label ?? "Workspace") + " · PolySia"
+  }, [route])
   const previous = useRef(view)
   const scroll = useRef(new Map<string, number>())
   useLayoutEffect(() => {
     if (previous.current === view) return
     previous.current = view
-    if (!(building && restore)) document.getElementById("workspace")?.focus({ preventScroll: true })
+    const anchor =
+      restore && route === restore.origin && !run ? document.getElementById(restore.id) : null
+    if (!anchor) document.getElementById("workspace")?.focus({ preventScroll: true })
     window.scrollTo(0, scroll.current.get(view) ?? 0)
-  }, [view, building, restore])
+    if (anchor) {
+      anchor.focus({ preventScroll: true })
+      anchor.scrollIntoView({ block: "nearest" })
+    }
+  }, [view, route, run, restore])
   useLayoutEffect(() => {
     const remember = () => scroll.current.set(view, window.scrollY)
     window.addEventListener("scroll", remember)
@@ -70,13 +79,14 @@ export function App() {
   }, [view])
   function openRun(id: string) {
     const token = crypto.randomUUID()
-    setRestore("linked-" + id)
+    setRestore({ origin: route, id: (building ? "linked-" : "row-") + id })
     setTargets((old) => Object.fromEntries([...Object.entries(old).slice(-31), [token, id]]))
     params.set("tool", "independent")
     push("?" + params.toString(), { ...entry.state, visit: token, backTo: route })
   }
   function navigate(tool: Destination, intent?: Target) {
     setMenu(false)
+    setRestore(undefined)
     if (tool === "independent" && run) {
       push("?" + params.toString(), { ...entry.state, visit: undefined, backTo: route })
       return
@@ -137,7 +147,16 @@ export function App() {
           <div className="contents max-[1100px]:hidden">{links}</div>
           <div className="hidden max-[1100px]:contents">
             <Sheet open={menu} onOpenChange={setMenu}>
-              <SheetTrigger render={<Button variant="ghost" aria-label="Workspace menu" />}>
+              <SheetTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    aria-label={
+                      "Workspace menu · " + destinations.find((d) => d.id === route)?.label
+                    }
+                  />
+                }
+              >
                 <Menu aria-hidden />
                 {destinations.find((d) => d.id === route)?.label}
               </SheetTrigger>
@@ -152,7 +171,7 @@ export function App() {
         </>
       }
     >
-      <Workspace>
+      <Workspace home={returnToDiscovery}>
         {independent && (
           <Suspense fallback={<Opening />}>
             <Independent
@@ -185,7 +204,6 @@ export function App() {
               unavailable={!!intentId && !target}
               active={building}
               openRun={openRun}
-              restoreFocus={restore}
               picks={target}
               returnToDiscovery={returnToDiscovery}
             />

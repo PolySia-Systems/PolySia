@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from polysia import joint_cli, joint_forward as forward, joint_period, joint_shadow as joint
 from tests.research_fixture import save_selection
-from tests.research_fixture import save_draft
+from tests.research_fixture import save_draft, reviewed
 from fastapi.testclient import TestClient
 from polysia.web import application
 from tests.test_joint_forward import A, B, trade
@@ -52,7 +52,7 @@ class JointCalendar(unittest.TestCase):
         sale = trade(3,"SELL",A,MIDNIGHT,"2")
         settle = dict(trade(4,"SELL",A,MIDNIGHT+1000,"1"),id="final",side="RESOLVE",payout="1",book=None)
         tick = dict(settle,side="TICK",id="return",received_ms=MIDNIGHT+61000,source_ms=MIDNIGHT+61000)
-        joint.create(self.run_id,self.drafts,"4.04",start,[buy_a,buy_b,sale,settle,tick])
+        reviewed(joint.create, self.run_id,self.drafts,"4.04",start,[buy_a,buy_b,sale,settle,tick])
         self.assertEqual(joint.advance(self.run_id),"approved")
         current = self.export(FIRST,FIRST)["period"]
         self.assertEqual(current["closing"]["pending_intents"],1)
@@ -104,7 +104,7 @@ class JointCalendar(unittest.TestCase):
                     metadata = {source["condition"]:{"status":"challenged"}}
             return rows,False,clock,metadata
         with patch.object(forward,"now_ms",side_effect=lambda:clock), patch("polysia.shadow_store.now_ms",side_effect=lambda:clock), patch("polysia.shadow_public.fetch",side_effect=feed):
-            forward.create(self.run_id,self.drafts,"4.04","4.04")
+            reviewed(forward.create, self.run_id,self.drafts,"4.04","4.04")
             gen = forward.subscribe(self.run_id,True)["generation"]
             try:
                 for key,_ in self.drafts:

@@ -5,7 +5,7 @@ import { refused, useAction } from "@/platform/workspace/action"
 import { activate, describe, inspectActivation, type Saved } from "../data/requests"
 import { edit } from "./use-builder"
 
-type Intent = { saved: Saved; review: string; preview: string }
+type Intent = { saved: Saved; review: string }
 type Stage =
   | { kind: "review"; intent: Intent }
   | { kind: "checking" | "unknown"; intent: Intent; id?: string }
@@ -25,7 +25,7 @@ export function useActivation() {
       throw new Error("Terms changed. Refresh the saved draft and review it again.")
     set({
       kind: "review",
-      intent: { saved, review: proposal.activation_review, preview: proposal.preview },
+      intent: { saved, review: proposal.activation_review },
     })
   })
   const commit = useAction(async (step: Stage) => {

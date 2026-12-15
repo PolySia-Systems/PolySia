@@ -728,9 +728,10 @@ test("ranking controls traverse pages after visiting other destinations", async 
   await button(page, "Next page").click()
   await second.check()
   const next = page.url()
-  await button(page, "Builder").click()
-  await button(page, "Research library").click()
-  await button(page, "Discovery").click()
+  for (const name of ["Builder", "Research library", "Discovery"]) {
+    await page.getByRole("button", { name: /Workspace menu/ }).click()
+    await button(page, name).click()
+  }
   await expect(second).toBeChecked()
   await button(page, "Previous page").click()
   await expect(first).toBeChecked()

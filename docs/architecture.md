@@ -22,6 +22,8 @@ The uncached document reads one appearance value from Workspace settings after t
 
 Python normalizes the draft and identifies material terms independently of rendered prose. A preview identifies the rule set and returns action-specific preconditions for the reviewed base, including database lifetime. Saving requires the save precondition and produces the next positive revision. A fresh activation review uses saved fields only. Check the activation precondition against the locked revision before creating or returning any run. The same applies to CLI actions. Reopening regenerates the explanation. A frozen run owns its own recorded terms. An unavailable historical rule must remain unknown. Reads never start monitoring.
 
+For Shared Forward and both Replay sources, review the canonical request and both member snapshots before confirmation. The server binds the database lifetime, selected mode, account UUID, terms and frozen request. Repeating an earlier command checks the stored request and members, even after newer draft edits. A changed input under a used UUID is a conflict. Neither a review nor a repeated start changes monitoring. Read occupancy under the same slot accounting rule as admission. Only locked admission allocates readers.
+
 ### Composable UI Architecture
 
 This is the minimum for all graphical work. Compose each surface from existing native controls, shadcn components, shared patterns and domain blocks. Give every shared behavior, token and rule one owner. Keep page layout and reading order free. Prove a shared change at its real consumers. Adopt more automation, including schema-driven rendering, only where it measurably removes complexity and cost while preserving product guarantees.

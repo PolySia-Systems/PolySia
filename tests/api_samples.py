@@ -8,7 +8,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from polysia import foundation, joint_forward, joint_workspace, shadow, shadow_cycle, shadow_store, web
-from tests.research_fixture import save_draft
+from tests.research_fixture import save_draft, post_reviewed
 from tests.qa_database import database_enabled
 from tests.research_fixture import save_selection
 from tests.test_joint_forward import trade
@@ -61,7 +61,7 @@ def examples(client):
     replay = dict(shared_account_id=str(uuid4()))
     allocation = dict(drafts=drafts, cash="4.04")
     event = trade(1, "BUY", leader, START + 100, "5")
-    started = client.post("/api/joint-start", json=dict(replay, **allocation, start_ms=START, tape=json.dumps([event])))
+    started = post_reviewed(client, "/api/joint-start", json=dict(replay, **allocation, start_ms=START, tape=json.dumps([event])))
     yield "started", started
     version = started.json()["current"]["version"]
     for compact in (True, False):
@@ -74,7 +74,7 @@ def examples(client):
 
     account = uuid4()
     forward = dict(shared_account_id=str(account))
-    started = client.post("/api/joint-forward-start", json=dict(forward, **allocation, asset_cap_usd="4.04"))
+    started = post_reviewed(client, "/api/joint-forward-start", json=dict(forward, **allocation, asset_cap_usd="4.04"))
     yield "forwardStart", started
     current = started.json()["current"]
     subscribed = client.post("/api/joint-supervise", json=dict(forward, version=current["version"]))
@@ -114,7 +114,7 @@ def examples(client):
         save_draft(dict(id=draft, revision=0, address=leader, name="Depth fixture",
                         budget_usd=limit, entry_usd=limit, policy="exit_on_later_sale"))
     account = dict(shared_account_id=str(uuid4()))
-    start = client.post("/api/joint-start", json=dict(account, cash=limit, drafts=large, start_ms=START,
+    start = post_reviewed(client, "/api/joint-start", json=dict(account, cash=limit, drafts=large, start_ms=START,
                                                       tape=json.dumps([buy])))
     start.raise_for_status()
     version = start.json()["current"]["version"]
@@ -129,7 +129,7 @@ def examples(client):
     save_draft(dict(id=same[0], revision=0, address=leader, name="Same leader",
                     budget_usd="20.00", entry_usd="2.02", policy="hold_to_resolution"))
     shared = dict(shared_account_id=str(uuid4()))
-    start = client.post("/api/joint-start", json=dict(shared, cash="4.04", drafts=[drafts[0], same],
+    start = post_reviewed(client, "/api/joint-start", json=dict(shared, cash="4.04", drafts=[drafts[0], same],
                                                       start_ms=START, tape=json.dumps([sale])))
     start.raise_for_status()
     yield "sameLeader", client.get("/api/joint-report", params=shared)
@@ -143,7 +143,7 @@ def examples(client):
     notice = trade(5, "SELL", other, START + 300, "5")
     del notice["price"], notice["shares"]
     mixed = dict(shared_account_id=str(uuid4()))
-    start = client.post("/api/joint-start", json=dict(mixed, cash="4.04", drafts=[drafts[0], hold],
+    start = post_reviewed(client, "/api/joint-start", json=dict(mixed, cash="4.04", drafts=[drafts[0], hold],
                                                       start_ms=START, tape=json.dumps([event, sale, notice])))
     start.raise_for_status()
     current = start.json()["current"]

@@ -52,11 +52,28 @@ def initial_state(start_ms, cash, members):
                                 floor_ms=start_ms) for k, m in members.items()})
 
 
-def create(run, drafts, cash, start_ms, events, *, recorded=None, receipt=False):
+PREVIEW = object()
+
+
+def check_start(db, run, mode, request, members, review):
+    """Use locked member terms for creation, frozen terms for an idempotent retry."""
+    from polysia.preview import terms_id
+    meaning = {key: terms_id(dict(member, address=member["leader"])) for key, member in members.items()}
+    stamp = control_stamp(db, mode, run, [request, members, meaning])
+    if review is PREVIEW:
+        return dict(shared_account_id=str(run), mode=mode, members=members, review=stamp,
+                    cash=request["starting_cash_usd"], asset_cap_usd=request.get("asset_cap_usd"),
+                    observations=len(request["events"]) if "events" in request else None,
+                    leaders=len({m["leader"] for m in members.values()}))
+    if review != stamp:
+        raise ValueError("Shared terms changed. Review the current members and request again.")
+
+
+def create(run, drafts, cash, start_ms, events, *, review, recorded=None, receipt=False):
     validate_mode()
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,7311))", (str(run),))
-        existing = db.execute("SELECT request FROM shadow_shared_accounts WHERE id=%s", (run,)).fetchone()
+        existing = db.execute("SELECT request,config FROM shadow_shared_accounts WHERE id=%s FOR SHARE", (run,)).fetchone()
         if recorded:
             from polysia.joint_source import windows
             source, digest = recorded
@@ -81,6 +98,9 @@ def create(run, drafts, cash, start_ms, events, *, recorded=None, receipt=False)
         if existing:
             if existing[0] != request:
                 raise ValueError("Joint replay ID already belongs to a different request")
+            view = check_start(db, run, "joint_shadow_replay", request, existing[1]["members"], review)
+            if view:
+                return view
             return {"outcome":"unchanged"} if receipt else run
         members = load_members(db, request["revisions"])
         if recorded and any(member["leader"] != origin["leader"] for member in members.values()):
@@ -97,6 +117,9 @@ def create(run, drafts, cash, start_ms, events, *, recorded=None, receipt=False)
                       fee_model="1% of gross, rounded up to 0.000001 simulated USD",
                       settlement_model="Payout becomes spendable at the first event at least 60 seconds after receipt.",
                       valuation="Open shares are unmarked. Outcomes apply only to this replay.")
+        view = check_start(db, run, config["mode"], request, members, review)
+        if view:
+            return view
         config["snapshot_sha256"] = snapshot_digest(request, config)
         state = initial_state(start_ms, request["starting_cash_usd"], members)
         if sale_leaders:

@@ -2353,6 +2353,17 @@
             ],
             "title": "Activation Review"
           },
+          "base": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftCreate"
+              },
+              {
+                "$ref": "#/components/schemas/DraftEdit"
+              }
+            ],
+            "title": "Base"
+          },
           "preview": {
             "minLength": 1,
             "title": "Preview",
@@ -2363,6 +2374,9 @@
             "title": "Review",
             "type": "string"
           },
+          "rules": {
+            "$ref": "#/components/schemas/ReviewRules"
+          },
           "terms_id": {
             "pattern": "^[a-f0-9]{64}$",
             "title": "Terms Id",
@@ -2370,6 +2384,8 @@
           }
         },
         "required": [
+          "base",
+          "rules",
           "review",
           "activation_review",
           "terms_id",
@@ -3131,6 +3147,275 @@
           "next_cursor"
         ],
         "title": "ResearchBoard",
+        "type": "object"
+      },
+      "ReviewRules": {
+        "additionalProperties": false,
+        "properties": {
+          "adverse_deviation": {
+            "title": "Adverse Deviation",
+            "type": "string"
+          },
+          "allocation": {
+            "title": "Allocation",
+            "type": "string"
+          },
+          "fee_increment": {
+            "title": "Fee Increment",
+            "type": "string"
+          },
+          "fee_rate": {
+            "title": "Fee Rate",
+            "type": "string"
+          },
+          "max_delay_ms": {
+            "title": "Max Delay Ms",
+            "type": "integer"
+          },
+          "max_intents": {
+            "title": "Max Intents",
+            "type": "integer"
+          },
+          "policy": {
+            "enum": [
+              "hold_to_resolution",
+              "exit_on_later_sale"
+            ],
+            "title": "Policy",
+            "type": "string"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          },
+          "sale_limits": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sale Limits"
+          },
+          "share_increment": {
+            "title": "Share Increment",
+            "type": "string"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "unit",
+          "allocation",
+          "policy",
+          "fee_rate",
+          "fee_increment",
+          "share_increment",
+          "max_delay_ms",
+          "adverse_deviation",
+          "max_intents",
+          "sale_limits"
+        ],
+        "title": "ReviewRules",
+        "type": "object"
+      },
+      "ReviewedForward": {
+        "additionalProperties": false,
+        "properties": {
+          "asset_cap_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Asset Cap Usd",
+            "type": "string"
+          },
+          "cash": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Cash",
+            "type": "string"
+          },
+          "drafts": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "exclusiveMinimum": 0.0,
+                  "maximum": 2147483647.0,
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Drafts",
+            "type": "array"
+          },
+          "review": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Review",
+            "type": "string"
+          },
+          "shared_account_id": {
+            "format": "uuid",
+            "title": "Shared Account Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shared_account_id",
+          "drafts",
+          "cash",
+          "asset_cap_usd",
+          "review"
+        ],
+        "title": "ReviewedForward",
+        "type": "object"
+      },
+      "ReviewedRecording": {
+        "additionalProperties": false,
+        "properties": {
+          "cash": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Cash",
+            "type": "string"
+          },
+          "drafts": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "exclusiveMinimum": 0.0,
+                  "maximum": 2147483647.0,
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Drafts",
+            "type": "array"
+          },
+          "review": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Review",
+            "type": "string"
+          },
+          "shared_account_id": {
+            "format": "uuid",
+            "title": "Shared Account Id",
+            "type": "string"
+          },
+          "source": {
+            "format": "uuid",
+            "title": "Source",
+            "type": "string"
+          },
+          "window": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shared_account_id",
+          "drafts",
+          "cash",
+          "source",
+          "window",
+          "review"
+        ],
+        "title": "ReviewedRecording",
+        "type": "object"
+      },
+      "ReviewedReplay": {
+        "additionalProperties": false,
+        "properties": {
+          "cash": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Cash",
+            "type": "string"
+          },
+          "drafts": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "exclusiveMinimum": 0.0,
+                  "maximum": 2147483647.0,
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Drafts",
+            "type": "array"
+          },
+          "review": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Review",
+            "type": "string"
+          },
+          "shared_account_id": {
+            "format": "uuid",
+            "title": "Shared Account Id",
+            "type": "string"
+          },
+          "start_ms": {
+            "exclusiveMaximum": 3900000000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Start Ms",
+            "type": "integer"
+          },
+          "tape": {
+            "contentMediaType": "application/json",
+            "contentSchema": {
+              "$ref": "#/components/schemas/ReplayTape"
+            },
+            "description": "Replay observations encoded as JSON. UTF-8 limit 256 KiB.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shared_account_id",
+          "drafts",
+          "cash",
+          "start_ms",
+          "tape",
+          "review"
+        ],
+        "title": "ReviewedReplay",
         "type": "object"
       },
       "Run": {
@@ -4651,6 +4936,83 @@
         "title": "StandingEvidence",
         "type": "object"
       },
+      "StartReview": {
+        "additionalProperties": false,
+        "properties": {
+          "asset_cap_usd": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Cap Usd"
+          },
+          "cash": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Cash",
+            "type": "string"
+          },
+          "leaders": {
+            "title": "Leaders",
+            "type": "integer"
+          },
+          "members": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Member"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Members",
+            "type": "object"
+          },
+          "mode": {
+            "enum": [
+              "joint_shadow_replay",
+              "joint_shadow_forward"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "observations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observations"
+          },
+          "review": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Review",
+            "type": "string"
+          },
+          "shared_account_id": {
+            "format": "uuid",
+            "title": "Shared Account Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shared_account_id",
+          "mode",
+          "members",
+          "cash",
+          "asset_cap_usd",
+          "observations",
+          "leaders",
+          "review"
+        ],
+        "title": "StartReview",
+        "type": "object"
+      },
       "Statistics": {
         "additionalProperties": false,
         "properties": {
@@ -5984,7 +6346,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Forward"
+                "$ref": "#/components/schemas/ReviewedForward"
               }
             }
           },
@@ -6542,6 +6904,92 @@
         "x-effect": "control"
       }
     },
+    "/api/joint-review": {
+      "post": {
+        "operationId": "jointReview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Forward"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Recording"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Replay"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartReview"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Review Start",
+        "tags": [
+          "Shared"
+        ],
+        "x-access": "same-origin",
+        "x-body-limit": 790528,
+        "x-effect": "preview"
+      }
+    },
     "/api/joint-source": {
       "get": {
         "operationId": "jointSource",
@@ -6627,10 +7075,10 @@
               "schema": {
                 "anyOf": [
                   {
-                    "$ref": "#/components/schemas/Recording"
+                    "$ref": "#/components/schemas/ReviewedRecording"
                   },
                   {
-                    "$ref": "#/components/schemas/Replay"
+                    "$ref": "#/components/schemas/ReviewedReplay"
                   }
                 ],
                 "title": "Body"
@@ -9195,7 +9643,46 @@
     "book_price_places": 4,
     "fee_increment_usd": "0.000001",
     "fee_rate": "0.01",
+    "independent_fee_model": "assumed 1% of gross notional in simulated USD, rounded up to 0.000001",
+    "independent_settlement_model": "modeled cash return after 60 seconds",
     "max_shares": "1000000000",
+    "reviews": {
+      "exit_on_later_sale": {
+        "adverse_deviation": "0",
+        "allocation": "independent",
+        "fee_increment": "0.000001",
+        "fee_rate": "0.01",
+        "max_delay_ms": 30000,
+        "max_intents": 64,
+        "policy": "exit_on_later_sale",
+        "rule": "predictions-shadow-v1",
+        "sale_limits": {
+          "admission": "position-exits-v1",
+          "entry_intents": 64,
+          "leaders": 1,
+          "observations_per_window": 512,
+          "ordinary_receipt_bytes": 2097152,
+          "pending_orders": 1,
+          "sales_per_outcome_per_window": 4,
+          "window_ms": 600000
+        },
+        "share_increment": "0.01",
+        "unit": "simulated USD"
+      },
+      "hold_to_resolution": {
+        "adverse_deviation": "0",
+        "allocation": "independent",
+        "fee_increment": "0.000001",
+        "fee_rate": "0.01",
+        "max_delay_ms": 30000,
+        "max_intents": 64,
+        "policy": "hold_to_resolution",
+        "rule": "predictions-shadow-v1",
+        "sale_limits": null,
+        "share_increment": "0.01",
+        "unit": "simulated USD"
+      }
+    },
     "share_increment": "0.01",
     "trade_price_places": 8
   }

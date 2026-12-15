@@ -1,3 +1,4 @@
+import { workspaceQuery } from "@/platform/workspace/query"
 import { useQuery } from "@tanstack/react-query"
 import { directory, report } from "../data/reads"
 export type Report = Awaited<ReturnType<typeof report>>
@@ -10,10 +11,20 @@ export function useDirectory(cursor?: string) {
     staleTime: 0,
   })
 }
-export function useReport(id: string, dates?: { from: string; through: string }) {
+export function useReport(id: string, dates?: { from: string; through: string }, enabled = true) {
   return useQuery({
     queryKey: ["runExport", id, dates],
-    queryFn: ({ signal }) => report(signal, id, dates),
+    enabled,
+    queryFn: ({ signal, client }) =>
+      report(
+        signal,
+        id,
+        dates,
+        client
+          .getQueryData(workspaceQuery.queryKey)
+          ?.linked_runs.find((link) => link.run_id === id),
+        client.getQueryData<Report>(["runExport", id, undefined])?.config
+      ),
     retry: false,
     staleTime: 0,
   })

@@ -60,11 +60,14 @@ export function useBuilder(request?: Target) {
   const dirty = !sameDraftInput(input, base)
   const plan = amounts(input)
   const selected = wallets.find((w) => w.address === input.address)
-  const [preview, setPreview] = useState<{ target: typeof target; data: Proposal }>()
+  const [preview, setPreview] = useState<{
+    target: typeof target
+    data: Proposal | { input: Draft; terms_id: string; review?: never }
+  }>()
   const effects = useDraftSave(
     input,
     drafts,
-    preview?.data,
+    preview && preview.data.review !== undefined ? preview.data : undefined,
     (intent) => setPreview((current) => (current?.data === intent ? undefined : current)),
     (saved, text) => {
       const confirmed = edit(saved)
@@ -113,6 +116,7 @@ export function useBuilder(request?: Target) {
   const uncertain = effects.affects(input)
   const canSave =
     !!proposal &&
+    proposal.review !== undefined &&
     !!selected &&
     !different &&
     !locked &&
@@ -233,12 +237,16 @@ export function useBuilder(request?: Target) {
       if (!plan || !input.address || !input.name.trim() || locked || different) return
       if (proposal) return
       effects.clear()
+      if (current && !dirty) {
+        setPreview({ target, data: { input: edit(current), terms_id: current.terms_id } })
+        return
+      }
       setPreview(undefined)
       setDescribed(target)
       const data = await previewRequest.run({ ...input, ...plan, name: input.name.trim() })
       if (data) setPreview({ target, data })
     },
-    submit: () => proposal && canSave && effects.submit(proposal),
+    submit: () => proposal && proposal.review !== undefined && canSave && effects.submit(proposal),
     keep: () => setDiscard(undefined),
     discardChanges: () => {
       if (discard) replace(discard)

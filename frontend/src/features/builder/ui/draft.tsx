@@ -1,3 +1,4 @@
+import { Terms } from "./terms"
 import { useLayoutEffect, useRef } from "react"
 import { Button } from "@/components/ui/button"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
@@ -121,7 +122,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
             {!s.dirty && current && (
               <p className="text-muted-foreground">From saved revision {current.revision}</p>
             )}
-            <p>{proposal.preview}</p>
+            <Terms draft={proposal.input} />
           </div>
         )}
       </div>
@@ -177,7 +178,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
                   <summary className="min-h-target cursor-pointer py-3">
                     Current explanation of saved terms
                   </summary>
-                  {receipt.preview}
+                  <Terms draft={receipt} />
                 </details>
               </>
             )}

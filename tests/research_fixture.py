@@ -28,3 +28,15 @@ def review(draft, action="save"):
 
 def save_draft(draft):
     return discovery_schema.save_draft(draft, review=review(draft))
+
+
+def reviewed(create, *args, **kwargs):
+    from polysia.joint_shadow import PREVIEW
+    view = create(*args, **kwargs, review=PREVIEW)
+    return create(*args, **kwargs, review=view["review"])
+
+
+def post_reviewed(client, path, *, json):
+    preview = client.post("/api/joint-review", json=json)
+    preview.raise_for_status()
+    return client.post(path, json=dict(json, review=preview.json()["review"]))

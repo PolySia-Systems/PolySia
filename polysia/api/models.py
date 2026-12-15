@@ -401,7 +401,23 @@ class Workspace(Settings):
     linked_runs: list[LinkedRun]
 
 
+class ReviewRules(Strict):
+    rule: str
+    unit: str
+    allocation: str
+    policy: Policy
+    fee_rate: str
+    fee_increment: str
+    share_increment: str
+    max_delay_ms: int
+    adverse_deviation: str
+    max_intents: int
+    sale_limits: dict[str, int | str] | None
+
+
 class Preview(Strict):
+    base: DraftCreate | DraftEdit
+    rules: ReviewRules
     review: ObservationId
     activation_review: ObservationId | None
     terms_id: ObservationId

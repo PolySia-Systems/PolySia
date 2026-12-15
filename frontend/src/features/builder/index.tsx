@@ -15,14 +15,12 @@ export default function Builder({
   picks,
   returnToDiscovery,
   openRun,
-  restoreFocus,
 }: {
   active: boolean
   unavailable: boolean
   picks?: Target
   returnToDiscovery: () => void
   openRun: (id: string) => void
-  restoreFocus?: string
 }) {
   const state = useBuilder(picks)
   const action = useActivation()
@@ -30,10 +28,10 @@ export default function Builder({
   const title = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => {
     if (active)
-      ((restoreFocus && document.getElementById(restoreFocus)) || title.current)?.focus({
+      title.current?.focus({
         preventScroll: true,
       })
-  }, [active, restoreFocus])
+  }, [active])
   useLayoutEffect(() => {
     if (active && (action.stage || action.error)) review.current?.focus()
   }, [active, action.stage, action.error])
@@ -54,6 +52,9 @@ export default function Builder({
             Predictions · Simulated USD · Inactive drafts
           </p>
         </div>
+        <Button variant="ghost" onClick={() => document.getElementById("saved-drafts")?.focus()}>
+          Saved drafts ({state.drafts.length})
+        </Button>
         <Button variant="outline" onClick={returnToDiscovery}>
           <ArrowLeft data-icon="inline-start" /> Back to Discovery
         </Button>
@@ -71,7 +72,7 @@ export default function Builder({
         <div ref={review} tabIndex={-1} className="empty:hidden">
           <ActivationReview editor={state} action={action} openRun={openRun} />
         </div>
-        <section id="saved-drafts" className="min-w-0 text-sm wrap-anywhere">
+        <section id="saved-drafts" tabIndex={-1} className="min-w-0 text-sm wrap-anywhere">
           <div className="flex flex-wrap items-center gap-2 justify-between">
             <h2>Saved drafts · {state.drafts.length}</h2>
             <Button variant="ghost" disabled={state.busy} onClick={() => state.open()}>

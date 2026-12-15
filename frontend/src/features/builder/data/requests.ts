@@ -5,6 +5,8 @@ import {
   activate as callActivate,
   run as callRun,
 } from "@/generated/api/sdk.gen"
+import { reviewRules } from "@/domain/strategy"
+import { verifiedRun } from "@/domain/run"
 import { identical } from "@/platform/transport/values"
 import { validDecision } from "@/domain/decision"
 import { sampleFacts } from "@/domain/observation"
@@ -84,7 +86,10 @@ export async function assess({ addresses, plan }: { addresses: string[]; plan: P
 }
 export async function describe(input: Draft): Promise<Proposal> {
   const result = (await callPreview({ ...policy(), body: input })).data
-  if (!result.preview.trim()) throw new ReadError("The preview is empty. Request a new preview.")
+  if (!identical(result.base, input) || !identical(result.rules, reviewRules[input.policy]))
+    throw new ReadError(
+      "The reviewed strategy or cost model changed. Refresh and check your draft."
+    )
   return { input, ...result }
 }
 export function confirmed({ input, terms_id }: Proposal, value: Saved) {
@@ -112,6 +117,7 @@ export async function inspectActivation(saved: Saved, id: string) {
   const result = (await callRun({ ...policy(), query: { run: id } })).data
   const { config } = result
   if (
+    !verifiedRun(result) ||
     result.run !== id ||
     config.source !== "public" ||
     config.draft?.id !== saved.id ||

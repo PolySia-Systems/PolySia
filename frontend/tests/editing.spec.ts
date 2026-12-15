@@ -1,3 +1,4 @@
+import rules from "../src/generated/entry.json" with { type: "json" }
 import { standingFacts, budgetFacts, rejection } from "./observations.ts"
 import { exerciseWorkbench } from "./substitution.ts"
 import { test, expect, type Page } from "@playwright/test"
@@ -59,6 +60,8 @@ async function setup(page: Page) {
         return r.fulfill({
           json: {
             preview: saved.preview,
+            base: req.postDataJSON(),
+            rules: rules.reviews[req.postDataJSON().policy as keyof typeof rules.reviews],
             terms_id: saved.terms_id,
             review: "c".repeat(64),
             activation_review: null,
@@ -222,7 +225,7 @@ test("a verified changed preview preserves typed inputs and requires review agai
   expect(writes).toHaveLength(0)
   saved.preview = "Current draft at $7.50"
   await button(page, "Preview draft").click()
-  await expect(page.getByText(saved.preview, { exact: true })).toBeVisible()
+  await expect(page.locator("#preview-answer")).toContainText("7.50 simulated USD")
   await save.click()
   await expect(page.getByText(/Inactive draft saved/)).toBeVisible()
   expect(writes).toMatchObject([{ entry_usd: "7.50", review: "c".repeat(64) }])
@@ -541,6 +544,8 @@ test("replacing the editor subtree keeps pending and invalid input bound to the 
     route.fulfill({
       json: {
         preview: "Inactive draft at $7.25",
+        base: route.request().postDataJSON(),
+        rules: rules.reviews[route.request().postDataJSON().policy as keyof typeof rules.reviews],
         terms_id: saved.terms_id,
         review: "c".repeat(64),
         activation_review: null,
@@ -1198,7 +1203,7 @@ for (const concurrent of [false, true]) {
         await expect(check).toHaveCount(0)
         await button(page, "Preview draft").click()
         await expect(page.getByText("From saved revision 2")).toBeVisible()
-        await expect(page.getByText("A different preview")).toHaveCount(0)
+        await expect(page.locator("#preview-answer")).toContainText("6.00 simulated USD")
       }
       expect(writes).toBe(1)
     }

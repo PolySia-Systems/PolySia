@@ -32,6 +32,9 @@ def arguments(commands):
             parser.add_argument("--from", dest="first", help="First UTC day, inclusive.")
             parser.add_argument("--through", help="Last UTC day, inclusive.")
         if name in ("start", "forward"):
+            confirmation = parser.add_mutually_exclusive_group(required=True)
+            confirmation.add_argument("--preview", action="store_true", help="Inspect without creating an account.")
+            confirmation.add_argument("--review", help="Use the proof from the same preview.")
             parser.add_argument("--draft", nargs=2, action="append", required=True, metavar=("UUID", "REVISION"),
                                 help="Repeat for the two distinct current saved revisions.")
             parser.add_argument("--cash", required=True, help="Single shared starting balance in simulated USD.")
@@ -48,7 +51,10 @@ def execute(args):
     action = args.joint_action
     if action == "forward":
         drafts = [(key, int(rev)) for key, rev in args.draft]
-        joint_forward.create(run, drafts, args.cash, args.asset_cap_usd)
+        result = joint_forward.create(run, drafts, args.cash, args.asset_cap_usd,
+                                      review=joint_shadow.PREVIEW if args.preview else args.review)
+        if args.preview:
+            return result
         return joint_shadow.report(run)
     if action in ("supervise", "unsupervise"):
         return joint_forward.subscribe(run, action == "supervise", expected=args.version)
@@ -57,7 +63,10 @@ def execute(args):
         if len(payload) > 262144:
             raise ValueError("Joint tape exceeds 256 KiB")
         drafts = [(key, int(rev)) for key, rev in args.draft]
-        joint_shadow.create(run, drafts, args.cash, args.start_ms, decode(payload.decode("utf-8")))
+        result = joint_shadow.create(run, drafts, args.cash, args.start_ms, decode(payload.decode("utf-8")),
+                                     review=joint_shadow.PREVIEW if args.preview else args.review)
+        if args.preview:
+            return result
         config = joint_shadow.report(run)["config"]
         return dict(shared_account_id=str(run), mode=config["mode"], starting_cash_usd=args.cash, priority=config["priority"])
     if action == "export":

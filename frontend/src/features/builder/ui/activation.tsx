@@ -1,3 +1,4 @@
+import { Terms } from "./terms"
 import { ArrowRight, Play } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -42,6 +43,7 @@ export function ActivationReview({
           Draft <bdi>{saved.id}</bdi>
         </p>
       </div>
+      {action.error && <Alert>{action.error.message}</Alert>}
       {step.kind === "review" && (
         <>
           {editor.dirty && (
@@ -49,7 +51,7 @@ export function ActivationReview({
               Your unfinished changes stay in Builder. Only the saved values above apply.
             </Alert>
           )}
-          <p>{step.intent.preview}</p>
+          <Terms draft={saved} />
           <p>
             {exists
               ? "A simulation is already linked. Check it without changing its monitoring."

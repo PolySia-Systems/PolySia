@@ -15,6 +15,8 @@ from polysia.shadow_capacity import sale_capacity
 
 
 POLL_INTERVAL_MS = 10_000
+FEE_MODEL = "assumed 1% of gross notional in simulated USD, rounded up to 0.000001"
+SETTLEMENT_MODEL = "modeled cash return after 60 seconds"
 
 
 def now_ms():
@@ -89,8 +91,7 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None):
     run_id = uuid4()
     config = dict(leader=leader, budget=format(budget, "f"), entry=format(entry, "f"), policy=policy,
                   mode="shadow", source=source, draft=draft, start_ms=start_ms,
-                  fee_model="assumed 1% of gross notional in simulated USD, rounded up to 0.000001",
-                  settlement_model="modeled cash return after 60 seconds",
+                  fee_model=FEE_MODEL, settlement_model=SETTLEMENT_MODEL,
                   capacity=dict(leaders=1, max_observations=512, max_intents=64, pending_orders=1),
                   adverse_deviation="zero versus leader fill price", slippage="IOC limit at executable top of book",
                   latency_limit_ms=30000, allocation="independent simulated USD, unleveraged",

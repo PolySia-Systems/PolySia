@@ -13,18 +13,15 @@ import darkMark from "../../../brand/symbol-on-dark.svg"
 const frame =
   "@container mx-auto w-[min(100%-clamp(3rem,8vw,10rem),1504px)] max-[1150px]:w-[calc(100%-3rem)] max-[760px]:w-[calc(100%-2rem)] max-[420px]:w-[calc(100%-1.5rem)]"
 const signs = { system: <Monitor />, light: <Sun />, dark: <Moon /> }
-function Logo() {
+function Logo({ home }: { home?: () => void }) {
   return (
     <a
       className="inline-flex min-w-target min-h-target items-center shrink-0 [&_img]:h-target [&_img]:w-auto @max-[26rem]:[&_img]:w-target @max-[26rem]:[&_img]:object-contain"
       href="/"
       onClick={(event) => {
-        const home = document.querySelector<HTMLButtonElement>(
-          'header nav button[aria-label="Discovery"]'
-        )
         if (home && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
           event.preventDefault()
-          home.click()
+          home()
         }
       }}
       aria-label="PolySia home"
@@ -70,7 +67,7 @@ export function WorkspaceTools({ source, children }: { source?: string; children
     </>
   )
 }
-export function Workspace({ children }: { children: ReactNode }) {
+export function Workspace({ children, home }: { children: ReactNode; home?: () => void }) {
   const [actions, setActions] = useState<HTMLSpanElement | null>(null)
   const [source, setSource] = useState<HTMLSpanElement | null>(null)
   const [notices, setNotices] = useState<HTMLDivElement | null>(null)
@@ -90,7 +87,7 @@ export function Workspace({ children }: { children: ReactNode }) {
             " flex flex-wrap min-h-18 items-center gap-[clamp(2rem,4vw,4.5rem)] @max-[52rem]:gap-3 @max-[20rem]:justify-between @max-[20rem]:gap-1 @max-[20rem]:py-1 max-[960px]:gap-5 max-[760px]:gap-2.5 max-[760px]:min-h-band"
           }
         >
-          <Logo />
+          <Logo home={home} />
           <Navigation actions={<span className="contents" ref={setActions} />} />
           <div className="ms-auto flex min-w-0 items-center gap-6 @max-[20rem]:w-full @max-[20rem]:justify-between max-[1150px]:gap-3 max-[760px]:gap-1">
             <span className="contents" ref={setSource} />

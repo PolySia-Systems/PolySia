@@ -180,7 +180,22 @@ export function Journal({ report }: { report: Report }) {
                   <button
                     className="text-start flex items-start gap-3 p-4 w-full hover:bg-muted aria-pressed:bg-picked aria-pressed:shadow-current focus-visible:-outline-offset-3 text-sm wrap-anywhere"
                     aria-pressed={active}
-                    onClick={() => select(r.seq)}
+                    onClick={(e) => {
+                      const anchor = e.currentTarget
+                      const top = anchor.getBoundingClientRect().top
+                      select(r.seq)
+                      requestAnimationFrame(() => {
+                        if (anchor.isConnected)
+                          window.scrollBy(
+                            0,
+                            anchor.getBoundingClientRect().top -
+                              Math.max(
+                                8,
+                                Math.min(top, window.innerHeight - anchor.offsetHeight - 8)
+                              )
+                          )
+                      })
+                    }}
                   >
                     <Icon aria-hidden className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
                     <span className="grow grid gap-1">

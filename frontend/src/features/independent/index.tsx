@@ -79,12 +79,15 @@ function Directory({ open }: { open: (id: string) => void }) {
 
 function Detail({ id }: { id: string }) {
   const [dates, setDates] = useState<{ from: string; through: string }>()
-  const result = useReport(id, dates)
-  const report = result.data
+  const [dateError, setDateError] = useState("")
+  const all = useReport(id)
+  const result = useReport(id, dates, !!dates)
+  const report = (dates && result.data) || all.data
+  const active = dates ? result : all
   const now = report && ("period" in report ? report.snapshot_at_export : report)
   if (!report || !now)
-    return result.error ? (
-      <ReadFailure error={result.error} retry={() => result.refetch()} />
+    return all.error ? (
+      <ReadFailure error={all.error} retry={() => all.refetch()} />
     ) : (
       <p role="status">Reading decisions and cash…</p>
     )
@@ -94,7 +97,12 @@ function Detail({ id }: { id: string }) {
   const short = capacity.cash_allowances === 0
   return (
     <div className="grid gap-6 @max-[36rem]:gap-4 wrap-anywhere">
-      {result.error && <ReadFailure error={result.error} retained retry={() => result.refetch()} />}
+      {active.error && <ReadFailure error={active.error} retained retry={() => active.refetch()} />}
+      {dates && !result.data && (
+        <p role="status">
+          {result.isFetching ? "Reading period…" : "Period unavailable."} Showing lifetime evidence.
+        </p>
+      )}
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
           <p className="text-sm text-muted-foreground mb-1">Independent Shadow · Simulation only</p>
@@ -107,7 +115,7 @@ function Detail({ id }: { id: string }) {
             )}
           </h1>
         </div>
-        <Button variant="outline" disabled={result.isFetching} onClick={() => result.refetch()}>
+        <Button variant="outline" disabled={active.isFetching} onClick={() => active.refetch()}>
           <RefreshCw aria-hidden />
           Refresh
         </Button>
@@ -134,7 +142,7 @@ function Detail({ id }: { id: string }) {
           </h2>
           <p>
             Each buy needs {config.entry} simulated USD.
-            {short ? " Review the skipped buy below." : " Other rules still apply."}
+            {short ? " A smaller buy is not allowed." : " Other rules still apply."}
           </p>
         </div>
         <div className="text-sm border-s ps-5 @max-[49rem]:border-s-0 @max-[49rem]:ps-0">
@@ -153,7 +161,13 @@ function Detail({ id }: { id: string }) {
         </div>
       </section>
       {state.gap && <Alert>Observation gap. Check the journal before relying on coverage.</Alert>}
-      <Journal key={JSON.stringify(dates) ?? "lifetime"} report={report} />
+      {"period" in report && (
+        <p className="font-medium">
+          Journal · {report.period.first_utc} through {report.period.last_utc} UTC · Balances above
+          are at export
+        </p>
+      )}
+      <Journal key={"period" in report ? JSON.stringify(dates) : "lifetime"} report={report} />
       <details className="border-t text-sm">
         <summary className="min-h-target cursor-pointer py-3 font-medium">
           Frozen terms & coverage
@@ -188,24 +202,39 @@ function Detail({ id }: { id: string }) {
         onSubmit={(e) => {
           e.preventDefault()
           const form = new FormData(e.currentTarget)
-          setDates({ from: String(form.get("from")), through: String(form.get("through")) })
+          const from = String(form.get("from")),
+            through = String(form.get("through"))
+          if (from > through) {
+            setDateError("Choose an end date on or after the start. The report has not changed.")
+            return
+          }
+          setDateError("")
+          setDates({ from, through })
         }}
       >
         <h2>UTC report</h2>
+        {dateError && <Alert>{dateError}</Alert>}
         <div className="flex flex-wrap gap-3 items-end text-sm">
           <label>
             From
-            <Input name="from" type="date" required />
+            <Input name="from" type="date" defaultValue={dates?.from} required />
           </label>
           <label>
             Through
-            <Input name="through" type="date" required />
+            <Input name="through" type="date" defaultValue={dates?.through} required />
           </label>
           <Button variant="outline" type="submit">
             Show period
           </Button>
-          {dates && (
-            <Button variant="outline" type="button" onClick={() => setDates(undefined)}>
+          {(dates || dateError) && (
+            <Button
+              variant="outline"
+              type="button"
+              onClick={() => {
+                setDates(undefined)
+                setDateError("")
+              }}
+            >
               Lifetime
             </Button>
           )}
@@ -233,15 +262,24 @@ export default function Independent({
   back: () => void
   fromBuilder: boolean
 }) {
-  return id ? (
-    <div className="max-w-6xl mx-auto">
-      <Button variant="ghost" className="mb-3" onClick={back}>
-        <ArrowLeft aria-hidden />
-        Back to {fromBuilder ? "Builder" : "simulations"}
-      </Button>
-      <Detail key={id} id={id} />
-    </div>
-  ) : (
-    <Directory open={open} />
+  const [listed, remember] = useState(!id)
+  if (!id && !listed) remember(true)
+  return (
+    <>
+      {listed && (
+        <div hidden={!!id}>
+          <Directory open={open} />
+        </div>
+      )}
+      {id && (
+        <div className="max-w-6xl mx-auto">
+          <Button variant="ghost" className="mb-3" onClick={back}>
+            <ArrowLeft aria-hidden />
+            Back to {fromBuilder ? "Builder" : "simulations"}
+          </Button>
+          <Detail key={id} id={id} />
+        </div>
+      )}
+    </>
   )
 }
