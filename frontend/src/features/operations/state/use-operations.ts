@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useAction, refused } from "@/platform/workspace/action"
+import { nextAction, scanSeconds } from "@/domain/signals"
 import { readers } from "@/platform/workspace/readers"
 import { readiness, release, request, locationCheck, diagnostic } from "../data/status"
 import { transfer } from "../data/transfer"
@@ -126,22 +127,36 @@ export function useOperations() {
     }
   })
   const server = health.data
+  const scoped = !moved && !health.error && !!workspace
+  const holderList =
+    scoped && !slots.error && slots.data?.workspace === workspace ? slots.data : undefined
+  const unconfirmed = holderList?.holders.filter(
+    (holder) =>
+      holder.last_poll_ms === null ||
+      holderList.observed_ms - holder.last_poll_ms >= 3 * scanSeconds * 1000
+  )
+  const degraded = scoped && server?.diagnostic.telemetry === "degraded"
   const evidence = [health, notice, slots, geo].map((query, i) => {
     const candidate =
       diagnostic(query.error) ?? (!i && !query.error ? server?.diagnostic : undefined)
     const detail =
       !moved && (!candidate?.release || candidate.release === revision) ? candidate : undefined
+    const checked = query.error ? query.errorUpdatedAt : query.dataUpdatedAt
+    const mismatch = (i === 2 && !holderList) || (i === 3 && !fresh)
     return {
       signal: ["health", "releaseStatus", "supervision", "restriction"][i],
       status:
-        moved || query.error
+        moved || query.error || (mismatch && !query.isFetching)
           ? "unavailable"
           : query.isFetching
             ? "checking"
             : query.data
               ? "received"
               : "unknown",
+      checked_locally_at: checked ? new Date(checked).toISOString() : undefined,
       scope: detail?.scope,
+      next_action: detail ? nextAction(detail) : undefined,
+      telemetry: detail?.telemetry,
       evidence: detail ? "server diagnostic" : "local observation only",
       reference: detail?.reference,
       reason: detail?.reason,
@@ -154,6 +169,10 @@ export function useOperations() {
     notice,
     geo,
     slots,
+    holderList,
+    unconfirmed,
+    degraded,
+    scanSeconds,
     fresh,
     age,
     moved,
@@ -181,6 +200,10 @@ export function useOperations() {
         service: "polysia-app",
         workspace: moved ? undefined : workspace,
         revision: moved ? undefined : revision,
+        application_ready: scoped ? server?.ready : undefined,
+        reader_slots_in_use: holderList?.occupied,
+        readers_observed_at: holderList?.observed_ms,
+        worker_progress: "Verify privately on the host",
         evidence,
       },
       null,

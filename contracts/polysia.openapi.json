@@ -10355,6 +10355,33 @@
       "reason"
     ]
   },
+  "x-operator-signals": {
+    "actions": {
+      "app_unavailable": "Check the application service and its local logs.",
+      "cache_hit": "Check the observation time for this result.",
+      "capacity": "Allow in-flight work to finish before refreshing.",
+      "coalesced": "Check the observation time for this result.",
+      "database_unavailable": "Check the database service and read back durable state.",
+      "deferred": "Read the current state before continuing.",
+      "failed": "Inspect the affected service and read back its current state.",
+      "idle": "No supervised subscription was eligible at this scan.",
+      "incompatible_response": "Check the provider contract before using this evidence.",
+      "ok": "No action required.",
+      "preview_changed": "Request a fresh preview and review it before saving.",
+      "provider_unavailable": "Check the public source and refresh the affected read later.",
+      "rate_limited": "Wait for the provider retry window before refreshing.",
+      "reader_limit": "Check current reader holders before requesting supervision.",
+      "rejected": "Review the request and its scope.",
+      "runtime_package_missing": "Check the installed release and rebuild its locked image.",
+      "schema_incompatible": "Check /health and the installed host status for the schema and release.",
+      "schema_mismatch": "Check /health and the installed host status for the schema and release.",
+      "schema_missing": "Check /health and the installed host status for the schema and release.",
+      "schema_uninitialized": "Check /health and the installed host status for the schema and release.",
+      "stale": "Refresh the same scope before relying on this observation.",
+      "timeout": "Refresh the affected read after the provider responds."
+    },
+    "scan_interval_ms": 10000
+  },
   "x-shadow-entry": {
     "book_price_places": 4,
     "fee_increment_usd": "0.000001",

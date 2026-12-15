@@ -121,6 +121,7 @@ for (const key of metrics) {
     throw Error("Missing ranking definition or value for " + key)
 }
 await writeFile(output + "/operations.json", JSON.stringify(metadata))
+await writeFile(output + "/signals.json", JSON.stringify(api["x-operator-signals"]))
 await writeFile(output + "/metrics.json", JSON.stringify(metrics))
 await writeFile(output + "/entry.json", JSON.stringify(api["x-shadow-entry"]))
 await writeFile(output + "/observation.json", JSON.stringify(api["x-observation-text"]))

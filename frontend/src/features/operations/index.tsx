@@ -1,6 +1,7 @@
 import { CircleHelp, CircleCheck, ShieldAlert, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
+import { nextAction } from "@/domain/signals"
 import { useOperations } from "./state/use-operations"
 import { Maintenance, download } from "./ui/maintenance"
 
@@ -15,7 +16,8 @@ export default function Operations({
   const health = s.health.data
   const geo = s.geo.data
   const slots = s.slots.data
-  const verified = !!slots && !s.slots.error && !s.moved && health?.environment === slots.workspace
+  const verified = !!slots && s.holderList === slots
+  const checkProgress = !!s.unconfirmed?.length
   const release = s.notice.data?.phase
   const incident =
     release === "failed" || release === "rollback_failed" || release === "rolling_back"
@@ -34,7 +36,11 @@ export default function Operations({
               ? "Check release recovery"
               : s.slots.error || (slots && !verified)
                 ? "Monitoring status unknown"
-                : "Application ready"
+                : s.degraded
+                  ? "Diagnostic collection degraded"
+                  : checkProgress
+                    ? "Check worker progress"
+                    : "Application ready"
   return (
     <div className="grid gap-6 max-w-6xl mx-auto wrap-anywhere">
       <div className="flex items-center justify-between flex-wrap gap-3">
@@ -57,6 +63,20 @@ export default function Operations({
           Refresh status
         </Button>
       </div>
+      {s.degraded && (
+        <Alert>
+          Some application diagnostics may be missing. Check collection and the worker separately.
+          Use the run journal to verify effects.
+        </Alert>
+      )}
+      {checkProgress && (
+        <Alert>
+          {s.unconfirmed?.length} supervised{" "}
+          {s.unconfirmed?.length === 1 ? "account has" : "accounts have"} no recent poll on record.
+          New activity may be missing. Inspect the affected journal and check the worker privately.
+          A pause can leave reading enabled.
+        </Alert>
+      )}
       {s.moved && (
         <Alert>
           Return to the intended private connection. Verify the workspace before making changes.
@@ -76,7 +96,7 @@ export default function Operations({
       )}
       {health && !health.ready && (
         <Alert>
-          {health.error.replaceAll("_", " ")} · {health.diagnostic.next_action} Inspect the service
+          {health.error.replaceAll("_", " ")} · {nextAction(health.diagnostic)} Inspect the service
           before making changes.
         </Alert>
       )}
@@ -132,6 +152,13 @@ export default function Operations({
                       {h.slots} {h.slots === 1 ? "reader" : "readers"}
                     </strong>
                     <span>{h.target}</span>
+                    {s.unconfirmed?.includes(h) && (
+                      <strong>
+                        {h.last_poll_ms === null
+                          ? "No recorded poll"
+                          : "Check the gap since this poll"}
+                      </strong>
+                    )}
                     <span>
                       Last poll ·{" "}
                       {h.last_poll_ms ? new Date(h.last_poll_ms).toISOString() : "Unknown"}
@@ -156,7 +183,9 @@ export default function Operations({
               </summary>
               <p>
                 In Grafana Viewer, open Inspect worker subscription scans for this workspace and
-                revision. A scan is normally due every 10 seconds. Allow for collection delay.
+                revision. A scan is normally due every {s.scanSeconds} seconds. The reminder appears
+                after three intervals without a recorded poll, or when none is known. Allow for
+                collection delay and an in-flight read before judging progress.
               </p>
               <p>
                 Idle means no eligible subscription at that scan. Deferred work waits for
@@ -164,8 +193,12 @@ export default function Operations({
               </p>
               <p>
                 If scans stop advancing, check Recent instrument collection for both services and
-                run <code>python3 tools/ops.py status --json</code> on the host. Missing telemetry
-                leaves progress unknown. Only a host process check can confirm the worker stopped.
+                review the last operation time. Missing telemetry leaves progress unknown. With the
+                installation’s project selected, run{" "}
+                <code>docker compose ps --all shadow-worker</code> from its release directory on the
+                host. An exited worker cannot schedule polls. Check the operator’s recovery
+                instructions and verify new scans and existing pauses after restart.
+                <code>python3 tools/ops.py status --json</code> checks application readiness only.
               </p>
             </details>
           </section>
@@ -219,7 +252,12 @@ export default function Operations({
             )}
             <details>
               <summary className="cursor-pointer py-3 min-h-target">Restriction check</summary>
-              <p>Polymarket geoblock · {geo && !s.moved ? geo.checked_at : "No verified check"}</p>
+              <p>
+                Polymarket geoblock ·{" "}
+                {geo && !s.moved && geo.workspace === health?.environment
+                  ? geo.checked_at
+                  : "No verified check"}
+              </p>
               {s.geo.error && <p>Check unavailable. Previous readings are historical.</p>}
               <Button
                 className="mt-2"

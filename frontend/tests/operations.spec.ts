@@ -79,7 +79,7 @@ test("unready is a verified status during a Workspace outage, unrelated errors s
             diagnostic: {
               ...health.diagnostic,
               reason: "database_unavailable",
-              next_action: "Check the database.",
+              next_action: "Check the database service and read back durable state.",
             },
           },
     })
@@ -90,6 +90,7 @@ test("unready is a verified status during a Workspace outage, unrelated errors s
   await page.getByText("Investigate & export diagnostics").click()
   const preview = page.locator("pre")
   await expect(preview).toContainText(reference)
+  await expect(preview).toContainText("Check the database service and read back durable state.")
   const downloaded = page.waitForEvent("download")
   await button(page, "Download this diagnostic").click()
   const content = await (await downloaded).createReadStream()
@@ -530,4 +531,63 @@ test("staged approval is withdrawn on a different offer or running revision", as
   await expect(confirm).toHaveCount(0)
   await expect(review).toHaveCount(0)
   expect(writes).toHaveLength(0)
+})
+
+test("application readiness leaves old polls and diagnostic loss visible", async ({ page }) => {
+  await signals(page)
+  const target = "f7292976-8a8b-475b-8440-f8969ad25144"
+  const observed = Date.parse(now)
+  let lag = 30000,
+    degraded = false,
+    writes = 0
+  page.on("request", (r) => {
+    if (r.method() === "POST") writes++
+  })
+  await page.route("**/health", (route) =>
+    route.fulfill({
+      json: {
+        ...health,
+        ready: true,
+        database: "19",
+        schema: 7,
+        diagnostic: {
+          ...health.diagnostic,
+          ...(degraded ? { telemetry: "degraded", next_action: "PRIVATE-MARKER" } : {}),
+        },
+      },
+      headers: header,
+    })
+  )
+  await page.route("**/api/supervision", (route) =>
+    route.fulfill({
+      json: {
+        workspace,
+        observed_ms: observed,
+        limit: 2,
+        occupied: 1,
+        holders: [{ target, mode: "independent", slots: 1, last_poll_ms: observed - lag }],
+      },
+    })
+  )
+  await page.goto("/?tool=operations")
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Check worker progress")
+  const holder = page.getByRole("button", { name: new RegExp(target) })
+  await expect(holder).toContainText("Check the gap")
+  await expect(holder).toContainText(new Date(observed - 30000).toISOString())
+  await page.getByText("Check worker progress privately").click()
+  await expect(page.getByText("docker compose ps --all shadow-worker")).toBeVisible()
+  await expect(page.getByText(/Missing telemetry leaves progress unknown/)).toBeVisible()
+  degraded = true
+  lag = 1000
+  await button(page, "Refresh status").click()
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Diagnostic collection degraded")
+  await expect(holder).toContainText(new Date(observed - 1000).toISOString())
+  await expect(holder).not.toContainText("Check the gap")
+  await page.getByText("Investigate & export diagnostics").click()
+  const summary = page.locator("pre")
+  await expect(summary).toContainText('"application_ready": true')
+  await expect(summary).toContainText('"telemetry": "degraded"')
+  await expect(summary).not.toContainText("PRIVATE-MARKER")
+  await expect(summary).not.toContainText(target)
+  expect(writes).toBe(0)
 })
