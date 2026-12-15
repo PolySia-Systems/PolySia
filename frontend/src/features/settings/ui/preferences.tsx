@@ -4,8 +4,8 @@ import { Alert } from "@/components/ui/alert"
 import { Card } from "@/components/ui/card"
 import { ChoiceMenu } from "@/components/controls"
 import { policies } from "@/domain/strategy"
-import type { useDefaults } from "../state/use-library"
-import { EditActions } from "./editor"
+import type { useDefaults } from "../state/use-settings"
+import { EditActions } from "@/components/edit-actions"
 import { periods, modes } from "@/domain/preferences"
 export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults> }) {
   const p = s.input,

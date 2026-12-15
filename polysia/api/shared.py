@@ -14,7 +14,7 @@ from polysia.research import Address, Identifier, Money, ObservationId, Policy, 
 from polysia.shadow_evidence import ReplayTape
 from polysia.shadow_period import bounds
 
-router = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Shared"])
+router = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Shared","Browser"])
 REPORTS = ("joint-forward-v1.schema.json", "joint-replay.schema.json")
 Mode = Literal["joint_shadow_replay", "joint_shadow_forward"]
 

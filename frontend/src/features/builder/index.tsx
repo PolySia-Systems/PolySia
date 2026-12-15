@@ -111,6 +111,9 @@ export default function Builder({
                 <Button variant="outline" disabled={state.busy} onClick={() => state.open(d)}>
                   Reopen
                 </Button>
+                <Button variant="ghost" disabled={state.busy} onClick={() => state.open(d, true)}>
+                  Duplicate
+                </Button>
                 <Button
                   variant="outline"
                   disabled={state.busy || action.busy || !!action.stage}

@@ -8,7 +8,7 @@ import { MetricValue, QuoteCost } from "@/financial/values"
 import { observationTime } from "@/platform/format/time"
 import { policies } from "@/domain/strategy"
 import type { Saved, useBookmark } from "../state/use-library"
-import { EditActions } from "./editor"
+import { EditActions } from "@/components/edit-actions"
 export function BookmarkView({
   record: r,
   state: s,

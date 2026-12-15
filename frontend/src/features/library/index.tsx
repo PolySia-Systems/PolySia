@@ -4,18 +4,17 @@ import type { Target } from "@/domain/target"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
-import { useSaved, useBookmark, useDefaults, type Saved } from "./state/use-library"
+import { useSaved, useBookmark, type Saved } from "./state/use-library"
 import { BookmarkSummary, BookmarkView } from "./ui/bookmark"
-import { Preferences } from "./ui/preferences"
 
 type Props = { active: boolean; zone: string; build: (p: Target) => void; resume: () => void }
-function Pending({ resume, kind }: { resume: () => void; kind: "defaults" | "bookmark" }) {
+function Pending({ resume }: { resume: () => void }) {
   return (
     <WorkspaceNotice>
       <Alert>
         Library has an unconfirmed save.{" "}
         <Button variant="outline" onClick={resume}>
-          Review pending {kind}
+          Review pending bookmark
         </Button>
       </Alert>
     </WorkspaceNotice>
@@ -35,7 +34,6 @@ function Bookmark({
   if (!active)
     return state.pending || state.busy ? (
       <Pending
-        kind="bookmark"
         resume={() => {
           setOpened(true)
           resume()
@@ -67,8 +65,6 @@ export default function Library({ active, zone, build, resume }: Props) {
   const [showHidden, setShowHidden] = useState(false)
   const saved = useSaved()
   const hidden = saved.data?.filter((s) => !s.visible).length ?? 0
-  const defaults = useDefaults()
-  const form = useRef<HTMLDivElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => {
     if (active) title.current?.focus()
@@ -83,7 +79,7 @@ export default function Library({ active, zone, build, resume }: Props) {
         workspace.
       </p>
       {saved.error && <Alert>Refresh failed. Showing the last verified records.</Alert>}
-      <div className="grid grid-cols-[minmax(0,1.3fr)_minmax(21rem,1fr)] items-start gap-6 @max-[57rem]:grid-cols-1 mt-6">
+      <div className="max-w-5xl mt-6">
         <Card className="p-5 min-w-0 gap-3">
           <div className="flex flex-wrap gap-2 items-center justify-between">
             <h2>Saved research · {saved.data?.filter((s) => s.visible).length}</h2>
@@ -109,25 +105,6 @@ export default function Library({ active, zone, build, resume }: Props) {
             />
           ))}
         </Card>
-        <div ref={form} className="min-w-0">
-          {active ? (
-            <Preferences state={defaults} />
-          ) : (
-            (defaults.pending || defaults.busy) && (
-              <Pending
-                kind="defaults"
-                resume={() => {
-                  resume()
-                  requestAnimationFrame(() =>
-                    form.current
-                      ?.querySelector<HTMLButtonElement>("button[data-reconcile]")
-                      ?.focus()
-                  )
-                }}
-              />
-            )
-          )}
-        </div>
       </div>
     </div>
   )

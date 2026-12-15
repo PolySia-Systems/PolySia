@@ -30,7 +30,7 @@ export async function substitute(
               ...(isolated
                 ? [
                     {
-                      find: /^@\/features\/(builder|library|independent)$/,
+                      find: /^@\/features\/(builder|library|independent|settings|operations|shared|wallets)$/,
                       replacement: resolve("tests/preferences-only.tsx"),
                     },
                     { find: "@/features", replacement: resolve(dir, "absent") },

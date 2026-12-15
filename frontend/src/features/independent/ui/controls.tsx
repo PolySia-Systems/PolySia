@@ -1,0 +1,93 @@
+import { Button } from "@/components/ui/button"
+import { Alert } from "@/components/ui/alert"
+import { useControls, type Run } from "../state/use-controls"
+
+const labels = {
+  pause: "Pause entries",
+  resume: "Resume entries",
+  supervise: "Start supervised reading",
+  unsupervise: "Stop supervised reading",
+}
+const effects = {
+  pause:
+    "Cancel any unsent buy and release its reservation. Monitoring stays as it is. Sales and settlement can continue.",
+  resume:
+    "Clear the entry pause and gap for new observations only. This does not start monitoring.",
+  supervise:
+    "Request one reader for this run. Paused entries remain paused. Verify the next poll separately.",
+  unsupervise:
+    "Stop automatic public reading and pause entries. Cancel unsent buys, not pending sales. Existing holdings and settlement obligations remain. Restart reading and resume entries separately.",
+}
+
+export function Controls({ run, blocked }: { run: Run; blocked: boolean }) {
+  const { review, slots, submit, outcome, open, close } = useControls(run)
+  if (run.config.source !== "public") return null
+  const { state, config } = run
+  const held =
+    !!Object.keys(state.disputes ?? {}).length || state.capacity_reached || state.intent_limit
+  const stale = blocked || (review && review.version !== run.control_version)
+  const busy = submit.isPending || !!review || blocked
+  return (
+    <section className="text-sm grid gap-2">
+      <div className="flex items-center gap-2 flex-wrap">
+        {(
+          [
+            state.paused || state.gap ? "resume" : "pause",
+            state.supervised ? "unsupervise" : "supervise",
+          ] as const
+        ).map((action) => (
+          <Button
+            key={action}
+            variant="outline"
+            disabled={busy || (action === "resume" && !!held)}
+            onClick={() => open(action)}
+          >
+            {labels[action]}
+          </Button>
+        ))}
+        <span className="text-muted-foreground">
+          Monitoring shows the saved setting. Check Operations for worker evidence.
+        </span>
+      </div>
+      {review && (
+        <div className="rounded-panel border bg-surface p-4 grid gap-3">
+          <strong>
+            Independent Shadow · {config.draft?.name ?? config.leader}{" "}
+            {config.draft && " · revision " + config.draft.revision}
+          </strong>
+          <p>
+            Run {run.run} · {run.spendable_usd} simulated USD available
+          </p>
+          <p>{effects[review.action]}</p>
+          {slots.data && !slots.error ? (
+            <p>
+              {slots.data.occupied} of {slots.data.limit} readers in use at{" "}
+              {new Date(slots.data.observed_ms).toISOString()}. The server checks availability on
+              request.
+            </p>
+          ) : (
+            <p>Reader occupancy unknown. Inspect Operations.</p>
+          )}
+          {stale && (
+            <Alert>
+              Control status changed or could not be verified. Close and review the current state.
+            </Alert>
+          )}
+          <div className="flex gap-2 flex-wrap">
+            <Button
+              disabled={!!stale || submit.isPending}
+              onClick={() => submit.run(review.action)}
+            >
+              Confirm · {labels[review.action]}
+            </Button>
+            <Button variant="ghost" onClick={close}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+      {submit.error && <Alert>{submit.error.message}</Alert>}
+      {outcome && <p role="status">{outcome}</p>}
+    </section>
+  )
+}

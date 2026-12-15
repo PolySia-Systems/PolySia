@@ -10,7 +10,7 @@ from polysia.api.boundary import ERRORS, Operation, external, operation
 from polysia.api.models import AddressQuery
 from polysia.research import CreateBookmark, Identifier, RemoveBookmark, RenameBookmark, SavedBookmark, Strict
 
-router = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Wallets"])
+router = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Wallets","Browser"])
 WALLETS = "wallet-workspace-v1.schema.json#/$defs/"
 
 

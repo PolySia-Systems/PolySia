@@ -11,6 +11,34 @@ from polysia.errors import Failure, WorkspaceError
 
 
 class ExploreTests(TestCase):
+    def test_zero_and_positive_embargo_preserve_scope_without_retrying(self):
+        attempts = []
+        async def limited(_):
+            attempts.append("quota")
+            raise RateLimitError("fixture", retry_after=delay)
+
+        async def healthy(_):
+            attempts.append("read")
+            return {"ok": True}
+
+        for delay in (0, 90, None):
+            attempts.clear()
+            key = ("wait", str(uuid4()))
+            with patch.object(data, "_retry_after", {}), patch.object(data, "monotonic", return_value=200) as clock:
+                with self.assertRaises(WorkspaceError):
+                    data.public_read(key, limited, provider="perps")
+                self.assertEqual(attempts, ["quota"])
+                until = 200 + (delay if delay is not None else 30)
+                if until > 200:
+                    clock.return_value = until - 0.001
+                    with self.assertRaises(WorkspaceError):
+                        data.public_read(key, healthy, provider="perps")
+                    self.assertEqual(attempts, ["quota"])
+                clock.return_value = until
+                for _ in range(2):
+                    self.assertTrue(data.public_read(key, healthy, provider="perps")["ok"])
+                self.assertEqual(attempts, ["quota", "read"])
+
     def test_perps_throttling_does_not_suspend_other_sources(self):
         async def limited(_):
             raise RateLimitError("temporarily limited", retry_after=60)

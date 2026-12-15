@@ -155,4 +155,54 @@ def restored_controls(marker, other):
     if (joint_shadow.report(forward)["state"]["members"][member]["paused"]
             or report(run)["state"]["paused"] or not report(run)["state"]["supervised"]):
         raise AssertionError("Current controls did not apply.")
+    issued.update(restored_reviews(snapshot, other))
+    return issued
+
+
+def restored_reviews(snapshot, other):
+    """Reuse revision two across independent supported restores of the same revision one."""
+    from unittest.mock import patch
+    from fastapi.testclient import TestClient
+    from polysia import diagnostics, web
+    from polysia.research import DraftInput
+
+    issued = {}
+    drafts = sorted(snapshot["workspace"]["drafts"], key=lambda d: d["id"])
+    members = [d for d in drafts if d["policy"] == "exit_on_later_sale"]
+    assert len(members) == 2
+
+    def evidence():
+        with connect() as db:
+            return [db.execute(f"SELECT * FROM {name} ORDER BY id").fetchall()
+                    for name in ("discovery_drafts", "shadow_runs", "shadow_shared_accounts", "shadow_intents")]
+
+    with patch.object(diagnostics, "_enqueue"), TestClient(web.application(), base_url="http://localhost",
+                                                 headers={"origin": "http://localhost"}) as client:
+        for index, row in enumerate(members):
+            assert row["revision"] == 1
+            fields = {k: row[k] for k in DraftInput.model_fields}
+            edit = dict(fields, budget_usd="75.00" if other and index else "60.00")
+            saved = save_draft(edit)
+            assert saved["revision"] == 2
+            tag = f"activate_{index}"
+            issued[tag] = stamp(saved, "activate")
+            command = dict(draft=row["id"], revision=2)
+
+            def refuse():
+                before = evidence()
+                reply = client.post("/api/activate", json=dict(command, review=other[tag]))
+                assert reply.status_code == 409 and reply.json()["outcome"] == "refused"
+                assert evidence() == before
+
+            if other:
+                refuse()
+            valid = dict(command, review=issued[tag])
+            response = client.post("/api/activate", json=valid)
+            assert response.status_code == 200
+            assert report(UUID(response.json()["run"]))["config"]["budget"] == edit["budget_usd"]
+            if other:
+                refuse()
+            committed = evidence()
+            assert client.post("/api/activate", json=valid).json() == response.json()
+            assert evidence() == committed
     return issued

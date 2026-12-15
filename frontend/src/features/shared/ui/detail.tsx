@@ -1,0 +1,361 @@
+import { useState } from "react"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Alert } from "@/components/ui/alert"
+import { ReadFailure } from "@/components/controls"
+import { ExactEvidence, ExportReport } from "@/financial/report"
+import { policies } from "@/domain/strategy"
+import { useCommands, usePeriod, type Account } from "../state/use-accounts"
+
+const descriptions = {
+  pause: [
+    "Pause member",
+    "Pause this member’s entries and cancel their unsent buy. Monitoring and existing exposure remain.",
+  ],
+  resume: [
+    "Resume member",
+    "Allow new entries for this member after the new cutoff. Monitoring is separate.",
+  ],
+  release: [
+    "Release restore hold",
+    "Remove the inspected restore hold. Monitoring and member pauses need separate actions.",
+  ],
+  supervise: [
+    "Start supervised reading",
+    "Request readers for this account. Both members will be paused. Any unsent buy will be cancelled.",
+  ],
+  unsupervise: [
+    "Stop supervised reading",
+    "Stop automatic public reading for both members, pause both and cancel an unsent buy. Pending sales and existing obligations remain.",
+  ],
+}
+function ReportPeriod({ run }: { run: Account }) {
+  const [dates, select] = useState<{ from: string; through: string }>()
+  const [problem, warn] = useState("")
+  const query = usePeriod(run.shared_account_id, dates)
+  const data = query.data
+  const aligned =
+    data &&
+    data.mode === run.config.mode &&
+    Object.entries(run.config.members).every(
+      ([id, m]) => data.revisions[id] === m.revision && data.member_names[id] === m.name
+    )
+  const p = aligned && data.period
+  return (
+    <section className="grid gap-3 border-t pt-5">
+      <h2>UTC report</h2>
+      <form
+        className="flex items-end flex-wrap gap-3"
+        onSubmit={(e) => {
+          e.preventDefault()
+          const fields = new FormData(e.currentTarget)
+          const from = String(fields.get("from")),
+            through = String(fields.get("through"))
+          if (from > through) return warn("Choose an end date on or after the start.")
+          warn("")
+          select({ from, through })
+        }}
+      >
+        <label>
+          From
+          <Input name="from" type="date" required />
+        </label>
+        <label>
+          Through
+          <Input name="through" type="date" required />
+        </label>
+        <Button variant="outline" type="submit">
+          Show period
+        </Button>
+      </form>
+      {problem && <Alert>{problem}</Alert>}
+      {query.isFetching && <p role="status">Reading UTC period…</p>}
+      {query.error && <ReadFailure error={query.error} retry={() => query.refetch()} />}
+      {data && !aligned && <Alert>The report does not match these frozen members.</Alert>}
+      {data && p && (
+        <>
+          <h3>
+            {p.from} through {p.through} · {p.time_basis}
+          </h3>
+          <p>
+            As of {new Date(p.as_of_ms).toISOString()} · {p.status}
+          </p>
+          {p.status === "reconciled" ? (
+            <>
+              <p>
+                Opening {p.opening.cash_usd} · Closing {p.closing.cash_usd} · Fees{" "}
+                {p.activity.fees_usd} simulated USD
+              </p>
+              <p>{p.decisions.length} recorded decisions in this period</p>
+            </>
+          ) : (
+            <Alert>Period balances unavailable. Do not infer zero activity.</Alert>
+          )}
+          <p>{p.limitations.join(" ")}</p>
+          <ExactEvidence value={data} title="Period decisions and balances" />
+          <ExportReport value={data} label="shared-period" />
+        </>
+      )}
+    </section>
+  )
+}
+
+export function Detail({
+  run,
+  blocked,
+  refresh,
+}: {
+  run: Account
+  blocked: boolean
+  refresh: () => void
+}) {
+  const controls = useCommands(run)
+  const { review, slots } = controls
+  const { config, state, shared_account_id: id } = run
+  const forward = "supervised" in state
+  const paused = state.restore_hold
+  const disabled = blocked || controls.busy || !!review || !!controls.pending
+  const [limit, more] = useState(12)
+  const events =
+    "events" in run.request ? run.request.events : "observations" in state ? state.observations : []
+  const sources = new Map(events.map((event) => [event.id, event]))
+  const selected = review?.member ? config.members[review.member] : undefined
+  return (
+    <div className="grid gap-5 text-sm wrap-anywhere">
+      <div className="flex items-start justify-between gap-3 flex-wrap">
+        <div>
+          <p className="text-primary mb-1">Simulation only · One shared pool</p>
+          <h1>{forward ? "Shared Forward" : "Recorded Replay"}</h1>
+          <p className="mt-2">Account {id}</p>
+        </div>
+        <Button variant="outline" disabled={controls.busy} onClick={refresh}>
+          Refresh
+        </Button>
+      </div>
+      <section className="bg-surface border rounded-panel p-5 flex flex-wrap gap-6 justify-between">
+        <div>
+          <p>Available · simulated USD</p>
+          <p className="text-4xl font-semibold tracking-tight tabular-nums">
+            {run.shared_spendable_usd}
+          </p>
+          <p>
+            {run.reserved_usd} reserved · {state.fees_usd} fees
+          </p>
+        </div>
+        <div>
+          <h2>
+            {paused
+              ? "Restore hold"
+              : forward
+                ? state.supervised
+                  ? "Monitoring enabled"
+                  : "Monitoring off"
+                : run.finished
+                  ? "Replay finished"
+                  : state.pending
+                    ? "Match pending"
+                    : "Ready for one step"}
+          </h2>
+          <p>
+            {forward
+              ? "Last poll · " +
+                (state.last_poll_ms ? new Date(state.last_poll_ms).toISOString() : "Unknown")
+              : "Simulated time · " + new Date(state.clock_ms).toISOString()}
+          </p>
+          {"asset_cap_usd" in run.request && (
+            <p>Per outcome · {run.request.asset_cap_usd} simulated USD</p>
+          )}
+        </div>
+      </section>
+      {state.pending && (
+        <div>
+          <strong>
+            Pending {state.pending.order.side} · {state.pending.member}
+          </strong>
+          <ExactEvidence value={state.pending} title="Pending order and reservation" />
+        </div>
+      )}
+      {"disputes" in state && state.disputes && Object.keys(state.disputes).length > 0 && (
+        <Alert>
+          Settlement disputed. Restricted funds are unavailable.
+          <ExactEvidence value={state.disputes} />
+        </Alert>
+      )}
+      {paused && (
+        <Alert>
+          Inspect all commitments and controls before releasing this restore hold.
+          <Button variant="outline" disabled={disabled} onClick={() => controls.open("release")}>
+            Release restore hold
+          </Button>
+        </Alert>
+      )}
+      {forward ? (
+        <div className="grid gap-2">
+          <p>
+            Monitoring shows the saved setting. Check Operations for worker progress. Both members
+            draw from the same cash.
+          </p>
+          <Button
+            variant="outline"
+            disabled={disabled || paused}
+            onClick={() => controls.open(state.supervised ? "unsupervise" : "supervise")}
+          >
+            {state.supervised ? "Stop supervised reading" : "Start supervised reading"}
+          </Button>
+          {"observation_coverage" in run && (
+            <ExactEvidence title="Reader coverage and omissions" value={run.observation_coverage} />
+          )}
+        </div>
+      ) : (
+        <div className="grid gap-2">
+          <p>
+            {run.finished
+              ? "No further observations to process."
+              : state.pending
+                ? "The next step checks the reserved order for a match."
+                : "One step checks the next scheduled decision. A reservation requires a later match."}
+          </p>
+          {controls.pending ? (
+            <>
+              <p>Step {controls.pending.step_id}</p>
+              <Button disabled={controls.busy} onClick={() => controls.step.run(controls.pending)}>
+                Check same step
+              </Button>
+            </>
+          ) : (
+            <Button
+              disabled={disabled || run.finished || paused}
+              onClick={() => controls.step.run(undefined)}
+            >
+              Advance one step
+            </Button>
+          )}
+        </div>
+      )}
+      {controls.message && <p role="status">{controls.message}</p>}
+      {(controls.commit.error || controls.step.error) && (
+        <Alert>{(controls.commit.error ?? controls.step.error)?.message}</Alert>
+      )}
+      <div className="grid grid-cols-2 gap-4 @max-[42rem]:grid-cols-1">
+        {Object.entries(config.members).map(([key, m]) => {
+          const member = state.members[key]
+          return (
+            <section className="rounded-panel border bg-surface p-5 grid gap-2 min-w-0" key={key}>
+              <h2>
+                {m.name} · Frozen revision {m.revision}
+              </h2>
+              <p>Member {key}</p>
+              <p>Wallet {m.leader}</p>
+              <p>
+                {policies[m.policy]} · {m.entry_usd} USD per buy · {m.budget_usd} USD budget
+              </p>
+              <strong>
+                {member.available_usd} USD member allowance ·{" "}
+                {member.paused ? "Paused" : "Entries enabled"}
+              </strong>
+              {"gap" in member && member.gap && <Alert>Coverage gap. Inspect the journal.</Alert>}
+              {Object.entries(member.lots).map(([asset, lot]) => (
+                <div key={asset} className="border-t py-2">
+                  <p>
+                    Outcome {asset} · {lot.shares} shares · Cost basis {lot.cost_basis_usd} USD
+                  </p>
+                  <p>Condition {lot.condition ?? "unknown"} · Event overlap unknown</p>
+                  <ExactEvidence value={lot} title="Payout and settlement evidence" />
+                </div>
+              ))}
+              <Button
+                variant="outline"
+                disabled={disabled || paused}
+                onClick={() => controls.open(member.paused ? "resume" : "pause", key)}
+              >
+                {member.paused ? "Resume member" : "Pause member"}
+              </Button>
+            </section>
+          )
+        })}
+      </div>
+      {review && (
+        <section className="grid gap-2 border rounded-panel p-4 bg-surface">
+          <h2>
+            {descriptions[review.action][0]} · {forward ? "Forward" : "Replay"}
+          </h2>
+          <p>Account {id}</p>
+          {selected && (
+            <p>
+              {selected.name} · revision {selected.revision} · Member {review.member}
+            </p>
+          )}
+          <p>{descriptions[review.action][1]}</p>
+          {review.action === "supervise" && "reader_slots" in config && (
+            <p>
+              {config.reader_slots} readers needed.{" "}
+              {slots.data && !slots.error
+                ? slots.data.occupied + " of 2 in use."
+                : "Occupancy unknown."}{" "}
+              Server admission decides.
+            </p>
+          )}
+          {review.version !== run.version && (
+            <Alert>Controls changed. Check the latest state before continuing.</Alert>
+          )}
+          <div className="flex gap-2">
+            <Button
+              disabled={blocked || review.version !== run.version || controls.busy}
+              onClick={() => controls.commit.run(review)}
+            >
+              Confirm change
+            </Button>
+            <Button variant="ghost" onClick={controls.close}>
+              Cancel
+            </Button>
+          </div>
+        </section>
+      )}
+      <section>
+        <h2>Decisions · newest first</h2>
+        {!state.journal.length && (
+          <p>No decisions recorded. This does not prove complete coverage.</p>
+        )}
+        {state.journal
+          .slice(-limit)
+          .reverse()
+          .map((row, index) => {
+            const source = "source_id" in row ? sources.get(row.source_id) : undefined
+            return (
+              <details key={state.journal.length - index} className="py-2 border-b">
+                <summary className="min-h-target cursor-pointer py-3">
+                  #{state.journal.length - index} · {row.kind.replaceAll("_", " ")} ·{" "}
+                  {row.financial_effect} · {new Date(row.booked_ms).toISOString()}
+                </summary>
+                {"member" in row && <p>Member {row.member}</p>}
+                {row.financial_effect === "match" && (
+                  <p>
+                    Gross {row.gross_usd} · Fee {row.fee_usd} · Cash after {row.cash_after_usd} USD
+                  </p>
+                )}
+                {row.financial_effect === "reserve" && (
+                  <p>Reserved {row.reserve_usd} simulated USD. No fill yet.</p>
+                )}
+                {!source && <p>Original observation not linked in this view.</p>}
+                <ExactEvidence value={{ row, source }} />
+              </details>
+            )
+          })}
+        {state.journal.length > limit && (
+          <Button variant="ghost" onClick={() => more(limit + 20)}>
+            Earlier decisions
+          </Button>
+        )}
+      </section>
+      <p>
+        {config.valuation} · {config.fee_model} · {config.settlement_model}
+      </p>
+      <ExactEvidence
+        title="Frozen terms and control history"
+        value={{ config, controls: state.controls }}
+      />
+      <ExportReport value={run} label="shared-lifetime" />
+      <ReportPeriod run={run} />
+    </div>
+  )
+}

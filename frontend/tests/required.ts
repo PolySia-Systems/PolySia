@@ -15,7 +15,13 @@ export default class Required implements Reporter {
               ? "shadow.installed.spec.ts"
               : "installed.spec.ts",
           ]
-        : ["discovery.spec.ts", "boundary.spec.ts", "journey.spec.ts", "editing.spec.ts"]
+        : [
+            "discovery.spec.ts",
+            "boundary.spec.ts",
+            "journey.spec.ts",
+            "editing.spec.ts",
+            "operations.spec.ts",
+          ]
     if (
       !cases.length ||
       (process.env.GITHUB_ACTIONS &&

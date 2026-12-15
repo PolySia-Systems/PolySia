@@ -604,6 +604,7 @@ for (const first of ["defaults", "draft"])
         await button(page, "Research library").click()
       }
       const saveDefaults = async () => {
+        await button(page, "Settings").click()
         await page.getByLabel("Time zone · IANA").fill("Europe/Helsinki")
         await button(page, "Save defaults").click()
         await expect(page.getByText(/Saved. Confirmed revision 1/)).toBeVisible()
@@ -619,8 +620,10 @@ for (const first of ["defaults", "draft"])
       } finally {
         hold.resolve()
       }
+      await button(page, "Research library").click()
       await expect(page.getByText(/Showing the last verified records/)).toBeVisible()
       await expect(note).toHaveValue(marker)
+      await button(page, "Settings").click()
       await expect(page.getByLabel("Time zone · IANA")).toHaveValue("Europe/Helsinki")
       await button(page, "Builder").click()
       await expect(page.getByRole("heading", { name: "Plan C · revision 2" })).toBeVisible()
@@ -1080,7 +1083,7 @@ test.describe("phone Builder", () => {
 })
 for (const defaults of [false, true])
   test(
-    "inconclusive Library " +
+    "inconclusive workspace " +
       (defaults ? "defaults" : "private visibility") +
       " follows navigation until late confirmation",
     async ({ page }) => {
@@ -1094,8 +1097,10 @@ for (const defaults of [false, true])
       })
       await page.goto("/?tool=library")
       const summary = page.locator("summary").filter({ hasText: a.name })
-      if (defaults) await page.getByLabel("Time zone · IANA").fill("Europe/Helsinki")
-      else {
+      if (defaults) {
+        await button(page, "Settings").click()
+        await page.getByLabel("Time zone · IANA").fill("Europe/Helsinki")
+      } else {
         await summary.click()
         await page.getByLabel("Private note").fill(marker)
         await page.getByRole("checkbox", { name: "Show in saved research" }).click()

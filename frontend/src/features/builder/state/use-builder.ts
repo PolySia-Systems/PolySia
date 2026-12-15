@@ -139,9 +139,14 @@ export function useBuilder(request?: Target) {
     setResult(undefined)
     setTarget({ request, single: value.address })
   }
-  function open(value?: Saved) {
+  function open(value?: Saved, duplicate = false) {
     if (busy) return
     const next = value ? edit(value) : blank(preferences)
+    if (duplicate) {
+      next.id = crypto.randomUUID()
+      next.revision = 0
+      next.name = next.name.slice(0, 74) + " copy"
+    }
     if (dirty) {
       setDiscard(next)
       return

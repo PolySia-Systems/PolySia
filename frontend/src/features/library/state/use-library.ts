@@ -1,52 +1,8 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { useState } from "react"
-import {
-  publishPreferences,
-  workspaceQuery,
-  type ResearchWorkspace,
-  type Selection,
-} from "@/platform/workspace/query"
-import { useRecord } from "./use-record"
-import {
-  compareSaved,
-  saveOptions,
-  updateBookmark,
-  type Bookmark,
-  type Options,
-} from "../data/records"
-import { amounts } from "@/domain/strategy"
-function options({ period, revision, preferences }: ResearchWorkspace | Options) {
-  return { period, revision, ...preferences }
-}
-type Defaults = ReturnType<typeof options>
-function settings({ period, revision, ...preferences }: Defaults) {
-  return { period, revision, preferences }
-}
-export function useDefaults() {
-  const client = useQueryClient()
-  const records = useQuery({ ...workspaceQuery, select: options })
-  const editor = useRecord(
-    records.data!,
-    ["period", "policy", "appearance", "time_zone", "budget_usd", "entry_usd"],
-    async (value) => options(publishPreferences(client, await saveOptions(settings(value)))),
-    options
-  )
-  const normalized = amounts(editor.input)
-  let zone = true
-  try {
-    new Intl.DateTimeFormat("en", { timeZone: editor.input.time_zone })
-  } catch {
-    zone = false
-  }
-  return {
-    ...editor,
-    zone,
-    valid: !!normalized && zone,
-    update: (fields: Partial<Defaults>) => editor.change({ ...editor.input, ...fields }),
-    submit: () =>
-      normalized && zone ? editor.save({ ...editor.input, ...normalized }) : undefined,
-  }
-}
+import { workspaceQuery, type ResearchWorkspace, type Selection } from "@/platform/workspace/query"
+import { useRecord } from "@/platform/workspace/use-record"
+import { compareSaved, updateBookmark, type Bookmark } from "../data/records"
 const selections = (w: ResearchWorkspace) => w.selections
 export function useSaved() {
   return useQuery({ ...workspaceQuery, select: selections })
@@ -86,5 +42,4 @@ export function useBookmark(record: Selection) {
       editor.change({ ...editor.input, ...fields }),
   }
 }
-export type Editor = ReturnType<typeof useDefaults> | ReturnType<typeof useBookmark>
 export type Saved = Selection

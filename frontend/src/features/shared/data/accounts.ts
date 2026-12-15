@@ -1,0 +1,190 @@
+import {
+  jointForwardStart,
+  jointList,
+  jointPause,
+  jointPeriod,
+  jointRelease,
+  jointReport,
+  jointResume,
+  jointReview,
+  jointSource,
+  jointStart,
+  jointStep,
+  jointSupervise,
+  jointUnsupervise,
+} from "@/generated/api/sdk.gen"
+import type {
+  JointReviewData,
+  JointReportResponse,
+  StartReview,
+  DraftResponse,
+  JointListData,
+} from "@/generated/api/types.gen"
+import { policy, ReadError } from "@/platform/transport/client"
+import { identical } from "@/platform/transport/values"
+import { sameAmount } from "@/domain/strategy"
+export type Input = JointReviewData["body"]
+export type Account = JointReportResponse
+export type Pair = [DraftResponse, DraftResponse]
+export type Start = { request: Input; review: StartReview }
+export type Control = "pause" | "resume" | "supervise" | "unsupervise" | "release"
+export type Step = { step_id: string; version: string; shared_account_id: string }
+function assertMatch(condition: unknown): asserts condition {
+  if (!condition)
+    throw new ReadError(
+      "The account, revision or evidence did not match. Check the original record."
+    )
+}
+
+export async function list(query: JointListData["query"], signal: AbortSignal) {
+  const data = (await jointList({ ...policy(signal), query })).data
+  assertMatch(
+    new Set(data.accounts.map((r) => r.id)).size === data.accounts.length &&
+      (!data.next_cursor || query?.cursor !== data.next_cursor) &&
+      data.accounts.every(
+        (r) => (!query?.mode || r.mode === query.mode) && Object.keys(r.members).length === 2
+      )
+  )
+  return data
+}
+export async function source(run: string) {
+  const data = (await jointSource({ ...policy(), query: { run } })).data
+  assertMatch(
+    data.run === run &&
+      data.windows.every(
+        (w) =>
+          w.run === run &&
+          w.leader === data.leader &&
+          w.source === data.source &&
+          w.first_seq <= w.last_seq
+      )
+  )
+  return data
+}
+export async function preview({ request, pair }: { request: Input; pair: Pair }): Promise<Start> {
+  const { data } = await jointReview({ ...policy(), body: request })
+  const forward = "asset_cap_usd" in request
+  assertMatch(
+    request.shared_account_id === data.shared_account_id &&
+      sameAmount(request.cash, data.cash) &&
+      (forward
+        ? data.mode === "joint_shadow_forward" &&
+          sameAmount(request.asset_cap_usd, data.asset_cap_usd ?? "")
+        : data.mode === "joint_shadow_replay" && data.observations !== null) &&
+      pair[0].id !== pair[1].id &&
+      Object.keys(data.members).length === 2 &&
+      data.leaders === new Set(pair.map((d) => d.address)).size &&
+      pair.every((d) => {
+        const member = data.members[d.id]
+        return (
+          member?.revision === d.revision &&
+          member.name === d.name &&
+          member.leader === d.address &&
+          d.entry_usd === member.entry_usd &&
+          d.budget_usd === member.budget_usd &&
+          d.policy === member.policy
+        )
+      })
+  )
+  return { request, review: data }
+}
+export async function account(id: string, signal?: AbortSignal, reviewed?: Start) {
+  const { data } = await jointReport({ ...policy(signal), query: { shared_account_id: id } })
+  const ids = Object.keys(data.config.members)
+  assertMatch(
+    data.shared_account_id === id &&
+      ids.length === 2 &&
+      Object.keys(data.state.members).length === 2 &&
+      ids.every(
+        (key) =>
+          data.state.members[key] &&
+          data.request.revisions[key] === data.config.members[key].revision
+      ) &&
+      (!data.state.pending || ids.includes(data.state.pending.member))
+  )
+  if (reviewed) {
+    const { review, request } = reviewed
+    assertMatch(
+      review.mode === data.config.mode &&
+        identical(data.config.members, review.members) &&
+        data.request.starting_cash_usd === review.cash
+    )
+    if ("asset_cap_usd" in request)
+      assertMatch(
+        "asset_cap_usd" in data.request && data.request.asset_cap_usd === review.asset_cap_usd
+      )
+    if ("source" in request)
+      assertMatch(
+        "recorded" in data.request &&
+          data.request.recorded?.digest === request.window &&
+          data.request.recorded.run === request.source
+      )
+    if ("tape" in request)
+      assertMatch(
+        "events" in data.request &&
+          data.request.start_ms === request.start_ms &&
+          data.request.events.length === review.observations
+      )
+  }
+  return data
+}
+export async function period(
+  id: string,
+  dates: { from: string; through: string },
+  signal: AbortSignal
+) {
+  const { data } = await jointPeriod({
+    ...policy(signal),
+    query: { shared_account_id: id, ...dates },
+  })
+  assertMatch(
+    data.shared_account_id === id &&
+      dates.from === data.period.from &&
+      dates.through === data.period.through
+  )
+  return data
+}
+
+export async function start({ review, request }: Start) {
+  const proof = review.review
+  const { data } =
+    "asset_cap_usd" in request
+      ? await jointForwardStart({ ...policy(), body: { ...request, review: proof } })
+      : await jointStart({ ...policy(), body: { ...request, review: proof } })
+  assertMatch(
+    data.shared_account_id === request.shared_account_id &&
+      (!data.current || data.current.shared_account_id === data.shared_account_id)
+  )
+  return data.outcome
+}
+
+export async function control(run: Account, action: Control, member?: string) {
+  const body = { shared_account_id: run.shared_account_id, version: run.version }
+  if (action === "pause" || action === "resume") {
+    assertMatch(member && run.config.members[member])
+    const command = action === "pause" ? jointPause : jointResume
+    const { data } = await command({ ...policy(), body: { ...body, member } })
+    assertMatch(data.shared_account_id === body.shared_account_id)
+    return data.outcome
+  }
+  const command = {
+    supervise: jointSupervise,
+    unsupervise: jointUnsupervise,
+    release: jointRelease,
+  }[action]
+  const { data } = await command({ ...policy(), body })
+  assertMatch(data.shared_account_id === body.shared_account_id)
+  return data.outcome
+}
+export async function step(input: Step) {
+  const { data } = await jointStep({
+    ...policy(undefined, 55000),
+    body: { ...input, compact: true },
+  })
+  assertMatch(
+    input.step_id === data.step_id &&
+      data.shared_account_id === input.shared_account_id &&
+      (!data.current || data.current.shared_account_id === input.shared_account_id)
+  )
+  return data
+}

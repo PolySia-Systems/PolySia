@@ -1606,6 +1606,51 @@
         "title": "ForwardReceipt",
         "type": "object"
       },
+      "Holder": {
+        "additionalProperties": false,
+        "properties": {
+          "last_poll_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Poll Ms"
+          },
+          "mode": {
+            "enum": [
+              "independent",
+              "joint_shadow_forward"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "slots": {
+            "enum": [
+              1,
+              2
+            ],
+            "title": "Slots",
+            "type": "integer"
+          },
+          "target": {
+            "format": "uuid",
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "mode",
+          "slots",
+          "last_poll_ms"
+        ],
+        "title": "Holder",
+        "type": "object"
+      },
       "IgnoredSale": {
         "additionalProperties": false,
         "description": "Frozen replay notice for a leader followed only by hold strategies.",
@@ -2589,6 +2634,47 @@
         "title": "Ranking",
         "type": "object"
       },
+      "Readers": {
+        "additionalProperties": false,
+        "properties": {
+          "holders": {
+            "items": {
+              "$ref": "#/components/schemas/Holder"
+            },
+            "maxItems": 2,
+            "title": "Holders",
+            "type": "array"
+          },
+          "limit": {
+            "const": 2,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "observed_ms": {
+            "title": "Observed Ms",
+            "type": "integer"
+          },
+          "occupied": {
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Occupied",
+            "type": "integer"
+          },
+          "workspace": {
+            "title": "Workspace",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace",
+          "observed_ms",
+          "limit",
+          "occupied",
+          "holders"
+        ],
+        "title": "Readers",
+        "type": "object"
+      },
       "Ready": {
         "additionalProperties": false,
         "properties": {
@@ -3147,6 +3233,79 @@
           "next_cursor"
         ],
         "title": "ResearchBoard",
+        "type": "object"
+      },
+      "Restriction": {
+        "additionalProperties": false,
+        "properties": {
+          "blocked": {
+            "title": "Blocked",
+            "type": "boolean"
+          },
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "country": {
+            "pattern": "^[A-Z]{2}$",
+            "title": "Country",
+            "type": "string"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9 -]{1,40}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "source": {
+            "const": "Polymarket geoblock",
+            "title": "Source",
+            "type": "string"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "subject": {
+            "const": "server_egress",
+            "title": "Subject",
+            "type": "string"
+          },
+          "valid_seconds": {
+            "const": 60,
+            "title": "Valid Seconds",
+            "type": "integer"
+          },
+          "workspace": {
+            "title": "Workspace",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace",
+          "subject",
+          "source",
+          "observed_at",
+          "checked_at",
+          "valid_seconds",
+          "stale",
+          "country",
+          "region",
+          "blocked"
+        ],
+        "title": "Restriction",
         "type": "object"
       },
       "ReviewRules": {
@@ -6407,7 +6566,8 @@
         },
         "summary": "Forward",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "activate"
@@ -6497,7 +6657,8 @@
         },
         "summary": "Accounts",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "loopback",
         "x-effect": "read"
@@ -6571,7 +6732,8 @@
         },
         "summary": "Pause",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "control"
@@ -6667,7 +6829,8 @@
         },
         "summary": "Period",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "loopback",
         "x-effect": "read"
@@ -6741,7 +6904,8 @@
         },
         "summary": "Release",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "control"
@@ -6824,7 +6988,8 @@
         },
         "summary": "Report",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "loopback",
         "x-effect": "read"
@@ -6898,7 +7063,8 @@
         },
         "summary": "Resume",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "control"
@@ -6983,7 +7149,8 @@
         },
         "summary": "Review Start",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-body-limit": 790528,
@@ -7060,7 +7227,8 @@
         },
         "summary": "Source",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "loopback",
         "x-effect": "read"
@@ -7142,7 +7310,8 @@
         },
         "summary": "Start",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-body-limit": 790528,
@@ -7217,7 +7386,8 @@
         },
         "summary": "Step",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "step"
@@ -7291,7 +7461,8 @@
         },
         "summary": "Supervise",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "control"
@@ -7365,7 +7536,8 @@
         },
         "summary": "Unsupervise",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "control"
@@ -7629,7 +7801,8 @@
         },
         "summary": "Pause",
         "tags": [
-          "Independent"
+          "Independent",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "control"
@@ -7785,6 +7958,9 @@
           }
         },
         "summary": "Request Release",
+        "tags": [
+          "Browser"
+        ],
         "x-access": "same-origin",
         "x-effect": "save"
       }
@@ -7854,6 +8030,9 @@
           }
         },
         "summary": "Release Status",
+        "tags": [
+          "Browser"
+        ],
         "x-access": "loopback",
         "x-effect": "read"
       }
@@ -8015,7 +8194,84 @@
         },
         "summary": "Resolve",
         "tags": [
-          "Wallets"
+          "Wallets",
+          "Browser"
+        ],
+        "x-access": "loopback",
+        "x-effect": "read"
+      }
+    },
+    "/api/restriction": {
+      "get": {
+        "operationId": "restriction",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "const": "1",
+              "title": "Refresh",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Restriction"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Restriction",
+        "tags": [
+          "Browser"
         ],
         "x-access": "loopback",
         "x-effect": "read"
@@ -8089,7 +8345,8 @@
         },
         "summary": "Resume",
         "tags": [
-          "Independent"
+          "Independent",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "control"
@@ -8807,10 +9064,76 @@
         },
         "summary": "Supervise",
         "tags": [
-          "Independent"
+          "Independent",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "control"
+      }
+    },
+    "/api/supervision": {
+      "get": {
+        "operationId": "supervision",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Readers"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Supervision",
+        "tags": [
+          "Independent",
+          "Browser"
+        ],
+        "x-access": "loopback",
+        "x-effect": "read"
       }
     },
     "/api/trader": {
@@ -8973,7 +9296,8 @@
         },
         "summary": "Unsupervise",
         "tags": [
-          "Independent"
+          "Independent",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "control"
@@ -9047,7 +9371,8 @@
         },
         "summary": "Remove",
         "tags": [
-          "Wallets"
+          "Wallets",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "remove"
@@ -9129,7 +9454,8 @@
         },
         "summary": "Save",
         "tags": [
-          "Wallets"
+          "Wallets",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "save"
@@ -9215,7 +9541,8 @@
         },
         "summary": "Positions",
         "tags": [
-          "Wallets"
+          "Wallets",
+          "Browser"
         ],
         "x-access": "loopback",
         "x-effect": "read"
@@ -9291,7 +9618,8 @@
         },
         "summary": "View",
         "tags": [
-          "Wallets"
+          "Wallets",
+          "Browser"
         ],
         "x-access": "loopback",
         "x-effect": "read"
@@ -9384,7 +9712,8 @@
         },
         "summary": "Directory",
         "tags": [
-          "Wallets"
+          "Wallets",
+          "Browser"
         ],
         "x-access": "loopback",
         "x-effect": "read"
@@ -9524,6 +9853,9 @@
           }
         },
         "summary": "Health",
+        "tags": [
+          "Browser"
+        ],
         "x-access": "loopback",
         "x-effect": "read"
       }
@@ -9619,6 +9951,9 @@
           }
         },
         "summary": "Backup",
+        "tags": [
+          "Browser"
+        ],
         "x-access": "same-origin",
         "x-body-limit": 0,
         "x-effect": "transfer"

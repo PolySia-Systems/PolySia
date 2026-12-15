@@ -250,7 +250,7 @@ def drill():
                           clone=clone, removed=acquired[0], backup_sha256=receipt["sha256"],
                           pending_survived_restart=True, history_preserved=True, restored_interlock=True,
                           recovered_equals_source=True, cleanup_repeated=True, independent_restores=2,
-                          cross_restore_controls_rejected=True,
+                          cross_restore_controls_rejected=True, reused_draft_revision_rejected=True,
                           spendable=final["shared_spendable_usd"], spent_fees=final["state"]["fees_usd"])))
 
 

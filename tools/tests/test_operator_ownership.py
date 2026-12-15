@@ -357,7 +357,7 @@ class UpdaterOwnership(unittest.TestCase):
         path = "polysia/preview.py"
         content = (ops.ROOT / path).read_bytes()
         (self.old / path).write_bytes(content)
-        revised = content.replace(b"Draft only.", b"Inactive draft.")
+        revised = content.replace(b"No account is attached to this draft.", b"This draft has no attached account.")
         self.assertNotEqual(content,revised)
         (self.new / path).write_bytes(revised)
         self.stage()

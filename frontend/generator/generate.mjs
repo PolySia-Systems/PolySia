@@ -67,11 +67,29 @@ for (const [path, methods] of Object.entries(api.paths)) {
         Object.keys(input).filter((k) => k !== "header")
       )
     )
+    if (id === "jointReview" || id === "jointStart") {
+      const name = id === "jointStart" ? "ReviewedReplay" : "Replay"
+      const source = api.components.schemas[name].properties.tape
+      if (source.contentMediaType !== "application/json" || !source.contentSchema?.$ref)
+        throw Error("Missing Replay tape contract")
+      register("tape", schema("components/schemas/" + name + "/properties/tape/contentSchema"))
+    }
     const errors = {}
     for (const [status, response] of Object.entries(responses)) {
+      if (
+        id === "prepareBackup" &&
+        status === "200" &&
+        response.content?.["application/octet-stream"]?.schema?.format === "binary"
+      )
+        continue
       if (!response.content?.["application/json"]) throw Error("Missing JSON representation")
       const value = response.content["application/json"].schema
-      if (Number(status) >= 400 && value.$ref && Object.keys(value).length === 1) {
+      if (
+        !(id === "health" && status === "503") &&
+        Number(status) >= 400 &&
+        value.$ref &&
+        Object.keys(value).length === 1
+      ) {
         const resource = new URL(value.$ref, uri).href
         const name =
           Object.keys(failures).find((key) => failures[key] === resource) ??

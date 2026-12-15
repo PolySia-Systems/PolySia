@@ -129,15 +129,31 @@ def check_generation(state, generation):
         raise ObsoletePoll("This polling generation was stopped")
 
 
+READER_LIMIT = 2
+
+
+def reader_snapshot(db):
+    """Same statement and slot accounting for inspection and locked admission."""
+    rows = db.execute("""
+        SELECT id,'independent',1,(state->>'last_poll_ms')::bigint
+          FROM shadow_runs WHERE state->>'supervised'='true'
+        UNION ALL
+        SELECT id,'joint_shadow_forward',(config->>'reader_slots')::int,(state->>'last_poll_ms')::bigint
+          FROM shadow_shared_accounts
+         WHERE state->>'supervised'='true' AND config->>'mode'='joint_shadow_forward'
+        ORDER BY 1 LIMIT %s
+    """, (READER_LIMIT + 1,)).fetchall()
+    if any(slots not in (1, 2) for _, _, slots, _ in rows) or sum(row[2] for row in rows) > READER_LIMIT:
+        raise ValueError("Inconsistent supervised reader state")
+    return dict(observed_ms=now_ms(), limit=READER_LIMIT, occupied=sum(row[2] for row in rows),
+                holders=[dict(target=str(key), mode=mode, slots=slots, last_poll_ms=poll)
+                         for key, mode, slots, poll in rows])
+
+
 def reserve_subscription_slots(db, requested):
     """Caller holds the workspace subscription advisory lock."""
-    used = db.execute(
-        "SELECT (SELECT count(*) FROM shadow_runs WHERE state->>'supervised'='true') + "
-        "coalesce((SELECT sum((config->>'reader_slots')::int) FROM shadow_shared_accounts "
-        "WHERE state->>'supervised'='true' AND config->>'mode'='joint_shadow_forward'), 0)"
-    ).fetchone()[0]
-    if used + requested > 2:
-        raise ValueError("Two supervised public wallet readers fit this workspace. Stop another subscription first.")
+    if reader_snapshot(db)["occupied"] + requested > READER_LIMIT:
+        raise ValueError("Two supervised public wallet readers fit this workspace. Check the current holders.")
 
 
 def control_stamp(db, scope, target, facts):

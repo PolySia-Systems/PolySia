@@ -170,3 +170,133 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   await expect(open).toBeFocused()
   await expect(open).toBeInViewport()
 })
+
+test("one Replay decision, interrupted commit and a match later than the JSON deadline", async ({
+  page,
+}) => {
+  test.setTimeout(80000)
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const primary = "550abb4a-116e-49b6-9f8b-b47e7987e921"
+  const other = "1688a5f4-665b-44b5-bcdf-1e4fd5de40aa"
+  const workspace = await (await page.request.get("/api/workspace")).json()
+  const run = workspace.linked_runs.find((r: { draft_id: string }) => r.draft_id === primary).run_id
+  const report = await (await page.request.get("/api/run-export", { params: { run } })).json()
+  const event = report.observations[0].event
+  const steps: string[] = []
+  let account = ""
+  await page.route("**/api/joint-start", async (route) => {
+    account = route.request().postDataJSON().shared_account_id
+    const response = await route.fetch({ maxRetries: 0 })
+    expect(response.status()).toBe(200)
+    await route.abort("connectionreset")
+  })
+  await page.route("**/api/joint-step", async (route) => {
+    const command = route.request().postDataJSON()
+    expect(command.shared_account_id).toBe(account)
+    expect(command.compact).toBe(true)
+    steps.push(command.step_id)
+    const result = await route.fetch({ maxRetries: 0, timeout: 50000 })
+    expect(result.status()).toBe(200)
+    if (steps.length === 1) return route.abort("connectionreset")
+    if (steps.length === 2) await new Promise((resolve) => setTimeout(resolve, 19000))
+    await route.fulfill({ response: result })
+  })
+  await page.goto("/")
+  await button("Forward & Replay").click()
+  await button("Replay JSON").click()
+  await page.getByLabel("Member 1").selectOption(primary)
+  await page.getByLabel("Member 2").selectOption(other)
+  await page.getByLabel("Shared cash").fill("10.00")
+  await page.getByLabel("Start · Unix milliseconds").fill(String(report.config.start_ms))
+  await page.locator("textarea").fill("[{}]")
+  await button("Review shared simulation").click()
+  await expect(page.getByText(/Check the Replay JSON/)).toBeVisible()
+  await page.locator("textarea").fill(JSON.stringify([event]))
+  await button("Review shared simulation").click()
+  await button("Start Replay").click()
+  await button("Open verified account").click()
+  await button("Advance one step").click()
+  await expect(page.getByText(/verified · approved/)).toBeVisible()
+  await expect(page.getByText("Match pending", { exact: true })).toBeVisible()
+  await button("Advance one step").click()
+  await expect(page.getByText(/verified · matched/)).toBeVisible({ timeout: 56000 })
+  expect(new Set(steps).size).toBe(2)
+  expect(steps).toHaveLength(2)
+  const current = await (
+    await page.request.get("/api/joint-report", { params: { shared_account_id: account } })
+  ).json()
+  expect(current.state.journal.map((r: { step_id: string }) => r.step_id)).toEqual(steps)
+  expect(current.state.pending).toBeNull()
+  expect(current.state.journal[1].financial_effect).toBe("match")
+  expect(current.reserved_usd).toBe("0")
+  await page.reload()
+  await page.getByLabel("Shared account ID").fill(account)
+  await button("Open account").click()
+  await expect(page.getByText("Account " + account, { exact: true })).toBeVisible()
+  await expect(page.getByText(/#2 · matched/)).toBeVisible()
+  expect(steps).toHaveLength(2)
+})
+
+test("interrupted watch changes and re-add retain independent records", async ({ page }) => {
+  const address = "0x" + "e03a".repeat(10)
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const workspace = async () => await (await page.request.get("/api/workspace")).json()
+  const directory = async () =>
+    (await (await page.request.get("/api/watched")).json()).wallets.filter(
+      (r: { address: string }) => r.address === address
+    )
+  const before = await workspace()
+  expect(await directory()).toHaveLength(0)
+  const sent: string[] = []
+  await page.route("**/api/resolve-wallet?*", (route) =>
+    route.fulfill({
+      json: {
+        requested_address: address,
+        trading_wallet: address,
+        wallet_type: null,
+        access: "view_only",
+        source: "Polymarket Gamma public profile",
+        observed_at: new Date().toISOString(),
+        stale: false,
+      },
+    })
+  )
+  await page.route("**/api/watch-view?*", (route) => route.abort())
+  for (const path of ["watch", "unwatch"])
+    await page.route("**/api/" + path, async (route) => {
+      const command = route.request().postDataJSON()
+      const result = await route.fetch({ maxRetries: 0 })
+      expect(result.status()).toBe(200)
+      sent.push(command.id)
+      await route.abort("connectionreset")
+    })
+  await page.goto("/")
+  await button("I know a wallet").click()
+  await page.getByLabel("Public signer or profile address").fill(address)
+  await button("Verify public address").click()
+  await page.getByLabel("Private label").fill("Harbor")
+  await button("Watch publicly").click()
+  await expect(page.getByText(/revision 1 verified/)).toBeVisible()
+  const [watch] = await directory()
+  await button("Open existing watch").click()
+  await page.getByLabel("Watch label").fill("New label")
+  await button("Rename watch").click()
+  await expect(page.getByText(/revision 2 verified/)).toBeVisible()
+  expect(await directory()).toEqual([{ ...watch, revision: 2, label: "New label" }])
+  await button("Remove watch").click()
+  await button("Confirm removal").click()
+  await expect(page.getByText(/is absent/)).toBeVisible()
+  expect(await directory()).toHaveLength(0)
+  await button("Watch publicly").click()
+  await expect(page.getByText(/revision 1 verified/)).toBeVisible()
+  const [next] = await directory()
+  expect(next.id).not.toBe(watch.id)
+  expect(sent).toEqual([watch.id, watch.id, watch.id, next.id])
+  const removed = await page.request.post("/api/unwatch", {
+    headers: { origin: new URL(page.url()).origin },
+    data: { id: watch.id, address, revision: 2 },
+  })
+  expect(await removed.json()).toEqual({ removed: false })
+  expect(await directory()).toEqual([next])
+  expect(await workspace()).toEqual(before)
+})

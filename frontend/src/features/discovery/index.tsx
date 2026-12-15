@@ -70,10 +70,14 @@ function Loading() {
 
 export function Discovery({
   savedPeriod,
+  startBudget,
+  startWallet,
   zone,
   visible,
   build,
 }: {
+  startBudget?: () => void
+  startWallet?: () => void
   savedPeriod: Period
   zone: string
   visible: boolean
@@ -165,6 +169,16 @@ export function Discovery({
           >
             Trader discovery
           </h1>
+          {startBudget && startWallet && (
+            <div className="flex flex-wrap gap-x-4 text-sm text-primary">
+              <button className="min-h-target font-medium" onClick={startBudget}>
+                I have a budget
+              </button>
+              <button className="min-h-target font-medium" onClick={startWallet}>
+                I know a wallet
+              </button>
+            </div>
+          )}
           <div
             className="mt-2 flex items-center gap-2 text-caption text-muted-foreground @max-[26rem]:text-xs"
             role="status"

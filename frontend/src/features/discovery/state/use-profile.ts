@@ -1,13 +1,8 @@
+import type { Identity } from "@/platform/workspace/market"
+export { useRules } from "@/platform/workspace/market"
 import { useQuery } from "@tanstack/react-query"
 import { useState } from "react"
-import {
-  searchProfiles,
-  loadPanel,
-  loadRules,
-  options,
-  type PanelQuery,
-  type Identity,
-} from "../data/profile"
+import { searchProfiles, loadPanel, options, type PanelQuery } from "../data/profile"
 import { instant } from "@/domain/instant"
 import type { Market } from "../model/markets"
 export type Panel = PanelQuery["panel"]
@@ -108,11 +103,4 @@ export function usePanel(address: string, family: Market, panel: Panel) {
       )
     },
   }
-}
-export function useRules(identity: Identity, outcome: string) {
-  return useQuery({
-    queryKey: ["rules", identity, outcome],
-    queryFn: ({ signal }) => loadRules(identity, outcome, signal),
-    staleTime: 30000,
-  })
 }

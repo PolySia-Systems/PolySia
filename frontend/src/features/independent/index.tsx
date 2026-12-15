@@ -1,11 +1,13 @@
 import { useState } from "react"
 import { ArrowLeft, ArrowRight, RefreshCw, Radio } from "lucide-react"
+import { ExportReport, ExactEvidence } from "@/financial/report"
 import { Button } from "@/components/ui/button"
 import { ReadFailure } from "@/components/controls"
 import { Input } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
 import { policies } from "@/domain/strategy"
 import { useDirectory, useReport } from "./state/use-report"
+import { Controls } from "./ui/controls"
 import { Journal, utc } from "./ui/journal"
 
 function Directory({ open }: { open: (id: string) => void }) {
@@ -160,6 +162,9 @@ function Detail({ id }: { id: string }) {
           </p>
         </div>
       </section>
+      {!("period" in report) && (
+        <Controls run={report} blocked={!!all.error || all.isFetching || all.isPaused} />
+      )}
       {state.gap && <Alert>Observation gap. Check the journal before relying on coverage.</Alert>}
       {"period" in report && (
         <p className="font-medium">
@@ -197,6 +202,20 @@ function Detail({ id }: { id: string }) {
           {now.observation_coverage.gap_declarations}
         </p>
       </details>
+      <ExactEvidence
+        value={{
+          coverage: now.observation_coverage,
+          scenarios: now.settlement_scenarios,
+          holdings: state.lots,
+          disputes: state.disputes,
+          pending: state.pending,
+        }}
+        title="Coverage, holdings and settlement scenarios"
+      />
+      <ExportReport
+        value={report}
+        label={"period" in report ? "independent-period" : "independent-lifetime"}
+      />
       <form
         className="grid gap-3"
         onSubmit={(e) => {
@@ -256,11 +275,13 @@ export default function Independent({
   open,
   back,
   fromBuilder,
+  fromOperations,
 }: {
   id?: string
   open: (id: string) => void
   back: () => void
   fromBuilder: boolean
+  fromOperations: boolean
 }) {
   const [listed, remember] = useState(!id)
   if (!id && !listed) remember(true)
@@ -275,7 +296,7 @@ export default function Independent({
         <div className="max-w-6xl mx-auto">
           <Button variant="ghost" className="mb-3" onClick={back}>
             <ArrowLeft aria-hidden />
-            Back to {fromBuilder ? "Builder" : "simulations"}
+            Back to {fromBuilder ? "Builder" : fromOperations ? "Operations" : "simulations"}
           </Button>
           <Detail key={id} id={id} />
         </div>

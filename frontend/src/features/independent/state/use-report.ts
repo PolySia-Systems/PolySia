@@ -12,9 +12,19 @@ export function useDirectory(cursor?: string) {
   })
 }
 export function useReport(id: string, dates?: { from: string; through: string }, enabled = true) {
-  return useQuery({
+  return useQuery<Report>({
     queryKey: ["runExport", id, dates],
     enabled,
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
+    refetchInterval: (query) =>
+      enabled &&
+      !dates &&
+      query.state.data &&
+      !("period" in query.state.data) &&
+      query.state.data.state.supervised
+        ? 30000
+        : false,
     queryFn: ({ signal, client }) =>
       report(
         signal,

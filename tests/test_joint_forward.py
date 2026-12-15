@@ -310,7 +310,12 @@ class Forward(unittest.TestCase):
                     forward.subscribe(run,False)
 
     def test_distinct_readers_scoped_failure_and_shared_workspace_capacity(self):
+        from polysia.api.runs import supervision
         run, gen = self.new((A,B))
+        state = supervision()
+        self.assertEqual(state["occupied"], 2)
+        self.assertEqual(state["holders"], [dict(mode="joint_shadow_forward", target=str(run),
+                                                slots=2, last_poll_ms=None)])
         with foundation.connect() as db:
             single = create(db, leader=A, budget=Decimal(10), entry=Decimal(1), policy='hold_to_resolution', source="public",
                             start_ms=self.clock)
@@ -337,6 +342,8 @@ class Forward(unittest.TestCase):
             forward.poll(run,gen)
         subscribe(single, True)
         self.addCleanup(subscribe, single, False)
+        self.assertEqual(supervision()["holders"], [dict(mode="independent", target=str(single),
+                                                        slots=1, last_poll_ms=None)])
         with self.assertRaisesRegex(ValueError, "Two supervised"):
             forward.subscribe(run, True)
 
