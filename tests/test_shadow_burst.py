@@ -67,8 +67,19 @@ class PublicBookIdentity(unittest.IsolatedAsyncioTestCase):
         client = feed(21)
         row = (await client.list_activity(page_size=10).first_page()).items[0]
         read = public_books.executable_book
-        levels, issue = await read(client, row, allow_one_sided=True)
+        levels, issue, event_id = await read(client, row, allow_one_sided=True)
         self.assertIsNone(issue)
+        self.assertIsNone(event_id)
+        market = await client.get_market(slug=row.slug)
+        market.slug = row.slug
+        parent = Record(id="808", slug="confirmed-event")
+        market.events = (parent,)
+        client.get_market = AsyncMock(return_value=market)
+        self.assertEqual((await read(client, row, allow_one_sided=True))[2], "808")
+        conflict = row.model_copy(update={"event_slug": "another-event"})
+        self.assertIsNone((await read(client, conflict, allow_one_sided=True))[2])
+        market.events = (parent, Record(id="909", slug="another-event"))
+        self.assertIsNone((await read(client, row, allow_one_sided=True))[2])
         self.assertEqual(Decimal(levels["ask"]), Decimal(".40"))
         for field, value in (("asset_id", "121"), ("condition_id", f"0x{121:064x}")):
             with self.subTest(field=field):
@@ -76,12 +87,12 @@ class PublicBookIdentity(unittest.IsolatedAsyncioTestCase):
                 book = await client.get_order_book(asset_id=row.asset_id)
                 setattr(book, field, value)
                 client.get_order_book = AsyncMock(return_value=book)
-                levels, _ = await read(client, row, allow_one_sided=True)
+                levels, _, _ = await read(client, row, allow_one_sided=True)
                 self.assertIsNone(levels)
         for field, value in (("outcome_index", 2), ("outcome", "No"), ("condition_id", f"0x{121:064x}")):
             with self.subTest(field=field):
                 client = feed(21)
-                levels, _ = await read(client, row.model_copy(update={field: value}), allow_one_sided=True)
+                levels, _, _ = await read(client, row.model_copy(update={field: value}), allow_one_sided=True)
                 self.assertIsNone(levels)
                 client.get_order_book.assert_not_awaited()
 

@@ -77,7 +77,8 @@ def shared_evidence():
         save_draft(dict(id=key, revision=0, address=leader, name="Partner", budget_usd="10.00",
                         entry_usd="2.02", policy="exit_on_later_sale"))
         members.append((key, 1))
-        feed[leader] = dict(trade(8+n, "BUY", leader, CLOCK + 10_001, "10", str(8020+n)), id="ref-8")
+        feed[leader] = dict(trade(8+n, "BUY", leader, CLOCK + 10_001, "10", str(8020+n)), id="ref-8",
+                            event_id="47008", outcome_index=n)
 
     async def read(cfg, *_):
         return [feed[cfg["leader"]]], False, CLOCK + 10_001, {}
@@ -99,6 +100,11 @@ def shared_evidence():
         joint_shadow.advance(replay)
     for account in (forward, replay):
         report = joint_shadow.report(account)
+        group, = report["exposure"]["events"]
+        assert group["event_id"] == "47008" and len(group["outcomes"]) == 2
+        from decimal import Decimal
+        assert Decimal(group["held_usd"]) == sum(Decimal(lot["cost_basis_usd"])
+            for m in report["state"]["members"].values() for lot in m["lots"].values())
         rows = report["state"]["journal"]
         assert [r["financial_effect"] for r in rows] == ["reserve", "match"] * 2
         assert [r["order"]["asset"] for r in rows if "order" in r] == ["8020", "8021"]

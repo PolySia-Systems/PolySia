@@ -34,6 +34,42 @@ def trade(i, side, wallet, when, depth, asset="11"):
                      "hash":f"book-{i}", "source_ms":when-20, "received_ms":when}}
 
 
+class Exposure(unittest.TestCase):
+    def test_scoped_cost_and_event_identity_do_not_turn_into_an_event_limit(self):
+        from polysia.joint_exposure import exposure
+        members = {wallet: dict(leader=wallet, entry_usd="4.00", budget_usd="10.00",
+                                policy="exit_on_later_sale") for wallet in (A, B)}
+        cfg = {"members":members}
+        state = joint.initial_state(1, "10.00", members)
+        first = dict(trade(1, "BUY", A, 500, "20"), event_id="800")
+        state["members"][A]["lots"]["11"] = dict(shares="4", acquired_shares="8",
+            cost_basis_usd="8.00", condition=first["condition"], outcome_index=0)
+        second = dict(trade(2, "BUY", B, 600, "20", "12"), event_id="800", outcome_index=1)
+        state.update(observations=[first, dict(first), second], queue=[[2, B]])
+        request = dict(asset_cap_usd="6.00")
+        def claim(event):
+            return joint._claim(uuid4(), cfg, state, B, event, event["book"],
+                                dict(request, recorded={"source":"public"}, events=state["observations"]))
+        group, = exposure(request, cfg, state)["events"]
+        self.assertEqual((group["event_id"], group["held_usd"], group["proposed_usd"]), ("800", "4.00", "4.00"))
+        self.assertEqual(len(group["outcomes"]), 2)
+        for change in ({"event_id":"801"}, {"outcome_index":0}):
+            state["observations"].append(dict(second, **change))
+            self.assertEqual(len(exposure(request, cfg, state)["unlinked"]), 2)
+            state["observations"].pop()
+        del second["event_id"]
+        # The condition alone cannot assign this different asset to an event.
+        self.assertEqual(len(exposure(request, cfg, state)["unlinked"]), 1)
+        second["event_id"] = "800"
+        self.assertEqual(claim(dict(second,asset="11",outcome_index=0)), "fixed entry exceeds shared outcome exposure limit")
+        self.assertIsNone(state["pending"])
+        self.assertEqual(claim(second), "approved")
+        updated, = exposure(request, cfg, state)["events"]
+        self.assertEqual(Decimal(updated["reserved_usd"]), Decimal(state["pending"]["reserve_usd"]))
+        self.assertEqual(Decimal(updated["proposed_usd"]), 0)
+        self.assertEqual(Decimal(updated["held_usd"]), 4)
+
+
 @unittest.skipUnless(database_enabled("POLYSIA_SHADOW_TEST_DB"), "requires isolated PostgreSQL")
 class Forward(unittest.TestCase):
     @classmethod

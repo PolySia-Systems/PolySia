@@ -36,12 +36,12 @@ def create(run, drafts, cash, asset_cap, *, review, receipt=False):
     cap = number(asset_cap, maximum=budget, places=2)
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,7311))", (str(run),))
-        existing = db.execute("SELECT request,config FROM shadow_shared_accounts WHERE id=%s FOR SHARE", (run,)).fetchone()
+        existing = db.execute("SELECT request,config,state FROM shadow_shared_accounts WHERE id=%s FOR SHARE", (run,)).fetchone()
         request = dict(revisions=revisions, starting_cash_usd=f"{budget:.2f}", asset_cap_usd=f"{cap:.2f}")
         if existing:
             if existing[1]["mode"] != "joint_shadow_forward" or any(existing[0].get(k) != v for k,v in request.items()):
                 raise ValueError("This run ID already belongs to a different configuration")
-            view = ledger.check_start(db, run, "joint_shadow_forward", request, existing[1]["members"], review)
+            view = ledger.check_start(db, run, "joint_shadow_forward", request, existing[1]["members"], review, existing=existing)
             if view:
                 return view
             return {"outcome":"unchanged"} if receipt else run

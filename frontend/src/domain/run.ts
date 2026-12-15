@@ -41,10 +41,15 @@ export function verifiedRun(run: RunResponse, lifetimeIntents?: number) {
           : null
   const sale = config.policy === "exit_on_later_sale"
   const limit = sale ? config.capacity.entry_intents : config.capacity.max_intents
-  // Only a lifetime export carries every hold strategy intent. Never count a period as lifetime.
-  const used = sale ? state.admission?.entries : lifetimeIntents
-  if (sale && used === undefined) return false
-  if (used !== undefined && (!Number.isSafeInteger(used) || used < 0 || used > limit)) return false
+  const used = run.entry_approvals
+  if (!Number.isSafeInteger(used) || used < 0 || used > limit) return false
+  // Only a lifetime export carries every hold strategy intent. Sales are not entry approvals.
+  if (
+    sale
+      ? used !== state.admission?.entries
+      : lifetimeIntents !== undefined && used !== lifetimeIntents
+  )
+    return false
   return (
     config.fee_model === rules.independent_fee_model &&
     config.settlement_model === rules.independent_settlement_model &&
@@ -52,12 +57,6 @@ export function verifiedRun(run: RunResponse, lifetimeIntents?: number) {
     exact(run.spendable_usd) === (disputes ? 0n : cash - held) &&
     capacity.basis === "run_spendable" &&
     capacity.remaining_approvals <= limit &&
-    verifiedCapacity(
-      capacity,
-      run.spendable_usd,
-      config.entry,
-      used === undefined ? capacity.remaining_approvals : limit - used,
-      hold
-    )
+    verifiedCapacity(capacity, run.spendable_usd, config.entry, limit - used, hold)
   )
 }

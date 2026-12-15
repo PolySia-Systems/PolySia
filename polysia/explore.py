@@ -159,7 +159,7 @@ def market_sample(address,policy):
                       condition=buy.condition_id,outcome=buy.outcome,outcome_index=buy.outcome_index)
         # Keep verified levels even if this policy cannot use them. The policy
         # matcher below decides eligibility independently of evidence collection.
-        book,issue = await public_books.executable_book(client,buy,allow_one_sided=True)
+        book, issue, _ = await public_books.executable_book(client,buy,allow_one_sided=True)
         if not book:
             return dict(sample,reason=issue or "No verified open order book was available for the sampled buy.")
         if "ask" not in book:

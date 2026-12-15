@@ -199,7 +199,33 @@ class FrozenReplay(Strict):
     events: ReplayTape
 
 
+class OutcomeExposure(Strict):
+    asset: Annotated[str, Field(min_length=1, max_length=85)]
+    held_usd: Annotated[str, Field(pattern=r"^[0-9]+(?:\.[0-9]+)?$")]
+    reserved_usd: Annotated[str, Field(pattern=r"^[0-9]+(?:\.[0-9]+)?$")]
+    sale_shares: Annotated[str, Field(pattern=r"^[0-9]+(?:\.[0-9]+)?$")]
+    proposed_usd: Money | Literal["0"]
+    proposed_member: Identifier | None
+
+
+class EventExposure(Strict):
+    event_id: Annotated[str, Field(pattern=r"^[1-9][0-9]{0,30}$")]
+    outcomes: Annotated[list[OutcomeExposure], Field(min_length=1)]
+    held_usd: Annotated[str, Field(pattern=r"^[0-9]+(?:\.[0-9]+)?$")]
+    reserved_usd: Annotated[str, Field(pattern=r"^[0-9]+(?:\.[0-9]+)?$")]
+    proposed_usd: Money | Literal["0"]
+
+
+class SharedExposure(Strict):
+    source: Literal["public", "recorded", "supplied"]
+    events: list[EventExposure]
+    unlinked: list[OutcomeExposure]
+    excluded: Annotated[int, Field(ge=0)]
+
+
 class StartReview(Account):
+    existing: bool
+    exposure: SharedExposure
     mode: Mode
     members: dict[Identifier, Member]
     cash: Money

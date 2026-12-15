@@ -22,6 +22,7 @@ import type {
 } from "@/generated/api/types.gen"
 import { policy, ReadError } from "@/platform/transport/client"
 import { identical } from "@/platform/transport/values"
+import { verifiedExposure } from "./evidence"
 import { sameAmount } from "@/domain/strategy"
 export type Input = JointReviewData["body"]
 export type Account = JointReportResponse
@@ -66,6 +67,7 @@ export async function preview({ request, pair }: { request: Input; pair: Pair })
   const forward = "asset_cap_usd" in request
   assertMatch(
     request.shared_account_id === data.shared_account_id &&
+      data.exposure.source === (data.replay?.source ?? "public") &&
       sameAmount(request.cash, data.cash) &&
       (forward
         ? data.mode === "joint_shadow_forward" &&
@@ -98,6 +100,7 @@ export async function account(id: string, signal?: AbortSignal, reviewed?: Start
   const ids = Object.keys(data.config.members)
   assertMatch(
     data.shared_account_id === id &&
+      verifiedExposure(data) &&
       ids.length === 2 &&
       Object.keys(data.state.members).length === 2 &&
       ids.every(

@@ -7,7 +7,7 @@ from uuid import uuid5
 
 from psycopg.types.json import Jsonb
 
-from polysia import joint_coverage
+from polysia import joint_coverage, joint_exposure
 from polysia.shadow_evidence import require_sale_terms
 from polysia.shadow_store import control_stamp
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, HOLD_TO_RESOLUTION
@@ -55,13 +55,19 @@ def initial_state(start_ms, cash, members):
 PREVIEW = object()
 
 
-def check_start(db, run, mode, request, members, review):
+def check_start(db, run, mode, request, members, review, *, existing=None):
     """Use locked member terms for creation, frozen terms for an idempotent retry."""
     from polysia.preview import terms_id
     meaning = {key: terms_id(dict(member, address=member["leader"])) for key, member in members.items()}
     stamp = control_stamp(db, mode, run, [request, members, meaning])
     if review is PREVIEW:
+        if existing:
+            _, config, state = existing
+        else:
+            config = dict(members=members, schedule=schedule(request, members) if "events" in request else [])
+            state = initial_state(request.get("start_ms", 0), request["starting_cash_usd"], members)
         return dict(shared_account_id=str(run), mode=mode, members=members, review=stamp,
+                    existing=bool(existing), exposure=joint_exposure.exposure(request, config, state),
                     cash=request["starting_cash_usd"], asset_cap_usd=request.get("asset_cap_usd"),
                     replay=(dict(start_ms=request["start_ms"], events=request["events"],
                                  source="recorded" if "recorded" in request else "supplied")
@@ -75,7 +81,7 @@ def create(run, drafts, cash, start_ms, events, *, review, recorded=None, receip
     validate_mode()
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,7311))", (str(run),))
-        existing = db.execute("SELECT request,config FROM shadow_shared_accounts WHERE id=%s FOR SHARE", (run,)).fetchone()
+        existing = db.execute("SELECT request,config,state FROM shadow_shared_accounts WHERE id=%s FOR SHARE", (run,)).fetchone()
         if recorded:
             from polysia.joint_source import windows
             source, digest = recorded
@@ -100,7 +106,7 @@ def create(run, drafts, cash, start_ms, events, *, review, recorded=None, receip
         if existing:
             if existing[0] != request:
                 raise ValueError("Joint replay ID already belongs to a different request")
-            view = check_start(db, run, "joint_shadow_replay", request, existing[1]["members"], review)
+            view = check_start(db, run, "joint_shadow_replay", request, existing[1]["members"], review, existing=existing)
             if view:
                 return view
             return {"outcome":"unchanged"} if receipt else run
@@ -177,7 +183,7 @@ def report(run):
     finished = config["mode"] == "joint_shadow_replay" and state["cursor"] == len(config["schedule"]) and not state["pending"]
     result = dict(shared_account_id=str(run), version=version, request=request, config=config, state=state,
                 reserved_usd=str(reserve), shared_spendable_usd="0" if state.get("disputes") else format(D(state["cash_usd"]) - reserve, "f"),
-                finished=finished)
+                finished=finished, exposure=joint_exposure.exposure(request, config, state))
     if config["mode"] == "joint_shadow_forward":
         result["observation_coverage"] = joint_coverage.report(state)
     return result
@@ -285,12 +291,7 @@ def _claim(run, cfg, state, member_id, event, book, request):
         if cap > D(member["available_usd"]) or cap > D(state["cash_usd"]):
             return "fixed entry exceeds remaining strategy budget or shared cash"
         if "asset_cap_usd" in request:
-            exposure = D(0)
-            for account in state["members"].values():
-                held = account["lots"].get(asset)
-                if held and D(held["shares"]) > 0:
-                    exposure += D(held["cost_basis_usd"]) * D(held["shares"]) / D(held["acquired_shares"])
-            if exposure + cap > D(request["asset_cap_usd"]):
+            if joint_exposure.held(state, asset) + cap > D(request["asset_cap_usd"]):
                 return "fixed entry exceeds shared outcome exposure limit"
         size, reserve = fixed_entry(cap, limit)
     if size < D(book["minimum"]):

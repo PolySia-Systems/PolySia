@@ -3,7 +3,49 @@ import type {
   JointPeriodResponse as Period,
   Posting,
 } from "@/generated/api/types.gen"
+import { exact } from "@/domain/strategy"
 import { identical } from "@/platform/transport/values"
+
+export function verifiedExposure(run: Account) {
+  const { request, state, exposure } = run
+  const source = "events" in request ? ("recorded" in request ? "recorded" : "supplied") : "public"
+  const pending = state.pending
+  const reserved = exact(run.reserved_usd)
+  const disputed = "disputes" in state && Object.keys(state.disputes ?? {}).length > 0
+  if (
+    source !== exposure.source ||
+    reserved !== exact(pending?.reserve_usd ?? "0") ||
+    exact(run.shared_spendable_usd) !== (disputed ? 0n : exact(state.cash_usd) - reserved)
+  )
+    return false
+  const observations =
+    "events" in request ? request.events : "observations" in state ? state.observations : []
+  const mapped = new Set(
+    observations.flatMap((e) => ("event_id" in e && e.event_id ? [e.event_id + ":" + e.asset] : []))
+  )
+  const assets = new Set<string>()
+  const parents = new Set<string>()
+  for (const group of exposure.events) {
+    if (
+      parents.has(group.event_id) ||
+      group.outcomes.some((row) => !mapped.has(group.event_id + ":" + row.asset))
+    )
+      return false
+    parents.add(group.event_id)
+  }
+  for (const row of [...exposure.unlinked, ...exposure.events.flatMap((group) => group.outcomes)]) {
+    if (assets.has(row.asset)) return false
+    assets.add(row.asset)
+    if (exact(row.reserved_usd) !== (row.asset === pending?.order.asset ? reserved : 0n))
+      return false
+    if (
+      row.proposed_member &&
+      (pending || run.config.members[row.proposed_member]?.entry_usd !== row.proposed_usd)
+    )
+      return false
+  }
+  return !pending || assets.has(pending.order.asset)
+}
 
 type Reservation = Extract<Posting, { financial_effect: "reserve" }>
 export function observationLinks(run: Account) {
@@ -14,6 +56,15 @@ export function observationLinks(run: Account) {
         ? run.state.observations
         : []
   const invalid = new Set("invalid_observations" in run.state ? run.state.invalid_observations : [])
+  const scoped = new Map<string, number>()
+  for (const [index, event] of events.entries()) {
+    const key = event.leader + ":" + event.id
+    const earlier = scoped.get(key)
+    if (earlier !== undefined) {
+      invalid.add(earlier)
+      invalid.add(index)
+    } else scoped.set(key, index)
+  }
   const approvals = new Map<string, Reservation | null>()
   for (const row of run.state.journal) {
     if (row.financial_effect === "reserve")

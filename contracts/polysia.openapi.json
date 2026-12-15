@@ -1585,6 +1585,56 @@
         "title": "EmptyBook",
         "type": "object"
       },
+      "EventExposure": {
+        "additionalProperties": false,
+        "properties": {
+          "event_id": {
+            "pattern": "^[1-9][0-9]{0,30}$",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "held_usd": {
+            "pattern": "^[0-9]+(?:\\.[0-9]+)?$",
+            "title": "Held Usd",
+            "type": "string"
+          },
+          "outcomes": {
+            "items": {
+              "$ref": "#/components/schemas/OutcomeExposure"
+            },
+            "minItems": 1,
+            "title": "Outcomes",
+            "type": "array"
+          },
+          "proposed_usd": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+                "type": "string"
+              },
+              {
+                "const": "0",
+                "type": "string"
+              }
+            ],
+            "title": "Proposed Usd"
+          },
+          "reserved_usd": {
+            "pattern": "^[0-9]+(?:\\.[0-9]+)?$",
+            "title": "Reserved Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id",
+          "outcomes",
+          "held_usd",
+          "reserved_usd",
+          "proposed_usd"
+        ],
+        "title": "EventExposure",
+        "type": "object"
+      },
       "Forward": {
         "additionalProperties": false,
         "properties": {
@@ -2284,6 +2334,67 @@
       "OutcomeAsset": {
         "pattern": "^[a-zA-Z0-9_-]{1,85}$",
         "type": "string"
+      },
+      "OutcomeExposure": {
+        "additionalProperties": false,
+        "properties": {
+          "asset": {
+            "maxLength": 85,
+            "minLength": 1,
+            "title": "Asset",
+            "type": "string"
+          },
+          "held_usd": {
+            "pattern": "^[0-9]+(?:\\.[0-9]+)?$",
+            "title": "Held Usd",
+            "type": "string"
+          },
+          "proposed_member": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed Member"
+          },
+          "proposed_usd": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+                "type": "string"
+              },
+              {
+                "const": "0",
+                "type": "string"
+              }
+            ],
+            "title": "Proposed Usd"
+          },
+          "reserved_usd": {
+            "pattern": "^[0-9]+(?:\\.[0-9]+)?$",
+            "title": "Reserved Usd",
+            "type": "string"
+          },
+          "sale_shares": {
+            "pattern": "^[0-9]+(?:\\.[0-9]+)?$",
+            "title": "Sale Shares",
+            "type": "string"
+          }
+        },
+        "required": [
+          "asset",
+          "held_usd",
+          "reserved_usd",
+          "sale_shares",
+          "proposed_usd",
+          "proposed_member"
+        ],
+        "title": "OutcomeExposure",
+        "type": "object"
       },
       "Packages": {
         "additionalProperties": false,
@@ -4375,6 +4486,47 @@
           }
         ]
       },
+      "SharedExposure": {
+        "additionalProperties": false,
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/EventExposure"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "excluded": {
+            "minimum": 0.0,
+            "title": "Excluded",
+            "type": "integer"
+          },
+          "source": {
+            "enum": [
+              "public",
+              "recorded",
+              "supplied"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "unlinked": {
+            "items": {
+              "$ref": "#/components/schemas/OutcomeExposure"
+            },
+            "title": "Unlinked",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "events",
+          "unlinked",
+          "excluded"
+        ],
+        "title": "SharedExposure",
+        "type": "object"
+      },
       "Shortlist": {
         "additionalProperties": false,
         "properties": {
@@ -4773,6 +4925,11 @@
           },
           "detail": {
             "title": "Detail",
+            "type": "string"
+          },
+          "event_id": {
+            "pattern": "^[1-9][0-9]{0,30}$",
+            "title": "Event Id",
             "type": "string"
           },
           "id": {
@@ -5213,6 +5370,13 @@
             "title": "Cash",
             "type": "string"
           },
+          "existing": {
+            "title": "Existing",
+            "type": "boolean"
+          },
+          "exposure": {
+            "$ref": "#/components/schemas/SharedExposure"
+          },
           "leaders": {
             "title": "Leaders",
             "type": "integer"
@@ -5258,6 +5422,8 @@
         },
         "required": [
           "shared_account_id",
+          "existing",
+          "exposure",
           "mode",
           "members",
           "cash",

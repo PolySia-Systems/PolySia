@@ -39,12 +39,13 @@ def run_entry_capacity(db, run_id, cfg, state, spendable):
     from polysia.pricing import MAX_INTENTS
 
     if cfg["policy"] == EXIT_ON_LATER_SALE:
-        remaining = cfg["capacity"]["entry_intents"] - state["admission"]["entries"]
+        used = state["admission"]["entries"]
+        remaining = cfg["capacity"]["entry_intents"] - used
     else:
         used = db.execute("SELECT count(*) FROM shadow_intents WHERE run_id=%s", (run_id,)).fetchone()[0]
         remaining = MAX_INTENTS - used
     hold = next((key for key in ("disputes", "pending", "gap", "paused") if state.get(key)), None)
-    return entry_capacity("run_spendable", spendable, cfg["entry"], max(0, remaining), hold)
+    return used, entry_capacity("run_spendable", spendable, cfg["entry"], max(0, remaining), hold)
 
 
 def report(run_id, *, export=False, dates=None):
@@ -60,7 +61,7 @@ def report(run_id, *, export=False, dates=None):
         out = dict(run=str(run_id), config=cfg, state=state, control_version=control_version(db, run_id, state), spendable_usd="0" if state.get("disputes") else format(cash - reserve, "f"),
                    pending_settlement_usd=format(sum((Decimal(r["amount"]) for r in state["receivables"]), Decimal(0)), "f"),
                    valuation="Open shares are unmarked; cash changes alone are not portfolio returns.")
-        out["entry_capacity"] = run_entry_capacity(db, run_id, cfg, state, out["spendable_usd"])
+        out["entry_approvals"], out["entry_capacity"] = run_entry_capacity(db, run_id, cfg, state, out["spendable_usd"])
         out["settlement_scenarios"] = settlement_scenarios(state)
         out["observation_coverage"] = observation_coverage(db, run_id, cfg["source"])
         for key, predicate in (("last_observation", "kind='observed'"),

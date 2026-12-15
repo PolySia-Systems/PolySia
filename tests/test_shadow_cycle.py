@@ -107,6 +107,7 @@ class ShadowCycle(unittest.TestCase):
                                  ("run_spendable", "3.00", 1))
                 self.assertEqual(observe(run, event("approve")), "recorded")
                 held = report(run, export=True)
+                self.assertEqual(held["entry_approvals"], len(held["intents"]))
                 self.assertEqual(held["entry_capacity"]["hold"], "pending")
                 self.assertEqual(held["entry_capacity"]["remaining_approvals"], initial["remaining_approvals"] - 1)
                 self.assertEqual(Decimal(held["state"]["reserved"]), Decimal("2.02"))

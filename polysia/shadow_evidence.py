@@ -142,6 +142,7 @@ class Delivery(BaseModel, strict=True, extra="forbid", hide_input_in_errors=True
 class SourceTrade(Delivery):
     """Complete leader trade required for a purchase or a later-sale strategy."""
 
+    event_id: Annotated[str, Field(pattern=r"^[1-9][0-9]{0,30}$")] = None
     side: Literal["BUY", "SELL"]
     price: SourcePrice
     shares: SourceShares

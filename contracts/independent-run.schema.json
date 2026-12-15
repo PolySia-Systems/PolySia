@@ -517,6 +517,7 @@
         "spendable_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
         "pending_settlement_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
         "valuation": {"type": "string", "minLength": 1},
+        "entry_approvals": {"type": "integer", "minimum": 0, "description": "Lifetime count charged to the applicable entry limit at this snapshot, including reservations."},
         "entry_capacity": {
           "allOf": [
             {"$ref": "entry-capacity-v1.schema.json"},
@@ -584,6 +585,7 @@
         "spendable_usd",
         "pending_settlement_usd",
         "valuation",
+        "entry_approvals",
         "entry_capacity",
         "settlement_scenarios",
         "observation_coverage",

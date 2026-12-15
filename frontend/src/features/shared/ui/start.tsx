@@ -1,3 +1,4 @@
+import { Exposure } from "./exposure"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { ExactEvidence } from "@/financial/report"
@@ -229,16 +230,24 @@ export function Start({
           <p>Account {reviewed.review.shared_account_id}</p>
           {Object.entries(reviewed.review.members).map(([id, m]) => (
             <p key={id}>
-              {m.name} · revision {m.revision} · {m.entry_usd} USD per entry · {id}
+              {m.name} · revision {m.revision} · {m.entry_usd} USD per entry · {id} · {m.leader}
             </p>
           ))}
           <p>
             {reviewed.review.leaders === 1
               ? "Both members follow one wallet. They can compete for the same outcome."
               : "Different wallets can still share event risk."}{" "}
-            Future holdings are unknown. An outcome cap cannot limit the entire event.
           </p>
-          {forward ? (
+          {reviewed.review.asset_cap_usd && (
+            <p>
+              Limit per outcome · {reviewed.review.asset_cap_usd} simulated USD. Separate outcomes
+              in one event do not share this limit.
+            </p>
+          )}
+          <Exposure risk={reviewed.review.exposure} />
+          {reviewed.review.existing ? (
+            <p>This ID already exists. Inspect the current account and its commitments.</p>
+          ) : forward ? (
             <p>
               Both members start paused. Monitoring starts off. This account needs{" "}
               {reviewed.review.leaders} of 2 readers.{" "}
@@ -258,7 +267,11 @@ export function Start({
           )}
           {stale && <Alert>Saved drafts changed. Review the current revisions.</Alert>}
           <div className="flex gap-2 flex-wrap">
-            {s.found ? (
+            {reviewed.review.existing ? (
+              <Button onClick={() => open(reviewed.review.shared_account_id)}>
+                Inspect existing account
+              </Button>
+            ) : s.found ? (
               <Button onClick={() => open(s.found!)}>Open verified account</Button>
             ) : (
               <Button

@@ -1,3 +1,4 @@
+import { Exposure } from "./exposure"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -161,6 +162,7 @@ export function Detail({
           )}
         </div>
       </section>
+      <Exposure risk={run.exposure} />
       {state.pending && (
         <div>
           <strong>
@@ -253,7 +255,7 @@ export function Detail({
                   <p>
                     Outcome {asset} · {lot.shares} shares · Cost basis {lot.cost_basis_usd} USD
                   </p>
-                  <p>Condition {lot.condition ?? "unknown"} · Event overlap unknown</p>
+                  <p>Condition {lot.condition ?? "unknown"}</p>
                   <ExactEvidence value={lot} title="Payout and settlement evidence" />
                 </div>
               ))}
@@ -328,7 +330,10 @@ export function Detail({
                   </p>
                 )}
                 {row.financial_effect === "reserve" && (
-                  <p>Reserved {row.reserve_usd} simulated USD. No fill yet.</p>
+                  <p>
+                    Reserved {row.reserve_usd} simulated USD at approval. A match is a separate
+                    posting.
+                  </p>
                 )}
                 {source && (
                   <p>

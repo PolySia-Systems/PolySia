@@ -200,6 +200,7 @@ test("retain verified cash and focus when evidence, dates or the connection fail
               restricted_return_usd: "0",
             },
           }
+        current.entry_approvals = current.config.capacity.max_intents - remaining
         current.spendable_usd = amount
         Object.assign(current.entry_capacity, {
           spendable_usd: amount,
@@ -303,6 +304,11 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
   await expect(page.getByText(/Check the Replay JSON/)).toBeVisible()
   await page.locator("textarea").fill(JSON.stringify([event, event]))
   await button("Review shared simulation").click()
+  const exposure = page.getByRole("region", { name: "Shared exposure" })
+  await expect(exposure).toContainText("Supplied tape only")
+  await expect(exposure).toContainText("Event overlap unknown")
+  await expect(exposure).toContainText("Next possible entry · 4.00 simulated USD")
+  await expect(exposure).toContainText("Held cost 0 · Reserved 0")
   await button("Start Replay").click()
   for (const n of [1, 2]) {
     await expect(button("Check account")).toBeEnabled()
@@ -327,6 +333,32 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
   await expect(page.getByText(/verified · approved/)).toBeVisible()
   expect(steps).toHaveLength(1)
   await expect(page.getByText("Match pending", { exact: true })).toBeVisible()
+  const pending = await (
+    await page.request.get("/api/joint-report", { params: { shared_account_id: account } })
+  ).json()
+  await expect(exposure).toContainText(
+    "Reserved " + pending.state.pending.reserve_usd + " simulated USD"
+  )
+  await expect(exposure).not.toContainText("Next possible entry")
+  const headers = { origin: new URL(page.url()).origin, ...witness }
+  const reviewed = {
+    shared_account_id: account,
+    version: pending.state.journal[0].expected_version,
+  }
+  const stale = await page.request.post("/api/joint-pause", {
+    headers,
+    data: { ...reviewed, member: pending.state.pending.member },
+  })
+  expect(stale.status()).toBe(409)
+  const reused = await page.request.post("/api/joint-step", {
+    headers,
+    data: { ...reviewed, version: pending.version, step_id: steps[0] },
+  })
+  expect(reused.status()).toBe(409)
+  const unchanged = await (
+    await page.request.get("/api/joint-report", { params: { shared_account_id: account }, headers })
+  ).json()
+  expect(unchanged).toEqual(pending)
   await button("Advance one step").click()
   await expect(page.getByText(/verified · matched/)).toBeVisible({ timeout: 56000 })
   expect(new Set(steps).size).toBe(2)
@@ -352,6 +384,41 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
   await expect(page.getByText("Account " + account, { exact: true })).toBeVisible()
   await expect(page.getByText(/#2 · matched/)).toBeVisible()
   expect(steps).toHaveLength(2)
+  const read = async () =>
+    await (
+      await page.request.get("/api/joint-report", {
+        params: { shared_account_id: account },
+        headers,
+      })
+    ).json()
+  await button("Advance one step").click()
+  await expect(page.getByText(/verified · approved/)).toBeVisible()
+  const next = await read()
+  expect(next.state.pending.member).not.toBe(pending.state.pending.member)
+  expect(next.state.journal[2].event_index).toBe(0)
+  const approval = page
+    .locator("details")
+    .filter({ has: page.locator("summary").filter({ hasText: "#3 · approved" }) })
+  await approval.locator("summary").first().click()
+  await expect(
+    approval.getByText("Member " + next.state.pending.member, { exact: true })
+  ).toBeVisible()
+  await expect(
+    approval.getByText("Observation " + event.id + " · Asset " + event.asset, { exact: false })
+  ).toBeVisible()
+  await button("Advance one step").click()
+  await expect(page.getByText(/verified · matched/)).toBeVisible()
+  const done = await read()
+  expect(done.finished).toBe(true)
+  expect(done.state.journal.map((row: { step_id: string }) => row.step_id)).toEqual(steps)
+  const terminal = await page.request.post("/api/joint-step", {
+    headers,
+    data: { shared_account_id: account, version: done.version, step_id: crypto.randomUUID() },
+  })
+  const receipt = await terminal.json()
+  expect(receipt.outcome).toBe("unchanged")
+  expect(receipt.current).toEqual(done)
+  expect(await read()).toEqual(done)
 })
 
 test("interrupted watch changes and re-add retain independent records", async ({ page }) => {
@@ -436,6 +503,10 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
     await button("Forward & Replay").click()
     await page.getByLabel("Shared account ID").fill(id)
     await button("Open account").click()
+    const risk = page.getByRole("region", { name: "Shared exposure" })
+    await expect(risk).toContainText("Event 47008 · 2 outcomes with shared event risk")
+    await expect(risk).toContainText("Combined held cost " + report.exposure.events[0].held_usd)
+    await expect(risk).toContainText(suffix === 1 ? "Public observations" : "Supplied tape only")
     const decision = (n: number) =>
       page
         .locator("details")
@@ -467,7 +538,7 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
       "8021",
       "8021",
     ])
-    for (const variant of ["other order", "wrong index", "missing origin"]) {
+    for (const variant of ["other order", "wrong index", "missing origin", "ambiguous origin"]) {
       await page.route(
         "**/api/joint-report?*",
         async (route) => {
@@ -478,7 +549,10 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
             rows[0].event_index = 1
             rows[2].event_index = 0
           } else if (variant === "wrong index") rows[0].event_index = 1
-          else rows[1].order.id = "060f9b9e-6cc0-402a-a480-6f138a3d3292"
+          else if (variant === "ambiguous origin") {
+            const events = json.request.events ?? json.state.observations
+            events.push({ ...events[0], asset: "8025" })
+          } else rows[1].order.id = "060f9b9e-6cc0-402a-a480-6f138a3d3292"
           await route.fulfill({ json })
         },
         { times: 1 }
@@ -586,4 +660,101 @@ test("an overwritten save is identifiable after closing every tab", async ({
   expect(writes).toBe(1)
   expect(await (await request.get("/api/workspace")).json()).toEqual(before)
   await fresh.close()
+})
+
+test("competing controls distinguish a committed request from the later state", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const headers = { origin: new URL(baseURL!).origin, connection: "close" }
+  const linked = (await (await request.get("/api/workspace")).json()).linked_runs
+  const run = linked.find(
+    (link: { draft_id: string }) => link.draft_id === "550abb4a-116e-49b6-9f8b-b47e7987e921"
+  ).run_id
+  async function snapshot() {
+    return (await request.get("/api/run-export", { params: { run }, headers })).json()
+  }
+  async function peer(action: string, control_version: string) {
+    return request.post("/api/" + action, { headers, data: { run, control_version } })
+  }
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const press = async (name: string) => {
+    await button(name).click()
+    await expect(page.getByText("Run " + run + " · 2.000400 simulated USD available")).toBeVisible()
+    await button("Confirm · " + name).click()
+  }
+  const initial = await snapshot()
+  expect(initial.state.supervised).toBe(true)
+  expect(initial.entry_approvals).toBe(initial.intents.length)
+  expect((await (await peer("supervise", initial.control_version)).json()).outcome).toBe(
+    "unchanged"
+  )
+  await page.goto("/?tool=independent")
+  await page.locator("#row-" + run).click()
+  let variant = "lost"
+  const sent: string[] = []
+  await page.route(/\/api\/(pause|resume|unsupervise|supervise)$/, async (route) => {
+    const action = new URL(route.request().url()).pathname.split("/").at(-1)!
+    sent.push(action)
+    const data = route.request().postDataJSON()
+    expect(data.run).toBe(run)
+    const response = await route.fetch({
+      headers: { ...route.request().headers(), connection: "close" },
+      maxRetries: 0,
+    })
+    expect(response.status()).toBe(200)
+    if (variant === "lost") return route.abort("connectionreset")
+    const json = await response.json()
+    expect(json.outcome).toBe("committed")
+    if (variant === "wrong effect") {
+      expect(action).toBe("resume")
+      json.current.state.paused = true
+      json.current.entry_capacity.hold = "paused"
+    }
+    if (variant === "wrong capacity") json.current.entry_capacity.cash_allowances = 1
+    if (variant === "later") {
+      const later = await peer("pause", json.control_version)
+      expect(later.status()).toBe(200)
+      json.current = (await later.json()).current
+    }
+    if (variant === "missing") json.current = null
+    await route.fulfill({ json })
+  })
+  await press("Pause entries")
+  await expect(page.getByText(/Reply interrupted. The current state alone/)).toBeVisible()
+  const paused = await snapshot()
+  expect(paused.state.paused).toBe(true)
+  expect((await peer("resume", initial.control_version)).status()).toBe(409)
+  expect(await snapshot().then((v) => v.control_version)).toBe(paused.control_version)
+  variant = "wrong effect"
+  await press("Resume entries")
+  await expect(button("Pause entries")).toBeEnabled()
+  await expect(page.getByText(/Reply interrupted. The current state alone/)).toBeVisible()
+  variant = "wrong capacity"
+  await press("Pause entries")
+  await expect(button("Resume entries")).toBeEnabled()
+  await expect(page.getByText(/Reply interrupted. The current state alone/)).toBeVisible()
+  variant = "later"
+  await press("Resume entries")
+  await expect(page.getByText(/A later control is visible/)).toBeVisible()
+  await expect(button("Resume entries")).toBeEnabled()
+  variant = "missing"
+  await press("Stop supervised reading")
+  await expect(page.getByText(/No snapshot in receipt/)).toBeVisible()
+  const stopped = await snapshot()
+  expect(stopped.state.supervised).toBe(false)
+  expect(stopped.state.paused).toBe(true)
+  variant = "ok"
+  await press("Start supervised reading")
+  await expect(button("Stop supervised reading")).toBeEnabled()
+  await expect(button("Resume entries")).toBeEnabled()
+  await press("Resume entries")
+  await expect(button("Pause entries")).toBeEnabled()
+  const end = await snapshot()
+  expect(end.state.supervised).toBe(true)
+  expect(end.intents).toEqual(initial.intents)
+  expect(end.state.cash).toBe(initial.state.cash)
+  expect(end.state.reserved).toBe(initial.state.reserved)
+  expect(sent).toEqual(["pause", "resume", "pause", "resume", "unsupervise", "supervise", "resume"])
 })
