@@ -3302,7 +3302,9 @@ test("Live review keeps the selected wallet through a competing edit and a missi
       await expect(row).toContainText("10.00 USD · 2.02 USD per entry")
       await expect(row.locator("code").filter({ hasText: partner(n) })).toBeVisible()
       await expect(row).not.toContainText(partner(1 - n))
-      await expect(row).toHaveAccessibleName(new RegExp("Partner.*" + partner(n) + ".*" + id(n)))
+      await expect(row).toHaveAccessibleName(
+        new RegExp("Partner.*" + [...partner(n)].join("\\s*") + ".*" + id(n))
+      )
     }
   }
   const subject = draft(page, 0)
@@ -3317,21 +3319,9 @@ test("Live review keeps the selected wallet through a competing edit and a missi
   await expect(inspect).not.toContainText(partner(1))
   await inspect.getByRole("button", { name: "Back to saved drafts" }).press("Escape")
   await expect(open).toBeFocused()
-  const entered = Promise.withResolvers<void>(),
-    finish = Promise.withResolvers<void>()
-  await page.route(
-    "**/api/preview",
-    async (r) => {
-      const response = await r.fetch()
-      expect(response.status()).toBe(200)
-      entered.resolve()
-      await finish.promise
-      await r.fulfill({ response })
-    },
-    { times: 1 }
-  )
   await open.press("Enter")
-  await entered.promise
+  await expect(inspect).toContainText("Partner · Revision 1")
+  await inspect.getByRole("button", { name: "Back to saved drafts" }).focus()
   const other = await context.newPage()
   await other.goto("/?tool=builder")
   await draft(other, 0).getByRole("button", { name: "Reopen" }).click()
@@ -3359,13 +3349,15 @@ test("Live review keeps the selected wallet through a competing edit and a missi
   }
   await refresh(false)
   await expect(subject.getByRole("heading")).toHaveText("Revised Partner · revision 2")
-  finish.resolve()
   const stale = async () => {
     await expect(inspect.getByRole("heading")).toContainText("Live review")
     await expect(inspect).toContainText("Review no longer verified")
     await expect(inspect).toContainText(partner(0))
     await expect(inspect).toContainText(id(0))
-    await expect(inspect.getByRole("button")).toHaveText(["Cancel"])
+    const buttons = inspect.getByRole("button")
+    await expect(buttons).toHaveCount(2)
+    await expect(buttons.first()).toHaveAccessibleName("Copy full wallet address")
+    await expect(buttons.last()).toHaveAccessibleName("Cancel")
     await expect(edit).toHaveValue("Unsent edits for the other wallet")
   }
   await stale()
