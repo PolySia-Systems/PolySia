@@ -696,6 +696,11 @@ test("disconnected operator fixture recovers a request and verifies a private tr
   baseURL,
   request,
 }) => {
+  const initial = await request.get("/api/read-limits")
+  expect(initial.status()).toBe(200)
+  const totals = (await initial.json()).routes.find(
+    (row: { route: string }) => row.route === "restriction"
+  )
   const id = "c60af032".repeat(4),
     target = "a7d44e23".repeat(5)
   const offer = await (await request.get("/api/release-status")).json()
@@ -736,8 +741,8 @@ test("disconnected operator fixture recovers a request and verifies a private tr
       route: "restriction",
       successes: 1,
       attempts: 1,
-      total_starts: 1,
-      total_outcomes: 1,
+      total_starts: (totals?.total_starts ?? 0) + 1,
+      total_outcomes: (totals?.total_outcomes ?? 0) + 1,
     })
   )
   expect(diagnosticBytes).not.toMatch(
@@ -937,19 +942,16 @@ test("scoped account sections reject swapped balances and recover without a new 
     if (width === 1280 || width === 1366) {
       const links = page.getByRole("navigation", { name: "Workspace" }).getByRole("button")
       await expect(links).toHaveCount(8)
-      const band = [
+      const rail = page.getByRole("navigation", { name: "Workspace" })
+      await expect(rail).toBeInViewport({ ratio: 1 })
+      const main = await page.getByRole("main").boundingBox()
+      const left = await rail.boundingBox()
+      expect(left!.x + left!.width).toBeLessThanOrEqual(main!.x)
+      for (const control of [
         ...(await links.all()),
         page.getByRole("combobox", { name: "Appearance for this tab" }),
-      ]
-      const rects = await Promise.all(
-        band.map((el) =>
-          el.evaluate((n) => {
-            const b = n.getBoundingClientRect()
-            return [b.top, b.bottom]
-          })
-        )
-      )
-      expect(Math.max(...rects.map((r) => r[0]))).toBeLessThan(Math.min(...rects.map((r) => r[1])))
+      ])
+        await expect(control).toBeInViewport({ ratio: 1 })
       for (const row of await orders.getByRole("row").all())
         await expect(row).toBeInViewport({ ratio: 1 })
     }
