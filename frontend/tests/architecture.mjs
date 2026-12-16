@@ -92,6 +92,8 @@ test("features can move views and share navigation while peer, history and hook 
   assert.match(factory.log, /forbid-elements/)
   for (const code of [
     'export const Body = <div role="button">Open</div>',
+    'import {createElement as make} from "react";export const Body=make("div",{role:"button",tabIndex:0,onClick:()=>undefined},"Open")',
+    'const controls={Action:"button"} as const;export const Body=<controls.Action type="button">Open</controls.Action>',
     'const Local = "button";export const Body = <Local/>',
     'const Local = ("button" as const);export const Body = <Local/>',
     'import React from "react";const {createElement: make}=React;export const Body=make("button")',
@@ -305,9 +307,9 @@ function checkControls(tree, file) {
   }
   const name = (node) => {
     node = unwrap(node)
-    if (node?.type === "MemberExpression") {
+    if (node?.type === "MemberExpression" || node?.type === "JSXMemberExpression") {
       const key = node.property.expression ?? node.property
-      return factories.has(key.value) ? key.value : undefined
+      return factories.has(key.value) ? key.value : aliases.get(node.object.value + "." + key.value)
     }
     return node?.type === "Identifier" ? (aliases.get(node.value) ?? node.value) : node?.value
   }
@@ -316,7 +318,13 @@ function checkControls(tree, file) {
     if (node.type === "ImportSpecifier" && node.imported)
       aliases.set(node.local.value, node.imported.value)
     if (node.type === "VariableDeclarator") {
-      if (node.id.type === "Identifier") aliases.set(node.id.value, name(node.init))
+      if (node.id.type === "Identifier") {
+        const value = unwrap(node.init)
+        aliases.set(node.id.value, name(value))
+        if (value?.type === "ObjectExpression")
+          for (const prop of value.properties)
+            if (prop.key) aliases.set(node.id.value + "." + prop.key.value, name(prop.value))
+      }
       if (node.id.type === "ObjectPattern") {
         for (const prop of node.id.properties)
           if (factories.has(prop.key?.value))
@@ -325,7 +333,7 @@ function checkControls(tree, file) {
     }
     if (node.type === "JSXOpeningElement") {
       const tag = node.name.value
-      if (/^[A-Z_$]/.test(tag) && aliases.has(tag))
+      if (node.name.type === "JSXMemberExpression" || (/^[A-Z_$]/.test(tag) && aliases.has(tag)))
         assert.ok(!covered.has(name(node.name)), "shared control " + file)
       if (/^[a-z]/.test(tag)) {
         const role = node.attributes.find((a) => a.name?.value === "role")?.value
@@ -334,6 +342,12 @@ function checkControls(tree, file) {
     }
     if (node.type === "CallExpression" && factories.has(name(node.callee))) {
       const tag = node.arguments[0]?.expression
+      const props = unwrap(node.arguments[1]?.expression)
+      if (props?.type === "ObjectExpression") {
+        for (const prop of props.properties)
+          if (prop.key?.value === "role")
+            assert.ok(!roles.has(name(prop.value)), "shared control " + file)
+      }
       // Literal createElement is already checked by Oxlint. Dynamic tag factories
       // cannot prove that the caller supplied a structural element. Use JSX or a component.
       if (node.callee.value !== "createElement" || tag?.type !== "StringLiteral") {

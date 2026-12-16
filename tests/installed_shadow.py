@@ -169,6 +169,7 @@ def shared_evidence():
             joint_forward.poll(forward, generation)
         finally:
             joint_forward.subscribe(forward, False)
+    terminal_history(members)
     reviewed(joint_shadow.create, replay, members, "10.00", CLOCK, list(reversed(feed.values())))
     for _ in range(4):
         joint_shadow.advance(replay)
@@ -243,9 +244,51 @@ def fractional_exposure():
     buy = trade(10, "BUY", leader, CLOCK + 1000, "3.01", "8080")
     buy.update(price="0.3333", event_id="47010")
     buy["book"].update(ask="0.3333", tick="0.0001")
-    sale = dict(trade(11, "SELL", leader, CLOCK + 2000, "2.01", "8080"), event_id="47010")
+    sale = dict(trade(11, "SELL", leader, CLOCK + 201_000, "2.01", "8080"), event_id="47010")
     reviewed(joint_shadow.create, account, members, "10.00", CLOCK, [buy, sale])
     for step in ("approved", "matched", "approved", "matched"):
         assert joint_shadow.advance(account) == step
     result = joint_shadow.report(account)
     assert result["exposure"]["events"][0]["held_usd"] == "0.3366332225913621262458471761"
+
+
+def terminal_history(members):
+    """Two members share an outcome. Keep each historical settlement boundary observable."""
+    from uuid import UUID
+    from tests.test_joint_forward import trade
+    from tests.research_fixture import reviewed
+    from polysia import joint_forward, joint_shadow
+
+    if not database_enabled("POLYSIA_SHADOW_TEST_DB"):
+        raise RuntimeError("Require isolated nontrading QA.")
+    account = UUID("9a0a9c11-30ba-426f-8fd9-2424b6c50005")
+    first, second = ("0x" + ("e03" + str(n)) * 10 for n in range(2))
+    feed = {}
+
+    async def read(cfg, *_):
+        return feed.get(cfg["leader"], []), False, clock.return_value, {}
+
+    with patch.object(joint_forward, "now_ms", return_value=CLOCK) as clock, \
+            patch.object(shadow_store, "now_ms", return_value=CLOCK), \
+            patch("polysia.shadow_public.fetch", side_effect=read):
+        reviewed(joint_forward.create, account, members, "10.00", "10.00")
+        generation = joint_forward.subscribe(account, True)["generation"]
+        try:
+            for key, _ in members:
+                joint_shadow.control(account, "resume", key)
+            clock.return_value = CLOCK + 10_001
+            feed = {w: [trade(50, "BUY", w, clock.return_value, "8", "8075")] for w in (first, second)}
+            joint_forward.poll(account, generation)
+            for offset, leader, payout in ((190_000, first, "1"), (251_000, None, None),
+                                           (86_651_000, second, "0")):
+                clock.return_value = CLOCK + offset
+                feed = {}
+                if leader:
+                    event = trade(51, "SELL", leader, clock.return_value, "1", "8075")
+                    feed[leader] = [dict(event, id="resolution:8075", side="RESOLVE", payout=payout, book=None)]
+                joint_forward.poll(account, generation)
+        finally:
+            joint_forward.subscribe(account, False)
+    rows = joint_shadow.report(account)["state"]["journal"]
+    assert [r["financial_effect"] for r in rows if r["financial_effect"] != "none"] == [
+        "reserve", "match", "reserve", "match", "resolve", "return", "return", "dispute"]

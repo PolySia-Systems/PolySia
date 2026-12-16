@@ -1,4 +1,5 @@
 import { test, expect, type Page, type Request } from "@playwright/test"
+import { status200 as periodSchema } from "../src/generated/checks/jointPeriod.validator.js"
 import { AxeBuilder } from "@axe-core/playwright"
 
 async function independentDownload(page: Page, scope: "lifetime" | "period") {
@@ -130,9 +131,17 @@ test("a partial purchase remains visible through resize and a canceled monitorin
   await expect(row.or(next).first()).toBeVisible()
   while (!(await row.count()) && (await next.isEnabled())) {
     const response = page.waitForResponse((r) => r.url().includes("/api/joint-list?"))
-    await next.click()
+    await page.keyboard.press("Tab")
+    await page.keyboard.press("Tab")
+    await expect(next).toBeFocused()
+    await page.keyboard.press("Enter")
     expect((await response).status()).toBe(200)
     await expect(page.getByText("Reading accounts…")).toHaveCount(0)
+    await expect(page.getByRole("status").filter({ hasText: /matching accounts/ })).toBeFocused()
+    if (await row.count()) {
+      await page.keyboard.press("Tab")
+      await expect(row).toBeFocused()
+    }
   }
   await expect(row).toContainText("Monitoring off")
   await row.press("Enter")
@@ -1212,17 +1221,45 @@ test("the approved order, holding, permission and cumulative period must have in
     await page.request.get("/api/joint-period", { params: { ...params, from: day, through: day } })
   ).json()
   expect(quiet.period.decisions).toEqual([])
-  for (const failure of ["return", "fees"]) {
+  for (const failure of [
+    "return",
+    "fees",
+    "units",
+    "purchase",
+    "asset fee",
+    "settlement",
+    "missing",
+    "foreign",
+    "equal units",
+    "receivable",
+  ]) {
     const wrong = structuredClone(quiet)
-    for (const balance of [wrong.period.opening, wrong.period.closing]) {
-      const member = balance.members[good.state.journal[1].member]
-      if (failure === "return") member.returned_usd = balance.returned_usd = "1.00"
-      else member.fees_usd = balance.fees_usd = "0.000000"
-      member.available_usd =
-        balance.cash_usd =
-        balance.spendable_usd =
-          failure === "return" ? "9.030500" : "8.050000"
-    }
+    const { opening, closing } = wrong.period
+    const key = good.state.journal[1].member
+    const member = closing.members[key]
+    const assets = member.assets
+    const lot = assets["8090"]
+    if (failure === "units") lot.open_units = "7.00"
+    if (failure === "purchase") opening.members[key].assets["8090"].purchase_cost_usd = "3.00"
+    if (failure === "asset fee") lot.fees_usd = "0.00"
+    if (failure === "settlement") lot.settlement = "returned"
+    if (failure === "missing") delete assets["8090"]
+    if (failure === "foreign") assets["12345"] = lot
+    if (failure === "equal units")
+      opening.members[key].assets["8090"].open_units = lot.open_units = "7.00"
+    if (failure === "receivable")
+      lot.receivable_usd = member.receivable_usd = closing.receivable_usd = "1.00"
+    if (failure === "return" || failure === "fees")
+      for (const balance of [opening, closing]) {
+        const member = balance.members[good.state.journal[1].member]
+        if (failure === "return") member.returned_usd = balance.returned_usd = "1.00"
+        else member.fees_usd = balance.fees_usd = "0.000000"
+        member.available_usd =
+          balance.cash_usd =
+          balance.spendable_usd =
+            failure === "return" ? "9.030500" : "8.050000"
+      }
+    expect(periodSchema(wrong), failure).toBe(true)
     await page.route("**/api/joint-period?*", (route) => route.fulfill({ json: wrong }), {
       times: 1,
     })
@@ -1232,14 +1269,69 @@ test("the approved order, holding, permission and cumulative period must have in
     await expect(page.getByText(/Showing the last verified period below/)).toBeVisible()
     expect(await download("period")).toEqual(previous)
   }
+  const recovered = page.waitForResponse((r) => r.url().includes("/api/joint-period?"))
   await button("Retry").click()
+  const fresh = await (await recovered).json()
   await expect(page.getByText(/Showing the last verified period below/)).toHaveCount(0)
+  expect(fresh.period.closing).toEqual(quiet.period.closing)
+  expect(await download("period")).toEqual(fresh)
   await page.context().setOffline(true)
   await button("Back to shared accounts").click()
   await expect(page.getByText(/Account states may be out of date/)).toBeVisible()
   await page.context().setOffline(false)
   expect(writes).toEqual([])
 })
+
+for (const [suffix, asset, expected] of [
+  [
+    "4",
+    "8080",
+    [
+      ["3.01", "unresolved", "0", "0"],
+      ["1.00", "unresolved", "0", "0"],
+    ],
+  ],
+  [
+    "5",
+    "8075",
+    [
+      ["0", "awaiting_return", "4.00", "0"],
+      ["0", "returned", "0", "4.00"],
+      ["0", "disputed", "0", "4.00"],
+    ],
+  ],
+] as const) {
+  test("historical shared assets survive subsequent postings · " + asset, async ({ page }) => {
+    const id = "9a0a9c11-30ba-426f-8fd9-2424b6c5000" + suffix
+    const button = (name: string) => page.getByRole("button", { name, exact: true })
+    await page.goto("/?tool=shared")
+    await page.getByLabel("Shared account ID").fill(id)
+    await button("Open account").click()
+    let last
+    for (const [i, values] of expected.entries()) {
+      for (const key of ["from", "through"])
+        await page.locator("input[name=" + key + "]").fill("2026-12-" + (13 + i))
+      const read = page.waitForResponse((r) => r.url().includes("/api/joint-period?"))
+      await button("Show period").click()
+      const current = await (await read).json()
+      expect(periodSchema(current)).toBe(true)
+      if (last) expect(current.period.opening).toEqual(last)
+      last = current.period.closing
+      const members = Object.keys(last.members).filter((k) => last.members[k].assets[asset])
+      expect(members).toHaveLength(suffix === "4" ? 1 : 2)
+      for (const key of members) {
+        const lot = last.members[key].assets[asset]
+        expect([lot.open_units, lot.settlement, lot.receivable_usd, lot.returned_usd]).toEqual(
+          values
+        )
+      }
+      const file = page.waitForEvent("download")
+      await button("Download shared-period JSON").click()
+      const { readFile } = await import("node:fs/promises")
+      expect(JSON.parse(await readFile(await (await file).path(), "utf8"))).toEqual(current)
+    }
+  })
+}
 
 test("a fractional cost must agree with the recorded partial sale down to its last place", async ({
   page,

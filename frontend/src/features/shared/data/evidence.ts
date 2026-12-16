@@ -226,16 +226,50 @@ function verifiedPermissions(state: Account["state"]) {
   })
 }
 
-function postedByMember(run: Account) {
-  const members = new Map(Object.keys(run.config.members).map((key) => [key, postedFlows()]))
+type PeriodAsset = import("@/generated/api/types.gen").PeriodAsset
+type Reconciled = Extract<Period["period"], { status: "reconciled" }>
+type Position = {
+  units: bigint
+  cost: bigint
+  fees: bigint
+  receivable: bigint
+  returned: bigint
+  settlement: PeriodAsset["settlement"]
+  settled?: bigint
+}
+type Member = ReturnType<typeof postedFlows> & { assets: Map<string, Position> }
+
+function postedByMember(run: Account, interval?: { period: Reconciled; start: number }) {
+  const members = new Map<string, Member>(
+    Object.keys(run.config.members).map((key) => [key, { ...postedFlows(), assets: new Map() }])
+  )
   const total = postedFlows()
   const cash = () => total.cash(run.request.starting_cash_usd)
-  // Only a complete history can witness an opening approval or the current lot.
-  // A dated window can begin between approval and execution.
-  const lots = new Map<string, bigint>()
   const seen = new Set<string>()
   let pending: Reservation | undefined
-  for (const row of run.state.journal) {
+  let disputed = false
+  // Inspect the same validated postings before each UTC boundary. An older export
+  // stops at its own sequence even if a later disposition has since arrived.
+  const boundaries = interval
+    ? [
+        { at: interval.start, balance: interval.period.opening },
+        { at: interval.period.end_exclusive_ms, balance: interval.period.closing },
+      ]
+    : []
+  function checkThrough(index: number, time: number) {
+    while (
+      boundaries.length &&
+      (index === interval?.period.journal_through_seq || time >= boundaries[0].at)
+    ) {
+      const { at, balance } = boundaries.shift()!
+      if (!consistentBoundary(run, balance, at, members, pending, disputed)) return false
+    }
+    return true
+  }
+  let previous = run.request.start_ms
+  for (const [index, row] of run.state.journal.entries()) {
+    if (row.booked_ms < previous || !checkThrough(index, row.booked_ms)) return
+    previous = row.booked_ms
     if (row.financial_effect === "reserve") {
       if (pending || seen.has(row.intent_id) || !members.has(row.member)) return
       seen.add(row.intent_id)
@@ -244,6 +278,42 @@ function postedByMember(run: Account) {
     if ("order" in row) {
       if (!approved(pending, row) || exact(row.cash_before_usd) !== cash()) return
       pending = undefined
+    }
+    if (row.financial_effect === "resolve") {
+      const event =
+        "events" in run.request
+          ? run.request.events[row.event_index]
+          : "observations" in run.state
+            ? run.state.observations[row.event_index]
+            : undefined
+      if (
+        event?.side !== "RESOLVE" ||
+        event.id !== row.source_id ||
+        event.received_ms !== row.received_ms ||
+        exact(event.payout) !== exact(run.state.terminal[event.asset]?.payout)
+      )
+        return
+      for (const member of members.values()) {
+        const position = member.assets.get(event.asset)
+        if (!position) continue
+        const value = position.units * exact(event.payout)
+        if (position.settlement !== "unresolved" || value % unit) return
+        position.settled = position.units
+        position.units = 0n
+        position.receivable = value / unit
+        position.settlement = "awaiting_return"
+      }
+    }
+    if (row.financial_effect === "dispute") {
+      disputed = true
+      let restricted = 0n
+      for (const member of members.values()) {
+        const position = member.assets.get(row.asset)
+        if (!position) continue
+        position.settlement = "disputed"
+        restricted += position.returned
+      }
+      if (restricted !== exact(row.restricted_return_usd)) return
     }
     if (row.financial_effect !== "match" && row.financial_effect !== "return") continue
     const part = members.get(row.member)
@@ -254,15 +324,15 @@ function postedByMember(run: Account) {
       const { asset, size, limit, side } = row.order
       const lot = run.state.members[row.member]?.lots[asset]
       if (!lot) return
-      const key = row.member + ":" + asset
       const depth = "ask_before" in row ? exact(row.ask_before) : exact(row.bid_before)
       const remaining = "ask_after" in row ? exact(row.ask_after) : exact(row.bid_after)
       if (depth !== remaining + filled) return
+      const fee = exact(row.fee_usd)
       if (side === "BUY") {
         const gross = (exact(limit) * exact(size)) / unit
-        const debit = exact(row.gross_usd) + exact(row.fee_usd)
+        const debit = exact(row.gross_usd) + fee
         if (
-          lots.has(key) ||
+          part.assets.has(asset) ||
           !validFee(gross, exact(row.reserve_usd) - gross) ||
           debit > exact(row.reserve_usd) ||
           exact(lot.acquired_shares) !== filled ||
@@ -270,39 +340,58 @@ function postedByMember(run: Account) {
           lot.entered_ms !== row.received_ms
         )
           return
-        lots.set(key, filled)
+        part.assets.set(asset, {
+          units: filled,
+          cost: debit,
+          fees: fee,
+          receivable: 0n,
+          returned: 0n,
+          settlement: "unresolved",
+        })
       } else {
-        const held = lots.get(key)
-        if (held === undefined || held !== exact(size)) return
-        lots.set(key, held - filled)
+        const position = part.assets.get(asset)
+        if (!position || position.settlement !== "unresolved" || position.units !== exact(size))
+          return
+        position.units -= filled
+        position.fees += fee
       }
-      total.match(row.order.side, row)
-      part.match(row.order.side, row)
+      total.match(side, row)
+      part.match(side, row)
       if (cash() !== exact(row.cash_after_usd)) return
     } else {
+      const position = part.assets.get(row.asset)
+      if (
+        !position ||
+        position.settlement !== "awaiting_return" ||
+        position.receivable !== exact(row.returned_usd)
+      )
+        return
+      position.returned = position.receivable
+      position.receivable = 0n
+      position.settlement = "returned"
       total.returned(row.returned_usd)
       part.returned(row.returned_usd)
     }
   }
+  if (!checkThrough(run.state.journal.length, Infinity)) return
   if (run.state.pending ? !approved(pending, run.state.pending) : !!pending) return
   for (const [member, record] of Object.entries(run.state.members)) {
+    const positions = members.get(member)?.assets
+    if (!positions || positions.size !== Object.keys(record.lots).length) return
     for (const [asset, lot] of Object.entries(record.lots)) {
-      const key = member + ":" + asset
-      const held = lots.get(key)
-      if (held === undefined) return
+      const position = positions.get(asset)
+      if (!position || position.units !== exact(lot.shares)) return
       if (Object.hasOwn(run.state.terminal, asset)) {
         if (
           exact(lot.shares) ||
           lot.settlement_shares === undefined ||
-          exact(lot.settlement_shares) !== held ||
+          exact(lot.settlement_shares) !== position.settled ||
           lot.payout !== run.state.terminal[asset].payout
         )
           return
-      } else if (lot.settlement_shares !== undefined || exact(lot.shares) !== held) return
-      lots.delete(key)
+      } else if (lot.settlement_shares !== undefined || position.settled !== undefined) return
     }
   }
-  if (lots.size) return
   if (total.sums.fees_usd !== exact(run.state.fees_usd) || cash() !== exact(run.state.cash_usd))
     return
   return members
@@ -393,83 +482,95 @@ export function observationLinks(run: Account) {
   }
 }
 
-function consistentPeriod(
-  run: Account,
-  period: Extract<Period["period"], { status: "reconciled" }>,
-  start: number
+function consistentAssets(
+  assets: Record<string, PeriodAsset>,
+  positions: Map<string, Position>,
+  receivable: string
 ) {
+  if (positions.size !== Object.keys(assets).length) return false
+  let due = 0n
+  for (const [asset, position] of positions) {
+    const row = assets[asset]
+    if (
+      !row ||
+      row.settlement !== position.settlement ||
+      exact(row.open_units) !== position.units ||
+      exact(row.purchase_cost_usd) !== position.cost ||
+      exact(row.fees_usd) !== position.fees ||
+      exact(row.receivable_usd) !== position.receivable ||
+      exact(row.returned_usd) !== position.returned
+    )
+      return false
+    due += position.receivable
+  }
+  return due === exact(receivable)
+}
+
+function consistentBoundary(
+  run: Account,
+  balance: Reconciled["opening"],
+  boundary: number,
+  posted: Map<string, Member>,
+  pending: Reservation | undefined,
+  held: boolean
+) {
+  const active = run.request.start_ms < boundary
+  const entries = Object.values(balance.members)
+  if (
+    !consistentSpendable(balance.cash_usd, balance.reserved_usd, balance.spendable_usd, held) ||
+    entries.length !== posted.size ||
+    !consistentCash(balance, balance.cash_usd, active ? run.request.starting_cash_usd : "0") ||
+    entries.reduce((sum, member) => sum + member.pending_intents, 0) !== balance.pending_intents ||
+    !([...flowFields, "reserved_usd", "receivable_usd"] as const).every(
+      (key) => entries.reduce((sum, member) => sum + exact(member[key]), 0n) === exact(balance[key])
+    )
+  )
+    return false
+  for (const [key, evidence] of posted) {
+    const member = balance.members[key]
+    if (
+      !member ||
+      !consistentAssets(member.assets, evidence.assets, member.receivable_usd) ||
+      !flowFields.every((field) => exact(member[field]) === evidence.sums[field]) ||
+      !consistentCash(
+        member,
+        member.available_usd,
+        active ? run.config.members[key].budget_usd : "0"
+      )
+    )
+      return false
+    const orders = Object.values(member.commitments)
+    if (pending?.member === key) {
+      const claim = member.commitments[pending.intent_id]
+      if (
+        !claim ||
+        orders.length !== 1 ||
+        claim.side !== pending.side ||
+        claim.asset !== pending.asset ||
+        exact(claim.requested_units) !== exact(pending.size) ||
+        exact(claim.reserved_usd) !== exact(pending.reserve_usd)
+      )
+        return false
+    } else if (orders.length) return false
+    if (
+      orders.length !== member.pending_intents ||
+      orders.reduce((sum, order) => sum + exact(order.reserved_usd), 0n) !==
+        exact(member.reserved_usd)
+    )
+      return false
+  }
+  return true
+}
+
+function consistentPeriod(run: Account, period: Reconciled, start: number) {
   const { opening, closing, activity } = period
   const members = Object.keys(run.config.members)
   if (
     !consistentFlows(opening, closing, activity) ||
-    Object.keys(activity.members).length !== members.length
+    Object.keys(activity.members).length !== members.length ||
+    !postedByMember(run, { period, start })
   )
     return false
-  // Check both published boundaries against one ordered prefix, including all
-  // postings before the window. Equal false offsets cancel in the delta alone.
-  const posted = new Map(members.map((key) => [key, postedFlows()]))
-  let next = 0,
-    held = false
-  let pending: Reservation | undefined
-  for (const [balance, boundary] of [
-    [opening, start],
-    [closing, period.end_exclusive_ms],
-  ] as const) {
-    const active = run.request.start_ms < boundary
-    const entries = Object.values(balance.members)
-    while (next < period.journal_through_seq && run.state.journal[next].booked_ms < boundary) {
-      const row = run.state.journal[next++]
-      if (row.financial_effect === "dispute") held = true
-      if (row.financial_effect === "reserve") pending = row
-      if ("order" in row) pending = undefined
-      if (row.financial_effect === "match") posted.get(row.member)!.match(row.order.side, row)
-      if (row.financial_effect === "return") posted.get(row.member)!.returned(row.returned_usd)
-    }
-    if (
-      !consistentSpendable(balance.cash_usd, balance.reserved_usd, balance.spendable_usd, held) ||
-      entries.length !== members.length ||
-      !consistentCash(balance, balance.cash_usd, active ? run.request.starting_cash_usd : "0") ||
-      entries.reduce((sum, member) => sum + member.pending_intents, 0) !==
-        balance.pending_intents ||
-      !([...flowFields, "reserved_usd", "receivable_usd"] as const).every(
-        (key) =>
-          entries.reduce((sum, member) => sum + exact(member[key]), 0n) === exact(balance[key])
-      )
-    )
-      return false
-    for (const key of members) {
-      const member = balance.members[key]
-      if (
-        !member ||
-        !flowFields.every((field) => exact(member[field]) === posted.get(key)!.sums[field]) ||
-        !consistentCash(
-          member,
-          member.available_usd,
-          active ? run.config.members[key].budget_usd : "0"
-        )
-      )
-        return false
-      const orders = Object.values(member.commitments)
-      if (pending?.member === key) {
-        const claim = member.commitments[pending.intent_id]
-        if (
-          !claim ||
-          orders.length !== 1 ||
-          claim.side !== pending.side ||
-          claim.asset !== pending.asset ||
-          exact(claim.requested_units) !== exact(pending.size) ||
-          exact(claim.reserved_usd) !== exact(pending.reserve_usd)
-        )
-          return false
-      } else if (orders.length) return false
-      if (
-        orders.length !== member.pending_intents ||
-        orders.reduce((sum, order) => sum + exact(order.reserved_usd), 0n) !==
-          exact(member.reserved_usd)
-      )
-        return false
-    }
-  }
   return members.every((key) => {
     const part = activity.members[key]
     return !!part && consistentFlows(opening.members[key], closing.members[key], part)

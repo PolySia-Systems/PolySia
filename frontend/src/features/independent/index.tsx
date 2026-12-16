@@ -55,7 +55,12 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
       {list.error && (
         <ReadFailure error={list.error} retained={!!list.data} retry={() => list.refetch()} />
       )}
-      <p role="status" className="text-sm text-muted-foreground empty:hidden">
+      <p
+        id="independent-results"
+        tabIndex={-1}
+        role="status"
+        className="text-sm text-muted-foreground empty:hidden"
+      >
         {list.isPending
           ? "Reading simulations…"
           : data && !list.error
@@ -102,7 +107,12 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
           </Button>
         ))}
       </div>
-      <Pages paging={paging} next={data?.next_cursor} labels={["Previous page", "Next page"]} />
+      <Pages
+        resultsId="independent-results"
+        paging={paging}
+        next={data?.next_cursor}
+        labels={["Previous page", "Next page"]}
+      />
     </div>
   )
 }

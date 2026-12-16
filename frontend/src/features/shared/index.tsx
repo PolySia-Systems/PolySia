@@ -163,7 +163,18 @@ export default function Shared({
             {list.error && (
               <ReadFailure error={list.error} retained={!!list.data} retry={() => list.refetch()} />
             )}
-            {list.isPending && <p role="status">Reading accounts…</p>}
+            <p
+              id="shared-results"
+              role="status"
+              tabIndex={-1}
+              className="text-muted-foreground empty:hidden"
+            >
+              {list.isPending
+                ? "Reading accounts…"
+                : list.data
+                  ? `Page ${paging.page} · ${matches?.length} matching accounts`
+                  : "Accounts unavailable"}
+            </p>
             {list.data && !list.data.accounts.length && (
               <p>No shared accounts here. Choose two saved drafts to review a simulation.</p>
             )}
@@ -201,6 +212,7 @@ export default function Shared({
               </Button>
             ))}
             <Pages
+              resultsId="shared-results"
               paging={paging}
               next={list.data?.next_cursor}
               labels={["Previous page", "Next page"]}

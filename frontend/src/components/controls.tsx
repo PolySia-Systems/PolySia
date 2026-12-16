@@ -182,7 +182,9 @@ export function Pages({
   paging,
   next,
   labels,
+  resultsId,
 }: {
+  resultsId?: string
   labels?: [string, string]
   paging: {
     page: number
@@ -193,13 +195,18 @@ export function Pages({
   next?: string | null
 }) {
   if (paging.page === 1 && !next) return null
+  function move(change: () => void) {
+    // Move before the pager disables. A delayed response must never take focus back.
+    if (resultsId) document.getElementById(resultsId)?.focus()
+    change()
+  }
   return (
     <div className="flex items-center flex-wrap gap-2">
       <Button
         variant="outline"
         aria-label={labels?.[0] ?? "Previous results"}
         disabled={paging.page === 1}
-        onClick={paging.back}
+        onClick={() => move(paging.back)}
       >
         {labels?.[0] ?? <ArrowLeft className="rtl:-scale-x-100" />}
       </Button>
@@ -208,7 +215,7 @@ export function Pages({
         variant="outline"
         aria-label={labels?.[1] ?? "More results"}
         disabled={!next || paging.cycle(next)}
-        onClick={() => next && paging.more(next)}
+        onClick={() => next && move(() => paging.more(next))}
       >
         {labels?.[1] ?? <ArrowRight className="rtl:-scale-x-100" />}
       </Button>
