@@ -7,7 +7,7 @@ import { savedTarget, type Target } from "@/domain/target"
 import { Button } from "@/components/ui/button"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input, Textarea } from "@/components/ui/input"
-import { nameOf, type WalletSet } from "@/domain/wallet"
+import type { WalletSet } from "@/domain/wallet"
 import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
 import { MetricValue, QuoteCost } from "@/financial/values"
 import { observationTime } from "@/platform/format/time"
@@ -238,12 +238,7 @@ export function BookmarkSummary({
   const family = r.family[0].toUpperCase() + r.family.slice(1)
   const revision = "Revision " + r.revision
   return (
-    <CollapsibleTrigger
-      aria-label={[nameOf(r), r.address, family, revision, r.visible ? "" : "Hidden", change]
-        .filter(Boolean)
-        .join(" · ")}
-      className="w-full flex-row-reverse gap-2 py-4 font-normal"
-    >
+    <CollapsibleTrigger className="w-full flex-row-reverse gap-2 py-4 font-normal">
       <span className="grid min-w-0 flex-1 items-center gap-x-3 gap-y-1.5 grid-cols-[1fr_auto] @min-[51rem]:grid-cols-[minmax(0,1fr)_21rem_8rem_8rem]">
         <span className="min-w-0 grid gap-1">
           <Identity compact nameOnly row={r} />
