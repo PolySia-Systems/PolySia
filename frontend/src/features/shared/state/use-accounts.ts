@@ -13,14 +13,7 @@ import * as api from "../data/accounts"
 
 export type { Input, Account, Control, Pair, Start } from "../data/accounts"
 type Action = { action: api.Control; member?: string; version: string }
-export function useList(cursor?: string, active = true) {
-  return useQuery({
-    queryKey: ["jointList", cursor],
-    enabled: active,
-    queryFn: ({ signal }) => api.list(cursor ? { cursor } : {}, signal),
-    retry: false,
-  })
-}
+export { useList } from "@/platform/workspace/shared-directory"
 export function useStart(active: boolean) {
   const client = useQueryClient()
   const drafts = useQuery({ ...workspaceQuery, select: (w) => w.drafts })

@@ -15,7 +15,8 @@ from polysia import account_access as access, pricing, strategy_policy as policy
 from polysia.errors import WorkspaceError
 from polysia.foundation import connect, validate_mode
 from polysia.preview import terms_id
-from polysia.research import Address, DraftInput, Identifier, ObservationId, Strict
+from polysia.research import Address, DraftInput, Identifier, Name, ObservationId, SavedRevision, Strict
+from polysia.shadow_store import control_stamp
 from polysia.shadow_evidence import SourceTrade, TwoSidedBook
 
 
@@ -146,7 +147,7 @@ def commitment(intent,reserve,fills):
     return reserve + sum((D(v["cost"]) for v in booked),D(0))
 
 
-def calculate(db, peer, subject, draft_id, venue, private, *, prior=None):
+def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identity=None):
     funds, positions = private
     owner = authority(db,peer,subject,lock=True)
     revision, config, paused, generation, stopped = position(db,peer,subject,lock=True)
@@ -154,6 +155,7 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None):
     require(not paused and not stopped and "increase" in grant.actions, "Entries paused or not authorized")
     require(peer.owns(grant) and grant.session==owner.session and grant.signer==owner.signer
             and grant.generation==generation==venue.generation, "Expired permission or writer")
+    require(grant.wallet==owner.wallet==subject.wallet and peer.permitted(), "Wallet or grant changed")
     require(venue.route==grant.route and venue.eligible and venue.status=="open", "Route or market unavailable")
     require(venue.quantity_bound, "Venue does not enforce the quantity bound")
     require(venue.fee_rate is not None and D(venue.fee_rate)<=1,"Verified taker fee required")
@@ -197,26 +199,38 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None):
     size, debit, issue = pricing.entry_target(draft.get("sizing"),cap,limit,D(book["minimum"]),
         event["shares"],remaining,rate=rate,cash_min=D(venue.cash_min))
     require(not issue, issue)
-    charge = debit-size*limit
+    # Price improvement cannot increase the total cost, but below the buy cap
+    # a symmetric taker fee can peak at 0.50. Reserve the fee allowance there.
+    peak = min(limit,D("0.5"))
+    charge = (size*peak*(1-peak)*D(venue.fee_rate)).quantize(pricing.MICRO, rounding="ROUND_CEILING")
     require(debit<=D(grant.per_order) and used+debit<=min(D(grant.maximum),D(grant.loss),D(grant.turnover)),
             "Intersecting account limit")
     require(sum((D(row[-1]["max_fee"]) for row in others),D(0))+charge<=D(grant.fees),"Fee allowance")
     issue = policy.capacity_issue(rules,event["condition"],asset,debit,len(run),exposure,spent=spent)
     require(not issue,issue)
-    order = dict(id=prior["order"]["id"] if prior else str(uuid4()), asset=asset, side="BUY", size=stamp(size),
+    order = dict(id=prior["order"]["id"] if prior else identity or str(uuid4()), asset=asset, side="BUY", size=stamp(size),
                  limit=stamp(limit), book=book, book_model="L2_MBP")
     return dict(mode="live",environment="isolated",wallet=subject.wallet,subject=subject.model_dump(),
                 draft=draft_id,revision=draft["revision"],terms_id=digest,terms=draft,
                 mandate=grant.reference,generation=generation,control=revision,source_action=event["id"],
                 condition=event["condition"],venue=venue.model_dump(exclude_unset=True),order=order,
-                reserve=stamp(debit),max_fee=stamp(charge),currency="pUSD")
+                reserve=stamp(debit),max_fee=stamp(charge),currency="pUSD",available=funds.available,
+                external_reserve=funds.source.reserved,grant_revision=owner.operation,
+                window=policy.entry_window(rules,event,venue.earliest_ms,venue.latest_ms)[0])
 
 
-def reserve(peer,subject,draft_id,venue):
+def review_id(db, approval):
+    return control_stamp(db, "isolated-entry-v1", approval["wallet"], approval)
+
+
+def reserve(peer,subject,draft_id,venue,*,review=None):
     validate_mode()
     private = facts(peer,subject)
     with connect() as db:
-        approval = calculate(db,peer,subject,draft_id,venue,private)
+        approval = calculate(db,peer,subject,draft_id,venue,private,identity=review.operation if review else None)
+        if review:
+            require(review_id(db,approval)==review.review and review.terms_id==approval["terms_id"]
+                    and review.revision==approval["revision"], "Review expired. Check current costs and permission.")
         identity = approval["order"]["id"]
         inserted = db.execute("""INSERT INTO execution_intents VALUES (%s,%s,%s,%s,'reserved',%s,%s)
                               ON CONFLICT(wallet,draft,source_action) DO NOTHING""",
@@ -254,7 +268,8 @@ class FinalAdmission:
                 require(intent==approved["order"]==fresh["order"] and D(size)==D(intent["size"])
                         and D(price)==D(intent["limit"]),"Normalized order changed")
                 expected = approved["venue"]
-                require(all(fresh[k]==approved[k] for k in ("mandate","terms_id","control","generation","reserve","max_fee"))
+                require(all(fresh[k]==approved[k] for k in ("mandate","terms_id","revision","control","generation","reserve",
+                                                                      "max_fee","grant_revision","window"))
                         and all(fresh["venue"][k]==expected[k] for k in
                                 ("signal","fee_rate","cash_min","route","expires_ms")), "Approved economics changed")
                 db.execute("UPDATE execution_intents SET status='uncertain' WHERE id=%s",(client_id,))
@@ -344,12 +359,14 @@ def reconcile(peer,subject,identity):
                            (subject.wallet,identity)).fetchone()
         if known:
             require(known[0]["venue_order"]==reply.venue_order,"Order identity changed")
-            require(not known[0]["terminal"] or reply.terminal,"Unverified reopening")
+            require(not known[0]["terminal"] or (reply.terminal and
+                    D(known[0]["cumulative"])==D(reply.cumulative)), "Terminal order evidence changed")
         cost = fees = D(0)
         disputed = False
         for fill in reply.fills:
             quantity,price,charge = D(fill.size),D(fill.price),D(fill.fee)
-            require(quantity>0 and 0<price<=D(order["limit"]),"Invalid trade economics")
+            require(quantity>0 and 0<price<=D(order["limit"]) and
+                    price % D(order["book"]["tick"]) == 0,"Invalid trade economics")
             debit = quantity*price+charge
             cost += debit
             fees += charge
@@ -372,7 +389,7 @@ def reconcile(peer,subject,identity):
                            dict(row,kind=kind),identity)
         require(cost<=D(approved["reserve"]) and fees<=D(approved["max_fee"]),"Excess charge requires review")
         result = dict(kind="order",terminal=reply.terminal,cumulative=reply.cumulative,
-                      venue_order=reply.venue_order,disputed=disputed)
+                      venue_order=reply.venue_order,disputed=disputed or status=="disputed")
         if not known or known[0]!=result:
             record(db,subject.wallet,"order:"+str(uuid4()),result,identity)
         remainder = D(approved["reserve"])-cost
@@ -411,14 +428,14 @@ def control(peer,subject,reference,revision,action,*,maximum=None):
                       WHERE wallet=%s""",(paused,stopped,generation,Jsonb(config),subject.wallet))
         changed = db.execute("""UPDATE execution_intents SET status='withheld',reserve=0
                                 WHERE wallet=%s AND status='reserved' RETURNING id::text""",(subject.wallet,))
-        result = dict(kind="control",request=request,revision=rev+1,paused=paused,stopped=stopped,
+        result = dict(kind="control",request=request,operator=peer.actor,revision=rev+1,paused=paused,stopped=stopped,
                       withheld=sorted(r[0] for r in changed))
         require(peer.controls(subject),"Operator access expired")
         record(db,subject.wallet,reference,result)
         return result
 
 
-def inspect(peer,subject):
+def inspect(peer,subject,*,activity=False):
     with connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         authority(db,peer,subject)
@@ -430,9 +447,148 @@ def inspect(peer,subject):
             if fill["kind"]=="settled":
                 asset = next(a["order"]["asset"] for i,_,_,_,a in entries if i==intent)
                 confirmed[asset] = confirmed.get(asset,D(0)) + D(fill["quantity"])
+        if activity:
+            return activity_report(db,peer,subject,revision,config,paused,generation,stopped,entries,fills,used)
         return dict(wallet=subject.wallet,environment="isolated",mode="live",currency="pUSD",
                     revision=revision,generation=generation,paused=paused,stopped=stopped,
                     committed=stamp(used),remaining=stamp(max(D(0),D(config["maximum"])-used)),
                     confirmed={k:stamp(v) for k,v in confirmed.items()},
                     orders=[dict(id=i,draft=key,status=status,reserve=stamp(r),approved=a)
                             for i,key,status,r,a in entries])
+
+
+class Exercise(Strict):
+    subject: access.Subject
+    draft: Identifier
+    revision: SavedRevision
+    terms_id: ObservationId
+    operation: Identifier
+
+
+class ProposedOrder(Exercise):
+    name: Name
+    leader: Address
+    control: SavedRevision
+    review: ObservationId
+    asset: str
+    amount: access.Money
+    quantity: access.Money
+    limit: access.Money
+    fee_ceiling: access.Money
+    available: access.Money
+    minimum: access.Money
+    source_ms: int
+    expires_ms: int
+
+
+class Approval(Exercise):
+    action: Literal["dispatch"]
+    review: ObservationId
+
+
+class Intervention(Strict):
+    subject: access.Subject
+    operation: Identifier
+    control: SavedRevision
+    action: Literal["pause","stop"]
+
+
+class Recheck(Strict):
+    subject: access.Subject
+    intent: Identifier
+    action: Literal["reconcile"]
+
+
+class MatchedTrade(Strict):
+    trade: str
+    quantity: access.Money
+    price: access.Money
+    fee: access.Money
+    cost: access.Money
+    kind: Literal["fill","settled","void"]
+    venue_order: Identifier
+
+
+class Outcome(ProposedOrder):
+    status: Literal["reserved","uncertain","partial","closed","disputed","withheld"]
+    reserve: access.Money
+    fills: list[MatchedTrade]
+    reason: str | None
+
+
+class Activity(access.Subject):
+    mode: Literal["live"]
+    environment: Literal["isolated"]
+    currency: Literal["pUSD"]
+    control: SavedRevision
+    generation: int
+    paused: bool
+    stopped: bool
+    permitted: bool
+    maximum: access.Money
+    committed: access.Money
+    remaining: access.Money
+    strategies: dict[Identifier, ObservationId]
+    orders: list[Outcome]
+    last_control: Identifier | None
+    through: int
+
+
+def proposal(db,a):
+    venue = a["venue"]
+    return dict(subject=a["subject"],draft=a["draft"],revision=a["revision"],terms_id=a["terms_id"],
+                operation=a["order"]["id"],name=a["terms"]["name"],leader=a["terms"]["address"],
+                asset=a["order"]["asset"],amount=a["reserve"],quantity=a["order"]["size"],
+                limit=a["order"]["limit"],fee_ceiling=a["max_fee"],available=a["available"],
+                minimum=venue["book"]["minimum"],source_ms=venue["signal"]["source_ms"],
+                control=a["control"],expires_ms=min(venue["route_expires_ms"],venue["expires_ms"]),
+                review=review_id(db,a))
+
+
+def activity_report(db,peer,subject,revision,config,paused,generation,stopped,entries,fills,used):
+    grant = Mandate.model_validate(config)
+    require(grant.session==subject.session and grant.wallet==subject.wallet, "Different account session")
+    controls = db.execute("""SELECT reference FROM execution_events
+        WHERE wallet=%s AND evidence->>'kind'='control' ORDER BY seq DESC LIMIT 1""",(subject.wallet,)).fetchone()
+    through, = db.execute("SELECT max(seq) FROM execution_events WHERE wallet=%s",(subject.wallet,)).fetchone()
+    rows = db.execute("""SELECT i.id::text, i.approved, i.status, i.reserve, e.evidence->>'reason'
+        FROM execution_intents i JOIN execution_events a ON a.intent=i.id AND a.evidence->>'kind'='approved'
+        LEFT JOIN execution_events e ON e.intent=i.id AND e.evidence->>'kind'='withheld'
+        WHERE i.wallet=%s ORDER BY a.seq DESC""",(subject.wallet,)).fetchall()
+    results = [dict(proposal(db,a),status=status,reserve=stamp(r),reason=reason,
+                    fills=[v for (k,_),v in fills.items() if k==identity])
+               for identity,a,status,r,reason in rows]
+    require(len(entries)==sum(r["status"]!="withheld" for r in results), "Missing intent receipt")
+    return Activity(**subject.model_dump(),environment="isolated",mode="live",currency="pUSD",
+                    control=revision,generation=generation,paused=paused,stopped=stopped,maximum=grant.maximum,
+                    committed=stamp(used),remaining=stamp(max(D(0),D(grant.maximum)-used)),
+                    permitted=peer.controls(subject) and peer.owns(grant),strategies=grant.strategies,
+                    orders=results,last_control=controls[0] if controls else None,through=through)
+
+
+def preview(peer,request):
+    validate_mode()
+    subject = request.subject
+    private = facts(peer,subject)
+    venue = Venue.model_validate(peer.opportunity(subject,request.draft))
+    with connect() as db:
+        a = calculate(db,peer,subject,request.draft,venue,private,identity=request.operation)
+        require((request.terms_id,request.revision)==(a["terms_id"],a["revision"]),"Saved strategy changed")
+        return ProposedOrder(**proposal(db,a))
+
+
+def exercise(peer,request):
+    subject = request.subject
+    if isinstance(request,Approval):
+        with connect() as db:
+            authority(db,peer,subject)
+        venue = Venue.model_validate(peer.opportunity(subject,request.draft))
+        intent = reserve(peer,subject,request.draft,venue,review=request)
+        dispatch(peer,subject,intent)
+    elif isinstance(request,Intervention):
+        with connect() as db:
+            authority(db,peer,subject)
+        control(peer,subject,request.operation,request.control,request.action)
+    else:
+        reconcile(peer,subject,request.intent)
+    return inspect(peer,subject,activity=True)

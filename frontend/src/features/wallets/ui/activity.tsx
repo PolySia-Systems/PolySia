@@ -1,0 +1,243 @@
+import { useActivity } from "../state/use-activity"
+import type { useAccount } from "../state/use-connections"
+import { Button } from "@/components/ui/button"
+import { Alert } from "@/components/ui/alert"
+import { Segments } from "@/components/controls"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { formatDecimal } from "@/financial/decimal"
+import { WalletAddress } from "@/financial/identity"
+import { utc } from "@/platform/format/time"
+
+const labels = {
+  reserved: "Queued · funds reserved",
+  uncertain: "Delivery unknown · do not repeat",
+  partial: "Partially matched",
+  closed: "Order closed",
+  disputed: "Conflicting evidence · increases blocked",
+  withheld: "Not sent",
+}
+const states = {
+  fill: "Awaiting settlement",
+  settled: "Balance verified",
+  void: "Voided · debit reversed",
+}
+
+export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
+  const view = useActivity(facts.activity)
+  const { data, review, pending, busy, receipt, filter } = view
+  if (!data)
+    return (
+      <p className="p-4">
+        Isolated activity unverified. Checking this account again automatically.
+      </p>
+    )
+  return (
+    <section
+      aria-label="Strategy activity"
+      className="col-span-full grid gap-4 border-t p-4 @min-[42rem]:p-7 wrap-anywhere"
+    >
+      <div className="flex flex-wrap gap-3 justify-between items-center">
+        <div>
+          <h2>Strategy activity</h2>
+          <p>Isolated exercise · No real funds or orders</p>
+        </div>
+        <Segments
+          label="Activity mode"
+          value={filter}
+          options={{ all: "All", shadow: "Shadow", live: "Live" }}
+          onChange={view.choose}
+        />
+      </div>
+      <div className="grid gap-5 @min-[56rem]:grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))]">
+        {filter !== "shadow" && (
+          <div className="grid content-start gap-3">
+            <h3>
+              Live exercise ·{" "}
+              {data.stopped ? "Stopped" : data.paused ? "Paused" : "Separate test permission"}
+            </h3>
+            <WalletAddress address={data.wallet} />
+            <div className="bg-muted p-4 rounded-xl grid gap-1 tabular-nums">
+              <strong className="text-xl">{formatDecimal(data.committed)} pUSD committed</strong>
+              <p>
+                Limit {formatDecimal(data.maximum)} · Remaining allowance{" "}
+                {formatDecimal(data.remaining)} pUSD
+              </p>
+              <p>Includes unsettled matches and reserves. Check available cash separately.</p>
+            </div>
+            {pending && !receipt && (
+              <Alert>
+                Reply unconfirmed. Check the original request before acting again.{" "}
+                <bdi>{pending.action === "reconcile" ? pending.intent : pending.operation}</bdi>
+              </Alert>
+            )}
+            {pending && receipt && (
+              <p role="status">Verified by account readback · {pending.action}</p>
+            )}
+            {data.permitted && !data.stopped && (
+              <div className="flex gap-2 flex-wrap">
+                {!data.paused && (
+                  <Button variant="outline" disabled={busy} onClick={() => view.control("pause")}>
+                    Pause new entries
+                  </Button>
+                )}
+                <Button variant="outline" disabled={busy} onClick={() => view.control("stop")}>
+                  Stop this exercise
+                </Button>
+              </div>
+            )}
+            <p className="text-caption">
+              Pause blocks new entries for this wallet. Stop also prevents this worker from trading
+              again. Neither closes positions. Check outstanding orders while access is available.
+            </p>
+            {data.orders.map((order) => (
+              <article key={order.operation} className="grid gap-2 pt-3 border-t tabular-nums">
+                <h4 className="font-semibold">
+                  {order.name} · Revision {order.revision}
+                </h4>
+                <strong className={order.status === "closed" ? "text-primary" : "text-warning"}>
+                  {labels[order.status]}
+                </strong>
+                {order.reason && <p>{order.reason}</p>}
+                <p>
+                  Requested {order.quantity} shares at most {order.limit} pUSD each ·{" "}
+                  {order.reserve} pUSD still reserved
+                </p>
+                {order.fills.map((fill) => (
+                  <div key={fill.trade}>
+                    <p>
+                      {fill.quantity} shares matched at {fill.price} · {states[fill.kind]}
+                    </p>
+                    <p>
+                      Original debit {fill.cost} pUSD including {fill.fee} fee
+                    </p>
+                  </div>
+                ))}
+                <Collapsible>
+                  <CollapsibleTrigger>Order evidence</CollapsibleTrigger>
+                  <CollapsibleContent className="grid gap-1 text-sm">
+                    <p>
+                      Draft {order.draft} · Asset {order.asset}
+                    </p>
+                    <p>
+                      Source {utc(order.source_ms)} · Intent {order.operation}
+                    </p>
+                    <p>
+                      Terms {order.terms_id} · Control {order.control}
+                    </p>
+                    {order.fills.map((f) => (
+                      <p key={f.trade}>
+                        Venue order {f.venue_order} · Trade {f.trade}
+                      </p>
+                    ))}
+                  </CollapsibleContent>
+                </Collapsible>
+                {order.status !== "withheld" && order.status !== "reserved" && (
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => view.reconcile(order.operation)}
+                  >
+                    Reconcile original order
+                  </Button>
+                )}
+              </article>
+            ))}
+            {view.expired && (
+              <Alert>Review expired. Check the saved revision and current permission.</Alert>
+            )}
+            {view.error && <Alert>{view.error.message}</Alert>}
+            {review ? (
+              <div
+                className="grid gap-2 p-4 rounded-xl border"
+                role="region"
+                aria-label="Isolated order review"
+              >
+                <strong>
+                  Live exercise · {review.name} r{review.revision}
+                </strong>
+                <WalletAddress address={review.subject.wallet} />
+                <p>
+                  Maximum {review.amount} pUSD · Fee up to {review.fee_ceiling} pUSD
+                </p>
+                <p>
+                  Buy {review.quantity} shares at up to {review.limit} · Minimum {review.minimum}{" "}
+                  shares
+                </p>
+                <p>
+                  Available {review.available} pUSD · Simulated cutoff {utc(review.expires_ms)}
+                </p>
+                <p>One immediate order. Partial fills are possible. Real trading stays disabled.</p>
+                <Button disabled={busy} onClick={view.submit}>
+                  Confirm one isolated buy
+                </Button>
+                <Button variant="ghost" onClick={view.close}>
+                  Cancel review
+                </Button>
+              </div>
+            ) : (
+              data.permitted &&
+              !data.paused &&
+              (!pending || receipt) &&
+              view.drafts.map((d) => (
+                <Button
+                  key={d.id}
+                  variant="outline"
+                  className="whitespace-normal h-auto"
+                  disabled={busy}
+                  onClick={() => view.prepare(d)}
+                >
+                  Review isolated buy · {d.name} r{d.revision}
+                </Button>
+              ))
+            )}
+            <Button variant="ghost" disabled={busy} onClick={view.refresh}>
+              Check activity
+            </Button>
+          </div>
+        )}
+        {filter !== "live" && (
+          <div className="grid gap-3 content-start">
+            <h3>Shadow · Separate simulations</h3>
+            <p>Test account controls leave these simulations unchanged.</p>
+            <h4 className="font-semibold">Recent shared accounts</h4>
+            {!view.shared ? (
+              <p>Shared activity unverified.</p>
+            ) : (
+              view.shared.accounts.map((run) => (
+                <div key={run.id} className="grid gap-1 border-t pt-3">
+                  <p className="text-caption text-muted-foreground">
+                    {run.mode === "joint_shadow_forward" ? "Forward" : "Replay"} ·{" "}
+                    {utc(run.start_ms)}
+                  </p>
+                  {Object.entries(run.members).map(([id, m]) => (
+                    <p key={id}>
+                      <strong>
+                        {m.name} · Revision {m.revision}
+                      </strong>{" "}
+                      · {run.paused[id] ? "Paused" : "Entries enabled"} · …{id.slice(-6)}
+                    </p>
+                  ))}
+                  <p className="text-caption">{run.id}</p>
+                </div>
+              ))
+            )}
+            {view.shared?.next_cursor && <p>Find older accounts under Forward & Replay.</p>}
+            <h4 className="font-semibold">Independent runs</h4>
+            {view.shadow?.map((run) => (
+              <div key={run.run_id} className="grid gap-1 border-t pt-3">
+                <strong>
+                  {run.name} · Revision {run.draft_revision}
+                </strong>
+                <p>
+                  {run.source === "public" ? "Public observation" : "Replay"} · Started{" "}
+                  {utc(run.start_ms)}
+                </p>
+                <p className="text-caption">{run.run_id}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}

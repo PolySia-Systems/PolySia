@@ -44,6 +44,10 @@ class Receiver(Peer):
     def controls(self,subject):
         return self.allowed and subject.wallet==self.accounts[0].wallet
 
+    def opportunity(self,subject,draft):
+        assert self.controls(subject) and draft in self.grant.strategies
+        return self.venue
+
     def after_wait(self,_):
         self.after()
         return self.venue
@@ -70,7 +74,7 @@ class Receiver(Peer):
         return self.orders_seen[identity]
 
 
-def prepare(peer, drafts):
+def prepare(peer, drafts, *, asset="77"):
     account = peer.accounts[0]
     with connect() as db:
         lifetime = access.lifetime(db)
@@ -80,7 +84,7 @@ def prepare(peer, drafts):
     peer.grant = run.Mandate(environment="isolated",wallet=account.wallet,network="Polygon",
         session=account.session,signer=account.signer,reference=ref(),expires_ms=START+300000,
         generation=1,route=ref(),entries=4,per_order="4.60",maximum="4.60",fees="0.50",
-        loss="4.60",turnover="4.60",assets=["77"],actions=["increase","reconcile"],
+        loss="4.60",turnover="4.60",assets=[asset],actions=["increase","reconcile"],
         strategies={row["id"]:row["terms_id"] for row in drafts})
     run.provision(peer,subject)
     return subject
@@ -120,6 +124,48 @@ class Execution(TestCase):
     def reserve(self):
         self.peer.venue = observation(self.peer,self.leader)
         return run.reserve(self.peer,self.subject,self.key,self.peer.venue)
+
+    def test_same_revision_rehearsal_requires_separate_authority_and_original_costs(self):
+        from fastapi.testclient import TestClient
+        from polysia.web import application
+        app = application()
+        p,s = self.peer,self.subject
+        p.venue = observation(p,self.leader)
+        app.state.account_peer = p
+        proposal = dict(subject=s.model_dump(),draft=self.key,revision=1,operation=ref(),
+                        terms_id=self.drafts[0]["terms_id"])
+        with TestClient(app,base_url="http://localhost",headers={"origin":"http://localhost"}) as client:
+            def post(name,data,status=200):
+                response = client.post("/api/account-"+name,json=data)
+                self.assertEqual(response.status_code,status,response.text[:350])
+                return response.json()
+            post("proposal",proposal,403)
+            app.state.execution_peer = p
+            quote = post("proposal",proposal)
+            self.assertEqual(quote["amount"],"2.777500")
+            command = dict(proposal,review=quote["review"],action="dispatch")
+            post("command",dict(command,revision=2),409)
+            p.venue.fee_rate = "0"
+            post("command",command,409)
+            self.assertFalse(p.admissions)
+            p.venue.fee_rate = "0.02"
+            p.lost = True
+            post("command",command,503)
+            read = post("activity",s.model_dump())
+            self.assertEqual((read["committed"],read["orders"][0]["status"]),("2.777500","uncertain"))
+            stop = dict(subject=s.model_dump(),control=1,action="stop",operation=ref())
+            for _ in range(2):
+                result = post("command",stop)
+                self.assertTrue(result["stopped"])
+                self.assertEqual(result["last_control"],stop["operation"])
+                self.assertEqual(result["control"],2)
+            repair = dict(subject=s.model_dump(),action="reconcile",intent=proposal["operation"])
+            current = post("command",repair)
+            self.assertEqual(current,post("activity",s.model_dump()))
+            self.assertEqual(current["orders"][0]["reserve"],"1.767500")
+            self.assertEqual(p.admissions,[proposal["operation"]])
+            p.allowed = False
+            post("activity",s.model_dump(),403)
 
     def test_final_scope_economics_and_receiver_fences(self):
         p,s = self.peer,self.subject

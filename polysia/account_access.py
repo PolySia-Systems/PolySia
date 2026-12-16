@@ -34,6 +34,7 @@ class Access(Identity):
 
 
 class Directory(Strict):
+    exercises: Annotated[list[Address], Field(max_length=16)] = None
     lifetime: Identifier
     mode: Literal["isolated"]
     accounts: Annotated[list[Access], Field(max_length=16)]
