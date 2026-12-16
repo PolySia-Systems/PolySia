@@ -73,23 +73,56 @@ test.describe("shared draft choice", () => {
     const first = page.getByRole("combobox", { name: "Member 1" })
     const second = page.getByRole("combobox", { name: "Member 2" })
     const member = (n: number) => page.getByRole("option").filter({ hasText: "b17b5d99461" + n })
+    // A forced tap skips Playwright's stability check. Let the portal finish
+    // positioning, then witness the actual touch even on a pointer-inert row.
+    const tapMember = async (index: number, disabled = false) => {
+      const row = member(index)
+      await row.evaluate(async (el) => {
+        const popup = el.closest('[data-slot="select-content"]')!
+        await Promise.all(popup.getAnimations().map((animation) => animation.finished))
+      })
+      await row.scrollIntoViewIfNeeded()
+      const [inside] = await Promise.all([
+        row.evaluate(
+          (el) =>
+            new Promise<boolean>((resolve) => {
+              document.addEventListener(
+                "pointerdown",
+                (event) => {
+                  const { left, right, top, bottom } = el.getBoundingClientRect()
+                  resolve(
+                    event.pointerType === "touch" &&
+                      event.clientX >= left &&
+                      event.clientX < right &&
+                      event.clientY >= top &&
+                      event.clientY < bottom
+                  )
+                },
+                { capture: true, once: true }
+              )
+            })
+        ),
+        row.tap({ force: disabled }),
+      ])
+      expect(inside).toBe(true)
+    }
     await expect(first).toContainText("Choose a saved draft")
     await first.tap()
     await expect(page.getByRole("option").filter({ hasText: "Harbor" }).first()).toBeDisabled()
     await expect(member(0)).toBeEnabled()
     await expect(page.locator("fieldset").getByRole("option")).toHaveCount(0)
-    await member(0).tap()
+    await tapMember(0)
     await expect(first).toContainText("b17b5d994610")
     await expect(page.getByRole("listbox")).toHaveCount(0)
     await second.press("Enter")
     await expect(member(0)).toBeDisabled()
     await expect(member(1)).toBeEnabled()
-    await member(0).tap({ force: true })
+    await tapMember(0, true)
     await expect(second).toContainText("Choose a saved draft")
     await page.context().setOffline(true)
     await expect(second).toBeDisabled()
     await expect(member(1)).toBeDisabled()
-    await member(1).tap({ force: true })
+    await tapMember(1, true)
     await page.keyboard.press("Enter")
     await expect(second).toContainText("Choose a saved draft")
     await page.keyboard.press("Escape")
@@ -97,7 +130,7 @@ test.describe("shared draft choice", () => {
     await expect(second).toBeEnabled()
     await expect(page.getByRole("listbox")).toHaveCount(0)
     await second.tap()
-    await member(1).tap()
+    await tapMember(1)
     await expect(page.getByRole("listbox")).toHaveCount(0)
     await expect(second).toContainText("b17b5d994611")
     const amount = page.getByLabel("Shared cash")
