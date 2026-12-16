@@ -9,7 +9,7 @@ import { RuleSummary } from "./rules"
 import { Alert } from "@/components/ui/alert"
 import { Card } from "@/components/ui/card"
 import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
-import { exitLabel, sizeLabel } from "@/domain/strategy"
+import { exitLabel, needsSuppliedReplay, sizeLabel } from "@/domain/strategy"
 import { FileCheck2, FileText, Save } from "lucide-react"
 import type { BuilderState } from "../state/use-builder"
 
@@ -127,7 +127,8 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
           )}
           {s.rulesOpen && (
             <p className="text-caption text-muted-foreground">
-              Supplied Replay only · Live off. Maximum debit unavailable without a current quote.
+              {needsSuppliedReplay(input) && "Supplied Replay only · "}Live off. Maximum debit
+              unavailable without a current quote.
             </p>
           )}
           <Button variant={canPreview ? "default" : "outline"} type="submit" disabled={!canPreview}>

@@ -3787,16 +3787,23 @@ test("the same draft retains its exact timing, evidence and focused input", asyn
     .getByRole("group", { name: new RegExp(edited) })
     .getByRole("button", { name: "Reopen" })
     .click()
+  await rules.click()
+  const limitation = plan.getByText(/Maximum debit unavailable without a current quote/)
+  await expect(limitation).toHaveText(
+    "Live off. Maximum debit unavailable without a current quote."
+  )
+  await rules.click()
   await budget.fill("50.00")
   await entry.fill("5.00")
   await choose("Copy size", "Percentage of trader shares")
   await rules.click()
+  await expect(limitation).toContainText("Supplied Replay only")
   await button("Customize this draft").click()
   await chooseTime(late)
   await expect(example).toContainText("06:14:00–06:15:00")
   await expect(visible).toContainText("80–100%")
   await expect(plan.getByText(edited, { exact: true }).first()).toBeInViewport({ ratio: 1 })
-  await expect(plan.getByText(/Maximum debit unavailable without a current quote/)).toBeInViewport({
+  await expect(limitation).toBeInViewport({
     ratio: 1,
   })
   await expect(button("Preview draft")).toBeInViewport({ ratio: 1 })
