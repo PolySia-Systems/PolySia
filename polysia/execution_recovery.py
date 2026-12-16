@@ -86,6 +86,7 @@ def restore(db,source,final):
     for account in final["accounts"]:
         wallet = account["wallet"]
         rows,fills = orders.usage(db,wallet)
+        orders.inventory_by_opening(rows,fills)
         for key,_,status,reserve,a in rows:
             cost = sum(D(v["cost"]) for (i,_),v in fills.items() if i==key)
             if a["order"]["side"]=="SELL":

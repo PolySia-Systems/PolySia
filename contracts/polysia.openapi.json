@@ -2281,12 +2281,20 @@
             "title": "Reference Missing",
             "type": "boolean"
           },
+          "skipped_sales": {
+            "items": {
+              "$ref": "#/components/schemas/SkippedSale"
+            },
+            "title": "Skipped Sales",
+            "type": "array"
+          },
           "source_action": {
             "title": "Source Action",
             "type": "string"
           }
         },
         "required": [
+          "skipped_sales",
           "condition",
           "outcome_index",
           "source_action",
@@ -4956,6 +4964,16 @@
             "title": "Fills",
             "type": "array"
           },
+          "holding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PositionBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "ioc_cancelled": {
             "title": "Ioc Cancelled",
             "type": "boolean"
@@ -5010,6 +5028,21 @@
             "title": "Operation",
             "type": "string"
           },
+          "position_before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PositionBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "position_id": {
+            "format": "uuid",
+            "title": "Position Id",
+            "type": "string"
+          },
           "quantity": {
             "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
             "title": "Quantity",
@@ -5025,18 +5058,6 @@
               }
             ],
             "title": "Reason"
-          },
-          "remaining_shares": {
-            "anyOf": [
-              {
-                "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Remaining Shares"
           },
           "reserve": {
             "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
@@ -5097,6 +5118,8 @@
           "revision",
           "terms_id",
           "operation",
+          "position_id",
+          "position_before",
           "basis",
           "side",
           "exit_reason",
@@ -5114,7 +5137,7 @@
           "source_ms",
           "expires_ms",
           "trace",
-          "remaining_shares",
+          "holding",
           "ioc_cancelled",
           "cancelled_by",
           "status",
@@ -5410,6 +5433,33 @@
           "preview"
         ],
         "title": "PersistedDraft",
+        "type": "object"
+      },
+      "PositionBasis": {
+        "additionalProperties": false,
+        "properties": {
+          "acquired": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Acquired",
+            "type": "string"
+          },
+          "cost": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Cost",
+            "type": "string"
+          },
+          "remaining": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Remaining",
+            "type": "string"
+          }
+        },
+        "required": [
+          "acquired",
+          "cost",
+          "remaining"
+        ],
+        "title": "PositionBasis",
         "type": "object"
       },
       "PreferenceChanges": {
@@ -6001,6 +6051,21 @@
             "title": "Operation",
             "type": "string"
           },
+          "position_before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PositionBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "position_id": {
+            "format": "uuid",
+            "title": "Position Id",
+            "type": "string"
+          },
           "quantity": {
             "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
             "title": "Quantity",
@@ -6044,6 +6109,8 @@
           "revision",
           "terms_id",
           "operation",
+          "position_id",
+          "position_before",
           "basis",
           "side",
           "exit_reason",
@@ -8421,6 +8488,45 @@
           "results"
         ],
         "title": "Shortlist",
+        "type": "object"
+      },
+      "SkippedSale": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "before": {
+            "title": "Before",
+            "type": "string"
+          },
+          "posting": {
+            "title": "Posting",
+            "type": "integer"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "sold": {
+            "title": "Sold",
+            "type": "string"
+          },
+          "source_ms": {
+            "title": "Source Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "posting",
+          "source_ms",
+          "action",
+          "sold",
+          "before",
+          "reason"
+        ],
+        "title": "SkippedSale",
         "type": "object"
       },
       "SourceClock": {

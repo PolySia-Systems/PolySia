@@ -31,7 +31,7 @@ function checked(query: Subject, data: Activity) {
   const trades = new Set<string>()
   const owners = new Map<string, string>()
   const revisions = new Set<number>()
-  const inventory = new Map<string, bigint>()
+  const inventory = new Map<string, { acquired: bigint; cost: bigint; remaining: bigint }>()
   const incomplete = new Set<string>()
   const unsettled = new Set<string>()
   let committed = 0n
@@ -91,17 +91,41 @@ function checked(query: Subject, data: Activity) {
     verify(
       sale === !!order.opening && (!sale || (exact(order.amount) === 0n && !!order.exit_reason))
     )
-    if (sale)
+    const opening = order.position_id
+    const basis = order.position_before
+    const parent = data.orders.find((row) => row.operation === opening)
+    verify(
+      parent &&
+        parent.side === "BUY" &&
+        parent.position_id === parent.operation &&
+        parent.asset === order.asset &&
+        parent.draft === order.draft &&
+        parent.revision === order.revision &&
+        parent.terms_id === order.terms_id &&
+        parent.trace.condition === trace.condition &&
+        parent.trace.outcome_index === trace.outcome_index &&
+        identical(parent.subject, order.subject) &&
+        (sale ? opening === order.opening : true) &&
+        (opening === order.operation
+          ? basis === null
+          : basis &&
+            exact(basis.acquired) >= exact(basis.remaining) &&
+            exact(basis.remaining) > 0n &&
+            (!sale || exact(order.quantity) <= exact(basis.remaining)))
+    )
+    for (const skip of trace.skipped_sales) {
       verify(
-        data.orders.some(
-          (row) =>
-            row.operation === order.opening &&
-            row.side === "BUY" &&
-            row.asset === order.asset &&
-            row.draft === order.draft &&
-            row.terms_id === order.terms_id
-        )
+        opening === order.operation &&
+          Number.isSafeInteger(skip.posting) &&
+          skip.posting > 0 &&
+          skip.posting <= data.through &&
+          !revisions.has(skip.posting) &&
+          Number.isSafeInteger(skip.source_ms) &&
+          exact(skip.sold) > 0n &&
+          exact(skip.sold) <= exact(skip.before)
       )
+      revisions.add(skip.posting)
+    }
     if (order.cancelled_by) verify(order.status === "withheld" && !order.ioc_cancelled)
     const reserved = exact(order.reserve)
     let held = 0n,
@@ -131,7 +155,6 @@ function checked(query: Subject, data: Activity) {
       if (!sale) cost += value
       if (!sale && fill.kind !== "void") held += value
     }
-    const opening = order.opening ?? order.operation
     if (order.status !== "withheld") {
       if (order.status !== "closed" || order.fills.some((f) => f.kind === "fill")) {
         incomplete.add(opening)
@@ -139,10 +162,13 @@ function checked(query: Subject, data: Activity) {
       }
       for (const row of order.fills)
         if (row.kind === "settled") {
-          inventory.set(
-            opening,
-            (inventory.get(opening) ?? 0n) + (sale ? -1n : 1n) * exact(row.quantity)
-          )
+          const position = inventory.get(opening) ?? { acquired: 0n, cost: 0n, remaining: 0n }
+          if (!sale) {
+            position.acquired += exact(row.quantity)
+            position.cost += exact(row.cost)
+          }
+          position.remaining += (sale ? -1n : 1n) * exact(row.quantity)
+          inventory.set(opening, position)
         }
     }
     if (order.status === "closed" || order.status === "settling")
@@ -166,11 +192,15 @@ function checked(query: Subject, data: Activity) {
   )
   for (const order of data.orders) {
     const held = inventory.get(order.operation)
-    verify(held === undefined || held >= 0n)
+    verify(!held || held.remaining >= 0n)
+    const basis = order.holding
     verify(
-      held === undefined || incomplete.has(order.operation)
-        ? order.remaining_shares === null
-        : order.remaining_shares !== null && exact(order.remaining_shares) === held
+      !held || incomplete.has(order.operation)
+        ? basis === null
+        : basis &&
+            exact(basis.remaining) === held.remaining &&
+            exact(basis.acquired) === held.acquired &&
+            exact(basis.cost) === held.cost
     )
   }
   const cap = exact(data.maximum)
@@ -193,6 +223,13 @@ export async function preview(body: Exercise) {
       data.revision === body.revision &&
       (data.opening ?? null) === (body.opening ?? null) &&
       (data.side === "SELL") === !!body.opening &&
+      (data.position_before
+        ? exact(data.position_before.remaining) > 0n &&
+          exact(data.position_before.acquired) >= exact(data.position_before.remaining) &&
+          (!body.opening ||
+            (data.position_id === body.opening &&
+              exact(data.position_before.remaining) >= exact(data.quantity)))
+        : data.position_id === data.operation && !body.opening) &&
       exact(data.amount) <= exact(data.available) &&
       exact(data.quantity) >= exact(data.minimum) &&
       (body.opening

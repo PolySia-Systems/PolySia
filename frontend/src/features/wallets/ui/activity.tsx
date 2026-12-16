@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
 import { Segments, useReviewFocus } from "@/components/controls"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { exact, unit } from "@/domain/strategy"
 import { formatDecimal } from "@/financial/decimal"
 import { WalletAddress } from "@/financial/identity"
 import { ExportReport } from "@/financial/report"
@@ -27,6 +28,33 @@ const states = {
 }
 
 type AccountActivity = NonNullable<ReturnType<typeof useActivityRead>["data"]>
+function PositionCost({
+  basis,
+}: {
+  basis: NonNullable<AccountActivity["orders"][number]["holding"]>
+}) {
+  const { acquired, cost, remaining } = basis
+  const share = exact(remaining) * exact(cost)
+  const total = exact(acquired)
+  const scaled = share / total
+  const value =
+    scaled * total === share
+      ? formatDecimal(
+          (scaled / unit).toString() +
+            "." +
+            (scaled % unit)
+              .toString()
+              .padStart(18, "0")
+              .replace(/0{1,12}$/, "")
+        ) + " pUSD"
+      : formatDecimal(cost) + " pUSD × " + remaining + " / " + acquired
+  return (
+    <p>
+      Remaining cost basis {value} · Bought {acquired} shares for {cost} pUSD including fees
+    </p>
+  )
+}
+
 function PriceEvidence({
   order,
 }: {
@@ -252,6 +280,15 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                     <span className="inline-block">Available {review.available} pUSD</span>
                   </p>
                 </div>
+                {review.position_before && (
+                  <div>
+                    <p>
+                      {review.position_before.remaining} shares held before this{" "}
+                      {review.side === "BUY" ? "addition" : "sale"}
+                    </p>
+                    <PositionCost basis={review.position_before} />
+                  </div>
+                )}
                 <p>Simulated cutoff {utc(review.expires_ms)}</p>
                 <Collapsible>
                   <CollapsibleTrigger>Price and fee basis</CollapsibleTrigger>
@@ -360,11 +397,21 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                     </>
                   )}
                 </p>
-                {order.remaining_shares !== null && (
-                  <p>
-                    {formatDecimal(order.remaining_shares)} shares still held · Verified settlements
-                  </p>
+                {order.holding && (
+                  <div>
+                    <p>
+                      {formatDecimal(order.holding.remaining)} shares still held · Verified
+                      settlements
+                    </p>
+                    <PositionCost basis={order.holding} />
+                  </div>
                 )}
+                {order.trace.skipped_sales.map((row) => (
+                  <p key={row.posting}>
+                    No order · Trader sold {row.sold} of {row.before} shares at {utc(row.source_ms)}
+                    . {row.reason}. Counted toward the next authorized sale.
+                  </p>
+                ))}
                 {order.ioc_cancelled && (
                   <p>
                     Engine cancelled the immediate order’s remainder.{" "}
@@ -418,7 +465,9 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                     <p>
                       Draft {order.draft} · Asset {order.asset}
                     </p>
-                    <p>Intent {order.operation}</p>
+                    <p>
+                      Intent {order.operation} · Position {order.position_id}
+                    </p>
                     <PriceEvidence order={order} />
                     <p>
                       Condition {order.trace.condition} · Outcome {order.trace.outcome_index}
@@ -506,7 +555,9 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                     source_ms,
                     status,
                     opening,
-                    remaining_shares,
+                    position_id,
+                    position_before,
+                    holding,
                     fills,
                     trace,
                   }) => ({
@@ -525,7 +576,9 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                     source_ms,
                     status,
                     opening,
-                    remaining_shares,
+                    position_id,
+                    position_before,
+                    holding,
                     fills,
                     trace,
                   })

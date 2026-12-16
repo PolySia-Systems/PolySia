@@ -69,7 +69,17 @@ def price_basis(approval):
                       trigger_bid=approval.get("trigger_bid"))
 
 
+class SkippedSale(Strict):
+    posting: int
+    source_ms: int
+    action: str
+    sold: str
+    before: str
+    reason: str
+
+
 class DecisionTrace(Strict):
+    skipped_sales: list[SkippedSale]
     condition: str
     outcome_index: int
     source_action: str
@@ -171,7 +181,7 @@ def traces(db,wallet,rows,fills):
     history = defaultdict(list)
     for identity,seq,at,event in db.execute("""SELECT intent::text,seq,booked_at,evidence
            FROM execution_events WHERE wallet=%s AND intent IS NOT NULL AND evidence->>'kind' IN
-           ('dispatch','reconcile','resolution','void','order') ORDER BY seq""",(wallet,)):
+           ('dispatch','reconcile','resolution','void','order','leader_sale') ORDER BY seq""",(wallet,)):
         history[identity].append((seq,at,event))
     keys = {a["venue"]["shadow"]["account"] for _,a,*_ in rows if a["venue"].get("shadow")}
     runs = {key:run for key,*run in db.execute("""SELECT id::text,request,config,state
@@ -184,12 +194,16 @@ def traces(db,wallet,rows,fills):
         venue = approved["venue"]
         signal = venue["signal"]
         link = venue.get("shadow")
-        checks, sends, changes = [], [], []
+        checks, sends, changes, skipped = [], [], [], []
         for seq,at,event in history[identity]:
             kind = event["kind"]
             if kind=="dispatch":
                 sends.append(DispatchWindow(earliest_ms=event["earliest"],latest_ms=event["at"],
                                             generation=event["generation"]))
+            elif kind=="leader_sale":
+                source = event["signal"]
+                skipped.append(SkippedSale(posting=seq,source_ms=source["source_ms"],action=source["id"],
+                                          sold=source["shares"],before=source["before_shares"],reason=event["reason"]))
             elif kind in ("order","reconcile"):
                 checks.append(at.isoformat())
             else:
@@ -212,5 +226,5 @@ def traces(db,wallet,rows,fills):
             earliest_ms=venue["earliest_ms"],latest_ms=venue["latest_ms"],
             depth=venue["book"]["ask_size" if signal["side"]=="BUY" else "bid_size"],
             attempts=len(sends),admitted=sends[0] if sends else None,checked_at=checks[-1] if checks else None,
-            corrections=changes,comparison=pair,reference_missing=bool(link and not pair))
+            corrections=changes,skipped_sales=skipped,comparison=pair,reference_missing=bool(link and not pair))
     return output

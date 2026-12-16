@@ -184,6 +184,8 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(review).toContainText("later leader sale")
   await expect(review).toContainText("Sell 2.00 shares")
   await expect(review).toContainText("Available 3.59 pUSD")
+  await expect(review).toContainText("2.00 shares held before this sale")
+  await expect(review).toContainText("Remaining cost basis 1.010000 pUSD")
   const sale = page.waitForResponse((r) => r.url().endsWith("/api/account-command"))
   await button("Confirm one isolated reduction").click()
   expect((await sale).status()).toBe(503)
@@ -203,6 +205,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await trace.click()
   await expect(activity).toContainText("1.00 shares still held")
   await expect(activity).toContainText("1.010000 pUSD committed")
+  await expect(activity).toContainText("Remaining cost basis 0.505000 pUSD")
   const download = page.waitForEvent("download")
   await button("Download isolated decisions").click()
   const { readFile } = await import("node:fs/promises")
@@ -219,7 +222,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   ])
   expect(summary.orders[1].trace.corrections).toHaveLength(1)
   expect(summary.orders[1].trace.comparison.matched).toBe("5.50")
-  expect(summary.orders[1].remaining_shares).toBe("1.00")
+  expect(summary.orders[1].holding.remaining).toBe("1.00")
   expect(JSON.stringify(summary)).not.toMatch(
     /"(session|wallet|review|signer|lifetime|host_target)"/
   )
@@ -235,8 +238,8 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
       const opening = json.orders.find(
         (o: { operation: string }) => o.operation === summary.orders[1].operation
       )
-      expect(opening.remaining_shares).toBe("1.00")
-      opening.remaining_shares = "2.00"
+      expect(opening.holding.remaining).toBe("1.00")
+      opening.holding.remaining = "2.00"
       await route.fulfill({ response, json })
     },
     { times: 1 }

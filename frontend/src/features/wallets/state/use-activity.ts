@@ -68,8 +68,8 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
     !data.stopped &&
     order.side === "BUY" &&
     order.status === "closed" &&
-    order.remaining_shares !== null &&
-    exact(order.remaining_shares) > 0n
+    order.holding !== null &&
+    exact(order.holding.remaining) > 0n
   const current =
     review &&
     quoted.failure === records.errorUpdatedAt &&
@@ -79,9 +79,20 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
     !safety.isPending &&
     (review.opening
       ? data.orders.some(
-          (o) => o.operation === review.opening && o.terms_id === review.terms_id && reducible(o)
+          (o) =>
+            o.operation === review.opening &&
+            o.terms_id === review.terms_id &&
+            reducible(o) &&
+            identical(o.holding, review.position_before)
         )
       : !blocker &&
+        (!review.position_before ||
+          data.orders.some(
+            (o) =>
+              o.operation === review.position_id &&
+              o.terms_id === review.terms_id &&
+              identical(o.holding, review.position_before)
+          )) &&
         drafts.some(
           (d) =>
             d.id === review.draft &&
