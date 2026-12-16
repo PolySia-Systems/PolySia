@@ -80,6 +80,7 @@ class Limits(TestCase):
         return result.json()
 
     def test_preview_expiry_replay_stale_target_and_reset(self):
+        prior = self.state()["recent"]
         body = self.request(concurrency=4)
         self.assertFalse(self.send(body, action="preview")["committed"])
         self.assertEqual(self.state()["revision"],body["revision"])
@@ -92,7 +93,7 @@ class Limits(TestCase):
         receipt = self.send(body)
         self.assertEqual(self.send(body),receipt)
         self.assertEqual(self.send(body, action="preview"),receipt)
-        self.assertEqual(self.state()["recent"],[receipt])
+        self.assertEqual(self.state()["recent"],[receipt, *prior][:8])
         self.assertEqual(self.client.get("/api/read-limits").json()["recent"],[])
         self.send(dict(body,change={"budget":4}),409)
         self.send(dict(body,reference=str(uuid4())),409)
@@ -148,6 +149,43 @@ class Limits(TestCase):
         self.assertGreater(limits.admit("blocked","book",False),50000)
         self.assertEqual(limits.admit("healthy","data",False),0)
         limits.finish("healthy",200)
+
+    def test_sdk_paginator_never_multiplies_retries(self):
+        from polysia.public_sdk import public_client, PublicQuotaExhausted
+        from polysia.public_transport import urgent
+        calls = []
+        async def venue(request):
+            calls.append(request.url.path)
+            return httpx.Response(429, json={"retry_after_seconds": 0},
+                                  headers={"retry-after":"0"} if len(calls)==1 else {})
+        async def read():
+            async with public_client() as client:
+                client._ctx.data._client._transport.transport = httpx.MockTransport(venue)
+                with urgent.set(True), self.assertRaises(PublicQuotaExhausted):
+                    await client.list_activity(user="0x"+"1"*40, sort_direction="DESC",
+                                               page_size=64, start=1).first_page()
+        asyncio.run(read())
+        self.assertEqual(len(calls), 2)
+        state = self.state()
+        data = state["routes"][0]
+        self.assertEqual((state["protected_spent"], data["attempts"], data["retries"], data["limited"]), (2,2,1,2))
+        async def long_hold():
+            async def delayed(request):
+                return httpx.Response(503, json={"retry_after_seconds":60})
+            transport = Metered(httpx.MockTransport(delayed), "book", public_http.retry_delay)
+            async with httpx.AsyncClient(transport=transport) as client:
+                task = asyncio.create_task(client.get("https://isolated.invalid/"))
+                try:
+                    async with asyncio.timeout(3):
+                        while not any(r["route"]=="book" and r["errors"] for r in self.state()["routes"]):
+                            await asyncio.sleep(.01)
+                finally:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+        asyncio.run(long_hold())
+        self.assertGreater(limits.admit("next", "book", True), 50000)
+        self.assertEqual(limits.admit("independent", "gamma", False), 0)
+        limits.finish("independent", 200)
 
     def test_installed_physical_window_and_late_protected_readers(self):
         from time import monotonic

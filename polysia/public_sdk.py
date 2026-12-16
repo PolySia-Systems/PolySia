@@ -11,6 +11,7 @@ from polysia.public_transport import Metered, urgent
 from functools import partial
 
 from polymarket import AsyncPublicClient
+from polymarket.errors import PolymarketError
 from polymarket._internal.environment import PRODUCTION_CONFIG
 from polymarket._internal.wallet import try_classify_wallet_type
 
@@ -24,7 +25,13 @@ def members(pairs):
         raise ValueError("Duplicate provider field") from None
 
 
+class PublicQuotaExhausted(PolymarketError):
+    """Stop the SDK's additional rate-limit loop after transport admission is spent."""
+
+
 async def exact_numbers(response):
+    if response.status_code == 429:
+        raise PublicQuotaExhausted("Public provider cooldown")
     # The pinned SDK calls Response.json() with no decoder options. Bind the options
     # to this one response before any SDK model can observe a binary float.
     if response.is_success:

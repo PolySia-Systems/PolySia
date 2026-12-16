@@ -1,12 +1,14 @@
 """Meter physical public GETs, including retries, at the HTTPX transport boundary."""
 import asyncio
 from contextvars import ContextVar
+from math import ceil
 from random import uniform
 from time import monotonic
 from uuid import uuid4
 
 import httpx
 import psycopg
+from polymarket.clients._transport import _extract_retry_after
 
 from polysia import read_limits
 from polysia.errors import WorkspaceError
@@ -54,16 +56,21 @@ class Metered(httpx.AsyncBaseTransport):
                                 wait = self.retry_after(response.headers.get("retry-after"))
                                 if wait is None:
                                     wait = uniform(.4, 1.2)
-                                cooldown = max(100, int(min(wait, 2**42)*1000))
+                                cooldown = max(100, ceil(min(wait, 2**42)*1000))
                             if response.headers.get("content-encoding", "identity") != "identity":
                                 raise httpx.DecodingError("Unexpected content encoding")
                             async for chunk in response.aiter_bytes():
                                 if len(data)+len(chunk) > self.limit:
                                     raise httpx.DecodingError("Public response exceeds size limit")
                                 data.extend(chunk)
-                            if attempt+1 == read_limits.ATTEMPTS or status not in (429, 502, 503, 504):
-                                return httpx.Response(status, content=bytes(data), headers=response.headers,
+                            buffered = httpx.Response(status, content=bytes(data), headers=response.headers,
                                                       extensions=response.extensions)
+                            if status in (429, 503) and "retry-after" not in response.headers:
+                                seconds = _extract_retry_after(buffered)
+                                if seconds is not None:
+                                    cooldown = max(100, ceil(min(seconds, 2**42)*1000))
+                            if attempt+1 == read_limits.ATTEMPTS or status not in (429, 502, 503, 504):
+                                return buffered
                         finally:
                             await response.aclose()
                     except (httpx.DecodingError, asyncio.CancelledError):

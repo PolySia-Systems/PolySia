@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from threading import BoundedSemaphore, Lock
 from time import monotonic
 
-from polysia.public_sdk import borrowed, public_client, run_read
+from polysia.public_sdk import PublicQuotaExhausted, borrowed, public_client, run_read
 from polymarket.errors import PolymarketError, RateLimitError, RequestRejectedError, UnexpectedResponseError, UserInputError
 from pydantic import ValidationError
 
@@ -179,7 +179,7 @@ def _read(key, operation, source, provider, observation):
             if len(_cache) > 160:
                 _cache.popitem(last=False)
         return result
-    except RateLimitError:
+    except (PublicQuotaExhausted, RateLimitError):
         # Metered already coordinated the cooldown across app and worker.
         raise unavailable("rate_limited")
     except UserInputError:
