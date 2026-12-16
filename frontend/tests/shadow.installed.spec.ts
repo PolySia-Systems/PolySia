@@ -4026,6 +4026,19 @@ test("Live review keeps the selected wallet through a competing edit and a missi
   const edit = page.getByLabel("Draft name")
   await draft(page, 1).getByRole("button", { name: "Reopen" }).click()
   await edit.fill("Unsent edits for the other wallet")
+  const form = page.locator("form").filter({ has: edit })
+  const proposed = form.getByRole("heading", { name: "Proposed terms" })
+  const savedAddress = form.locator("bdi").filter({ hasText: partner(1) })
+  for (const [width, height] of [
+    [1280, 720],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await expect(proposed).toBeVisible()
+    await expect(savedAddress).toHaveText(partner(1))
+    const bottom = await savedAddress.evaluate((el) => el.getBoundingClientRect().bottom)
+    expect(await proposed.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThan(bottom)
+  }
   await open.press("Enter")
   await expect(inspect).toContainText("0 USD authorized")
   async function sameWallet() {

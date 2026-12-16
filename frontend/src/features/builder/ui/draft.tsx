@@ -114,11 +114,9 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
           />
           {current && !receipt && s.dirty && (
             <div className="bg-muted p-3 rounded-lg">
-              {s.dirty && (
-                <p className="font-medium text-warning">
-                  Unsaved changes · Simulations stay as they were
-                </p>
-              )}
+              <p className="font-medium text-warning">
+                Unsaved changes · Simulations stay as they were
+              </p>
               <p className="font-medium">
                 Saved revision {current.revision} · {current.name}
               </p>
@@ -128,11 +126,11 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
               </p>
               <WalletReference address={current.address} wallets={s.identities} />
               <RuleSummary value={current.rules} />
-              <strong>Proposed terms</strong>
             </div>
           )}
           {!receipt && (
             <>
+              {current && s.dirty && <h3>Proposed terms</h3>}
               <MarketLabel value={input.rules} market={s.request?.market} />
               <DraftSummary draft={input} />
             </>
