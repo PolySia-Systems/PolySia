@@ -33,7 +33,7 @@ export function Controls({
   activity: ControlActivity
 }) {
   const { review, slots, submit, current, open, close } = useControls(run, activity, blocked)
-  const focus = useReviewFocus(open, close)
+  const focus = useReviewFocus(open, close, "independent-" + run.run)
   if (run.config.source !== "public") return null
   const { state, config } = run
   const held =
@@ -72,7 +72,7 @@ export function Controls({
             Run {run.run} · {formatDecimal(run.spendable_usd)} simulated USD available
           </p>
           <p>{effects[review.action]}</p>
-          {slots.data && !slots.error ? (
+          {!blocked && slots.data && !slots.error && !slots.isPaused ? (
             <p>
               {slots.data.occupied} of {slots.data.limit} readers in use at{" "}
               {utc(slots.data.observed_ms)}. The server checks availability on request.

@@ -18,14 +18,18 @@ export function focusHeading(node: HTMLElement | null) {
 
 export function useReviewFocus<Args extends unknown[]>(
   open: (...args: Args) => void,
-  close: () => void
+  close: () => void,
+  headingId: string
 ) {
   const origin = useRef<HTMLElement | null>(null)
   function cancel() {
     const target = origin.current
     close()
     requestAnimationFrame(() => {
+      const heading = document.getElementById(headingId)
+      if (!heading?.getClientRects().length) return
       if (target?.isConnected) target.focus()
+      if (document.activeElement !== target) heading.focus()
     })
   }
   return {

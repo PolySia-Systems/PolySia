@@ -181,7 +181,7 @@
   :is(button:enabled, [role="checkbox"]:not([aria-disabled="true"]), [role="option"]) {
     cursor: pointer;
   }
-  :is(button, a, [role="combobox"], [role="checkbox"]):focus-visible {
+  :is(button, a, [role="combobox"], [role="checkbox"], [tabindex="-1"]):focus-visible {
     outline: 2px solid var(--primary);
     outline-offset: 2px;
   }

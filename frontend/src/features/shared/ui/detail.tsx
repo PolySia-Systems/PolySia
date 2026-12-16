@@ -36,7 +36,7 @@ const descriptions = {
   ],
   supervise: [
     "Start monitoring",
-    "Request readers for this account. Both members will be paused. Any unsent buy will be cancelled.",
+    "Monitor public activity for both members. Both entries will be paused. Any unsent buy will be canceled. Resume entries separately.",
   ],
   unsupervise: [
     "Stop monitoring",
@@ -100,7 +100,7 @@ export function Detail({
 }) {
   const controls = useCommands(run, steps, blocked)
   const { review, slots } = controls
-  const focus = useReviewFocus(controls.open, controls.close)
+  const focus = useReviewFocus(controls.open, controls.close, "shared-" + run.shared_account_id)
   const { config, state, shared_account_id: id } = run
   const forward = "supervised" in state
   const paused = state.restore_hold
@@ -119,7 +119,7 @@ export function Detail({
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div>
             <p className="text-primary mb-1">Shadow · One shared pool</p>
-            <h1 ref={focusHeading} tabIndex={-1}>
+            <h1 id={"shared-" + id} ref={focusHeading} tabIndex={-1}>
               {forward ? "Shared Forward" : "Recorded Replay"}{" "}
               <span className="block text-base font-medium tracking-normal">
                 {pairName(config.members)}
@@ -390,8 +390,9 @@ export function Detail({
       {review && (
         <Card as="section" className="grid gap-2 p-4" onKeyDown={focus.onKeyDown}>
           <h2 tabIndex={-1} ref={focusHeading}>
-            {descriptions[review.action][0]} · {forward ? "Forward" : "Replay"}
+            {descriptions[review.action][0]} · Shadow {forward ? "Forward" : "Replay"}
           </h2>
+          <p>{pairName(config.members)}</p>
           <p>Account {id}</p>
           {selected && (
             <p>
@@ -403,11 +404,16 @@ export function Detail({
           {review.action === "supervise" && "reader_slots" in config && (
             <p>
               {config.reader_slots} readers needed.{" "}
-              {slots.data && !slots.error
+              {!blocked && slots.data && !slots.error && !slots.isPaused
                 ? slots.data.occupied + " of " + slots.data.limit + " in use."
                 : "Occupancy unknown."}{" "}
               Server admission decides.
             </p>
+          )}
+          {blocked && (
+            <Alert>
+              Current account unverified. Confirmation is disabled until a fresh read succeeds.
+            </Alert>
           )}
           {review.version !== run.version && (
             <Alert>Controls changed. Check the latest state before continuing.</Alert>
