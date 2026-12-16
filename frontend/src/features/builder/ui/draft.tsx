@@ -67,7 +67,11 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
       {input.address ? (
         <div>
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <Identity compact row={s.selected ?? { address: input.address, name: input.address }} />
+            <Identity
+              compact
+              nameOnly
+              row={s.selected ?? { address: input.address, name: input.address }}
+            />
             {s.addresses.includes(input.address) && (
               <Button
                 variant="ghost"

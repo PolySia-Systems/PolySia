@@ -49,7 +49,7 @@ export function ActivationReview({
         <h2>
           {title} · {saved.name} · Revision {saved.revision}
         </h2>
-        <WalletAddress address={saved.address} />
+        <WalletAddress compact wallets={editor.identities} address={saved.address} />
         <code>{saved.id}</code>
         <Alert>
           Review no longer verified. Check the current saved draft and linked simulations before
@@ -81,12 +81,13 @@ export function ActivationReview({
       </h3>
       <div>
         <Identity
+          nameOnly
           compact
           row={
             editor.byAddress.get(saved.address) ?? { name: saved.address, address: saved.address }
           }
         />
-        <WalletAddress address={saved.address} />
+        <WalletAddress compact wallets={editor.identities} address={saved.address} />
         <p className="text-caption text-muted-foreground">
           Draft <code className="select-all">{saved.id}</code>
         </p>

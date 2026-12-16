@@ -1,5 +1,5 @@
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
-import { useRef, useState, type CSSProperties } from "react"
+import { Fragment, useRef, useState, type CSSProperties } from "react"
 import { Check, Copy } from "lucide-react"
 import { nameOf, shortAddress, type WalletSet, type WalletIdentity } from "@/domain/wallet"
 import { Button } from "@/components/ui/button"
@@ -85,29 +85,27 @@ export function WalletReference({
       dir="ltr"
       className="select-all font-mono text-xs @min-[51rem]:text-sm font-normal text-muted-foreground wrap-anywhere"
     >
-      {marks ? (
-        <>
-          0x
-          {address
-            .slice(2)
-            .match(/.{4}/g)
-            ?.map((part, i) =>
-              marks.has(2 + i * 4) ? (
-                <strong
-                  key={i}
-                  className="font-bold text-primary bg-picked underline decoration-2 underline-offset-4"
-                >
-                  {part}
-                </strong>
-              ) : (
-                part
-              )
-            )}
-        </>
-      ) : abbreviate ? (
+      {abbreviate && !marks ? (
         shortAddress(address)
       ) : (
-        address
+        <>
+          {address.slice(0, 2)}
+          {address
+            .slice(2)
+            .match(/.{1,4}/g)
+            ?.map((part, i) => (
+              <Fragment key={i}>
+                {i === 5 && <wbr />}
+                {marks?.has(2 + i * 4) ? (
+                  <strong className="font-bold text-primary bg-picked underline decoration-2 underline-offset-4">
+                    {part}
+                  </strong>
+                ) : (
+                  part
+                )}
+              </Fragment>
+            ))}
+        </>
       )}
     </bdi>
   )
