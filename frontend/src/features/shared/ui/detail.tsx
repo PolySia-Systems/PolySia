@@ -420,6 +420,7 @@ export function Detail({
           )}
           <div className="flex gap-2">
             <Button
+              focusableWhenDisabled
               disabled={
                 blocked ||
                 review.version !== run.version ||

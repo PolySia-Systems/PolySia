@@ -87,6 +87,7 @@ export function Controls({
           )}
           <div className="flex gap-2 flex-wrap">
             <Button
+              focusableWhenDisabled
               disabled={!!stale || submit.isPending}
               onClick={() => submit.run(review.action)}
             >
