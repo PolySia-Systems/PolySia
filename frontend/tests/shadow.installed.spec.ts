@@ -1121,6 +1121,19 @@ test("period capacity follows real cash, a one micro-dollar shortfall and exhaus
     const run = "da3b2fb0-8d90-48ca-bacd-9b349a50000" + suffix
     await page.getByLabel("Filter this page").fill(run)
     await page.locator("#row-" + run).click()
+    const title = page.getByRole("heading", { level: 1, name: "Replay", exact: true })
+    const identity = page.getByText("Run " + run, { exact: true })
+    await expect(title).toHaveAccessibleDescription("Run " + run)
+    for (const [width, height] of [
+      [1280, 720],
+      [390, 844],
+    ]) {
+      await page.setViewportSize({ width, height })
+      await expect(identity).toBeInViewport({ ratio: 1 })
+      await expect(page.getByRole("heading", { name: heading })).toBeInViewport({ ratio: 1 })
+      await expect(page.getByText(amount, { exact: true }).first()).toBeInViewport({ ratio: 1 })
+    }
+    await page.setViewportSize({ width: 1280, height: 720 })
     const show = async () => {
       for (const field of ["from", "through"])
         await page.locator("input[name=" + field + "]").fill("2026-12-12")
@@ -1128,6 +1141,7 @@ test("period capacity follows real cash, a one micro-dollar shortfall and exhaus
       await button("Show period").click()
       const json = await (await reading).json()
       await expect(page.getByText(/Available at export/)).toBeVisible()
+      await expect(identity).toBeVisible()
       expect(await independentDownload(page, "period")).toEqual(json)
       return json
     }
@@ -3928,6 +3942,10 @@ test("choose both Partner wallets by their visible differences and return to the
       const candidate = page.getByRole("group", { name: "Assessment 1", exact: true })
       await expect(candidate).toContainText(partner(n))
       await expect(candidate).toContainText("Partner")
+      await expect(candidate).toContainText("No provider timestamp")
+      await expect(page.getByRole("article").filter({ hasText: partner(n) })).toContainText(
+        "No provider timestamp"
+      )
       const savedWallet = page.getByRole("group", {
         name: "Saved wallet · Partner · " + partner(n),
       })
@@ -3957,6 +3975,18 @@ test("choose both Partner wallets by their visible differences and return to the
       await expect(enter).toBeFocused()
       await expect(note).toHaveValue("Local note " + n)
       await row.click()
+      if (n) {
+        for (const name of ["Settings", "Builder"]) {
+          if (width === 390) await page.getByRole("button", { name: /Workspace menu/ }).click()
+          await page.getByRole("button", { name, exact: true }).click()
+        }
+        await expect(draft).toHaveValue("Keep these edits")
+        const settings = page.getByRole("heading", { name: "Copy settings" }).locator("..")
+        await expect(settings.locator("bdi")).toHaveText(partner(n))
+        await expect(settings).not.toContainText("No wallet selected")
+        await expect(page.getByRole("article").filter({ hasText: partner(n) })).toBeVisible()
+        await expect(page.getByRole("article").filter({ hasText: partner(0) })).toHaveCount(0)
+      }
     }
   }
   expect(writes).toEqual([])

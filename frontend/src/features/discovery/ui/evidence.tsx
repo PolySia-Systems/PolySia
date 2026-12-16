@@ -7,7 +7,7 @@ import type { Standing } from "../state/use-standing"
 import { Profile } from "./standing"
 import { walletSet, type WalletSet } from "@/domain/wallet"
 import { comparisonLimit, type Selection } from "../state/comparison"
-import { observationTime } from "@/platform/format/time"
+import { observationTime, providerTime } from "@/platform/format/time"
 import { ArrowUpRight, CircleHelp, Info, Plus, Check, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -230,9 +230,7 @@ export function Comparison({
           {observationTime(source.observed_at, zone, true)}
         </time>
         {!shared && " · Rank by " + metrics[source.sort]}
-        {clocks.size > 1 &&
-          " · Provider " +
-            (source.provider_at ? observationTime(source.provider_at, zone, true) : "unavailable")}
+        {clocks.size > 1 && " · " + providerTime(source.provider_at, zone)}
       </p>
     )
   }

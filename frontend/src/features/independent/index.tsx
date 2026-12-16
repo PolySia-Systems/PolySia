@@ -260,22 +260,30 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
             : "Showing lifetime evidence."}
         </p>
       )}
-      <div className="flex items-start justify-between gap-3 flex-wrap">
-        <div>
-          <p className="text-sm text-muted-foreground mb-1">Independent Shadow · Simulation only</p>
-          <h1 id={"independent-" + id} tabIndex={-1} ref={focusHeading}>
-            {draft?.name ?? "Independent simulation"}{" "}
-            {draft && (
-              <span className="text-muted-foreground text-lg tracking-normal font-medium">
-                · Frozen revision {draft.revision}
-              </span>
-            )}
-          </h1>
-        </div>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1">
+        <p className="col-span-full text-sm text-muted-foreground">
+          Independent Shadow · Simulation only
+        </p>
+        <h1
+          id={"independent-" + id}
+          tabIndex={-1}
+          ref={focusHeading}
+          aria-describedby={"run-id-" + report.run}
+        >
+          {draft?.name ?? "Replay"}{" "}
+          {draft && (
+            <span className="text-muted-foreground text-lg tracking-normal font-medium">
+              · Frozen revision {draft.revision}
+            </span>
+          )}
+        </h1>
         <Button variant="outline" disabled={active.isFetching} onClick={() => active.refetch()}>
           <RefreshCw aria-hidden />
           Refresh
         </Button>
+        <p id={"run-id-" + report.run} className="col-span-full text-caption text-muted-foreground">
+          Run <bdi className="select-all font-mono">{report.run}</bdi>
+        </p>
       </div>
       <Card
         as="section"
@@ -366,7 +374,6 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
           </p>
           <p>{now.valuation}</p>
           <WalletAddress address={config.leader} />
-          <p>Run {report.run}</p>
           {draft && (
             <p>
               Draft {draft.id} · revision {draft.revision}

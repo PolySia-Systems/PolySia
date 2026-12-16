@@ -246,7 +246,7 @@ export function Preferences({
               </div>
             ))}
         </dl>
-        <EditActions state={s} title="Save defaults" valid={s.valid} />
+        <EditActions state={s} title="Save defaults" valid={s.valid} labels={labels} />
         <section className="border-t pt-4 grid gap-2">
           <h3 className="flex items-center gap-2">
             <Monitor aria-hidden className="size-4" />

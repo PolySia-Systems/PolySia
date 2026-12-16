@@ -91,7 +91,7 @@ export function useBuilder(zone: string, request: Target | undefined, reviewing:
   const [message, setMessage] = useState("")
   const [receipt, setReceipt] = useState<Saved>()
   const [target, setTarget] = useState({ request, single: "" })
-  if (request !== target.request) setTarget({ request, single: "" })
+  if (request !== target.request) setTarget({ request, single: request ? "" : input.address })
   const single = target.single
   const addresses = single ? [single] : (request?.picks.map((p) => p.address) ?? [])
   const current = drafts.find((d) => d.id === input.id)

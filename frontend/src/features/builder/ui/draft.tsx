@@ -216,10 +216,10 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
         {s.effects.error && <Alert>{s.effects.error.message} Your input is retained.</Alert>}
         {s.effects.notice && <Alert>{s.effects.notice}</Alert>}
         {(s.effects.saving || s.message) && (
-          <div role="status" className="rounded-lg bg-picked p-4">
-            <p className="font-medium">
+          <div>
+            <Alert tone="status" className="mb-0 font-medium">
               {s.effects.saving && !s.message ? "Saving inactive draft…" : s.message}
-            </p>
+            </Alert>
             {receipt && (
               <>
                 <p className="mt-2 flex gap-2 items-center">

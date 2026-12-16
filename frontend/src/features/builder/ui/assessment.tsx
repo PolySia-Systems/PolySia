@@ -12,7 +12,7 @@ import { CopySize, ExampleDecision } from "./copy-size"
 import { policies } from "@/domain/strategy"
 import { MetricValue, QuoteCost } from "@/financial/values"
 import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
-import { observationTime } from "@/platform/format/time"
+import { observationTime, providerTime } from "@/platform/format/time"
 import { ArrowRight, ScanLine, Check } from "lucide-react"
 
 const outcomes = {
@@ -75,7 +75,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                   : candidate.stale
                     ? "Stale observation"
                     : !candidate.provider_at
-                      ? "No provider timestamp"
+                      ? providerTime(candidate.provider_at, preferences.time_zone)
                       : "Saved observation"}
               </span>
             </div>
@@ -264,14 +264,8 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                 {s.request.picks[index].period} · {s.request.picks[index].sort} ·{" "}
                 {s.request.picks[index].stale ? "Stale · " : ""}
                 {observationTime(s.request.picks[index].observed_at, preferences.time_zone, true)}
-                {" · Provider "}
-                {s.request.picks[index].provider_at
-                  ? observationTime(
-                      s.request.picks[index].provider_at!,
-                      preferences.time_zone,
-                      true
-                    )
-                  : "unavailable"}
+                {" · "}
+                {providerTime(s.request.picks[index].provider_at, preferences.time_zone)}
               </p>
             )}
             {row && (

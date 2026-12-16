@@ -290,7 +290,10 @@ test("ordered research survives a denied save and a committed create with a lost
   await button("Preview draft").click()
   const afterReload = reads()
   await save.click()
-  await expect(page.getByText(/Inactive draft saved/)).toBeVisible()
+  const announcement = page.getByRole("status").filter({ hasText: /Inactive draft saved/ })
+  await expect(announcement).toBeVisible()
+  await expect(announcement).toHaveAttribute("data-slot", "alert")
+  await expect(announcement.locator("code,button")).toHaveCount(0)
   expect(reads()).toBe(afterReload)
   const final = await snapshot(page)
   expect(final.drafts).toHaveLength(1)
@@ -359,7 +362,13 @@ test("ordered research survives a denied save and a committed create with a lost
   }
   await checkQuotes()
   await button("Check for change").click()
-  await expect(page.getByText(/no new standing observation|same numerical PnL rank/)).toBeVisible()
+  const reason = page.getByText(/no new standing observation|same numerical PnL rank/)
+  await expect(reason).toBeVisible()
+  const standingStatus = page.getByRole("status").filter({ has: page.getByRole("heading") })
+  await expect(standingStatus).toHaveAttribute("data-slot", "alert")
+  await expect(standingStatus).not.toContainText(
+    /Current rank|no new standing observation|same numerical PnL rank/
+  )
   const note = page.getByLabel("Private note")
   await note.fill("Synthetic research note")
   await page.getByRole("checkbox", { name: "Show in saved research" }).click()

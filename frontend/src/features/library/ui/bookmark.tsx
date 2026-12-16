@@ -89,16 +89,18 @@ export function BookmarkView({
             </Alert>
           )}
           {s.show && review && (
-            <div role="status" className="bg-picked rounded-lg p-4">
-              <h3>
-                {review.status.replaceAll("_", " ")}
-                {review.rank_change
-                  ? " · " +
-                    review.rank_change.places +
-                    " places " +
-                    review.rank_change.direction.replaceAll("_", " ")
-                  : ""}
-              </h3>
+            <div className="grid gap-2">
+              <Alert tone="status" className="mb-0">
+                <h3>
+                  {review.status.replaceAll("_", " ")}
+                  {review.rank_change
+                    ? " · " +
+                      review.rank_change.places +
+                      " places " +
+                      review.rank_change.direction.replaceAll("_", " ")
+                    : ""}
+                </h3>
+              </Alert>
               <p>{review.explanation}</p>
               <p>
                 Current rank {review.current?.rank ?? "unavailable"} ·{" "}

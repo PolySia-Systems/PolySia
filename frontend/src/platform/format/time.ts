@@ -21,6 +21,12 @@ export function observationTime(value: string | number, zone: string, exact = fa
   )
 }
 
+export function providerTime(value: string | null | undefined, zone: string) {
+  return value
+    ? "Provider timestamp " + observationTime(value, zone, true)
+    : "No provider timestamp"
+}
+
 export function intervalTime(start: string, end: string, zone: string) {
   const from = observationTime(start, zone, true)
   const until = observationTime(end, zone, true)
