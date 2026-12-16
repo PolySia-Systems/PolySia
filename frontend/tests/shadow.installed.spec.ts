@@ -3881,13 +3881,22 @@ test("choose both Partner wallets by their visible differences and return to the
       const candidate = page.getByRole("group", { name: "Assessment 1", exact: true })
       await expect(candidate).toContainText(partner(n))
       await expect(candidate).toContainText("Partner")
+      const savedWallet = page.getByRole("group", {
+        name: "Saved wallet · Partner · " + partner(n),
+      })
+      await expect(savedWallet.locator("bdi")).toHaveText(partner(n))
+      await expect(savedWallet.locator("bdi strong")).toHaveText(["e03" + n, "e03" + n])
+      const pick = savedWallet.getByRole("button", { name: "Use wallet" })
+      await expect(pick).toHaveAccessibleDescription("Partner · " + partner(n))
       const use = candidate.getByRole("button", { name: "Use for draft" })
       await expect(use).toBeInViewport({ ratio: 1 })
       const draft = page.getByLabel("Draft name")
       if (!n) await draft.fill("Keep these edits")
       await expect(draft).toHaveValue("Keep these edits")
-      await use.press("Enter")
+      if (n) await pick.press("Enter")
+      else await use.press("Enter")
       await expect(draft).toBeFocused()
+      await expect(draft).toHaveValue("Keep these edits")
       await expect(
         page
           .getByRole("complementary", { name: "Inactive drafts" })

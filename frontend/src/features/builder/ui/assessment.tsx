@@ -97,7 +97,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                     address: a,
                   }}
                 />
-                <WalletAddress address={a} />
+                <WalletAddress address={a} wallets={s.identities} />
               </div>
             ))}
             {!!input.address && (

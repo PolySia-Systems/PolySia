@@ -98,6 +98,10 @@ export default function Builder({
       </>
     )
   }
+  const identified = (draft: (typeof state.drafts)[number]) =>
+    !!state.identities.marks(draft.address) ||
+    !!state.readError ||
+    state.effects.open.some((r) => r.intent.input.id === draft.id)
   return (
     <>
       <div className="flex items-center flex-wrap justify-between gap-2 mb-4">
@@ -202,6 +206,7 @@ export default function Builder({
                   </h3>
                   <Identity
                     compact
+                    nameOnly={identified(d)}
                     row={state.byAddress.get(d.address) ?? { name: d.address, address: d.address }}
                   />
                 </div>
@@ -212,9 +217,7 @@ export default function Builder({
                   <p className="text-caption text-muted-foreground">Draft budget</p>
                 </div>
               </div>
-              {(state.identities.marks(d.address) ||
-                state.readError ||
-                state.effects.open.some((r) => r.intent.input.id === d.id)) && (
+              {identified(d) && (
                 <div className="text-caption text-muted-foreground">
                   <WalletAddress address={d.address} wallets={state.identities} />
                   Draft <code className="select-all">{d.id}</code>
@@ -262,7 +265,7 @@ export default function Builder({
                 >
                   Duplicate
                 </Button>
-                <SaveHistory draft={d} />
+                <SaveHistory draft={d} identified={identified(d)} />
               </div>
               <div className="min-w-0 empty:hidden">
                 {state.links[d.id]?.slice(0, expanded === d.id ? undefined : 1).map((r) => (
@@ -304,10 +307,13 @@ export default function Builder({
             .map((w) => (
               <div
                 key={w.address}
+                role="group"
+                aria-label={"Saved wallet · " + state.identities.name(w)}
                 className="flex flex-wrap gap-2 items-center justify-between py-2 border-t"
               >
-                <Identity compact row={w} />
+                <Identity compact row={w} wallets={state.identities} />
                 <Button
+                  aria-description={state.identities.name(w)}
                   variant="outline"
                   disabled={state.locked}
                   onClick={() => {

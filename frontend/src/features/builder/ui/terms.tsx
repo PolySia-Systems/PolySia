@@ -2,6 +2,8 @@ import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/component
 import { RuleSummary } from "./rules"
 import { formatDecimal } from "@/financial/decimal"
 import { policies, reviewRules, sizeLabel } from "@/domain/strategy"
+import { WalletReference } from "@/financial/identity"
+import type { WalletSet } from "@/domain/wallet"
 import type { Draft } from "@/domain/strategy"
 
 export function DraftSummary({
@@ -33,14 +35,23 @@ export function DraftSummary({
   )
 }
 
-export function Terms({ draft, identified = false }: { draft: Draft; identified?: boolean }) {
+export function Terms({
+  draft,
+  identified = false,
+  wallets,
+}: {
+  draft: Draft
+  identified?: boolean
+  wallets?: WalletSet
+}) {
   const rule = reviewRules[draft.policy]
   const limits = rule.sale_limits
   return (
     <div className="grid gap-2 wrap-anywhere">
       {!identified && (
         <p>
-          {draft.name} · Predictions · <bdi>{draft.address}</bdi>
+          {draft.name} · Predictions <br />
+          <WalletReference address={draft.address} wallets={wallets} />
         </p>
       )}
       <p>

@@ -8,7 +8,7 @@ import { MarketLabel } from "./market"
 import { RuleSummary } from "./rules"
 import { Alert } from "@/components/ui/alert"
 import { Card } from "@/components/ui/card"
-import { Identity, WalletAddress } from "@/financial/identity"
+import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
 import { policies, sizeLabel } from "@/domain/strategy"
 import { FileCheck2, FileText, Save } from "lucide-react"
 import type { BuilderState } from "../state/use-builder"
@@ -126,7 +126,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
                 {sizeLabel(current.sizing)} · {formatDecimal(current.budget_usd)} USD total · Max{" "}
                 {formatDecimal(current.entry_usd)} USD per entry · {policies[current.policy]}
               </p>
-              <code className="text-xs">{current.address}</code>
+              <WalletReference address={current.address} wallets={s.identities} />
               <RuleSummary value={current.rules} />
               <strong>Proposed terms</strong>
             </div>
@@ -150,7 +150,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
       <div
         ref={preview}
         id="preview-answer"
-        className="empty:hidden"
+        className="scroll-my-3 empty:hidden"
         tabIndex={-1}
         aria-live="polite"
       >
@@ -163,7 +163,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
               <p className="text-muted-foreground">From saved revision {current.revision}</p>
             )}
             <MarketLabel value={proposal.input.rules} market={s.request?.market} />
-            <Terms draft={proposal.input} />
+            <Terms wallets={s.identities} draft={proposal.input} />
             {proposal.review && (
               <Collapsible className="wrap-anywhere">
                 <CollapsibleTrigger>
@@ -235,7 +235,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
                 <Collapsible>
                   <CollapsibleTrigger>Current explanation of saved terms</CollapsibleTrigger>
                   <CollapsibleContent>
-                    <Terms draft={receipt} />
+                    <Terms wallets={s.identities} draft={receipt} />
                   </CollapsibleContent>
                 </Collapsible>
               </>
@@ -259,7 +259,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
               {formatDecimal(record.intent.input.entry_usd)} USD per entry ·{" "}
               {policies[record.intent.input.policy]}
             </p>
-            <code>{record.intent.input.address}</code>
+            <WalletReference address={record.intent.input.address} wallets={s.identities} />
             <Button
               onClick={() => {
                 answer.current?.focus()

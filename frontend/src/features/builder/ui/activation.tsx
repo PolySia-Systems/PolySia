@@ -1,5 +1,5 @@
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
-import { Identity, WalletAddress } from "@/financial/identity"
+import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
 import { formatDecimal } from "@/financial/decimal"
 import { Card } from "@/components/ui/card"
 import { DraftSummary, Terms } from "./terms"
@@ -152,7 +152,8 @@ export function ActivationReview({
                   Unsubmitted · {editor.input.name || "Unnamed"} ·{" "}
                   {editor.input.budget_usd || "Unset"} USD budget ·{" "}
                   {editor.input.entry_usd || "Unset"} USD per entry ·{" "}
-                  {policies[editor.input.policy]} · <bdi>{editor.input.address}</bdi>
+                  {policies[editor.input.policy]} ·{" "}
+                  <WalletReference address={editor.input.address} wallets={editor.identities} />
                 </p>
               )}
             </Alert>

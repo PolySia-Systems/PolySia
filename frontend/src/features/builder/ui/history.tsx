@@ -63,15 +63,19 @@ function Lookup({ draft }: { draft: Saved }) {
   )
 }
 
-export function SaveHistory({ draft }: { draft: Saved }) {
+export function SaveHistory({ draft, identified }: { draft: Saved; identified: boolean }) {
   return (
     <Collapsible className="ms-auto data-[open]:basis-full">
       <CollapsibleTrigger>Check earlier saves</CollapsibleTrigger>
       <CollapsibleContent>
-        <p>
-          Draft <code className="select-all">{draft.id}</code>
-        </p>
-        <WalletAddress address={draft.address} />
+        {!identified && (
+          <>
+            <p>
+              Draft <code className="select-all">{draft.id}</code>
+            </p>
+            <WalletAddress address={draft.address} />
+          </>
+        )}
         <p>After a lost reply, check the ID and revision before retrying.</p>
         <Lookup draft={draft} key={draft.revision} />
       </CollapsibleContent>
