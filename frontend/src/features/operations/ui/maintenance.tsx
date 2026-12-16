@@ -84,9 +84,9 @@ export function Maintenance({ state: s }: { state: OperationsState }) {
               Choose encrypted owner storage before starting.
             </p>
             <p>
-              Browser and operator limit for this installation · less than 256 MiB. The operator can
-              use tools/ops.py backup over the private connection. Verify an independent copy and
-              test recovery separately.
+              Browser downloads must be under 256 MiB. For larger archives under 320 MiB, use
+              tools/ops.py backup over the private connection. Verify an independent copy and test
+              recovery separately.
             </p>
             {s.archive.isPending ? (
               <Button onClick={s.cancel} variant="outline">

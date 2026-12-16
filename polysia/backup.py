@@ -9,6 +9,7 @@ import tempfile
 
 import psycopg
 
+from polysia.backup_capacity import MIB, OPERATOR_MAX_BYTES
 from polysia.backup_contract import CHECK, HEADER, MAX_BYTES
 from polysia.storage_schema import TABLES
 from polysia.foundation import connect, validate_mode
@@ -19,8 +20,9 @@ class BackupBusy(RuntimeError):
 
 
 @contextmanager
-def archive():
+def archive(*, operator=False):
     validate_mode()
+    limit = OPERATOR_MAX_BYTES if operator else MAX_BYTES
     with tempfile.TemporaryFile(mode="w+b") as output:
         with connect() as db:
             db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -29,7 +31,7 @@ def archive():
                 raise BackupBusy("Another backup or schema change is in progress. Try again shortly.")
             db.execute(CHECK)
             snapshot = db.execute("SELECT pg_export_snapshot()").fetchone()[0]
-            args = ["prlimit", f"--fsize={MAX_BYTES}", "--", "/opt/pgclient/pg_dump",
+            args = ["prlimit", f"--fsize={limit}", "--", "/opt/pgclient/pg_dump",
                     "--dbname=polysia", "--no-owner", "--no-privileges", "--strict-names",
                     "--lock-wait-timeout=5s", "--snapshot", snapshot]
             args.extend("--table=public." + name for name in TABLES)
@@ -38,15 +40,15 @@ def archive():
             subprocess.run(args, stdout=output, stderr=subprocess.DEVNULL, check=True, timeout=90,
                            env=dict(os.environ, LD_LIBRARY_PATH="/opt/pgclient/lib", PGCONNECT_TIMEOUT="3"))
         size = output.tell()
-        if not len(HEADER) < size < MAX_BYTES:
-            raise ValueError("Archive size outside the supported 256 MiB limit.")
+        if not len(HEADER) < size < limit:
+            raise ValueError(f"Archive size outside the supported {limit // MIB} MiB limit.")
         output.seek(0)
         yield output, size
 
 
 if __name__ == "__main__":
     try:
-        with archive() as (stream, _):
+        with archive(operator=True) as (stream, _):
             shutil.copyfileobj(stream, sys.stdout.buffer, length=65536)
     except (OSError, ValueError, RuntimeError, psycopg.Error, subprocess.SubprocessError) as error:
-        sys.exit(f"Backup unavailable ({type(error).__name__}). Check database readiness, supported schema and space.")
+        sys.exit(f"Backup unavailable ({type(error).__name__}). Check readiness, space and the {OPERATOR_MAX_BYTES // MIB} MiB operator limit.")

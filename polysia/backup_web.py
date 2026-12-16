@@ -60,5 +60,5 @@ def download():
             raise WorkspaceError(Failure.CONFLICT, str(error)) from None
         except OSError, psycopg.Error, RuntimeError, ValueError, subprocess.SubprocessError:
             raise WorkspaceError(
-                Failure.UNAVAILABLE, "Backup unavailable. Check storage and workspace readiness."
+                Failure.UNAVAILABLE, "Backup unavailable. Check storage and readiness. For larger archives use tools/ops.py backup."
             ) from None

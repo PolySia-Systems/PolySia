@@ -21,6 +21,87 @@ ENV = dict(POLYSIA_PROJECT=PROJECT, POLYSIA_TEST_PROJECT=PROJECT, POLYSIA_PORT="
            POLYSIA_RECOVERY_TEST_DB="1")
 
 
+class ArchiveCapacity(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = self.folder / "snapshot.sql"
+        self.enterContext(patch("maintenance.preflight", return_value=IMAGE))
+        self.enterContext(patch("maintenance.one_off", return_value=nullcontext(["synthetic"])))
+        self.command = self.enterContext(patch("maintenance.subprocess.run"))
+        self.restore = self.enterContext(patch("maintenance.restore_project"))
+        self.maintenance = drill.maintenance
+
+    def test_operator_bounds_cover_the_process_export_and_restore(self):
+        import resource
+
+        op = self.maintenance
+        limit = 320 * 1024**2
+        for hard in (resource.RLIM_INFINITY, limit * 2, limit - 1):
+            with patch("resource.getrlimit", return_value=(0, hard)), patch("resource.setrlimit") as apply:
+                op.limit_dump_size()
+                apply.assert_called_once_with(resource.RLIMIT_FSIZE, (limit if hard == -1 else min(limit, hard), hard))
+
+        for size in (limit - 1, limit, limit + 1):
+            def write(command, *, stdout, preexec_fn, **kwargs):
+                self.assertIs(preexec_fn, op.limit_dump_size)
+                stdout.write(op.HEADER)
+                stdout.flush()
+                stdout.truncate(size)
+
+            self.command.side_effect = write
+            warnings = StringIO()
+            with self.subTest(size=size), patch("maintenance.digest", return_value="a"*64), redirect_stderr(warnings):
+                if size < limit:
+                    receipt = op.backup(PROJECT, self.path)
+                    self.assertEqual(receipt["bytes"], size)
+                    self.assertIn("320 MiB", warnings.getvalue())
+                    op.restore(self.path, receipt["sha256"])
+                    self.restore.assert_called_once()
+                    self.restore.reset_mock()
+                else:
+                    with self.assertRaisesRegex(ValueError, "320 MiB"):
+                        op.backup(PROJECT, self.path)
+                    self.assertFalse(self.path.exists())
+                    with self.path.open("xb") as file:
+                        os.fchmod(file.fileno(), 0o600)
+                        file.write(op.HEADER)
+                        file.flush()
+                        file.truncate(size)
+                    with self.assertRaisesRegex(ValueError, "320 MiB"):
+                        op.restore(self.path, "a"*64)
+                    self.restore.assert_not_called()
+                self.path.unlink()
+
+    def test_short_write_interruption_timeout_and_corruption_preserve_last_good_copy(self):
+        op = self.maintenance
+        content = op.HEADER + b"SELECT 1;\n"
+        self.command.side_effect = lambda *args, stdout, **kwargs: os.write(stdout.fileno(), content)
+        receipt = op.backup(PROJECT, self.path)
+        with self.assertRaisesRegex(ValueError, "exists"):
+            op.backup(PROJECT, self.path)
+        target = self.folder / "next.sql"
+        for error in (OSError(errno.ENOSPC, "full"), KeyboardInterrupt(), subprocess.TimeoutExpired("dump", 90)):
+            def interrupted(command, *, stdout, **kwargs):
+                stdout.write(content)
+                raise error
+
+            self.command.side_effect = interrupted
+            with self.subTest(error=type(error).__name__), self.assertRaises(type(error)):
+                op.backup(PROJECT, target)
+            self.assertEqual(list(self.folder.iterdir()), [self.path])
+        target.write_bytes(content[:-2] + b"2\n")
+        target.chmod(0o600)
+        with self.assertRaisesRegex(ValueError, "integrity"):
+            op.restore(target, receipt["sha256"])
+        self.restore.assert_not_called()
+        self.assertEqual(self.path.read_bytes(), content)
+        op.restore(self.path, receipt["sha256"])
+        self.restore.assert_called_once()
+
+
 class RecoveryTarget(unittest.TestCase):
     def setUp(self):
         def replace(name, **options):

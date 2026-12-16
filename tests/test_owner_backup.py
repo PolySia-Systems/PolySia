@@ -25,24 +25,23 @@ from polysia import backup, backup_web, foundation, web
 
 class BackupHeadroom(unittest.TestCase):
     def test_limit_includes_header_and_rejects_an_exactly_full_dump(self):
-        limit = 256 * 1024**2
-
         def finish_dump(command, *, stdout, **options):
             self.assertIn(f"--fsize={limit}", command)
             self.assertEqual(stdout.tell(), len(backup.HEADER))
             # Simulate the resulting file offset without allocating a large buffer.
             stdout.seek(size)
 
-        for size in (limit - 1, limit, limit + 1):
-            with self.subTest(size=size), patch.object(backup, "connect"), \
-                    patch.object(backup.subprocess, "run", side_effect=finish_dump):
-                if size < limit:
-                    with backup.archive() as (stream, measured):
-                        self.assertEqual(measured, size)
-                        self.assertEqual(stream.readline(), backup.HEADER)
-                else:
-                    with self.assertRaisesRegex(ValueError, "256 MiB"), backup.archive():
-                        self.fail("An oversized dump became available for download.")
+        for operator, limit in ((False, 256 * 1024**2), (True, 320 * 1024**2)):
+            for size in (limit - 1, limit, limit + 1):
+                with self.subTest(size=size), patch.object(backup, "connect"), \
+                        patch.object(backup.subprocess, "run", side_effect=finish_dump):
+                    if size < limit:
+                        with backup.archive(operator=operator) as (stream, measured):
+                            self.assertEqual(measured, size)
+                            self.assertEqual(stream.readline(), backup.HEADER)
+                    else:
+                        with self.assertRaisesRegex(ValueError, f"{limit // 1024**2} MiB"), backup.archive(operator=operator):
+                            self.fail("An oversized dump became available for download.")
 
     def test_operator_warning_uses_completed_archive_bytes(self):
         from polysia.backup_capacity import capacity_warning
@@ -50,6 +49,26 @@ class BackupHeadroom(unittest.TestCase):
         self.assertIsNone(capacity_warning(224 * 1024**2 - 1))
         self.assertIn("33,554,432 bytes", capacity_warning(224 * 1024**2))
         self.assertIn("26,926,949 bytes", capacity_warning(241_508_507))
+        self.assertIn("tools/ops.py backup", capacity_warning(224 * 1024**2))
+        self.assertIsNone(capacity_warning(288 * 1024**2 - 1, operator=True))
+        self.assertIn("320 MiB", capacity_warning(288 * 1024**2, operator=True))
+
+    def test_browser_cannot_request_operator_capacity(self):
+        from fastapi.testclient import TestClient
+
+        with patch.object(backup_web, "archive", side_effect=ValueError) as create:
+            with TestClient(web.application(), base_url="http://localhost", client=("127.0.0.1", 50000)) as client:
+                result = client.post("/operations/backup?operator=true",
+                                     headers={"Origin": "http://localhost", "X-Operator": "1"})
+                if result.status_code not in (400, 403, 422):
+                    self.assertEqual(result.status_code, 503)
+                    create.assert_called_once_with()
+                else:
+                    create.assert_not_called()
+            with self.assertRaises(backup_web.WorkspaceError) as rejected:
+                backup_web.download()
+            self.assertIn("tools/ops.py backup", str(rejected.exception))
+            create.assert_called_with()
 
 
 @contextmanager

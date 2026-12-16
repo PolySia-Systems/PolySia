@@ -19,7 +19,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from time import sleep
+from time import monotonic, sleep
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -190,9 +190,10 @@ def drill():
         require(result.returncode == 0, f"Private fixture {action} failed ({result.returncode}).")
         return json.loads(result.stdout)
 
-    def capture(action):
+    def capture(action, *, measure=False):
         return invoke("-c", "import json,sys; from tests.recovery_fixture import capture; "
-                      "print(json.dumps(capture(*sys.argv[1:])))", action, marker, restored=action == "restored")
+                      f"print(json.dumps(capture(*sys.argv[1:], measure={measure})))",
+                      action, marker, restored=action == "restored")
 
     def controls(previous):
         return invoke("-c", "import json,sys; from tests.recovery_fixture import restored_controls; "
@@ -205,7 +206,13 @@ def drill():
         ws.docker("stop", acquired[0])
         ws.docker("container", "rm", acquired[0])
 
-    before = capture("seed")
+    before = capture("seed", measure=True)
+    history = before.pop("history")
+
+    def restored_snapshot():
+        snapshot = capture("restored", measure=True)
+        require(snapshot.pop("history") == history, "Restored observations or journal differ.")
+        return snapshot
     verify()
     ws.docker("restart", db)
     for _ in range(60):
@@ -217,12 +224,23 @@ def drill():
     require(before == capture("source"), "Pending workspace changed across restart.")
     verify()
     with tempfile.TemporaryDirectory() as private:
+        from polysia.backup_contract import MAX_BYTES
+
         path = Path(private) / "workspace.sql"
+        started = monotonic()
         receipt = maintenance.backup(project, path)
+        export_seconds = round(monotonic() - started, 3)
+        require(MAX_BYTES < receipt["bytes"] < maintenance.OPERATOR_MAX_BYTES,
+                "The drill must exceed the web limit and fit the operator channel.")
+        require(invoke("-c", "import json; from tests.recovery_fixture import web_refusal; "
+                       "print(json.dumps(web_refusal()))", "web", marker) is True,
+                "Oversized web transfer was not refused.")
+        started = monotonic()
         first, acquired = maintenance.restore_with_identity(path, receipt["sha256"])
+        restore_seconds = round(monotonic() - started, 3)
         clone = first["project"]
         with ws.claim(clone):
-            compare(before, capture("restored"))
+            compare(before, restored_snapshot())
             issued = controls(None)
             retire_database()
         cleanup(clone, acquired)
@@ -231,7 +249,7 @@ def drill():
     clone = restored["project"]
     require(clone != first["project"], "Independent restore reused a project.")
     with ws.claim(clone):
-        snapshot = capture("restored")
+        snapshot = restored_snapshot()
         compare(before, snapshot)
         current = controls(issued)
         require(issued.keys() == current.keys() and set(issued.values()).isdisjoint(current.values()),
@@ -264,6 +282,8 @@ def drill():
         require(capture("source") == dict(before, joint=final), "Source changed during clone cleanup.")
     print(json.dumps(dict(project=project, revision=revision, image=image, database=db,
                           clone=clone, removed=acquired[0], backup_sha256=receipt["sha256"],
+                          bytes=receipt["bytes"], export_seconds=export_seconds, restore_seconds=restore_seconds,
+                          web_refused=True, repeated_history=history,
                           pending_survived_restart=True, history_preserved=True, restored_interlock=True,
                           recovered_equals_source=True, cleanup_repeated=True, independent_restores=2,
                           cross_restore_controls_rejected=True, reused_draft_revision_rejected=True,
