@@ -12,20 +12,24 @@ export function DraftSummary({
   mode?: "draft" | "live" | "shadow"
 }) {
   return (
-    <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5 border-y py-3 [&>dt]:text-muted-foreground [&>dd]:font-medium [&>dd]:text-end tabular-nums">
-      <dt>{mode === "live" ? "Draft budget" : "Budget"}</dt>
-      <dd>
-        <strong className={mode === "draft" ? "text-xl font-semibold tracking-tight" : ""}>
-          {draft.budget_usd || "—"} {mode === "shadow" ? "simulated USD" : "USD"}
-        </strong>
-      </dd>
-      <dt>Max per buy</dt>
-      <dd>{draft.entry_usd || "—"} USD</dd>
-      <dt>Copy size</dt>
-      <dd>{sizeLabel(draft.sizing)}</dd>
-      <dt>Exit</dt>
-      <dd>{draft.rules?.fraction_sold ? "Follow fraction sold" : policies[draft.policy]}</dd>
-    </dl>
+    <>
+      {" "}
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5 border-y py-3 [&>dt]:text-muted-foreground [&>dd]:font-medium [&>dd]:text-end tabular-nums">
+        <dt>{mode === "live" ? "Draft budget" : "Budget"}</dt>
+        <dd>
+          <strong className={mode === "draft" ? "text-xl font-semibold tracking-tight" : ""}>
+            {draft.budget_usd || "—"} {mode === "shadow" ? "simulated USD" : "USD"}
+          </strong>
+        </dd>
+        <dt>Max per buy</dt>
+        <dd>{draft.entry_usd || "—"} USD</dd>
+        <dt>Copy size</dt>
+        <dd>{sizeLabel(draft.sizing)}</dd>
+        <dt>Exit</dt>
+        <dd>{draft.rules?.fraction_sold ? "Follow fraction sold" : policies[draft.policy]}</dd>
+      </dl>
+      <RuleSummary value={draft.rules} />
+    </>
   )
 }
 
@@ -60,7 +64,7 @@ export function Terms({ draft, identified = false }: { draft: Draft; identified?
             ? "Request an exit on a strictly later, fresh sale by this trader in the same outcome. Ties cannot trigger a fill. Unfilled shares stay exposed."
             : "Hold positions through resolution."}
       </p>
-      <RuleSummary value={draft.rules} />
+      {!identified && <RuleSummary value={draft.rules} />}
       <Collapsible>
         <CollapsibleTrigger>Simulation limits</CollapsibleTrigger>
         <CollapsibleContent>

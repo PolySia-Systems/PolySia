@@ -158,7 +158,18 @@ export function reviewedSettings(document) {
           throw Error("Unclassified or protected setting " + key)
         const { enum: choices, minimum, maximum, pattern } = field
         // The worked example requires an explicit size. Old drafts can omit it.
-        const guidance = { ...meta, choices, minimum, maximum, pattern }
+        const guidance = {
+          ...meta,
+          choices,
+          minimum,
+          maximum,
+          pattern,
+          ...(field.items && {
+            minItems: field.minItems,
+            maxItems: field.maxItems,
+            itemPattern: field.items.pattern,
+          }),
+        }
         if (
           key === "sizing" &&
           schema.required.includes(name) &&

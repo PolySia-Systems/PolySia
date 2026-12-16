@@ -1,3 +1,4 @@
+import { RuleSummary } from "./ui/rules"
 import { formatDecimal } from "@/financial/decimal"
 import { utc } from "@/platform/format/time"
 import { useLayoutEffect, useRef, useState } from "react"
@@ -222,8 +223,8 @@ export default function Builder({
               </p>
               <p className="text-caption text-muted-foreground">
                 {d.rules?.fraction_sold ? "Follow fraction sold" : policies[d.policy]}
-                {d.rules && " · Custom rules"}
               </p>
+              <RuleSummary value={d.rules} />
               <div className="grid grid-cols-2 gap-2 @max-[19rem]:grid-cols-1">
                 <Button
                   variant="outline"

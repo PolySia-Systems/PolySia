@@ -30,7 +30,8 @@ const clock = new Intl.DateTimeFormat("en-GB", {
 })
 export function utc(value: number | string, style: "full" | "clock" = "full") {
   const date = new Date(value)
-  if (style === "clock") return clock.format(date)
+  if (style === "clock")
+    return clock.format(date) + (typeof value === "string" ? (fraction(value) ?? "") : "")
   const iso = date.toISOString()
   const precision = typeof value === "string" ? fraction(value) : undefined
   return iso

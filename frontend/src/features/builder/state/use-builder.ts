@@ -8,6 +8,8 @@ import {
   samePlan,
   assessAmounts,
   rangeIssue,
+  ruleIssues,
+  guidance,
   sameDraftInput,
   type Draft,
   type Plan,
@@ -100,12 +102,19 @@ export function useBuilder(request?: Target) {
   const fixed = (!sizing || sizing.mode === "fixed") && !input.rules
   const validSize =
     sizing?.mode !== "percentage" ||
-    (/^[0-9]{1,2}(?:\.[0-9]{1,6})?$/.test(sizing.percent ?? "") &&
+    (new RegExp(guidance["sizing.percent"].pattern).test(sizing.percent ?? "") &&
       /[1-9]/.test(sizing.percent ?? ""))
   const amounts = assessAmounts(input)
   const plan = amounts.plan
   const ranges = input.rules?.windows?.map(rangeIssue)
-  const validRules = !ranges?.some((row) => row.lower || row.upper)
+  const issues = ruleIssues(input.rules)
+  const validRules = !Object.keys(issues).length && !ranges?.some((row) => row.lower || row.upper)
+  const [rulesOpen, setRulesOpen] = useState(false)
+  const [returnToTiming, setReturn] = useState<() => void>()
+  function editRules(open: boolean) {
+    setRulesOpen(open)
+    if (!open) setReturn(undefined)
+  }
   const [requested, showExample] = useState(false)
   const exampleVisible =
     requested || !!sizing || !!input.rules || (!!plan && samePlan(plan, initialExample.plan))
@@ -201,6 +210,7 @@ export function useBuilder(request?: Target) {
     effects.clear()
   }
   function replace(value: Draft) {
+    editRules(false)
     clearOutput()
     assessRequest.clear()
     setInput(value)
@@ -255,6 +265,10 @@ export function useBuilder(request?: Target) {
     example,
     exampleVisible,
     showExample,
+    rulesOpen,
+    returnToTiming,
+    inspectTiming: (restore: () => void) => setReturn(() => restore),
+    editRules,
     current,
     request,
     single,
@@ -264,6 +278,7 @@ export function useBuilder(request?: Target) {
     validSize,
     ranges,
     validRules,
+    issues,
     amounts,
     percentage,
     selected,

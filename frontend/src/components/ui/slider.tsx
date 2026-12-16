@@ -29,6 +29,7 @@ export function RangeSlider({
           {["From", "Until"].map((name, i) => (
             <Slider.Thumb
               key={name}
+              data-slot="slider-thumb"
               index={i}
               aria-label={label + " · " + name + " percent"}
               className="size-6 rounded-full border-2 border-primary bg-background shadow-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"

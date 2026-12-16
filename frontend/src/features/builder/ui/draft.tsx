@@ -3,8 +3,8 @@ import { formatDecimal } from "@/financial/decimal"
 import { DraftSummary, Terms } from "./terms"
 import { useLayoutEffect, useRef } from "react"
 import { Button } from "@/components/ui/button"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
+import { InputField, FieldGroup } from "@/components/ui/field"
+import { RuleSummary } from "./rules"
 import { Alert } from "@/components/ui/alert"
 import { Card } from "@/components/ui/card"
 import { Identity, WalletAddress } from "@/financial/identity"
@@ -50,7 +50,18 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
     <Card className="p-5 @max-[36rem]:p-4 gap-2 wrap-anywhere">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2>{input.revision ? "Edit inactive draft" : "New inactive draft"}</h2>
-        <FileText aria-hidden className="text-muted-foreground" />
+        {s.rulesOpen ? (
+          <Button
+            variant="ghost"
+            onClick={() =>
+              s.returnToTiming ? s.returnToTiming() : document.getElementById("budget")?.focus()
+            }
+          >
+            {s.returnToTiming ? "Back to timing" : "Back to copy settings"}
+          </Button>
+        ) : (
+          <FileText aria-hidden className="text-muted-foreground" />
+        )}
       </div>
       {input.address ? (
         <div>
@@ -65,7 +76,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
               </Button>
             )}
           </div>
-          <WalletAddress address={input.address} />
+          <WalletAddress compact wallets={s.identities} address={input.address} />
           {!s.selected && (
             <p className="text-warning">
               Review and save this wallet’s standing in Discovery to enable saving.
@@ -85,20 +96,18 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
           s.preview()
         }}
       >
-        <FieldGroup className="gap-3">
-          <Field>
-            <FieldLabel htmlFor="draft-name">Draft name</FieldLabel>
-            <Input
-              ref={name}
-              disabled={s.locked}
-              id="draft-name"
-              value={input.name}
-              maxLength={80}
-              required
-              onChange={(event) => s.change({ name: event.target.value })}
-            />
-          </Field>
-          {current && !receipt && (
+        <FieldGroup className={s.rulesOpen ? "gap-2" : "gap-3"}>
+          <InputField
+            label="Draft name"
+            ref={name}
+            disabled={s.locked}
+            id="draft-name"
+            value={input.name}
+            maxLength={80}
+            required
+            onChange={(event) => s.change({ name: event.target.value })}
+          />
+          {current && !receipt && s.dirty && (
             <div className="bg-muted p-3 rounded-lg">
               {s.dirty && (
                 <p className="font-medium text-warning">
@@ -113,9 +122,16 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
                 {formatDecimal(current.entry_usd)} USD per entry · {policies[current.policy]}
               </p>
               <code className="text-xs">{current.address}</code>
+              <RuleSummary value={current.rules} />
+              <strong>Proposed terms</strong>
             </div>
           )}
           {!receipt && <DraftSummary draft={input} />}
+          {s.rulesOpen && (
+            <p className="text-caption text-muted-foreground">
+              Supplied Replay only · Live off. Maximum debit unavailable without a current quote.
+            </p>
+          )}
           <Button variant={canPreview ? "default" : "outline"} type="submit" disabled={!canPreview}>
             {s.previewing ? "Preparing preview…" : "Preview draft"}
           </Button>

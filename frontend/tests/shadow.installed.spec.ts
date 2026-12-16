@@ -3287,6 +3287,144 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
   expect(await (await page.request.get("/api/workspace")).json()).toEqual(before)
 })
 
+test("the same draft retains its exact timing, evidence and focused input", async ({ page }) => {
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const choose = async (label: string, name: string) => {
+    await page.getByRole("combobox", { name: label, exact: true }).click()
+    await page.getByRole("option", { name, exact: true }).click()
+  }
+  const waits = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  const finished = Promise.withResolvers<void>()
+  const requests: string[] = []
+  let effects = 0
+  page.on("request", (r) => {
+    if (
+      r.method() === "POST" &&
+      !["/api/preview", "/api/entry-example"].includes(new URL(r.url()).pathname)
+    )
+      effects++
+  })
+  await page.route("**/api/entry-example", async (route) => {
+    const row = route.request().postDataJSON().rules?.windows?.[0]
+    requests.push(row?.lower ?? "off")
+    if (row?.lower === "20") {
+      const response = await route.fetch()
+      started.resolve()
+      await waits.promise
+      try {
+        await route.fulfill({ response })
+      } finally {
+        finished.resolve()
+      }
+    } else await route.continue()
+  })
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto("/?tool=builder")
+  const selected = page.getByRole("group", { name: /78f23215-80e1-4ad3-9bc5-b17b5d994600/ })
+  await selected.getByRole("button", { name: "Duplicate" }).click()
+  const name = page.getByLabel("Draft name")
+  await name.fill("Morning trades")
+  const entry = page.locator("#entry")
+  const budget = page.locator("#budget")
+  await budget.fill("50.00")
+  await entry.fill("5.001")
+  await expect(entry).toHaveAccessibleDescription(/two decimals/)
+  await expect(budget).not.toHaveAttribute("aria-invalid", "true")
+  await entry.fill("50.01")
+  await expect(entry).toHaveAccessibleDescription(/must fit/)
+  await expect(budget).toHaveAccessibleDescription(/must cover/)
+  await entry.fill("5.00")
+  await choose("Copy size", "Percentage of trader shares")
+  await page.getByLabel("Share %").fill("0")
+  await expect(page.getByLabel("Share %")).toHaveAccessibleDescription(/choose 1:1/)
+  await page.getByLabel("Share %").fill("50")
+  const rules = button("Entry rules and protection")
+  await rules.click()
+  await button("Customize this draft").click()
+  const example = page.getByRole("region", { name: "Timing example" })
+  const plan = page.getByRole("complementary", { name: "Inactive drafts" })
+  const visible = plan
+    .getByRole("group", { name: "Entry and protection terms", exact: true })
+    .first()
+  const chooseTime = (name: string) => choose("Entry timing", name)
+  const early = "Early · first 20%",
+    late = "Late · last 20%"
+  await chooseTime(early)
+  await expect(example).toContainText("06:10:00–06:11:00")
+  await expect(visible).toContainText("0–20%")
+  await button("Preview draft").click()
+  await expect(page.locator("#preview-answer")).toContainText("0–20%")
+  await expect(button("Save inactive draft")).toBeEnabled()
+  await chooseTime("Middle · 20–80%")
+  await expect(button("Save inactive draft")).toBeDisabled()
+  await started.promise
+  try {
+    await chooseTime(late)
+    await expect(example).toContainText("06:14:00–06:15:00")
+  } finally {
+    waits.resolve()
+  }
+  await finished.promise
+  await expect(example).toContainText("15 Dec 2026 UTC")
+  await expect(example).not.toContainText("06:11:00")
+  await expect(visible).toContainText("80–100%")
+  const lower = page.getByLabel("From %", { exact: true })
+  await expect(page.getByRole("slider")).toHaveCount(2)
+  await expect(page.locator('[data-slot="slider-thumb"]')).toHaveCount(2)
+  for (const control of [
+    lower,
+    ...(await page.locator('[data-slot="slider-thumb"]').all()),
+    page.getByRole("combobox", { name: "Signal clock" }),
+    example,
+    visible,
+    button("Preview draft"),
+    name,
+  ])
+    await expect(control).toBeInViewport({ ratio: 1 })
+  await lower.fill("100")
+  await expect(lower).toHaveAccessibleDescription(/less than Until/)
+  await expect(page.getByLabel("Until %", { exact: true })).toHaveAccessibleDescription(
+    /greater than From/
+  )
+  await expect(button("Retry example")).toHaveCount(0)
+  await expect(button("Preview draft")).toBeDisabled()
+  await lower.fill("80")
+  await expect(example).toContainText("06:14:00–06:15:00")
+  await button("Add percentage range").click()
+  await lower.last().fill("0")
+  await page.getByLabel("Until %", { exact: true }).last().fill("20")
+  await expect(example).toContainText("06:10:00–06:11:00")
+  await expect(example).toContainText("06:14:00–06:15:00")
+  await button("Reset timing to Anytime").click()
+  await expect(example).toContainText("06:10:00–06:15:00")
+  await chooseTime(late)
+  await rules.click()
+  const collapsed = page.getByRole("group", { name: "Entry and protection terms" }).first()
+  await expect(collapsed).toContainText("80–100%")
+  await expect(collapsed).toContainText("End excluded")
+  await expect(collapsed).toContainText("Off")
+  await page.setViewportSize({ width: 390, height: 844 })
+  await rules.click()
+  await lower.focus()
+  await lower.press("Home")
+  await lower.press("Shift+ArrowRight")
+  await button("Inspect inactive draft").click()
+  await expect(name).toBeFocused()
+  await button("Back to timing").click()
+  await expect(lower).toBeFocused()
+  await expect(lower).toBeInViewport()
+  expect(
+    await lower.evaluate((el) => [
+      (el as HTMLInputElement).selectionStart,
+      (el as HTMLInputElement).selectionEnd,
+    ])
+  ).toEqual([0, 1])
+  expect(requests.filter((k) => k === "80")).toHaveLength(2)
+  expect(requests).not.toContain("100")
+  expect(effects).toBe(0)
+})
+
 test("installed copy rules follow the reviewed revision through a timed Replay", async ({
   page,
 }) => {

@@ -1,16 +1,9 @@
 import { RangeSlider } from "@/components/ui/slider"
-import { observationTime } from "@/platform/format/time"
+import { observationTime, utc } from "@/platform/format/time"
 import { Button } from "@/components/ui/button"
-import {
-  InputField,
-  FieldSet,
-  FieldLegend,
-  Field,
-  FieldLabel,
-  FieldDescription,
-} from "@/components/ui/field"
+import { InputField, FieldSet, FieldLegend, Field, FieldDescription } from "@/components/ui/field"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { Input } from "@/components/ui/input"
+import { useRef } from "react"
 import { ChoiceMenu } from "@/components/controls"
 import { guidance, type Rules } from "@/domain/strategy"
 import type { BuilderState } from "../state/use-builder"
@@ -82,12 +75,32 @@ const entries = <T extends object>(record: T) =>
 
 export function RuleSummary({ value: r }: { value?: Rules }) {
   if (!r) return null
+  const timed = r.windows?.length || r.first_seconds || r.last_seconds
   return (
-    <div className="grid gap-1 text-sm wrap-anywhere">
-      <strong>
-        {scope[r.scope]} · {r.repeat ? "Repeat buys" : "First eligible buy"} ·{" "}
-        {r.fraction_sold ? "Follow fraction sold" : "Base exit rule"}
-      </strong>
+    <div
+      className="grid gap-1.5 text-sm wrap-anywhere tabular-nums"
+      aria-label="Entry and protection terms"
+      role="group"
+    >
+      <div className="grid gap-1 rounded-control bg-picked px-3 py-2">
+        <div className="flex items-baseline gap-2 justify-between text-primary">
+          <strong>Entry window</strong>
+          <strong className="text-end">
+            {r.windows?.map((w) => w.lower + "–" + w.upper + "%").join(" or ") ??
+              (timed ? "Duration only" : "Anytime")}
+          </strong>
+        </div>
+        <p className="text-caption text-muted-foreground">
+          {clocks[r.clock]}
+          {timed ? " · Start included · End excluded" : ""}
+        </p>
+      </div>
+      <div className="flex justify-between gap-2">
+        <span className="text-muted-foreground">Buy</span>
+        <span className="font-medium text-end">
+          {r.repeat ? "Repeat buys" : "First eligible per outcome"} · {scope[r.scope]}
+        </span>
+      </div>
       {entries(groups).map(
         ([k, label]) =>
           r[k] && (
@@ -96,11 +109,6 @@ export function RuleSummary({ value: r }: { value?: Rules }) {
             </p>
           )
       )}
-      <p>
-        {clocks[r.clock]} ·{" "}
-        {r.windows?.map((w) => w.lower + "–" + w.upper + "%").join(" or ") ??
-          "No percentage window"}
-      </p>
       {entries(numeric).map(
         ([k, label]) =>
           r[k] !== undefined && (
@@ -109,12 +117,69 @@ export function RuleSummary({ value: r }: { value?: Rules }) {
             </p>
           )
       )}
+      {!r.stop_loss && !r.take_profit && (
+        <div className="flex justify-between gap-2">
+          <span className="text-muted-foreground">Stop loss / Take profit</span>
+          <strong>Off</strong>
+        </div>
+      )}
+      {timed ? (
+        <p className="text-caption text-muted-foreground">
+          Signal and dispatch in one window · Fill may follow
+        </p>
+      ) : null}
     </div>
+  )
+}
+
+function WindowExample({ state: s }: { state: BuilderState }) {
+  const result = s.example
+  return (
+    <section
+      aria-label="Timing example"
+      className="grid content-start gap-2 border-y py-3 tabular-nums text-sm min-h-44"
+      aria-live="polite"
+    >
+      <h3>Example · 5-minute price interval</h3>
+      {!s.validRules || !s.plan || !s.validSize ? (
+        <p>Correct the highlighted fields to see the interval.</p>
+      ) : !result.data ? (
+        result.isError ? (
+          "Timing unavailable. Check the example above."
+        ) : (
+          "Checking timing…"
+        )
+      ) : !result.data.windows.length ? (
+        "Would skip · No time left after combining restrictions."
+      ) : (
+        result.data.windows.map((w) => (
+          <div key={w.start} className="flex flex-wrap gap-2 items-baseline justify-between">
+            <strong className="text-xl font-semibold tracking-tight">
+              {utc(w.start, "clock")}–{utc(w.end, "clock")}
+            </strong>
+            <p>
+              {w.seconds} seconds · {observationTime(w.start, "UTC").split(",")[0]} UTC
+            </p>
+          </div>
+        ))
+      )}
+      <p>
+        Start included, end excluded. Both signal and dispatch must fit the same interval. Fills may
+        come later.
+      </p>
+      <p className="text-caption text-muted-foreground">
+        A block second cannot prove execution time. Skip unverified or variable intervals. Exit
+        rules still apply.
+      </p>
+    </section>
   )
 }
 
 export function StrategyRules({ state: s }: { state: BuilderState }) {
   const r = s.input.rules
+  const timing = useRef<HTMLElement>(null)
+  const editing = useRef<HTMLInputElement | null>(null)
+  const caret = useRef<[number, number]>([0, 0])
   function change(update: Partial<Rules>) {
     const next = { ...(r ?? defaults), ...update }
     for (const key of Object.keys(next) as (keyof Rules)[])
@@ -128,42 +193,39 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
           const definition = guidance[`rules.${key}`]
           const count = "minimum" in definition
           return (
-            <Field key={key}>
-              <FieldLabel stacked>
-                {label}
-                <Input
-                  inputMode={count ? "numeric" : "decimal"}
-                  value={r?.[key] ?? ""}
-                  placeholder={definition.default}
-                  title={definition.unit + " · " + definition.timing}
-                  pattern={count ? "[0-9]+" : definition.pattern}
-                  aria-invalid={
-                    count &&
-                    r?.[key] !== undefined &&
-                    (Number(r[key]) < definition.minimum || Number(r[key]) > definition.maximum)
-                  }
-                  onChange={(e) => {
-                    const v = e.target.value
-                    if (count && !/^\d{0,8}$/.test(v)) return
-                    change({ [key]: v ? (count ? Number(v) : v) : undefined })
-                  }}
-                />
-              </FieldLabel>
-              {count && (
-                <FieldDescription>
-                  {definition.minimum}–{definition.maximum} {definition.unit} · Default{" "}
-                  {definition.default}
-                </FieldDescription>
-              )}
-            </Field>
+            <InputField
+              key={key}
+              label={label ?? numeric[key]}
+              issue={s.issues[key]}
+              inputMode={count ? "numeric" : "decimal"}
+              value={r?.[key] ?? ""}
+              placeholder={definition.default}
+              title={definition.unit + " · " + definition.timing}
+              description={
+                count
+                  ? `${definition.minimum}–${definition.maximum} ${definition.unit} · Default ${definition.default}`
+                  : undefined
+              }
+              onChange={(e) => {
+                const v = e.target.value
+                change({ [key]: v ? (count && /^\d{1,8}$/.test(v) ? Number(v) : v) : undefined })
+              }}
+            />
           )
         })}
       </div>
     )
   }
   return (
-    <Collapsible>
-      <CollapsibleTrigger>Entry rules and protection{r ? " · Custom" : ""}</CollapsibleTrigger>
+    <Collapsible open={s.rulesOpen} onOpenChange={s.editRules}>
+      <CollapsibleTrigger>Entry rules and protection</CollapsibleTrigger>
+      {!s.validRules && (
+        <p className="text-sm text-destructive">
+          Check the entry rules before preview.{" "}
+          {Object.values(s.issues)[0] ?? "Correct the percentage range."}
+        </p>
+      )}
+      {!s.rulesOpen && <RuleSummary value={r} />}
       <CollapsibleContent>
         <FieldSet disabled={s.locked} className="grid gap-4 pt-3 min-w-0">
           <FieldLegend className="sr-only">Entry rules and protection</FieldLegend>
@@ -172,7 +234,14 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
             cannot verify every trade, market clock or protective bid. Live stays off.
           </FieldDescription>
           {!r ? (
-            <Button type="button" variant="outline" onClick={() => change({})}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                change({})
+                requestAnimationFrame(() => document.getElementById("entry-timing")?.focus())
+              }}
+            >
               Customize this draft
             </Button>
           ) : (
@@ -205,147 +274,176 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                   {entries(groups).map(
                     ([key, label]) =>
                       (r.scope === "selected" || key.startsWith("exclude_")) && (
-                        <Field key={key}>
-                          <FieldLabel stacked>
-                            {label}
-                            <Input
-                              value={r[key]?.join(",") ?? ""}
-                              onChange={(e) =>
-                                change({
-                                  [key]: e.target.value
-                                    ? e.target.value.split(",").map((v) => v.trim())
-                                    : undefined,
-                                })
-                              }
-                            />
-                          </FieldLabel>
-                        </Field>
+                        <InputField
+                          key={key}
+                          label={label}
+                          issue={s.issues[key]}
+                          value={r[key]?.join(",") ?? ""}
+                          onChange={(e) =>
+                            change({
+                              [key]: e.target.value
+                                ? e.target.value.split(",").map((v) => v.trim())
+                                : undefined,
+                            })
+                          }
+                        />
                       )
                   )}
                 </CollapsibleContent>
               </Collapsible>{" "}
-              <h3>Entry timing</h3>
-              <ChoiceMenu
-                label="Entry timing"
-                options={presets}
-                value={currentPreset(r)}
-                onChange={(v) => {
-                  if (v === "anytime")
-                    change({
-                      windows: undefined,
-                      first_seconds: undefined,
-                      last_seconds: undefined,
-                    })
-                  else if (v === "custom")
-                    change({ windows: r.windows ?? [{ lower: "0", upper: "100" }] })
-                  else change({ windows: [bounds[v]] })
+              <section
+                ref={timing}
+                id="entry-timing"
+                tabIndex={-1}
+                aria-label="Entry timing"
+                onBlurCapture={(e) => {
+                  if (e.target instanceof HTMLInputElement && e.target.type === "text") {
+                    editing.current = e.target
+                    caret.current = [e.target.selectionStart ?? 0, e.target.selectionEnd ?? 0]
+                  }
                 }}
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() =>
-                  change({ windows: undefined, first_seconds: undefined, last_seconds: undefined })
-                }
+                className="grid gap-2 scroll-mt-4"
               >
-                Reset timing to Anytime
-              </Button>
-              <ChoiceMenu
-                label="Signal clock"
-                value={r.clock}
-                options={clocks}
-                onChange={(clock) => change({ clock })}
-              />
-              <FieldDescription>
-                Anytime until a range or duration is set. Both signal and dispatch must fit the same
-                verified interval. Start included, end excluded. Fills may come later. A block
-                second cannot prove execution time.
-              </FieldDescription>
-              {r.windows?.map((row, i) => (
-                <div key={i} className="grid gap-1">
-                  {!s.ranges?.[i].lower && !s.ranges?.[i].upper && (
-                    <RangeSlider
-                      disabled={s.locked}
-                      label={"Range " + (i + 1) + " · " + row.lower + "–" + row.upper + "%"}
-                      value={[Number(row.lower), Number(row.upper)]}
-                      onChange={([lower, upper]) =>
-                        change({
-                          windows: r.windows?.map((w, n) =>
-                            n === i ? { lower: String(lower), upper: String(upper) } : w
-                          ),
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-lg font-semibold">Entry timing</h3>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() =>
+                      change({
+                        windows: undefined,
+                        first_seconds: undefined,
+                        last_seconds: undefined,
+                      })
+                    }
+                  >
+                    Reset timing to Anytime
+                  </Button>
+                </div>
+                <div className="flex items-start gap-2 flex-wrap justify-between">
+                  <Field className="w-auto gap-1">
+                    <span className="text-caption text-muted-foreground">Buy window</span>
+                    <ChoiceMenu
+                      label="Entry timing"
+                      options={presets}
+                      value={currentPreset(r)}
+                      onChange={(v) => {
+                        if (v === "anytime")
+                          change({
+                            windows: undefined,
+                            first_seconds: undefined,
+                            last_seconds: undefined,
+                          })
+                        else if (v === "custom")
+                          change({ windows: r.windows ?? [{ lower: "0", upper: "100" }] })
+                        else change({ windows: [bounds[v]] })
+                        requestAnimationFrame(() => {
+                          const panel = timing.current
+                          const box = panel?.getBoundingClientRect()
+                          if (
+                            box &&
+                            box.height <= window.innerHeight &&
+                            (box.top < 0 || box.bottom > window.innerHeight)
+                          ) {
+                            panel?.scrollIntoView({ block: "start" })
+                          }
                         })
-                      }
+                      }}
                     />
-                  )}
-                  <div className="flex flex-wrap gap-2 items-end">
-                    {(["lower", "upper"] as const).map((k) => (
-                      <InputField
-                        key={k}
-                        containerClass="flex-1 min-w-24"
-                        label={k === "lower" ? "From %" : "Until %"}
-                        issue={s.ranges?.[i][k]}
-                        inputMode="decimal"
-                        value={row[k]}
-                        onChange={(e) =>
+                  </Field>
+                  <Field className="w-auto gap-1">
+                    <span className="text-caption text-muted-foreground">Signal clock</span>
+                    <ChoiceMenu
+                      label="Signal clock"
+                      value={r.clock}
+                      options={clocks}
+                      onChange={(clock) => change({ clock })}
+                    />
+                  </Field>
+                </div>
+                {r.windows?.map((row, i) => (
+                  <div key={i} className="grid gap-1">
+                    {!s.ranges?.[i].lower && !s.ranges?.[i].upper && (
+                      <RangeSlider
+                        disabled={s.locked}
+                        label={"Range " + (i + 1) + " · " + row.lower + "–" + row.upper + "%"}
+                        value={[Number(row.lower), Number(row.upper)]}
+                        onChange={([lower, upper]) =>
                           change({
                             windows: r.windows?.map((w, n) =>
-                              n === i ? { ...w, [k]: e.target.value } : w
+                              n === i ? { lower: String(lower), upper: String(upper) } : w
                             ),
                           })
                         }
                       />
-                    ))}
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      onClick={() =>
-                        change({
-                          windows:
-                            r.windows?.length === 1
-                              ? undefined
-                              : r.windows?.filter((_, n) => n !== i),
-                        })
-                      }
-                    >
-                      Remove range {i + 1}
-                    </Button>
-                  </div>
-                </div>
-              ))}
-              <Button
-                type="button"
-                disabled={(r.windows?.length ?? 0) >= 8}
-                variant="outline"
-                onClick={() =>
-                  change({ windows: [...(r.windows ?? []), { lower: "", upper: "" }] })
-                }
-              >
-                Add percentage range
-              </Button>
-              <div
-                className="bg-muted rounded-xl p-3 grid gap-1 text-sm tabular-nums"
-                aria-live="polite"
-              >
-                <strong>Example · 5-minute price interval</strong>
-                {!s.example.data
-                  ? s.example.isError
-                    ? "Check bounds, scope and amounts."
-                    : "Checking timing…"
-                  : !s.example.data.windows.length
-                    ? "Would skip · No time left after combining restrictions."
-                    : s.example.data.windows.map((w) => (
-                        <p key={w.start}>
-                          {w.seconds} seconds ·{" "}
-                          {observationTime(w.start, s.preferences.time_zone, true)} to{" "}
-                          {observationTime(w.end, s.preferences.time_zone, true)} (exclusive)
-                        </p>
+                    )}
+                    <div className="flex flex-wrap gap-2 items-end">
+                      {(["lower", "upper"] as const).map((k) => (
+                        <InputField
+                          key={k}
+                          containerClass="flex-1 min-w-24"
+                          label={k === "lower" ? "From %" : "Until %"}
+                          issue={s.ranges?.[i][k]}
+                          inputMode="decimal"
+                          value={row[k]}
+                          onChange={(e) =>
+                            change({
+                              windows: r.windows?.map((w, n) =>
+                                n === i ? { ...w, [k]: e.target.value } : w
+                              ),
+                            })
+                          }
+                        />
                       ))}
-                <p>
-                  At the end, even an earlier signal is too late to send. Other markets can differ.
-                  Timed entries skip unverified intervals and variable events. Exits still follow
-                  their own rules.
-                </p>
-              </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() =>
+                          change({
+                            windows:
+                              r.windows?.length === 1
+                                ? undefined
+                                : r.windows?.filter((_, n) => n !== i),
+                          })
+                        }
+                      >
+                        Remove range {i + 1}
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+                <Button
+                  type="button"
+                  disabled={(r.windows?.length ?? 0) >= guidance["rules.windows"].maxItems}
+                  variant="outline"
+                  onClick={() =>
+                    change({ windows: [...(r.windows ?? []), { lower: "", upper: "" }] })
+                  }
+                >
+                  Add percentage range
+                </Button>
+                <WindowExample state={s} />
+                <div className="flex flex-wrap gap-2 @min-[57rem]/workbench:hidden">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      const target = editing.current
+                      const selection = caret.current
+                      s.inspectTiming(() => {
+                        if (!target?.isConnected) document.getElementById("entry-timing")?.focus()
+                        else {
+                          target.focus()
+                          target.setSelectionRange(...selection)
+                        }
+                      })
+                      document.getElementById("draft-name")?.focus()
+                    }}
+                  >
+                    Inspect inactive draft
+                  </Button>
+                </div>
+              </section>
               <Collapsible>
                 <CollapsibleTrigger>Duration and signal age</CollapsibleTrigger>
                 <CollapsibleContent className="grid gap-3 pt-2">

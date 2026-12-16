@@ -93,7 +93,7 @@ export function amounts(plan: Plan) {
 
 export function rangeIssue(row: NonNullable<Rules["windows"]>[number]) {
   const valid = (value: string) =>
-    /^\d{1,3}(?:\.\d{1,6})?$/.test(value) && exact(value) <= 100n * unit
+    new RegExp(guidance["rules.windows.lower"].pattern).test(value) && exact(value) <= 100n * unit
   const lower = valid(row.lower),
     upper = valid(row.upper)
   const reversed = lower && upper && exact(row.lower) >= exact(row.upper)
@@ -121,3 +121,68 @@ export const sameDraftInput = (a: Draft, b: Draft) =>
   a.policy === b.policy &&
   sameAmount(a.budget_usd, b.budget_usd) &&
   sameAmount(a.entry_usd, b.entry_usd)
+
+export function ruleIssues(r?: Rules) {
+  const issues: Partial<Record<keyof Rules, string>> = {}
+  if (!r) return issues
+  for (const k of Object.keys(r) as (keyof Rules)[]) {
+    if (k === "version" || k === "windows" || r[k] === undefined) continue
+    const schema = guidance[`rules.${k}`]
+    const value = r[k]
+    if (
+      "minimum" in schema &&
+      (typeof value !== "number" ||
+        !Number.isSafeInteger(value) ||
+        value < schema.minimum ||
+        value > schema.maximum)
+    )
+      issues[k] = `Enter ${schema.minimum}–${schema.maximum} ${schema.unit}.`
+    if (
+      "pattern" in schema &&
+      (!new RegExp(schema.pattern).test(String(value)) ||
+        (k.endsWith("_usd") && !dollars(String(value))))
+    )
+      issues[k] = k.endsWith("_usd")
+        ? "Use a positive USD amount up to 1,000,000 with up to two decimals."
+        : "Use a nonnegative amount with up to six decimals."
+    if (
+      "itemPattern" in schema &&
+      Array.isArray(value) &&
+      (value.length > schema.maxItems ||
+        value.some((id) => !new RegExp(schema.itemPattern).test(id)))
+    ) {
+      issues[k] = `Use up to ${schema.maxItems} valid ${schema.unit}, separated by commas.`
+    }
+  }
+  for (const k of ["tags", "conditions", "outcomes"] as const) {
+    const except = `exclude_${k}` as const
+    const entries = [...(r[k] ?? []), ...(r[except] ?? [])]
+    if (entries.length !== new Set(entries).size) {
+      for (const field of [k, except])
+        if (r[field]) issues[field] = "Remove duplicate or conflicting IDs."
+    }
+  }
+  if (r.scope === "selected" && !r.tags && !r.conditions && !r.outcomes)
+    issues.tags = "Include at least one tag, condition or outcome for selected markets."
+  if (!issues.price_min && !issues.price_max) {
+    const lo = exact(r.price_min ?? "0"),
+      hi = exact(r.price_max ?? "1")
+    if (lo > hi || hi > unit || lo === unit || !hi) {
+      const reason = "Use an ordered interval within 0–1 USD that includes a tradable price."
+      if (lo > hi || lo >= unit) issues.price_min = reason
+      if (lo > hi || hi > unit || !hi) issues.price_max = reason
+    }
+  }
+  for (const k of ["adverse_cents", "slippage_cents"] as const)
+    if (!issues[k] && r[k] && exact(r[k]) > 100n * unit) issues[k] = "Use 0–100 cents per share."
+  for (const k of ["stop_loss", "take_profit"] as const)
+    if (!issues[k] && r[k] && (!exact(r[k]) || exact(r[k]) >= 100n * unit))
+      issues[k] = "Use a percentage above zero and below 100."
+  if (!issues.sell_floor) {
+    if (r.stop_loss || r.take_profit) {
+      if (!r.sell_floor || !exact(r.sell_floor) || exact(r.sell_floor) >= unit)
+        issues.sell_floor = "Set a floor above 0 and below 1 USD per share."
+    } else if (r.sell_floor) issues.sell_floor = "Set a trigger or clear the floor."
+  }
+  return issues
+}
