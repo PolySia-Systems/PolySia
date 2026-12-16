@@ -4,7 +4,7 @@ import json
 
 from psycopg.types.json import Jsonb
 
-from polysia import read_limits as limits
+from polysia import execution_recovery, read_limits as limits
 from polysia.account_access import Access
 
 
@@ -33,8 +33,9 @@ def seal(*, stopped=None):
                                  WHERE evidence->'request'->>'lifetime'=%s
                                  AND revision>(evidence->'request'->>'revision')::int
                                  ORDER BY revision""", (source,)).fetchall()
+        ledger = execution_recovery.capture(db,source)
         db.execute("UPDATE read_policy SET held=true")
-        return dict(source=source, revision=rev, caps=caps.model_dump(), traffic=traffic, sealed=now,
+        return dict(source=source, execution=ledger, revision=rev, caps=caps.model_dump(), traffic=traffic, sealed=now,
                     access=[[a, row] for a, row in grants], changes=[row[0] for row in changes])
 
 
@@ -79,6 +80,7 @@ def recover(record, target, trusted_digest, authorize):
                 raise ValueError("Unresolved access. Keep the installation held.")
             db.execute("UPDATE account_access SET evidence=%s WHERE lifetime=%s AND operation=%s",
                        (Jsonb(value), source, entry.operation))
+        execution_recovery.restore(db, source, record.get("execution"))
         if prior or not authorize(target, trusted_digest):
             raise ValueError("Incomplete access history or ownership changed.")
         # Charge a full fresh window for any units outstanding at the seal.

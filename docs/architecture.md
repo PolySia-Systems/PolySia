@@ -84,7 +84,7 @@ Change the owning schema and verify actual producer and consumer behavior when a
 
 The repository is public. On 2026-12-03 the owner deferred choosing a project-wide license for original PolySia code. Third-party notices remain attached to their components.
 
-Fresh PostgreSQL deployments start from the canonical schema revision 8. Reconstruct disposable test state from fixtures. Workspace backup v1 and compatible application updates require representative fixture qualification and separate recovery safeguards. [Operator recovery](recovery.md)
+Fresh PostgreSQL deployments start from the canonical schema revision 11. Reconstruct disposable test state from fixtures. Workspace backup v1 and compatible application updates require representative fixture qualification and separate recovery safeguards. [Operator recovery](recovery.md)
 
 ## Shadow execution and reporting
 
@@ -110,7 +110,13 @@ The intended account's private-order grant and revocation remain unverified. Ses
 
 [Account access](../polysia/account_access.py) owns the private directory, lifetime, signer and wallet checks, the stored pending operation and reconciliation. The [HTTP boundary](../polysia/api/accounts.py) denies requests unless an isolated peer is present and permitted. Private section inputs use a same-origin JSON body. Reject a late result on any identity or authority change. An incomplete wallet-wide order traversal prevents release of available cash and sell obligations. The SDK paginator runs without a signer filter. Cash uses remaining BUY quantities at their prices. SELL quantities remain grouped by asset. Only the narrow typed projection crosses the boundary. [Wallets](../frontend/src/features/wallets/data/connections.ts) checks scoped receipts against each row and checks the sums independently. No private browser storage or real account path.
 
-### Decision rights
+### Strategy and execution
+
+[Builder](../frontend/src/features/builder) edits one versioned [definition](../polysia/research.py). [Preview](../polysia/preview.py), [joint decisions](../polysia/joint_shadow.py) and [isolated admission](../polysia/execution.py) use [policy](../polysia/strategy_policy.py) and [pricing](../polysia/pricing.py). Changing a draft never edits its earlier receipts or runs. Supplied Replay can establish full quantities, interval revisions and pre-sale inventory. The current public feed cannot attest all of these. Requests needing them are held out of public monitoring. Wallets consumes private execution evidence only under the matching account grant. Shared accounts and Wallets use the same [directory](../frontend/src/platform/workspace/shared-directory.ts).
+
+The only execution exercise uses the locked backtest venue. The application cannot create a test mandate. A separately attached test peer supplies synthetic authority and independent order evidence. All financial rows are scoped by network (Polygon only), normalized wallet, lifetime and actor. The account lock serializes reservations and intersecting limits across draft IDs. A fresh normalized check commits uncertainty before the sole native submission call. Release a remainder only on complete attributable terminal evidence. A provisional match consumes cash capacity without proving sellable inventory. Corrections append to the original intent. [Stopped recovery](recovery.md) keeps old authorization inert. The owner installation has no signed or funded execution path.
+
+## Decision rights
 
 Preferences belong to Settings. They preserve explicit drafts and active terms. Account Connections owns scoped access, never strategy policy. Python derives economic results and admission. PostgreSQL owns revisions and durable receipts. Operations owns discretionary ceilings with host operator authority. The transport adapts below them. Adapters establish external facts. Accounting, authority, protected slots, cadence, deadlines and hard ceilings require release qualification. No setting arms trading. [Acceptance checks](acceptance.md#account-reads)
 

@@ -339,6 +339,14 @@ def reconcile(peer,subject,identity):
         status, original_order = original(db,subject,identity)
         require(status not in ("reserved","withheld"),"No dispatch evidence")
     reply = Readback.model_validate(peer.readback(subject,identity))
+    with connect() as db:
+        authority(db,peer,subject,lock=True)
+        position(db,peer,subject,lock=True)
+        return post_readback(db,subject,identity,original_order,reply)
+
+
+def post_readback(db,subject,identity,original_order,reply):
+    """Apply one verified absolute read under the caller's wallet lock."""
     order = original_order["order"]
     require((reply.wallet,reply.session,reply.identity,reply.asset,reply.condition)==(
             subject.wallet,subject.session,identity,order["asset"],original_order["condition"]),
@@ -346,67 +354,66 @@ def reconcile(peer,subject,identity):
     require(reply.authoritative and reply.complete and len({f.trade for f in reply.fills})==len(reply.fills)
             and sum((D(f.size) for f in reply.fills),D(0))==D(reply.cumulative)<=D(order["size"]),
             "Order or trade coverage incomplete")
-    with connect() as db:
-        authority(db,peer,subject,lock=True)
-        position(db,peer,subject,lock=True)
-        status,approved = original(db,subject,identity)
-        require(approved==original_order,"Intent changed")
-        _,fills = usage(db,subject.wallet)
-        previous = {trade:v for (key,trade),v in fills.items() if key==identity}
-        require(previous.keys() <= {f.trade for f in reply.fills}, "Missing previously matched trade")
-        known = db.execute("""SELECT evidence FROM execution_events WHERE wallet=%s AND intent=%s
-                              AND evidence->>'kind'='order' ORDER BY seq DESC LIMIT 1""",
-                           (subject.wallet,identity)).fetchone()
-        if known:
-            require(known[0]["venue_order"]==reply.venue_order,"Order identity changed")
-            require(not known[0]["terminal"] or (reply.terminal and
-                    D(known[0]["cumulative"])==D(reply.cumulative)), "Terminal order evidence changed")
-        cost = fees = D(0)
-        disputed = False
-        for fill in reply.fills:
-            quantity,price,charge = D(fill.size),D(fill.price),D(fill.fee)
-            require(quantity>0 and 0<price<=D(order["limit"]) and
-                    price % D(order["book"]["tick"]) == 0,"Invalid trade economics")
-            debit = quantity*price+charge
-            cost += debit
-            fees += charge
-            row = dict(kind="fill",trade=fill.trade,cost=stamp(debit),quantity=fill.size,
-                       price=fill.price,fee=fill.fee,venue_order=reply.venue_order)
-            prior = previous.get(fill.trade)
-            if prior:
-                require(dict(prior,kind="fill")==row,"Conflicting fill attribution")
-            else:
-                record(db,subject.wallet,"fill:"+reply.venue_order+":"+fill.trade,row,identity)
-            if fill.state in ("confirmed","failed"):
-                kind = "settled" if fill.state=="confirmed" else "void"
-                if prior and prior["kind"] in ("void","settled") and prior["kind"]!=kind:
-                    disputed = True
-                    continue
-                if kind=="settled" and not fill.balance_verified:
-                    continue
-                if not prior or prior["kind"]!=kind:
-                    record(db,subject.wallet,kind+":"+reply.venue_order+":"+fill.trade,
-                           dict(row,kind=kind),identity)
-        require(cost<=D(approved["reserve"]) and fees<=D(approved["max_fee"]),"Excess charge requires review")
-        result = dict(kind="order",terminal=reply.terminal,cumulative=reply.cumulative,
-                      venue_order=reply.venue_order,disputed=disputed or status=="disputed")
-        if not known or known[0]!=result:
-            record(db,subject.wallet,"order:"+str(uuid4()),result,identity)
-        remainder = D(approved["reserve"])-cost
-        reserve_left = D(0) if reply.terminal else remainder
-        next_status = ("disputed" if disputed or status=="disputed" else "closed" if reply.terminal
-                       else "partial" if reply.fills else "uncertain")
-        db.execute("UPDATE execution_intents SET status=%s,reserve=%s WHERE id=%s",
-                   (next_status,reserve_left,identity))
-        return dict(status=next_status,reserved=stamp(reserve_left),matched=reply.cumulative)
+    status,approved = original(db,subject,identity)
+    require(approved==original_order,"Intent changed")
+    _,fills = usage(db,subject.wallet)
+    previous = {trade:v for (key,trade),v in fills.items() if key==identity}
+    require(previous.keys() <= {f.trade for f in reply.fills}, "Missing previously matched trade")
+    known = db.execute("""SELECT evidence FROM execution_events WHERE wallet=%s AND intent=%s
+                          AND evidence->>'kind'='order' ORDER BY seq DESC LIMIT 1""",
+                       (subject.wallet,identity)).fetchone()
+    if known:
+        require(known[0]["venue_order"]==reply.venue_order,"Order identity changed")
+        require(not known[0]["terminal"] or (reply.terminal and
+                D(known[0]["cumulative"])==D(reply.cumulative)), "Terminal order evidence changed")
+    cost = fees = D(0)
+    disputed = False
+    for fill in reply.fills:
+        quantity,price,charge = D(fill.size),D(fill.price),D(fill.fee)
+        require(quantity>0 and 0<price<=D(order["limit"]) and
+                price % D(order["book"]["tick"]) == 0,"Invalid trade economics")
+        debit = quantity*price+charge
+        cost += debit
+        fees += charge
+        row = dict(kind="fill",trade=fill.trade,cost=stamp(debit),quantity=fill.size,
+                   price=fill.price,fee=fill.fee,venue_order=reply.venue_order)
+        prior = previous.get(fill.trade)
+        if prior:
+            require(dict(prior,kind="fill")==row,"Conflicting fill attribution")
+        else:
+            record(db,subject.wallet,"fill:"+reply.venue_order+":"+fill.trade,row,identity)
+        if fill.state in ("confirmed","failed"):
+            kind = "settled" if fill.state=="confirmed" else "void"
+            if prior and prior["kind"] in ("void","settled") and prior["kind"]!=kind:
+                disputed = True
+                continue
+            if kind=="settled" and not fill.balance_verified:
+                continue
+            if not prior or prior["kind"]!=kind:
+                record(db,subject.wallet,kind+":"+reply.venue_order+":"+fill.trade,
+                       dict(row,kind=kind),identity)
+    require(cost<=D(approved["reserve"]) and fees<=D(approved["max_fee"]),"Excess charge requires review")
+    result = dict(kind="order",terminal=reply.terminal,cumulative=reply.cumulative,
+                  venue_order=reply.venue_order,disputed=disputed or status=="disputed")
+    if not known or known[0]!=result:
+        record(db,subject.wallet,"order:"+str(uuid4()),result,identity)
+    remainder = D(approved["reserve"])-cost
+    reserve_left = D(0) if reply.terminal else remainder
+    next_status = ("disputed" if disputed or status=="disputed" else "closed" if reply.terminal
+                   else "partial" if reply.fills else "uncertain")
+    db.execute("UPDATE execution_intents SET status=%s,reserve=%s WHERE id=%s",
+               (next_status,reserve_left,identity))
+    return dict(status=next_status,reserved=stamp(reserve_left),matched=reply.cumulative)
 
 
 def control(peer,subject,reference,revision,action,*,maximum=None):
     """One local stop and tightening path, also available during transport loss."""
     require(action in ("pause","stop","tighten","handover"),"Unknown control")
     with connect() as db:
+        db.execute("SELECT pg_advisory_xact_lock(81074039)")
+        require(db.execute("SELECT held FROM read_policy").fetchone()==(False,), "Installation sealed")
         rev,config,paused,generation,stopped = position(db,peer,subject,lock=True)
-        require(peer.controls(subject), "Operator permission required")
+        require(subject.session==config["session"] and peer.controls(subject), "Operator permission required")
         request = dict(action=action,revision=revision,maximum=maximum,session=subject.session)
         prior = db.execute("SELECT evidence FROM execution_events WHERE wallet=%s AND reference=%s",
                            (subject.wallet,reference)).fetchone()
