@@ -258,17 +258,32 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   await expect(evidence).toContainText("Outcome 8011")
   await expect(evidence).toContainText("2026-12-14 00:00:00.005 UTC")
   await expect(evidence).not.toContainText("Outcome 8012")
-  for (const field of ["spendable_usd", "reserved_usd", "fees"] as const) {
+  for (const field of [
+    "spendable_usd",
+    "reserved_usd",
+    "fees",
+    "supervised",
+    "paused",
+    "gap",
+  ] as const) {
     const bad = structuredClone(served)
     if (field === "fees") bad.snapshot_at_export.state.fees = "0.000000"
-    else bad.period.closing[field] = field === "reserved_usd" ? "1.000000" : "999.000000"
+    else if (field === "supervised") bad.snapshot_at_export.state.supervised = false
+    else if (field === "paused" || field === "gap") {
+      bad.snapshot_at_export.state[field] = true
+      bad.snapshot_at_export.entry_capacity.hold = field
+    } else bad.period.closing[field] = field === "reserved_usd" ? "1.000000" : "999.000000"
     await page.route("**/api/run-export?*", (r) => r.fulfill({ json: bad }), { times: 1 })
     const response = page.waitForResponse((r) => r.url().includes("from=2026-12-14"))
     await button("Refresh").click()
     await (await response).finished()
     await expect(
-      page.getByText(field === "fees" ? /export snapshot conflicts/ : /period totals do not match/)
+      page.getByText(
+        field.endsWith("_usd") ? /period totals do not match/ : /export snapshot conflicts/
+      )
     ).toBeVisible()
+    await expect(page.getByText("Monitoring requested")).toBeVisible()
+    await expect(page.getByText(/Entries enabled · No poll on record/)).toBeVisible()
     expect(await independentDownload(page, "period")).toEqual(served)
   }
   const recovered = page.waitForResponse((r) => r.url().includes("from=2026-12-14"))
@@ -276,6 +291,19 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   served = await (await recovered).json()
   await expect(page.getByText(/Showing the last verified page/)).toHaveCount(0)
   expect(await independentDownload(page, "period")).toEqual(served)
+  // An attempt can start without posting to the journal or changing control eligibility.
+  const attempting = structuredClone(served)
+  attempting.snapshot_at_export.state.last_attempt_ms =
+    attempting.snapshot_at_export.state.cursor_ms + 1
+  await page.route("**/api/run-export?*from=*", (r) => r.fulfill({ json: attempting }), {
+    times: 1,
+  })
+  const updating = page.waitForResponse((r) => r.url().includes("from=2026-12-14"))
+  await button("Refresh").click()
+  await (await updating).finished()
+  await expect(page.getByText(/Available at export/)).toBeVisible()
+  expect(await independentDownload(page, "period")).toEqual(attempting)
+  served = attempting
   for (const field of ["gross_usd", "settled_cash_usd"]) {
     await page.route(
       "**/api/run-export?*",

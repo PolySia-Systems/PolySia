@@ -78,10 +78,49 @@ function verifiedBoundary(balance: Balance, allocation: string) {
   )
 }
 
-// Poll attempts may change without a journal posting. Compare only booked facts.
-function booked({ state, entry_approvals }: RunResponse) {
-  const { cash, fees, reserved, pending, lots, receivables, disputes } = state
-  return { cash, fees, reserved, pending, lots, receivables, disputes, entry_approvals }
+// Compare the facts bound by shadow_store.control_version, excluding transient poll attempts.
+function controls({ state }: RunResponse) {
+  const {
+    generation,
+    supervised,
+    paused,
+    gap,
+    floor_ms,
+    capacity_reached,
+    intent_limit,
+    disputes,
+  } = state
+  return { generation, supervised, paused, gap, floor_ms, capacity_reached, intent_limit, disputes }
+}
+
+function booked({
+  state,
+  entry_approvals,
+  latest_decision,
+  last_observation,
+  last_gap,
+}: RunResponse) {
+  const { cash, fees, reserved, pending, lots, receivables } = state
+  return {
+    cash,
+    fees,
+    reserved,
+    pending,
+    lots,
+    receivables,
+    entry_approvals,
+    latest_decision,
+    last_observation,
+    last_gap,
+  }
+}
+
+function consistentVersion(known: RunResponse, snapshot: RunResponse, sameCutoff: boolean) {
+  return (
+    (!sameCutoff || identical(booked(known), booked(snapshot))) &&
+    ((!sameCutoff && known.control_version !== snapshot.control_version) ||
+      identical(controls(known), controls(snapshot)))
+  )
 }
 
 function postings(
@@ -153,7 +192,10 @@ export async function report(
   if (
     lifetime &&
     (result.journal[0]?.kind !== "activated" ||
-      prior?.journal.some((row, i) => !identical(row, result.journal[i])))
+      prior?.journal.some((row, i) => !identical(row, result.journal[i])) ||
+      (prior &&
+        !("period" in prior) &&
+        !consistentVersion(prior, result, prior.journal.length === result.journal.length)))
   )
     throw new ReadError(
       "The simulation history is incomplete or conflicts with the verified journal."
@@ -313,7 +355,7 @@ export async function report(
     if (
       prefix.approvals !== snapshot.entry_approvals ||
       !consistentSnapshot(snapshot, prefix.posted) ||
-      (ledger.journal.at(-1)?.seq === end && !identical(booked(ledger), booked(snapshot)))
+      !consistentVersion(ledger, snapshot, ledger.journal.at(-1)?.seq === end)
     )
       throw new ReadError("The export snapshot conflicts with the verified journal.")
     let index = 0
