@@ -729,6 +729,19 @@ class Execution(TestCase):
         self.assertEqual(len(run.inspect(p,s,activity=True).orders[0].fills),2)
         self.assertEqual(run.reconcile(p,s,identity)["reserved"],"1.767500")
 
+    def test_observed_difference_requires_compatible_complete_evidence(self):
+        from polysia.execution_report import observed_difference
+        first = dict(subject="one-account",period=(0,60000),clock="recorded",policy="v4",
+                     capital="equal allocations",currency="USD",fees="net",liquidity="same",
+                     timing="same",coverage=("opportunity","miss"),revision="model-1",complete=True,value="200")
+        other = dict(first,revision="receipt-2",value="190")
+        for key in ("subject","period","clock","policy","capital","currency","fees","liquidity","timing","coverage"):
+            self.assertEqual(observed_difference(first,dict(other,**{key:"different"})),(None,[key]))
+        for changes in (dict(value=None),dict(complete=False),dict(revision="model-1")):
+            self.assertIsNone(observed_difference(first,other|changes)[0])
+        self.assertEqual(observed_difference(first,other),(D("-10"),[]))
+        self.assertEqual(observed_difference(first,dict(other,value="200.000001")),(D("0.000001"),[]))
+
     def test_lost_partial_pause_restart_and_terminal_void(self):
         p,s = self.peer,self.subject
         identity = self.reserve()
@@ -771,6 +784,15 @@ class Execution(TestCase):
         with connect() as db:
             kinds = [r[0] for r in db.execute("SELECT evidence->>'kind' FROM execution_events WHERE intent=%s",(identity,))]
         self.assertEqual((kinds.count("fill"),kinds.count("void"),kinds.count("dispatch")),(1,1,1))
+        activity = run.inspect(p,s,activity=True)
+        order, = activity.orders
+        self.assertEqual((activity.report_version,order.trace.attempts,order.trace.source_action),
+                         (1,1,first["orders"][0]["approved"]["source_action"]))
+        self.assertNotEqual(order.trace.source_action,p.venue.signal.id)
+        self.assertEqual([link.change for link in order.trace.corrections].count("void"),1)
+        self.assertEqual(order.trace,run.inspect(p,s,activity=True).orders[0].trace)
+        self.assertIsNone(order.trace.comparison)
+        self.assertEqual(p.admissions,[identity])
 
     def test_concurrent_claim_and_other_wallet_remain_independent(self):
         p,s = self.peer,self.subject

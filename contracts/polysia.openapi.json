@@ -638,6 +638,11 @@
             "title": "Remaining",
             "type": "string"
           },
+          "report_version": {
+            "const": 1,
+            "title": "Report Version",
+            "type": "integer"
+          },
           "revision": {
             "exclusiveMaximum": 2147483647.0,
             "minimum": 0.0,
@@ -683,6 +688,7 @@
           "wallet",
           "revision",
           "session",
+          "report_version",
           "can_cancel",
           "can_reduce",
           "host_target",
@@ -2196,6 +2202,109 @@
         "title": "Decision",
         "type": "object"
       },
+      "DecisionTrace": {
+        "additionalProperties": false,
+        "properties": {
+          "admitted": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DispatchWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "clock": {
+            "title": "Clock",
+            "type": "string"
+          },
+          "comparison": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FillComparison"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "condition": {
+            "title": "Condition",
+            "type": "string"
+          },
+          "corrections": {
+            "items": {
+              "$ref": "#/components/schemas/RevisionLink"
+            },
+            "title": "Corrections",
+            "type": "array"
+          },
+          "depth": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Depth",
+            "type": "string"
+          },
+          "earliest_ms": {
+            "title": "Earliest Ms",
+            "type": "integer"
+          },
+          "latest_ms": {
+            "title": "Latest Ms",
+            "type": "integer"
+          },
+          "outcome_index": {
+            "title": "Outcome Index",
+            "type": "integer"
+          },
+          "received_ms": {
+            "title": "Received Ms",
+            "type": "integer"
+          },
+          "reference_missing": {
+            "title": "Reference Missing",
+            "type": "boolean"
+          },
+          "source_action": {
+            "title": "Source Action",
+            "type": "string"
+          }
+        },
+        "required": [
+          "condition",
+          "outcome_index",
+          "source_action",
+          "clock",
+          "received_ms",
+          "earliest_ms",
+          "latest_ms",
+          "depth",
+          "attempts",
+          "admitted",
+          "checked_at",
+          "corrections",
+          "comparison",
+          "reference_missing"
+        ],
+        "title": "DecisionTrace",
+        "type": "object"
+      },
       "Definitions": {
         "additionalProperties": false,
         "properties": {
@@ -2566,6 +2675,30 @@
           "accounts"
         ],
         "title": "Directory",
+        "type": "object"
+      },
+      "DispatchWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "earliest_ms": {
+            "title": "Earliest Ms",
+            "type": "integer"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "latest_ms": {
+            "title": "Latest Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "earliest_ms",
+          "latest_ms",
+          "generation"
+        ],
+        "title": "DispatchWindow",
         "type": "object"
       },
       "DraftCreate": {
@@ -3434,6 +3567,86 @@
           "operation"
         ],
         "title": "Exercise",
+        "type": "object"
+      },
+      "FillComparison": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "format": "uuid",
+            "title": "Account",
+            "type": "string"
+          },
+          "at_ms": {
+            "title": "At Ms",
+            "type": "integer"
+          },
+          "depth": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Depth",
+            "type": "string"
+          },
+          "differences": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Differences",
+            "type": "array"
+          },
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "fee": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Fee",
+            "type": "string"
+          },
+          "fee_model": {
+            "title": "Fee Model",
+            "type": "string"
+          },
+          "gross": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Gross",
+            "type": "string"
+          },
+          "intent": {
+            "format": "uuid",
+            "title": "Intent",
+            "type": "string"
+          },
+          "matched": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Matched",
+            "type": "string"
+          },
+          "quantity": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Quantity",
+            "type": "string"
+          },
+          "snapshot": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Snapshot",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "snapshot",
+          "intent",
+          "engine",
+          "fee_model",
+          "quantity",
+          "matched",
+          "gross",
+          "fee",
+          "depth",
+          "at_ms",
+          "differences"
+        ],
+        "title": "FillComparison",
         "type": "object"
       },
       "Forward": {
@@ -4833,6 +5046,9 @@
             "pattern": "^[a-f0-9]{64}$",
             "title": "Terms Id",
             "type": "string"
+          },
+          "trace": {
+            "$ref": "#/components/schemas/DecisionTrace"
           }
         },
         "required": [
@@ -4856,6 +5072,7 @@
           "minimum",
           "source_ms",
           "expires_ms",
+          "trace",
           "remaining_shares",
           "ioc_cancelled",
           "cancelled_by",
@@ -7202,6 +7419,34 @@
           "review"
         ],
         "title": "ReviewedReplay",
+        "type": "object"
+      },
+      "RevisionLink": {
+        "additionalProperties": false,
+        "properties": {
+          "change": {
+            "enum": [
+              "resolution",
+              "void"
+            ],
+            "title": "Change",
+            "type": "string"
+          },
+          "posting": {
+            "title": "Posting",
+            "type": "integer"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "posting",
+          "reference",
+          "change"
+        ],
+        "title": "RevisionLink",
         "type": "object"
       },
       "Run": {

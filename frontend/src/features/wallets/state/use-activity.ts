@@ -74,16 +74,21 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
             d.address === review.leader &&
             d.name === review.name
         ))
+  const outcome =
+    pending && "review" in pending
+      ? data?.orders.find(
+          (o) =>
+            o.operation === pending.operation &&
+            o.draft === pending.draft &&
+            o.terms_id === pending.terms_id &&
+            o.review === pending.review
+        )
+      : undefined
   const receipt =
     pending &&
     data &&
     ("review" in pending
-      ? data.orders.some(
-          (o) =>
-            o.operation === pending.operation &&
-            o.draft === pending.draft &&
-            o.review === pending.review
-        )
+      ? !!outcome
       : pending.action === "cancel"
         ? data.orders.some(
             (o) => o.operation === pending.intent && o.cancelled_by === pending.operation
@@ -110,6 +115,7 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
     review: current ? review : undefined,
     expired: !!review && !current,
     receipt,
+    outcome,
     rejected: refused(effect.error),
     pending,
     drafts,

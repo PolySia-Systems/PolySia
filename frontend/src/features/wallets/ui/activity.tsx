@@ -6,6 +6,8 @@ import { Segments, useReviewFocus } from "@/components/controls"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { formatDecimal } from "@/financial/decimal"
 import { WalletAddress } from "@/financial/identity"
+import { ExportReport } from "@/financial/report"
+import type { useActivityRead } from "../state/use-activity"
 import { utc } from "@/platform/format/time"
 
 const labels = {
@@ -20,6 +22,42 @@ const states = {
   fill: "Awaiting settlement",
   settled: "Balance verified",
   void: "Voided · debit reversed",
+}
+
+type AccountActivity = NonNullable<ReturnType<typeof useActivityRead>["data"]>
+function Comparison({ order }: { order: AccountActivity["orders"][number] }) {
+  const { comparison: shadow, reference_missing, depth } = order.trace
+  if (reference_missing)
+    return (
+      <p className="text-warning">Shadow reference unavailable. No comparison for this decision.</p>
+    )
+  if (!shadow) return null
+  return (
+    <section
+      aria-label="Same observed action"
+      className="grid gap-2 rounded-control border p-3 text-sm"
+    >
+      <strong>Same observed action · Different execution conditions</strong>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+        <dt>Shadow</dt>
+        <dd>
+          {shadow.matched} of {shadow.quantity} shares · Depth {shadow.depth}
+        </dd>
+        <dt>Isolated</dt>
+        <dd>
+          {order.quantity} requested · Depth {depth} · {order.trace.attempts} sent
+        </dd>
+      </dl>
+      <p>
+        Shadow gross {shadow.gross} simulated USD · Fee {shadow.fee} · {utc(shadow.at_ms)}
+      </p>
+      <p className="text-warning">{shadow.differences.join(" · ")}. No profit comparison.</p>
+      <p className="text-muted-foreground">
+        One simulated decision under its recorded assumptions. Unmatched opportunities and future
+        error are unknown.
+      </p>
+    </section>
+  )
 }
 
 export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
@@ -117,7 +155,16 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                 </Alert>
               ))}
             {pending && receipt && (
-              <p role="status">Verified by account readback · {pending.action}</p>
+              <p role="status">
+                {view.outcome
+                  ? (view.outcome.trace.admitted
+                      ? "Dispatch recorded · "
+                      : "No dispatch recorded · ") +
+                    (view.outcome.status === "uncertain"
+                      ? "Check the original order"
+                      : labels[view.outcome.status])
+                  : "Verified by account readback · " + pending.action}
+              </p>
             )}
             {data.permitted && !data.stopped && (
               <div className="flex gap-2 flex-wrap">
@@ -214,6 +261,7 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                     </p>
                   </div>
                 ))}
+                <Comparison order={order} />
                 <Collapsible>
                   <CollapsibleTrigger>Order evidence</CollapsibleTrigger>
                   <CollapsibleContent className="grid gap-1 text-sm">
@@ -223,6 +271,39 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                     <p>
                       Source {utc(order.source_ms)} · Intent {order.operation}
                     </p>
+                    <p>
+                      Condition {order.trace.condition} · Outcome {order.trace.outcome_index}
+                    </p>
+                    <p>
+                      {order.trace.clock} · Received {utc(order.trace.received_ms)}
+                    </p>
+                    <p>
+                      Decision {utc(order.trace.earliest_ms)} – {utc(order.trace.latest_ms)}
+                    </p>
+                    {order.trace.admitted ? (
+                      <p>
+                        Dispatch {utc(order.trace.admitted.earliest_ms)} –{" "}
+                        {utc(order.trace.admitted.latest_ms)} · Generation{" "}
+                        {order.trace.admitted.generation}
+                      </p>
+                    ) : (
+                      <p>No dispatch recorded.</p>
+                    )}
+                    {order.trace.checked_at && <p>Order checked {utc(order.trace.checked_at)}</p>}
+                    {order.trace.corrections.map((change) => (
+                      <p key={change.posting}>
+                        Posting {change.posting} ·{" "}
+                        {change.change === "void" ? "Voided trade" : "Resolved hold"}{" "}
+                        {change.reference}
+                      </p>
+                    ))}
+                    {order.trace.comparison && (
+                      <p>
+                        Shadow account {order.trace.comparison.account} · Order{" "}
+                        {order.trace.comparison.intent} · {order.trace.comparison.engine} ·{" "}
+                        {order.trace.comparison.fee_model}
+                      </p>
+                    )}
                     <p>
                       Terms {order.terms_id} · Control {order.control}
                     </p>
@@ -296,6 +377,62 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                 </Button>
               ))
             )}
+            <ExportReport
+              label="isolated-decisions"
+              title="Download isolated decisions"
+              value={{
+                version: data.report_version,
+                mode: data.mode,
+                environment: data.environment,
+                currency: data.currency,
+                through: data.through,
+                control: data.control,
+                paused: data.paused,
+                stopped: data.stopped,
+                maximum: data.maximum,
+                committed: data.committed,
+                remaining: data.remaining,
+                orders: data.orders.map(
+                  ({
+                    operation,
+                    draft,
+                    revision,
+                    terms_id,
+                    asset,
+                    side,
+                    quantity,
+                    limit,
+                    amount,
+                    reserve,
+                    fee_ceiling,
+                    source_ms,
+                    status,
+                    opening,
+                    remaining_shares,
+                    fills,
+                    trace,
+                  }) => ({
+                    operation,
+                    draft,
+                    revision,
+                    terms_id,
+                    asset,
+                    side,
+                    quantity,
+                    limit,
+                    amount,
+                    reserve,
+                    fee_ceiling,
+                    source_ms,
+                    status,
+                    opening,
+                    remaining_shares,
+                    fills,
+                    trace,
+                  })
+                ),
+              }}
+            />
             <Button variant="ghost" disabled={busy} onClick={view.refresh}>
               Check activity
             </Button>

@@ -318,12 +318,13 @@ def controlled():
     if not database_enabled("POLYSIA_TEST_DATABASE") or not foundation.status()["ready"]:
         raise RuntimeError("Requires the verified disposable installation.")
     with foundation.connect() as db:
-        records = db.execute("""SELECT d.id::text, s.request->'events'->0
+        records = db.execute("""SELECT d.id::text, s.request->'events'->0,
+            s.id::text, s.config->>'snapshot_sha256', s.state->'journal'->0->>'intent_id'
             FROM discovery_drafts d JOIN shadow_shared_accounts s ON s.config->'members' ? d.id::text
             WHERE d.name='Interval · Percentage of trader shares'
               AND s.state->'journal'->1->>'kind'='matched'
               AND s.state->'journal'->1->>'member'=d.id::text""").fetchall()
-        [(key,signal)] = records
+        [(key,signal,account,snapshot,intent)] = records
         draft,receipt = execution.draft_terms(db,key)
     assert draft["revision"]==1 and signal["market"]["revision"]=="7810021"
     peer = Receiver()
@@ -332,10 +333,12 @@ def controlled():
     assert subject.wallet==peer.accounts[0].wallet
     now = signal["received_ms"]
     peer.venue = observation(peer,draft["address"],signal=signal,
+        shadow=dict(account=account,snapshot=snapshot,intent=intent),
         book=dict(signal["book"],ask_size="2"),earliest_ms=now,latest_ms=now+5,
         expires_ms=now+5000,route_expires_ms=now+30000)
     queued = peer.venue.model_copy(deep=True)
     queued.signal.id = "prior-buy"
+    queued.shadow = None
     execution.reserve(peer,subject,key,queued)
     peer.lost = True
     original = peer.readback
@@ -377,7 +380,7 @@ def verify_execution():
             FROM execution_intents i JOIN execution_accounts a USING(wallet)
             JOIN shadow_shared_accounts s ON s.config->'members' ? i.draft::text
             WHERE i.approved->'terms'->>'name'='Interval · Percentage of trader shares'
-              AND s.state->'journal'->1->>'member'=i.draft::text AND i.source_action='buy'
+              AND s.state->'journal'->1->>'member'=i.draft::text AND i.source_action='buy' AND i.approved->'venue' ? 'shadow'
             """).fetchall()
         assert (reserve,revision,paused,stopped)==(0,3,True,True)
         assert original["order"]["size"]==approved["order"]["size"]=="5.50"
@@ -396,6 +399,26 @@ def verify_execution():
         assert Decimal(buy["quantity"])-Decimal(sale["quantity"])==1
         assert Decimal(sale["cost"])+Decimal(sale["fee"])==Decimal("0.49")
         assert approved["source_action"]==original["source_id"] and str(identity)==approved["order"]["id"]
+        from copy import deepcopy
+        from polysia.execution_report import traces
+        from polysia.execution import usage
+        _,fills = usage(db,wallet)
+        def traces_for(a):
+            return traces(db,wallet,[(str(identity),a,"closed")],fills)[str(identity)]
+        original_trace = traces_for(approved)
+        assert original_trace.comparison.matched=="5.50" and original_trace.depth=="2"
+        assert original_trace.comparison.depth=="11" and original_trace.attempts==1
+        assert [link.change for link in original_trace.corrections]==["resolution"]
+        for field in ("revision","source","intent"):
+            bad = deepcopy(approved)
+            if field=="revision":
+                bad["revision"] += 1
+            if field=="source":
+                bad["venue"]["signal"]["id"]="other"
+            if field=="intent":
+                bad["venue"]["shadow"]["intent"]=str(identity)
+            assert traces_for(bad).reference_missing
+        assert traces_for(approved)==original_trace
         assert db.execute("SELECT count(*),sum(reserve) FROM execution_intents WHERE wallet=%s",(wallet,)).fetchone()==(3,0)
 
 

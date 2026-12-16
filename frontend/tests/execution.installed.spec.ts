@@ -55,6 +55,27 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await page.setViewportSize({ width: 390, height: 844 })
   await button("Cancel review").click()
   await expect(review).toHaveCount(0)
+  // Corrupt just the post-sale position. Preserve grant, control state and all receipts.
+  await page.route(
+    "**/api/account-activity",
+    async (route) => {
+      const response = await route.fetch()
+      const json = await response.json()
+      const opening = json.orders.find(
+        (o: { operation: string }) => o.operation === summary.orders[1].operation
+      )
+      expect(opening.remaining_shares).toBe("1.00")
+      opening.remaining_shares = "2.00"
+      await route.fulfill({ response, json })
+    },
+    { times: 1 }
+  )
+  await expect(page.getByText(/Isolated activity unverified/)).toBeVisible({ timeout: 10000 })
+  await expect(button("Download isolated decisions")).toHaveCount(0)
+  await expect(activity).toHaveCount(0)
+  await expect(activity).toContainText("1.00 shares still held", { timeout: 10000 })
+  await expect(activity).toContainText("1.010000 pUSD committed")
+  await expect(activity).toContainText("Live exercise · Stopped")
   expect(actions).toEqual(["cancel"])
   await start.click()
   await expect(review).toContainText("Buy 5.50 shares")
@@ -66,10 +87,35 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(button("Cancel queued entry")).toHaveCount(0)
   await expect(button("Review isolated reduction")).toHaveCount(0)
   await expect(activity).toContainText("2.777500 pUSD still reserved")
+  const comparison = activity.getByRole("region", { name: "Same observed action" })
+  await expect(comparison).toContainText("5.50 of 5.50 shares · Depth 11")
+  await expect(comparison).toContainText("5.50 requested · Depth 2 · 1 sent")
+  await expect(comparison).toContainText("No profit comparison")
   for (const name of ["Shadow", "Live", "All"]) {
-    await activity.getByText(name, { exact: true }).click()
+    await activity.getByRole("button", { name, exact: true }).click()
     await expect(activity.getByText(/Delivery unknown/)).toHaveCount(name === "Shadow" ? 0 : 1)
   }
+  // Corrupt just the post-sale position. Preserve grant, control state and all receipts.
+  await page.route(
+    "**/api/account-activity",
+    async (route) => {
+      const response = await route.fetch()
+      const json = await response.json()
+      const opening = json.orders.find(
+        (o: { operation: string }) => o.operation === summary.orders[1].operation
+      )
+      expect(opening.remaining_shares).toBe("1.00")
+      opening.remaining_shares = "2.00"
+      await route.fulfill({ response, json })
+    },
+    { times: 1 }
+  )
+  await expect(page.getByText(/Isolated activity unverified/)).toBeVisible({ timeout: 10000 })
+  await expect(button("Download isolated decisions")).toHaveCount(0)
+  await expect(activity).toHaveCount(0)
+  await expect(activity).toContainText("1.00 shares still held", { timeout: 10000 })
+  await expect(activity).toContainText("1.010000 pUSD committed")
+  await expect(activity).toContainText("Live exercise · Stopped")
   expect(actions).toEqual(["cancel", "dispatch"])
   await page.route(
     "**/api/account-command",
@@ -168,9 +214,50 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await trace.click()
   await expect(activity).toContainText("1.00 shares still held")
   await expect(activity).toContainText("1.010000 pUSD committed")
+  const download = page.waitForEvent("download")
+  await button("Download isolated decisions").click()
+  const { readFile } = await import("node:fs/promises")
+  const summary = JSON.parse(await readFile(await (await download).path(), "utf8"))
+  expect(summary).toMatchObject({
+    version: 1,
+    environment: "isolated",
+    paused: true,
+    stopped: true,
+    committed: "1.010000",
+  })
+  expect(summary.orders.map((o: { trace: { attempts: number } }) => o.trace.attempts)).toEqual([
+    1, 1, 0,
+  ])
+  expect(summary.orders[1].trace.corrections).toHaveLength(1)
+  expect(summary.orders[1].trace.comparison.matched).toBe("5.50")
+  expect(summary.orders[1].remaining_shares).toBe("1.00")
+  expect(JSON.stringify(summary)).not.toMatch(
+    /"(session|wallet|review|signer|lifetime|host_target)"/
+  )
   await expect(button("Review isolated reduction")).toHaveCount(0)
   await expect(start).toHaveCount(0)
   await page.setViewportSize({ width: 1280, height: 720 })
+  // Corrupt just the post-sale position. Preserve grant, control state and all receipts.
+  await page.route(
+    "**/api/account-activity",
+    async (route) => {
+      const response = await route.fetch()
+      const json = await response.json()
+      const opening = json.orders.find(
+        (o: { operation: string }) => o.operation === summary.orders[1].operation
+      )
+      expect(opening.remaining_shares).toBe("1.00")
+      opening.remaining_shares = "2.00"
+      await route.fulfill({ response, json })
+    },
+    { times: 1 }
+  )
+  await expect(page.getByText(/Isolated activity unverified/)).toBeVisible({ timeout: 10000 })
+  await expect(button("Download isolated decisions")).toHaveCount(0)
+  await expect(activity).toHaveCount(0)
+  await expect(activity).toContainText("1.00 shares still held", { timeout: 10000 })
+  await expect(activity).toContainText("1.010000 pUSD committed")
+  await expect(activity).toContainText("Live exercise · Stopped")
   expect(actions).toEqual([
     "cancel",
     "dispatch",

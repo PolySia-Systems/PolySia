@@ -6,33 +6,86 @@ import type {
   ProposedOrder,
   Subject,
 } from "@/generated/api/types.gen"
-import { policy, UnverifiedScope } from "@/platform/transport/client"
+import { policy, ReadError, UnverifiedScope } from "@/platform/transport/client"
 import { identical } from "@/platform/transport/values"
+import { instant } from "@/domain/instant"
 import { exact, unit } from "@/domain/strategy"
 export type { Activity, Exercise, ProposedOrder, Subject }
 export type Command = AccountCommandData["body"]
 
 function verify(ok: unknown): asserts ok {
-  if (!ok) throw new UnverifiedScope("The execution evidence changed. Check this account again.")
+  if (!ok) throw new ReadError("The execution evidence changed. Check this account again.")
 }
 function checked(query: Subject, data: Activity) {
   const { wallet, session, revision, lifetime } = data
-  verify(
-    identical(query, { wallet, session, revision, lifetime }) && (!data.stopped || data.paused)
+  if (
+    !identical(query, { wallet, session, revision, lifetime }) ||
+    data.orders.some(
+      ({ subject }) =>
+        subject.wallet !== wallet || subject.lifetime !== lifetime || subject.session !== session
+    )
   )
+    throw new UnverifiedScope("Check the original account before using these readings.")
+  verify(!data.stopped || data.paused)
   const ids = new Set<string>()
   const trades = new Set<string>()
   const owners = new Map<string, string>()
+  const revisions = new Set<number>()
+  const inventory = new Map<string, bigint>()
+  const incomplete = new Set<string>()
+  const unsettled = new Set<string>()
   let committed = 0n
   for (const order of data.orders) {
     verify(
-      order.subject.wallet === wallet &&
-        order.subject.lifetime === lifetime &&
-        order.subject.session === session &&
-        order.control <= data.control &&
+      order.control <= data.control &&
         (order.status === "disputed") === !!order.conflict &&
         !ids.has(order.operation)
     )
+    const trace = order.trace
+    const stamp = trace.admitted
+    const paired = trace.comparison
+    verify(
+      /^0x[0-9a-f]{64}$/.test(trace.condition) &&
+        [0, 1].includes(trace.outcome_index) &&
+        Number.isSafeInteger(order.source_ms) &&
+        Number.isSafeInteger(trace.received_ms) &&
+        Number.isSafeInteger(trace.earliest_ms) &&
+        Number.isSafeInteger(trace.latest_ms) &&
+        order.source_ms <= trace.received_ms &&
+        trace.received_ms <= trace.earliest_ms &&
+        trace.earliest_ms <= trace.latest_ms &&
+        trace.attempts === (stamp ? 1 : 0) &&
+        !!stamp === (order.status !== "withheld" && order.status !== "reserved") &&
+        (!stamp ||
+          (Number.isSafeInteger(stamp.latest_ms) &&
+            Number.isSafeInteger(stamp.earliest_ms) &&
+            stamp.generation <= data.generation &&
+            stamp.earliest_ms >= trace.earliest_ms &&
+            stamp.latest_ms >= trace.latest_ms &&
+            stamp.earliest_ms <= stamp.latest_ms &&
+            stamp.latest_ms < order.expires_ms)) &&
+        (trace.checked_at === null || instant(trace.checked_at) !== undefined)
+    )
+    if (paired)
+      verify(
+        !trace.reference_missing &&
+          paired.differences.length > 0 &&
+          exact(paired.matched) <= exact(paired.quantity) &&
+          paired.at_ms >= order.source_ms &&
+          paired.differences.includes("Available depth differs") ===
+            (exact(trace.depth) !== exact(paired.depth))
+      )
+    for (const change of trace.corrections) {
+      verify(
+        Number.isSafeInteger(change.posting) &&
+          change.posting > 0 &&
+          change.posting <= data.through &&
+          !revisions.has(change.posting) &&
+          (change.change !== "void" ||
+            order.fills.some((f) => f.trade === change.reference && f.kind === "void"))
+      )
+      revisions.add(change.posting)
+    }
     ids.add(order.operation)
     const sale = order.side === "SELL"
     verify(
@@ -78,6 +131,20 @@ function checked(query: Subject, data: Activity) {
       if (!sale) cost += value
       if (!sale && fill.kind !== "void") held += value
     }
+    const opening = order.opening ?? order.operation
+    if (order.status !== "withheld") {
+      if (order.status !== "closed" || order.fills.some((f) => f.kind === "fill")) {
+        incomplete.add(opening)
+        unsettled.add(order.operation)
+      }
+      for (const row of order.fills)
+        if (row.kind === "settled") {
+          inventory.set(
+            opening,
+            (inventory.get(opening) ?? 0n) + (sale ? -1n : 1n) * exact(row.quantity)
+          )
+        }
+    }
     const closed = order.status === "closed" || order.status === "withheld"
     verify(
       matched <= exact(order.quantity) &&
@@ -89,6 +156,19 @@ function checked(query: Subject, data: Activity) {
         (order.status !== "withheld" || matched === 0n)
     )
     committed += held + reserved
+  }
+  verify(
+    data.progress.outstanding === unsettled.size &&
+      (data.progress.oldest !== null) === unsettled.size > 0
+  )
+  for (const order of data.orders) {
+    const held = inventory.get(order.operation)
+    verify(held === undefined || held >= 0n)
+    verify(
+      held === undefined || incomplete.has(order.operation)
+        ? order.remaining_shares === null
+        : order.remaining_shares !== null && exact(order.remaining_shares) === held
+    )
   }
   const cap = exact(data.maximum)
   verify(

@@ -14,6 +14,7 @@ from pydantic import Field
 from polysia import account_access as access, pricing, strategy_policy as policy
 from polysia.errors import WorkspaceError
 from polysia.foundation import connect, validate_mode
+from polysia.execution_report import ShadowReference, DecisionTrace, traces
 from polysia.public_identity import condition_key, compatible_outcome, market_facts, same_condition, token_id
 from polysia.preview import terms_id
 from polysia.research import Address, DraftInput, Identifier, Name, ObservationId, SavedRevision, Strict
@@ -53,6 +54,7 @@ class Mandate(Strict):
 
 
 class Venue(Strict):
+    shadow: ShadowReference | None = None
     environment: Literal["isolated"]
     route: Identifier
     generation: int
@@ -826,6 +828,7 @@ class MatchedTrade(Strict):
 
 
 class Outcome(ProposedOrder):
+    trace: DecisionTrace
     remaining_shares: access.Money | None
     ioc_cancelled: bool
     cancelled_by: Identifier | None
@@ -855,6 +858,7 @@ def progress(db,wallet,entries,fills):
 
 
 class Activity(access.Subject):
+    report_version: Literal[1]
     can_cancel: bool
     can_reduce: bool
     host_target: Identifier | None
@@ -904,6 +908,7 @@ def activity_report(db,peer,subject,revision,config,paused,generation,stopped,en
     receipts = dict(db.execute("""SELECT DISTINCT ON (intent) intent::text,evidence->>'operation'
         FROM execution_events WHERE wallet=%s AND evidence->>'kind'='reconcile'
         ORDER BY intent,seq DESC""",(subject.wallet,)).fetchall())
+    reports = traces(db,subject.wallet,rows,fills)
     results = []
     inventory = {}
     pending = set()
@@ -923,13 +928,13 @@ def activity_report(db,peer,subject,revision,config,paused,generation,stopped,en
                 inventory[opening] = inventory.get(opening,D(0))+direction*D(fill["quantity"])
     for identity,a,status,r,reason,cancelled_by,ioc_cancelled in rows:
         held = conflict(db,identity) if status=="disputed" else None
-        results.append(dict(proposal(db,a),status=status,reserve=stamp(r),
+        results.append(dict(proposal(db,a),status=status,reserve=stamp(r),trace=reports[identity],
                        remaining_shares=stamp(inventory[identity]) if identity in inventory and identity not in pending else None,
                        ioc_cancelled=ioc_cancelled,cancelled_by=cancelled_by,
                        conflict=held and held["reference"],reason=held["reason"] if held else reason,
                        last_recheck=receipts.get(identity),fills=[v for (k,_),v in fills.items() if k==identity]))
     require(len(entries)==sum(r["status"]!="withheld" for r in results), "Missing intent receipt")
-    return Activity(**subject.model_dump(),environment="isolated",mode="live",currency="pUSD",
+    return Activity(**subject.model_dump(),report_version=1,environment="isolated",mode="live",currency="pUSD",
                     can_cancel="cancel" in grant.actions,can_reduce="reduce" in grant.actions,
                     host_target=grant.reference if grant.host_intervention else None,
                     progress=progress(db,subject.wallet,entries,fills),
