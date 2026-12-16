@@ -92,5 +92,10 @@ export async function section(query: Query, signal: AbortSignal) {
   return data
 }
 export function unsupported(error: unknown) {
-  return error instanceof ReadError && error.status === 403
+  return (
+    error instanceof ReadError &&
+    error.definite &&
+    error.status === 403 &&
+    error.reason === "account_unsupported"
+  )
 }

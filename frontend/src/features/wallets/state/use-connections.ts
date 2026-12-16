@@ -11,7 +11,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
     queryFn: ({ signal }) => api.offers(signal),
     gcTime: 0,
     retry: false,
-    refetchInterval: 5000,
+    refetchInterval: (query) => (api.unsupported(query.state.error) ? false : 5000),
   })
   const [present, setPresent] = useState(navigator.onLine)
   const [clock, tick] = useState(() => Date.now())

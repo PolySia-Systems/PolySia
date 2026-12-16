@@ -725,7 +725,13 @@ test("disconnected operator fixture recovers a request and verifies a private tr
     expect.objectContaining({ workload: "restriction", valid_on_time: 1, late: 0, unverified: 0 })
   )
   expect(reads.routes).toContainEqual(
-    expect.objectContaining({ route: "restriction", successes: 1, attempts: 1 })
+    expect.objectContaining({
+      route: "restriction",
+      successes: 1,
+      attempts: 1,
+      total_starts: 1,
+      total_outcomes: 1,
+    })
   )
   expect(diagnosticBytes).not.toMatch(
     /Synthetic local edit|0x[0-9a-f]{40}|private note|192\.0\.2\.1/i
@@ -1377,12 +1383,18 @@ test("operator preview, navigation and lost limit reply preserve one revision", 
     })
     await button("Apply read limits").click()
     await expect(button("Check original change")).toBeVisible()
+    const attribution = host("inspect").recent[0].authority
+    expect(attribution).toMatch(/^[a-f0-9-]{36}$/)
+    host("authorize", "--fingerprint", key)
     await button("Check original change").click()
     await expect(page.getByText(/Confirmed original change/)).toBeVisible()
     const current = host("inspect")
     expect(current.requested.budget).toBe(8)
     expect(current.revision).toBe(before.revision + 1)
     expect(writes).toEqual([current.recent[0].request.reference])
+    expect(current.recent[0].authority).toBe(attribution)
+    await button("Recent confirmed changes").click()
+    await expect(page.getByText("Delegated session " + attribution)).toBeVisible()
     await page.unroute("**/api/read-apply")
     await button("Reset Request budget to Auto").click()
     await button("Preview limits").click()

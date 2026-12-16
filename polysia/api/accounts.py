@@ -2,7 +2,7 @@
 from fastapi import APIRouter, HTTPException, Request
 
 from polysia import account_access as access
-from polysia.api.boundary import ERRORS, Operation, operation
+from polysia.api.boundary import ERRORS, Operation, operation, problem
 from polysia.foundation import connect
 
 
@@ -18,6 +18,8 @@ def authorized(request):
 
 @router.get("/connections", **operation("connections", response_model=access.Directory))
 def connections(request: Request):
+    if getattr(request.app.state, "account_peer", None) is None:
+        return problem(403, "Private account reads are unavailable.", "account_unsupported")
     peer = authorized(request)
     with connect() as db:
         return access.directory(peer, db)

@@ -12,12 +12,21 @@ def fingerprint(record):
     return sha256(json.dumps(record, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def seal():
+def seal(*, stopped=None):
     """Fence the source before the recovery operator takes a final independent record."""
     with limits.locked(write=True) as (db, source, rev, caps, traffic, held, now):
         db.execute("SELECT pg_advisory_xact_lock(81074039)")
-        if held or traffic.get("active") or now < traffic.get("last", 0):
+        active, unresolved, _ = limits.current(traffic, now)
+        if held or active or now < traffic.get("last", 0):
             raise ValueError("Source unavailable or reads still outstanding.")
+        if unresolved:
+            digest = fingerprint(unresolved)
+            if stopped is None or not stopped(source, digest):
+                raise ValueError("Verify all readers stopped against the outstanding attempts.")
+            # This stopped-source transaction also seals the installation. No
+            # unknown response earns HTTP success, timeout or delivery credit.
+            traffic.update(active={}, reconciled=dict(digest=digest, at=now, count=len(unresolved)))
+            limits.update(db, traffic)
         grants = db.execute("""SELECT actor, evidence FROM account_access
                                 WHERE lifetime=%s ORDER BY operation""", (source,)).fetchall()
         changes = db.execute("""SELECT evidence FROM read_changes
@@ -74,7 +83,7 @@ def recover(record, target, trusted_digest, authorize):
             raise ValueError("Incomplete access history or ownership changed.")
         # Charge a full fresh window for any units outstanding at the seal.
         # An interrupted handoff can never increase the available amount.
-        _, charges = limits.current(traffic, record["sealed"])
+        _, _, charges = limits.current(traffic, record["sealed"])
         recovered = dict(traffic, charges=[[now, r[1], r[2]] for r in charges],
                          waiting={}, last=now, applied=None, private_held=True, recovered=trusted_digest)
         db.execute("UPDATE read_policy SET held=false,caps=%s,revision=%s,traffic=%s",

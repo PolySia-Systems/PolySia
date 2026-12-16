@@ -68,12 +68,42 @@ test("Wallets on a normal installation preserves public watching without a read 
   page.on("request", (r) => {
     if (r.method() !== "GET") writes.push(new URL(r.url()).pathname)
   })
+  await page.clock.install()
+  let reads = 0
+  page.on("request", (r) => {
+    if (new URL(r.url()).pathname === "/api/connections") reads++
+  })
   const denied = page.waitForResponse("**/api/connections")
   await page.getByRole("button", { name: "Connect account" }).click()
-  expect((await denied).status()).toBe(403)
+  const response = await denied
+  expect(response.status()).toBe(403)
+  expect((await response.json()).diagnostic.reason).toBe("account_unsupported")
   await expect(page.getByRole("heading", { name: "Private access unavailable" })).toBeVisible()
   const section = page.getByRole("region", { name: "Account permission" })
   await expect(section.getByText(/pUSD|Allow simulated/)).toHaveCount(0)
+  await page.clock.fastForward(5100)
+  await page.clock.fastForward(5100)
+  expect(reads).toBe(1)
+  await page.getByRole("button", { name: "Hide details" }).click()
+  const reopen = page.waitForResponse("**/api/connections")
+  await page.getByRole("button", { name: "Connect account" }).click()
+  await reopen
+  expect(reads).toBe(2)
+  await page.route(
+    "**/api/connections",
+    async (route) => {
+      const reply = await route.fetch()
+      const json = await reply.json()
+      json.diagnostic.reason = "rejected"
+      await route.fulfill({ response: reply, json })
+    },
+    { times: 1 }
+  )
+  await section.getByRole("button", { name: "Check availability" }).click()
+  await expect(section.getByText(/Access denied/)).toBeVisible()
+  await page.clock.fastForward(5100)
+  await expect(section.getByRole("heading", { name: "Private access unavailable" })).toBeVisible()
+  expect(reads).toBe(4)
   await section.getByRole("button", { name: /View public wallets/ }).click()
   await expect(page.getByRole("heading", { name: "Public wallets" })).toBeFocused()
   await expect(page.getByLabel("Public signer or profile address")).toBeEditable()

@@ -25,6 +25,17 @@ export async function inspect(signal: AbortSignal) {
     )
       throw new ReadError("Inconsistent public capacity.")
   }
+  if (
+    data.unresolved > 0 !== (data.reason === "unresolved") ||
+    (data.unresolved > 0 && !data.held) ||
+    data.routes.some(
+      (r) =>
+        r.total_outcomes > r.total_starts ||
+        r.attempts > r.total_starts ||
+        r.successes + r.errors > r.total_outcomes
+    )
+  )
+    throw new ReadError("Inconsistent public read evidence.")
   if (data.applied !== null && data.applied > data.revision)
     throw new ReadError("Invalid applied revision.")
   return data

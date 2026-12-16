@@ -165,6 +165,7 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
       const { scope, reason } = problem.diagnostic
       const rejection =
         reason === "rejected" ||
+        (status === 403 && operation === "connections" && reason === "account_unsupported") ||
         (status === 409 &&
           (operation === "jointSupervise" || operation === "supervise") &&
           reason === "reader_limit") ||

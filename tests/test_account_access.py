@@ -16,9 +16,11 @@ from tests.qa_database import database_enabled
 class Coverage(TestCase):
     def test_second_session_and_empty_continuation(self):
         peer = Peer()
-        sdk = peer.orders(peer.accounts[0])
+        def check():
+            self.assertTrue(peer.permitted())
+        sdk = peer.orders(peer.accounts[0], check)
         self.assertEqual(list(sdk.list_wallet_open_orders(signer_addresses=[C]).iter_items()), [])
-        result = account_access.commitments(sdk, A)
+        result = account_access.commitments(sdk, A, check)
         self.assertIsNotNone(result)
         cash, sells, orders = result
         self.assertEqual(str(cash), "0.40")
@@ -26,10 +28,10 @@ class Coverage(TestCase):
         self.assertEqual(len(orders), 4)
         self.assertEqual(peer.pages[-3:], [{}, {"cursor": "next"}, {"cursor": "last"}])
         with self.assertRaises(WorkspaceError):
-            account_access.commitments(sdk, C)
+            account_access.commitments(sdk, C, check)
         peer.fail_page = True
         with self.assertRaises(TimeoutError):
-            account_access.commitments(sdk, A)
+            account_access.commitments(sdk, A, check)
 
 
 @skipUnless(database_enabled("POLYSIA_TEST_DATABASE"), "requires isolated account storage")
@@ -61,9 +63,16 @@ class Lifecycle(TestCase):
     def test_denial_lost_response_reconciliation_pause_scope_loss_and_revoke(self):
         original = self.subject()
         with patch.object(self.app.state, "account_peer", None):
-            self.assertEqual(self.client.get("/api/connections").status_code, 403)
+            absent = self.client.get("/api/connections")
+            self.assertEqual(absent.status_code,403)
+            self.assertEqual(absent.json()["diagnostic"]["reason"],"account_unsupported")
             self.assertEqual(self.client.post("/api/connection", json=dict(
                 original, operation=self.operation, action="connect")).status_code, 403)
+        self.peer.allowed = False
+        denied = self.client.get("/api/connections")
+        self.assertEqual(denied.status_code,403)
+        self.assertEqual(denied.json()["diagnostic"]["reason"],"rejected")
+        self.peer.allowed = True
         self.peer.interrupted = True
         self.assertEqual(self.change("connect").status_code, 500)
         self.assertEqual(self.change("connect", **original).status_code, 409)
@@ -99,9 +108,10 @@ class Lifecycle(TestCase):
         query.update(self.subject())
         original_balance = self.peer.balance
 
-        def late(row):
+        def late(row, check):
+            answer = original_balance(row, check)
             self.peer.allowed = False
-            return original_balance(row)
+            return answer
         with patch.object(self.peer, "balance", late):
             self.assertEqual(read().status_code, 409)
         self.assertEqual(read().status_code, 403)
@@ -109,6 +119,55 @@ class Lifecycle(TestCase):
         self.assertEqual(self.change("revoke").json()["status"], "revoked")
         self.assertEqual(read().status_code, 409)
         self.assertEqual(self.change("connect").status_code, 409)
+
+    def test_fence_page_and_attempt_after_authority_loss(self):
+        self.assertEqual(self.change("connect").status_code, 200)
+        for action in ("withdraw", "retry", "pause", "revoke"):
+            self.peer.retry_first = action == "retry"
+            body = dict(self.subject(), section="funds")
+            class Pages(list):
+                def append(pages, params):
+                    super().append(params)
+                    if len(pages)==1:
+                        if action in ("withdraw","retry"):
+                            self.peer.allowed = False
+                        else:
+                            self.assertEqual(self.change(action).status_code, 200)
+            self.peer.pages = Pages()
+            with self.subTest(action=action):
+                result = self.client.post("/api/account-section", json=body)
+                self.assertEqual(result.status_code,409)
+                self.assertNotIn("5.00",result.text)
+                self.assertEqual(self.peer.pages,[{}])
+            self.peer.allowed = True
+            if action == "pause":
+                self.assertEqual(self.change("resume").status_code,200)
+            if action != "revoke":
+                self.peer.pages = []
+                recovered = self.client.post("/api/account-section", json=dict(self.subject(),section="funds"))
+                self.assertEqual(recovered.json()["available"], "4.60")
+                self.assertEqual(len(self.peer.pages),3)
+        self.assertEqual(len(self.peer.results),1)
+
+    def test_terminal_coverage_is_required_even_for_empty_sections(self):
+        self.assertEqual(self.change("connect").status_code,200)
+        subject = self.subject()
+        for section,key,zero in (("positions","holdings",[]),("history","count",0)):
+            base = dict(wallet=A,session=subject["session"],observed=datetime.now(UTC).isoformat(),
+                        section=section,complete=True, continuation=None, **{key:zero})
+            def read(raw):
+                with patch.object(self.peer,"section",return_value=raw):
+                    return self.client.post("/api/account-section",json=dict(subject,section=section))
+            for cursor in (None,"more"):
+                result = read(dict(base,complete=False,continuation=cursor)).json()
+                self.assertEqual(result["coverage"],"partial")
+                self.assertIsNone(result["history_count"])
+            for invalid in (dict(base,continuation="more"), {k:v for k,v in base.items() if k!="complete"}):
+                self.assertNotEqual(read(invalid).status_code,200)
+            terminal = read(base).json()
+            self.assertEqual(terminal["coverage"], "complete")
+            self.assertEqual(terminal["holdings" if key=="holdings" else "history_count"],zero)
+        self.assertEqual(len(self.peer.results),1)
 
     def test_maker_disagreement_invalidates_access_and_exact_precision_recovers(self):
         self.assertEqual(self.change("connect").status_code, 200)
@@ -134,7 +193,8 @@ class Lifecycle(TestCase):
         self.assertEqual(read("funds").json()["available"], "4.60")
         self.assertEqual(read("positions").json()["holdings"][0]["shares"], "2.00")
         observed = datetime.now(UTC).isoformat()
-        result = dict(wallet=A, session=subject["session"], observed=observed, count=3)
+        result = dict(wallet=A, session=subject["session"], observed=observed, count=3,
+                      section="history", complete=True, continuation=None)
         with patch.object(self.peer, "section", return_value=dict(result, session=str(uuid4()))):
             self.assertEqual(read("history").status_code, 409)
         with patch.object(self.peer, "section", return_value=result):

@@ -209,6 +209,10 @@ export function useOperations(active: boolean) {
         scoped && !moved && limits.state
           ? {
               reason: limits.state.reason,
+              held: limits.state.held,
+              unresolved: limits.state.unresolved,
+              timing:
+                "Attempts and retries count starts. HTTP outcomes count completions in each window, including earlier starts. Verified deliveries are separate.",
               effective: limits.state.effective,
               revision: limits.state.revision,
               applied: limits.state.applied,

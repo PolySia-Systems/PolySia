@@ -33,7 +33,7 @@ def _seed(account, events):
     from polysia import read_limits as limits
     state = limits.inspect(lambda _: True)
     limits.change(limits.ReadChange(lifetime=state.lifetime, reference=str(uuid4()), revision=0,
-                  change=limits.ReadPatch(budget=8)), lambda _: True, commit=True)
+                  change=limits.ReadPatch(budget=8)), lambda _: "host", commit=True)
     leader = events[0]["leader"]
     create_wallet(CreateBookmark(id=str(uuid4()), address=leader, label="Recovery watch"))
     update_settings(dict(period="month", revision=0))
@@ -360,7 +360,7 @@ def restrict():
     assert limits.admit("late", "data", False, cost=5) == 0
     limits.finish("late", 200)
     limits.change(limits.ReadChange(lifetime=directory.lifetime, revision=1, reference=str(uuid4()),
-                  change=limits.ReadPatch(budget=6)), lambda _: True, commit=True)
+                  change=limits.ReadPatch(budget=6)), lambda _: "host", commit=True)
     row = directory.accounts[0]
     for action in ("pause", "revoke"):
         row = access.decide(peer, access.Decision(lifetime=directory.lifetime, session=row.session,

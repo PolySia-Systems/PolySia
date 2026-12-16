@@ -1666,6 +1666,7 @@
               "timeout",
               "provider_unavailable",
               "incompatible_response",
+              "account_unsupported",
               "preview_changed",
               "reader_limit",
               "rejected",
@@ -2841,6 +2842,22 @@
           "after": {
             "$ref": "#/components/schemas/ReadCaps"
           },
+          "authority": {
+            "anyOf": [
+              {
+                "const": "host",
+                "type": "string"
+              },
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authority"
+          },
           "before": {
             "$ref": "#/components/schemas/ReadCaps"
           },
@@ -3569,6 +3586,14 @@
             "title": "Timeouts",
             "type": "integer"
           },
+          "total_outcomes": {
+            "title": "Total Outcomes",
+            "type": "integer"
+          },
+          "total_starts": {
+            "title": "Total Starts",
+            "type": "integer"
+          },
           "unavailable": {
             "default": 0,
             "title": "Unavailable",
@@ -3592,6 +3617,8 @@
           "route",
           "cap",
           "retry_at_ms",
+          "total_starts",
+          "total_outcomes",
           "attempts",
           "retries",
           "successes",
@@ -4074,6 +4101,7 @@
           },
           "reason": {
             "enum": [
+              "unresolved",
               "restore",
               "draining",
               "pressure",
@@ -4115,6 +4143,10 @@
             "title": "Spent",
             "type": "integer"
           },
+          "unresolved": {
+            "title": "Unresolved",
+            "type": "integer"
+          },
           "window_ms": {
             "title": "Window Ms",
             "type": "integer"
@@ -4131,6 +4163,7 @@
           "effective",
           "permitted",
           "held",
+          "unresolved",
           "outstanding",
           "spent",
           "reserved_units",
@@ -12289,6 +12322,7 @@
   },
   "x-operator-signals": {
     "actions": {
+      "account_unsupported": "Public watching remains available. Check again after installation changes.",
       "app_unavailable": "Check the application service and its local logs.",
       "cache_hit": "Check the observation time for this result.",
       "capacity": "Allow in-flight work to finish before refreshing.",

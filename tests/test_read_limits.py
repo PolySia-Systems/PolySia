@@ -158,6 +158,74 @@ class Limits(TestCase):
             self.assertEqual(len(traffic["charges"]),2)
             self.assertEqual(traffic["routes"]["data"]["timeouts"],1)
 
+    def test_expired_unresolved_survives_traffic_and_requires_shutdown(self):
+        from polysia import read_recovery
+        self.assertEqual(limits.admit("cool","book",False),0)
+        limits.finish("cool",429,60000)
+        with patch.object(limits, "LEASE_MS", 0):
+            self.assertEqual(limits.admit("lost","data",False),0)
+        for intervening in (False, True):
+            with self.subTest(intervening=intervening):
+                if intervening:
+                    self.assertIsNone(limits.admit("other","gamma",False))
+                with self.assertRaises(ValueError):
+                    read_recovery.seal()
+                state = self.state()
+                self.assertEqual((state["held"],state["reason"],state["unresolved"]), (True,"unresolved",1))
+                self.assertEqual((state["spent"],state["outstanding"]),(2,0))
+        with self.assertRaises(ValueError):
+            read_recovery.seal(stopped=lambda *_:False)
+        with limits.locked() as (_, source, _, _, traffic, _, _):
+            expected = read_recovery.fingerprint(traffic["active"])
+        sealed = read_recovery.seal(stopped=lambda identity, digest:(identity,digest)==(source,expected))
+        self.assertEqual(sealed["traffic"]["reconciled"]["digest"],expected)
+        limits.finish("lost",200)
+        with limits.locked() as (_, _, _, _, traffic, held, _):
+            self.assertTrue(held)
+            self.assertEqual(traffic,sealed["traffic"])
+            self.assertFalse(traffic["active"])
+            self.assertGreater(traffic["routes"]["book"]["retry_at_ms"],sealed["sealed"])
+            self.assertEqual(traffic["routes"]["data"]["successes"],0)
+
+    def test_starts_and_outcomes_cross_windows_once(self):
+        self.assertEqual(limits.admit("previous","perps",False),0)
+        with limits.locked(write=True) as (db, _, _, _, traffic, _, _):
+            route = traffic["routes"]["perps"]
+            route["window_start_ms"] -= limits.WINDOW_MS
+            traffic["active"]["previous"][3] -= limits.WINDOW_MS
+            traffic["charges"][0][0] -= limits.WINDOW_MS
+            limits.update(db,traffic)
+        self.assertEqual(limits.admit("new","perps",False),0)
+        limits.finish("previous",200)
+        limits.finish("new",502)
+        limits.finish("previous",200)
+        state = self.state()
+        row = state["routes"][0]
+        self.assertEqual((row["attempts"],row["successes"],row["errors"]),(1,1,1))
+        self.assertEqual((row["total_starts"],row["total_outcomes"]),(2,2))
+        self.assertEqual((state["spent"],state["deliveries"]),(1,[]))
+
+    def test_authority_is_bound_at_commit_and_survives_handoff(self):
+        request = self.request(budget=9)
+        self.send(dict(request, actor="host"),400)
+        grant = read_operator.authorized(self.tab,request["lifetime"])
+        with patch("polysia.api.read_controls.authorized", side_effect=[grant,False]):
+            self.send(request,403)
+        self.assertEqual(self.state()["revision"],request["revision"])
+        receipt = self.send(request)
+        self.assertEqual(receipt["authority"],grant)
+        self.assertNotIn(self.tab,str(receipt))
+        self.authorize()
+        self.assertNotEqual(read_operator.authorized(self.tab,request["lifetime"]),grant)
+        self.assertEqual(self.send(request,action="preview"),receipt)
+        self.assertEqual(self.state()["recent"][0],receipt)
+        self.assertEqual(self.state()["revision"],request["revision"]+1)
+        second = limits.ReadChange(**self.request(budget=8))
+        direct = limits.change(second,read_operator.host,commit=True)
+        self.assertEqual(direct.authority,"host")
+        self.assertEqual(self.state()["recent"][0]["authority"],"host")
+        self.assertIsNone(limits.LimitReceipt.model_validate({k:v for k,v in receipt.items() if k!="authority"}).authority)
+
     def test_preview_expiry_replay_stale_target_and_reset(self):
         prior = self.state()["recent"]
         body = self.request(concurrency=4)

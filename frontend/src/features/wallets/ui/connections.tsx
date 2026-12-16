@@ -349,7 +349,17 @@ export function Connections({
           <LockKeyhole className="size-5 shrink-0 text-muted-foreground" aria-hidden />
           <div className="grid gap-2 justify-items-start">
             <h2>Private access unavailable</h2>
-            <p>We couldn’t verify read-only access. Polymarket session keys allow trading.</p>
+            <p>
+              This installation has no private read connection. Polymarket session keys allow
+              trading.
+            </p>
+            <Button
+              variant="outline"
+              disabled={records.isFetching}
+              onClick={() => records.refetch()}
+            >
+              Check availability
+            </Button>
             <p className="text-muted-foreground">
               You can still watch public wallets without granting access. Live is off.
             </p>
