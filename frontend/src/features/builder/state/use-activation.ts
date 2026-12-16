@@ -84,6 +84,9 @@ export function useActivation() {
       commit.clear()
       return prepare.run({ saved, live })
     },
+    tryShadow: () => {
+      if (stage?.kind === "live") set({ kind: "review", intent: stage.intent })
+    },
     proceed: () =>
       stage && (stage.kind === "review" || stage.kind === "unknown") && commit.run(stage),
     close: () => set(undefined),

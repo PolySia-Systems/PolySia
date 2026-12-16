@@ -107,7 +107,13 @@ export function ActivationReview({
           <p>No trading authorization. Real orders are unavailable here. Shadow stays unchanged.</p>
         </div>
         <DraftSummary draft={saved} mode="live" />
-        <Button onClick={action.close}>Back to saved drafts</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={action.close}>Back to saved drafts</Button>
+          <Button variant="outline" onClick={action.tryShadow}>
+            <FlaskConical aria-hidden />
+            Try in Shadow
+          </Button>
+        </div>
         <Collapsible>
           <CollapsibleTrigger>Saved simulation assumptions</CollapsibleTrigger>
           <CollapsibleContent>

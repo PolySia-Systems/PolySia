@@ -3349,7 +3349,15 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
     await expect(live.getByText("0 USD authorized")).toBeInViewport({ ratio: 1 })
     const back = live.getByRole("button", { name: "Back to saved drafts" })
     await expect(back).toBeInViewport({ ratio: 1 })
-    await back.click()
+    const tryShadow = live.getByRole("button", { name: "Try in Shadow" })
+    await expect(tryShadow).toBeInViewport({ ratio: 1 })
+    await tryShadow.click()
+    const simulation = page.getByRole("region", { name: "Shadow review" })
+    await expect(simulation).toContainText(primary)
+    await expect(simulation).toContainText("Harbor")
+    await expect(simulation.getByRole("button", { name: "Find existing simulation" })).toBeVisible()
+    await simulation.getByRole("button", { name: "Cancel" }).click()
+    await expect(row.getByRole("button", { name: "Review for Live" })).toBeFocused()
     await expect(choice).toContainText("1:1 share target")
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width
