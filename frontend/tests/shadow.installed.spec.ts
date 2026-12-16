@@ -331,6 +331,27 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   expect(prior.period.end_exclusive_ms).toBe(served.period.start_ms)
   expect(prior.period.closing).toEqual(served.period.opening)
   expect(prior.observations).toEqual([])
+  // A quiet day cannot borrow both boundaries from before the purchase.
+  await from.fill("2026-12-15")
+  await page.locator("input[name=through]").fill("2026-12-15")
+  const quietRead = page.waitForResponse((r) => r.url().includes("from=2026-12-15"))
+  await button("Show period").click()
+  const quiet = await (await quietRead).json()
+  const balances = page.getByText(/Opening cash 2[.]000400.*Closing cash 2[.]000400/)
+  await expect(balances).toBeVisible()
+  expect(quiet.period.opening).toEqual(served.period.closing)
+  expect(quiet.period.closing).toEqual(quiet.period.opening)
+  expect(await independentDownload(page, "period")).toEqual(quiet)
+  const shifted = structuredClone(quiet)
+  for (const boundary of ["opening", "closing"]) {
+    shifted.period[boundary] = prior.period.closing
+    shifted.period[boundary + "_cash_usd"] = prior.period.closing.cash_usd
+  }
+  await page.route("**/api/run-export?*from=*", (r) => r.fulfill({ json: shifted }), { times: 1 })
+  await button("Refresh").click()
+  await expect(page.getByText(/opening balance conflicts/)).toBeVisible()
+  await expect(balances).toBeVisible()
+  expect(await independentDownload(page, "period")).toEqual(quiet)
   await from.fill("2026-12-12")
   await page.locator("input[name=through]").fill("2026-12-12")
   await button("Show period").click()

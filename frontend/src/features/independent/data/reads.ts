@@ -88,22 +88,29 @@ function postings(
   journal: RunExportResponse["journal"],
   intents: Map<string, RunExportResponse["intents"][number]>,
   budget?: string,
-  through = Infinity
+  through = Infinity,
+  start?: number
 ) {
   const posted = postedFlows()
+  const opening = start === undefined ? undefined : postedFlows()
   let approvals = 0
   for (const row of journal) {
     if (row.seq > through) break
+    // Economic time selects the opening flows. Only the complete posting sequence has cash receipts.
+    const before = start !== undefined && row.occurred_ms < start ? opening : undefined
     if (row.kind === "matched") {
       const order = intents.get(row.evidence.intent_id)?.intent
       if (!order) throw new ReadError("The matched order is missing.")
       posted.match(order.side, row.evidence)
+      before?.match(order.side, row.evidence)
       if (budget !== undefined && posted.cash(budget) !== exact(row.evidence.settled_cash_usd))
         throw new ReadError("The recorded cash after a match is inconsistent.")
-    } else if (row.kind === "modeled_capital_return") posted.returned(row.evidence.amount)
-    else if (row.kind === "approved" && row.evidence.side === "BUY") approvals++
+    } else if (row.kind === "modeled_capital_return") {
+      posted.returned(row.evidence.amount)
+      before?.returned(row.evidence.amount)
+    } else if (row.kind === "approved" && row.evidence.side === "BUY") approvals++
   }
-  return { posted, approvals }
+  return { posted, approvals, opening }
 }
 
 function consistentSnapshot(snapshot: RunResponse, posted: ReturnType<typeof postedFlows>) {
@@ -293,8 +300,16 @@ export async function report(
       ledger.journal,
       new Map(ledger.intents.map((item) => [item.intent.id, item])),
       ledger.config.budget,
-      end
+      end,
+      result.period.start_ms
     )
+    const opening = result.period.opening
+    if (
+      opening &&
+      prefix.opening &&
+      flowFields.some((key) => prefix.opening!.sums[key] !== exact(opening[key]))
+    )
+      throw new ReadError("The opening balance conflicts with the verified journal.")
     if (
       prefix.approvals !== snapshot.entry_approvals ||
       !consistentSnapshot(snapshot, prefix.posted) ||
