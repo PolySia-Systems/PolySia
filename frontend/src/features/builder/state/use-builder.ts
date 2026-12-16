@@ -75,7 +75,7 @@ export function useBuilder(request?: Target) {
   }>()
   const effects = useDraftSave(
     input,
-    drafts,
+    records.error ? undefined : drafts,
     preview && preview.data.review !== undefined ? preview.data : undefined,
     (intent) => setPreview((current) => (current?.data === intent ? undefined : current)),
     (saved, text) => {

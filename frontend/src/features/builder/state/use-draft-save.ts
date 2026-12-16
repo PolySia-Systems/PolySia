@@ -9,7 +9,7 @@ import { save, confirmed, receipt, type Proposal, type Saved } from "../data/req
 type OpenSave = { intent: Proposal; conflict: boolean; retry: boolean; message: string }
 export function useDraftSave(
   input: Draft,
-  drafts: Saved[],
+  drafts: Saved[] | undefined,
   reviewed: Proposal | undefined,
   invalidate: (intent: Proposal) => void,
   accept: (saved: Saved, message: string) => void
@@ -146,6 +146,7 @@ export function useDraftSave(
     )
   useProtect(!!open.length || action.isPending)
   const eligible = ({ intent, conflict, retry }: OpenSave) => {
+    if (!drafts) return false
     const current = drafts.find((r) => r.id === intent.input.id)
     return (
       !conflict &&
@@ -165,7 +166,8 @@ export function useDraftSave(
       action.clear()
       setNotice("")
     },
-    submit: (intent: Proposal) => !affects(intent.input) && action.run({ intent, check: false }),
+    submit: (intent: Proposal) =>
+      drafts && !affects(intent.input) && action.run({ intent, check: false }),
     recheck: ({ intent, conflict }: OpenSave) => action.run({ intent, check: true, conflict }),
     retry: (record: OpenSave) =>
       eligible(record) && action.run({ intent: record.intent, check: false }),
