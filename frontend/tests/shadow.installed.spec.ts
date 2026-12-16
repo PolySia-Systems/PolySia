@@ -2384,6 +2384,16 @@ test("Forward keeps open evidence while the ledger and control version advance",
     expect(
       Math.abs((await evidence.evaluate((e) => e.getBoundingClientRect().top)) - top)
     ).toBeLessThan(3)
+    // Equal cash does not show which refresh was accepted. Observe without moving focus.
+    const file = page.waitForEvent("download")
+    await button("Download shared-lifetime JSON").evaluate((el) =>
+      (el as HTMLButtonElement).click()
+    )
+    const { readFile } = await import("node:fs/promises")
+    const received = JSON.parse(await readFile(await (await file).path(), "utf8"))
+    expect(received.version).toBe(String(n).padStart(64, "0"))
+    expect(received.state.journal).toHaveLength(n)
+    await expect(evidence).toBeFocused()
   }
   const top = await inspect()
   await receive(13, "9.960000", top)
