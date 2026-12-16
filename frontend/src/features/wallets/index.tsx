@@ -1,3 +1,4 @@
+import { Connections } from "./ui/connections"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { isWalletAddress } from "@/domain/wallet"
 import { RulesLink } from "@/financial/market"
@@ -164,6 +165,7 @@ function Detail({ wallet: w, s, build }: { wallet: Wallet; s: State; build: Prop
 
 export default function Wallets({ active, resume, build }: Props) {
   const s = useWallets(active)
+  const [connecting, connect] = useState(false)
   const [id, select] = useState("")
   const [text, change] = useState("")
   const [label, name] = useState("")
@@ -187,7 +189,13 @@ export default function Wallets({ active, resume, build }: Props) {
     ) : null
   return (
     <div className="grid gap-5 wrap-anywhere">
-      <h1>Public wallets</h1>
+      <div className="flex flex-wrap gap-3 items-center justify-between">
+        <h1>Public wallets</h1>
+        <Button variant="outline" aria-expanded={connecting} onClick={() => connect(!connecting)}>
+          {connecting ? "Hide account access" : "Connect account"}
+        </Button>
+      </div>
+      {connecting && <Connections />}
       {rows &&
         edits
           .filter((e) => !ids.has(e.original.id))

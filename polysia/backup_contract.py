@@ -29,6 +29,8 @@ BEGIN
            WHERE c.relkind IN ('r','p','f','m') AND n.nspname !~ '^pg_'
              AND n.nspname <> 'information_schema')
            IS DISTINCT FROM ARRAY[{", ".join("'public." + name + "'" for name in TABLES)}]::text[]
+       OR (SELECT count(*) FROM public.read_policy WHERE singleton AND jsonb_typeof(traffic)='object'
+           AND caps ?& ARRAY['concurrency','budget']) <> 1
        OR NOT {STRATEGY_CONSTRAINT}
        OR EXISTS (SELECT FROM public.discovery_drafts d
           LEFT JOIN public.draft_receipts r ON r.draft_id=d.id

@@ -2,6 +2,19 @@
 
 [Master Plan §11](../POLYSIA_MASTER_PLAN.md#11-acceptance-and-evidence-record) owns the criteria. Check evidence separately for implementation, independent acceptance, protected integration and owner installation.
 
+## Account reads
+
+The owner accepted the integrated 04 baseline on 16 December for 05A nontrading engineering entry only. Physical phone, participant, visual and Helsinki monitoring evidence remain outstanding. [Source and grant](project-state.md#current-source-and-continuation). M3 is unverified. No private grant.
+
+| Due scope | Decision and verification |
+| --- | --- |
+| B05.1, A09, A13–16 | Confirm derivative wallet scope and every commitment page on the locked SDK. Reconcile native partial execution, lost acknowledgement, changed tick and restart without exposure. |
+| B05.2, Q01, A09–10 | Wallets consumes typed account evidence. Separate watched addresses, identity, permission and readiness. Verify independent attribution, delayed and missing sections, denied and interrupted attempts, return, expiry and revocation on synthetic peers. Check both layouts and independent comprehension. |
+| B05.4, Q02, A11, A14 | Operations and CLI use one strict contract. Verify preview, actor at commit, persisted receipt, adoption, reset and actual admission across workers. Preserve independent Shadow capacity, research freshness and restriction validity. |
+| B05.6, A12, A17–19 | Verify restored lifetime, retained restrictions, no revived authority or replenished quota, redaction and no unrelated effects. Require fresh QA, CI and exact independent verdict. |
+
+For admission replay count distinct valid observations delivered within the existing 12 s acquisition deadline. Preserve Shadow cadence and control responsiveness. Compare identical demand within the same charged window, require no excess, recovery within two healthy windows and at least one more timely result or strictly lower wait at equal cost to justify complexity.
+
 ## Requirement map
 
 | ID | Contract | First due / completion scope | Result | Observed scope and remaining gate |

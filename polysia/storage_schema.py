@@ -2,7 +2,7 @@
 
 from polysia.strategy_policy import EXIT_POLICIES
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 STRATEGY_CONSTRAINT = f"""
 EXISTS (SELECT FROM pg_constraint
@@ -14,6 +14,9 @@ EXISTS (SELECT FROM pg_constraint
 # Match the columns used by installed workspace queries. Readiness inspects
 # PostgreSQL's catalog only, without scanning any workspace or financial rows.
 REQUIRED_COLUMNS = {
+    "account_access": dict(operation="uuid", lifetime="uuid", wallet="text", actor="text", evidence="jsonb"),
+    "read_policy": dict(singleton="boolean", revision="integer", caps="jsonb", traffic="jsonb", held="boolean"),
+    "read_changes": dict(reference="uuid", revision="integer", evidence="jsonb"),
     "schema_metadata": dict(revision="integer", instance_id="uuid"),
     "discovery_selections": dict(address="text", name="text", evidence="jsonb",
                                  saved_at="timestamp with time zone", family="text",label="text",note="text",
@@ -38,6 +41,9 @@ REQUIRED_COLUMNS = {
 
 # Keys used by workspace upserts, single-row lookups, replay ordering and deduplication.
 REQUIRED_KEYS = {
+    ("account_access", ("operation",)),
+    ("read_policy", ("singleton",)),
+    ("read_changes", ("reference",)),
     ("schema_metadata", ("revision",)),
     ("draft_receipts", ("draft_id", "revision")),
     ("draft_receipts", ("reference",)),

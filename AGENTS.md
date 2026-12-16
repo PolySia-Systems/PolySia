@@ -15,7 +15,7 @@ Start with [current work and installed revision](docs/project-state.md). The [Ma
 
 ## Product and authority boundaries
 
-Use the [qualified runtime](docs/technical-baseline.md) and repository lockfiles. NautilusTrader 2.x is the single order-submission path. Use the compatible official Polymarket SDK for supported reads and account workflows. Use CPython 3.14 and PostgreSQL 19 for fresh installations. Keep PostgreSQL 18 workspaces on their matching trusted release and recovery tools. Pin justified changes after practical validation.
+Follow [decision rights](docs/architecture.md#decision-rights) for settings, permission and enforcement. Use the [qualified runtime](docs/technical-baseline.md) and repository lockfiles. NautilusTrader 2.x is the single order-submission path. Use the compatible official Polymarket SDK for supported reads and account workflows. Use CPython 3.14 and PostgreSQL 19 for fresh installations. Keep PostgreSQL 18 workspaces on their matching trusted release and recovery tools. Pin justified changes after practical validation.
 
 Keep user, signer, trading wallet, strategy, intent, order and fill distinct. Use exact units and monetary arithmetic. Validate the final normalized request against approved intent, reservation, limits and costs. Engine cache success cannot commit financial state. Reconcile ambiguous submission before retry. Fence competing and stale executors. Test, restored and review environments start in nontrading mode. Access, a model verdict or a configuration switch does not grant funded authority.
 

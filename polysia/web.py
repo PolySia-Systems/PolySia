@@ -21,7 +21,7 @@ from polysia import (
     public_http,
     release_request,
 )
-from polysia.api import models, research, runs, shared, wallets
+from polysia.api import accounts, models, research, runs, shared, wallets
 from polysia import joint_workspace
 from polysia.api.boundary import Diagnostic, ERRORS, Operation, operation, unmatched
 from polysia.initialize import initialize_schema
@@ -257,6 +257,7 @@ def application(*, installed=False, provider=None, assets_root=graphical.ROOT, s
     if not sample:
         include(research.public, dependencies=[Depends(providers)])
         include(wallets.router, dependencies=[Depends(providers)])
+        include(accounts.router)
         include(runs.router)
         include(shared.router)
         include(operations)

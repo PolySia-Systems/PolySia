@@ -80,7 +80,7 @@ Change the owning schema and verify actual producer and consumer behavior when a
 
 The repository is public. On 2026-12-03 the owner deferred choosing a project-wide license for original PolySia code. Third-party notices remain attached to their components.
 
-Fresh PostgreSQL deployments start from the canonical schema revision 7. Reconstruct disposable test state from fixtures. Workspace backup v1 and compatible application updates require representative fixture qualification and separate recovery safeguards. [Operator recovery](recovery.md)
+Fresh PostgreSQL deployments start from the canonical schema revision 8. Reconstruct disposable test state from fixtures. Workspace backup v1 and compatible application updates require representative fixture qualification and separate recovery safeguards. [Operator recovery](recovery.md)
 
 ## Shadow execution and reporting
 
@@ -103,6 +103,10 @@ Shared period reporting projects the current journal into UTC opening, closing a
 Wallet lookup resolves a public signer or profile to a canonical trading wallet. The supported public SDK resolves and classifies an intended Deposit Wallet and reads its public Predictions holdings. Provider observations can lag. Bookmarks persist local labels and a public view. A watched wallet, a linked venue account and a simulated shared account represent distinct records and permissions. Public holdings and approvals cannot establish spendable cash, private orders, signer possession or authority held by PolySia.
 
 The intended account's private-order grant and revocation remain unverified. Session scopes that include order cancellation exceed the authorized public/read-only workflow. Reopen private access when an official bounded read grant for that wallet can be exercised with owner consent. Preserve the separation of owner, signer, trading wallet and strategy. [Tagged SDK classifier](https://github.com/Polymarket/py-sdk/blob/b93b8ab4ffcd0de28228f40fe1430309ab74e987/src/polymarket/_internal/wallet.py) · [Provider session scopes](https://docs.polymarket.com/trading/session-keys)
+
+### Decision rights
+
+Preferences belong to Settings. They preserve explicit drafts and active terms. Account Connections owns scoped access, never strategy policy. Python derives economic results and admission. PostgreSQL owns revisions and durable receipts. Operations owns discretionary ceilings with host operator authority. The transport adapts below them. Adapters establish external facts. Accounting, authority, protected slots, cadence, deadlines and hard ceilings require release qualification. No setting arms trading. [Acceptance checks](acceptance.md#account-reads)
 
 ## Local operational diagnostics
 

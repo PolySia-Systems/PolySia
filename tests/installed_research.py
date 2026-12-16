@@ -148,7 +148,11 @@ def controlled():
     from tests.installed_operations import fixture
     verify_storage(False)
     fixture()
-    return web.application(provider=PublicObservations)
+    from tests.account_peer import Peer
+    app = web.application(provider=PublicObservations)
+    app.state.account_peer = Peer()
+    app.state.account_peer.delay = 1.2
+    return app
 
 
 if __name__ == "__main__":

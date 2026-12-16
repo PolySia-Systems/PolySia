@@ -1,0 +1,226 @@
+"""Nontrading account evidence. Only a separately verified peer can attest an identity."""
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Annotated, Literal
+
+from psycopg.types.json import Jsonb
+from pydantic import Field
+
+from polysia.errors import Failure, WorkspaceError
+from polysia.foundation import connect
+from polysia.research import Address, Identifier, Name, Revision, Strict
+
+Money = Annotated[str, Field(pattern=r"^[0-9]{1,14}(?:\.[0-9]{1,6})?$")]
+Time = Annotated[str, Field(json_schema_extra={"format": "date-time"})]
+Section = Literal["funds", "positions", "history"]
+
+
+class Identity(Strict):
+    label: Name
+    wallet: Address
+    signer: Address
+    network: Literal["Polygon"]
+    permission: Literal["read"]
+    expires: Time
+    session: Identifier
+
+
+class Access(Identity):
+    operation: Identifier | None
+    status: Literal["available", "pending", "rejected", "readable", "revoking", "revoked", "expired", "changed"]
+    paused: bool
+    revision: Revision
+
+
+class Directory(Strict):
+    lifetime: Identifier
+    mode: Literal["isolated"]
+    accounts: Annotated[list[Access], Field(max_length=16)]
+
+
+class Subject(Strict):
+    lifetime: Identifier
+    wallet: Address
+    revision: Revision
+    session: Identifier
+
+
+class Decision(Subject):
+    operation: Identifier
+    action: Literal["connect", "reconcile", "pause", "resume", "revoke"]
+
+
+class Funds(Strict):
+    wallet: Address
+    observed: Time
+    cash: Money
+    reserved: Money
+    currency: Literal["pUSD"]
+
+
+class Holding(Strict):
+    asset: Annotated[str, Field(pattern="^[0-9]{1,78}$")]
+    shares: Money
+
+
+class AccountSection(Subject):
+    section: Section
+    observed: Time
+    coverage: Literal["complete", "partial", "missing"]
+    source: Funds | None
+    balance: Money | None
+    available: Money | None
+    holdings: Annotated[list[Holding], Field(max_length=100)]
+    history_count: Annotated[int, Field(ge=0)] | None
+
+
+def conflict():
+    raise WorkspaceError(Failure.CONFLICT, "Account access changed. Check the current connection.")
+
+
+def lifetime(db):
+    return db.execute("SELECT instance_id::text FROM schema_metadata").fetchone()[0]
+
+
+def directory(peer, db, *, locked=False):
+    instance = lifetime(db)
+    if locked:
+        db.execute("SELECT pg_advisory_xact_lock(81074039)")
+    rows = db.execute("""
+        SELECT DISTINCT ON (wallet) wallet,evidence FROM account_access
+        WHERE lifetime=%s AND actor=%s ORDER BY wallet,(evidence->>'revision')::int DESC
+    """, (instance, peer.actor)).fetchall()
+    prior = dict(rows)
+    accounts = {}
+    for offer in peer.identities():
+        identity = Identity.model_validate(offer)
+        wallet = identity.wallet
+        if wallet in accounts:
+            if identity != Identity.model_validate(accounts[wallet].model_dump(include=set(Identity.model_fields))):
+                conflict()
+            continue
+        entry = Access.model_validate(prior[wallet]) if wallet in prior else Access(
+            **identity.model_dump(), status="available", operation=None, paused=False, revision=0)
+        if entry.wallet != wallet:
+            conflict()
+        if entry.model_dump(include=set(Identity.model_fields)) != identity.model_dump():
+            entry = Access(**identity.model_dump(), status="changed", operation=None,
+                           paused=entry.paused, revision=entry.revision)
+        if datetime.fromisoformat(entry.expires) <= datetime.now(UTC):
+            entry.status = "expired"
+        accounts[wallet] = entry
+    return Directory(lifetime=instance, mode="isolated", accounts=list(accounts.values()))
+
+
+def selected(peer, db, subject, *, locked=False):
+    scope = directory(peer, db, locked=locked)
+    if scope.lifetime == subject.lifetime and peer.permitted():
+        for row in scope.accounts:
+            if (row.wallet, row.session, row.revision) == (subject.wallet, subject.session, subject.revision):
+                return row
+    conflict()
+
+
+def store(db, peer, subject, entry, status):
+    entry.revision += 1
+    entry.status = status
+    values = (Jsonb(entry.model_dump()), entry.operation, subject.lifetime, peer.actor, entry.wallet)
+    if not db.execute("""UPDATE account_access SET evidence=%s WHERE operation=%s AND lifetime=%s
+                        AND actor=%s AND wallet=%s""", values).rowcount:
+        db.execute("INSERT INTO account_access(evidence,operation,lifetime,actor,wallet) VALUES (%s,%s,%s,%s,%s)",
+                   values)
+
+
+def decide(peer, subject):
+    action = subject.action
+    with connect() as db:
+        entry = selected(peer, db, subject, locked=True)
+        if action == "connect":
+            if entry.status not in ("available", "changed", "rejected", "revoked") or db.execute(
+                    "SELECT FROM account_access WHERE operation=%s", (subject.operation,)).fetchone():
+                conflict()
+            entry.operation = subject.operation
+            store(db, peer, subject, entry, "pending")
+        elif subject.operation != entry.operation:
+            conflict()
+        elif action in ("pause", "resume"):
+            if entry.status != "readable" or entry.paused == (action == "pause"):
+                conflict()
+            entry.paused = action == "pause"
+            store(db, peer, subject, entry, entry.status)
+            return entry
+        elif action == "revoke" and entry.status == "readable":
+            store(db, peer, subject, entry, "revoking")
+        elif action != "reconcile" or entry.status not in ("pending", "revoking"):
+            conflict()
+    # Persist uncertainty before the external boundary. A check never repeats the attempt.
+    expected = subject.model_copy(update={"revision": entry.revision})
+    result = peer.outcome(entry.model_copy(), action)
+    with connect() as db:
+        current = selected(peer, db, expected, locked=True)
+        allowed = ("readable", "rejected") if entry.status == "pending" else ("revoked",)
+        if current != entry or result.get("status") not in allowed or result != dict(
+                entry.model_dump(), status=result["status"]):
+            conflict()
+        store(db, peer, subject, current, result["status"])
+        return current
+
+
+def commitments(client, wallet):
+    """Use the SDK wallet paginator unfiltered. A session page is never sufficient."""
+    seen = set()
+    reserved = Decimal(0)
+    for count, page in enumerate(client.list_wallet_open_orders(), 1):
+        if count > 16 or page.limit_reached or len(page.items) + len(seen) > 512:
+            return None
+        for order in page.items:
+            if (order.maker_address.lower() != wallet or not order.id or order.id in seen
+                    or order.status != "LIVE" or order.side != "BUY"
+                    or not 0 < order.price < 1 or not 0 <= order.size_matched < order.original_size
+                    or any(v.as_tuple().exponent < -6 or v >= 10**14 for v in
+                           (order.original_size, order.size_matched, order.price))):
+                return None
+            seen.add(order.id)
+            reserved += (order.original_size - order.size_matched) * order.price
+        if not page.has_more:
+            return reserved
+        if count == 16:
+            return None
+    return None
+
+
+def read(peer, subject, section):
+    def authorized():
+        with connect() as db:
+            row = selected(peer, db, subject)
+            if row.status != "readable" or row.paused or not peer.active(row):
+                conflict()
+            return row
+
+    row = authorized()
+    base = dict(**subject.model_dump(), section=section, observed=datetime.now(UTC).isoformat(),
+                coverage="missing", balance=None, available=None, source=None, holdings=[], history_count=None)
+    try:
+        if section == "funds":
+            source = Funds.model_validate(peer.balance(row))
+            if source.wallet != row.wallet:
+                conflict()
+            base.update(balance=source.cash, source=source, observed=source.observed, coverage="partial")
+            amount = commitments(peer.orders(row), row.wallet)
+            if (amount is not None and amount == Decimal(source.reserved) <= Decimal(source.cash)
+                    and 0 <= (datetime.now(UTC)-datetime.fromisoformat(source.observed)).total_seconds() < 30):
+                base.update(available=format(Decimal(source.cash)-amount, "f"), coverage="complete")
+        else:
+            result = peer.section(row, section)
+            if result["wallet"] != row.wallet or result["session"] != row.session:
+                conflict()
+            base.update(observed=result["observed"], coverage="complete")
+            if section == "positions":
+                base["holdings"] = result["holdings"]
+            else:
+                base["history_count"] = result["count"]
+    except (TimeoutError, ConnectionError):
+        pass
+    if authorized() != row:
+        conflict()
+    return AccountSection(**base)
