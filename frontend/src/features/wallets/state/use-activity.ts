@@ -2,7 +2,7 @@ import { useList } from "@/platform/workspace/shared-directory"
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { workspaceQuery } from "@/platform/workspace/query"
-import { useAction } from "@/platform/workspace/action"
+import { refused, useAction } from "@/platform/workspace/action"
 import * as api from "../data/activity"
 
 export function useActivityRead(subject: api.Subject, enabled: boolean) {
@@ -59,7 +59,9 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
             o.review === pending.review
         )
       : pending.action === "reconcile"
-        ? data.orders.some((o) => o.operation === pending.intent && o.status !== "uncertain")
+        ? data.orders.some(
+            (o) => o.operation === pending.intent && o.last_recheck === pending.operation
+          )
         : data.last_control === pending.operation && data.control === pending.control + 1)
   async function send(command: api.Command) {
     if (busy) return
@@ -76,6 +78,7 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
     review: current ? review : undefined,
     expired: !!review && !current,
     receipt,
+    rejected: refused(effect.error),
     pending,
     drafts,
     shared: shared.error ? undefined : shared.data,
@@ -114,7 +117,8 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
         void send({ subject, operation: crypto.randomUUID(), control: data.control, action })
     },
     reconcile: (intent: string) => {
-      if (subject) void send({ subject, intent, action: "reconcile" })
+      if (subject)
+        void send({ subject, intent, operation: crypto.randomUUID(), action: "reconcile" })
     },
   }
 }

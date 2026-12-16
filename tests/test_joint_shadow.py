@@ -380,6 +380,51 @@ class JointReplay(unittest.TestCase):
         self.assertIn("run entry limit reached",[row["kind"] for row in state["journal"]])
         self.assertEqual(joint.report(run),result)
 
+    def test_fragment_ownership_and_account_limit_across_revisions(self):
+        from tests.test_strategy_policy import RULE
+        for ceiling in ("3.00","4.00","10.00"):
+            members = []
+            for name,leader in (("Left",A),("Right",B)):
+                key = str(uuid4())
+                save_selection(dict(address=leader,name=name))
+                rules = dict(RULE,repeat=True)
+                if leader==A:
+                    rules["account_usd"] = ceiling
+                save_draft(dict(id=key,revision=0,name=name,address=leader,entry_usd="4.50",
+                                budget_usd="10.00",policy="hold_to_resolution",
+                                sizing=dict(mode="percentage",percent="50"),rules=rules))
+                members.append((key,1))
+            fragment = dict(id="fill",source_ms=START+90,shares="11",price="0.50")
+            def buy(identity,at,leader=A,part=fragment):
+                row = observation(identity,leader,at,source_ms=part["source_ms"],shares="11",
+                                  condition="0x"+"7"*64,outcome_index=1,complete=True,fragments=[part])
+                row["book"].update(ask_size="2")
+                return row
+            first = buy("first",100)
+            duplicate = buy("redelivery",200)
+            separate = buy("different",300,part=dict(fragment,id="other"))
+            def replay(*events):
+                return reviewed(joint.create,uuid4(),members,"10",START,list(events))
+            def quantities(run):
+                state = self.complete(run)["state"]
+                return [sum(D(f["size"]) for f in row["result"]["fills"]) for row in state["journal"]
+                        if row["kind"]=="matched"]
+            self.assertEqual(quantities(replay(first,first,duplicate)),[2])
+            for invalid in (buy("redelivery",200,part=dict(fragment,price="0.49")),
+                            dict(duplicate,fragments=[dict(fragment,shares="5"),dict(fragment,id="new",shares="6")])):
+                with self.assertRaises(ValueError):
+                    replay(first,invalid)
+            expected = [2] if ceiling=="3.00" else [2,2]
+            # A second valid IOC at the same exhausted quote has no new liquidity.
+            self.assertEqual(quantities(replay(first,separate)),[2] if ceiling=="3.00" else [2,0])
+            if ceiling=="10.00":
+                for row in (first,duplicate,separate):
+                    row["book"]["ask_size"] = "20"
+                self.assertEqual(quantities(replay(first,duplicate,separate)),[D("5.50"),D("5.50")])
+                first["book"]["ask_size"] = "2"
+            self.assertEqual(quantities(replay(first,buy("second",300,B))),expected)
+            self.assertEqual(quantities(replay(buy("another",100,B),buy("last",300))),expected)
+
     def test_protective_sale_persists_across_pause_and_gap(self):
         from tests.test_strategy_policy import RULE
         members = []
@@ -388,15 +433,18 @@ class JointReplay(unittest.TestCase):
             save_selection(dict(address=leader,name="Protected leader"))
             save_draft(dict(id=key,revision=0,name="Protect",address=leader,entry_usd="5.00",
                             budget_usd="10.00",policy="hold_to_resolution",
+                            sizing=dict(mode="percentage",percent="50"),
                             rules=dict(RULE,stop_loss="10",take_profit="20",sell_floor="0.35")))
             members.append((key,1))
         market = dict(condition="0x"+"4"*64,outcome_index=0)
-        buy = observation(**market)
+        buy = observation(shares="11",**market)
+        buy["book"].update(ask_size="10")
         def tick(ref,at,bid):
             row = observation(ref,received=at,side="TICK",**market)
-            row["book"].update(bid=bid)
+            row["book"].update(bid=bid,bid_size="2" if ref=="stop" else "10")
             return row
-        run = reviewed(joint.create,uuid4(),members,"10",START,[buy,tick("gap",500,"0.31"),tick("stop",600,"0.44")])
+        run = reviewed(joint.create,uuid4(),members,"10",START,[buy,tick("gap",500,"0.31"),tick("stop",600,"0.44"),
+                         tick("under",700,"0.33"),tick("rebound",800,"0.49"),tick("again",900,"0.49")])
         self.assertEqual(joint.advance(run),"approved")
         self.assertEqual(joint.advance(run),"matched")
         key = members[0][0]
@@ -404,7 +452,17 @@ class JointReplay(unittest.TestCase):
         self.assertIn("guard",joint.advance(run))
         self.assertEqual(joint.advance(run),"approved")
         self.assertEqual(joint.report(run)["state"]["pending"]["order"]["side"],"SELL")
+        self.assertEqual(joint.advance(run),"matched")
+        residual = joint.report(run)["state"]["members"][key]["lots"]["YES01"]
+        self.assertEqual(D(residual["shares"]),D("3.50"))
+        self.assertEqual(residual["protection"],dict(reason="stop loss",source_id="gap",
+                         triggered_ms=START+500,shares="5.50",bid="0.31",floor="0.35"))
+        self.assertIn("guard",joint.advance(run))
+        self.assertEqual(joint.advance(run),"approved")
+        pending = joint.report(run)["state"]["pending"]
+        self.assertEqual(D(pending["order"]["size"]),D("3.50"))
         done = self.complete(run)["state"]
+        self.assertEqual(len([r for r in done["journal"] if r["kind"]=="matched"]),3)
         self.assertEqual(D(done["members"][key]["lots"]["YES01"]["shares"]),0)
         self.assertTrue(done["members"][key]["paused"])
 

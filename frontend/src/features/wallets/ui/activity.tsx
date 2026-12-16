@@ -64,12 +64,20 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
               </p>
               <p>Includes unsettled matches and reserves. Check available cash separately.</p>
             </div>
-            {pending && !receipt && (
-              <Alert>
-                Reply unconfirmed. Check the original request before acting again.{" "}
-                <bdi>{pending.action === "reconcile" ? pending.intent : pending.operation}</bdi>
-              </Alert>
-            )}
+            {pending &&
+              !receipt &&
+              (busy ? (
+                <p role="status">Checking {pending.action}…</p>
+              ) : (
+                <Alert>
+                  {view.rejected
+                    ? pending.action === "reconcile"
+                      ? "Reconciliation refused. The last verified amounts remain below. Check the original order again."
+                      : "Request refused. Check the current account and permission."
+                    : "Reply unconfirmed. Check the original request before acting again."}{" "}
+                  <bdi>{pending.operation}</bdi>
+                </Alert>
+              ))}
             {pending && receipt && (
               <p role="status">Verified by account readback · {pending.action}</p>
             )}
@@ -98,6 +106,12 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                   {labels[order.status]}
                 </strong>
                 {order.reason && <p>{order.reason}</p>}
+                {order.conflict && (
+                  <p>
+                    Hold <bdi>{order.conflict}</bdi> · Only verified order and trade evidence can
+                    clear this hold.
+                  </p>
+                )}
                 <p>
                   Requested {order.quantity} shares at most {order.limit} pUSD each ·{" "}
                   {order.reserve} pUSD still reserved

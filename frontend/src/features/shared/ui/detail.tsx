@@ -393,6 +393,16 @@ export function Detail({
                     Outcome {asset} · {lot.shares}&nbsp;shares · Cost basis{" "}
                     {formatDecimal(lot.cost_basis_usd)}&nbsp;USD
                   </p>
+                  {lot.protection && formatDecimal(lot.shares) !== "0" && (
+                    <Alert>
+                      {lot.protection.reason} triggered at {lot.protection.bid} USD · {lot.shares}{" "}
+                      of {lot.protection.shares} shares remain. The {lot.protection.floor} USD floor
+                      still applies.
+                      {state.pending?.member === key && state.pending.order.asset === asset
+                        ? " An order is awaiting its result."
+                        : " A reduction needs a fresh eligible bid."}
+                    </Alert>
+                  )}
                   <ExactEvidence value={lot} title="Payout and settlement evidence" />
                 </div>
               ))}

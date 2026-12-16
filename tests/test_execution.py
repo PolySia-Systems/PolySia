@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal as D
 from unittest import TestCase, skipUnless
 from uuid import uuid4
+from threading import Event
 
 from polysia import account_access as access, execution as run
 from polysia.foundation import connect
@@ -52,9 +53,10 @@ class Receiver(Peer):
         self.after()
         return self.venue
 
-    def accepts(self,subject,identity,venue):
+    def accepts(self,subject,identity,venue,receive):
         if not self.controls(subject) or self.generation!=venue.generation or identity in self.admissions:
             return False
+        receive()
         self.admissions.append(identity)
         return True
 
@@ -159,13 +161,108 @@ class Execution(TestCase):
                 self.assertTrue(result["stopped"])
                 self.assertEqual(result["last_control"],stop["operation"])
                 self.assertEqual(result["control"],2)
-            repair = dict(subject=s.model_dump(),action="reconcile",intent=proposal["operation"])
+            repair = dict(subject=s.model_dump(),action="reconcile",intent=proposal["operation"],operation=ref())
             current = post("command",repair)
             self.assertEqual(current,post("activity",s.model_dump()))
+            self.assertEqual(current["orders"][0]["last_recheck"],repair["operation"])
+            self.assertEqual(current,post("command",repair))
             self.assertEqual(current["orders"][0]["reserve"],"1.767500")
             self.assertEqual(p.admissions,[proposal["operation"]])
             p.allowed = False
             post("activity",s.model_dump(),403)
+
+    def test_controls_win_before_recipient_acceptance(self):
+        for action in ("stop","pause","tighten","handover"):
+            with self.subTest(action=action), ThreadPoolExecutor(2) as pool:
+                peer = Receiver()
+                subject = prepare(peer,self.drafts)
+                self.addCleanup(self.cleanup,peer)
+                peer.venue = observation(peer,self.leader)
+                identity = run.reserve(peer,subject,self.key,peer.venue)
+                waiting,release = Event(),Event()
+                accept = peer.accepts
+                def before(*args):
+                    waiting.set()
+                    self.assertTrue(release.wait(10))
+                    return accept(*args)
+                peer.accepts = before
+                def intervene():
+                    try:
+                        self.assertTrue(waiting.wait(10))
+                        self.assertEqual(peer.admissions,[])
+                        response = run.control(peer,subject,ref(),1,action,
+                                               maximum="2.00" if action=="tighten" else None)
+                        self.assertEqual(response["revision"],2)
+                        self.assertEqual(peer.admissions,[])
+                    finally:
+                        release.set()
+                pending = pool.submit(intervene)
+                # Keep the native engine on its owning thread across all interleavings.
+                with self.assertRaises(run.Withheld):
+                    run.dispatch(peer,subject,identity)
+                pending.result(10)
+                self.assertEqual((peer.admissions,peer.orders_seen),([],{}))
+                self.assertEqual(D(run.inspect(peer,subject)["committed"]),0)
+
+    def test_joint_ceiling_applies_before_either_strategy(self):
+        for ceiling in ("3.00","4.00"):
+            other = "0x88888888"+uuid4().hex
+            save_selection(dict(address=other,name="Other leader"))
+            limited = save_draft(dict(id=ref(),revision=0,name="Account limit",address=other,
+                budget_usd="5.00",entry_usd="4.50",policy="hold_to_resolution",
+                sizing=dict(mode="percentage",percent="50"),rules=dict(RULE,account_usd=ceiling)))
+            for first,second in ((limited,self.drafts[0]),(self.drafts[0],limited)):
+                with self.subTest(ceiling=ceiling,first=first["id"]):
+                    peer = Receiver()
+                    subject = prepare(peer,[first,second])
+                    self.addCleanup(self.cleanup,peer)
+                    peer.venue = observation(peer,first["address"])
+                    identity = run.reserve(peer,subject,first["id"],peer.venue)
+                    run.dispatch(peer,subject,identity)
+                    peer.orders_seen[identity]["terminal"] = True
+                    run.reconcile(peer,subject,identity)
+                    self.assertEqual(D(run.inspect(peer,subject)["committed"]),D("1.010000"))
+                    peer.venue = observation(peer,second["address"])
+                    if ceiling=="3.00":
+                        with self.assertRaises(run.Withheld):
+                            run.reserve(peer,subject,second["id"],peer.venue)
+                        self.assertEqual(peer.admissions,[identity])
+                    else:
+                        other_id = run.reserve(peer,subject,second["id"],peer.venue)
+                        self.assertEqual(D(run.inspect(peer,subject)["committed"]),D("3.787500"))
+                        run.dispatch(peer,subject,other_id)
+                        self.assertEqual(peer.admissions,[identity,other_id])
+
+    def test_signal_identity_survives_redelivery_and_restart(self):
+        repeated = save_draft(dict(id=ref(),revision=0,name="Repeat fills",address=self.leader,
+            budget_usd="10.00",entry_usd="4.50",policy="hold_to_resolution",
+            sizing=dict(mode="percentage",percent="50"),rules=dict(RULE,repeat=True)))
+        peer = Receiver()
+        subject = prepare(peer,[repeated])
+        self.addCleanup(self.cleanup,peer)
+        base = observation(peer,self.leader).signal.model_dump(exclude_unset=True)
+        for changes in (dict(unsupported="not a completed buy"),dict(complete=False),
+                        dict(received_ms=base["source_ms"]-2000)):
+            with self.subTest(changes=changes),self.assertRaises(run.Withheld):
+                run.reserve(peer,subject,repeated["id"],observation(peer,self.leader,signal=dict(base,id=ref())|changes))
+        self.assertEqual(run.inspect(peer,subject)["orders"],[])
+        part = dict(id="fill-one",shares="11",price="0.50",source_ms=base["source_ms"])
+        def reserve_fragment(*parts):
+            signal = dict(base,fragments=list(parts),id=ref(),complete=True)
+            peer.venue = observation(peer,self.leader,signal=signal)
+            peer.venue.book.received_ms += len(peer.admissions)
+            return run.reserve(peer,subject,repeated["id"],peer.venue)
+        identity = reserve_fragment(part)
+        run.dispatch(peer,subject,identity)
+        peer.orders_seen[identity]["terminal"] = True
+        run.reconcile(peer,subject,identity)
+        for parts in ([part],[dict(part,price="0.49")],[dict(part,shares="5"),dict(part,id="new",shares="6")]):
+            with self.assertRaises(run.Withheld):
+                reserve_fragment(*parts)
+        next_id = reserve_fragment(dict(part,id="fill-two"))
+        run.dispatch(peer,subject,next_id)
+        self.assertEqual(peer.admissions,[identity,next_id])
+        self.assertEqual(D(run.inspect(peer,subject)["committed"]),D("3.787500"))
 
     def test_final_scope_economics_and_receiver_fences(self):
         p,s = self.peer,self.subject
@@ -195,6 +292,73 @@ class Execution(TestCase):
         self.assertEqual(reply["status"],"partial")
         self.assertEqual(p.admissions,[identity])
         self.assertEqual(p.orders_seen[identity]["fills"][0]["fee"],"0.010000")
+
+    def test_scoped_conflict_survives_refusal_and_requires_authoritative_resolution(self):
+        p,s = self.peer,self.subject
+        identity = self.reserve()
+        run.dispatch(p,s,identity)
+        reply = p.orders_seen[identity]
+        reply["terminal"] = True
+        fill = reply["fills"][0]
+        fill.update(state="confirmed",balance_verified=True)
+        run.reconcile(p,s,identity)
+        for change in (dict(fills=[dict(fill,price="0.4900")]),dict(cumulative="0",fills=[])):
+            p.orders_seen[identity] = reply | change
+            with self.assertRaises(run.Withheld):
+                run.reconcile(p,s,identity)
+            order = run.inspect(p,s,activity=True).orders[0]
+            self.assertEqual((order.status,D(order.fills[0].price)),("disputed",D("0.50")))
+            self.assertTrue(order.conflict)
+            p.venue = observation(p,self.leader)
+            with self.assertRaisesRegex(run.Withheld,"Unresolved"):
+                run.reserve(p,s,self.drafts[1]["id"],p.venue)
+            p.orders_seen[identity] = reply
+            with self.assertRaises(run.Withheld):
+                run.reconcile(p,s,identity)
+            reply.update(resolves=order.conflict)
+            fill.update(fee="0.01",price="0.5000")
+            self.assertEqual(run.reconcile(p,s,identity)["status"],"closed")
+            self.assertEqual(run.inspect(p,s)["committed"],"1.010000")
+            self.assertEqual(p.admissions,[identity])
+            del reply["resolves"]
+        second = run.reserve(p,s,self.drafts[1]["id"],p.venue)
+        p.lost = True
+        with self.assertRaises(TimeoutError):
+            run.dispatch(p,s,second)
+        other = p.orders_seen[second]
+        distinct = other["venue_order"]
+        other.update(venue_order=reply["venue_order"])
+        other["fills"][0].update(trade="different")
+        with self.assertRaisesRegex(run.Withheld,"owned"):
+            run.reconcile(p,s,second)
+        held = run.inspect(p,s,activity=True).orders[0]
+        self.assertEqual((held.status,held.fills),("disputed",[]))
+        other.update(venue_order=distinct,resolves=held.conflict)
+        self.assertEqual(run.reconcile(p,s,second)["status"],"partial")
+        self.assertEqual(p.admissions,[identity,second])
+
+    def test_unrepresentable_amount_keeps_original_reservation_and_evidence(self):
+        p,s = self.peer,self.subject
+        identity = self.reserve()
+        p.lost = True
+        with self.assertRaises(TimeoutError):
+            run.dispatch(p,s,identity)
+        reply = p.orders_seen[identity]
+        fill = reply["fills"][0]
+        reply.update(cumulative="2.000001",fills=[dict(fill,size="2.000001")])
+        with self.assertRaisesRegex(run.Withheld,"precision"):
+            run.reconcile(p,s,identity)
+        held = run.inspect(p,s,activity=True)
+        self.assertEqual((held.committed,held.orders[0].fills),("2.777500",[]))
+        with connect() as db:
+            value, = db.execute("""SELECT evidence->'reported'->>'cumulative' FROM execution_events
+                WHERE intent=%s AND evidence->>'kind'='conflict'""",(identity,)).fetchone()
+        self.assertEqual(value,"2.000001")
+        reply.update(cumulative="2",resolves=held.orders[0].conflict,
+                     fills=[dict(fill,size="1",fee="0.005"),dict(fill,trade="more",size="1",fee="0.005000")])
+        run.reconcile(p,s,identity)
+        self.assertEqual(len(run.inspect(p,s,activity=True).orders[0].fills),2)
+        self.assertEqual(run.reconcile(p,s,identity)["reserved"],"1.767500")
 
     def test_lost_partial_pause_restart_and_terminal_void(self):
         p,s = self.peer,self.subject

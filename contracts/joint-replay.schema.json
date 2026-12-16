@@ -174,9 +174,23 @@
       },
       "required": ["payout", "source_ms"]
     },
+    "Protection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reason": {"enum": ["stop loss", "take profit"]},
+        "source_id": {"$ref": "shadow-evidence.schema.json#/$defs/SourceId"},
+        "triggered_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+        "shares": {"$ref": "shadow-evidence.schema.json#/$defs/Units"},
+        "bid": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+        "floor": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"}
+      },
+      "required": ["reason", "source_id", "triggered_ms", "shares", "bid", "floor"]
+    },
     "Lot": {
       "type": "object",
       "properties": {
+        "protection": {"$ref": "#/$defs/Protection"},
         "shares": {"$ref": "shadow-evidence.schema.json#/$defs/Units"},
         "entered_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
         "sales": {"type":"array","maxItems":64,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"$ref":"polysia.openapi.json#/components/schemas/SourceShares"}}},
@@ -399,6 +413,7 @@
         {
           "type": "object",
           "properties": {
+            "protection": {"$ref": "#/$defs/Protection"},
             "event_index": {"type": "integer", "minimum": 0},
             "received_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
             "source_id": {"$ref": "shadow-evidence.schema.json#/$defs/SourceId"},

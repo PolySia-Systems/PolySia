@@ -76,8 +76,29 @@ def entry_window(rules, event, earliest, latest, *, schedule=None):
     return None, "source and dispatch must fit the same entry window"
 
 
+def account_ceiling(strategies, mandate=None):
+    amounts = [D(s["rules"]["account_usd"]) for s in strategies if "account_usd" in s.get("rules", {})]
+    if mandate is not None:
+        amounts.append(mandate)
+    return min(amounts, default=None)
+
+
+def fragment_ids(event):
+    return {f["id"] for f in event.get("fragments", ())}
+
+
+def same_action(first, second):
+    # Both paths have a fixed provider. IDs are local to the source wallet.
+    return first["leader"] == second["leader"] and (
+        first["id"] == second["id"] or bool(fragment_ids(first) & fragment_ids(second)))
+
+
 def source_terms(event):
     """One complete action. A repeated fragment cannot create additional size."""
+    if event.get("unsupported") or event.get("book_issue"):
+        raise ValueError("Unsupported source evidence")
+    if not event["source_ms"] <= event.get("source_until_ms",event["source_ms"]) <= event["received_ms"]:
+        raise ValueError("Invalid source receipt order")
     if not event.get("complete", True) or not event.get("shares") or not event.get("price"):
         raise ValueError("Incomplete source action")
     fragments = event.get("fragments")

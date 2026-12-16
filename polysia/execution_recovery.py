@@ -109,5 +109,7 @@ def late(target, digest, evidence, authorize):
         entries,fills = orders.usage(db,reply.wallet)
         used = sum((orders.commitment(i,r,fills) for i,_,_,r,_ in entries),D(0))
         require(authorize(target,digest,reply.wallet,reply.identity),"Reconciliation authority expired.")
-        return dict(result,committed=orders.stamp(used),
+    if isinstance(result,orders.Withheld):
+        raise result
+    return dict(result,committed=orders.stamp(used),
                     remaining=orders.stamp(max(D(0),D(account[1]["maximum"])-used)))

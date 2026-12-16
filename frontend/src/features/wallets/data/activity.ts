@@ -22,6 +22,7 @@ function checked(query: Subject, data: Activity) {
   )
   const ids = new Set<string>()
   const trades = new Set<string>()
+  const owners = new Map<string, string>()
   let committed = 0n
   for (const order of data.orders) {
     verify(
@@ -29,6 +30,7 @@ function checked(query: Subject, data: Activity) {
         order.subject.lifetime === lifetime &&
         order.subject.session === session &&
         order.control <= data.control &&
+        (order.status === "disputed") === !!order.conflict &&
         !ids.has(order.operation)
     )
     ids.add(order.operation)
@@ -41,12 +43,15 @@ function checked(query: Subject, data: Activity) {
       const key = fill.venue_order + "/" + fill.trade
       const value = exact(fill.cost)
       verify(
-        !trades.has(key) &&
+        (!owners.has(fill.venue_order) || owners.get(fill.venue_order) === order.operation) &&
+          fill.venue_order === order.fills[0].venue_order &&
+          !trades.has(key) &&
           exact(fill.quantity) > 0n &&
           exact(fill.price) > 0n &&
           exact(fill.price) <= exact(order.limit) &&
           value * unit === exact(fill.price) * exact(fill.quantity) + exact(fill.fee) * unit
       )
+      owners.set(fill.venue_order, order.operation)
       trades.add(key)
       matched += exact(fill.quantity)
       fees += exact(fill.fee)

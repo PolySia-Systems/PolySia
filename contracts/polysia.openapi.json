@@ -4446,6 +4446,18 @@
             "title": "Available",
             "type": "string"
           },
+          "conflict": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conflict"
+          },
           "control": {
             "exclusiveMinimum": 0.0,
             "maximum": 2147483647.0,
@@ -4472,6 +4484,18 @@
             },
             "title": "Fills",
             "type": "array"
+          },
+          "last_recheck": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Recheck"
           },
           "leader": {
             "pattern": "^0x[0-9a-fA-F]{40}$",
@@ -4578,7 +4602,9 @@
           "status",
           "reserve",
           "fills",
-          "reason"
+          "reason",
+          "conflict",
+          "last_recheck"
         ],
         "title": "Outcome",
         "type": "object"
@@ -5928,11 +5954,17 @@
             "title": "Intent",
             "type": "string"
           },
+          "operation": {
+            "format": "uuid",
+            "title": "Operation",
+            "type": "string"
+          },
           "subject": {
             "$ref": "#/components/schemas/Subject"
           }
         },
         "required": [
+          "operation",
           "subject",
           "intent",
           "action"

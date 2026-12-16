@@ -4,12 +4,17 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   page,
 }) => {
   const actions: string[] = []
+  const attempts: string[] = []
   const button = (name: string) => page.getByRole("button", { name, exact: true })
   const activity = page.getByRole("region", { name: "Strategy activity" })
   const start = activity.getByRole("button", { name: /^Review isolated buy/ })
   const review = activity.getByRole("region", { name: "Isolated order review" })
   page.on("request", (r) => {
-    if (r.url().endsWith("/api/account-command")) actions.push(r.postDataJSON().action)
+    if (r.url().endsWith("/api/account-command")) {
+      const body = r.postDataJSON()
+      actions.push(body.action)
+      if (body.action === "reconcile") attempts.push(body.operation)
+    }
   })
   const before = await (await page.request.get("/api/workspace")).json()
   await page.setViewportSize({ width: 1280, height: 720 })
@@ -55,10 +60,47 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(activity).toContainText("Partially matched")
   await expect(activity).toContainText("1.767500 pUSD still reserved")
   await expect(activity).toContainText("0.010000 fee")
+  const verified = activity.getByText("Verified by account readback · reconcile")
+  const recheck = button("Reconcile original order")
+  await expect(verified).toBeVisible()
+  const refusal = page.waitForResponse((r) => r.url().endsWith("/api/account-command"))
+  await recheck.click()
+  expect((await refusal).status()).toBe(409)
+  await expect(activity).toContainText("Reconciliation refused")
+  await expect(verified).toHaveCount(0)
+  await expect(activity).toContainText("1.767500 pUSD still reserved")
+  await expect(activity).toContainText("increases blocked")
+  await page.route(
+    "**/api/account-command",
+    async (route) => {
+      const response = await route.fetch({ maxRetries: 0 })
+      expect(response.status()).toBe(200)
+      await route.abort("connectionreset")
+    },
+    { times: 1 }
+  )
+  await recheck.click()
+  await expect(verified).toBeVisible()
+  await expect(activity).toContainText("Partially matched")
+  expect(new Set(attempts).size).toBe(3)
+  const completed = page.waitForResponse((r) => r.url().endsWith("/api/account-command"))
+  await recheck.click()
+  const result = await (await completed).json()
+  expect(new Set(attempts).size).toBe(4)
+  expect(result.orders[0].last_recheck).toBe((await completed).request().postDataJSON().operation)
+  await expect(verified).toBeVisible()
   await button("Stop this exercise").click()
   await expect(activity).toContainText("Live exercise · Stopped")
   await expect(activity).toContainText("1.767500 pUSD still reserved")
   await page.setViewportSize({ width: 1280, height: 720 })
-  expect(actions).toEqual(["dispatch", "pause", "reconcile", "stop"])
+  expect(actions).toEqual([
+    "dispatch",
+    "pause",
+    "reconcile",
+    "reconcile",
+    "reconcile",
+    "reconcile",
+    "stop",
+  ])
   expect(await (await page.request.get("/api/workspace")).json()).toEqual(before)
 })

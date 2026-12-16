@@ -237,10 +237,14 @@ def report(run):
 def record_decision(state, decision, event, index, member, booked_ms):
     row = dict(kind=decision, member=member or None, event_index=index, received_ms=event["received_ms"],
                source_id=event["id"], booked_ms=booked_ms, financial_effect="none")
+    if member:
+        lot = state["members"][member]["lots"].get(event["asset"])
+        if lot and lot.get("protection") and D(lot["shares"]):
+            row["protection"] = lot["protection"]
     if decision == "approved":
         pending = state["pending"]
         row.update(financial_effect="reserve", intent_id=pending["order"]["id"], asset=event["asset"],
-                   side=event["side"], size=pending["order"]["size"], reserve_usd=pending["reserve_usd"])
+                   side=pending["order"]["side"], size=pending["order"]["size"], reserve_usd=pending["reserve_usd"])
     elif decision == "modeled resolution":
         row["financial_effect"] = "resolve"
     state["journal"].append(row)
@@ -294,10 +298,11 @@ def _claim(run, cfg, state, member_id, event, book, request):
         if (not book or not book.get("bid") or not D(book.get("bid_size") or "0")
                 or not 0 <= when-book["source_ms"] <= MAX_DELAY_MS):
             return "protective monitoring impaired · fresh executable bid missing"
-        triggered = policy_rules.trigger(rules, D(lot["cost_basis_usd"]), D(lot["acquired_shares"]), D(book["bid"]))
+        triggered = lot.get("protection",{}).get("reason") or policy_rules.trigger(
+            rules, D(lot["cost_basis_usd"]), D(lot["acquired_shares"]), D(book["bid"]))
     if event["side"] == "TICK" and not triggered:
         return "no current protective trigger"
-    protective = bool(triggered and (event["side"] == "TICK" or policy == HOLD_TO_RESOLUTION))
+    protective = bool(triggered)
     if protective:
         event = dict(event, side="SELL")
     sale = event["side"] == "SELL"
@@ -332,10 +337,15 @@ def _claim(run, cfg, state, member_id, event, book, request):
         issue = policy_rules.entry_issue(rules, event, when, when)
         if issue:
             return issue
-        if lot and (lot.get("condition") != event.get("condition") or "sales" in lot
+        if lot and (lot.get("condition") != event.get("condition") or "sales" in lot or "protection" in lot
                     or D(lot["shares"]) != D(lot["acquired_shares"])):
             return "prior reduction requires separate attributable lot evidence"
     limit, reason = executable_price(event, book, one_sided=depth_model, rules=rules, protective=protective)
+    if protective and (not reason or reason=="executable price outside reviewed guard"):
+        # A partial match consumes only filled shares. Every later attempt still needs
+        # fresh executable depth for this exact lot and the original reviewed floor.
+        lot.setdefault("protection",dict(reason=triggered, source_id=event["id"], triggered_ms=when,
+                                         shares=lot["shares"], bid=book["bid"], floor=rules["sell_floor"]))
     if reason:
         return reason
     field = "bid" if sale else "ask"
@@ -384,9 +394,8 @@ def _claim(run, cfg, state, member_id, event, book, request):
             spent = sum((D(j["gross_usd"])+D(j["fee_usd"]) for j in orders),D(0))
             exposure = [(l.get("condition"),a,joint_exposure.open_cost(l))
                         for m in state["members"].values() for a,l in m["lots"].items()]
-            ceilings = [D(m["rules"]["account_usd"]) for m in cfg["members"].values()
-                        if "account_usd" in m.get("rules",{})]
-            effective = dict(rules, account_usd=str(min(ceilings))) if ceilings else rules
+            ceiling = policy_rules.account_ceiling(cfg["members"].values())
+            effective = dict(rules, account_usd=str(ceiling)) if ceiling is not None else rules
             issue = policy_rules.capacity_issue(effective,event.get("condition"),asset,reserve,len(orders),exposure,spent=spent)
             if issue:
                 return issue

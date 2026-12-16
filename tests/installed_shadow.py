@@ -334,6 +334,11 @@ def controlled():
         book=dict(signal["book"],ask_size="2"),earliest_ms=now,latest_ms=now+5,
         expires_ms=now+5000,route_expires_ms=now+30000)
     peer.lost = True
+    original = peer.readback
+    checks = iter((True,False,True,True))
+    def readback(account,identity):
+        return dict(original(account,identity),complete=next(checks))
+    peer.readback = readback
     app = web.application(provider=PublicObservations)
     app.state.execution_peer = app.state.account_peer = peer
     return app
@@ -355,7 +360,10 @@ def verify_execution():
         assert original["order"]["size"]==approved["order"]["size"]=="5.50"
         assert original["gross_usd"] and Decimal(original["gross_usd"])+Decimal(original["fee_usd"])==Decimal("2.7775")
         events = [r[0] for r in db.execute("SELECT evidence FROM execution_events WHERE wallet=%s ORDER BY seq",(wallet,))]
-        assert [event["kind"] for event in events]==["provision","approved","dispatch","control","fill","order","control"]
+        assert [event["kind"] for event in events]==[
+            "provision","approved","dispatch","control","fill","order","reconcile",
+            "conflict","resolution","reconcile","reconcile","control"]
+        assert len({e["operation"] for e in events if e["kind"]=="reconcile"})==3
         fill = events[4]
         assert Decimal(fill["quantity"])==2 and Decimal(fill["fee"])==Decimal("0.01")
         assert Decimal(fill["cost"])+reserve==Decimal(approved["reserve"])==Decimal("2.777500")

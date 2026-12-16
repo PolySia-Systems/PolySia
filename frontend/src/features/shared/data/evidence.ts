@@ -256,6 +256,7 @@ type Position = {
   receivable: bigint
   returned: bigint
   settlement: PeriodAsset["settlement"]
+  protection?: import("@/generated/api/types.gen").Protection
   settled?: bigint
 }
 type Member = ReturnType<typeof postedFlows> & { assets: Map<string, Position> }
@@ -287,10 +288,31 @@ function postedByMember(run: Account, interval?: { period: Reconciled; start: nu
     }
     return true
   }
+  const sourceFor = observationLinks(run)
   let previous = run.request.start_ms
   for (const [index, row] of run.state.journal.entries()) {
     if (row.booked_ms < previous || !checkThrough(index, row.booked_ms)) return
     previous = row.booked_ms
+    if ("protection" in row && row.protection) {
+      const source = sourceFor(row)
+      const position = source && row.member && members.get(row.member)?.assets.get(source.asset)
+      const trigger = row.protection
+      if (!position || !source || !position.units) return
+      if (position.protection) {
+        if (!identical(position.protection, trigger)) return
+      } else {
+        if (
+          trigger.source_id !== source.id ||
+          trigger.triggered_ms !== row.booked_ms ||
+          !("book" in source) ||
+          source.book?.bid !== trigger.bid ||
+          exact(trigger.shares) !== position.units ||
+          !["SELL", "TICK"].includes(source.side)
+        )
+          return
+        position.protection = trigger
+      }
+    }
     if (row.financial_effect === "reserve") {
       if (pending || seen.has(row.intent_id) || !members.has(row.member)) return
       seen.add(row.intent_id)
@@ -410,6 +432,7 @@ function postedByMember(run: Account, interval?: { period: Reconciled; start: nu
       const position = positions.get(asset)
       if (
         !position ||
+        !identical(position.protection ?? null, lot.protection ?? null) ||
         position.units !== exact(lot.shares) ||
         position.acquired !== exact(lot.acquired_shares) ||
         position.cost !== exact(lot.cost_basis_usd)
@@ -502,7 +525,8 @@ export function observationLinks(run: Account) {
       (row.financial_effect === "resolve" && event.side !== "RESOLVE") ||
       (row.financial_effect === "reserve" &&
         (row.asset !== event.asset ||
-          row.side !== event.side ||
+          (row.side !== event.side &&
+            !(event.side === "TICK" && row.side === "SELL" && row.protection)) ||
           approvals.get(row.intent_id) !== row))
     )
       return
