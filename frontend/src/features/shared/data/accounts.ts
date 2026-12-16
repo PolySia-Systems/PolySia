@@ -98,6 +98,7 @@ export async function preview({ request, pair }: { request: Input; pair: Pair })
           member.leader === d.address &&
           d.entry_usd === member.entry_usd &&
           d.budget_usd === member.budget_usd &&
+          identical(d.sizing,member.sizing) &&
           d.policy === member.policy
         )
       })

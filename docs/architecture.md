@@ -28,6 +28,8 @@ For Shared Forward and both Replay sources, review the canonical request and bot
 
 Read occupancy under the same slot accounting rule as admission. Only locked admission allocates readers.
 
+Builder uses the [entry decision](../polysia/pricing.py) for modeled examples, independent Shadow and shared Replay. An omitted size on a legacy draft means its original fixed allowance. Explicit choices travel through the typed draft, terms digest, saved revision, member snapshot and order. The public activity contract does not certify complete source quantity. Keep share-based copies on supplied Replay until that evidence is verified. [Review](../polysia/api/research.py) can describe an inactive Live proposal only for a matching saved receipt, with no account, zero authorization and no submission path.
+
 ### Composable UI Architecture
 
 For exclusive selection use the shared group and items. A loop of pressed actions does not supply group semantics or keyboard selection. The [composition fixture](../frontend/tests/architecture.mjs) distinguishes a mapped comparison, including a local alias, from a single toggle and independent actions. The [isolated substitution](../frontend/tests/substitution.ts) changes the shared cue and checks a moved consumer.

@@ -47,6 +47,8 @@ def create(run, drafts, cash, asset_cap, *, review, receipt=False):
                 return view
             return {"outcome":"unchanged"} if receipt else run
         members = ledger.load_members(db, revisions)
+        if any(m.get("sizing", {}).get("mode") in ("percentage", "mirror") for m in members.values()):
+            raise ValueError("Public activity does not prove complete leader shares. Use supplied Replay.")
         if any(m["policy"] != EXIT_ON_LATER_SALE or Decimal(m["entry_usd"]) > cap for m in members.values()):
             raise ValueError("Choose two later-sale drafts with fixed entries within the shared outcome limit.")
         view = ledger.check_start(db, run, "joint_shadow_forward", request, members, review)

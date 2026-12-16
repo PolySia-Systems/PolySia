@@ -11,6 +11,38 @@ from polysia.shadow_evidence import validate_observation, validate_replay
 
 
 class ShadowProperties(unittest.TestCase):
+    def test_exact_copy_targets_and_binding_limits(self):
+        from polysia.pricing import entry_target
+        from polysia.research import CopySize
+
+        def decide(mode, shares, cap="5", minimum="5", cash="50"):
+            option = dict(mode=mode)
+            if mode == "percentage":
+                option["percent"] = "50"
+            return entry_target(option, Decimal(cap), Decimal("0.50"), Decimal(minimum), shares, Decimal(cash))
+
+        for mode, leader, target, total, allowed in [
+            ("fixed", "9", "9.90", "4.999500", True), ("fixed", "11", "9.90", "4.999500", True),
+            ("minimum", "9", "5", "2.525000", True),
+            ("percentage", "9", "4.50", "2.272500", False), ("percentage", "11", "5.50", "2.777500", True),
+            ("mirror", "9", "9", "4.545000", True), ("mirror", "11", "11", "5.555000", False),
+            ("percentage", "11.02", "5.51", "2.782550", True),
+        ]:
+            with self.subTest(mode=mode, leader=leader):
+                size, debit, reason = decide(mode, leader)
+                self.assertEqual((size, debit, reason is None), (Decimal(target), Decimal(total), allowed))
+        self.assertIsNotNone(decide("fixed", "9", cash="4.50")[2])
+        self.assertEqual(decide("minimum", "9", minimum="10")[1:], (
+            Decimal("5.050000"), "target exceeds all-in entry ceiling"))
+        self.assertIsNone(decide("mirror", "9", cap="4.545000")[2])
+        self.assertIsNotNone(decide("mirror", "9", cap="4.544999")[2])
+        self.assertIsNotNone(decide("mirror", "9.005")[2])
+        for invalid in ("0", "100", "-1", "99.9999999", "NaN"):
+            with self.assertRaises(ValueError):
+                CopySize(mode="percentage", percent=invalid)
+        with self.assertRaises(ValueError):
+            CopySize(mode="other")
+
     def test_each_observed_level_is_wholly_present_or_unavailable(self):
         metadata = dict(source_ms=1000, received_ms=1001, minimum="1", tick="0.01")
         event = dict(id="trade", asset="11", leader="0x" + "1" * 40, side="BUY", price="0.50",

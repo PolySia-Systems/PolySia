@@ -14,7 +14,7 @@ from polysia.shadow_capacity import omitted_sale, ordinary_room, quarantined_fut
 from polysia.shadow_evidence import require_sale_terms, validate_observation
 from polysia.shadow_store import PollOwner, append, check_control, check_generation, control_version, now_ms, read, save
 
-from polysia.pricing import SIZE_PLACES, MAX_DELAY_MS, MAX_INTENTS, executable_price, fee, fixed_entry, number, timestamp
+from polysia.pricing import SIZE_PLACES, MAX_DELAY_MS, MAX_INTENTS, executable_price, fee, entry_target, number, timestamp
 
 D = Decimal
 MAX_OBSERVATIONS = 512
@@ -430,7 +430,7 @@ def decide(db, run_id, cfg, state, event, superseded):
             return "entry paused, data gap or superseding sale"
         if lot is not None:
             return "first entry already attempted for outcome"
-        if D(cfg["entry"]) > D(state["cash"]):
+        if (cfg.get("sizing", {}).get("mode", "fixed") == "fixed" and D(cfg["entry"]) > D(state["cash"])):
             return CashShortfall(state["cash"], cfg["entry"])
     elif not sale_trigger or not lot or D(lot["size"]) == 0:
         return "policy holds through resolution or has no copied exposure"
@@ -447,7 +447,13 @@ def decide(db, run_id, cfg, state, event, superseded):
                   (run_id, asset, str(book["source_ms"]))).fetchone():
         return "snapshot already allocated; wait for fresh follower liquidity"
     if side == "BUY":
-        size, reserve = fixed_entry(D(cfg["entry"]), limit)
+        sizing = cfg.get("sizing")
+        if (cfg["source"] == "public" and sizing and sizing["mode"] in ("percentage", "mirror")):
+            return "public activity cannot verify a complete executed action for share sizing"
+        size, reserve, reason = entry_target(sizing, D(cfg["entry"]), limit, minimum,
+                                             event.get("shares"), D(state["cash"]))
+        if reason:
+            return reason
     else:
         size = D(lot["size"])
         reserve = D(0)

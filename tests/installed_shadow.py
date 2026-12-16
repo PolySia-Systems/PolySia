@@ -228,6 +228,17 @@ def partial_evidence():
     assert Decimal(state["cash_usd"]) == Decimal("8.030500")
     assert Decimal(state["fees_usd"]) == Decimal("0.019500")
 
+    # Two equal approvals compete for one book. Their fills cannot be interchanged.
+    comparison = UUID("9a0a9c11-30ba-426f-8fd9-2424b6c50006")
+    event["price"] = event["book"]["ask"] = "0.50"
+    event["book"]["ask_size"] = "12"
+    reviewed(joint_shadow.create, comparison, members, "10.00", CLOCK, [event])
+    for step in ("approved", "matched", "approved", "matched"):
+        assert joint_shadow.advance(comparison) == step
+    result = joint_shadow.report(comparison)
+    assert [Decimal(result["state"]["members"][key]["lots"]["8090"]["shares"])
+            for key, _ in members] == [Decimal("9.90"), Decimal("2.10")]
+
 
 def fractional_exposure():
     """A repeating cost proportion backed by real IOC receipts and a partial sale."""

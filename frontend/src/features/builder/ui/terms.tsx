@@ -1,6 +1,6 @@
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { formatDecimal } from "@/financial/decimal"
-import { reviewRules } from "@/domain/strategy"
+import { reviewRules, sizeLabel } from "@/domain/strategy"
 import type { Draft } from "@/domain/strategy"
 
 export function Terms({ draft }: { draft: Draft }) {
@@ -12,7 +12,7 @@ export function Terms({ draft }: { draft: Draft }) {
         {draft.name} · Predictions · <bdi>{draft.address}</bdi>
       </p>
       <p>
-        Up to {formatDecimal(draft.entry_usd)} simulated USD per first eligible buy in each outcome,
+        {sizeLabel(draft.sizing)} · Up to {formatDecimal(draft.entry_usd)} simulated USD per first eligible buy in each outcome,
         within {formatDecimal(draft.budget_usd)} simulated USD including costs. The full stake is at
         risk.
       </p>

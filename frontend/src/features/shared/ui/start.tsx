@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button"
 import { ExactEvidence } from "@/financial/report"
 import { Input, Textarea } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
-import { policies, sameAmount, exact, dollars } from "@/domain/strategy"
+import { sizeLabel, policies, sameAmount, exact, dollars } from "@/domain/strategy"
 import {
   useReportOffline,
   type StartState,
@@ -271,8 +271,8 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
           <p>Keep this ID. After an interruption, open it before starting another simulation.</p>
           {Object.entries(reviewed.review.members).map(([id, m]) => (
             <p key={id}>
-              {m.name} · revision {m.revision} · {formatDecimal(m.entry_usd)} USD per entry · {id} ·{" "}
-              {m.leader}
+              {m.name} · revision {m.revision} · {sizeLabel(m.sizing)} ·{" "}
+              {formatDecimal(m.entry_usd)} USD per entry · {id} · {m.leader}
             </p>
           ))}
           <p>

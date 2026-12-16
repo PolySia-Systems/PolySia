@@ -2,9 +2,20 @@
 
 [Master Plan §11](../POLYSIA_MASTER_PLAN.md#11-acceptance-and-evidence-record) owns the criteria. Check evidence separately for implementation, independent acceptance, protected integration and owner installation.
 
+## Strategy and execution
+
+05B engineering is open. [Assignment and identities](project-state.md#current-source-and-continuation). Reuse 05A read admission, account isolation and redaction evidence where unchanged. Preserve Watch, account permission and the existing release gate.
+
+| Due scope | Responsible boundary and check |
+| --- | --- |
+| B05.6, A13–16 | Reconstruct UTC boundaries and posting order at the existing journal and period owners. Verify restart without new reads, honest gaps, attribution swap rejection, correction scope, access and retention. |
+| B05.3, A02–05, A10–11 | Builder consumes validated preview and reviewed draft contracts. Python owns sizing, filters, timing, allocations, exits and limits. Check four worked sizes, saved identity, isolated final wait, concurrent capital and stops against PostgreSQL. |
+| B05.4–5, Q02, A12–15, A17–19 | Verify final authority, refusal, lost reply, late partial, corrections, operator intervention, contention and restore on isolated peers. Keep Live disabled. M4 external trial and production eligibility remain separate. |
+| B05.6, G00, Q01, A01–11, A16–19 | Check return, mixed activity, settings, report, exports, maintenance and recovery through installed entry. Require narrow and wide comprehension, independent acceptance and protected CI on exact content. A08 remains conditional. Human and owner visual verdicts stay separate. |
+
 ## Account reads
 
-The owner accepted the integrated 04 baseline on 16 December for 05A nontrading engineering entry only. Physical phone, participant, visual and Helsinki monitoring evidence remain outstanding. [Source and grant](project-state.md#current-source-and-continuation). M3 is unverified. No private grant.
+The owner accepted 05A engineering on protected main on 16 December. Physical phone, participant, visual and Helsinki monitoring evidence remain outstanding. [Source and grant](project-state.md#current-source-and-continuation). M3 is unverified. No private grant.
 
 | Due scope | Decision and verification |
 | --- | --- |

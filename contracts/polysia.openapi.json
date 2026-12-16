@@ -1214,6 +1214,31 @@
         "title": "ControlReceipt",
         "type": "object"
       },
+      "CopySize": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "enum": [
+              "fixed",
+              "minimum",
+              "percentage",
+              "mirror"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "percent": {
+            "pattern": "^[0-9]{1,2}(?:\\.[0-9]{1,6})?$",
+            "title": "Percent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "CopySize",
+        "type": "object"
+      },
       "CreateBookmark": {
         "additionalProperties": false,
         "properties": {
@@ -1290,6 +1315,9 @@
             "minimum": 0.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "sizing": {
+            "$ref": "#/components/schemas/CopySize"
           }
         },
         "required": [
@@ -1762,6 +1790,9 @@
             "minimum": 0.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "sizing": {
+            "$ref": "#/components/schemas/CopySize"
           }
         },
         "required": [
@@ -1823,6 +1854,9 @@
             "exclusiveMinimum": 0.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "sizing": {
+            "$ref": "#/components/schemas/CopySize"
           }
         },
         "required": [
@@ -1955,6 +1989,9 @@
             "exclusiveMinimum": 0.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "sizing": {
+            "$ref": "#/components/schemas/CopySize"
           }
         },
         "required": [
@@ -2075,6 +2112,78 @@
           "minimum"
         ],
         "title": "EmptyBook",
+        "type": "object"
+      },
+      "EntryExample": {
+        "additionalProperties": false,
+        "properties": {
+          "budget_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Budget Usd",
+            "type": "string"
+          },
+          "entry_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Entry Usd",
+            "type": "string"
+          },
+          "policy": {
+            "enum": [
+              "hold_to_resolution",
+              "exit_on_later_sale"
+            ],
+            "title": "Policy",
+            "type": "string"
+          },
+          "sizing": {
+            "$ref": "#/components/schemas/CopySize"
+          }
+        },
+        "required": [
+          "budget_usd",
+          "entry_usd",
+          "policy",
+          "sizing"
+        ],
+        "title": "EntryExample",
+        "type": "object"
+      },
+      "EntryIllustration": {
+        "additionalProperties": false,
+        "properties": {
+          "examples": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "$ref": "#/components/schemas/WorkedEntry"
+              },
+              {
+                "$ref": "#/components/schemas/WorkedEntry"
+              }
+            ],
+            "title": "Examples",
+            "type": "array"
+          },
+          "minimum": {
+            "title": "Minimum",
+            "type": "string"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/EntryExample"
+          },
+          "price": {
+            "title": "Price",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan",
+          "price",
+          "minimum",
+          "examples"
+        ],
+        "title": "EntryIllustration",
         "type": "object"
       },
       "EventExposure": {
@@ -2508,6 +2617,57 @@
         "title": "IgnoredSale",
         "type": "object"
       },
+      "InactiveProposal": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "title": "Account",
+            "type": "null"
+          },
+          "authorized_debit": {
+            "const": "0",
+            "title": "Authorized Debit",
+            "type": "string"
+          },
+          "decision": {
+            "const": "disabled",
+            "title": "Decision",
+            "type": "string"
+          },
+          "draft": {
+            "format": "uuid",
+            "title": "Draft",
+            "type": "string"
+          },
+          "mode": {
+            "const": "live",
+            "title": "Mode",
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "terms_id": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Terms Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draft",
+          "revision",
+          "terms_id",
+          "mode",
+          "decision",
+          "authorized_debit",
+          "account"
+        ],
+        "title": "InactiveProposal",
+        "type": "object"
+      },
       "InitialCapacity": {
         "additionalProperties": false,
         "properties": {
@@ -2827,6 +2987,9 @@
             "maximum": 2147483647.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "sizing": {
+            "$ref": "#/components/schemas/CopySize"
           }
         },
         "required": [
@@ -3209,6 +3372,9 @@
             "title": "Revision",
             "type": "integer"
           },
+          "sizing": {
+            "$ref": "#/components/schemas/CopySize"
+          },
           "terms_id": {
             "pattern": "^[a-f0-9]{64}$",
             "title": "Terms Id",
@@ -3464,6 +3630,9 @@
               }
             ],
             "title": "Base"
+          },
+          "live": {
+            "$ref": "#/components/schemas/InactiveProposal"
           },
           "preview": {
             "minLength": 1,
@@ -7274,6 +7443,52 @@
         "title": "UnsupportedActivity",
         "type": "object"
       },
+      "WorkedEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "debit": {
+            "title": "Debit",
+            "type": "string"
+          },
+          "fee": {
+            "title": "Fee",
+            "type": "string"
+          },
+          "leader_gross": {
+            "title": "Leader Gross",
+            "type": "string"
+          },
+          "leader_shares": {
+            "title": "Leader Shares",
+            "type": "string"
+          },
+          "skip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skip"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "leader_shares",
+          "leader_gross",
+          "target",
+          "fee",
+          "debit",
+          "skip"
+        ],
+        "title": "WorkedEntry",
+        "type": "object"
+      },
       "Workspace": {
         "additionalProperties": false,
         "properties": {
@@ -7795,6 +8010,81 @@
         ],
         "x-access": "loopback",
         "x-effect": "read"
+      }
+    },
+    "/api/entry-example": {
+      "post": {
+        "operationId": "entryExample",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntryExample"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryIllustration"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Entry Example",
+        "tags": [
+          "Research",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-effect": "preview"
       }
     },
     "/api/explore-board": {

@@ -7,6 +7,7 @@ import { Card } from "@/components/ui/card"
 import { Field, FieldGroup, FieldLabel, FieldDescription } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { ChoiceMenu } from "@/components/controls"
+import { CopySize } from "./copy-size"
 import { policies } from "@/domain/strategy"
 import { MetricValue, QuoteCost } from "@/financial/values"
 import { Identity, WalletAddress } from "@/financial/identity"
@@ -73,7 +74,9 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                 />
               </Field>
               <Field data-invalid={!s.plan}>
-                <FieldLabel htmlFor="entry">Per entry · USD</FieldLabel>
+                <FieldLabel htmlFor="entry">
+                  {s.fixed ? "Per entry · USD" : "Maximum per entry · USD"}
+                </FieldLabel>
                 <Input
                   id="entry"
                   className="font-semibold tabular-nums"
@@ -87,6 +90,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                 />
               </Field>
             </div>
+            <CopySize state={s} />
             <Field>
               <span className="font-medium">Holding policy</span>
               <ChoiceMenu
@@ -117,13 +121,15 @@ export function Assessment({ state: s }: { state: BuilderState }) {
             <div className="flex items-center flex-wrap gap-3">
               <Button
                 type="submit"
-                disabled={!s.plan || !addresses.length || s.locked || s.different}
+                disabled={!s.fixed || !s.plan || !addresses.length || s.locked || s.different}
               >
                 <ScanLine data-icon="inline-start" />
                 {s.checking ? "Assessing…" : data ? "Assess again" : "Assess budget"}
               </Button>
               <p className="text-muted-foreground text-caption">
-                An assessment records a sample. No cash is reserved.
+                {s.fixed
+                  ? "An assessment records a sample. No cash is reserved."
+                  : "Recent-buy assessment supports fixed amounts only."}
               </p>
             </div>
           </FieldGroup>

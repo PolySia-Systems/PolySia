@@ -12,6 +12,7 @@ import { Workbench } from "@/features/builder/ui/workbench"
 import { SaveHistory } from "./ui/history"
 import { ActivationReview } from "./ui/activation"
 import { useActivation } from "./state/use-activation"
+import { sizeLabel } from "@/domain/strategy"
 import { useBuilder } from "./state/use-builder"
 
 export default function Builder({
@@ -134,6 +135,7 @@ export default function Builder({
         )}
         <div
           id="activation-answer"
+          onKeyDown={action.stage?.kind==="live"?focus.onKeyDown:undefined}
           ref={review}
           tabIndex={-1}
           className="empty:hidden"
@@ -171,7 +173,8 @@ export default function Builder({
                   {d.name} · revision {d.revision}
                 </h3>
                 <p>
-                  {formatDecimal(d.budget_usd)} USD · {formatDecimal(d.entry_usd)} USD per entry
+                  {sizeLabel(d.sizing)} · {formatDecimal(d.budget_usd)} USD ·{" "}
+                  {formatDecimal(d.entry_usd)} USD per entry
                 </p>
                 <code className="block text-xs text-muted-foreground">{d.id}</code>
                 <SaveHistory draft={d} />
@@ -217,6 +220,13 @@ export default function Builder({
                   onClick={(event) => focus.review(event.currentTarget, d)}
                 >
                   Review Shadow
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={state.busy || action.busy || !!action.stage || !!state.readError}
+                  onClick={(event) => focus.review(event.currentTarget, d, true)}
+                >
+                  Review for Live
                 </Button>
               </div>
             </div>

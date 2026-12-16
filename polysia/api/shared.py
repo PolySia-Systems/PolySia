@@ -10,7 +10,7 @@ from polysia import joint_forward, joint_period, joint_shadow, joint_source, joi
 from polysia.api.boundary import ERRORS, Operation, external, operation
 from polysia.api.runs import Cursor, Day, Page, Run
 from polysia.errors import Failure, WorkspaceError, decode
-from polysia.research import Address, Identifier, Money, ObservationId, Policy, SavedRevision, Strict
+from polysia.research import CopySize, Address, Identifier, Money, ObservationId, Policy, SavedRevision, Strict
 from polysia.shadow_evidence import ReplayTape
 from polysia.shadow_period import bounds
 from polysia.shadow_store import ReaderLimit
@@ -25,6 +25,7 @@ class Directory(Page):
 
 
 class Member(Strict):
+    sizing: CopySize = None
     revision: SavedRevision
     leader: Address
     name: Annotated[str, Field(min_length=1, max_length=80)]

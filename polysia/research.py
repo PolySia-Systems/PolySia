@@ -91,7 +91,26 @@ class Allocation(Strict):
         return self
 
 
+class CopySize(Strict):
+    mode: Literal["fixed", "minimum", "percentage", "mirror"]
+    percent: Annotated[str, Field(pattern=r"^[0-9]{1,2}(?:\.[0-9]{1,6})?$")] = None
+
+    @model_validator(mode="after")
+    def check_percentage(self):
+        if self.mode == "percentage":
+            if self.percent is None or not 0 < Decimal(self.percent) < 100:
+                raise ValueError("Use a positive percentage below 100 or choose 1:1.")
+        elif self.percent is not None:
+            raise ValueError("Only percentage sizing accepts a percentage.")
+        return self
+
+
+class EntryExample(Allocation):
+    sizing: CopySize
+
+
 class DraftInput(Allocation):
+    sizing: CopySize = None
     id: Identifier
     revision: Revision
     address: Address

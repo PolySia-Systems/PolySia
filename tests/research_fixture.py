@@ -21,7 +21,7 @@ def save_selection(fields):
 def review(draft, action="save"):
     from polysia.preview import review_stamp
     from polysia.research import DraftInput
-    fields = DraftInput.model_validate({k: draft[k] for k in DraftInput.model_fields}).model_dump()
+    fields = DraftInput.model_validate({k: draft[k] for k in DraftInput.model_fields if k in draft}).model_dump(exclude_unset=True)
     with discovery_schema.connect() as db:
         return review_stamp(db, action, fields)
 

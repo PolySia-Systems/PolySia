@@ -7,6 +7,19 @@ export type Plan = Pick<
 >
 export type EntryQuote = import("@/generated/api/types.gen").Quote
 export type Draft = import("@/generated/api/types.gen").PreviewData["body"]
+export type Sizing = NonNullable<Draft["sizing"]>
+export const sizes = {
+  fixed: "Fixed amount",
+  minimum: "Market minimum",
+  percentage: "Percentage of trader shares",
+  mirror: "1:1 share target",
+} satisfies Record<Sizing["mode"], string>
+export function sizeLabel(sizing?: Sizing) {
+  return sizing?.mode === "percentage"
+    ? sizing.percent + "% of trader shares"
+    : sizes[sizing?.mode ?? "fixed"]
+}
+export const sameSize = (a?: Sizing, b?: Sizing) => a?.mode === b?.mode && a?.percent === b?.percent
 export const policies = {
   hold_to_resolution: "Hold to resolution",
   exit_on_later_sale: "Exit on a later sale",
@@ -46,6 +59,7 @@ export function sameAmount(left: string, right: string) {
 }
 export const editBase = (draft: Draft) => ("edit_base" in draft ? draft.edit_base : undefined)
 export const sameDraftInput = (a: Draft, b: Draft) =>
+  sameSize(a.sizing, b.sizing) &&
   editBase(a) === editBase(b) &&
   a.id === b.id &&
   a.revision === b.revision &&

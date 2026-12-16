@@ -293,7 +293,7 @@ def restored_reviews(snapshot, other):
                                                  headers={"origin": "http://localhost"}) as client:
         for index, row in enumerate(members):
             assert row["revision"] == 1
-            fields = {k: row[k] for k in DraftInput.model_fields}
+            fields = {k: row[k] for k in DraftInput.model_fields if k in row}
             edit = dict(fields, edit_base=row["edit_base"], budget_usd="80.00" if other and index else "50.00")
             saved = save_draft(edit)
             assert saved["revision"] == 2

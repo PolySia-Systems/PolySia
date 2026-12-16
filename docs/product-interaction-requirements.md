@@ -16,6 +16,8 @@ From Builder open a linked Independent Shadow simulation. Keep the saved revisio
 
 For shared Shadow creation show monitoring and both entry permissions separately. Identify the first actual observation. Lead a partial execution with the filled and requested quantities and canceled remainder. Show the simulated cash effect, fees and remaining exposure even when the order ended canceled.
 
+Keep Copy size, the all-in maximum and the effect on 9 and 11 leader shares together. Show the difference between the trader’s gross spend, your target, fees and a partial fill. A skipped example has zero debit. Review for Live must lead with the actual account and authorization state and leave Shadow untouched. A changed or removed revision invalidates its review even when the name is unchanged.
+
 ### Account decision
 
 From Wallets distinguish the public watch from permission to read. Show simulated mode, trading wallet, available pUSD, remaining BUY cash, SELL units per asset and unresolved coverage together. An unavailable history leaves verified balances and positions visible. An identity conflict or lost access hides private facts. Offer the exact next action for a pending, paused, rejected or revoked connection. Inspect the same record on phone and desktop and return to it after an interrupted request. Keep open obligations visible as a risk after revocation. Check all four ordinary orders on a 1280 × 720 laptop, the decision and controls at 390 × 844, and the complete 12,345,678,901,233.723456 pUSD amount on one line at 1024. Use the same tables and controls. Compare held and committed shares by exact ID and observation time. Check colliding IDs, missing rows, larger pages, removal, keyboard return and doubled text.

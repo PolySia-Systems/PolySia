@@ -54,6 +54,8 @@ async function setup(page: Page) {
   await page.route("**/api/**", async (r) => {
     const req = r.request()
     switch (new URL(req.url()).pathname) {
+      case "/api/entry-example":
+        return r.continue()
       case "/api/workspace":
         return r.fulfill({ json: data })
       case "/api/explore-board":

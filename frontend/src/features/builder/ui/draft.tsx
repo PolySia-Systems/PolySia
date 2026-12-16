@@ -105,6 +105,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
             disabled={
               !input.address ||
               !s.plan ||
+              !s.validSize ||
               !input.name.trim() ||
               s.locked ||
               !!s.different ||

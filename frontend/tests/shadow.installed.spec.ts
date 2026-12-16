@@ -338,7 +338,7 @@ test("a restored snapshot without the linked run cannot turn a review into a new
   const button = (name: string) => page.getByRole("button", { name, exact: true })
   const writes: string[] = []
   page.on("request", (r) => {
-    if (r.method() === "POST") writes.push(new URL(r.url()).pathname)
+    if (r.method() === "POST" && !r.url().endsWith("/api/entry-example")) writes.push(new URL(r.url()).pathname)
   })
   await page.goto("/?tool=builder")
   await row.getByText("Reopen").click()

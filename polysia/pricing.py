@@ -103,3 +103,38 @@ def fixed_entry(cap, limit):
         size -= CENT
         reserve = size * limit + fee(size * limit)
     return size, reserve
+
+
+def entry_target(sizing, cap, price, minimum, shares, available):
+    """Shadow IOC. The modeled venue has a share minimum and no cash minimum."""
+    mode = sizing["mode"] if sizing is not None else "fixed"
+    if mode == "fixed":
+        size, debit = fixed_entry(cap, price)
+    else:
+        if mode == "minimum":
+            size = minimum.quantize(CENT, rounding=ROUND_CEILING)
+        elif mode in ("percentage", "mirror"):
+            if shares is None:
+                return None, None, "missing verified leader quantity"
+            size = number(shares)
+            if mode == "percentage":
+                fraction = number(sizing["percent"], maximum=D(100), places=6)
+                if fraction == 100:
+                    raise ValueError("Confirm the 1:1 rule explicitly")
+                size = (size * fraction / 100).quantize(CENT, rounding=ROUND_DOWN)
+            elif size % CENT:
+                return None, None, "leader quantity cannot be represented exactly"
+        else:
+            raise ValueError("Unknown copy size")
+        debit = size * price + fee(size * price)
+    if size < minimum:
+        reason = "rounded size below market minimum"
+    elif size > MAX_AMOUNT:
+        reason = "target exceeds supported share quantity"
+    elif debit > cap:
+        reason = "target exceeds all-in entry ceiling"
+    elif (cap if mode == "fixed" else debit) > available:
+        reason = "target exceeds remaining spendable cash"
+    else:
+        reason = None
+    return size, debit, reason

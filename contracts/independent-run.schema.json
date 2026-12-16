@@ -64,6 +64,7 @@
             },
             "leader": {"$ref": "shadow-evidence.schema.json#/$defs/Leader"},
             "budget": {"$ref": "shadow-evidence.schema.json#/$defs/Stake"},
+            "sizing": {"$ref": "polysia.openapi.json#/components/schemas/CopySize"},
             "entry": {"$ref": "shadow-evidence.schema.json#/$defs/Stake"},
             "latency_limit_ms": {"const": 30000},
             "fee_model": {"type": "string", "minLength": 1},

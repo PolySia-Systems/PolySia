@@ -27,9 +27,20 @@ export function edit({
   budget_usd,
   entry_usd,
   policy,
+  sizing,
   edit_base,
 }: Saved): Draft {
-  return { id, revision, name, address, budget_usd, entry_usd, policy, edit_base }
+  return {
+    id,
+    revision,
+    name,
+    address,
+    budget_usd,
+    entry_usd,
+    policy,
+    edit_base,
+    ...(sizing && { sizing }),
+  }
 }
 function selectRecords(w: ResearchWorkspace) {
   const links: Record<string, ResearchWorkspace["linked_runs"]> = {}
@@ -50,7 +61,7 @@ function selectRecords(w: ResearchWorkspace) {
       })),
   }
 }
-const fields = ["name", "budget_usd", "entry_usd", "policy", "address"] as const
+const fields = ["name", "sizing", "budget_usd", "entry_usd", "policy", "address"] as const
 export function useBuilder(request?: Target) {
   const records = useQuery({ ...workspaceQuery, select: selectRecords })
   const { preferences, wallets, drafts, links } = records.data!
@@ -67,6 +78,12 @@ export function useBuilder(request?: Target) {
   // A revision number alone cannot establish continuity across a restore.
   const different = current ? !sameDraftInput(current, base) : base.revision > 0
   const dirty = !sameDraftInput(input, base)
+  const sizing = input.sizing
+  const fixed = !sizing || sizing.mode === "fixed"
+  const validSize =
+    sizing?.mode !== "percentage" ||
+    (/^[0-9]{1,2}(?:\.[0-9]{1,6})?$/.test(sizing.percent ?? "") &&
+      /[1-9]/.test(sizing.percent ?? ""))
   const plan = amounts(input)
   const selected = wallets.find((w) => w.address === input.address)
   const [preview, setPreview] = useState<{
@@ -116,6 +133,7 @@ export function useBuilder(request?: Target) {
       ? preview.data
       : undefined
   const assessment =
+    fixed &&
     result &&
     result.target === target &&
     result.revision === input.revision &&
@@ -162,7 +180,12 @@ export function useBuilder(request?: Target) {
     const next = !value
       ? blank(preferences)
       : duplicate
-        ? { ...blank(value), name: value.name.slice(0, 74) + " copy", address: value.address }
+        ? {
+            ...blank(value),
+            ...(value.sizing && { sizing: value.sizing }),
+            name: value.name.slice(0, 74) + " copy",
+            address: value.address,
+          }
         : edit(value)
     if (dirty) {
       setDiscard(next)
@@ -176,7 +199,12 @@ export function useBuilder(request?: Target) {
     setInput(next)
     if (sameDraftInput(input, next)) return
     clearOutput()
-    if ("budget_usd" in update || "entry_usd" in update || "policy" in update) {
+    if (
+      "sizing" in update ||
+      "budget_usd" in update ||
+      "entry_usd" in update ||
+      "policy" in update
+    ) {
       assessRequest.clear()
       setResult(undefined)
     }
@@ -191,6 +219,8 @@ export function useBuilder(request?: Target) {
     single,
     addresses,
     plan,
+    fixed,
+    validSize,
     selected,
     preferences,
     wallets,
@@ -235,13 +265,13 @@ export function useBuilder(request?: Target) {
       return decisions.save({ address, revision: wallet.revision, observation_id, assessment })
     },
     async assess() {
-      if (!plan || !addresses.length || locked || different) return
+      if (!fixed || !plan || !addresses.length || locked || different) return
       setAssessed(target)
       const data = await assessRequest.run({ addresses, plan })
       if (data) setResult({ target, data, revision: input.revision })
     },
     async preview() {
-      if (!plan || !input.address || !input.name.trim() || locked || different) return
+      if (!validSize || !plan || !input.address || !input.name.trim() || locked || different) return
       if (proposal) return
       effects.clear()
       if (current && !dirty) {

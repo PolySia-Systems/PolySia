@@ -7,6 +7,7 @@ import { edit } from "./use-builder"
 
 type Intent = { saved: Saved; review: string }
 type Stage =
+  | { kind: "live"; intent: Intent }
   | { kind: "review"; intent: Intent }
   | { kind: "checking" | "unknown"; intent: Intent; id?: string }
   | {
@@ -19,12 +20,20 @@ type Stage =
 export function useActivation() {
   const client = useQueryClient()
   const [stage, set] = useState<Stage>()
-  const prepare = useAction(async (saved: Saved) => {
+  const prepare = useAction(async ({ saved, live }: { saved: Saved; live: boolean }) => {
     const proposal = await describe(edit(saved))
     if (!proposal.activation_review || proposal.terms_id !== saved.terms_id)
       throw new Error("Terms changed. Refresh the saved draft and review it again.")
+    if (
+      live &&
+      (!proposal.live ||
+        proposal.live.terms_id !== saved.terms_id ||
+        proposal.live.draft !== saved.id ||
+        proposal.live.revision !== saved.revision)
+    )
+      throw new Error("Live review unavailable. No action was sent.")
     set({
-      kind: "review",
+      kind: live ? "live" : "review",
       intent: { saved, review: proposal.activation_review },
     })
   })
@@ -71,9 +80,9 @@ export function useActivation() {
     stage,
     busy: prepare.isPending || commit.isPending,
     error: prepare.error ?? commit.error,
-    review: (saved: Saved) => {
+    review: (saved: Saved, live = false) => {
       commit.clear()
-      return prepare.run(saved)
+      return prepare.run({ saved, live })
     },
     proceed: () =>
       stage && (stage.kind === "review" || stage.kind === "unknown") && commit.run(stage),

@@ -15,7 +15,7 @@ from polysia import (
 from polysia.api import models as m
 from polysia.api.boundary import ERRORS, Operation, operation
 from polysia.errors import Failure, WorkspaceError
-from polysia.preview import review_stamp, rules as review_rules, save_reference, with_preview
+from polysia.preview import illustrate, review_stamp, rules as review_rules, save_reference, with_preview
 from polysia.research import DraftCreate, DraftEdit, PersistedDraft, SelectionReceipt
 
 router = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Research", "Browser"])
@@ -104,14 +104,28 @@ def change_settings(body: m.UpdateSettings):
     return store.update_settings(body.model_dump(exclude_unset=True))
 
 
+@router.post("/entry-example", **operation("entryExample", "preview", response_model=m.EntryIllustration))
+def entry_example(body: m.EntryExample):
+    return illustrate(body.model_dump(exclude_unset=True))
+
+
 @router.post("/preview", **operation("preview", "preview", response_model=m.Preview))
 def preview(body: DraftCreate | DraftEdit):
-    draft = body.model_dump()
+    draft = body.model_dump(exclude_unset=True)
     rendered = with_preview(draft)
     with store.connect() as db:
         store.check_edit(db, draft)
         review = review_stamp(db, "save", draft)
-        return dict(base=draft, rules=review_rules(body.policy), preview=rendered["preview"], terms_id=rendered["terms_id"],
+        proposal = {}
+        if body.revision:
+            from polysia.foundation import validate_mode
+            validate_mode()
+            receipt = db.execute("SELECT terms_id FROM draft_receipts WHERE draft_id=%s AND revision=%s",
+                                 (body.id, body.revision)).fetchone()
+            if receipt and receipt[0] == rendered["terms_id"]:
+                proposal["live"] = dict(draft=body.id, revision=body.revision, terms_id=receipt[0],
+                                        mode="live", decision="disabled", authorized_debit="0", account=None)
+        return dict(proposal, base=draft, rules=review_rules(body.policy), preview=rendered["preview"], terms_id=rendered["terms_id"],
                     review=review, save_reference=save_reference(review),
                     activation_review=review_stamp(db, "activate", draft) if body.revision else None)
 
@@ -125,7 +139,7 @@ def saved_transition(query: Annotated[m.DraftLookup, Query()]):
 
 @router.post("/draft", **operation("draft", "save", response_model=PersistedDraft))
 def save_draft(body: m.CreateReviewedDraft | m.EditReviewedDraft):
-    return store.save_draft(body.model_dump(exclude={"review"}), review=body.review)
+    return store.save_draft(body.model_dump(exclude={"review"}, exclude_unset=True), review=body.review)
 
 
 @router.get(

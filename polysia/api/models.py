@@ -8,6 +8,7 @@ from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS
 from polysia.research import (
     Address,
     Allocation,
+    EntryExample,
     DraftCreate,
     DraftEdit,
     ExistingRevision,
@@ -417,7 +418,34 @@ class ReviewRules(Strict):
     sale_limits: dict[str, int | str] | None
 
 
+class WorkedEntry(Strict):
+    leader_shares: str
+    leader_gross: str
+    target: str
+    fee: str
+    debit: str
+    skip: str | None
+
+
+class EntryIllustration(Strict):
+    plan: EntryExample
+    price: str
+    minimum: str
+    examples: tuple[WorkedEntry, WorkedEntry]
+
+
+class InactiveProposal(Strict):
+    draft: Identifier
+    revision: SavedRevision
+    terms_id: ObservationId
+    mode: Literal["live"]
+    decision: Literal["disabled"]
+    authorized_debit: Literal["0"]
+    account: None
+
+
 class Preview(Strict):
+    live: InactiveProposal = None
     base: DraftCreate | DraftEdit
     rules: ReviewRules
     review: ObservationId

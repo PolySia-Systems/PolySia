@@ -1,6 +1,7 @@
 import {
   researchShortlist as callResearchShortlist,
   preview as callPreview,
+  entryExample,
   draft as callDraft,
   draftReceipt,
   activate as callActivate,
@@ -9,10 +10,10 @@ import {
 import { reviewRules } from "@/domain/strategy"
 import { verifiedCapacity, verifiedRun } from "@/domain/run"
 import { identical } from "@/platform/transport/values"
-import { validDecision } from "@/domain/decision"
+import { validDecision, validFee } from "@/domain/decision"
 import { sampleFacts } from "@/domain/observation"
 import { policy, ReadError } from "@/platform/transport/client"
-import { samePlan, type Draft, type Plan } from "@/domain/strategy"
+import { exact, unit, sameSize, samePlan, type Draft, type Plan } from "@/domain/strategy"
 export type Assessment = import("@/generated/api/types.gen").ResearchShortlistResponse
 export type Saved = import("@/generated/api/types.gen").DraftResponse
 export type Proposal = { input: Draft } & import("@/generated/api/types.gen").PreviewResponse
@@ -97,10 +98,11 @@ export function confirmed({ input, terms_id }: Proposal, value: Saved) {
   const expected = { ...input, revision: input.revision + 1 }
   if (
     !Object.entries(expected).every(
-      ([key, field]) => key === "edit_base" || value[key as keyof Saved] === field
+      ([key, field]) => key === "edit_base" || identical(value[key as keyof Saved], field)
     )
   )
     return false
+  if (!sameSize(value.sizing, input.sizing)) return false
   if (value.terms_id !== terms_id) throw new ReadError("Inconsistent saved terms.")
   return true
 }
@@ -141,8 +143,39 @@ export async function inspectActivation(saved: Saved, id: string) {
     config.leader !== saved.address ||
     config.budget !== saved.budget_usd ||
     config.entry !== saved.entry_usd ||
+    !sameSize(config.sizing, saved.sizing) ||
     config.policy !== saved.policy
   )
     throw new ReadError("The simulation does not match the saved terms.")
   return result
+}
+
+export async function example(
+  plan: import("@/generated/api/types.gen").EntryExample,
+  signal: AbortSignal
+) {
+  const { data } = await entryExample({ ...policy(signal), body: plan })
+  const price = exact(data.price)
+  if (
+    !identical(data.plan, plan) ||
+    price !== unit / 2n ||
+    exact(data.minimum) !== 5n * unit ||
+    data.examples.some((row, i) => {
+      const size = exact(row.target)
+      const gross = (size * price) / unit
+      const charge = exact(row.fee)
+      return (
+        row.leader_shares !== ["9", "11"][i] ||
+        exact(row.leader_gross) !== price * BigInt(row.leader_shares) ||
+        size % (unit / 100n) !== 0n ||
+        !validFee(gross, charge) ||
+        gross + charge !== exact(row.debit) ||
+        (row.skip === null &&
+          (size < exact(data.minimum) || exact(row.debit) > exact(plan.entry_usd))) ||
+        (row.skip !== null && !row.skip.trim())
+      )
+    })
+  )
+    throw new ReadError("Unverified sizing example. Review your inputs.")
+  return data
 }

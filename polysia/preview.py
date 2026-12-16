@@ -33,7 +33,9 @@ def rules(policy):
 
 
 def terms(draft):
-    return dict(rules(draft["policy"]), name=draft["name"], address=draft["address"],
+    sizing = draft.get("sizing")
+    extension = {"sizing": sizing, "sizing_version": 1} if sizing else {}
+    return dict(extension, **rules(draft["policy"]), name=draft["name"], address=draft["address"],
                 budget_usd=draft["budget_usd"], entry_usd=draft["entry_usd"])
 
 
@@ -50,9 +52,30 @@ def save_reference(review):
     return sha256(("draft-save-v1:" + review).encode("ascii")).hexdigest()
 
 
+def illustrate(plan):
+    """Use the same modeled book and decision for both illustrative buys."""
+    from decimal import Decimal
+    price, minimum = Decimal("0.50"), Decimal("5")
+    rows = []
+    for shares in ("9", "11"):
+        target, debit, reason = pricing.entry_target(
+            plan["sizing"], Decimal(plan["entry_usd"]), price, minimum, shares, Decimal(plan["budget_usd"]))
+        rows.append(dict(leader_shares=shares, leader_gross=str(Decimal(shares) * price),
+                         target=format(target, "f"), fee=format(pricing.fee(target * price), "f"),
+                         debit=format(debit, "f"), skip=reason))
+    return dict(plan=plan, price=str(price), minimum=str(minimum), examples=tuple(rows))
+
+
 def with_preview(draft):
     facts = terms(draft)
     policy = facts["policy"]
+    sizing = draft.get("sizing") or {"mode":"fixed"}
+    size_rule = {
+        "fixed": "Use a fixed all-in allowance even when it exceeds the leader's spend.",
+        "minimum": "Target the market minimum.",
+        "percentage": f"Target {sizing.get('percent')}% of verified leader shares, rounded down.",
+        "mirror": "Target exactly the leader's shares. Actual fills may differ.",
+    }[sizing["mode"]]
     capacity = ""
     if policy == EXIT_ON_LATER_SALE:
         limits = facts["sale_limits"]
@@ -69,7 +92,7 @@ def with_preview(draft):
         terms_id=terms_id(draft),
         preview=(
             f"{draft['name']} follows {draft['address']} in Predictions. "
-            f"Plan up to ${draft['entry_usd']} per first eligible buy in each outcome, "
+            f"{size_rule} Plan up to ${draft['entry_usd']} per first eligible buy in each outcome, "
             f"within a total simulated budget of ${draft['budget_usd']} including costs. "
             f"Model a {pricing.FEE_RATE * 100:g}% fee on gross value, rounded up to {facts['fee_increment']} USD. "
             f"Allow no worse price than the trader and at most {facts['max_delay_ms'] // 1000} seconds of delay. "

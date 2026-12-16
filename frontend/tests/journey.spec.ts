@@ -30,6 +30,8 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
         pages.push(page)
         return route.fulfill({ json: page })
       }
+      case "/api/entry-example":
+        return route.continue()
       case "/api/workspace":
         return route.fulfill({ json: snapshot })
       case "/api/explore-wallet": {

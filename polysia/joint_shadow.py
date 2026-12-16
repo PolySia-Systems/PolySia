@@ -13,7 +13,7 @@ from polysia.shadow_store import control_stamp
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, HOLD_TO_RESOLUTION
 from polysia.foundation import connect, required_package_version, validate_mode
 from polysia.joint_tape import PRIORITY, SALE_PRIORITY, canonical_request, current_book, schedule
-from polysia.pricing import MAX_DELAY_MS, executable_price, fee, fixed_entry
+from polysia.pricing import MAX_DELAY_MS, executable_price, fee, entry_target
 from polysia.shadow_cycle import sale_policy_identity
 
 
@@ -36,12 +36,14 @@ def create_schema(db):
 def load_members(db, revisions):
     members = {}
     for key, revision in sorted(revisions.items()):
-        row = db.execute("SELECT revision,address,name,budget_usd,entry_usd,policy "
+        row = db.execute("SELECT revision,address,name,budget_usd,entry_usd,policy,sizing "
                          "FROM discovery_drafts WHERE id=%s FOR SHARE", (key,)).fetchone()
         if not row or row[0] != revision or row[5] not in EXIT_POLICIES:
             raise ValueError("Missing, revised or unsupported draft. Choose a current Predictions strategy revision.")
         members[key] = dict(revision=revision, leader=row[1], name=row[2], budget_usd=str(row[3]),
                             entry_usd=str(row[4]), policy=row[5])
+        if row[6] is not None:
+            members[key]["sizing"] = row[6]
     return members
 
 
@@ -305,13 +307,23 @@ def _claim(run, cfg, state, member_id, event, book, request):
     if sale:
         size, reserve = D(lot["shares"]), D(0)
     else:
-        cap = D(cfg["members"][member_id]["entry_usd"])
-        if cap > D(member["available_usd"]) or cap > D(state["cash_usd"]):
+        terms = cfg["members"][member_id]
+        sizing = terms.get("sizing")
+        fixed = not sizing or sizing["mode"] == "fixed"
+        if not fixed and sizing["mode"] in ("percentage", "mirror") and (
+                cfg["mode"] == "joint_shadow_forward" or "recorded" in request):
+            return "public activity cannot verify a complete executed action for share sizing"
+        cap = D(terms["entry_usd"])
+        available = min(D(member["available_usd"]), D(state["cash_usd"]))
+        if fixed and cap > available:
             return "fixed entry exceeds remaining strategy budget or shared cash"
+        size, reserve, reason = entry_target(sizing, cap, limit, D(book["minimum"]),
+                                             event.get("shares"), available)
+        if reason:
+            return "rounded IOC below market minimum" if reason == "rounded size below market minimum" else reason
         if "asset_cap_usd" in request:
-            if joint_exposure.held(state, asset) + cap > D(request["asset_cap_usd"]):
-                return "fixed entry exceeds shared outcome exposure limit"
-        size, reserve = fixed_entry(cap, limit)
+            if joint_exposure.held(state, asset) + (cap if fixed else reserve) > D(request["asset_cap_usd"]):
+                return "fixed entry exceeds shared outcome exposure limit" if fixed else "shared outcome exposure limit"
     if size < D(book["minimum"]):
         return "rounded IOC below market minimum"
     intent_id = str(uuid5(run, str(state["cursor"])))

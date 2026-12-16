@@ -30,7 +30,7 @@ export function ActivationReview({
     !sameDraftInput(current, saved) ||
     current.terms_id !== saved.terms_id
   if (
-    (step.kind === "review" && stale) ||
+    ((step.kind === "review" || step.kind === "live") && stale) ||
     (step.kind === "found" &&
       (editor.readError || !links.some((link) => link.run_id === step.report.run)))
   ) {
@@ -50,6 +50,28 @@ export function ActivationReview({
       </Card>
     )
   }
+  if (step.kind === "live")
+    return (
+      <Card as="section" aria-label="Live review" className="p-5 grid gap-3 text-sm wrap-anywhere">
+        <p className="text-warning font-medium">Live disabled · No trading account</p>
+        <h2>
+          {saved.name} · Revision {saved.revision}
+        </h2>
+        <p className="text-xl tabular-nums font-semibold">0 USD authorized</p>
+        <p>
+          Real orders are unavailable on this installation. No trading permission or funds are
+          attached. Shadow stays unchanged.
+        </p>
+        <p>
+          Draft maximum · {formatDecimal(saved.entry_usd)} USD per entry,{" "}
+          {formatDecimal(saved.budget_usd)} USD total.
+        </p>
+        <Button onClick={action.close}>Back to saved drafts</Button>
+        <Terms draft={saved} />
+        <code>{saved.id}</code>
+      </Card>
+    )
+  const supplied = saved.sizing?.mode === "percentage" || saved.sizing?.mode === "mirror"
   return (
     <Card as="section" aria-label="Shadow review" className="p-5 grid gap-3 text-sm wrap-anywhere">
       <p className="text-primary font-medium">Independent Shadow · Simulation only</p>
@@ -83,13 +105,20 @@ export function ActivationReview({
             </Alert>
           )}
           <Terms draft={saved} />
-          <p>
-            {exists
-              ? "A simulation is already linked. Check it without changing its monitoring."
-              : "Create a separate simulation or find the existing one. A new simulation starts with monitoring off."}
-          </p>
+          {supplied ? (
+            <Alert>
+              Public activity cannot verify a complete leader purchase. Use supplied Replay with
+              complete actions. No monitoring started.
+            </Alert>
+          ) : (
+            <p>
+              {exists
+                ? "A simulation is already linked. Check it without changing its monitoring."
+                : "Create a separate simulation or find the existing one. A new simulation starts with monitoring off."}
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
-            <Button disabled={action.busy} onClick={action.proceed}>
+            <Button disabled={action.busy || supplied} onClick={action.proceed}>
               <Play aria-hidden />
               {exists ? "Find existing simulation" : "Create Shadow simulation"}
             </Button>

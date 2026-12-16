@@ -2,7 +2,7 @@
 
 Research Polymarket traders, save drafts and simulate Predictions strategies in a self-hosted [NautilusTrader V2 workspace](docs/acceptance.md). Browse Predictions, Combos and Perps standings, monitor public wallets or run Independent Shadow, Shared Forward and Recorded Replay. Funded trading is disabled.
 
-**Current source.** Fresh workspaces use schema 8 on PostgreSQL 19 for account evidence and read limits. Block 04 uses schema 7. [PR #59](https://github.com/PolySia-Systems/PolySia/pull/59) uses schema 6. Keep existing workspaces on matching tools. This branch cannot update protected data in place. The [last verified owner installation](docs/project-state.md#foundation-v25-release) ran Foundation v2.5 on schema 5. Check the running revision before choosing commands or recovery tools.
+**Current source.** Fresh workspaces use schema 9 on PostgreSQL 19 for reviewed copy sizes. Account reads shipped on schema 8. Block 04 uses schema 7. [PR #59](https://github.com/PolySia-Systems/PolySia/pull/59) uses schema 6. Keep existing workspaces on matching tools. This branch cannot update protected data in place. The [last verified owner installation](docs/project-state.md#foundation-v25-release) ran Foundation v2.5 on schema 5. Check the running revision before choosing commands or recovery tools.
 
 | Goal | Start here |
 | --- | --- |

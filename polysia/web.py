@@ -256,7 +256,7 @@ def application(*, installed=False, provider=None, assets_root=graphical.ROOT, s
     include(assets)
 
     async def isolated(request: Request):
-        if request.scope["endpoint"] not in (research.board, research.workspace):
+        if request.scope["endpoint"] not in (research.board, research.workspace, research.entry_example):
             raise Refusal(404)
 
     include(research.router, dependencies=[Depends(isolated if sample else providers)])
