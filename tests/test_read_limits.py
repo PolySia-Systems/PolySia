@@ -338,7 +338,9 @@ class Limits(TestCase):
         attempts = []
         async def venue(request):
             attempts.append(request.url.path)
-            clipped = len(attempts) > 1
+            if len(attempts) == 2:
+                raise httpx.RemoteProtocolError("Reused connection closed", request=request)
+            clipped = len(attempts) == 3
             return httpx.Response(200, json=dict(data=[], pagination=dict(
                 has_more=clipped, next_cursor="next" if clipped else None)))
 
@@ -353,7 +355,7 @@ class Limits(TestCase):
                     self.assertTrue((await shadow_public.fetch(cfg, 1000, {}))[1])
         asyncio.run(exercise())
         status = self.state()
-        self.assertEqual((len(attempts),status["protected_spent"],status["spent"]),(2,2,0))
+        self.assertEqual((len(attempts),status["protected_spent"],status["spent"]),(3,3,0))
         window, = status["deliveries"]
         self.assertEqual((window["workload"],window["deadline_ms"],window["valid_on_time"],
                           window["late"],window["unverified"]), ("shadow",POLL_INTERVAL_MS,1,0,1))
