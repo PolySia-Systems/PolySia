@@ -4,7 +4,7 @@ import { walletSet } from "@/domain/wallet"
 import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
 import { utc } from "@/platform/format/time"
-import { Segments, ChoiceMenu } from "@/components/controls"
+import { Segments, ChoiceMenu, focusHeading, useReviewFocus } from "@/components/controls"
 import { Card } from "@/components/ui/card"
 import { allocationNote } from "../model/decision"
 import { Exposure } from "./exposure"
@@ -62,6 +62,7 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
   const stale =
     reviewed && pair.some((d) => !d || d.revision !== reviewed.review.members[d.id]?.revision)
   const tapeError = mode === "tape" && s.tapeError
+  const focus = useReviewFocus(prepare, s.clear, "shared-start", !!stale)
   function prepare() {
     const [a, b] = pair
     if (!a || !b || a.id === b.id) return warn("Choose two different saved drafts.")
@@ -289,11 +290,9 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
             </p>
           </>
         )}
-        {!reviewed && (
-          <Button onClick={prepare}>
-            {s.review.isPending ? "Checking terms…" : "Review shared simulation"}
-          </Button>
-        )}
+        <Button hidden={!!reviewed} onClick={(event) => focus.review(event.currentTarget)}>
+          {s.review.isPending ? "Checking terms…" : "Review shared simulation"}
+        </Button>
       </FieldSet>
       {(issue || s.check.error || s.review.error || s.commit.error) && (
         <Alert id="shared-error">
@@ -302,7 +301,7 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
       )}
       {reviewed && (
         <Card className="p-4 grid gap-2">
-          <h3>
+          <h3 ref={focusHeading} tabIndex={-1}>
             {modes[mode]} · <MetricValue kind="amount" value={reviewed.review.cash} /> simulated USD
           </h3>
           <p>Account {reviewed.review.shared_account_id}</p>
@@ -383,7 +382,11 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
                 Retry identical start
               </Button>
             )}
-            <Button variant="ghost" disabled={!!s.pending || s.commit.isPending} onClick={s.clear}>
+            <Button
+              variant="ghost"
+              disabled={!!s.pending || s.commit.isPending}
+              onClick={focus.cancel}
+            >
               {s.found ? "Prepare another" : "Edit terms"}
             </Button>
           </div>

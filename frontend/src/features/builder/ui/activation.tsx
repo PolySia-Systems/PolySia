@@ -2,7 +2,7 @@ import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/component
 import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
 import { formatDecimal } from "@/financial/decimal"
 import { Card } from "@/components/ui/card"
-import { DraftSummary, Terms } from "./terms"
+import { DraftReference, DraftSummary, Terms } from "./terms"
 import { ArrowRight, Play, LockKeyhole, FlaskConical } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -50,7 +50,7 @@ export function ActivationReview({
           {title} · {saved.name} · Revision {saved.revision}
         </h2>
         <WalletAddress compact wallets={editor.identities} address={saved.address} />
-        <code>{saved.id}</code>
+        <DraftReference id={saved.id} />
         <Alert>
           Review no longer verified. Check the current saved draft and linked simulations before
           starting a new review. Your edits are still here.
@@ -88,9 +88,7 @@ export function ActivationReview({
           }
         />
         <WalletAddress compact wallets={editor.identities} address={saved.address} />
-        <p className="text-caption text-muted-foreground">
-          Draft <code className="select-all">{saved.id}</code>
-        </p>
+        <DraftReference id={saved.id} />
       </div>
     </>
   )

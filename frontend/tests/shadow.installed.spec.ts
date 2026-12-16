@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Request } from "@playwright/test"
+import { test, expect, type Locator, type Page, type Request } from "@playwright/test"
 import type { AccountBalance } from "../src/generated/api/types.gen.ts"
 import { status200 as periodSchema } from "../src/generated/checks/jointPeriod.validator.js"
 import { substitute } from "./substitution.ts"
@@ -2375,6 +2375,12 @@ test("recorded and public starts retain their source on a narrow screen after in
     )
     await expect(button("Replay JSON")).toBeDisabled()
     await expect(page.getByRole("combobox", { name: "Member 1" })).toBeDisabled()
+    await button("Edit terms").press("Enter")
+    await expect(button("Review shared simulation")).toBeFocused()
+    await expect(page.getByLabel("Shared cash")).toHaveValue("10.00")
+    expect(writes).toEqual([])
+    await button("Review shared simulation").press("Enter")
+    await expect(risk).toBeVisible()
     await button(forward ? "Create simulation" : "Start Replay").click()
     await expect(page.getByText(/creating request is unknown/)).toBeVisible()
     await button("Open verified account").click()
@@ -3774,6 +3780,27 @@ test("the same draft retains its exact timing, evidence and focused input", asyn
   ).toEqual([0, 1])
   expect(requests.filter((k) => k === "80")).toHaveLength(2)
   expect(requests).not.toContain("100")
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto("/?tool=builder")
+  const edited = "78f23215-80e1-4ad3-9bc5-b17b5d994601"
+  await page
+    .getByRole("group", { name: new RegExp(edited) })
+    .getByRole("button", { name: "Reopen" })
+    .click()
+  await budget.fill("50.00")
+  await entry.fill("5.00")
+  await choose("Copy size", "Percentage of trader shares")
+  await rules.click()
+  await button("Customize this draft").click()
+  await chooseTime(late)
+  await expect(example).toContainText("06:14:00–06:15:00")
+  await expect(visible).toContainText("80–100%")
+  await expect(plan.getByText(edited, { exact: true }).first()).toBeInViewport({ ratio: 1 })
+  await expect(plan.getByText(/Maximum debit unavailable without a current quote/)).toBeInViewport({
+    ratio: 1,
+  })
+  await expect(button("Preview draft")).toBeInViewport({ ratio: 1 })
+  await expect(plan.getByText("Saved revision 1 · Partner", { exact: true })).toBeVisible()
   expect(effects).toBe(0)
 })
 
@@ -3996,18 +4023,71 @@ test("Live review keeps the selected wallet through a competing edit and a missi
   page,
   context,
 }) => {
-  const id = (n: number) => "78f23215-80e1-4ad3-9bc5-b17b5d99460" + n
+  const id = (n: number) => "78f23215-80e1-4ad3-9bc5-b17b5d9946" + String(n).padStart(2, "0")
   const draft = (p: Page, n: number) => p.getByRole("group", { name: new RegExp(id(n)) })
   const writes: string[] = []
   context.on("request", (r) => {
     if (r.method() !== "GET") writes.push(new URL(r.url()).pathname)
   })
+  const checkTerms = async (container: Locator) => {
+    await page.evaluate(() => (document.documentElement.style.fontSize = "200%"))
+    const fields = container.locator("dl dd")
+    await expect(fields.first()).toBeVisible()
+    expect(
+      await fields.evaluateAll((elements) => {
+        const broken = []
+        const range = document.createRange()
+        for (const el of elements) {
+          const words = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+          for (let node = words.nextNode(); node; node = words.nextNode()) {
+            for (const word of node.textContent!.matchAll(/\S+/g)) {
+              range.setStart(node, word.index)
+              range.setEnd(node, word.index + word[0].length)
+              if (range.getClientRects().length > 1) broken.push(word[0])
+            }
+          }
+        }
+        return broken
+      })
+    ).toEqual([])
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      page.viewportSize()!.width
+    )
+    await page.evaluate(() => document.documentElement.style.removeProperty("font-size"))
+  }
   await page.goto("/?tool=builder")
   for (const [width, height] of [
     [1280, 720],
     [390, 844],
   ]) {
     await page.setViewportSize({ width, height })
+    for (const n of [10, 11]) {
+      const row = draft(page, n)
+      await expect(row).toHaveAttribute("data-slot", "item")
+      await expect(row.locator("..")).toHaveAttribute("data-slot", "item-group")
+      await expect(row.locator('[data-slot="item-content"]')).toContainText(id(n))
+      await expect(row.locator('[data-slot="item-actions"]').first()).toContainText("Review Shadow")
+      await expect(row.getByRole("heading")).toHaveText("Breakwater · revision 1")
+      await expect(row.getByText(id(n), { exact: true })).toBeVisible()
+      await expect(row.locator("code bdi")).toHaveText("0x" + "e03b".repeat(10))
+      const trigger = row.getByRole("button", { name: "Review for Live" })
+      await trigger.press("Enter")
+      const review = page.getByRole("region", { name: "Live review", exact: true })
+      await expect(review.getByText(id(n), { exact: true })).toBeVisible()
+      await expect(review).toContainText("0 USD authorized")
+      if (n === 10) await checkTerms(review)
+      await review.getByRole("button", { name: "Back to saved drafts" }).press("Escape")
+      await expect(trigger).toBeFocused()
+      if (n === 11) {
+        const shadow = row.getByRole("button", { name: "Review Shadow" })
+        await shadow.press("Enter")
+        const panel = page.getByRole("region", { name: "Shadow review", exact: true })
+        await expect(panel.getByText(id(n), { exact: true })).toBeVisible()
+        await checkTerms(panel)
+        await panel.getByRole("button", { name: "Cancel", exact: true }).press("Escape")
+        await expect(shadow).toBeFocused()
+      }
+    }
     for (const n of [0, 1]) {
       const row = draft(page, n)
       await expect(row.getByRole("heading")).toHaveText("Partner · revision 1")
@@ -4035,9 +4115,14 @@ test("Live review keeps the selected wallet through a competing edit and a missi
   ]) {
     await page.setViewportSize({ width, height })
     await expect(proposed).toBeVisible()
+    await page.locator("#budget").fill("1000000.00")
+    await checkTerms(form)
+    await page.locator("#budget").fill("10.00")
     await expect(savedAddress).toHaveText(partner(1))
-    const bottom = await savedAddress.evaluate((el) => el.getBoundingClientRect().bottom)
-    expect(await proposed.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThan(bottom)
+    const bottom = await proposed.evaluate((el) => el.getBoundingClientRect().bottom)
+    expect(await savedAddress.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThan(
+      bottom
+    )
   }
   await open.press("Enter")
   await expect(inspect).toContainText("0 USD authorized")

@@ -6,6 +6,14 @@ import { WalletReference } from "@/financial/identity"
 import type { WalletSet } from "@/domain/wallet"
 import type { Draft } from "@/domain/strategy"
 
+export function DraftReference({ id }: { id: string }) {
+  return (
+    <p className="text-caption text-muted-foreground">
+      Draft <code className="select-all">{id}</code>
+    </p>
+  )
+}
+
 export function DraftSummary({
   draft,
   mode = "draft",
@@ -15,21 +23,22 @@ export function DraftSummary({
 }) {
   return (
     <>
-      {" "}
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5 border-y py-3 [&>dt]:text-muted-foreground [&>dd]:font-medium [&>dd]:text-end tabular-nums">
-        <dt>{mode === "live" ? "Draft budget" : "Budget"}</dt>
-        <dd>
-          <strong className={mode === "draft" ? "text-xl font-semibold tracking-tight" : ""}>
-            {draft.budget_usd || "—"} {mode === "shadow" ? "simulated USD" : "USD"}
-          </strong>
-        </dd>
-        <dt>Max per buy</dt>
-        <dd>{draft.entry_usd || "—"} USD</dd>
-        <dt>Copy size</dt>
-        <dd>{sizeLabel(draft.sizing)}</dd>
-        <dt>Exit</dt>
-        <dd>{draft.rules?.fraction_sold ? "Follow fraction sold" : policies[draft.policy]}</dd>
-      </dl>
+      <div className="@container">
+        <dl className="grid grid-cols-1 @min-[18rem]:grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5 border-y py-3 [&>dt]:text-muted-foreground [&>dd]:font-medium @min-[18rem]:[&>dd]:text-end tabular-nums">
+          <dt>{mode === "live" ? "Draft budget" : "Budget"}</dt>
+          <dd>
+            <strong className={mode === "draft" ? "text-xl font-semibold tracking-tight" : ""}>
+              {draft.budget_usd || "—"} {mode === "shadow" ? "simulated USD" : "USD"}
+            </strong>
+          </dd>
+          <dt>Max per buy</dt>
+          <dd>{draft.entry_usd || "—"} USD</dd>
+          <dt>Copy size</dt>
+          <dd>{sizeLabel(draft.sizing)}</dd>
+          <dt>Exit</dt>
+          <dd>{draft.rules?.fraction_sold ? "Follow fraction sold" : policies[draft.policy]}</dd>
+        </dl>
+      </div>
       <RuleSummary value={draft.rules} />
     </>
   )

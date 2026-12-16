@@ -20,6 +20,8 @@ Show a missing provider timestamp separately from an unavailable service. When a
 
 ### Shadow decision
 
+Identify separate saved strategies even when both use the same wallet, name, revision and terms. Use Item with distinct actions and a full draft reference before selection, through editing, review and recovery. Let proposed and saved terms reflow with text size. Preserve complete figures and words in the supported examples. At 1280 × 720 an edited timing rule must keep its draft, debit limitation and Preview visible just as a new draft does. Editing a shared simulation proposal returns focus to the enabled review trigger and keeps the selected members and source.
+
 From Builder open a linked Independent Shadow simulation. Keep the saved revision, unfinished edit and frozen run distinct. Keep the full run identifier in the visible heading area with available simulated USD and the limiting rule, including on period views. Trace a skip or reservation to its observation, clock, evidence and cash effect. Keep the selected event stable. A return restores the change and focus. Saving leaves a draft inactive. Creating or finding a run does not start monitoring. After interruption show verified state and distinguish it from attribution. Retain the same evidence in reading order on phones.
 
 For shared Shadow creation show monitoring and both entry permissions separately. Identify the first actual observation. Lead a partial execution with the filled and requested quantities and canceled remainder. Show the simulated cash effect, fees and remaining exposure even when the order ended canceled.

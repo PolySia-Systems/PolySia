@@ -1,3 +1,5 @@
+import { DraftReference } from "./ui/terms"
+import { ItemGroup, Item, ItemContent, ItemActions } from "@/components/ui/item"
 import { RuleSummary } from "./ui/rules"
 import { formatDecimal } from "@/financial/decimal"
 import { utc } from "@/platform/format/time"
@@ -98,10 +100,6 @@ export default function Builder({
       </>
     )
   }
-  const identified = (draft: (typeof state.drafts)[number]) =>
-    !!state.identities.marks(draft.address) ||
-    !!state.readError ||
-    state.effects.open.some((r) => r.intent.input.id === draft.id)
   return (
     <>
       <div className="flex items-center flex-wrap justify-between gap-2 mb-4">
@@ -183,122 +181,128 @@ export default function Builder({
               Drafts stay inactive. Edits stay in this tab.
             </p>
           </div>
-          {state.drafts.map((d) => (
-            <div
-              key={d.id}
-              role="group"
-              aria-label={[
-                d.name,
-                "revision " + d.revision,
-                state.byAddress.get(d.address)?.name,
-                d.address,
-                d.id,
-              ].join(" · ")}
-              className="grid gap-2 border-t px-4 pt-4 pb-2"
-            >
-              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2 @max-[19rem]:grid-cols-1">
-                <div className="min-w-0 grid gap-1">
-                  <h3>
-                    {d.name}{" "}
-                    <span className="text-caption font-normal text-muted-foreground">
-                      · revision {d.revision}
-                    </span>
-                  </h3>
-                  <Identity
-                    compact
-                    nameOnly={identified(d)}
-                    row={state.byAddress.get(d.address) ?? { name: d.address, address: d.address }}
-                  />
-                </div>
-                <div className="text-end @max-[19rem]:text-start">
-                  <strong className="text-lg tracking-tight tabular-nums">
-                    {formatDecimal(d.budget_usd)} USD
-                  </strong>
-                  <p className="text-caption text-muted-foreground">Draft budget</p>
-                </div>
-              </div>
-              {identified(d) && (
-                <div className="text-caption text-muted-foreground">
-                  <WalletAddress address={d.address} wallets={state.identities} />
-                  Draft <code className="select-all">{d.id}</code>
-                </div>
-              )}
-              <p>
-                {sizeLabel(d.sizing)} · Max {formatDecimal(d.entry_usd)} USD per buy
-              </p>
-              <p className="text-caption text-muted-foreground">
-                {d.rules?.fraction_sold ? "Follow fraction sold" : policies[d.policy]}
-              </p>
-              <RuleSummary value={d.rules} />
-              <div className="grid grid-cols-2 gap-2 @max-[19rem]:grid-cols-1">
-                <Button
-                  variant="outline"
-                  className="px-2"
-                  disabled={state.busy || action.busy || !!action.stage || !!state.readError}
-                  onClick={(event) => focus.review(event.currentTarget, d)}
-                >
-                  <FlaskConical className="text-primary" aria-hidden /> Review Shadow
-                </Button>
-                <Button
-                  variant="outline"
-                  className="px-2"
-                  disabled={state.busy || action.busy || !!action.stage || !!state.readError}
-                  onClick={(event) => focus.review(event.currentTarget, d, true)}
-                >
-                  <LockKeyhole className="text-warning" aria-hidden /> Review for Live
-                </Button>
-              </div>
-              <div className="flex flex-wrap items-start gap-x-2">
-                <Button
-                  variant="ghost"
-                  className="px-1 text-primary"
-                  disabled={state.busy}
-                  onClick={() => state.open(d)}
-                >
-                  <FilePenLine aria-hidden /> Reopen
-                </Button>
-                <Button
-                  variant="ghost"
-                  className="px-1 text-muted-foreground"
-                  disabled={state.busy}
-                  onClick={() => state.open(d, true)}
-                >
-                  Duplicate
-                </Button>
-                <SaveHistory draft={d} identified={identified(d)} />
-              </div>
-              <div className="min-w-0 empty:hidden">
-                {state.links[d.id]?.slice(0, expanded === d.id ? undefined : 1).map((r) => (
-                  <div key={r.run_id} className="grid gap-1 my-1">
-                    <Button
-                      id={"linked-" + r.run_id}
-                      variant="ghost"
-                      className="justify-self-start whitespace-normal text-start"
-                      onClick={() => openRun(r.run_id)}
-                    >
-                      View Shadow · revision {r.draft_revision} · {r.source}
-                    </Button>
-                    {expanded === d.id && (
-                      <p className="text-caption text-muted-foreground">
-                        {r.name} · {utc(r.start_ms)} · <bdi>{r.address}</bdi> · Run {r.run_id}
-                      </p>
-                    )}
+          <ItemGroup role="group" aria-label="Saved strategies" className="gap-0">
+            {state.drafts.map((d) => (
+              <Item
+                key={d.id}
+                role="group"
+                aria-label={[
+                  d.name,
+                  "revision " + d.revision,
+                  state.byAddress.get(d.address)?.name,
+                  d.address,
+                  d.id,
+                ].join(" · ")}
+                className="grid border-t px-4 pt-4 pb-2"
+              >
+                <ItemContent className="gap-2">
+                  <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2 @max-[19rem]:grid-cols-1">
+                    <div className="min-w-0 grid gap-1">
+                      <h3>
+                        {d.name}{" "}
+                        <span className="text-caption font-normal text-muted-foreground">
+                          · revision {d.revision}
+                        </span>
+                      </h3>
+                      <Identity
+                        compact
+                        nameOnly={state.needsReference(d)}
+                        row={
+                          state.byAddress.get(d.address) ?? { name: d.address, address: d.address }
+                        }
+                      />
+                    </div>
+                    <div className="text-end @max-[19rem]:text-start">
+                      <strong className="text-lg tracking-tight tabular-nums">
+                        {formatDecimal(d.budget_usd)} USD
+                      </strong>
+                      <p className="text-caption text-muted-foreground">Draft budget</p>
+                    </div>
                   </div>
-                ))}
-                {state.links[d.id]?.length > 1 && (
+                  {state.needsReference(d) && (
+                    <div className="text-caption text-muted-foreground">
+                      <WalletAddress address={d.address} wallets={state.identities} />
+                      <DraftReference id={d.id} />
+                    </div>
+                  )}
+                  <p>
+                    {sizeLabel(d.sizing)} · Max {formatDecimal(d.entry_usd)} USD per buy
+                  </p>
+                  <p className="text-caption text-muted-foreground">
+                    {d.rules?.fraction_sold ? "Follow fraction sold" : policies[d.policy]}
+                  </p>
+                  <RuleSummary value={d.rules} />
+                </ItemContent>
+                <ItemActions className="grid grid-cols-2 @max-[19rem]:grid-cols-1">
                   <Button
                     variant="outline"
-                    aria-expanded={expanded === d.id}
-                    onClick={() => expand(expanded === d.id ? "" : d.id)}
+                    className="px-2"
+                    disabled={state.busy || action.busy || !!action.stage || !!state.readError}
+                    onClick={(event) => focus.review(event.currentTarget, d)}
                   >
-                    {expanded === d.id
-                      ? "Show latest only"
-                      : "All linked runs (" + state.links[d.id].length + ")"}
+                    <FlaskConical className="text-primary" aria-hidden /> Review Shadow
                   </Button>
-                )}
-              </div>
-            </div>
-          ))}
+                  <Button
+                    variant="outline"
+                    className="px-2"
+                    disabled={state.busy || action.busy || !!action.stage || !!state.readError}
+                    onClick={(event) => focus.review(event.currentTarget, d, true)}
+                  >
+                    <LockKeyhole className="text-warning" aria-hidden /> Review for Live
+                  </Button>
+                </ItemActions>
+                <ItemActions className="flex-wrap items-start">
+                  <Button
+                    variant="ghost"
+                    className="px-1 text-primary"
+                    disabled={state.busy}
+                    onClick={() => state.open(d)}
+                  >
+                    <FilePenLine aria-hidden /> Reopen
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    className="px-1 text-muted-foreground"
+                    disabled={state.busy}
+                    onClick={() => state.open(d, true)}
+                  >
+                    Duplicate
+                  </Button>
+                  <SaveHistory draft={d} identified={state.needsReference(d)} />
+                </ItemActions>
+                <div className="min-w-0 empty:hidden">
+                  {state.links[d.id]?.slice(0, expanded === d.id ? undefined : 1).map((r) => (
+                    <div key={r.run_id} className="grid gap-1 my-1">
+                      <Button
+                        id={"linked-" + r.run_id}
+                        variant="ghost"
+                        className="justify-self-start whitespace-normal text-start"
+                        onClick={() => openRun(r.run_id)}
+                      >
+                        View Shadow · revision {r.draft_revision} · {r.source}
+                      </Button>
+                      {expanded === d.id && (
+                        <p className="text-caption text-muted-foreground">
+                          {r.name} · {utc(r.start_ms)} · <bdi>{r.address}</bdi> · Run {r.run_id}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                  {state.links[d.id]?.length > 1 && (
+                    <Button
+                      variant="outline"
+                      aria-expanded={expanded === d.id}
+                      onClick={() => expand(expanded === d.id ? "" : d.id)}
+                    >
+                      {expanded === d.id
+                        ? "Show latest only"
+                        : "All linked runs (" + state.links[d.id].length + ")"}
+                    </Button>
+                  )}
+                </div>
+              </Item>
+            ))}
+          </ItemGroup>
         </Card>
         <section className="min-w-0 text-sm">
           <h2 className="mb-3">Saved Predictions wallets</h2>

@@ -62,8 +62,17 @@ function selectRecords(w: ResearchWorkspace) {
   const byAddress = new Map(
     w.selections.filter((s) => s.family === "predictions").map((w) => [w.address, w])
   )
+  // A unique wallet can still refer to several independently saved strategies.
+  const seen = new Set<string>()
+  const repeated = new Set<string>()
+  for (const { address } of w.drafts) {
+    const wallet = address.toLowerCase()
+    if (seen.has(wallet)) repeated.add(wallet)
+    seen.add(wallet)
+  }
   return {
     byAddress,
+    repeated,
     identities: walletSet([...byAddress.keys(), ...w.drafts.map((d) => d.address)]),
     drafts: w.drafts,
     links,
@@ -83,7 +92,7 @@ function selectRecords(w: ResearchWorkspace) {
 const fields = ["name", "sizing", "rules", "budget_usd", "entry_usd", "policy", "address"] as const
 export function useBuilder(zone: string, request: Target | undefined, reviewing: boolean) {
   const records = useQuery({ ...workspaceQuery, select: selectRecords })
-  const { preferences, wallets, drafts, links, byAddress, identities } = records.data!
+  const { preferences, wallets, drafts, links, byAddress, identities, repeated } = records.data!
   const [base, setBase] = useState(() => blank(preferences))
   const [input, setInput] = useState<Draft>(base)
   const [percentage, rememberPercentage] = useState("50")
@@ -306,6 +315,11 @@ export function useBuilder(zone: string, request: Target | undefined, reviewing:
     decisions,
     effects,
     uncertain,
+    needsReference: (draft: Saved) =>
+      repeated.has(draft.address.toLowerCase()) ||
+      !!identities.marks(draft.address) ||
+      !!records.error ||
+      effects.open.some((r) => r.intent.input.id === draft.id),
     readError: records.error,
     assessError: assessed === target ? assessRequest.error : null,
     previewError: described === target ? previewRequest.error : null,

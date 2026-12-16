@@ -72,6 +72,19 @@
 
 ### Independent visual decisions
 
+**6354d76 · CHANGES_REQUIRED.** Independent Astra xhigh, same tree 272aa442 as ea989af1. Helsinki confirmed a single competing revision, no execution intent and a 26 px gap between the saved address and proposal heading. Public Perps returned 12 + 12 distinct comparison labels. Reuse 9f60907 for unaffected decisions. Reviewer counts below precede the corrections. Mandatory defects block acceptance regardless of score.
+
+| Decision | Laptop /20 | Phone /20 | Observed gap and nearest required recheck |
+| --- | ---: | ---: | --- |
+| Saved draft choice | 19 | 19 | 1A, same wallet masked the two Breakwater IDs. [Saved review](../frontend/tests/shadow.installed.spec.ts) checks Item slots, visible IDs, selection, cancel and original focus. |
+| Partner edit and return | 20 | 19 | 10B, fragmented amount. Measure word line boxes at 200% including 1000000.00 USD. |
+| Timing and changed terms | 19 | 19 | 10A, 10B. Edited Preview began at y772. [Timing](../frontend/tests/shadow.installed.spec.ts) checks proposal, baseline, identity and limitation. |
+| Different saved Live review | 20 | 19 | 10B, 10.00 split across lines. Verify exact revision and complete figures. |
+| Shadow review and cancel | 20 | 19 | 10B, same summary. Verify unchanged activity. |
+| Recorded Replay and return | 19 | 19 | 8B, Edit terms lost focus. [Interrupted starts](../frontend/tests/shadow.installed.spec.ts) checks keyboard return, preserved fields and no commit on edit. |
+
+On the controlled UI build, each Breakwater action opened its visible ID. A single shared definition list stacks terms when necessary. In the 390 px check both reviews went from broken numbers and words to zero split tokens. The full edited proposal precedes the saved baseline, Preview ends at y717, and returning from recorded review focused the original button. See [draft #64](https://github.com/PolySia-Systems/PolySia/pull/64) for the frozen candidate and installed recheck.
+
 **9f60907 · BLOCKED, partial independent review.** [CI](https://github.com/PolySia-Systems/PolySia/actions/runs/49915305704) 21/21 first attempt on e84f866, identical tree f985d2d3. Release, contract and lock hashes verified. Local and isolated Helsinki app and worker images 7634424defd2 and b9dcd09a0130. Schema 12, Live disabled, 89 assets matched CI manifest `00cb1a93347a2ee77a98f7d1cafbc0a2aad109549e82bff372af0cd77e790e76`. Both restores preserved work and rejected old controls. Fresh Astra xhigh reviewer verified the installed receiver and SQL in isolation, one share at 0.505000 after stop and no reserve. Reused the 33 unchanged backend results. Controlled Perps absence clear, no direct positive in that fixture. Human and owner verdicts remain separate.
 
 In the 19 decision rows below, the 9f60907 independent assessment supersedes the earlier counts. Each layout scored 20/20 for shell and Operations, ranking, comparison return, Library, assessment, 50% sizing, Independent directory and activity, Forward, Wallets, intervention, Defaults, conflict and announcements. Shadow review scored 20/20 on phone. Interruption left 10B unverified (19 supported) for desktop Shadow review and both sizes for timing, different saved Live review and recorded Replay. Draft wallet return scored 19/20 on both, 8A lost because proposed terms touched the saved wallet. [Competing draft](../frontend/tests/shadow.installed.spec.ts) now requires a separate proposal heading below the complete address. On the controlled UI build the heading moved from 17 px above the address bottom to 26 px below it at both sizes. See the [current candidate receipt](https://github.com/PolySia-Systems/PolySia/pull/64) for installed recheck and independent verdict.

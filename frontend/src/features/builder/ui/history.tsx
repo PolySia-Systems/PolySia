@@ -1,3 +1,4 @@
+import { DraftReference } from "./terms"
 import { WalletAddress } from "@/financial/identity"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
@@ -70,9 +71,7 @@ export function SaveHistory({ draft, identified }: { draft: Saved; identified: b
       <CollapsibleContent>
         {!identified && (
           <>
-            <p>
-              Draft <code className="select-all">{draft.id}</code>
-            </p>
+            <DraftReference id={draft.id} />
             <WalletAddress address={draft.address} />
           </>
         )}

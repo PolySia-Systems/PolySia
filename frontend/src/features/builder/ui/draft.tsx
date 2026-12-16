@@ -1,6 +1,6 @@
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { formatDecimal } from "@/financial/decimal"
-import { DraftSummary, Terms } from "./terms"
+import { DraftReference, DraftSummary, Terms } from "./terms"
 import { useLayoutEffect, useRef } from "react"
 import { Button } from "@/components/ui/button"
 import { InputField, FieldGroup } from "@/components/ui/field"
@@ -64,6 +64,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
           <FileText aria-hidden className="text-muted-foreground" />
         )}
       </div>
+      {current && !receipt && s.needsReference(current) && <DraftReference id={current.id} />}
       {input.address ? (
         <div>
           <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -112,25 +113,14 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
             required
             onChange={(event) => s.change({ name: event.target.value })}
           />
-          {current && !receipt && s.dirty && (
-            <div className="bg-muted p-3 rounded-lg">
-              <p className="font-medium text-warning">
-                Unsaved changes · Simulations stay as they were
-              </p>
-              <p className="font-medium">
-                Saved revision {current.revision} · {current.name}
-              </p>
-              <p>
-                {sizeLabel(current.sizing)} · {formatDecimal(current.budget_usd)} USD total · Max{" "}
-                {formatDecimal(current.entry_usd)} USD per entry · {policies[current.policy]}
-              </p>
-              <WalletReference address={current.address} wallets={s.identities} />
-              <RuleSummary value={current.rules} />
-            </div>
-          )}
           {!receipt && (
             <>
-              {current && s.dirty && <h3>Proposed terms</h3>}
+              {current && s.dirty && (
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                  <h3>Proposed terms</h3>
+                  <span className="text-caption text-warning">Unsaved · Runs unchanged</span>
+                </div>
+              )}
               <MarketLabel value={input.rules} market={s.request?.market} />
               <DraftSummary draft={input} />
             </>
@@ -143,6 +133,19 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
           <Button variant={canPreview ? "default" : "outline"} type="submit" disabled={!canPreview}>
             {s.previewing ? "Preparing preview…" : "Preview draft"}
           </Button>
+          {current && !receipt && s.dirty && (
+            <div className="bg-muted p-3 rounded-lg">
+              <p className="font-medium">
+                Saved revision {current.revision} · {current.name}
+              </p>
+              <p>
+                {sizeLabel(current.sizing)} · {formatDecimal(current.budget_usd)} USD total · Max{" "}
+                {formatDecimal(current.entry_usd)} USD per entry · {policies[current.policy]}
+              </p>
+              <WalletReference address={current.address} wallets={s.identities} />
+              <RuleSummary value={current.rules} />
+            </div>
+          )}
         </FieldGroup>
       </form>
       <div
