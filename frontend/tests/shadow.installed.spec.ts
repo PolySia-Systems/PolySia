@@ -2273,7 +2273,7 @@ test("Forward keeps open evidence while the ledger and control version advance",
   page,
 }) => {
   await page.setViewportSize({ width: 375, height: 812 })
-  const id = "9a0a9c11-30ba-426f-8fd9-2424b6c50001"
+  const id = "9a0a9c11-30ba-426f-8fd9-2424b6c50005"
   const base = await (
     await page.request.get("/api/joint-report", { params: { shared_account_id: id } })
   ).json()
@@ -2297,23 +2297,56 @@ test("Forward keeps open evidence while the ledger and control version advance",
     data.state.supervised = true
     data.state.controls.push({ action: "supervise", clock_ms: base.state.clock_ms })
     data.resume_blocker = null
-    const rows = data.state.journal
-    const { member, booked_ms } = rows[0]
-    for (let i = 5; i <= count; i++)
-      rows.push({
-        kind: "capital_return",
-        financial_effect: "return",
-        member,
-        asset: String(9000 + i),
-        received_ms: booked_ms + i,
-        booked_ms: booked_ms + i,
-        returned_usd: "0.010000",
+    // Keep the installed purchases, resolution and two actual returns in order.
+    // Only the density of non-posting observations and the refresh cadence are synthetic.
+    const state = data.state
+    const resolution = state.journal[4]
+    const credits = state.journal.slice(5, 7)
+    expect(credits.map((row: { kind: string }) => row.kind)).toEqual([
+      "capital_return",
+      "capital_return",
+    ])
+    state.journal.length = 5
+    state.observations.length = 3
+    state.queue.length = 3
+    delete state.disputes
+    for (const [i, credit] of credits.entries()) {
+      const member = state.members[credit.member]
+      const lot = member.lots[credit.asset]
+      delete lot.settlement_disputed
+      if (count < (i === 0 ? 13 : 28)) {
+        delete lot.returned_ms
+        lot.receivable_usd = credit.returned_usd
+        member.available_usd = "7.980000"
+      }
+    }
+    for (let i = 6; i <= count; i++) {
+      if (i === 13 || i === 28) {
+        state.journal.push(credits[i === 13 ? 0 : 1])
+        continue
+      }
+      const when = i < 13 ? resolution.booked_ms + i : credits[0].booked_ms + (i < 28 ? 0 : i)
+      const sample = {
+        ...state.observations[2],
+        id: "repeat-" + i,
+        source_ms: when - 1,
+        received_ms: when,
+      }
+      const event_index = state.observations.push(sample) - 1
+      state.queue.push([event_index, ""])
+      state.journal.push({
+        ...resolution,
+        source_id: sample.id,
+        event_index,
+        received_ms: when,
+        booked_ms: when,
+        kind: "already resolved",
+        financial_effect: "none",
       })
-    const cents = 798 + count - 4
-    data.state.members[member].available_usd =
-      String(Math.floor(cents / 100)) + "." + String(cents % 100).padStart(2, "0")
-    data.shared_spendable_usd = data.state.cash_usd =
-      "6." + String(count - 8).padStart(2, "0") + "0000"
+    }
+    state.cursor = state.queue.length
+    data.shared_spendable_usd = state.cash_usd =
+      count < 13 ? "5.960000" : count < 28 ? "9.960000" : "13.960000"
     return route.fulfill({ json: data })
   })
   await page.goto("/?tool=shared")
@@ -2353,16 +2386,16 @@ test("Forward keeps open evidence while the ledger and control version advance",
     ).toBeLessThan(3)
   }
   const top = await inspect()
-  await receive(13, "6.050000", top)
-  await receive(14, "6.060000", top)
-  await receive(28, "6.200000", top)
+  await receive(13, "9.960000", top)
+  await receive(14, "9.960000", top)
+  await receive(28, "13.960000", top)
   await expect(
     page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: /^#\d+ ·/ })
   ).toHaveCount(12)
   await button("Show latest activity").click()
   await expect(page.getByText(/#28 · Cash returned/)).toBeVisible()
   await button("Earlier decisions").click()
-  await receive(48, "6.400000", await inspect())
+  await receive(48, "13.960000", await inspect())
   await button("Back to shared accounts").click()
   await expect(page.getByLabel("Shared account ID")).toHaveValue(id)
   await open("9a0a9c11-30ba-426f-8fd9-2424b6c50002")
