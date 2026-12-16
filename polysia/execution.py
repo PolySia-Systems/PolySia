@@ -49,6 +49,7 @@ class Mandate(Strict):
     entries: Annotated[int, Field(ge=1,le=64)]
     per_order: access.Money
     maximum: access.Money
+    account_usd: access.Money | None = None
     fees: access.Money
     turnover: access.Money
     loss: access.Money
@@ -184,15 +185,15 @@ def provision(peer,subject):
             draft, verified = draft_terms(db,key)
             require(verified==digest,"Reviewed strategy changed")
             terms.append(draft)
-        requested = grant.maximum
-        effective = policy.account_ceiling(terms, D(requested))
-        grant = grant.model_copy(update={"maximum":stamp(effective)})
+        effective = policy.account_ceiling(terms, D(grant.account_usd) if grant.account_usd is not None else None)
+        if effective is not None:
+            grant = grant.model_copy(update={"account_usd":stamp(effective)})
         # Provider and chain are fixed. A new session cannot reset this wallet.
         created = db.execute("""INSERT INTO execution_accounts
             VALUES (%s,%s,%s,1,%s,false,%s,false) ON CONFLICT(wallet) DO NOTHING""",
             (row.wallet,subject.lifetime,peer.actor,Jsonb(grant.model_dump()),grant.generation))
         if created.rowcount:
-            record(db,row.wallet,grant.reference,dict(kind="provision",revision=1,requested=requested,maximum=grant.maximum))
+            record(db,row.wallet,grant.reference,dict(kind="provision",revision=1,maximum=grant.maximum,account_usd=grant.account_usd))
         else:
             require(position(db,peer,subject)[1]==grant.model_dump(), "Resolve the existing allowance first")
 
@@ -525,6 +526,8 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
             and turnover(others,fills)+debit<=D(grant.turnover),
             "Intersecting account limit")
     require(sum((D(row[-1]["max_fee"]) for row in others),D(0))+charge<=D(grant.fees),"Fee allowance")
+    if grant.account_usd is not None:
+        rules = dict(rules,account_usd=grant.account_usd)
     issue = policy.capacity_issue(rules,event["condition"],asset,debit,len(run),exposure,spent=spent)
     issue = issue or policy.protection_issue(rules,debit,size,D(book["tick"]))
     require(not issue,issue)
@@ -882,6 +885,7 @@ def inspect(peer,subject,*,activity=False):
                 confirmed[lot.asset] += lot.remaining
         return dict(wallet=subject.wallet,environment="isolated",mode="live",currency="pUSD",
                     revision=revision,generation=generation,paused=paused,stopped=stopped,
+                    maximum=config["maximum"],account_usd=config["account_usd"],
                     committed=stamp(used),remaining=stamp(max(D(0),D(config["maximum"])-used)),
                     confirmed={k:stamp(v) for k,v in confirmed.items()},
                     orders=[dict(id=i,draft=key,status=status,reserve=stamp(r),approved=a)
@@ -1035,6 +1039,7 @@ class Activity(access.Subject):
     can_increase: bool
     can_reconcile: bool
     maximum: access.Money
+    account_usd: access.Money | None
     committed: access.Money
     remaining: access.Money
     strategies: dict[Identifier, ObservationId]
@@ -1095,6 +1100,7 @@ def activity_report(db,peer,subject,revision,config,paused,generation,stopped,en
                     progress=progress(db,subject.wallet,entries,fills),
                     writer=not stopped and generation==grant.generation==peer.generation,
                     control=revision,generation=generation,paused=paused,stopped=stopped,maximum=grant.maximum,
+                    account_usd=grant.account_usd,
                     committed=stamp(used),remaining=stamp(max(D(0),D(grant.maximum)-used)),
                     strategies=grant.strategies,
                     orders=results,last_control=controls[0] if controls else None,through=through)

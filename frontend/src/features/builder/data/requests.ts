@@ -161,6 +161,7 @@ export async function example(
 ) {
   const { data } = await entryExample({ ...policy(signal), body: plan })
   const price = exact(data.price)
+  const basis = exact(data.limit ?? data.price)
   if (
     !identical(data.plan, plan) ||
     !data.decision.reason.trim() ||
@@ -174,19 +175,22 @@ export async function example(
         : data.decision.debit !== null) ||
     price <= 0n ||
     price >= unit ||
+    basis < price ||
+    basis >= unit ||
+    (data.limit === null && data.decision.status !== "skip") ||
     exact(data.minimum) <= 0n ||
     exact(data.examples[0].leader_shares) >= exact(data.examples[1].leader_shares) ||
     exact(data.examples[0].target) > exact(data.examples[1].target) ||
     data.examples.some((row) => {
       const leader = exact(row.leader_shares)
       const size = exact(row.target)
-      const gross = (size * price) / unit
+      const gross = (size * basis) / unit
       const charge = exact(row.fee)
       return (
         leader <= 0n ||
         exact(row.leader_gross) * unit !== price * leader ||
         (plan.sizing.mode === "mirror" && size !== leader) ||
-        gross * unit !== size * price ||
+        gross * unit !== size * basis ||
         size % (unit / 100n) !== 0n ||
         !validFee(gross, charge) ||
         gross + charge !== exact(row.target_cost) ||

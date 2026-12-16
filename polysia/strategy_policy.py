@@ -81,10 +81,10 @@ def entry_window(rules, event, earliest, latest, *, schedule=None):
     return None, "source and dispatch must fit the same entry window"
 
 
-def account_ceiling(strategies, mandate=None):
+def account_ceiling(strategies, inherited=None):
     amounts = [D(s["rules"]["account_usd"]) for s in strategies if "account_usd" in s.get("rules", {})]
-    if mandate is not None:
-        amounts.append(mandate)
+    if inherited is not None:
+        amounts.append(inherited)
     return min(amounts, default=None)
 
 

@@ -328,7 +328,7 @@ def controlled():
         draft,receipt = execution.draft_terms(db,key)
     assert draft["revision"]==1 and signal["market"]["revision"]=="7810021"
     peer = Receiver()
-    subject = prepare(peer,[dict(id=key,terms_id=receipt)],asset=signal["asset"],host=True,
+    subject = prepare(peer,[dict(id=key,terms_id=receipt)],asset=signal["asset"],host=True,exposure="4.00",
                       rights=["increase","cancel","reduce","reconcile"],turnover="10.00")
     assert subject.wallet==peer.accounts[0].wallet
     now = signal["received_ms"]
@@ -390,6 +390,7 @@ def verify_execution():
             "provision","approved","withheld","approved","dispatch","native","control","fill","order","reconcile",
             "conflict","resolution","reconcile","reconcile","settled","order","reconcile",
             "approved","dispatch","native","fill","order","reconcile","control","settled","order","reconcile"]
+        assert (events[0]["maximum"], events[0]["account_usd"])==("4.60","4.00")
         assert len({e["operation"] for e in events if e["kind"]=="reconcile"})==6
         assert events[5]["cancelled"] and events[19]["cancelled"]
         assert events[2]["reason"]=="Cancelled before dispatch"

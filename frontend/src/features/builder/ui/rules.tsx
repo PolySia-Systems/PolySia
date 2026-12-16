@@ -431,7 +431,7 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                 >
                   Add percentage range
                 </Button>
-                <WindowExample state={s} />
+                {!s.reviewing && <WindowExample state={s} />}
                 <ExampleDecision state={s} />
                 <div className="flex flex-wrap gap-2 @min-[57rem]/workbench:hidden">
                   <Button
@@ -501,7 +501,7 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                     />
                   )}
                   {fields(exits)}
-                  {(r.stop_loss || r.take_profit) && (
+                  {!s.reviewing && (r.stop_loss || r.take_profit) && (
                     <div
                       className="grid gap-1 border-s-2 border-primary ps-3 text-sm tabular-nums"
                       role="group"
@@ -521,7 +521,7 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                             </p>
                           )}
                           <p className="text-caption text-muted-foreground">
-                            Assumes a full fill at {s.example.data.price} USD plus the entry fee.
+                            Assumes a full fill at {s.example.data.limit} USD plus the entry fee.
                             Bid step 0.01 USD. Exit fees reduce proceeds.
                           </p>
                         </>

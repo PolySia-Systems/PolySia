@@ -104,7 +104,7 @@ function useSection(
   return useQuery({
     enabled,
     queryKey: ["account-section", query, row.signer, row.operation, row.expires],
-    queryFn: ({ signal }) => api.section(query, signal),
+    queryFn: ({ signal }) => api.section(query, signal, row.expires),
     gcTime: 0,
     retry: false,
     refetchInterval: 15000,
@@ -136,8 +136,8 @@ export function useAccount(
   }, [blocked, client, enabled])
   function latest(query: typeof funds) {
     if (!enabled || query.error || !query.data || blocked) return
-    const age = Math.max(clock, query.dataUpdatedAt) - Date.parse(query.data.observed)
-    if (age >= 0 && age < 30000) return query.data
+    const now = Math.max(clock, query.dataUpdatedAt)
+    if (now < query.data.validUntil) return query.data
   }
   return {
     activity,

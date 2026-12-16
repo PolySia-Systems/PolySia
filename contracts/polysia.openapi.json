@@ -456,6 +456,11 @@
               }
             ]
           },
+          "verified_at": {
+            "format": "date-time",
+            "title": "Verified At",
+            "type": "string"
+          },
           "wallet": {
             "pattern": "^0x[0-9a-fA-F]{40}$",
             "title": "Wallet",
@@ -467,6 +472,7 @@
           "wallet",
           "revision",
           "session",
+          "verified_at",
           "section",
           "observed",
           "coverage",
@@ -543,6 +549,18 @@
       "Activity": {
         "additionalProperties": false,
         "properties": {
+          "account_usd": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Usd"
+          },
           "can_cancel": {
             "title": "Can Cancel",
             "type": "boolean"
@@ -718,6 +736,7 @@
           "can_increase",
           "can_reconcile",
           "maximum",
+          "account_usd",
           "committed",
           "remaining",
           "strategies",
@@ -3337,6 +3356,17 @@
             "title": "Examples",
             "type": "array"
           },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
           "minimum": {
             "title": "Minimum",
             "type": "string"
@@ -3361,6 +3391,7 @@
           "windows",
           "plan",
           "price",
+          "limit",
           "minimum",
           "examples"
         ],
@@ -15480,6 +15511,7 @@
           "target_cost": "4.999500"
         }
       ],
+      "limit": "0.50",
       "minimum": "5",
       "plan": {
         "budget_usd": "50.00",

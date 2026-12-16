@@ -36,8 +36,8 @@ export default function Builder({
   onReturn: () => void
   openRun: (id: string) => void
 }) {
-  const state = useBuilder(zone, picks)
   const action = useActivation()
+  const state = useBuilder(zone, picks, !!action.stage)
   const [expanded, expand] = useState("")
   const review = useRef<HTMLDivElement>(null)
   const title = useRef<HTMLHeadingElement>(null)

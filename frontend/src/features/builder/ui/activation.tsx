@@ -105,7 +105,7 @@ export function ActivationReview({
         {heading}
         <div>
           <p className="text-2xl tabular-nums font-semibold tracking-tight">0 USD authorized</p>
-          <p>No trading authorization. Real orders are unavailable here. Shadow stays unchanged.</p>
+          <p>No trading authorization. Saved terms only. Shadow stays unchanged.</p>
         </div>
         <DraftSummary draft={saved} mode="live" />
         <div className="flex flex-wrap gap-2">

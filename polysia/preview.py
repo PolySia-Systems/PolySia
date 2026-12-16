@@ -54,21 +54,14 @@ def save_reference(review):
     return sha256(("draft-save-v1:" + review).encode("ascii")).hexdigest()
 
 
-def example_decision(plan, row, start_ms, price):
+def example_decision(plan, row, buy, price, price_issue):
     """First 11-share opportunity in a fresh modeled account. No market lookup."""
     from decimal import Decimal as D
     from polysia import strategy_policy as policy
     rules = plan.get("rules",{})
-    when = start_ms+240000
-    condition = "0x"+"01"*32
-    evidence = dict(condition=condition,cycle="illustration",revision="fixed-1",
-                    start_ms=start_ms,end_ms=start_ms+300000,known_ms=start_ms,
-                    basis="fixed",status="open",verified=True)
-    buy = dict(side="BUY",condition=condition,asset="1",outcome_index=0,price=str(price),
-               shares=row["leader_shares"],source_ms=when,received_ms=when,complete=True,
-               clock="recorded",market=evidence)
+    when,condition = buy["source_ms"],buy["condition"]
     levels = {}
-    if not row["skip"]:
+    if not row["skip"] and not price_issue:
         # This illustration always has a finite decimal per-share basis.
         for name,level in policy.trigger_levels(rules,D(row["target_cost"]),D(row["target"])).items():
             value = D(level.numerator)/level.denominator
@@ -82,12 +75,14 @@ def example_decision(plan, row, start_ms, price):
         return answer("skip",reason,"0")
 
     # A decisive price or size cannot be repaired by an unknown tag or clock.
-    price_issue = policy.entry_issue({key:rules[key] for key in ("price_min","price_max","source_min_usd")
+    entry_issue = policy.entry_issue({key:rules[key] for key in ("price_min","price_max","source_min_usd")
                                       if key in rules},buy,when,when)
-    if price_issue:
-        if price_issue=="leader price outside inclusive entry band":
+    if entry_issue:
+        if entry_issue=="leader price outside inclusive entry band":
             return skip(f"Trader price {price} exceeds {rules['price_max']} USD/share" if
                         price>D(rules.get("price_max","1")) else f"Trader price {price} below {rules['price_min']} USD/share")
+        return skip(entry_issue)
+    if price_issue:
         return skip(price_issue)
     if row["skip"]:
         return skip(row["skip"])
@@ -113,26 +108,41 @@ def example_decision(plan, row, start_ms, price):
 
 def illustrate(plan):
     """Use the same modeled book and decision for both illustrative buys."""
-    from decimal import Decimal
-    price, minimum = Decimal("0.50"), Decimal("5")
-    rows = []
-    for shares in ("9", "11"):
-        target, debit, reason = pricing.entry_target(
-            plan["sizing"], Decimal(plan["entry_usd"]), price, minimum, shares, Decimal(plan["budget_usd"]))
-        rows.append(dict(leader_shares=shares, leader_gross=str(Decimal(shares) * price),
-                         target=format(target, "f"), fee=format(pricing.fee(target * price), "f"),
-                         target_cost=format(debit,"f"), debit="0" if reason else format(debit,"f"), skip=reason))
     from datetime import UTC, datetime, timedelta
+    from decimal import Decimal as D
     from polysia.strategy_policy import intervals
     start = datetime(2026, 12, 15, 6, 10, tzinfo=UTC)
+    start_ms = int(start.timestamp())*1000
+    price, minimum = D("0.50"), D("5")
+    shares = "11"
+    when = start_ms+240000
+    condition = "0x"+"01"*32
+    evidence = dict(condition=condition,cycle="illustration",revision="fixed-1",
+                    start_ms=start_ms,end_ms=start_ms+300000,known_ms=start_ms,
+                    basis="fixed",status="open",verified=True)
+    buy = dict(side="BUY",condition=condition,asset="1",outcome_index=0,price=str(price),
+               shares=shares,source_ms=when,received_ms=when,complete=True,
+               clock="recorded",market=evidence)
+    book = dict(bid="0.49",ask=str(price),tick="0.01",minimum=str(minimum),
+                ask_size="1000000",bid_size="1000000",source_ms=when,received_ms=when)
+    limit, issue = pricing.executable_price(buy,book,one_sided=True,rules=plan.get("rules"))
+    # An excluded quote can still illustrate size, never an executable debit.
+    basis = price if issue else limit
+    rows = []
+    for amount in ("9",shares):
+        target, debit, reason = pricing.entry_target(
+            plan["sizing"], D(plan["entry_usd"]), basis, minimum, amount, D(plan["budget_usd"]))
+        rows.append(dict(leader_shares=amount, leader_gross=str(D(amount) * price),
+                         target=format(target, "f"), fee=format(pricing.fee(target * basis), "f"),
+                         target_cost=format(debit,"f"), debit="0" if reason else format(debit,"f"), skip=reason))
 
     def label(offset):
         return (start + timedelta(microseconds=int(offset*10))).isoformat()
 
     spans = [dict(start=label(left), end=label(right), seconds=format((right-left)/100000, "f"))
              for left, right in intervals(plan.get("rules", {}), 300000)]
-    return dict(plan=plan, price=str(price), minimum=str(minimum), examples=tuple(rows), windows=spans,
-                decision=example_decision(plan,rows[1],int(start.timestamp())*1000,price))
+    return dict(plan=plan, price=str(price), limit=str(limit) if limit is not None else None, minimum=str(minimum), examples=tuple(rows), windows=spans,
+                decision=example_decision(plan,rows[1],buy,price,issue))
 
 
 def with_preview(draft):

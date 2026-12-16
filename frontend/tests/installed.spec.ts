@@ -873,6 +873,13 @@ test("scoped account sections reject swapped balances and recover without a new 
   let reads = 0
   await page.route("**/api/account-section", async (route) => {
     reads++
+    if (route.request().postDataJSON().section === "positions") {
+      const response = await route.fetch()
+      const data = await response.json()
+      // The browser is behind both server timestamps.
+      data.observed = data.verified_at = new Date(Date.now() + 2000).toISOString()
+      return route.fulfill({ response, json: data })
+    }
     if (route.request().postDataJSON().section !== "history") return route.continue()
     lostHistory++
     await route.abort("timedout")
@@ -1032,12 +1039,14 @@ test("scoped account sections reject swapped balances and recover without a new 
   }
   expect(seen.size).toBe(2)
   await page.unroute("**/api/account-section")
-  for (const [status, name] of [
+  for (const [status, name, age] of [
     [401, "Harbor 1"],
     [403, "Harbor 2"],
     [409, "Harbor 1"],
     [200, "Harbor 2"],
     [200, "Harbor 1"],
+    [200, "Harbor 2", -1],
+    [200, "Harbor 1", 30000],
   ] as const) {
     const arrived = Promise.withResolvers<void>()
     await page.route("**/api/account-section", async (route) => {
@@ -1049,7 +1058,13 @@ test("scoped account sections reject swapped balances and recover without a new 
         const response = await route.fetch()
         const data = await response.json()
         expect(data.section).toBe("history")
-        data.wallet = name === "Harbor 2" ? "unverified" : "0x" + "2".repeat(40)
+        if (age === undefined)
+          data.wallet = name === "Harbor 2" ? "unverified" : "0x" + "2".repeat(40)
+        else {
+          data.coverage = "complete"
+          data.history_count = 0
+          data.observed = new Date(Date.parse(data.verified_at) - age).toISOString()
+        }
         return route.fulfill({ response, json: data })
       }
       await route.fulfill({

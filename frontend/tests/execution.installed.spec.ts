@@ -114,6 +114,8 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(risk).toContainText("Live")
   await expect(risk).toContainText("2.777500 pUSD committed")
   await expect(risk).toContainText("1 unresolved")
+  await expect(risk).toContainText("Cumulative limit 4.60 pUSD")
+  await expect(risk).toContainText("Open exposure limit 4.00 pUSD")
   await expect(risk).toContainText("Isolated engine loaded")
   await expect(risk).toContainText("Writer verified")
   await expect(risk).toContainText("Oldest unresolved request")
@@ -254,6 +256,8 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   expect(summary).toMatchObject({
     version: 1,
     environment: "isolated",
+    maximum: "4.60",
+    account_usd: "4.00",
     paused: true,
     stopped: true,
     committed: "1.010000",

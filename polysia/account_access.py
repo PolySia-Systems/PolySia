@@ -94,6 +94,7 @@ class OpenOrder(Strict):
 
 
 class AccountSection(Subject):
+    verified_at: Time
     section: Section
     observed: Time
     coverage: Literal["complete", "partial", "missing"]
@@ -250,9 +251,9 @@ def commitments(client, wallet, check, *, identified=None):
     return None
 
 
-def fresh(observed):
+def fresh(observed, at=None):
     when = datetime.fromisoformat(observed)
-    return when.tzinfo is not None and 0 <= (datetime.now(UTC)-when).total_seconds() < 30
+    return when.tzinfo is not None and 0 <= ((at or datetime.now(UTC))-when).total_seconds() < 30
 
 
 def read(peer, subject, section, *, identified=None):
@@ -313,12 +314,13 @@ def read(peer, subject, section, *, identified=None):
         # A failed order traversal cannot invalidate a separately identified
         # balance. Keep that receipt partial and withhold the commitments.
         pass
-    if base["coverage"] == "complete" and not fresh(base["observed"]):
+    check()
+    verified_at = datetime.now(UTC)
+    if base["coverage"] == "complete" and not fresh(base["observed"],verified_at):
         base.update(coverage="partial", available=None, orders=None, sell_commitments=None, holdings=[], history_count=None)
     if len({item["asset"] for item in base["holdings"]}) != len(base["holdings"]):
         conflict()
-    check()
-    result = AccountSection(**base)
+    result = AccountSection(**base,verified_at=verified_at.isoformat())
     if section=="funds" and identified is not None and result.coverage=="complete":
         identified.update(references)
     return result

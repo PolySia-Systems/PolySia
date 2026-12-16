@@ -206,9 +206,12 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
             <h3>Live · {data.progress.outstanding} unresolved</h3>
             <strong className="text-xl">{formatDecimal(data.committed)} pUSD committed</strong>
             <p>
-              Limit {formatDecimal(data.maximum)} · Remaining allowance{" "}
+              Cumulative limit {formatDecimal(data.maximum)} pUSD · Remaining allowance{" "}
               {formatDecimal(data.remaining)} pUSD
             </p>
+            {data.account_usd !== null && (
+              <p>Open exposure limit {formatDecimal(data.account_usd)} pUSD</p>
+            )}
             <p className="text-caption text-muted-foreground">
               Includes unsettled matches and reserves. Check available cash separately.
             </p>
@@ -558,6 +561,7 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                 paused: data.paused,
                 stopped: data.stopped,
                 maximum: data.maximum,
+                account_usd: data.account_usd,
                 committed: data.committed,
                 remaining: data.remaining,
                 orders: data.orders.map(

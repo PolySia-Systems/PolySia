@@ -20,6 +20,7 @@ import { utc } from "@/platform/format/time"
 
 export function ExampleDecision({ state: s }: { state: BuilderState }) {
   const result = s.example.data?.decision
+  if (s.reviewing) return null
   if (!result)
     return s.example.isFetching ||
       (s.exampleVisible && s.plan && s.validRules && s.validSize && !s.example.isError) ? (
@@ -116,7 +117,9 @@ export function CopySize({ state: s }: { state: BuilderState }) {
         role="region"
         className="@container border-t mt-1 pt-3 grid grid-cols-1 gap-1 text-sm wrap-break-word tabular-nums"
       >
-        {!visible ? (
+        {s.reviewing ? (
+          <p>Editor example hidden during saved review. Your edits are preserved.</p>
+        ) : !visible ? (
           <Button type="button" variant="outline" onClick={() => show(true)}>
             Compare two example buys
           </Button>
@@ -149,7 +152,17 @@ export function CopySize({ state: s }: { state: BuilderState }) {
             <p className="text-caption text-muted-foreground">
               {result.data ? (
                 <>
-                  {result.data.price} USD/share · Min. {result.data.minimum} shares · 1% fee
+                  {result.data.limit === result.data.price ? (
+                    <>{result.data.price} USD/share</>
+                  ) : (
+                    <>
+                      Ask {result.data.price} ·{" "}
+                      {result.data.limit
+                        ? `Limit ${result.data.limit} USD/share`
+                        : "Quote ineligible"}
+                    </>
+                  )}{" "}
+                  · Min. {result.data.minimum} shares · 1% fee
                 </>
               ) : (
                 <>Checking simulated costs…</>
@@ -262,6 +275,12 @@ export function CopySize({ state: s }: { state: BuilderState }) {
                   Maximum per buy · <MetricValue value={plan.entry_usd} kind="amount" /> USD
                   including fees
                 </p>
+                {result.data?.limit && (
+                  <p>
+                    Trader and ask {result.data.price} USD/share. Costs assume a full fill at the{" "}
+                    {result.data.limit} USD limit. Actual fills may cost less.
+                  </p>
+                )}
                 {result.data?.examples.map((row) => (
                   <p key={row.leader_shares}>
                     Trader · {row.leader_shares} shares.{" "}

@@ -299,12 +299,15 @@ def _claim(run, cfg, state, member_id, event, book, request):
     protection = policy_rules.protective(rules)
     depth_model = policy == EXIT_ON_LATER_SALE or bool(rules)
     triggered = None
+    impaired = False
     if protection and lot and D(lot["shares"]) and event["side"] in ("TICK","SELL"):
-        if (not book or not book.get("bid") or not D(book.get("bid_size") or "0")
-                or not 0 <= when-book["source_ms"] <= MAX_DELAY_MS):
+        impaired = (not book or not book.get("bid") or not D(book.get("bid_size") or "0")
+                    or not 0 <= when-book["source_ms"] <= MAX_DELAY_MS)
+        if not impaired:
+            triggered = lot.get("protection",{}).get("reason") or policy_rules.trigger(
+                rules, D(lot["cost_basis_usd"]), D(lot["acquired_shares"]), D(book["bid"]))
+        elif event["side"] != "SELL" or policy != EXIT_ON_LATER_SALE:
             return "protective monitoring impaired · fresh executable bid missing"
-        triggered = lot.get("protection",{}).get("reason") or policy_rules.trigger(
-            rules, D(lot["cost_basis_usd"]), D(lot["acquired_shares"]), D(book["bid"]))
     if event["side"] == "TICK" and not triggered:
         return "no current protective trigger"
     protective = bool(triggered)
@@ -337,6 +340,23 @@ def _claim(run, cfg, state, member_id, event, book, request):
         for e in request["events"]
     ):
         return "a later or concurrent sale supersedes this entry"
+    # The source moved even if this follower cannot trade the current book.
+    if sale:
+        size, reserve = D(lot["shares"]), D(0)
+        if rules.get("fraction_sold") and not triggered:
+            if not event.get("before_shares") or not event.get("contiguous"):
+                return "missing verified opening leader inventory"
+            try:
+                sold, _ = policy_rules.source_terms(event)
+                history = [*lot.get("sales", []), [str(sold), event["before_shares"]]]
+                original = D(lot["acquired_shares"])
+                target = policy_rules.reduction_target(original, [(D(s),D(h)) for s,h in history], D("0.01"))
+            except ValueError as exc:
+                return str(exc)
+            lot["sales"] = history
+            size = max(D(0), target - (original-size))
+    if impaired:
+        return "protective monitoring impaired · fresh executable bid missing"
     if when - event["source_ms"] > MAX_DELAY_MS:
         return "leader observation exceeded 30-second delay"
     if not sale:
@@ -347,8 +367,8 @@ def _claim(run, cfg, state, member_id, event, book, request):
         issue = policy_rules.entry_issue(rules, event, when, when)
         if issue:
             return issue
-        if lot and (not same_condition(lot.get("condition"),event.get("condition")) or "sales" in lot or "protection" in lot
-                    or D(lot["shares"]) != D(lot["acquired_shares"])):
+        if lot and (outcome_key(event) != outcome_key(lot) or D(lot["shares"]) and (
+                "sales" in lot or "protection" in lot or D(lot["shares"]) != D(lot["acquired_shares"]))):
             return "prior reduction requires separate attributable lot evidence"
     trigger_bid = lot.get("protection",{}).get("bid",book["bid"]) if protective else None
     limit, reason = executable_price(event, book, one_sided=depth_model, rules=rules,
@@ -372,21 +392,7 @@ def _claim(run, cfg, state, member_id, event, book, request):
     depth = state["remaining_" + field + "s"].get(key, book[field + "_size"])
     if D(depth) <= 0:
         return f"shared {field} depth exhausted"
-    if sale:
-        size, reserve = D(lot["shares"]), D(0)
-        if rules.get("fraction_sold") and not triggered:
-            if not event.get("before_shares") or not event.get("contiguous"):
-                return "missing verified opening leader inventory"
-            try:
-                sold, _ = policy_rules.source_terms(event)
-                history = [*lot.get("sales", []), [str(sold), event["before_shares"]]]
-                original = D(lot["acquired_shares"])
-                target = policy_rules.reduction_target(original, [(D(s),D(h)) for s,h in history], D("0.01"))
-            except ValueError as exc:
-                return str(exc)
-            lot["sales"] = history
-            size = max(D(0), target - (original-size))
-    else:
+    if not sale:
         sizing = terms.get("sizing")
         fixed = not sizing or sizing["mode"] == "fixed"
         if not fixed and sizing["mode"] in ("percentage", "mirror") and (
@@ -474,6 +480,9 @@ def _post(state, result):
         if debit > min(D(intent["reserve_usd"]), cash, D(member["available_usd"])):
             raise RuntimeError("Shared book, approved IOC or cash reservation did not reconcile")
         prior = member["lots"].get(order["asset"], {})
+        if prior and not D(prior["shares"]):
+            # Resolution is terminal. A fully sold lot remains in the journal only.
+            prior = {}
         lot = dict(shares=str(D(prior.get("shares","0")) + shares), entered_ms=prior.get("entered_ms",intent["received_ms"]),
                    acquired_shares=str(D(prior.get("acquired_shares","0")) + shares),
                    cost_basis_usd=str(D(prior.get("cost_basis_usd","0")) + debit))

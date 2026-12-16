@@ -95,7 +95,7 @@ test("wire identities, status variants and independently owned representations s
   const documents = files.map((file) => JSON.parse(readFileSync(file, "utf8")))
   assert.equal(
     createHash("sha256").update(JSON.stringify(documents)).digest("hex"),
-    "37160bc6d5da7514995549dd1a1e4d2585985178f4414acfb213729a6d392b2e"
+    "90da4c3bfc0aa69509f1353910b238beea88f33defe3ee36ffa471b905245c3a"
   )
 })
 

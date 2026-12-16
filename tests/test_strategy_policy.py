@@ -23,6 +23,28 @@ def window(a,b):
 
 
 class Strategy(TestCase):
+    def test_example_prices_both_rows_at_the_executable_limit(self):
+        from polysia.preview import illustrate
+        def demo(mode,cap,adverse="2",slip="2",**rules):
+            return illustrate(dict(sizing=dict(mode=mode),budget_usd="50",entry_usd=cap,
+                              rules=dict(RULE,slippage_cents=slip,adverse_cents=adverse,**rules)))
+        mirror = demo("mirror","5.60")
+        small,large = mirror["examples"]
+        self.assertEqual((small["debit"],large["target_cost"],large["debit"]),("4.726800","5.777200","0"))
+        self.assertEqual((mirror["limit"],mirror["decision"]["status"],mirror["decision"]["debit"]),("0.52","skip","0"))
+        minimum = demo("minimum","2.55")
+        self.assertEqual([row["debit"] for row in minimum["examples"]],["0","0"])
+        self.assertEqual(minimum["decision"]["status"],"skip")
+        for mode,cap,debit in (("mirror","5.60","5.555000"),("minimum","2.55","2.525000"),("fixed","5","4.999500")):
+            answer = demo(mode,cap,"0","0")["decision"]
+            self.assertEqual((answer["status"],answer["debit"]),("copy",debit))
+        self.assertEqual([row["target"] for row in demo("fixed","5")["examples"]],["9.52","9.52"])
+        for overrides in (dict(adverse="1"),dict(slip="1"),dict(price_max="0.51")):
+            answer = demo("mirror","5.67",**overrides)
+            self.assertEqual((answer["limit"],answer["decision"]["debit"]),("0.51","5.666100"))
+        for cap,status in (("5.77","skip"),("5.78","copy")):
+            self.assertEqual(demo("mirror","6",account_usd=cap)["decision"]["status"],status)
+
     def test_sizing_is_not_a_complete_approval(self):
         from polysia.preview import illustrate
         def demo(maximum,**fields):

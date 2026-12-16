@@ -87,7 +87,7 @@ class Receiver(Peer):
         return self.orders_seen[identity]
 
 
-def prepare(peer, drafts, *, asset="77", host=False, rights=None, turnover="4.60", ceiling="4.60"):
+def prepare(peer, drafts, *, asset="77", host=False, rights=None, turnover="4.60", ceiling="4.60", per_order=None, exposure=None):
     account = peer.accounts[0]
     with connect() as db:
         lifetime = access.lifetime(db)
@@ -96,8 +96,8 @@ def prepare(peer, drafts, *, asset="77", host=False, rights=None, turnover="4.60
     subject.revision = selection.revision
     peer.grant = run.Mandate(environment="isolated",wallet=account.wallet,network="Polygon",
         session=account.session,signer=account.signer,reference=ref(),expires_ms=START+360000,
-        generation=1,route=ref(),host_intervention=host,entries=4,per_order=ceiling,maximum=ceiling,fees="0.50",
-        loss=ceiling,turnover=turnover,assets=[asset]+([peer.other_asset] if hasattr(peer,"other_asset") else []),actions=rights or ["increase","reconcile"],
+        generation=1,route=ref(),host_intervention=host,entries=4,per_order=per_order or ceiling,maximum=ceiling,fees="0.50",
+        account_usd=exposure,loss=ceiling,turnover=turnover,assets=[asset]+([peer.other_asset] if hasattr(peer,"other_asset") else []),actions=rights or ["increase","reconcile"],
         strategies={row["id"]:row["terms_id"] for row in drafts})
     run.provision(peer,subject)
     return subject
@@ -397,13 +397,18 @@ class Execution(TestCase):
             review()
         self.assertEqual(p.admissions,[key,quote.operation])
 
-    def portfolio(self, *, repeat=True, proportional=True):
+    def portfolio(self, *, repeat=True, proportional=True, exposure=None, maximum="30.00"):
         draft = save_draft(dict(id=ref(),revision=0,name="Attributed buys",address=self.leader,
             budget_usd="30.00",entry_usd="10.00",policy="exit_on_later_sale",
             sizing=dict(mode="mirror"),rules=dict(RULE,repeat=repeat,fraction_sold=proportional)))
         p = Receiver()
         p.cash,p.owned,p.other_asset = "50.00","0","76"
-        s = prepare(p,[draft],rights=["increase","reduce","reconcile"],turnover="50.00",ceiling="30.00")
+        drafts = [draft]
+        if exposure:
+            drafts.append(save_draft(dict(id=ref(),revision=0,name="Stricter sibling",address=self.leader,
+                budget_usd="30.00",entry_usd="10.00",policy="hold_to_resolution",rules=dict(RULE,account_usd=exposure))))
+        s = prepare(p,drafts,rights=["increase","reduce","reconcile"],turnover="50.00",ceiling=maximum,
+                    per_order="10.00")
         self.addCleanup(self.cleanup,p)
         at = START+240000
         def offer(size, opening=None, *, before=None, depth="30", minimum="1", other=False, contiguous=True):
@@ -466,6 +471,59 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
 """],text=True,input=json.dumps(evidence),stdout=subprocess.PIPE,timeout=30,check=True)
         report,quote = json.loads(result.stdout)
         return run.Activity.model_validate(report),run.ProposedOrder.model_validate(quote)
+
+    def test_guarded_entry_and_actual_taker_terms_reach_the_receiver(self):
+        for cents,cap,expected in (("2","5.60",None),("2","5.78","5.774912"),("0","5.60","5.555000")):
+            draft = save_draft(dict(id=ref(),revision=0,name="Guarded debit",address=self.leader,
+                budget_usd="20.00",entry_usd=cap,policy="hold_to_resolution",sizing=dict(mode="mirror"),
+                rules=dict(RULE,slippage_cents=cents,adverse_cents=cents)))
+            peer = Receiver()
+            self.addCleanup(self.cleanup,peer)
+            peer.cash = "20.40"
+            subject = prepare(peer,[draft],turnover="20.00",ceiling="20.00")
+            peer.venue = observation(peer,self.leader)
+            peer.venue.book.ask_size = "30"
+            request = run.Exercise(subject=subject,draft=draft["id"],revision=1,terms_id=draft["terms_id"],
+                                   operation=ref())
+            if not expected:
+                with self.assertRaisesRegex(run.Withheld,"all-in entry ceiling"):
+                    run.preview(peer,request)
+                self.assertEqual((peer.admissions,run.inspect(peer,subject)["orders"]),([],[]))
+                continue
+            quote = run.preview(peer,request)
+            self.assertEqual((quote.limit,quote.amount),("0.52" if cents=="2" else "0.50",expected))
+            run.exercise(peer,run.Approval(**request.model_dump(),review=quote.review,action="dispatch"))
+            self.assertEqual(peer.admissions,[request.operation])
+
+    def test_open_limit_releases_only_verified_risk_while_mandate_stays_spent(self):
+        for cap,maximum in (("4.00","20.00"),("7.00","20.00"),("4.00","4.00")):
+            with self.subTest(cap=cap,maximum=maximum):
+                p,s,offer,take = self.portfolio(exposure=cap,maximum=maximum)
+                opening = take(offer("6"),"6")
+                second = offer("6",other=True)
+                if cap=="4.00":
+                    with self.assertRaises(run.Withheld):
+                        run.preview(p,second)
+                else:
+                    self.assertEqual(D(run.preview(p,second).amount),D("3.03"))
+                self.assertEqual(p.admissions,[opening])
+                take(offer("100",opening,before="100"),"6")
+                second = offer("6",other=True)
+                if maximum=="4.00":
+                    with self.assertRaisesRegex(run.Withheld,"Intersecting account limit"):
+                        run.preview(p,second)
+                    self.assertEqual(len(p.admissions),2)
+                else:
+                    report,quote = self.after_restart(p,second)
+                    self.assertEqual(D(quote.amount),D("3.03"))
+                    take(second,"6")
+                    self.assertEqual(len(p.admissions),3)
+                run.control(p,s,ref(),1,"handover")
+                report = run.inspect(p,s,activity=True)
+                self.assertEqual((report.maximum,report.account_usd),(maximum,cap))
+                spent = D("3.03") if maximum=="4.00" else D("6.06")
+                self.assertEqual((D(report.committed),D(report.remaining)),(spent,D(maximum)-spent))
+                self.assertTrue(report.stopped and not report.writer)
 
     def test_confirmed_repeat_position_and_reopening_do_not_reuse_closed_inventory(self):
         p,s,offer,take = self.portfolio()

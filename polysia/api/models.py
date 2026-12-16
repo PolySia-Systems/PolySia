@@ -451,6 +451,7 @@ class EntryIllustration(Strict):
     windows: list[WorkedWindow]
     plan: EntryExample
     price: str
+    limit: str | None
     minimum: str
     examples: tuple[WorkedEntry, WorkedEntry]
 
