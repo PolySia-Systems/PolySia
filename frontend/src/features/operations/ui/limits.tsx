@@ -39,12 +39,32 @@ export function Limits({ control: s }: { control: ReturnType<typeof useLimits> }
         Saved revision {state.revision} ·{" "}
         {state.applied === state.revision ? "Applied" : "Pending next admission"}
       </p>
-      {state.routes.map((r) => (
-        <p key={r.route}>
-          {r.route} · up to {Math.min(r.cap, state.effective.concurrency ?? 0)} in flight ·{" "}
-          {r.attempts} attempts · {r.retries} retries · {r.errors} errors{" "}
-          {r.retry_at_ms > state.observed_ms ? "· retry after " + utc(r.retry_at_ms) : ""}
+      <p className="text-muted-foreground">
+        Shadow reserve · {state.reserved_units} units per {state.window_ms / 1000} seconds ·{" "}
+        {state.protected_spent} used · {state.protected_active} active
+      </p>
+      {state.reason === "budget" && state.next_unit_ms && (
+        <p>
+          First unit returns at {utc(state.next_unit_ms)}. Waiting work checks again automatically.
         </p>
+      )}
+      {!state.routes.length && <p>No public demand recorded.</p>}
+      {state.routes.map((r) => (
+        <div key={r.route} className="grid gap-1">
+          <p>
+            {r.route} · up to {Math.min(r.cap, state.effective.concurrency ?? 0)} in flight ·{" "}
+            {r.attempts} attempts · {r.retries} retries · {r.errors} errors{" "}
+            {r.retry_at_ms > state.observed_ms ? "· retry after " + utc(r.retry_at_ms) : ""}
+          </p>
+          <p className="text-muted-foreground">
+            Since {utc(r.window_start_ms)} · {r.successes} responses received · {r.waiting ?? 0}{" "}
+            waiting
+            {r.waiting ? " · oldest " + r.oldest_ms + " ms" : ""} · {r.wait_ms} ms total wait
+            {r.limited ? " · " + r.limited + " rate limited" : ""}
+            {r.slow ? " · " + r.slow + " slow" : ""}
+            {r.cap !== r.previous ? " · automatic adjustment " + r.previous + " → " + r.cap : ""}
+          </p>
+        </div>
       ))}
       <Collapsible>
         <CollapsibleTrigger>Advanced read limits</CollapsibleTrigger>
@@ -58,7 +78,9 @@ export function Limits({ control: s }: { control: ReturnType<typeof useLimits> }
             <>
               <p>Read only. To edit for five minutes, authorize this tab on the verified host.</p>
               {s.fingerprint && (
-                <code>python3 tools/ops.py reads authorize --fingerprint {s.fingerprint}</code>
+                <code className="wrap-anywhere">
+                  python3 tools/ops.py reads authorize --fingerprint {s.fingerprint}
+                </code>
               )}
               <Button variant="outline" onClick={() => s.status.refetch()}>
                 Check operator access
@@ -67,9 +89,9 @@ export function Limits({ control: s }: { control: ReturnType<typeof useLimits> }
           )}
           {fields.map((k) => (
             <Field key={k}>
-              <FieldLabel stacked>
-                {names[k]} · {state.requested[k] ?? "Auto"}
-                {state.permitted && !state.held && (
+              {state.permitted && !state.held ? (
+                <FieldLabel stacked>
+                  {names[k]} · {state.requested[k] ?? "Auto"}
                   <Input
                     inputMode="numeric"
                     placeholder="Auto"
@@ -79,8 +101,12 @@ export function Limits({ control: s }: { control: ReturnType<typeof useLimits> }
                     aria-invalid={s.invalid(k)}
                     aria-describedby={"range-" + k}
                   />
-                )}
-              </FieldLabel>
+                </FieldLabel>
+              ) : (
+                <p>
+                  {names[k]} · {state.requested[k] ?? "Auto"}
+                </p>
+              )}
               <FieldDescription id={"range-" + k}>
                 {s.invalid(k) ? "Enter " : ""}
                 {rules[k].minimum}–{state.maximum[k]} {rules[k].unit} or leave empty for Auto.
@@ -133,7 +159,34 @@ export function Limits({ control: s }: { control: ReturnType<typeof useLimits> }
             </Alert>
           )}
           {s.notice && <p role="status">{s.notice}</p>}
-          {s.unknown && <p>Reference {s.unknown.request.reference}</p>}
+          {s.unknown && (
+            <Alert>
+              <p>Reference {s.unknown.request.reference}</p>
+              <Button
+                variant="outline"
+                disabled={!state.permitted || s.check.isPending}
+                onClick={() => s.check.run(undefined)}
+              >
+                Check original change
+              </Button>
+              {s.check.error && (
+                <p>No verified receipt. Keep the reference and check with the operator.</p>
+              )}
+            </Alert>
+          )}
+          {state.permitted && state.recent.length > 0 && (
+            <Collapsible>
+              <CollapsibleTrigger>Recent confirmed changes</CollapsibleTrigger>
+              <CollapsibleContent>
+                {state.recent.map((r) => (
+                  <p key={r.request.reference}>
+                    Revision {r.resulting_revision} · {r.after.concurrency ?? "Auto"} in flight ·{" "}
+                    {r.after.budget ?? "Auto"} units · {r.request.reference}
+                  </p>
+                ))}
+              </CollapsibleContent>
+            </Collapsible>
+          )}
         </CollapsibleContent>
       </Collapsible>
     </Card>

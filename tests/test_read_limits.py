@@ -25,11 +25,12 @@ class EvidenceAge(TestCase):
             return dict(country="FI", region=None, blocked=False)
         with (patch.object(discovery_data, "FRESH_SECONDS", 1), patch.object(discovery_data, "_cache", OrderedDict()),
               patch.object(public_http, "restriction", side_effect=venue) as upstream,
-              patch.object(discovery_data, "monotonic", side_effect=[0, 0, 0, 2, 2, 2])):
+              patch.object(discovery_data, "monotonic", return_value=0) as clock):
             async def fetch(_):
                 return await upstream(None)
             with patch.object(public_http, "restriction", fetch):
                 first = web.restriction()
+                clock.return_value = 2
                 second = web.restriction()
         self.assertEqual(first["observed_at"], second["observed_at"])
         self.assertEqual(first["valid_seconds"], 60)
@@ -90,6 +91,9 @@ class Limits(TestCase):
         self.send(self.request(signer="unsafe"),400)
         receipt = self.send(body)
         self.assertEqual(self.send(body),receipt)
+        self.assertEqual(self.send(body, action="preview"),receipt)
+        self.assertEqual(self.state()["recent"],[receipt])
+        self.assertEqual(self.client.get("/api/read-limits").json()["recent"],[])
         self.send(dict(body,change={"budget":4}),409)
         self.send(dict(body,reference=str(uuid4())),409)
         self.assertEqual(self.state()["requested"],dict(concurrency=4,budget=None))
@@ -144,3 +148,133 @@ class Limits(TestCase):
         self.assertGreater(limits.admit("blocked","book",False),50000)
         self.assertEqual(limits.admit("healthy","data",False),0)
         limits.finish("healthy",200)
+
+    def test_installed_physical_window_and_late_protected_readers(self):
+        from time import monotonic
+        from polysia.public_transport import urgent
+
+        async def run():
+            seen = set()
+            peak = active = 0
+            started = monotonic()
+            full = asyncio.Event()
+            async def venue(request):
+                nonlocal active, peak
+                self.assertNotIn(request.url.path, seen)
+                seen.add(request.url.path)
+                active += 1
+                peak = max(active, peak)
+                if active == 4:
+                    full.set()
+                async with asyncio.timeout(3):
+                    await full.wait()
+                await asyncio.sleep(.01)
+                active -= 1
+                return httpx.Response(200, json=dict(key=request.url.path))
+
+            transport = Metered(httpx.MockTransport(venue), "book", public_http.retry_delay)
+            async with httpx.AsyncClient(transport=transport, base_url="https://isolated.invalid") as client:
+                async def task(i):
+                    reply = await client.get("/"+str(i))
+                    self.assertEqual(reply.json(), {"key":"/"+str(i)})
+                async def protected(first):
+                    with urgent.set(True):
+                        for index in range(first, first+20):
+                            await task(index)
+                for i in range(0,60,5):
+                    await asyncio.gather(*(task(j) for j in range(i,i+5)))
+                self.assertEqual((peak,len(seen)),(4,60))
+                self.assertGreater(limits.admit("above","book",False),0)
+                late = monotonic()
+                await asyncio.gather(protected(60),protected(80))
+                self.assertGreater(limits.admit("over","book",True),0)
+                elapsed = monotonic()-started
+                self.assertLess(elapsed,10)
+                self.assertEqual(len(seen),100)
+                status = self.state()
+                self.assertEqual((status["spent"],status["protected_spent"],status["outstanding"]),(60,40,0))
+                print("Isolated HTTPX",len(seen),"peak",peak,"elapsed",round(elapsed,3),
+                      "protected",round(monotonic()-late,3),"bytes",status["routes"][0]["bytes_received"])
+        asyncio.run(run())
+
+
+class MixedLoad(TestCase):
+    """Same arrivals and costs for the fixed alternatives and actual admission logic."""
+
+    def replay(self, fixed=None):
+        from contextlib import contextmanager
+        from heapq import heappop, heappush
+
+        # No network or sleeping. Only the PostgreSQL row and provider clock are
+        # substituted. Separate tests exercise real row contention and HTTPX sends.
+        traffic, due, charges, delivered, revisions = {}, [], [], {}, []
+        now = 0
+
+        @contextmanager
+        def row(*, write):
+            self.assertTrue(write)
+            yield None, "qa", 0, limits.ReadCaps(concurrency=fixed, budget=None), traffic, False, now
+
+        def start(key, protected=False):
+            route = "data" if protected else "book"
+            if limits.admit(str(key), route, protected) != 0:
+                return False
+            charges.append(now)
+            self.assertLessEqual(sum(t > now-10000 for t in charges), 100)
+            outstanding = sum(not r[1] for r in traffic["active"].values())
+            self.assertLessEqual(outstanding, fixed or 4)
+            # Delay without a quota signal, then a constrained upstream and recovery.
+            duration = (100 if protected else 2100 if now < 2000 else
+                        2400 if now < 4500 and outstanding > 2 else 200)
+            heappush(due, (now + duration, key, protected))
+            return True
+
+        with patch.object(limits, "locked", row), patch.object(limits, "update"):
+            self.assertEqual(len(charges), 0)
+            next_key = 0
+            for now in range(0, 12001, 50):
+                while due and due[0][0] <= now:
+                    _, key, protected = heappop(due)
+                    self.assertNotIn(key, delivered)
+                    delivered[key] = now
+                    limits.finish(str(key), 200, size=512)
+                    if not protected:
+                        route = traffic["routes"]["book"]
+                        if fixed:
+                            # Fixed reference leaves operator, quota and reserve intact.
+                            route["cap"] = fixed
+                        revisions.append((now, route["cap"]))
+                # Two readers each need ten pairs of attempts, arriving late.
+                if 5000 <= now < 7000 and now % 100 == 0:
+                    for member in range(2):
+                        key = 60 + (now-5000)//50 + member
+                        self.assertTrue(start(key, True))
+                while next_key < 60 and start(next_key):
+                    next_key += 1
+                if now == 9000 and len(charges) == 100:
+                    self.assertGreater(limits.admit("excess", "book", False), 0)
+                    self.assertGreater(limits.admit("excess2", "data", True), 0)
+            self.assertEqual(len(charges), len(set(traffic.get("active", {}))) + len(delivered))
+            self.assertEqual(sum(k>=60 for k in delivered), 40)
+            tail = max(delivered[k] - (5000+(k-60)//2*100) for k in range(60,100))
+            self.assertLessEqual(tail, 10000)
+            self.assertEqual(traffic["routes"]["data"]["attempts"], 40)
+            if not fixed:
+                self.assertEqual(min(r[1] for r in revisions), 2)
+                self.assertLessEqual(next(t for t,cap in revisions if t>4500 and cap==4) - 4500, 20000)
+                self.assertEqual(revisions[-1][1], 4)
+                self.assertEqual(len(charges), 100)
+                self.assertEqual(delivered.keys(), set(range(100)))
+            summary = dict(cap=fixed or "auto", first=min(delivered.values()), tail=tail,
+                           timely=len(delivered), attempts=len(charges), total_ms=sum(delivered.values()),
+                           last=max(delivered.values()), bytes=len(delivered)*512)
+            print("Isolated public replay", summary)
+            return summary
+
+    def test_auto_and_fixed_against_identical_burst_pressure_and_late_demand(self):
+        actual = self.replay()
+        fixed = [self.replay(n) for n in range(1,5)]
+        best = min(fixed, key=lambda x:(-x["timely"], x["total_ms"]))
+        self.assertTrue(actual["timely"] > best["timely"] or
+                        (actual["timely"] == best["timely"] and actual["attempts"] <= best["attempts"]
+                         and actual["total_ms"] < best["total_ms"]))

@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from threading import BoundedSemaphore, Lock
 from time import monotonic
 
-from polysia.public_sdk import borrowed, current, public_client, run_read
+from polysia.public_sdk import borrowed, public_client, run_read
 from polymarket.errors import PolymarketError, RateLimitError, RequestRejectedError, UnexpectedResponseError, UserInputError
 from pydantic import ValidationError
 
@@ -23,7 +23,6 @@ MAX_STALE_SECONDS = 3600
 _cache = OrderedDict()
 _lock = Lock()
 _capacity = BoundedSemaphore(4)
-_retry_after = {}
 _latest_read = {}
 _flights = {}
 SOURCE = "Polymarket Predictions Data API v2"
@@ -152,10 +151,7 @@ def _read(key, operation, source, provider, observation):
 
     token = object()
     query = key[1:] if sdk_factory.get() else key
-    rate_scope = (sdk_factory.get(),provider) if sdk_factory.get() else provider
     with _lock:
-        if not current.get() and monotonic() < _retry_after.get(rate_scope, 0):
-            raise unavailable("rate_limited")
         if not _capacity.acquire(blocking=False):
             raise unavailable("capacity")
         _latest_read[key] = token
@@ -183,10 +179,9 @@ def _read(key, operation, source, provider, observation):
             if len(_cache) > 160:
                 _cache.popitem(last=False)
         return result
-    except RateLimitError as error:
-        with _lock:
-            _retry_after[rate_scope] = max(_retry_after.get(rate_scope, 0), monotonic() + (30 if error.retry_after is None else error.retry_after))
-            raise unavailable("rate_limited")
+    except RateLimitError:
+        # Metered already coordinated the cooldown across app and worker.
+        raise unavailable("rate_limited")
     except UserInputError:
         observation.result("rejected")
         if query[0] in ("board","profile-search","detail") and key[-1]:

@@ -190,12 +190,17 @@ export default function Wallets({ active, resume, build }: Props) {
   return (
     <div className="grid gap-5 wrap-anywhere">
       <div className="flex flex-wrap gap-3 items-center justify-between">
-        <h1>Public wallets</h1>
+        <h1>{connecting ? "Account access" : "Public wallets"}</h1>
         <Button variant="outline" aria-expanded={connecting} onClick={() => connect(!connecting)}>
           {connecting ? "Hide account access" : "Connect account"}
         </Button>
       </div>
-      {connecting && <Connections />}
+      {connecting && (
+        <>
+          <Connections />
+          <h2>Public wallets</h2>
+        </>
+      )}
       {rows &&
         edits
           .filter((e) => !ids.has(e.original.id))

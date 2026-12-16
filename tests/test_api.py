@@ -42,7 +42,7 @@ class Api(unittest.TestCase):
         self.assertEqual(len(methods), 56)
         self.assertEqual(
             sha256("\n".join(methods).encode()).hexdigest(),
-            "8943e2faa054c6b5eef2ceca599ea68e6ffb520b8441e05126804836c2f070a9",
+            "d964970cde58af3cd29143ab984b7c58d8398b9b97315b6303143583a98accdd",
         )
         route = research.router.routes[0]
         with (

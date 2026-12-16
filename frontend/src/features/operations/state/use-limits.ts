@@ -13,8 +13,9 @@ type Draft = {
   values: Record<Key, string>
 }
 type Review = Awaited<ReturnType<typeof api.change>>
-export function useLimits() {
+export function useLimits(active: boolean) {
   const status = useQuery({
+    enabled: active,
     queryKey: ["readLimits"],
     queryFn: ({ signal }) => api.inspect(signal),
     refetchInterval: 5000,
@@ -53,6 +54,25 @@ export function useLimits() {
     const v = draft?.values[k]
     return !!v && (!/^[1-9][0-9]*$/.test(v) || Number(v) > (state?.maximum[k] ?? rules[k].maximum))
   }
+  const check = useAction(async () => {
+    if (!unknown) return
+    const receipt = await api.change({
+      body: unknown.request,
+      before: unknown.before,
+      commit: false,
+      readBack: true,
+    })
+    if (receipt.committed) {
+      hold(undefined)
+      set(undefined)
+      say(
+        "Confirmed original change at revision " +
+          receipt.resulting_revision +
+          ". Compare the current limits below."
+      )
+      await status.refetch()
+    } else say("No matching commit yet. A request may still be in flight. Do not repeat it.")
+  })
   const submit = useAction(async (commit: boolean) => {
     if (!draft || !state?.permitted || state.held || stale || fields.some(invalid) || unknown)
       return
@@ -95,6 +115,7 @@ export function useLimits() {
     invalid,
     submit,
     unknown,
+    check,
     notice,
     fingerprint: key.data,
     status,

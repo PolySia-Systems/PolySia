@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import { runs } from "../src/generated/api/sdk.gen.ts"
 import operations from "../src/generated/operations.json" with { type: "json" }
 import type { Workspace, Shortlist, PersistedDraft } from "../src/generated/api/types.gen.ts"
@@ -769,14 +770,28 @@ test("scoped account sections reject swapped balances and recover without a new 
   const effects: string[] = []
   const action = (name: string) => page.getByRole("button", { name, exact: true })
   page.on("request", (r) => {
-    if (r.method() === "POST") effects.push(new URL(r.url()).pathname)
+    if (r.method() === "POST" && !r.url().endsWith("/api/account-section"))
+      effects.push(new URL(r.url()).pathname)
   })
   await page.goto("/?tool=wallets")
   await action("Connect account").click()
+  let lostHistory = 0
+  await page.route("**/api/account-section", async (route) => {
+    if (route.request().postDataJSON().section !== "history") return route.continue()
+    lostHistory++
+    await route.abort("timedout")
+  })
   await action("Allow simulated reading · Harbor 1").click()
   await expect(page.getByText("4.60 pUSD", { exact: true })).toBeVisible()
   await expect(page.getByText(/History missing/)).toBeVisible()
   await expect(page.getByText(/2.00 shares · asset 12/)).toBeVisible()
+  expect(lostHistory).toBe(1)
+  await expect(page.getByText("4.60 pUSD", { exact: true })).toBeVisible()
+  await expect(page.getByText("1.25 shares committed to sell · asset 12")).toBeVisible()
+  await expect(page.getByText("0.25 shares committed to sell · asset 45")).toBeVisible()
+  await action("4 open orders").click()
+  await expect(page.getByText(/Buy · 2 of 3 shares filled/)).toBeVisible()
+  await page.unroute("**/api/account-section")
   for (const width of [1920, 1440, 1024, 728, 390, 375, 320]) {
     await page.setViewportSize({ width, height: width === 1920 ? 1080 : 812 })
     await expect(page.getByText("4.60 pUSD", { exact: true })).toBeVisible()
@@ -788,8 +803,10 @@ test("scoped account sections reject swapped balances and recover without a new 
   await expect(page.getByText("4.60 pUSD", { exact: true })).toHaveCount(0)
   await action("Allow simulated reading · Harbor 2").click()
   await expect(page.getByText("1.60 pUSD", { exact: true })).toBeVisible()
+  await expect(page.getByText(/History missing/)).toBeVisible()
   const seen = new Set<string>()
-  await page.route("**/api/account-section?*", async (route) => {
+  await page.route("**/api/account-section", async (route) => {
+    if (route.request().postDataJSON().section !== "funds") return route.continue()
     const response = await route.fetch()
     const data = await response.json()
     if (data.section === "funds") {
@@ -805,8 +822,14 @@ test("scoped account sections reject swapped balances and recover without a new 
     await expect(page.getByText(/^[14]\.60 pUSD$/)).toHaveCount(0)
   }
   expect(seen.size).toBe(2)
-  await page.unroute("**/api/account-section?*")
+  await page.unroute("**/api/account-section")
   await action("Harbor 1").click()
+  await expect(page.getByText("4.60 pUSD", { exact: true })).toBeVisible()
+  await expect(page.getByText(/2.00 shares · asset 12/)).toBeVisible()
+  await page.context().setOffline(true)
+  await expect(page.getByText(/Private values hidden/)).toBeVisible()
+  await expect(page.getByText("4.60 pUSD", { exact: true })).toHaveCount(0)
+  await page.context().setOffline(false)
   await expect(page.getByText("4.60 pUSD", { exact: true })).toBeVisible()
   await action("Pause reading").click()
   await expect(page.getByText(/Harbor 1 · Reading paused/)).toBeVisible()
@@ -827,4 +850,87 @@ test("scoped account sections reject swapped balances and recover without a new 
   await expect(other.getByText("1.60 pUSD", { exact: true })).toBeVisible()
   expect(await snapshot(other)).toEqual(before)
   await other.close()
+})
+
+test("operator preview, navigation and lost limit reply preserve one revision", async ({
+  page,
+}) => {
+  const id = process.env.POLYSIA_TEST_FIXTURE
+  if (!id || !/^[a-f0-9]{64}$/.test(id)) throw Error("Missing isolated test fixture")
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const observed = execFileSync(
+    "docker",
+    [
+      "exec",
+      id,
+      "python",
+      "-c",
+      "from tests.qa_database import database_enabled; import os; assert database_enabled('POLYSIA_TEST_DATABASE'); print(os.environ['POLYSIA_TEST_PROJECT'],os.environ['POLYSIA_TEST_REVISION'])",
+    ],
+    { encoding: "utf8" }
+  )
+  expect(observed.trim()).toBe(
+    process.env.POLYSIA_TEST_PROJECT + " " + process.env.POLYSIA_TEST_REVISION
+  )
+  const host = (...args: string[]) =>
+    JSON.parse(
+      execFileSync(
+        "docker",
+        ["exec", id, "python", "-m", "polysia.read_operator", ...args, "--json"],
+        { encoding: "utf8", timeout: 15000 }
+      )
+    )
+  const before = host("inspect")
+  const writes: string[] = []
+  await page.goto("/?tool=operations")
+  await button("Advanced read limits").click()
+  const key = (await page.locator("code").filter({ hasText: "fingerprint" }).innerText())
+    .split(" ")
+    .at(-1)
+  if (!key || !/^[a-f0-9]{64}$/.test(key)) throw Error("Missing fingerprint")
+  await expect(page.getByLabel(/Request budget/)).toHaveCount(0)
+  host("authorize", "--fingerprint", key)
+  try {
+    await button("Check operator access").click()
+    const field = page.getByLabel(/Request budget/)
+    await field.fill("0")
+    await expect(button("Preview limits")).toBeDisabled()
+    await field.fill("8")
+    for (const width of [1920, 1440, 1024, 728, 390, 320, 1440]) {
+      await page.setViewportSize({ width, height: width === 1920 ? 1080 : 810 })
+      await expect(field).toBeFocused()
+      await expect(field).toHaveValue("8")
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width
+      )
+    }
+    await button("Settings").click()
+    await button("Operations").click()
+    await expect(field).toHaveValue("8")
+    await button("Preview limits").click()
+    await expect(button("Apply read limits")).toBeVisible()
+    expect(host("inspect").revision).toBe(before.revision)
+    await page.route("**/api/read-apply", async (route) => {
+      const response = await route.fetch({ maxRetries: 0 })
+      expect(response.status()).toBe(200)
+      writes.push(route.request().postDataJSON().reference)
+      await route.abort("connectionreset")
+    })
+    await button("Apply read limits").click()
+    await expect(button("Check original change")).toBeVisible()
+    await button("Check original change").click()
+    await expect(page.getByText(/Confirmed original change/)).toBeVisible()
+    const current = host("inspect")
+    expect(current.requested.budget).toBe(8)
+    expect(current.revision).toBe(before.revision + 1)
+    expect(writes).toEqual([current.recent[0].request.reference])
+    await page.unroute("**/api/read-apply")
+    await button("Reset Request budget to Auto").click()
+    await button("Preview limits").click()
+    await button("Apply read limits").click()
+    await expect(page.getByText(/Saved revision .*Check adoption/)).toBeVisible()
+    expect(host("inspect").requested).toEqual(before.requested)
+  } finally {
+    host("close")
+  }
 })

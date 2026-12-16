@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { useAction } from "@/platform/workspace/action"
 import * as api from "../data/connections"
 
@@ -13,8 +13,32 @@ export function useConnections() {
     refetchInterval: 5000,
   })
   const [id, select] = useState("")
-  const scope = records.error ? undefined : records.data
-  const row = scope?.accounts.find((a) => a.wallet === id) ?? scope?.accounts[0]
+  const [present, setPresent] = useState(navigator.onLine)
+  const [clock, tick] = useState(() => Date.now())
+  useEffect(() => {
+    function clear() {
+      setPresent(false)
+      void client.cancelQueries({ queryKey: ["account-section"] })
+      client.removeQueries({ queryKey: ["account-section"] })
+    }
+    function reconnect() {
+      setPresent(true)
+    }
+    const timer = setInterval(() => tick(Date.now()), 1000)
+    window.addEventListener("offline", clear)
+    window.addEventListener("online", reconnect)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener("offline", clear)
+      window.removeEventListener("online", reconnect)
+    }
+  }, [client])
+  const scope = !present || records.error ? undefined : records.data
+  const selected = id ? scope?.accounts.find((a) => a.wallet === id) : scope?.accounts[0]
+  const row =
+    selected && clock >= Date.parse(selected.expires)
+      ? { ...selected, status: "expired" as const }
+      : selected
   const action = useAction(api.decide)
   const [checking, setChecking] = useState(false)
   const busy = checking || action.isPending
@@ -41,6 +65,8 @@ export function useConnections() {
   }
   return {
     scope,
+    clock,
+    present,
     row,
     select,
     busy,
@@ -51,10 +77,10 @@ export function useConnections() {
   }
 }
 
-export function useSection(scope: string, row: api.Access, section: api.Query["section"]) {
+function useSection(scope: string, row: api.Access, section: api.Query["section"]) {
   const query = {
     lifetime: scope,
-    revision: String(row.revision),
+    revision: row.revision,
     session: row.session,
     wallet: row.wallet,
     section,
@@ -66,5 +92,32 @@ export function useSection(scope: string, row: api.Access, section: api.Query["s
     retry: false,
     refetchInterval: 15000,
   })
+}
+export function useAccount(lifetime: string, row: api.Access, clock: number) {
+  const client = useQueryClient()
+  const funds = useSection(lifetime, row, "funds")
+  const positions = useSection(lifetime, row, "positions")
+  const history = useSection(lifetime, row, "history")
+  const blocked = [funds, positions, history].some((r) => api.scopeLost(r.error))
+  useEffect(() => {
+    if (blocked) {
+      void client.cancelQueries({ queryKey: ["account-section"] })
+      void client.invalidateQueries({ queryKey: ["connections"] })
+    }
+  }, [blocked, client])
+  function latest(query: typeof funds) {
+    if (query.error || !query.data || blocked) return
+    const age = clock - Date.parse(query.data.observed)
+    if (age < 30000) return query.data
+  }
+  return {
+    blocked,
+    cash: latest(funds),
+    held: latest(positions),
+    past: latest(history),
+    waiting: funds.isPending,
+    reading: positions.isPending,
+    checking: history.isPending,
+  }
 }
 export type { Access } from "../data/connections"

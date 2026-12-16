@@ -101,6 +101,7 @@ test("features can move views and share navigation while peer, history and hook 
   assert.match(factory.log, /forbid-elements/)
   for (const code of [
     'export const Body = <div role="button">Open</div>',
+    "export const Switch = options.map(v => {const here = v.key === active; return <Pick aria-pressed={here} />})",
     "export const Choices = rows.map(r => <Action aria-pressed={selected === r.id} onClick={()=>choose(r.id)} />)",
     'import {createElement as make} from "react";export const Body=make("div",{role:"button",tabIndex:0,onClick:()=>undefined},"Open")',
     'const controls={Action:"button"} as const;export const Body=<controls.Action type="button">Open</controls.Action>',
@@ -118,6 +119,11 @@ test("features can move views and share navigation while peer, history and hook 
     put(nested, code)
     assert.throws(() => owners(dir.path), /shared control/)
   }
+  put(
+    nested,
+    'export const Body=<article><a href="/">Home</a><Choice value={[current]}>{options.map(x=><Item value={x}/>)}</Choice><Action aria-pressed={flag === true}/><Action aria-pressed={pinned}/><Action onClick={save}/></article>'
+  )
+  owners(dir.path)
   put("node_modules/@base-ui/react/button/index.js", "export const Button = 1")
   put(
     nested,
@@ -325,14 +331,21 @@ function checkControls(tree, file) {
     }
     return node?.type === "Identifier" ? (aliases.get(node.value) ?? node.value) : node?.value
   }
-  function visit(node) {
+  const tests = new Map()
+  function visit(node, repeated = false) {
     if (!node || typeof node !== "object") return
+    if (
+      node.type === "CallExpression" &&
+      ["map", "flatMap", "from"].includes(node.callee?.property?.value)
+    )
+      repeated = true
     if (node.type === "ImportSpecifier" && node.imported)
       aliases.set(node.local.value, node.imported.value)
     if (node.type === "VariableDeclarator") {
       if (node.id.type === "Identifier") {
         const value = unwrap(node.init)
         aliases.set(node.id.value, name(value))
+        tests.set(node.id.value, value)
         if (value?.type === "ObjectExpression")
           for (const prop of value.properties)
             if (prop.key) aliases.set(node.id.value + "." + prop.key.value, name(prop.value))
@@ -343,8 +356,9 @@ function checkControls(tree, file) {
             aliases.set(prop.value?.value ?? prop.key.value, prop.key.value)
       }
     }
-    if (node.type === "JSXAttribute" && node.name?.value === "aria-pressed") {
-      const expression = unwrap(node.value?.expression)
+    if (repeated && (node.name?.value === "aria-pressed" || node.key?.value === "aria-pressed")) {
+      const raw = unwrap(node.value?.expression ?? node.value)
+      const expression = raw?.type === "Identifier" ? tests.get(raw.value) : raw
       assert.ok(
         !(
           expression?.type === "BinaryExpression" &&
@@ -379,7 +393,7 @@ function checkControls(tree, file) {
         )
       }
     }
-    for (const child of Object.values(node)) visit(child)
+    for (const child of Object.values(node)) visit(child, repeated)
   }
   visit(tree)
 }

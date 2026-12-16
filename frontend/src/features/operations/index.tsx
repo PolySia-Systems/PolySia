@@ -11,13 +11,15 @@ import { Limits } from "./ui/limits"
 import { Maintenance } from "./ui/maintenance"
 
 export default function Operations({
+  active,
   openRun,
   openShared,
 }: {
+  active: boolean
   openRun: (id: string) => void
   openShared: (id: string) => void
 }) {
-  const s = useOperations()
+  const s = useOperations(active)
   const health = s.health.data
   const geo = s.geo.data
   const slots = s.slots.data

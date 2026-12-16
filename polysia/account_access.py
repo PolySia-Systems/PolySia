@@ -52,6 +52,7 @@ class Decision(Subject):
 
 class Funds(Strict):
     wallet: Address
+    session: Identifier
     observed: Time
     cash: Money
     reserved: Money
@@ -63,6 +64,14 @@ class Holding(Strict):
     shares: Money
 
 
+class OpenOrder(Strict):
+    side: Literal["BUY","SELL"]
+    asset: Annotated[str, Field(pattern="^[0-9]{1,78}$")]
+    price: Money
+    original: Money
+    matched: Money
+
+
 class AccountSection(Subject):
     section: Section
     observed: Time
@@ -70,6 +79,8 @@ class AccountSection(Subject):
     source: Funds | None
     balance: Money | None
     available: Money | None
+    sell_commitments: dict[str, Money] | None
+    orders: Annotated[list[OpenOrder], Field(max_length=512)] | None
     holdings: Annotated[list[Holding], Field(max_length=100)]
     history_count: Annotated[int, Field(ge=0)] | None
 
@@ -86,6 +97,8 @@ def directory(peer, db, *, locked=False):
     instance = lifetime(db)
     if locked:
         db.execute("SELECT pg_advisory_xact_lock(81074039)")
+    if db.execute("SELECT held OR traffic ? 'private_held' FROM read_policy").fetchone() != (False,):
+        conflict()
     rows = db.execute("""
         SELECT DISTINCT ON (wallet) wallet,evidence FROM account_access
         WHERE lifetime=%s AND actor=%s ORDER BY wallet,(evidence->>'revision')::int DESC
@@ -106,6 +119,8 @@ def directory(peer, db, *, locked=False):
         if entry.model_dump(include=set(Identity.model_fields)) != identity.model_dump():
             entry = Access(**identity.model_dump(), status="changed", operation=None,
                            paused=entry.paused, revision=entry.revision)
+        if entry.status == "readable" and not peer.active(entry):
+            entry.status = "revoked"
         if datetime.fromisoformat(entry.expires) <= datetime.now(UTC):
             entry.status = "expired"
         accounts[wallet] = entry
@@ -162,6 +177,8 @@ def decide(peer, subject):
         if current != entry or result.get("status") not in allowed or result != dict(
                 entry.model_dump(), status=result["status"]):
             conflict()
+        if (result["status"] == "readable") != peer.active(current):
+            conflict()
         store(db, peer, subject, current, result["status"])
         return current
 
@@ -169,21 +186,31 @@ def decide(peer, subject):
 def commitments(client, wallet):
     """Use the SDK wallet paginator unfiltered. A session page is never sufficient."""
     seen = set()
+    orders, sells = [], {}
     reserved = Decimal(0)
     for count, page in enumerate(client.list_wallet_open_orders(), 1):
         if count > 16 or page.limit_reached or len(page.items) + len(seen) > 512:
             return None
         for order in page.items:
             if (order.maker_address.lower() != wallet or not order.id or order.id in seen
-                    or order.status != "LIVE" or order.side != "BUY"
+                    or order.status != "LIVE" or order.side not in ("BUY", "SELL")
                     or not 0 < order.price < 1 or not 0 <= order.size_matched < order.original_size
                     or any(v.as_tuple().exponent < -6 or v >= 10**14 for v in
                            (order.original_size, order.size_matched, order.price))):
                 return None
             seen.add(order.id)
-            reserved += (order.original_size - order.size_matched) * order.price
+            asset = str(order.asset_id)
+            orders.append(OpenOrder(asset=asset, side=str(order.side), price=format(order.price, "f"),
+                                  original=format(order.original_size, "f"), matched=format(order.size_matched, "f")))
+            remaining = order.original_size - order.size_matched
+            if order.side == "BUY":
+                reserved += remaining * order.price
+            else:
+                sells[asset] = sells.get(asset, Decimal(0)) + remaining
+                if sells[asset] >= 10**14:
+                    return None
         if not page.has_more:
-            return reserved
+            return reserved, sells, orders
         if count == 16:
             return None
     return None
@@ -199,17 +226,20 @@ def read(peer, subject, section):
 
     row = authorized()
     base = dict(**subject.model_dump(), section=section, observed=datetime.now(UTC).isoformat(),
-                coverage="missing", balance=None, available=None, source=None, holdings=[], history_count=None)
+                coverage="missing", balance=None, available=None, source=None, orders=None, sell_commitments=None, holdings=[], history_count=None)
     try:
         if section == "funds":
             source = Funds.model_validate(peer.balance(row))
-            if source.wallet != row.wallet:
+            if (source.wallet, source.session) != (row.wallet, row.session):
                 conflict()
             base.update(balance=source.cash, source=source, observed=source.observed, coverage="partial")
-            amount = commitments(peer.orders(row), row.wallet)
+            authorized()
+            result = commitments(peer.orders(row), row.wallet)
+            amount, sells, orders = result if result is not None else (None, None, None)
             if (amount is not None and amount == Decimal(source.reserved) <= Decimal(source.cash)
                     and 0 <= (datetime.now(UTC)-datetime.fromisoformat(source.observed)).total_seconds() < 30):
-                base.update(available=format(Decimal(source.cash)-amount, "f"), coverage="complete")
+                base.update(available=format(Decimal(source.cash)-amount, "f"), orders=orders, coverage="complete",
+                            sell_commitments={asset:format(value, "f") for asset,value in sells.items()})
         else:
             result = peer.section(row, section)
             if result["wallet"] != row.wallet or result["session"] != row.session:
@@ -221,6 +251,11 @@ def read(peer, subject, section):
                 base["history_count"] = result["count"]
     except (TimeoutError, ConnectionError):
         pass
+    if base["coverage"] == "complete" and not 0 <= (
+            datetime.now(UTC)-datetime.fromisoformat(base["observed"])).total_seconds() < 30:
+        base.update(coverage="partial", available=None, orders=None, sell_commitments=None, holdings=[], history_count=None)
+    if len({item["asset"] for item in base["holdings"]}) != len(base["holdings"]):
+        conflict()
     if authorized() != row:
         conflict()
     return AccountSection(**base)

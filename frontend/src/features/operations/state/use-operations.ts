@@ -7,15 +7,17 @@ import { readers } from "@/platform/workspace/readers"
 import { readiness, release, request, locationCheck, diagnostic } from "../data/status"
 import { transfer } from "../data/transfer"
 
-export function useOperations() {
-  const limits = useLimits()
+export function useOperations(active: boolean) {
+  const limits = useLimits(active)
   const [tick, update] = useState(() => performance.now())
   useEffect(() => {
+    if (!active) return
     const timer = setInterval(() => update(performance.now()), 1000)
     return () => clearInterval(timer)
-  }, [])
+  }, [active])
   const refresh = useRef(false)
   const shared = {
+    enabled: active,
     retry: false,
     refetchOnWindowFocus: "always" as const,
     refetchOnReconnect: "always" as const,
@@ -33,7 +35,7 @@ export function useOperations() {
     queryFn: ({ signal }) => release(signal),
     refetchInterval: 30000,
   })
-  const slots = useQuery({ ...readers, refetchInterval: 30000 })
+  const slots = useQuery({ ...readers, enabled: active, refetchInterval: 30000 })
   const geo = useQuery({
     ...shared,
     queryKey: ["restriction"],
@@ -104,8 +106,8 @@ export function useOperations() {
   const [message, setMessage] = useState("")
   useEffect(() => () => cancel.current?.abort(), [])
   useEffect(() => {
-    if (moved) cancel.current?.abort()
-  }, [moved])
+    if (moved || !active) cancel.current?.abort()
+  }, [active, moved])
   const archive = useAction(async () => {
     const controller = new AbortController()
     cancel.current = controller
@@ -211,6 +213,12 @@ export function useOperations() {
               revision: limits.state.revision,
               applied: limits.state.applied,
               spent: limits.state.spent,
+              reserved_units: limits.state.reserved_units,
+              protected_spent: limits.state.protected_spent,
+              active: limits.state.outstanding,
+              observed_ms: limits.state.observed_ms,
+              requested: limits.state.requested,
+              next_unit_ms: limits.state.next_unit_ms,
               window_ms: limits.state.window_ms,
               routes: limits.state.routes,
             }

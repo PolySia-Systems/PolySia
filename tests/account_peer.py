@@ -17,6 +17,7 @@ class Peer:
     allowed = True
     delay = 0
     fail_page = False
+    fail_tail = False
     interrupted = False
     reject = False
 
@@ -46,7 +47,7 @@ class Peer:
         return self.results.get(row.operation, {}).get("status") == "readable"
 
     def balance(self, row):
-        return dict(wallet=row.wallet, cash="5.00" if row.wallet == A else "2.00", reserved="0.40",
+        return dict(wallet=row.wallet, session=row.session, cash="5.00" if row.wallet == A else "2.00", reserved="0.40",
                     currency="pUSD", observed=datetime.now(UTC).isoformat())
 
     def orders(self, row):
@@ -61,7 +62,16 @@ class Peer:
                          signer_address=D, owner="nested-must-not-leak", side="BUY", price="0.40",
                          original_size="3", size_matched="2", outcome="Yes", order_type="GTC",
                          status="LIVE", created_at=1_800_000_000)
-            return dict(data=[] if params.get("session_keys") == C else [order], next_cursor="")
+            if params.get("session_keys") == C:
+                return dict(data=[], next_cursor="")
+            if params["cursor"] == "next":
+                sell = dict(order, id="sell", side="SELL", original_size="1.50", size_matched="0.50")
+                return dict(data=[sell, order], next_cursor="last")
+            if self.fail_tail:
+                raise TimeoutError
+            return dict(data=[dict(order, id="sell2", side="SELL", original_size="1.25", size_matched="1"),
+                              dict(order, id="sell3", side="SELL", asset_id="45",
+                                   original_size="0.50", size_matched="0.25")], next_cursor="")
 
         return SimpleNamespace(
             list_wallet_open_orders=SecureClient.list_wallet_open_orders.__get__(SimpleNamespace(
@@ -72,4 +82,4 @@ class Peer:
             raise TimeoutError
         sleep(self.delay)
         return dict(wallet=row.wallet, session=row.session, observed=datetime.now(UTC).isoformat(),
-                    holdings=[dict(asset="12", shares="2.00")])
+                    holdings=[dict(asset="12", shares="2.00"), dict(asset="45", shares="0.75")])

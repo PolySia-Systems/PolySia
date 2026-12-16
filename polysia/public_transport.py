@@ -28,8 +28,8 @@ class Metered(httpx.AsyncBaseTransport):
         request.headers.pop("cookie", None)
         request.headers["accept-encoding"] = "identity"
         try:
-            async with asyncio.timeout(10):
-                for attempt in range(2):
+            async with asyncio.timeout(read_limits.SEND_MS / 1000):
+                for attempt in range(read_limits.ATTEMPTS):
                     token = str(uuid4())
                     started = monotonic()
                     while True:
@@ -39,8 +39,13 @@ class Metered(httpx.AsyncBaseTransport):
                             raise httpx.TransportError("Public reads held for recovery")
                         if not delay:
                             break
-                        await asyncio.sleep(delay/1000 + uniform(.002, .015))
+                        try:
+                            await asyncio.sleep(min(delay/1000, .5) + uniform(.002, .015))
+                        except asyncio.CancelledError:
+                            await asyncio.shield(asyncio.to_thread(read_limits.withdraw, token))
+                            raise
                     status, cooldown = 0, 0
+                    data = bytearray()
                     try:
                         response = await self.transport.handle_async_request(request)
                         try:
@@ -49,25 +54,27 @@ class Metered(httpx.AsyncBaseTransport):
                                 wait = self.retry_after(response.headers.get("retry-after"))
                                 if wait is None:
                                     wait = uniform(.4, 1.2)
-                                cooldown = max(100, int(wait*1000))
+                                cooldown = max(100, int(min(wait, 2**42)*1000))
                             if response.headers.get("content-encoding", "identity") != "identity":
                                 raise httpx.DecodingError("Unexpected content encoding")
-                            data = bytearray()
                             async for chunk in response.aiter_bytes():
                                 if len(data)+len(chunk) > self.limit:
                                     raise httpx.DecodingError("Public response exceeds size limit")
                                 data.extend(chunk)
-                            if attempt or status not in (429, 502, 503, 504):
+                            if attempt+1 == read_limits.ATTEMPTS or status not in (429, 502, 503, 504):
                                 return httpx.Response(status, content=bytes(data), headers=response.headers,
                                                       extensions=response.extensions)
                         finally:
                             await response.aclose()
+                    except (httpx.DecodingError, asyncio.CancelledError):
+                        status = 0
+                        raise
                     except httpx.TransportError:
                         status = 0
-                        if attempt:
+                        if attempt+1 == read_limits.ATTEMPTS:
                             raise
                     finally:
-                        await asyncio.shield(asyncio.to_thread(read_limits.finish, token, status, cooldown))
+                        await asyncio.shield(asyncio.to_thread(read_limits.finish, token, status, cooldown, len(data)))
                     await asyncio.sleep(uniform(.1, .3))
         except (TimeoutError, psycopg.Error, WorkspaceError, OverflowError):
             raise httpx.TransportError("Public admission or response unavailable") from None

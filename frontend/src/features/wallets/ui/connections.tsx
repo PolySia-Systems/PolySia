@@ -1,3 +1,4 @@
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Button } from "@/components/ui/button"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Card } from "@/components/ui/card"
@@ -6,17 +7,13 @@ import { ReadFailure } from "@/components/controls"
 import { WalletAddress } from "@/financial/identity"
 import { formatDecimal } from "@/financial/decimal"
 import { utc } from "@/platform/format/time"
-import { useConnections, useSection, type Access } from "../state/use-connections"
+import { useConnections, useAccount, type Access } from "../state/use-connections"
 
-function Amounts({ lifetime, row }: { lifetime: string; row: Access }) {
-  const funds = useSection(lifetime, row, "funds")
-  const positions = useSection(lifetime, row, "positions")
-  const history = useSection(lifetime, row, "history")
-  if ([funds, positions, history].some((r) => r.error))
+function Amounts({ lifetime, row, clock }: { lifetime: string; row: Access; clock: number }) {
+  const { blocked, cash, held, past, waiting, reading, checking } = useAccount(lifetime, row, clock)
+  if (blocked)
     return <Alert>Private readings unavailable. Checking current access. No trade can start.</Alert>
-  const cash = funds.data
   const available = cash?.available
-  const held = positions.data
   return (
     <div className="grid gap-4 grid-cols-2 @max-[42rem]:grid-cols-1 items-start" role="status">
       <div className="grid gap-1">
@@ -24,7 +21,7 @@ function Amounts({ lifetime, row }: { lifetime: string; row: Access }) {
         <strong className="text-3xl tabular-nums">
           {available != null
             ? formatDecimal(available) + " pUSD"
-            : funds.isPending
+            : waiting
               ? "Checking…"
               : "Unknown"}
         </strong>
@@ -34,28 +31,58 @@ function Amounts({ lifetime, row }: { lifetime: string; row: Access }) {
             pUSD reserved
           </p>
         )}
-        {cash && cash.coverage !== "complete" && (
+        {!waiting && available == null && (
           <p>Partial coverage. Wallet-wide commitments or freshness unverified.</p>
         )}
         {cash?.source && <p className="text-muted-foreground">{utc(cash.observed)}</p>}
       </div>
       <div className="grid gap-2">
         <h3>Open exposure</h3>
+        {cash?.orders ? (
+          cash.orders.length ? (
+            <Collapsible>
+              <CollapsibleTrigger>{cash.orders.length} open orders</CollapsibleTrigger>
+              <CollapsibleContent className="grid gap-2">
+                {cash.orders.map((o, index) => (
+                  <p key={index}>
+                    {o.side === "BUY" ? "Buy" : "Sell"} · {o.matched} of {o.original} shares filled
+                    · {o.price} pUSD each · asset {o.asset}
+                  </p>
+                ))}
+              </CollapsibleContent>
+            </Collapsible>
+          ) : (
+            <p>No open orders</p>
+          )
+        ) : (
+          <p>Open orders unverified</p>
+        )}
+        {cash?.sell_commitments &&
+          Object.entries(cash.sell_commitments).map(([asset, units]) => (
+            <p key={asset}>
+              {units} shares committed to sell · asset {asset}
+            </p>
+          ))}
         <p>
           {held?.coverage === "complete"
             ? held.holdings
                 .map((h) => formatDecimal(h.shares) + " shares · asset " + h.asset)
                 .join(", ") || "No positions"
-            : positions.isPending
+            : reading
               ? "Checking positions…"
               : "Positions unknown"}
         </p>
         <p>
-          {history.isPending
+          {held?.coverage === "complete" && (
+            <span className="text-muted-foreground">{utc(held.observed)}</span>
+          )}
+        </p>
+        <p>
+          {checking
             ? "Checking history…"
-            : history.data?.history_count == null
+            : past?.history_count == null
               ? "History missing · equity unknown. Checking again automatically."
-              : history.data.history_count + " history records"}
+              : past.history_count + " history records"}
         </p>
       </div>
     </div>
@@ -63,7 +90,9 @@ function Amounts({ lifetime, row }: { lifetime: string; row: Access }) {
 }
 
 export function Connections() {
-  const { scope, row, select, busy, change, failed, denied, records } = useConnections()
+  const { scope, clock, present, row, select, busy, change, failed, denied, records } =
+    useConnections()
+  if (!present) return <Alert>Offline. Private values hidden until access is verified again.</Alert>
   if (denied)
     return (
       <Alert>
@@ -109,7 +138,7 @@ export function Connections() {
       {busy ? (
         <p role="status">Checking the same connection…</p>
       ) : readable && !row.paused ? (
-        <Amounts lifetime={scope.lifetime} row={row} />
+        <Amounts clock={clock} lifetime={scope.lifetime} row={row} />
       ) : pending ? (
         <Alert>
           Outcome unknown. Check the original request before acting. Closing this page does not

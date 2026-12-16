@@ -17,8 +17,13 @@ class Coverage(TestCase):
         peer = Peer()
         sdk = peer.orders(peer.accounts[0])
         self.assertEqual(list(sdk.list_wallet_open_orders(signer_addresses=[C]).iter_items()), [])
-        self.assertEqual(str(account_access.commitments(sdk, A)), "0.40")
-        self.assertEqual(peer.pages[-2:], [{}, {"cursor": "next"}])
+        result = account_access.commitments(sdk, A)
+        self.assertIsNotNone(result)
+        cash, sells, orders = result
+        self.assertEqual(str(cash), "0.40")
+        self.assertEqual({k:str(v) for k,v in sells.items()}, {"12":"1.25","45":"0.25"})
+        self.assertEqual(len(orders), 4)
+        self.assertEqual(peer.pages[-3:], [{}, {"cursor": "next"}, {"cursor": "last"}])
         self.assertIsNone(account_access.commitments(sdk, C))
         peer.fail_page = True
         with self.assertRaises(TimeoutError):
@@ -65,12 +70,18 @@ class Lifecycle(TestCase):
         query = dict(self.subject(), section="funds")
 
         def read():
-            return self.client.get("/api/account-section", params=query)
+            return self.client.post("/api/account-section", json=query)
         self.peer.fail_page = True
         self.assertIsNone(read().json()["available"])
         self.peer.fail_page = False
+        self.peer.fail_tail = True
+        incomplete = read().json()
+        self.assertEqual([incomplete[key] for key in ("available","sell_commitments","orders")], [None]*3)
+        self.peer.fail_tail = False
         result = read()
         self.assertEqual(result.json()["available"], "4.60")
+        self.assertEqual(result.json()["sell_commitments"], {"12":"1.25","45":"0.25"})
+        self.assertEqual(len(result.json()["orders"]), 4)
         self.assertNotIn("nested-must-not-leak", result.text)
         self.assertEqual(self.client.post("/operations/backup").status_code, 409)
         self.assertTrue(self.change("pause").json()["paused"])
@@ -90,6 +101,33 @@ class Lifecycle(TestCase):
         self.assertEqual(read().status_code, 409)
         self.assertEqual(self.change("connect").status_code, 409)
 
+    def test_section_recovery_scope_conflict_and_no_late_publication(self):
+        self.assertEqual(self.change("connect").status_code, 200)
+        subject = self.subject()
+
+        def read(section):
+            return self.client.post("/api/account-section", json=dict(subject, section=section))
+
+        self.assertEqual(read("history").json()["coverage"], "missing")
+        self.assertEqual(read("funds").json()["available"], "4.60")
+        self.assertEqual(read("positions").json()["holdings"][0]["shares"], "2.00")
+        observed = datetime.now(UTC).isoformat()
+        result = dict(wallet=A, session=subject["session"], observed=observed, count=3)
+        with patch.object(self.peer, "section", return_value=dict(result, session=str(uuid4()))):
+            self.assertEqual(read("history").status_code, 409)
+        with patch.object(self.peer, "section", return_value=result):
+            self.assertEqual(read("history").json()["history_count"], 3)
+        self.assertEqual(len(self.peer.results), 1)
+        def interrupted(*args):
+            self.assertTrue(self.change("pause").json()["paused"])
+            return result
+        with patch.object(self.peer, "section", side_effect=interrupted):
+            self.assertEqual(read("history").status_code, 409)
+        self.assertEqual(read("positions").status_code, 409)
+        self.assertFalse(self.change("resume").json()["paused"])
+        subject.update(self.subject())
+        self.assertEqual(read("funds").json()["available"], "4.60")
+
     def test_wrong_identity_rejection_expiry_and_rotation(self):
         self.assertEqual(self.change("connect", wallet=C).status_code, 409)
         self.assertEqual(self.change("connect", session=str(uuid4())).status_code, 409)
@@ -100,6 +138,6 @@ class Lifecycle(TestCase):
         self.assertEqual(self.change("connect").json()["status"], "readable")
         query = dict(self.subject(), section="funds")
         self.peer.accounts[0].session = str(uuid4())
-        self.assertEqual(self.client.get("/api/account-section", params=query).status_code, 409)
+        self.assertEqual(self.client.post("/api/account-section", json=query).status_code, 409)
         self.peer.accounts[0].expires = (datetime.now(UTC)-timedelta(seconds=1)).isoformat()
         self.assertEqual(self.client.get("/api/connections").json()["accounts"][0]["status"], "expired")

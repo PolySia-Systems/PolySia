@@ -249,7 +249,6 @@ class Decisions(TestCase):
 
         with (
             patch.object(data, "_cache", OrderedDict()),
-            patch.object(data, "_retry_after", {}),
             patch.object(data, "public_client", Public),
             patch.object(public_books, "now_ms", lambda: state["now"]),
             patch.object(explore, "datetime", Clock),
@@ -265,6 +264,6 @@ class Decisions(TestCase):
             check(60000, "observed_fit", 3)
             state["limited"] = True
             check(61001, "insufficient_evidence", 4)
-            check(62000, "insufficient_evidence", 4)
+            check(62000, "insufficient_evidence", 5)
             state.update(limited=False, trade=start + 122000)
-            check(122000, "observed_fit", 5)
+            check(122000, "observed_fit", 6)

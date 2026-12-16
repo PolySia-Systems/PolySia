@@ -35,10 +35,12 @@ export function same(a: ReadCaps, b: ReadCaps) {
 export async function change({
   body,
   commit,
+  readBack = false,
   before,
 }: {
   body: ReadChange
   commit: boolean
+  readBack?: boolean
   before: ReadCaps
 }) {
   const send = commit ? applyLimits : previewLimits
@@ -46,7 +48,7 @@ export async function change({
   const result = data.request
   const after = { ...before, ...body.change }
   if (
-    data.committed !== commit ||
+    (!readBack && data.committed !== commit) ||
     result.reference !== body.reference ||
     result.lifetime !== body.lifetime ||
     result.revision !== body.revision ||

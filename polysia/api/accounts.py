@@ -1,8 +1,5 @@
 """Private reads are denied unless the hosting application supplies a scoped peer."""
-from typing import Annotated
-
-from pydantic import Field
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Request
 
 from polysia import account_access as access
 from polysia.api.boundary import ERRORS, Operation, operation
@@ -32,11 +29,10 @@ def change(request: Request, body: access.Decision):
 
 
 class Panel(access.Subject):
-    revision: Annotated[str, Field(pattern=r'^[1-9][0-9]{0,9}$')]
     section: access.Section
 
 
-@router.get("/account-section", **operation("accountSection", response_model=access.AccountSection))
-def section(request: Request, query: Annotated[Panel, Query()]):
-    subject = access.Subject(**query.model_dump(exclude={"section","revision"}), revision=int(query.revision))
-    return access.read(authorized(request), subject, query.section)
+@router.post("/account-section", **operation("accountSection", "private-read", response_model=access.AccountSection))
+def section(request: Request, body: Panel):
+    subject = access.Subject(**body.model_dump(exclude={"section"}))
+    return access.read(authorized(request), subject, body.section)

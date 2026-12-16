@@ -396,6 +396,21 @@
             "title": "Observed",
             "type": "string"
           },
+          "orders": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OpenOrder"
+                },
+                "maxItems": 512,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orders"
+          },
           "revision": {
             "exclusiveMaximum": 2147483647.0,
             "minimum": 0.0,
@@ -410,6 +425,21 @@
             ],
             "title": "Section",
             "type": "string"
+          },
+          "sell_commitments": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sell Commitments"
           },
           "session": {
             "format": "uuid",
@@ -443,6 +473,8 @@
           "source",
           "balance",
           "available",
+          "sell_commitments",
+          "orders",
           "holdings",
           "history_count"
         ],
@@ -2215,6 +2247,11 @@
             "title": "Reserved",
             "type": "string"
           },
+          "session": {
+            "format": "uuid",
+            "title": "Session",
+            "type": "string"
+          },
           "wallet": {
             "pattern": "^0x[0-9a-fA-F]{40}$",
             "title": "Wallet",
@@ -2223,6 +2260,7 @@
         },
         "required": [
           "wallet",
+          "session",
           "observed",
           "cash",
           "reserved",
@@ -2868,6 +2906,48 @@
         "title": "Observed",
         "type": "object"
       },
+      "OpenOrder": {
+        "additionalProperties": false,
+        "properties": {
+          "asset": {
+            "pattern": "^[0-9]{1,78}$",
+            "title": "Asset",
+            "type": "string"
+          },
+          "matched": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Matched",
+            "type": "string"
+          },
+          "original": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Original",
+            "type": "string"
+          },
+          "price": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Price",
+            "type": "string"
+          },
+          "side": {
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side",
+            "type": "string"
+          }
+        },
+        "required": [
+          "side",
+          "asset",
+          "price",
+          "original",
+          "matched"
+        ],
+        "title": "OpenOrder",
+        "type": "object"
+      },
       "OutcomeAsset": {
         "pattern": "^[a-zA-Z0-9_-]{1,85}$",
         "type": "string"
@@ -2976,6 +3056,50 @@
           "polymarket-client"
         ],
         "title": "Packages",
+        "type": "object"
+      },
+      "Panel": {
+        "additionalProperties": false,
+        "properties": {
+          "lifetime": {
+            "format": "uuid",
+            "title": "Lifetime",
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "section": {
+            "enum": [
+              "funds",
+              "positions",
+              "history"
+            ],
+            "title": "Section",
+            "type": "string"
+          },
+          "session": {
+            "format": "uuid",
+            "title": "Session",
+            "type": "string"
+          },
+          "wallet": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Wallet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lifetime",
+          "wallet",
+          "revision",
+          "session",
+          "section"
+        ],
+        "title": "Panel",
         "type": "object"
       },
       "Payout": {
@@ -3148,8 +3272,18 @@
             "title": "Attempts",
             "type": "integer"
           },
+          "bytes_received": {
+            "default": 0,
+            "title": "Bytes Received",
+            "type": "integer"
+          },
           "cap": {
             "title": "Cap",
+            "type": "integer"
+          },
+          "denied": {
+            "default": 0,
+            "title": "Denied",
             "type": "integer"
           },
           "elapsed_ms": {
@@ -3169,8 +3303,23 @@
             "title": "Limited",
             "type": "integer"
           },
+          "oldest_ms": {
+            "default": 0,
+            "title": "Oldest Ms",
+            "type": "integer"
+          },
           "previous": {
             "title": "Previous",
+            "type": "integer"
+          },
+          "recover_after_ms": {
+            "default": 0,
+            "title": "Recover After Ms",
+            "type": "integer"
+          },
+          "reduced_at_ms": {
+            "default": 0,
+            "title": "Reduced At Ms",
             "type": "integer"
           },
           "retries": {
@@ -3192,12 +3341,32 @@
             "title": "Route",
             "type": "string"
           },
+          "slow": {
+            "default": 0,
+            "title": "Slow",
+            "type": "integer"
+          },
           "successes": {
             "title": "Successes",
             "type": "integer"
           },
+          "timeouts": {
+            "default": 0,
+            "title": "Timeouts",
+            "type": "integer"
+          },
+          "unavailable": {
+            "default": 0,
+            "title": "Unavailable",
+            "type": "integer"
+          },
           "wait_ms": {
             "title": "Wait Ms",
+            "type": "integer"
+          },
+          "waiting": {
+            "default": 0,
+            "title": "Waiting",
             "type": "integer"
           },
           "window_start_ms": {
@@ -3485,7 +3654,7 @@
           "budget": {
             "anyOf": [
               {
-                "maximum": 80.0,
+                "maximum": 60.0,
                 "minimum": 1.0,
                 "type": "integer",
                 "x-setting": {
@@ -3572,7 +3741,7 @@
           "budget": {
             "anyOf": [
               {
-                "maximum": 80.0,
+                "maximum": 60.0,
                 "minimum": 1.0,
                 "type": "integer",
                 "x-setting": {
@@ -3648,6 +3817,17 @@
           "maximum": {
             "$ref": "#/components/schemas/ReadCaps"
           },
+          "next_unit_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Unit Ms"
+          },
           "observed_ms": {
             "title": "Observed Ms",
             "type": "integer"
@@ -3659,6 +3839,14 @@
           "permitted": {
             "title": "Permitted",
             "type": "boolean"
+          },
+          "protected_active": {
+            "title": "Protected Active",
+            "type": "integer"
+          },
+          "protected_spent": {
+            "title": "Protected Spent",
+            "type": "integer"
           },
           "reason": {
             "enum": [
@@ -3672,8 +3860,19 @@
             "title": "Reason",
             "type": "string"
           },
+          "recent": {
+            "items": {
+              "$ref": "#/components/schemas/LimitReceipt"
+            },
+            "title": "Recent",
+            "type": "array"
+          },
           "requested": {
             "$ref": "#/components/schemas/ReadCaps"
+          },
+          "reserved_units": {
+            "title": "Reserved Units",
+            "type": "integer"
           },
           "revision": {
             "exclusiveMaximum": 2147483647.0,
@@ -3698,6 +3897,7 @@
           }
         },
         "required": [
+          "recent",
           "lifetime",
           "revision",
           "applied",
@@ -3708,6 +3908,10 @@
           "held",
           "outstanding",
           "spent",
+          "reserved_units",
+          "protected_spent",
+          "protected_active",
+          "next_unit_ms",
           "window_ms",
           "observed_ms",
           "reason",
@@ -7078,64 +7282,18 @@
   "openapi": "3.1.0",
   "paths": {
     "/api/account-section": {
-      "get": {
+      "post": {
         "operationId": "accountSection",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "lifetime",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Lifetime",
-              "type": "string"
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Panel"
+              }
             }
           },
-          {
-            "in": "query",
-            "name": "wallet",
-            "required": true,
-            "schema": {
-              "pattern": "^0x[0-9a-fA-F]{40}$",
-              "title": "Wallet",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "revision",
-            "required": true,
-            "schema": {
-              "pattern": "^[1-9][0-9]{0,9}$",
-              "title": "Revision",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "session",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Session",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "section",
-            "required": true,
-            "schema": {
-              "enum": [
-                "funds",
-                "positions",
-                "history"
-              ],
-              "title": "Section",
-              "type": "string"
-            }
-          }
-        ],
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -7194,8 +7352,8 @@
           "Accounts",
           "Browser"
         ],
-        "x-access": "loopback",
-        "x-effect": "read"
+        "x-access": "same-origin",
+        "x-effect": "private-read"
       }
     },
     "/api/activate": {

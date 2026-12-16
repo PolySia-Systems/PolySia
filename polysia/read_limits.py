@@ -15,9 +15,12 @@ MAX_CONCURRENT = 4
 # Conservative common envelope below individual endpoint ceilings. Per reader,
 # protect one activity, one settlement and four pairs of market and book reads.
 QUOTE_PAIRS = 4
-PROTECTED = READER_LIMIT * (2 + 2 * QUOTE_PAIRS)
+ATTEMPTS = 2
+PROTECTED = ATTEMPTS * READER_LIMIT * (2 + 2 * QUOTE_PAIRS)
 MAX_UNITS = 100 - PROTECTED
-LEASE_MS = 20_000
+SEND_MS = 10_000
+LEASE_MS = 2 * SEND_MS
+MAX_WAITERS = 32
 GROUPS = ("data", "gamma", "book", "perps", "restriction")
 
 
@@ -27,14 +30,18 @@ def setting(unit, maximum):
         unit=unit, default="Auto", operation="apply or reset", timing="next admission")})
 
 
+Concurrency = Annotated[int, setting("in flight", MAX_CONCURRENT)] | None
+Budget = Annotated[int, setting("request units per 10 seconds", MAX_UNITS)] | None
+
+
 class ReadCaps(Strict):
-    concurrency: Annotated[int, setting("in flight", MAX_CONCURRENT)] | None
-    budget: Annotated[int, setting("request units per 10 seconds", MAX_UNITS)] | None
+    concurrency: Concurrency
+    budget: Budget
 
 
-class ReadPatch(ReadCaps):
-    concurrency: Annotated[int, setting("in flight", MAX_CONCURRENT)] | None = None
-    budget: Annotated[int, setting("request units per 10 seconds", MAX_UNITS)] | None = None
+class ReadPatch(Strict):
+    concurrency: Concurrency = None
+    budget: Budget = None
 
     @model_validator(mode="after")
     def explicit(self):
@@ -64,9 +71,27 @@ class Pressure(Strict):
     previous: int
     window_start_ms: int
     healthy: int = 0
+    unavailable: int = 0
+    timeouts: int = 0
+    denied: int = 0
+    bytes_received: int = 0
+    slow: int = 0
+    reduced_at_ms: int = 0
+    recover_after_ms: int = 0
+    waiting: int = 0
+    oldest_ms: int = 0
+
+
+class LimitReceipt(Strict):
+    request: ReadChange
+    before: ReadCaps
+    after: ReadCaps
+    resulting_revision: Revision
+    committed: bool
 
 
 class ReadStatus(Strict):
+    recent: list[LimitReceipt]
     lifetime: Identifier
     revision: Revision
     applied: Revision | None
@@ -77,18 +102,14 @@ class ReadStatus(Strict):
     held: bool
     outstanding: int
     spent: int
+    reserved_units: int
+    protected_spent: int
+    protected_active: int
+    next_unit_ms: int | None
     window_ms: int
     observed_ms: int
     reason: Literal["restore", "draining", "pressure", "budget", "operator", "automatic"]
     routes: list[Pressure]
-
-
-class LimitReceipt(Strict):
-    request: ReadChange
-    before: ReadCaps
-    after: ReadCaps
-    resulting_revision: Revision
-    committed: bool
 
 
 @contextmanager
@@ -111,20 +132,33 @@ def current(traffic, now):
 
 
 def inspect(authority):
-    with locked() as (_, lifetime, revision, caps, traffic, held, now):
+    with locked() as (db, lifetime, revision, caps, traffic, held, now):
         active, charges = current(traffic, now)
         occupied = sum(not x[1] for x in active.values())
         spent = sum(cost for _, cost, protected in charges if not protected)
         maximum = ReadCaps(concurrency=MAX_CONCURRENT, budget=MAX_UNITS)
         effective = ReadCaps(concurrency=caps.concurrency or MAX_CONCURRENT, budget=caps.budget or MAX_UNITS)
-        routes = [Pressure(**item) for item in traffic.get("routes", {}).values()]
+        routes = []
+        for item in traffic.get("routes", {}).values():
+            route = Pressure(**item)
+            queue = [now-q[0] for q in traffic.get("waiting", {}).values()
+                     if q[1] == route.route and 0 <= now-q[0] < SEND_MS]
+            route.waiting, route.oldest_ms = len(queue), max(queue, default=0)
+            routes.append(route)
         reason = ("restore" if held else "draining" if occupied >= effective.concurrency
                   else "budget" if spent >= effective.budget
                   else "pressure" if any(r.cap < effective.concurrency or r.retry_at_ms > now for r in routes)
                   else "operator" if caps.concurrency or caps.budget else "automatic")
-        return ReadStatus(lifetime=lifetime, revision=revision, applied=traffic.get("applied", 0),
+        permitted = authority(lifetime)
+        recent = [LimitReceipt.model_validate(row[0]) for row in db.execute(
+            "SELECT evidence FROM read_changes WHERE evidence->'request'->>'lifetime'=%s "
+            "AND revision<=%s ORDER BY revision DESC,reference LIMIT 8", (lifetime, revision))] if permitted else []
+        return ReadStatus(recent=recent, lifetime=lifetime, revision=revision, applied=traffic.get("applied", 0),
                           requested=caps, maximum=maximum, effective=effective, held=held,
-                          permitted=authority(lifetime), outstanding=occupied, spent=spent,
+                          permitted=permitted, outstanding=occupied, spent=spent,
+                          reserved_units=PROTECTED, protected_active=len(active)-occupied,
+                          protected_spent=sum(r[1] for r in charges if r[2]),
+                          next_unit_ms=next((r[0]+WINDOW_MS for r in charges if not r[2]), None),
                           window_ms=WINDOW_MS, observed_ms=now, reason=reason, routes=routes)
 
 
@@ -164,9 +198,14 @@ def admit(token, route, protected, *, cost=1, retry=False, wait_ms=0):
     if route not in GROUPS or type(cost) is not int or cost < 1:
         raise ValueError("Invalid public request group or weight")
     with locked(write=True) as (db, _, rev, caps, traffic, held, now):
-        if held or now < traffic.get("last", 0):
+        if held or now < traffic.get("last", 0) or wait_ms >= SEND_MS:
             return None
         active, charges = current(traffic, now)
+        changed = traffic.get("applied") != rev
+        waiting = traffic["waiting"] = {k:v for k,v in traffic.get("waiting", {}).items()
+                                        if now-v[0] < SEND_MS}
+        if token in active:
+            return None
         traffic.update(active=active, charges=charges, applied=rev, last=now)
         groups = traffic.setdefault("routes", {})
         data = groups.setdefault(route, dict(route=route, cap=MAX_CONCURRENT, previous=MAX_CONCURRENT,
@@ -174,7 +213,8 @@ def admit(token, route, protected, *, cost=1, retry=False, wait_ms=0):
             limited=0, errors=0, elapsed_ms=0, wait_ms=0))
         if now - data["window_start_ms"] >= WINDOW_MS:
             data.update(window_start_ms=now, attempts=0, retries=0, successes=0,
-                        limited=0, errors=0, elapsed_ms=0, wait_ms=0)
+                        limited=0, errors=0, elapsed_ms=0, wait_ms=0, bytes_received=0,
+                        unavailable=0, denied=0, timeouts=0, slow=0)
         delay = max(0, data["retry_at_ms"]-now)
         same = sum(item[2] == route for item in active.values())
         if data["retry_at_ms"] and same:
@@ -183,16 +223,29 @@ def admit(token, route, protected, *, cost=1, retry=False, wait_ms=0):
             if (sum(not v[1] for v in active.values()) >= (caps.concurrency or MAX_CONCURRENT)
                     or same >= data["cap"]):
                 delay = max(delay, 35)
-        for entries, ceiling in ((charges, MAX_UNITS + PROTECTED),
-                                 ([], MAX_UNITS + PROTECTED) if protected else
-                                 ([r for r in charges if not r[2]], caps.budget or MAX_UNITS)):
+        windows = [(charges, MAX_UNITS + PROTECTED)]
+        if not protected:
+            windows.append(([r for r in charges if not r[2]], caps.budget or MAX_UNITS))
+        for entries, ceiling in windows:
             if sum(item[1] for item in entries)+cost > ceiling:
                 delay = max(delay, entries[0][0]+WINDOW_MS-now if entries else WINDOW_MS)
+        # A waiter is eligible only inside its own deadline and route. Blocked
+        # siblings never head the queue for a healthy route or priority reader.
+        if not protected and not delay:
+            ready = [key for key, q in waiting.items() if q[1] == route and not q[2] and q[3] <= now]
+            if ready and min(ready, key=lambda k: (waiting[k][0], k)) != token:
+                delay = 35
         if delay:
-            if traffic.get("adopted") != rev:
-                traffic["adopted"] = rev
+            if token not in waiting and len(waiting) >= MAX_WAITERS:
+                return None
+            start = waiting.get(token, [now-wait_ms])[0]
+            eligible = now + delay if delay > 50 else now
+            row = [start, route, protected, eligible]
+            if changed or waiting.get(token) != row and (token not in waiting or delay > 50):
+                waiting[token] = row
                 update(db, traffic)
             return delay
+        waiting.pop(token, None)
         charges.append([now, cost, protected])
         active[token] = [now+LEASE_MS, protected, route, now]
         data["attempts"] += 1
@@ -202,7 +255,13 @@ def admit(token, route, protected, *, cost=1, retry=False, wait_ms=0):
         return 0
 
 
-def finish(token, status, cooldown_ms=0):
+def withdraw(token):
+    with locked(write=True) as (db, _, _, _, traffic, _, _now):
+        if traffic.get("waiting", {}).pop(token, None) is not None:
+            update(db, traffic)
+
+
+def finish(token, status, cooldown_ms=0, size=0):
     with locked(write=True) as (db, _, _, _, traffic, _, now):
         entry = traffic.get("active", {}).pop(token, None)
         if not entry:
@@ -211,16 +270,27 @@ def finish(token, status, cooldown_ms=0):
         data = traffic["routes"][route]
         elapsed = max(0, now-started)
         data["elapsed_ms"] += elapsed
+        for key, value in (("bytes_received", size), ("timeouts", status == 0),
+                           ("unavailable", status >= 500), ("denied", status in (401,403)),
+                           ("slow", elapsed >= 2000)):
+            data[key] = data.get(key, 0) + int(value)
         ok = 200 <= status < 300
         data["successes" if ok else "errors"] += 1
         data["limited"] += int(status == 429)
         if status in (0, 429, 502, 503, 504) or elapsed >= 2000:
-            data.update(previous=data["cap"], cap=max(1, data["cap"]//2), healthy=0)
+            if data["retry_at_ms"] and not ok and started >= data["retry_at_ms"]:
+                cooldown_ms = max(cooldown_ms, 500)
+            # Responses from one in-flight wave are one slowdown signal.
+            if started > data.get("reduced_at_ms", -1):
+                data.update(previous=data["cap"], cap=max(1, data["cap"]//2), reduced_at_ms=now)
+            if elapsed >= 2000:
+                data["recover_after_ms"] = now + max(elapsed, WINDOW_MS//4)
+            data["healthy"] = 0
             if cooldown_ms:
                 data["retry_at_ms"] = max(data["retry_at_ms"], now+cooldown_ms)
         elif ok and started >= data["retry_at_ms"]:
             data["retry_at_ms"] = 0
             data["healthy"] = data.get("healthy", 0)+1
-            if data["healthy"] >= 3 and data["cap"] < MAX_CONCURRENT:
+            if data["healthy"] >= 3 and data["cap"] < MAX_CONCURRENT and now >= data.get("recover_after_ms", 0):
                 data.update(previous=data["cap"], cap=data["cap"]+1, healthy=0)
         update(db, traffic)
