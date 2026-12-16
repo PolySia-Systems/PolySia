@@ -49,6 +49,18 @@ export function Limits({ control: s }: { control: ReturnType<typeof useLimits> }
         </p>
       )}
       {!state.routes.length && <p>No public demand recorded.</p>}
+      {state.deliveries.map((d) => (
+        <div key={d.workload} className="grid gap-1">
+          <p>
+            {d.workload === "shadow" ? "Shadow" : d.workload} · {d.valid_on_time} verified on time ·{" "}
+            {d.late} late · {d.unverified} unverified
+          </p>
+          <p className="text-muted-foreground">
+            Read deadline {d.deadline_ms / 1000} s · {state.window_ms / 1000} s window starting{" "}
+            {utc(d.window_start_ms)} · one result per shared read
+          </p>
+        </div>
+      ))}
       {state.routes.map((r) => (
         <div key={r.route} className="grid gap-1">
           <p>
@@ -57,8 +69,7 @@ export function Limits({ control: s }: { control: ReturnType<typeof useLimits> }
             {r.retry_at_ms > state.observed_ms ? "· retry after " + utc(r.retry_at_ms) : ""}
           </p>
           <p className="text-muted-foreground">
-            Since {utc(r.window_start_ms)} · {r.successes} responses received · {r.waiting ?? 0}{" "}
-            waiting
+            Since {utc(r.window_start_ms)} · {r.successes} HTTP successes · {r.waiting ?? 0} waiting
             {r.waiting ? " · oldest " + r.oldest_ms + " ms" : ""} · {r.wait_ms} ms total wait
             {r.limited ? " · " + r.limited + " rate limited" : ""}
             {r.slow ? " · " + r.slow + " slow" : ""}

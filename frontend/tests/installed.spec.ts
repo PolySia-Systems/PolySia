@@ -701,6 +701,12 @@ test("disconnected operator fixture recovers a request and verifies a private tr
   await page.goto("/?tool=operations")
   const button = (name: string) => page.getByRole("button", { name, exact: true })
   await expect(page.getByText("Proposed revision · " + target)).toBeVisible()
+  await expect(page.getByText("Not blocked", { exact: true })).toBeVisible()
+  await button("Advanced read limits").click()
+  await button("Check operator access").click()
+  await expect(
+    page.getByText(/restriction · 1 verified on time · 0 late · 0 unverified/)
+  ).toBeVisible()
   await page.getByText("Investigate & export diagnostics").click()
   const preview = await page.locator("pre:visible").innerText()
   const diagnostic = page.waitForEvent("download")
@@ -710,7 +716,16 @@ test("disconnected operator fixture recovers a request and verifies a private tr
     await import("node:fs/promises")
   ).readFile(await local.path(), "utf8")
   expect(JSON.parse(diagnosticBytes)).toEqual(JSON.parse(preview))
-  expect(diagnosticBytes).not.toMatch(/Synthetic local edit|0x[0-9a-f]{40}|private note/i)
+  const reads = JSON.parse(diagnosticBytes).public_reads
+  expect(reads.deliveries).toContainEqual(
+    expect.objectContaining({ workload: "restriction", valid_on_time: 1, late: 0, unverified: 0 })
+  )
+  expect(reads.routes).toContainEqual(
+    expect.objectContaining({ route: "restriction", successes: 1, attempts: 1 })
+  )
+  expect(diagnosticBytes).not.toMatch(
+    /Synthetic local edit|0x[0-9a-f]{40}|private note|192\.0\.2\.1/i
+  )
   await local.delete()
   expect(writes).toEqual([])
   await page.getByText("Private backup", { exact: true }).click()

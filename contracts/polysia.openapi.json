@@ -1374,6 +1374,54 @@
         "title": "Definitions",
         "type": "object"
       },
+      "DeliveryWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "deadline_ms": {
+            "title": "Deadline Ms",
+            "type": "integer"
+          },
+          "late": {
+            "title": "Late",
+            "type": "integer"
+          },
+          "unverified": {
+            "title": "Unverified",
+            "type": "integer"
+          },
+          "valid_on_time": {
+            "title": "Valid On Time",
+            "type": "integer"
+          },
+          "window_start_ms": {
+            "title": "Window Start Ms",
+            "type": "integer"
+          },
+          "workload": {
+            "enum": [
+              "data",
+              "gamma",
+              "book",
+              "perps",
+              "restriction",
+              "market-sample",
+              "shadow"
+            ],
+            "title": "Workload",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workload",
+          "window_start_ms",
+          "deadline_ms",
+          "valid_on_time",
+          "late",
+          "unverified"
+        ],
+        "title": "DeliveryWindow",
+        "type": "object"
+      },
       "Depth": {
         "description": "Shares available at a quoted level or minimum order size.",
         "maxLength": 80,
@@ -3802,6 +3850,13 @@
             ],
             "title": "Applied"
           },
+          "deliveries": {
+            "items": {
+              "$ref": "#/components/schemas/DeliveryWindow"
+            },
+            "title": "Deliveries",
+            "type": "array"
+          },
           "effective": {
             "$ref": "#/components/schemas/ReadCaps"
           },
@@ -3897,6 +3952,7 @@
           }
         },
         "required": [
+          "deliveries",
           "recent",
           "lifetime",
           "revision",

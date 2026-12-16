@@ -16,7 +16,7 @@ from pydantic import ValidationError
 from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.foundation import connect
 from polysia.public_identity import decimal_text, public_trade_key, same_source_facts
-from polysia import public_books
+from polysia import public_books, read_limits
 from polysia.pricing import MAX_DELAY_MS, milliseconds
 from polysia.shadow_evidence import validate_observation
 from polysia.shadow_cycle import cancel_unsent, control, hold_conflicting_payouts, observe, recover, settle_due
@@ -144,6 +144,25 @@ async def resolved_holdings(client, cfg, lots):
 
 
 async def fetch(cfg, floor_ms, lots):
+    delivery = read_limits.Acquisition("shadow")
+    try:
+        with read_limits.acquisition.set(delivery):
+            result = await _fetch(cfg, floor_ms, lots)
+            rows, clipped, _, resolutions = result
+            delivery.verified = (
+                not clipped
+                and not any(row.get("book_issue") or ("book" in row and not row["book"]) for row in rows)
+                and all(item["status"] not in ("invalid", "multiple", "unavailable")
+                        and (item["status"] != "resolved" or item["payouts_valid"])
+                        for item in resolutions.values())
+            )
+            return result
+    finally:
+        if delivery.received:
+            await asyncio.to_thread(delivery.record, delivery.outcome())
+
+
+async def _fetch(cfg, floor_ms, lots):
     async with borrowed(public_client) as client:
         activity, settlement = await asyncio.gather(activity_rows(client, cfg, floor_ms, lots),
                                                   resolved_holdings(client, cfg, lots), return_exceptions=True)

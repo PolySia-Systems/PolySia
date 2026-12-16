@@ -1,15 +1,20 @@
 """One installation-wide admission row. Never hold a transaction across provider I/O."""
 from contextlib import contextmanager
+from contextvars import ContextVar
+from time import monotonic
 from typing import Annotated, Literal
 
+import psycopg
 from psycopg.types.json import Jsonb
 from pydantic import Field, model_validator
 
+from polysia import diagnostics
 from polysia.errors import Failure, WorkspaceError
 from polysia.foundation import connect
 from polysia.research import Identifier, Revision, Strict
-from polysia.shadow_store import READER_LIMIT
+from polysia.shadow_store import POLL_INTERVAL_MS, READER_LIMIT
 
+ACQUISITION_MS = 12_000
 WINDOW_MS = 10_000
 MAX_CONCURRENT = 4
 # Conservative common envelope below individual endpoint ceilings. Per reader,
@@ -90,7 +95,17 @@ class LimitReceipt(Strict):
     committed: bool
 
 
+class DeliveryWindow(Strict):
+    workload: Literal[*GROUPS, "market-sample", "shadow"]
+    window_start_ms: int
+    deadline_ms: int
+    valid_on_time: int
+    late: int
+    unverified: int
+
+
 class ReadStatus(Strict):
+    deliveries: list[DeliveryWindow]
     recent: list[LimitReceipt]
     lifetime: Identifier
     revision: Revision
@@ -153,7 +168,9 @@ def inspect(authority):
         recent = [LimitReceipt.model_validate(row[0]) for row in db.execute(
             "SELECT evidence FROM read_changes WHERE evidence->'request'->>'lifetime'=%s "
             "AND revision<=%s ORDER BY revision DESC,reference LIMIT 8", (lifetime, revision))] if permitted else []
-        return ReadStatus(recent=recent, lifetime=lifetime, revision=revision, applied=traffic.get("applied", 0),
+        windows = [DeliveryWindow(**row) for row in traffic.get("deliveries", {}).values()]
+        return ReadStatus(deliveries=windows, recent=recent, lifetime=lifetime, revision=revision,
+                          applied=traffic.get("applied", 0),
                           requested=caps, maximum=maximum, effective=effective, held=held,
                           permitted=permitted, outstanding=occupied, spent=spent,
                           reserved_units=PROTECTED, protected_active=len(active)-occupied,
@@ -191,6 +208,45 @@ def change(request, authority, *, commit=False):
 
 def update(db, traffic):
     db.execute("UPDATE read_policy SET traffic=%s WHERE singleton", (Jsonb(traffic),))
+
+
+acquisition = ContextVar("public_acquisition", default=None)
+
+
+class Acquisition:
+    """One producer, possibly several physical responses. No keys or payloads survive."""
+
+    def __init__(self, workload):
+        self.workload = workload
+        self.deadline_ms = POLL_INTERVAL_MS if workload == "shadow" else ACQUISITION_MS
+        self.started = monotonic()
+        self.received = False
+        self.verified = False
+
+    def outcome(self):
+        if not self.verified:
+            return "unverified"
+        return "valid_on_time" if 0 <= (monotonic() - self.started) * 1000 < self.deadline_ms else "late"
+
+    def record(self, outcome):
+        # Only producers with an actual HTTP success can claim a delivery.
+        # Cache hits, coalesced waiters and unmetered fixtures earn no credit.
+        if not self.received:
+            return
+        try:
+            with locked(write=True) as (db, _, _, _, traffic, held, now):
+                if held or now < traffic.get("last", 0):
+                    return
+                windows = traffic.setdefault("deliveries", {})
+                row = windows.get(self.workload)
+                if not row or now - row["window_start_ms"] >= WINDOW_MS:
+                    row = windows[self.workload] = DeliveryWindow(
+                        workload=self.workload, window_start_ms=now, deadline_ms=self.deadline_ms,
+                        valid_on_time=0, late=0, unverified=0).model_dump()
+                row[outcome] += 1
+                update(db, traffic)
+        except (psycopg.Error, WorkspaceError, OSError):
+            diagnostics.report_degraded()
 
 
 def admit(token, route, protected, *, cost=1, retry=False, wait_ms=0):

@@ -14,6 +14,23 @@ MARKER = Path("/tmp/polysia-synthetic-inbox")
 def fixture():
     if not database_enabled("POLYSIA_TEST_DATABASE") or not foundation.status()["ready"]:
         raise RuntimeError("Require the isolated Shadow transfer fixture.")
+    # Operations automatically checks egress. Keep the validation, admission and
+    # diagnostic path intact, replacing only the external wire in this QA process.
+    import httpx
+    from polysia import public_http
+    from polysia.public_transport import Metered
+
+    def egress(request):
+        assert request.method == "GET" and request.url.path == "/api/geoblock"
+        return httpx.Response(200, json=dict(ip="192.0.2.1", country="FI", blocked=False))
+
+    transport = Metered(httpx.MockTransport(egress), "restriction", public_http.retry_delay, 4096)
+    validate = public_http.restriction
+
+    async def controlled(client):
+        return await validate(client, transport=transport)
+
+    public_http.restriction = controlled
     root = Path(mkdtemp(prefix="polysia-release-"))
     (root / "state").mkdir()
     (root / "inbox").mkdir()

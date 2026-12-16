@@ -69,6 +69,9 @@ class Metered(httpx.AsyncBaseTransport):
                                 seconds = _extract_retry_after(buffered)
                                 if seconds is not None:
                                     cooldown = max(100, ceil(min(seconds, 2**42)*1000))
+                            producer = read_limits.acquisition.get()
+                            if producer is not None and buffered.is_success:
+                                producer.received = True
                             if attempt+1 == read_limits.ATTEMPTS or status not in (429, 502, 503, 504):
                                 return buffered
                         finally:

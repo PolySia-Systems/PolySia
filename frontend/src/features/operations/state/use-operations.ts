@@ -221,6 +221,7 @@ export function useOperations(active: boolean) {
               next_unit_ms: limits.state.next_unit_ms,
               window_ms: limits.state.window_ms,
               routes: limits.state.routes,
+              deliveries: limits.state.deliveries,
             }
           : undefined,
       reader_slots_in_use: holderList?.occupied,

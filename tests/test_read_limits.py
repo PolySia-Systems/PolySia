@@ -127,6 +127,90 @@ class Limits(TestCase):
         self.assertIsNone(limits.admit("after-restore","data",False))
         self.send(self.request(budget=None),409)
 
+    def test_delivery_is_validated_once_after_retry_and_join_with_an_independent_window(self):
+        from concurrent.futures import Future
+        from threading import Event
+        from polysia.errors import WorkspaceError
+
+        joined = Event()
+        attempts = []
+        class Joined(Future):
+            def result(self, *args, **kwargs):
+                joined.set()
+                return super().result(*args, **kwargs)
+
+        async def venue(request):
+            attempts.append(request.url.path)
+            if len(attempts) == 1:
+                self.assertTrue(joined.wait(3))
+                return httpx.Response(502)
+            # Ignore the wire identity after the existing restriction validator checks it.
+            return httpx.Response(200, json=dict(country="FI", blocked=False,
+                ip="invalid" if len(attempts) == 3 else "192.0.2.1"))
+
+        async def fetch(_):
+            transport = Metered(httpx.MockTransport(venue), "restriction", public_http.retry_delay)
+            return await public_http.restriction(None, transport=transport)
+
+        def read(key):
+            return discovery_data.public_read(("restriction",key),fetch,provider="restriction")
+
+        with (patch.object(discovery_data, "_cache", OrderedDict()),
+              patch.object(discovery_data, "Future", Joined), ThreadPoolExecutor(2) as pool):
+            first, second = pool.map(read, ["joined", "joined"])
+            self.assertEqual(first, second)
+            self.assertEqual(read("joined"), first)
+            self.assertEqual(len(attempts), 2)
+            with self.assertRaises(WorkspaceError):
+                read("bad")
+            with patch.object(limits, "monotonic", side_effect=[2, 14.001]):
+                read("late")
+            status = self.state()
+            route, = status["routes"]
+            self.assertEqual((route["attempts"],route["retries"],route["successes"]),(4,1,3))
+            row, = status["deliveries"]
+            self.assertEqual(row, dict(workload="restriction", window_start_ms=row["window_start_ms"],
+                                       deadline_ms=12000, valid_on_time=1, late=1, unverified=1))
+            self.assertNotIn("192.0.2.1",str(status))
+            self.assertNotIn("joined",str(status))
+            self.assertEqual(limits.inspect(lambda _: True).deliveries[0].model_dump(), row)
+            with connect() as db:
+                db.execute("""UPDATE read_policy SET traffic=jsonb_set(traffic,
+                    '{deliveries,restriction,window_start_ms}', '0')""")
+            read("fresh")
+            new, = self.state()["deliveries"]
+            self.assertEqual((new["valid_on_time"],new["late"],new["unverified"]),(1,0,0))
+            self.assertGreater(new["window_start_ms"],row["window_start_ms"])
+            self.assertEqual(self.state()["spent"], 5)
+
+    def test_shared_shadow_activity_earns_one_timely_delivery_and_no_credit_for_clipping(self):
+        from polysia import public_sdk, shadow_public
+        from polysia.public_transport import urgent
+        from polysia.shadow_store import POLL_INTERVAL_MS
+
+        attempts = []
+        async def venue(request):
+            attempts.append(request.url.path)
+            clipped = len(attempts) > 1
+            return httpx.Response(200, json=dict(data=[], pagination=dict(
+                has_more=clipped, next_cursor="next" if clipped else None)))
+
+        async def exercise():
+            async with public_sdk.public_client() as client:
+                client._ctx.data._client._transport.transport = httpx.MockTransport(venue)
+                cfg = dict(leader="0x"+"1"*40, policy="hold_to_resolution")
+                with urgent.set(True), public_sdk.current.set((asyncio.get_running_loop(), client)):
+                    results = await asyncio.gather(*(shadow_public.fetch(cfg, 1000, {}) for _ in range(2)))
+                    self.assertTrue(all(not result[1] for result in results))
+                    self.assertEqual(len(attempts),1)
+                    self.assertTrue((await shadow_public.fetch(cfg, 1000, {}))[1])
+        asyncio.run(exercise())
+        status = self.state()
+        self.assertEqual((len(attempts),status["protected_spent"],status["spent"]),(2,2,0))
+        window, = status["deliveries"]
+        self.assertEqual((window["workload"],window["deadline_ms"],window["valid_on_time"],
+                          window["late"],window["unverified"]), ("shadow",POLL_INTERVAL_MS,1,0,1))
+
     def test_physical_retries_pressure_and_sustained_recovery(self):
         calls = []
         async def send(request):

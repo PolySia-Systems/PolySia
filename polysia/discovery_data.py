@@ -12,7 +12,7 @@ from polysia.public_sdk import PublicQuotaExhausted, borrowed, public_client, ru
 from polymarket.errors import PolymarketError, RateLimitError, RequestRejectedError, UnexpectedResponseError, UserInputError
 from pydantic import ValidationError
 
-from polysia import diagnostics
+from polysia import diagnostics, read_limits
 from polysia.errors import Failure, WorkspaceError
 
 
@@ -122,10 +122,15 @@ def _shared_read(key, operation, source, provider, observation, projection, reus
         except TimeoutError:
             observation.result("timeout")
             raise WorkspaceError(Failure.UNAVAILABLE, "This public read is still in progress. Retry shortly.")
+    delivery = read_limits.Acquisition(provider)
     try:
-        with diagnostics.operation("provider", "public_acquisition") as acquisition:
+        with (diagnostics.operation("provider", "public_acquisition") as acquisition,
+              read_limits.acquisition.set(delivery)):
             try:
                 result = _read(key, operation, source, provider, acquisition)
+                delivery.verified = (not result.get("reason") and not result.get("limit_reached")
+                                     and result.get("available") is not False
+                                     and (provider != "market-sample" or (result.get("book") and reusable(result))))
             except WorkspaceError:
                 observation.result(acquisition.reason)
                 raise
@@ -137,6 +142,7 @@ def _shared_read(key, operation, source, provider, observation, projection, reus
     finally:
         with _lock:
             del _flights[flight_key]
+        delivery.record(delivery.outcome())
 
 
 class _AcquisitionUnavailable(WorkspaceError):
@@ -163,7 +169,7 @@ def _read(key, operation, source, provider, observation):
 
     try:
         async def fetch():
-            async with asyncio.timeout(12):
+            async with asyncio.timeout(read_limits.ACQUISITION_MS / 1000):
                 if provider in ("perps", "restriction"):
                     return await operation(None)
                 async with borrowed(sdk_factory.get() or public_client) as client:
