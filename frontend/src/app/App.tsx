@@ -116,7 +116,7 @@ export function App() {
       discovering && intent?.origin === "Comparison"
         ? "comparison-budget"
         : (intent?.market?.anchor ??
-          (intent && trigger instanceof HTMLElement ? trigger.id : undefined))
+          ((intent || operations) && trigger instanceof HTMLElement ? trigger.id : undefined))
     const visit = next(tool, intent ?? target, undefined, anchor)
     if (tool === home) params.delete("tool")
     else params.set("tool", tool)
@@ -157,7 +157,12 @@ export function App() {
       )}
       {(visited.operations || operations) && (
         <Surface active={operations}>
-          <Operations active={operations} openRun={openRun} openShared={openShared} />
+          <Operations
+            active={operations}
+            openRun={openRun}
+            openShared={openShared}
+            wallets={() => navigate("wallets")}
+          />
         </Surface>
       )}
       {!settings.data &&

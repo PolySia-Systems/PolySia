@@ -580,12 +580,16 @@ test("wallet valuation and held positions stay with the original directory", asy
   await expect(page.getByLabel("Watch label")).toHaveValue("Watch 2")
   await check.click()
   await pending.promise
-  rows = [replacement, ...rows.slice(1)]
+  rows = [replacement, ...rows.slice(1).reverse()]
   await page.evaluate(() => {
     window.dispatchEvent(new Event("offline"))
     window.dispatchEvent(new Event("online"))
   })
   await expect(page.getByText("Replacement", { exact: true })).toBeVisible()
+  await expect(page.getByLabel("Watch label")).toHaveValue("Watch 2")
+  await expect(
+    page.getByRole("group", { name: "Watched wallets" }).getByRole("button").last()
+  ).toContainText("Watch 2")
   finish.resolve()
   await expect(page.getByText(/different watch list/)).toBeVisible()
   await expect(page.getByText(/7.50 USDC/)).toHaveCount(0)
@@ -741,6 +745,7 @@ test("staged approval is withdrawn on a different offer or running revision", as
 
 test("application readiness leaves old polls and diagnostic loss visible", async ({ page }) => {
   await signals(page)
+  await page.clock.install()
   const target = "f7292976-8a8b-475b-8440-f8969ad25144"
   const observed = Date.parse("2026-12-15T00:00:00.005Z")
   let lag = 30000,
@@ -796,5 +801,21 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   await expect(summary).toContainText('"telemetry": "degraded"')
   await expect(summary).not.toContainText("PRIVATE-MARKER")
   await expect(summary).not.toContainText(target)
+  // The last poll crosses the three-scan boundary before the next refresh.
+  lag = 25000
+  await button(page, "Refresh status").click()
+  await expect(holder).toContainText("23:59:35.005 UTC")
+  await page.clock.fastForward(6000)
+  await expect(holder).toContainText("Check the gap")
+  degraded = false
+  lag = 1000
+  await button(page, "Refresh status").click()
+  await expect(holder).not.toContainText("Check the gap")
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Application ready")
+  const controls = button(page, "Review controls in Wallets")
+  await controls.click()
+  await expect(button(page, "Connect account")).toBeVisible()
+  await page.goBack()
+  await expect(controls).toBeFocused()
   expect(writes).toBe(0)
 })

@@ -14,7 +14,9 @@ export default function Operations({
   active,
   openRun,
   openShared,
+  wallets,
 }: {
+  wallets: () => void
   active: boolean
   openRun: (id: string) => void
   openShared: (id: string) => void
@@ -123,7 +125,9 @@ export default function Operations({
       <div className="grid grid-cols-[1.4fr_1fr] @max-[48rem]:grid-cols-1 gap-5">
         <div className="grid gap-5 text-sm min-w-0 content-start">
           <Card as="section" className="grid gap-2 p-5">
-            <h2>{health ? "Shadow · Live disabled" : "Mode unverified"}</h2>
+            <h2>
+              {health && !s.health.error && !s.moved ? "Shadow · Live disabled" : "Mode unverified"}
+            </h2>
             <p>
               {s.health.error ? "Last known revision" : "Running revision"} ·{" "}
               <bdi>{health?.release.source_revision?.slice(0, 12) ?? "Unknown"}</bdi>
@@ -148,6 +152,15 @@ export default function Operations({
                 </Collapsible>
               </>
             )}
+            <div className="grid gap-1 border-t pt-2 justify-items-start">
+              <p>
+                Account controls require separate access. Check open commitments before stopping a
+                service.
+              </p>
+              <Button id="account-controls" variant="outline" onClick={wallets}>
+                Review controls in Wallets
+              </Button>
+            </div>
           </Card>
           <section className="grid gap-3">
             <h2>Supervised reading</h2>
@@ -157,7 +170,9 @@ export default function Operations({
                   {slots.occupied} of {slots.limit} reader slots in use
                 </p>
                 <p className="text-muted-foreground">
-                  {utc(slots.observed_ms)} · Pausing entries can leave a reader in use.
+                  {utc(slots.observed_ms)} · Checked {Math.floor((s.readerAge ?? 0) / 1000)} s ago
+                  {s.slots.isFetching && " · Refreshing"} · Pausing entries can leave a reader in
+                  use.
                 </p>
                 {slots.holders.map((h) => (
                   <Button

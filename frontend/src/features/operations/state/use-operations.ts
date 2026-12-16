@@ -134,10 +134,12 @@ export function useOperations(active: boolean) {
   const scoped = !moved && !health.error && !!workspace
   const holderList =
     scoped && !slots.error && slots.data?.workspace === workspace ? slots.data : undefined
+  // Include delivery latency. A stalled refresh cannot keep a previous poll current.
+  const readerAge = holderList && Math.max(0, tick - holderList.requested)
   const unconfirmed = holderList?.holders.filter(
     (holder) =>
       holder.last_poll_ms === null ||
-      holderList.observed_ms - holder.last_poll_ms >= 3 * scanSeconds * 1000
+      holderList.observed_ms - holder.last_poll_ms + (readerAge ?? 0) >= 3 * scanSeconds * 1000
   )
   const degraded = scoped && server?.diagnostic.telemetry === "degraded"
   const evidence = [health, notice, slots, geo].map((query, i) => {
@@ -175,6 +177,7 @@ export function useOperations(active: boolean) {
     geo,
     slots,
     holderList,
+    readerAge,
     unconfirmed,
     degraded,
     scanSeconds,
@@ -230,6 +233,7 @@ export function useOperations(active: boolean) {
           : undefined,
       reader_slots_in_use: holderList?.occupied,
       readers_observed_at: holderList?.observed_ms,
+      readers_elapsed_ms: readerAge === undefined ? undefined : Math.ceil(readerAge),
       worker_progress: "Verify privately on the host",
       evidence,
     },
