@@ -108,8 +108,18 @@ test("ordered research survives a denied save and a committed create with a lost
   await expect(comparison).toContainText(/Offline/)
   await context.setOffline(false)
   await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(true)
-  expect(calls).not.toContain("/api/explore-wallet")
+  expect(calls).not.toContain(operations.exploreWallet.path)
+  // Observe the completed read before enabling interception for the interrupted write.
+  const observation = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === operations.exploreWallet.path
+  )
   await observe.click()
+  const standing = await observation
+  expect(standing.status()).toBe(200)
+  expect(new URL(standing.url()).searchParams.get("address")).toBe(aspen)
+  const source = await standing.json()
+  expect(source.address).toBe(aspen)
+  expect(source.observation_id).toBeTruthy()
   const saveResearch = comparison.getByRole("button", { name: "Save research" })
   const bookmarks = await interrupt(page, "selection", true)
   await saveResearch.click()
@@ -121,9 +131,11 @@ test("ordered research survives a denied save and a committed create with a lost
   expect(bookmarks.length).toBe(1)
   await retryBookmark.click()
   await expect(comparison).toContainText(/Saved research verified/)
-  expect(calls.filter((path) => path === "/api/explore-wallet")).toHaveLength(1)
+  expect(calls.filter((path) => path === operations.exploreWallet.path)).toHaveLength(1)
   expect(bookmarks.length).toBe(2)
+  expect(JSON.parse(bookmarks[0]).observation_id).toBe(source.observation_id)
   const bookmarked = await snapshot(page)
+  expect(bookmarked.selections[0].evidence.observation_id).toBe(source.observation_id)
   expect(bookmarked.selections.map((s) => [s.address, s.revision, s.evidence.address])).toEqual([
     [aspen, 1, aspen],
   ])
