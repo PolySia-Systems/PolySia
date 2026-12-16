@@ -111,7 +111,7 @@ export function Navigation<T extends string>({
       }
       label="Appearance for this tab"
       icon={signs[theme.value]}
-      options={{ workspace: "Use workspace default", ...modes }}
+      options={{ workspace: "Default · " + modes[theme.workspace], ...modes }}
       value={theme.override ?? "workspace"}
       onChange={theme.change}
     />

@@ -179,7 +179,8 @@ test("workspace settings recover before ranking reads and a tab override survive
   await expect(table(page)).toBeVisible()
   await expect(page.locator("html")).toHaveCSS("color-scheme", "light")
   await expect(page.getByRole("combobox", { name: appearance })).toContainText("System")
-  await option(page, appearance, "Use workspace default")
+  await option(page, appearance, "Default · Dark")
+  await expect(page.getByRole("combobox", { name: appearance })).toContainText("Default · Dark")
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark")
   await page.reload()
   await expect(table(page)).toBeVisible()
@@ -188,6 +189,7 @@ test("workspace settings recover before ranking reads and a tab override survive
   mode = "light"
   await page.reload()
   await expect(table(page)).toBeVisible()
+  await expect(page.getByRole("combobox", { name: appearance })).toContainText("Default · Light")
   await expect(page.locator("html")).toHaveCSS("color-scheme", "light")
   expect(writes).toBe(0)
 })

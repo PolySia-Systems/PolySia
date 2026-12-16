@@ -21,11 +21,11 @@ export function useTabAppearance(data: ReturnType<typeof usePreferences>["data"]
     document.documentElement.classList.contains("dark") ? ("dark" as const) : ("light" as const)
   )
   const [override, setOverride] = useState(tabAppearance)
-  const value =
-    override ??
+  const workspace =
     data?.appearance ??
     (document.documentElement.dataset.workspaceAppearance as Appearance | undefined) ??
     "system"
+  const value = override ?? workspace
   useLayoutEffect(() => {
     const media = matchMedia("(prefers-color-scheme: dark)")
     const update = () => {
@@ -40,6 +40,7 @@ export function useTabAppearance(data: ReturnType<typeof usePreferences>["data"]
   }, [value])
   return {
     value,
+    workspace,
     override,
     shown,
     change: (mode: Appearance | "workspace") => {
