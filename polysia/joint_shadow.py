@@ -308,6 +308,7 @@ def _claim(run, cfg, state, member_id, event, book, request):
     if event["side"] == "TICK" and not triggered:
         return "no current protective trigger"
     protective = bool(triggered)
+    copied = not protective or event["side"]=="SELL" and policy==EXIT_ON_LATER_SALE
     if protective:
         event = dict(event, side="SELL")
     sale = event["side"] == "SELL"
@@ -349,7 +350,9 @@ def _claim(run, cfg, state, member_id, event, book, request):
         if lot and (not same_condition(lot.get("condition"),event.get("condition")) or "sales" in lot or "protection" in lot
                     or D(lot["shares"]) != D(lot["acquired_shares"])):
             return "prior reduction requires separate attributable lot evidence"
-    limit, reason = executable_price(event, book, one_sided=depth_model, rules=rules, protective=protective)
+    trigger_bid = lot.get("protection",{}).get("bid",book["bid"]) if protective else None
+    limit, reason = executable_price(event, book, one_sided=depth_model, rules=rules,
+                                     trigger_bid=trigger_bid, copied=copied)
     if protective and (not reason or reason=="executable price outside reviewed guard"):
         # A partial match consumes only filled shares. Every later attempt still needs
         # fresh executable depth for this exact lot and the original reviewed floor.
@@ -408,7 +411,7 @@ def _claim(run, cfg, state, member_id, event, book, request):
             issue = policy_rules.capacity_issue(effective,event.get("condition"),asset,reserve,len(orders),exposure,spent=spent)
             if issue:
                 return issue
-            issue = policy_rules.protection_issue(rules,reserve,size)
+            issue = policy_rules.protection_issue(rules,reserve,size,D(book["tick"]))
             if issue:
                 return issue
         if "asset_cap_usd" in request:

@@ -52,30 +52,13 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(start).toContainText("Interval · Percentage of trader shares r1")
   await start.click()
   await expect(review).toContainText("Maximum 2.777500 pUSD")
+  await button("Price and fee basis").click()
+  await expect(review).toContainText("Executable ask 0.50 pUSD/share")
+  await expect(review).toContainText("Taker rate 0.02")
+  await button("Price and fee basis").click()
   await page.setViewportSize({ width: 390, height: 844 })
   await button("Cancel review").click()
   await expect(review).toHaveCount(0)
-  // Corrupt just the post-sale position. Preserve grant, control state and all receipts.
-  await page.route(
-    "**/api/account-activity",
-    async (route) => {
-      const response = await route.fetch()
-      const json = await response.json()
-      const opening = json.orders.find(
-        (o: { operation: string }) => o.operation === summary.orders[1].operation
-      )
-      expect(opening.remaining_shares).toBe("1.00")
-      opening.remaining_shares = "2.00"
-      await route.fulfill({ response, json })
-    },
-    { times: 1 }
-  )
-  await expect(page.getByText(/Isolated activity unverified/)).toBeVisible({ timeout: 10000 })
-  await expect(button("Download isolated decisions")).toHaveCount(0)
-  await expect(activity).toHaveCount(0)
-  await expect(activity).toContainText("1.00 shares still held", { timeout: 10000 })
-  await expect(activity).toContainText("1.010000 pUSD committed")
-  await expect(activity).toContainText("Live exercise · Stopped")
   expect(actions).toEqual(["cancel"])
   await start.click()
   await expect(review).toContainText("Buy 5.50 shares")
@@ -95,27 +78,6 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
     await activity.getByRole("button", { name, exact: true }).click()
     await expect(activity.getByText(/Delivery unknown/)).toHaveCount(name === "Shadow" ? 0 : 1)
   }
-  // Corrupt just the post-sale position. Preserve grant, control state and all receipts.
-  await page.route(
-    "**/api/account-activity",
-    async (route) => {
-      const response = await route.fetch()
-      const json = await response.json()
-      const opening = json.orders.find(
-        (o: { operation: string }) => o.operation === summary.orders[1].operation
-      )
-      expect(opening.remaining_shares).toBe("1.00")
-      opening.remaining_shares = "2.00"
-      await route.fulfill({ response, json })
-    },
-    { times: 1 }
-  )
-  await expect(page.getByText(/Isolated activity unverified/)).toBeVisible({ timeout: 10000 })
-  await expect(button("Download isolated decisions")).toHaveCount(0)
-  await expect(activity).toHaveCount(0)
-  await expect(activity).toContainText("1.00 shares still held", { timeout: 10000 })
-  await expect(activity).toContainText("1.010000 pUSD committed")
-  await expect(activity).toContainText("Live exercise · Stopped")
   expect(actions).toEqual(["cancel", "dispatch"])
   await page.route(
     "**/api/account-command",

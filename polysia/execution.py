@@ -14,12 +14,12 @@ from pydantic import Field
 from polysia import account_access as access, pricing, strategy_policy as policy
 from polysia.errors import WorkspaceError
 from polysia.foundation import connect, validate_mode
-from polysia.execution_report import ShadowReference, DecisionTrace, traces
+from polysia.execution_report import ShadowReference, DecisionTrace, PriceBasis, price_basis, traces
 from polysia.public_identity import condition_key, compatible_outcome, market_facts, same_condition, token_id
 from polysia.preview import terms_id
 from polysia.research import Address, DraftInput, Identifier, Name, ObservationId, SavedRevision, Strict
 from polysia.shadow_store import control_stamp
-from polysia.shadow_evidence import SourceTrade, TwoSidedBook
+from polysia.shadow_evidence import SourceClock, SourceTrade, TwoSidedBook
 
 
 class Withheld(ValueError):
@@ -62,7 +62,7 @@ class Venue(Strict):
     route_expires_ms: int
     status: Literal["open","closed","cancel_only","post_only","unknown","suspended"]
     book: TwoSidedBook
-    signal: SourceTrade
+    signal: SourceTrade | SourceClock
     fee_rate: access.Money | None
     cash_min: access.Money
     earliest_ms: int
@@ -228,14 +228,18 @@ def reduction(db,subject,grant,draft_id,opening,venue,private,event,book,others,
             "Reconcile every outstanding order on this position")
     draft = opened["terms"]
     original = opened["venue"]["signal"]
-    require(event["side"]=="SELL" and event["leader"]==original["leader"]
+    sale = event["side"]=="SELL"
+    require((sale or event["side"]=="TICK" and not any(k in event for k in ("price","shares","payout")))
+            and not event.get("unsupported") and not event.get("book_issue")
+            and event["source_ms"]<=event["received_ms"] and event["leader"]==original["leader"]
             and same_condition(event["condition"],opened["condition"]) and event["outcome_index"]==original["outcome_index"]
             and event["source_ms"]>original.get("source_until_ms",original["source_ms"])
             and venue.latest_ms-event["source_ms"]<=pricing.MAX_DELAY_MS,"Unverified exit source")
-    try:
-        policy.source_terms(event)
-    except ValueError as exc:
-        raise Withheld(str(exc)) from exc
+    if sale:
+        try:
+            policy.source_terms(event)
+        except ValueError as exc:
+            raise Withheld(str(exc)) from exc
     inventory = {h.asset:D(h.shares) for h in positions.holdings}
     acquired = reduced = cost = D(0)
     exits = []
@@ -256,9 +260,16 @@ def reduction(db,subject,grant,draft_id,opening,venue,private,event,book,others,
             "Missing position, outside order or unverified inventory change")
     rules = draft.get("rules",{})
     bid = D(book["bid"])
-    trigger = next((a["exit_reason"] for a in exits if a["protective"]),None)
-    trigger = trigger or policy.trigger(rules,cost,acquired,bid)
-    require(trigger or draft["policy"]==policy.EXIT_ON_LATER_SALE,"No authorized reduction trigger")
+    # A reservation is durable. A preview is not an instruction. Reuse an
+    # authorized trigger even if its first IOC was withheld or only partly filled.
+    prior_trigger = db.execute("""SELECT approved FROM execution_intents i JOIN execution_events e
+        ON e.intent=i.id AND e.evidence->>'kind'='approved'
+        WHERE i.wallet=%s AND approved->>'opening'=%s AND approved->>'protective'='true'
+        ORDER BY e.seq LIMIT 1""",(subject.wallet,opening)).fetchone()
+    trigger = prior_trigger[0]["exit_reason"] if prior_trigger else policy.trigger(rules,cost,acquired,bid)
+    trigger_bid = prior_trigger[0]["venue"]["book"]["bid"] if prior_trigger else book["bid"] if trigger else None
+    copied = sale and draft["policy"]==policy.EXIT_ON_LATER_SALE
+    require(trigger or copied,"No authorized reduction trigger")
     size = residual
     if not trigger and rules.get("fraction_sold"):
         history = sorted([a["venue"]["signal"] for a in exits]+[event],key=lambda e:e["source_ms"])
@@ -269,8 +280,8 @@ def reduction(db,subject,grant,draft_id,opening,venue,private,event,book,others,
         except ValueError as exc:
             raise Withheld(str(exc)) from exc
         size = min(residual,target-reduced)
-    limit,issue = pricing.executable_price(dict(event,received_ms=venue.latest_ms),book,one_sided=True,
-                                           rules=rules,protective=bool(trigger))
+    limit,issue = pricing.executable_price(dict(event,side="SELL",received_ms=venue.latest_ms),book,
+                                           one_sided=True,rules=rules,trigger_bid=trigger_bid,copied=copied)
     require(not issue,str(issue))
     if prior:
         limit = max(limit,D(prior["order"]["limit"]))
@@ -290,7 +301,7 @@ def reduction(db,subject,grant,draft_id,opening,venue,private,event,book,others,
                 reserve="0",max_fee=stamp(charge),currency="pUSD",available=funds.available,
                 cash=funds.source.cash,account_version=snapshot.revision,reflected="0",
                 external_reserve=funds.source.reserved,grant_revision=owner.operation,window=None,
-                opening=opening,protective=bool(trigger),exit_reason=trigger or "later leader sale",
+                opening=opening,protective=bool(trigger),trigger_bid=trigger_bid,exit_reason=trigger or "later leader sale",
                 owned=stamp(residual))
 
 
@@ -387,7 +398,7 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
             "Intersecting account limit")
     require(sum((D(row[-1]["max_fee"]) for row in others),D(0))+charge<=D(grant.fees),"Fee allowance")
     issue = policy.capacity_issue(rules,event["condition"],asset,debit,len(run),exposure,spent=spent)
-    issue = issue or policy.protection_issue(rules,debit,size)
+    issue = issue or policy.protection_issue(rules,debit,size,D(book["tick"]))
     require(not issue,issue)
     order = dict(id=prior["order"]["id"] if prior else identity or str(uuid4()), asset=asset, side="BUY", size=stamp(size),
                  limit=stamp(limit), book=book, book_model="L2_MBP")
@@ -463,7 +474,7 @@ class FinalAdmission:
             require(intent==approved["order"]==fresh["order"] and D(size)==D(intent["size"])
                     and D(price)==D(intent["limit"]),"Normalized order changed")
             expected = approved["venue"]
-            require(all(fresh.get(k)==approved.get(k) for k in ("opening","owned","exit_reason","protective"))
+            require(all(fresh.get(k)==approved.get(k) for k in ("opening","owned","exit_reason","protective","trigger_bid"))
                     and all(fresh[k]==approved[k] for k in ("mandate","terms_id","revision","control","generation","reserve",
                                                                   "max_fee","grant_revision","window","available","account_version","reflected","external_reserve"))
                     and market_facts(fresh["venue"]["signal"])==market_facts(expected["signal"])
@@ -748,6 +759,7 @@ class Exercise(Strict):
 
 
 class ProposedOrder(Exercise):
+    basis: PriceBasis
     side: Literal["BUY","SELL"]
     exit_reason: str | None
     name: Name
@@ -883,7 +895,7 @@ class Activity(access.Subject):
 
 def proposal(db,a):
     venue = a["venue"]
-    return dict(opening=a.get("opening"),side=a["order"]["side"],exit_reason=a.get("exit_reason"),
+    return dict(basis=price_basis(a),opening=a.get("opening"),side=a["order"]["side"],exit_reason=a.get("exit_reason"),
                 subject=a["subject"],draft=a["draft"],revision=a["revision"],terms_id=a["terms_id"],
                 operation=a["order"]["id"],name=a["terms"]["name"],leader=a["terms"]["address"],
                 asset=a["order"]["asset"],amount=a["reserve"],quantity=a["order"]["size"],

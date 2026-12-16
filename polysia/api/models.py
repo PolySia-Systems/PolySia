@@ -437,6 +437,8 @@ class WorkedWindow(Strict):
 
 
 class ExampleDecision(Strict):
+    stop_bid: str | None
+    profit_bid: str | None
     status: Literal["copy","skip","unknown"]
     debit: str | None
     reason: str

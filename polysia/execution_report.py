@@ -38,6 +38,37 @@ class RevisionLink(Strict):
     change: Literal["resolution", "void"]
 
 
+class PriceBasis(Strict):
+    source_kind: Literal["BUY","SELL","TICK"]
+    source_gross: str | None
+    source_shares: str | None
+    reference: Money
+    book_ms: int
+    tick: Money
+    adverse_cents: str | None
+    slippage_cents: str
+    taker_rate: Money
+    trigger_bid: Money | None
+
+
+def price_basis(approval):
+    from polysia.strategy_policy import source_terms
+    venue = approval["venue"]
+    signal,book = venue["signal"],venue["book"]
+    rules = approval["terms"].get("rules",{})
+    side = approval["order"]["side"]
+    gross = shares = None
+    if signal["side"]!="TICK":
+        size,value = source_terms(signal)
+        gross,shares = format(value,"f"),format(size,"f")
+    copied = side=="BUY" or signal["side"]=="SELL" and approval["terms"]["policy"]=="exit_on_later_sale"
+    return PriceBasis(source_kind=signal["side"],source_gross=gross,source_shares=shares,
+                      reference=book["ask" if side=="BUY" else "bid"],book_ms=book["source_ms"],
+                      tick=book["tick"],adverse_cents=rules.get("adverse_cents","0") if copied else None,
+                      slippage_cents=rules.get("slippage_cents","0"),taker_rate=venue["fee_rate"],
+                      trigger_bid=approval.get("trigger_bid"))
+
+
 class DecisionTrace(Strict):
     condition: str
     outcome_index: int

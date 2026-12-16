@@ -59,7 +59,7 @@ def timestamp(value):
     return value
 
 
-def executable_price(event, book, *, one_sided, rules=None, protective=False):
+def executable_price(event, book, *, one_sided, rules=None, trigger_bid=None, copied=True):
     side, when = event["side"], event["received_ms"]
     if not book or not (
         event["source_ms"] <= book["received_ms"] <= when
@@ -96,7 +96,7 @@ def executable_price(event, book, *, one_sided, rules=None, protective=False):
         if side == "BUY" and not D(rules.get("price_min","0")) <= reference <= D(rules.get("price_max","1")):
             return None, "follower ask outside inclusive entry band"
         try:
-            bound = price_bound(rules, event, reference, tick, protective=protective)
+            bound = price_bound(rules, event, reference, tick, trigger_bid=trigger_bid, copied=copied)
         except ValueError as exc:
             return None, str(exc)
         if side == "BUY" and bound < reference or side == "SELL" and bound > reference:

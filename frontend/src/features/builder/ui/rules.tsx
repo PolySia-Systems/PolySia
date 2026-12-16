@@ -501,11 +501,45 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                     />
                   )}
                   {fields(exits)}
+                  {(r.stop_loss || r.take_profit) && (
+                    <div
+                      className="grid gap-1 border-s-2 border-primary ps-3 text-sm tabular-nums"
+                      role="group"
+                      aria-label="Illustrative exit levels"
+                    >
+                      <strong>Bid triggers · 11-share example</strong>
+                      {s.example.data?.decision.stop_bid || s.example.data?.decision.profit_bid ? (
+                        <>
+                          {s.example.data.decision.stop_bid && (
+                            <p>
+                              Stop loss at or below {s.example.data.decision.stop_bid} USD/share
+                            </p>
+                          )}
+                          {s.example.data.decision.profit_bid && (
+                            <p>
+                              Take profit at or above {s.example.data.decision.profit_bid} USD/share
+                            </p>
+                          )}
+                          <p className="text-caption text-muted-foreground">
+                            Assumes a full fill at {s.example.data.price} USD plus the entry fee.
+                            Bid step 0.01 USD. Exit fees reduce proceeds.
+                          </p>
+                        </>
+                      ) : (
+                        <p>
+                          {s.example.isFetching
+                            ? "Checking bid levels…"
+                            : "No verified entry cost for these inputs."}
+                        </p>
+                      )}
+                    </div>
+                  )}
                   <FieldDescription>
                     Use a positive percentage below 100 and a sell floor for either trigger. Compare
                     the fresh bid to your cost including entry fees. A trigger requests the
                     remaining shares. Depth, fees and monitoring gaps can change or prevent a fill.
-                    Simultaneous exits never add together.
+                    A partial fill retains the first trigger’s price guard. Simultaneous exits never
+                    add together.
                   </FieldDescription>
                 </CollapsibleContent>
               </Collapsible>{" "}

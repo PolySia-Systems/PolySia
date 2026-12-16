@@ -269,9 +269,11 @@ class Execution(TestCase):
         reply["fills"][0].update(state="confirmed",balance_verified=True)
         run.reconcile(p,s,key)
         run.control(p,s,ref(),1,"pause")
-        def offer(bid,delay):
+        def offer(bid,delay,*,sale=False):
             when = START+300000+delay
-            signal = dict(action(when),side="SELL",leader=self.leader,id=ref(),price=bid,outcome_index=0)
+            signal = dict(action(when),side="SELL" if sale else "TICK",leader=self.leader,id=ref(),price=bid,outcome_index=0)
+            if not sale:
+                del signal["price"],signal["shares"]
             p.venue = observation(p,self.leader,signal=signal,earliest_ms=when+60,latest_ms=when+65,
                 expires_ms=when+4000,route_expires_ms=when+20000,cash_min="0",
                 book=dict(ask="0.50",bid=bid,bid_size="1",ask_size="20",tick="0.01",minimum="1",
@@ -286,9 +288,15 @@ class Execution(TestCase):
         offer("0.34",150)
         with self.assertRaises(run.Withheld):
             review()
+        offer("0.49",180)
+        with self.assertRaises(run.Withheld):
+            review()
         offer("0.44",200)
         quote = review()
         self.assertEqual((quote.side,quote.quantity,quote.exit_reason),("SELL","2.00","stop loss"))
+        self.assertEqual((quote.basis.source_kind,quote.basis.trigger_bid),("TICK","0.44"))
+        self.assertIsNone(quote.basis.source_gross)
+        self.assertIsNone(quote.basis.adverse_cents)
         command = run.Approval(**quote.model_dump(include=set(run.Exercise.model_fields)),
                                review=quote.review,action="reduce")
         p.lost = True
@@ -312,8 +320,15 @@ class Execution(TestCase):
         summary = run.inspect(p,s,activity=True)
         self.assertEqual(D(next(o for o in summary.orders if o.operation==key).remaining_shares),1)
         self.assertEqual(summary.orders[0].fills[0].side,"SELL")
+        # No leader trade occurred. A recovered bid does not erase the request or
+        # relax its original zero slippage guard after a restart.
+        offer("0.43",400)
+        with self.assertRaises(run.Withheld):
+            review()
+        offer("0.49",500,sale=True)
         next_exit = review()
         self.assertEqual((D(next_exit.quantity),next_exit.exit_reason),(1,"stop loss"))
+        self.assertEqual((next_exit.basis.reference,next_exit.basis.trigger_bid),("0.49","0.44"))
         # Sale proceeds must never cancel out a local debit in an increase check.
         with connect() as db:
             rows,ledger = run.usage(db,s.wallet)

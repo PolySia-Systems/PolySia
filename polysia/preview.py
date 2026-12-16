@@ -67,8 +67,17 @@ def example_decision(plan, row, start_ms, price):
     buy = dict(side="BUY",condition=condition,asset="1",outcome_index=0,price=str(price),
                shares=row["leader_shares"],source_ms=when,received_ms=when,complete=True,
                clock="recorded",market=evidence)
+    levels = {}
+    if not row["skip"]:
+        # This illustration always has a finite decimal per-share basis.
+        for name,level in policy.trigger_levels(rules,D(row["target_cost"]),D(row["target"])).items():
+            value = D(level.numerator)/level.denominator
+            if value!=level:
+                raise ValueError("An exact illustration requires a finite per-share basis")
+            levels[name] = format(value,"f")
     def answer(status,reason,debit):
-        return dict(status=status,reason=reason,debit=debit,source_ms=when,dispatch_ms=when)
+        return dict(status=status,reason=reason,debit=debit,source_ms=when,dispatch_ms=when,
+                    stop_bid=levels.get("stop_loss"),profit_bid=levels.get("take_profit"))
     def skip(reason):
         return answer("skip",reason,"0")
 
@@ -94,7 +103,7 @@ def example_decision(plan, row, start_ms, price):
     issue = policy.capacity_issue(rules,condition,"1",debit,0,[],spent=D(0))
     if issue:
         return skip(issue)
-    issue = policy.protection_issue(rules,debit,D(row["target"]))
+    issue = policy.protection_issue(rules,debit,D(row["target"]),D("0.01"))
     if issue:
         return skip(issue)
     if missing:

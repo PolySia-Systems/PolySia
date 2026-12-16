@@ -498,6 +498,14 @@ class JointReplay(unittest.TestCase):
         self.assertEqual(D(done["members"][key]["lots"]["YES01"]["shares"]),0)
         self.assertTrue(done["members"][key]["paused"])
 
+        # Keep the first trigger bid, even when the absolute floor alone would allow 0.43.
+        run = reviewed(joint.create,uuid4(),members,"10",START,[buy,tick("stop",600,"0.44"),
+                         tick("under",700,"0.43"),tick("rebound",800,"0.49")])
+        done = self.complete(run)["state"]
+        sales = [r for r in done["journal"] if r["kind"]=="matched" and r["order"]["side"]=="SELL"]
+        self.assertEqual([r["source_id"] for r in sales],["stop","rebound"])
+        self.assertEqual(D(done["members"][key]["lots"]["YES01"]["shares"]),0)
+
     def test_partial_buy_depletes_depth_and_restarted_sale_reconciles(self):
         members = self.drafts(policies=("exit_on_later_sale",) * 2, entry="5.00")
         market = dict(condition="0x" + "3" * 64, outcome_index=1)

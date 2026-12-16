@@ -3451,6 +3451,17 @@
             "title": "Dispatch Ms",
             "type": "integer"
           },
+          "profit_bid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit Bid"
+          },
           "reason": {
             "title": "Reason",
             "type": "string"
@@ -3467,9 +3478,22 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "stop_bid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Bid"
           }
         },
         "required": [
+          "stop_bid",
+          "profit_bid",
           "status",
           "debit",
           "reason",
@@ -4855,6 +4879,9 @@
             "title": "Available",
             "type": "string"
           },
+          "basis": {
+            "$ref": "#/components/schemas/PriceBasis"
+          },
           "cancelled_by": {
             "anyOf": [
               {
@@ -5057,6 +5084,7 @@
           "revision",
           "terms_id",
           "operation",
+          "basis",
           "side",
           "exit_reason",
           "name",
@@ -5700,6 +5728,102 @@
         "title": "Preview",
         "type": "object"
       },
+      "PriceBasis": {
+        "additionalProperties": false,
+        "properties": {
+          "adverse_cents": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adverse Cents"
+          },
+          "book_ms": {
+            "title": "Book Ms",
+            "type": "integer"
+          },
+          "reference": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Reference",
+            "type": "string"
+          },
+          "slippage_cents": {
+            "title": "Slippage Cents",
+            "type": "string"
+          },
+          "source_gross": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Gross"
+          },
+          "source_kind": {
+            "enum": [
+              "BUY",
+              "SELL",
+              "TICK"
+            ],
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "source_shares": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Shares"
+          },
+          "taker_rate": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Taker Rate",
+            "type": "string"
+          },
+          "tick": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Tick",
+            "type": "string"
+          },
+          "trigger_bid": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger Bid"
+          }
+        },
+        "required": [
+          "source_kind",
+          "source_gross",
+          "source_shares",
+          "reference",
+          "book_ms",
+          "tick",
+          "adverse_cents",
+          "slippage_cents",
+          "taker_rate",
+          "trigger_bid"
+        ],
+        "title": "PriceBasis",
+        "type": "object"
+      },
       "Problem": {
         "additionalProperties": false,
         "properties": {
@@ -5791,6 +5915,9 @@
             "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
             "title": "Available",
             "type": "string"
+          },
+          "basis": {
+            "$ref": "#/components/schemas/PriceBasis"
           },
           "control": {
             "exclusiveMinimum": 0.0,
@@ -5904,6 +6031,7 @@
           "revision",
           "terms_id",
           "operation",
+          "basis",
           "side",
           "exit_reason",
           "name",
@@ -15192,9 +15320,11 @@
       "decision": {
         "debit": "4.999500",
         "dispatch_ms": 1797315240000,
+        "profit_bid": null,
         "reason": "First eligible buy in an empty account",
         "source_ms": 1797315240000,
-        "status": "copy"
+        "status": "copy",
+        "stop_bid": null
       },
       "examples": [
         {

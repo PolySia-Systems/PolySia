@@ -25,6 +25,37 @@ const states = {
 }
 
 type AccountActivity = NonNullable<ReturnType<typeof useActivityRead>["data"]>
+function PriceEvidence({
+  order,
+}: {
+  order: Pick<AccountActivity["orders"][number], "basis" | "side" | "source_ms">
+}) {
+  const { basis: b } = order
+  return (
+    <div className="grid gap-1 text-sm tabular-nums">
+      {b.source_kind === "TICK" ? (
+        <p>Protective bid observation · {utc(order.source_ms)}</p>
+      ) : (
+        <p>
+          Trader {b.source_kind === "BUY" ? "buy" : "sale"} · {b.source_gross} pUSD before fees for{" "}
+          {b.source_shares} shares · {utc(order.source_ms)}
+        </p>
+      )}
+      <p>
+        Executable {order.side === "BUY" ? "ask" : "bid"} {b.reference} pUSD/share ·{" "}
+        {utc(b.book_ms)}
+      </p>
+      {b.trigger_bid && <p>Original trigger bid {b.trigger_bid} pUSD/share</p>}
+      <p>
+        {b.adverse_cents !== null && <>Adverse movement {b.adverse_cents}¢ · </>}Slippage{" "}
+        {b.slippage_cents}¢ per share
+      </p>
+      <p>
+        Tick {b.tick} pUSD · Taker rate {b.taker_rate} × price × (1 − price) per share
+      </p>
+    </div>
+  )
+}
 function Comparison({ order }: { order: AccountActivity["orders"][number] }) {
   const { comparison: shadow, reference_missing, depth } = order.trace
   if (reference_missing)
@@ -268,9 +299,8 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                     <p>
                       Draft {order.draft} · Asset {order.asset}
                     </p>
-                    <p>
-                      Source {utc(order.source_ms)} · Intent {order.operation}
-                    </p>
+                    <p>Intent {order.operation}</p>
+                    <PriceEvidence order={order} />
                     <p>
                       Condition {order.trace.condition} · Outcome {order.trace.outcome_index}
                     </p>
@@ -331,7 +361,7 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
             {view.error && <Alert>{view.error.message}</Alert>}
             {review ? (
               <div
-                className="grid gap-2 p-4 rounded-xl border"
+                className="grid gap-2 p-4 rounded-control border"
                 role="region"
                 ref={focus.actions}
                 aria-label="Isolated order review"
@@ -352,6 +382,12 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                 <p>
                   Available {review.available} pUSD · Simulated cutoff {utc(review.expires_ms)}
                 </p>
+                <Collapsible>
+                  <CollapsibleTrigger>Price and fee basis</CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <PriceEvidence order={review} />
+                  </CollapsibleContent>
+                </Collapsible>
                 <p>One immediate order. Partial fills are possible. Real trading stays disabled.</p>
                 <Button onKeyDown={focus.onKeyDown} disabled={busy} onClick={view.submit}>
                   {review.side === "SELL"
@@ -395,6 +431,7 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                 orders: data.orders.map(
                   ({
                     operation,
+                    basis,
                     draft,
                     revision,
                     terms_id,
@@ -413,6 +450,7 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                     trace,
                   }) => ({
                     operation,
+                    basis,
                     draft,
                     revision,
                     terms_id,

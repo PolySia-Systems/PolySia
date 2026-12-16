@@ -156,14 +156,18 @@ def entry_issue(rules, event, earliest, latest, *, schedule=None):
         return "leader price outside inclusive entry band"
 
 
-def price_bound(rules, event, reference, tick, *, protective=False):
+def price_bound(rules, event, reference, tick, *, trigger_bid=None, copied=True):
     """Keep the original executable reference through refresh and final normalization."""
     buy = event["side"] == "BUY"
     slip = D(rules.get("slippage_cents","0")) / 100
     adverse = D(rules.get("adverse_cents","0")) / 100
     limit = min(D(rules.get("price_max","1")), reference+slip) if buy else max(
         D(rules.get("sell_floor","0")), reference-slip)
-    if not protective:
+    if trigger_bid is not None:
+        # A partial sale is still the original request. A later bid can tighten
+        # its floor, never widen slippage from the bid that first triggered it.
+        limit = max(limit, D(trigger_bid)-slip)
+    if copied:
         shares, gross = source_terms(event)
         leader = Fraction(gross)/Fraction(shares)
         limit = min(Fraction(limit), leader+Fraction(adverse)) if buy else max(
@@ -207,18 +211,30 @@ def reduction_target(original, sales, step):
     return ((Fraction(original)-remaining)//Fraction(step))*step
 
 
-def protection_issue(rules, reserve, size):
-    if (rules.get("take_profit") and reserve*(100+D(rules["take_profit"])) >= size*100
-            or rules.get("stop_loss") and reserve*(100-D(rules["stop_loss"])) < size*D(rules["sell_floor"])*100):
-        return "protective threshold cannot be reached within approved prices"
+def trigger_levels(rules, cost, shares):
+    """Exact gross bids at the entry cost basis, before exit costs."""
+    if shares <= 0 or cost <= 0:
+        return {}
+    base = Fraction(cost) / Fraction(shares)
+    return {name:base*(100 + sign*Fraction(rules[name]))/100
+            for name,sign in (("stop_loss",-1),("take_profit",1)) if name in rules}
+
+
+def protection_issue(rules, reserve, size, tick):
+    for name,value in trigger_levels(rules,reserve,size).items():
+        steps = value / Fraction(tick)
+        # A legal bid must be able to activate protection within the reviewed floor.
+        index = steps.numerator//steps.denominator if name=="stop_loss" else -(-steps.numerator//steps.denominator)
+        bid = tick*index
+        if not D(rules["sell_floor"]) <= bid < 1:
+            return "protective threshold cannot be reached within approved prices"
 
 
 def trigger(rules, cost, shares, bid):
-    if shares <= 0 or cost <= 0:
-        return None
-    if "stop_loss" in rules and bid*shares*100 <= cost*(100-D(rules["stop_loss"])):
+    levels = trigger_levels(rules,cost,shares)
+    if "stop_loss" in levels and bid <= levels["stop_loss"]:
         return "stop loss"
-    if "take_profit" in rules and bid*shares*100 >= cost*(100+D(rules["take_profit"])):
+    if "take_profit" in levels and bid >= levels["take_profit"]:
         return "take profit"
 
 
