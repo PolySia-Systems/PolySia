@@ -194,30 +194,31 @@ export async function readBack(client: QueryClient) {
     throw new ReadError("No current server read. Check the saved record again.")
   return data
 }
+function publishReceipt(
+  client: QueryClient,
+  apply: (current: ResearchWorkspace) => ResearchWorkspace
+) {
+  // A manual cache write clears the query error. Only a verified full read can
+  // restore trust in the other records. Both callers already reconcile on failure.
+  const state = client.getQueryState(workspaceQuery.queryKey)
+  if (state?.status !== "success" || !state.data)
+    throw new ReadError("Workspace needs a verified read.")
+  const data = checkSnapshot(client, apply(state.data), state.data)
+  return client.setQueryData(workspaceQuery.queryKey, data)!
+}
 export function publishPreferences(client: QueryClient, value: Defaults) {
-  const data = client.setQueryData<ResearchWorkspace>(
-    queryKey,
-    (old) =>
-      old &&
-      checkSnapshot(
-        client,
-        { ...old, period: value.period, preferences: value.preferences, revision: value.revision },
-        old
-      )
-  )
-  if (!data) throw new ReadError("Workspace unavailable.")
+  const data = publishReceipt(client, (current) => ({
+    ...current,
+    period: value.period,
+    preferences: value.preferences,
+    revision: value.revision,
+  }))
   return { period: data.period, preferences: data.preferences, revision: data.revision }
 }
 export function publishDraft(client: QueryClient, draft: Stored) {
-  const data = client.setQueryData<ResearchWorkspace>(
-    queryKey,
-    (old) =>
-      old &&
-      checkSnapshot(
-        client,
-        { ...old, drafts: [draft, ...old.drafts.filter((d) => d.id !== draft.id)] },
-        old
-      )
-  )
-  return data?.drafts.find((d) => d.id === draft.id)
+  const data = publishReceipt(client, (current) => ({
+    ...current,
+    drafts: [draft, ...current.drafts.filter((d) => d.id !== draft.id)],
+  }))
+  return data.drafts.find((d) => d.id === draft.id)
 }

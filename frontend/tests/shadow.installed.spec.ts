@@ -331,6 +331,26 @@ test("a restored snapshot without the linked run cannot turn a review into a new
   const recovery = page.getByRole("link", { name: "open Builder in a fresh tab" })
   await expect(recovery).toBeFocused()
   await expect(recovery).toBeInViewport()
+  // A scoped settings receipt cannot verify an unrelated draft or its missing run.
+  await page.route("**/api/settings", (route) => {
+    const body = route.request().postDataJSON()
+    return route.fulfill({ json: { ...body, revision: body.revision + 1 } })
+  })
+  const menu = page.getByRole("button", { name: /Workspace menu/ })
+  await menu.click()
+  await button("Settings").click()
+  const zone = page.getByLabel("Time zone · IANA")
+  await zone.fill((await zone.inputValue()) === "UTC" ? "Europe/Helsinki" : "UTC")
+  await button("Save defaults").click()
+  await expect(page.getByText(/Save unconfirmed/)).toBeVisible()
+  await menu.click()
+  await button("Builder").click()
+  await expect(recovery).toBeVisible()
+  await expect(name).toHaveValue("Retained local edit")
+  await expect(find).toHaveCount(0)
+  await expect(button("Create Shadow simulation")).toHaveCount(0)
+  await expect(button("Retry same draft")).toHaveCount(0)
+  await expect(button("Save inactive draft")).toBeDisabled()
   const opened = page.context().waitForEvent("page")
   await recovery.press("Enter")
   const fresh = await opened
@@ -342,7 +362,7 @@ test("a restored snapshot without the linked run cannot turn a review into a new
   await expect(recovery).toBeFocused()
   await expect(recovery).toBeInViewport()
   await expect(name).toHaveValue("Retained local edit")
-  expect(writes).toEqual(["/api/preview", "/api/draft", "/api/preview"])
+  expect(writes).toEqual(["/api/preview", "/api/draft", "/api/preview", "/api/settings"])
 })
 
 test("saved work, frozen cash decision and both interrupted activations", async ({ page }) => {
