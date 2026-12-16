@@ -58,8 +58,14 @@ def competing_research(channel):
                 return httpx.Response(200, json=[])
 
             transport = Metered(httpx.MockTransport(send), "data", None)
-            asyncio.run(transport.handle_async_request(httpx.Request("GET", "https://fixture.invalid/")))
-            return super().list_trader_leaderboard(**kwargs)
+            page = super().list_trader_leaderboard(**kwargs)
+
+            class Query:
+                async def first_page(self):
+                    await transport.handle_async_request(httpx.Request("GET", "https://fixture.invalid/"))
+                    return await page.first_page()
+
+            return Query()
 
     with TestClient(application(provider=Blocked), base_url="http://localhost") as client, ThreadPoolExecutor(5) as pool:
         def board(period, category="overall"):
