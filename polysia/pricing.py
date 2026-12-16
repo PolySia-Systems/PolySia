@@ -109,23 +109,26 @@ def executable_price(event, book, *, one_sided, rules=None, protective=False):
     return limit, None
 
 
-def fixed_entry(cap, limit):
-    size = (cap / (limit * (1 + FEE_RATE))).quantize(CENT, rounding=ROUND_DOWN)
-    reserve = size * limit + fee(size * limit)
+def fixed_entry(cap, limit, *, rate=FEE_RATE):
+    def cost(size):
+        gross = size * limit
+        return gross + (gross*rate).quantize(MICRO,rounding=ROUND_CEILING)
+    size = (cap / (limit * (1 + rate))).quantize(CENT, rounding=ROUND_DOWN)
+    reserve = cost(size)
     if reserve > cap:
         size -= CENT
-        reserve = size * limit + fee(size * limit)
+        reserve = cost(size)
     return size, reserve
 
 
-def entry_target(sizing, cap, price, minimum, shares, available):
+def entry_target(sizing, cap, price, minimum, shares, available, *, rate=FEE_RATE, cash_min=D(0)):
     """Shadow IOC. The modeled venue has a share minimum and no cash minimum."""
     mode = sizing["mode"] if sizing is not None else "fixed"
     if mode == "fixed":
-        size, debit = fixed_entry(cap, price)
+        size, debit = fixed_entry(cap, price, rate=rate)
     else:
         if mode == "minimum":
-            size = minimum.quantize(CENT, rounding=ROUND_CEILING)
+            size = max(minimum, cash_min/price).quantize(CENT, rounding=ROUND_CEILING)
         elif mode in ("percentage", "mirror"):
             if shares is None:
                 return None, None, "missing verified leader quantity"
@@ -139,9 +142,11 @@ def entry_target(sizing, cap, price, minimum, shares, available):
                 return None, None, "leader quantity cannot be represented exactly"
         else:
             raise ValueError("Unknown copy size")
-        debit = size * price + fee(size * price)
+        debit = size * price + (size * price * rate).quantize(MICRO,rounding=ROUND_CEILING)
     if size < minimum:
         reason = "rounded size below market minimum"
+    elif size * price < cash_min:
+        reason = "below venue principal minimum"
     elif mode != "fixed" and size > MAX_AMOUNT:
         reason = "target exceeds supported share quantity"
     elif debit > cap:

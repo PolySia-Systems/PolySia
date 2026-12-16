@@ -32,7 +32,9 @@ AGENT_FILES = ("ops.py", "workspace.py", "release_update.py")
 QUIET = """SELECT NOT EXISTS(SELECT FROM shadow_runs WHERE state->>'supervised' = 'true'
 OR state->>'pending' IS NOT NULL OR state->>'poll_token' IS NOT NULL)
 AND NOT EXISTS(SELECT FROM shadow_shared_accounts WHERE state->>'pending' IS NOT NULL
-OR state->>'supervised' = 'true' OR state->>'poll_token' IS NOT NULL)"""
+OR state->>'supervised' = 'true' OR state->>'poll_token' IS NOT NULL)
+AND NOT EXISTS(SELECT FROM execution_accounts WHERE NOT stopped)
+AND NOT EXISTS(SELECT FROM execution_intents WHERE status NOT IN ('closed','withheld'))"""
 
 
 class UpdateError(Exception):

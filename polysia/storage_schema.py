@@ -2,7 +2,7 @@
 
 from polysia.strategy_policy import EXIT_POLICIES
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 STRATEGY_CONSTRAINT = f"""
 EXISTS (SELECT FROM pg_constraint
@@ -14,6 +14,12 @@ EXISTS (SELECT FROM pg_constraint
 # Match the columns used by installed workspace queries. Readiness inspects
 # PostgreSQL's catalog only, without scanning any workspace or financial rows.
 REQUIRED_COLUMNS = {
+    "execution_accounts": dict(wallet="text", lifetime="uuid", owner_ref="text", revision="bigint", policy="jsonb",
+                               paused="boolean", generation="bigint", stopped="boolean"),
+    "execution_intents": dict(id="uuid", wallet="text", draft="uuid", source_action="text", status="text",
+                              reserve="numeric(24,6)", approved="jsonb"),
+    "execution_events": dict(seq="bigint", wallet="text", intent="uuid", reference="text",
+                             booked_at="timestamp with time zone", evidence="jsonb"),
     "account_access": dict(operation="uuid", lifetime="uuid", wallet="text", actor="text", evidence="jsonb"),
     "read_policy": dict(singleton="boolean", revision="integer", caps="jsonb", traffic="jsonb", held="boolean"),
     "read_changes": dict(reference="uuid", revision="integer", evidence="jsonb"),
@@ -41,6 +47,11 @@ REQUIRED_COLUMNS = {
 
 # Keys used by workspace upserts, single-row lookups, replay ordering and deduplication.
 REQUIRED_KEYS = {
+    ("execution_accounts", ("wallet",)),
+    ("execution_intents", ("id",)),
+    ("execution_intents", ("draft","source_action","wallet")),
+    ("execution_events", ("seq",)),
+    ("execution_events", ("reference","wallet")),
     ("account_access", ("operation",)),
     ("read_policy", ("singleton",)),
     ("read_changes", ("reference",)),

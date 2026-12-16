@@ -1,0 +1,439 @@
+"""Isolated Live qualification. All order effects stay inside the Nautilus backtest venue.
+
+There is no signer, remote execution transport, permission upgrade or funded entry point.
+The trusted peer provides synthetic observations, a distinct test mandate and an
+independent account and order readback. A browser cannot create any of these.
+"""
+from decimal import Decimal as D
+from typing import Annotated, Literal
+from uuid import uuid4
+
+from psycopg.types.json import Jsonb
+from pydantic import Field
+
+from polysia import account_access as access, pricing, strategy_policy as policy
+from polysia.errors import WorkspaceError
+from polysia.foundation import connect, validate_mode
+from polysia.preview import terms_id
+from polysia.research import Address, DraftInput, Identifier, ObservationId, Strict
+from polysia.shadow_evidence import SourceTrade, TwoSidedBook
+
+
+class Withheld(ValueError):
+    """No new isolated dispatch is permitted."""
+
+
+def require(value, reason):
+    if not value:
+        raise Withheld(reason)
+
+
+class Mandate(Strict):
+    environment: Literal["isolated"]
+    network: Literal["Polygon"]
+    wallet: Address
+    session: Identifier
+    signer: Address
+    reference: Identifier
+    expires_ms: int
+    generation: Annotated[int, Field(gt=0)]
+    route: Identifier
+    entries: Annotated[int, Field(ge=1,le=64)]
+    per_order: access.Money
+    maximum: access.Money
+    fees: access.Money
+    turnover: access.Money
+    loss: access.Money
+    strategies: dict[Identifier, ObservationId]
+    assets: Annotated[list[str],Field(min_length=1,max_length=64)]
+    actions: list[Literal["increase","cancel","reduce","reconcile"]]
+
+
+class Venue(Strict):
+    environment: Literal["isolated"]
+    route: Identifier
+    generation: int
+    eligible: bool
+    route_expires_ms: int
+    status: Literal["open","closed","cancel_only","post_only","unknown","suspended"]
+    book: TwoSidedBook
+    signal: SourceTrade
+    fee_rate: access.Money | None
+    cash_min: access.Money
+    earliest_ms: int
+    latest_ms: int
+    expires_ms: int
+    quantity_bound: bool
+
+
+def stamp(value):
+    return format(value,"f")
+
+
+def facts(peer, subject):
+    """Do not hold an account lock during observations."""
+    funds = access.read(peer,subject,"funds")
+    positions = access.read(peer,subject,"positions")
+    require(funds.coverage == positions.coverage == "complete" and funds.available is not None,
+            "Incomplete funds, orders or positions")
+    require(peer.permitted(), "Account scope changed")
+    return funds,positions
+
+
+def authority(db, peer, subject, *, lock=False):
+    row = access.selected(peer, db, subject, locked=lock)
+    require(row.status=="readable" and not row.paused and peer.active(row), "Account scope changed")
+    return row
+
+
+def position(db, peer, subject, *, lock=False):
+    row = db.execute("""SELECT lifetime::text, owner_ref, revision, policy, paused, generation, stopped
+                     FROM execution_accounts WHERE wallet=%s""" + (" FOR UPDATE" if lock else ""),
+                     (subject.wallet,)).fetchone()
+    require(row is not None and row[0]==subject.lifetime==access.lifetime(db) and row[1]==peer.actor,
+            "Unknown or restored execution account")
+    return row[2:]
+
+
+def record(db, wallet, reference, evidence, intent=None):
+    db.execute("""INSERT INTO execution_events(wallet,intent,reference,evidence) VALUES (%s,%s,%s,%s)""",
+               (wallet,intent,reference,Jsonb(evidence)))
+
+
+def provision(peer,subject):
+    validate_mode()
+    grant = Mandate.model_validate(peer.mandate(subject))
+    with connect() as db:
+        row = authority(db,peer,subject,lock=True)
+        require((grant.wallet,grant.signer,grant.session)==(row.wallet,row.signer,row.session)
+                and peer.owns(grant), "Separate isolated mandate required")
+        # Provider and chain are fixed. A new session cannot reset this wallet.
+        created = db.execute("""INSERT INTO execution_accounts
+            VALUES (%s,%s,%s,1,%s,false,%s,false) ON CONFLICT(wallet) DO NOTHING""",
+            (row.wallet,subject.lifetime,peer.actor,Jsonb(grant.model_dump()),grant.generation))
+        if created.rowcount:
+            record(db,row.wallet,grant.reference,dict(kind="provision",revision=1))
+        else:
+            require(position(db,peer,subject)[1]==grant.model_dump(), "Resolve the existing allowance first")
+
+
+def draft_terms(db, key):
+    row = db.execute("""SELECT d.id::text, d.revision, d.address, d.name, d.budget_usd::text,
+                        d.entry_usd::text,d.policy,d.sizing,d.rules,r.terms_id FROM discovery_drafts d
+                        JOIN draft_receipts r ON r.draft_id=d.id AND r.revision=d.revision
+                        WHERE d.id=%s FOR SHARE OF d""",(key,)).fetchone()
+    require(row,"Missing reviewed strategy")
+    draft = DraftInput.model_validate({k:v for k,v in zip(
+        ("id","revision","address","name","budget_usd","entry_usd","policy","sizing","rules"),
+        row[:-1],strict=True) if v is not None}).model_dump(exclude_unset=True)
+    require(terms_id(draft)==row[-1], "Reviewed terms changed")
+    return draft,row[-1]
+
+
+def usage(db,wallet):
+    rows = db.execute("""SELECT id::text, draft::text, status, reserve, approved FROM execution_intents
+                         WHERE wallet=%s AND status<>'withheld' ORDER BY id""",(wallet,)).fetchall()
+    fills = {}
+    for intent, event in db.execute("""SELECT intent::text,evidence FROM execution_events
+                                       WHERE wallet=%s AND intent IS NOT NULL ORDER BY seq""",(wallet,)):
+        if event["kind"] in ("fill","settled","void"):
+            fills[intent,event["trade"]] = event
+    return rows,fills
+
+
+def commitment(intent,reserve,fills):
+    booked = [value for (key,_),value in fills.items() if key==intent and value["kind"]!="void"]
+    return reserve + sum((D(v["cost"]) for v in booked),D(0))
+
+
+def calculate(db, peer, subject, draft_id, venue, private, *, prior=None):
+    funds, positions = private
+    owner = authority(db,peer,subject,lock=True)
+    revision, config, paused, generation, stopped = position(db,peer,subject,lock=True)
+    grant = Mandate.model_validate(config)
+    require(not paused and not stopped and "increase" in grant.actions, "Entries paused or not authorized")
+    require(peer.owns(grant) and grant.session==owner.session and grant.signer==owner.signer
+            and grant.generation==generation==venue.generation, "Expired permission or writer")
+    require(venue.route==grant.route and venue.eligible and venue.status=="open", "Route or market unavailable")
+    require(venue.quantity_bound, "Venue does not enforce the quantity bound")
+    require(venue.fee_rate is not None and D(venue.fee_rate)<=1,"Verified taker fee required")
+    require(0 < venue.earliest_ms <= venue.latest_ms < min(venue.expires_ms,venue.route_expires_ms,grant.expires_ms),
+            "Evidence expired or dispatch time uncertain")
+    draft, digest = draft_terms(db,draft_id)
+    event = venue.signal.model_dump(exclude_unset=True)
+    book = venue.book.model_dump(exclude_unset=True)
+    asset = event["asset"]
+    require(grant.strategies.get(draft_id)==digest and event["leader"]==draft["address"]
+            and event["side"]=="BUY" and asset in grant.assets and event.get("condition")
+            and event.get("outcome_index") in (0,1), "Strategy or source identity changed")
+    require(event["received_ms"]<=venue.earliest_ms and book["received_ms"]<=venue.earliest_ms
+            and 0<=venue.latest_ms-book["source_ms"]<=pricing.MAX_DELAY_MS, "Book clock or signal unavailable")
+    rules = draft.get("rules",{})
+    issue = policy.entry_issue(rules or {"age_seconds":30},event,venue.earliest_ms,venue.latest_ms)
+    require(not issue, issue)
+    candidate = dict(event,received_ms=venue.latest_ms)
+    limit, issue = pricing.executable_price(candidate,book,one_sided=True,rules=rules)
+    require(not issue, str(issue))
+    if prior:
+        # Never move a previously reviewed price guard on refresh.
+        require(D(book["ask"]) <= D(prior["order"]["limit"]), "Price moved beyond the reviewed quote")
+        limit = min(limit,D(prior["order"]["limit"]))
+    entries, fills = usage(db,subject.wallet)
+    others = [r for r in entries if prior is None or r[0]!=prior["order"]["id"]]
+    require(not any(s in ("uncertain","disputed") for _,_,s,_,_ in others),"Unresolved spending capacity")
+    require(len(others)<grant.entries,"Account entry allowance consumed")
+    exposure = [(a["condition"],a["order"]["asset"],commitment(i,reserve,fills))
+                for i,_,_,reserve,a in others]
+    used = sum((amount for _,_,amount in exposure),D(0))
+    run = [r for r in others if r[1]==draft_id]
+    spent = sum((commitment(i,reserve,fills) for i,_,_,reserve,_ in run),D(0))
+    require(rules.get("repeat") or not any(a["order"]["asset"]==asset for *_,a in run),
+            "First entry already consumed")
+    require(not any(h.asset==asset and D(h.shares)>0 for h in positions.holdings),
+            "Existing inventory requires attribution")
+    cap = D(draft["entry_usd"])
+    remaining = min(D(funds.available)-used,D(draft["budget_usd"])-spent)
+    rate = D(venue.fee_rate)*(1-limit)
+    size, debit, issue = pricing.entry_target(draft.get("sizing"),cap,limit,D(book["minimum"]),
+        event["shares"],remaining,rate=rate,cash_min=D(venue.cash_min))
+    require(not issue, issue)
+    charge = debit-size*limit
+    require(debit<=D(grant.per_order) and used+debit<=min(D(grant.maximum),D(grant.loss),D(grant.turnover)),
+            "Intersecting account limit")
+    require(sum((D(row[-1]["max_fee"]) for row in others),D(0))+charge<=D(grant.fees),"Fee allowance")
+    issue = policy.capacity_issue(rules,event["condition"],asset,debit,len(run),exposure,spent=spent)
+    require(not issue,issue)
+    order = dict(id=prior["order"]["id"] if prior else str(uuid4()), asset=asset, side="BUY", size=stamp(size),
+                 limit=stamp(limit), book=book, book_model="L2_MBP")
+    return dict(mode="live",environment="isolated",wallet=subject.wallet,subject=subject.model_dump(),
+                draft=draft_id,revision=draft["revision"],terms_id=digest,terms=draft,
+                mandate=grant.reference,generation=generation,control=revision,source_action=event["id"],
+                condition=event["condition"],venue=venue.model_dump(exclude_unset=True),order=order,
+                reserve=stamp(debit),max_fee=stamp(charge),currency="pUSD")
+
+
+def reserve(peer,subject,draft_id,venue):
+    validate_mode()
+    private = facts(peer,subject)
+    with connect() as db:
+        approval = calculate(db,peer,subject,draft_id,venue,private)
+        identity = approval["order"]["id"]
+        inserted = db.execute("""INSERT INTO execution_intents VALUES (%s,%s,%s,%s,'reserved',%s,%s)
+                              ON CONFLICT(wallet,draft,source_action) DO NOTHING""",
+                              (identity,subject.wallet,draft_id,approval["source_action"],approval["reserve"],Jsonb(approval)))
+        require(inserted.rowcount==1, "Original economic action already recorded")
+        record(db,subject.wallet,"approved:"+identity,dict(kind="approved",control=approval["control"]),identity)
+    return identity
+
+
+def original(db,subject,identity):
+    row = db.execute("SELECT status,approved FROM execution_intents WHERE wallet=%s AND id=%s FOR UPDATE",
+                     (subject.wallet,identity)).fetchone()
+    require(row and row[1]["subject"]==subject.model_dump(), "Different account or grant")
+    return row
+
+
+class FinalAdmission:
+    """Called after native normalization on the single IOC submission owner."""
+
+    def __init__(self,peer,subject,approved):
+        self.peer,self.subject,self.approved = peer,subject,approved
+        self.refusal = None
+        self.rejected = False
+        self.fee_schedule = dict(rate=approved["venue"]["fee_rate"],exponent=1,rebateRate="0",takerOnly=True)
+
+    def authorize(self, intent, client_id, size, price):
+        peer, subject, approved = self.peer,self.subject,self.approved
+        try:
+            venue = Venue.model_validate(peer.after_wait(approved["source_action"]))
+            private = facts(peer,subject)
+            with connect() as db:
+                fresh = calculate(db,peer,subject,approved["draft"],venue,private,prior=approved)
+                status, stored = original(db,subject,client_id)
+                require(status=="reserved" and stored==approved,"Reservation is no longer active")
+                require(intent==approved["order"]==fresh["order"] and D(size)==D(intent["size"])
+                        and D(price)==D(intent["limit"]),"Normalized order changed")
+                expected = approved["venue"]
+                require(all(fresh[k]==approved[k] for k in ("mandate","terms_id","control","generation","reserve","max_fee"))
+                        and all(fresh["venue"][k]==expected[k] for k in
+                                ("signal","fee_rate","cash_min","route","expires_ms")), "Approved economics changed")
+                db.execute("UPDATE execution_intents SET status='uncertain' WHERE id=%s",(client_id,))
+                record(db,subject.wallet,"dispatch:"+client_id,dict(kind="dispatch",at=venue.latest_ms,
+                       generation=venue.generation,quantity=size,price=price),client_id)
+            # This independent peer fence rejects old writers after a handover.
+            # It has no network, signing or submission capability.
+            self.rejected = not peer.accepts(subject,client_id,venue)
+            require(not self.rejected, "Receiver rejected the expired writer")
+            return True
+        except (ValueError,WorkspaceError,TimeoutError,ConnectionError,PermissionError) as error:
+            self.refusal = str(error) if isinstance(error,Withheld) else "Required evidence unavailable"
+            return False
+
+
+def dispatch(peer,subject,identity):
+    from polysia.shadow_match import match_history
+    validate_mode()
+    with connect() as db:
+        position(db,peer,subject)
+        status, approved = original(db,subject,identity)
+        require(status=="reserved","Read back the original outcome before any further action")
+    gate = FinalAdmission(peer,subject,approved)
+    result = match_history([approved["order"]],approved["reserve"],final=gate)
+    if gate.refusal:
+        with connect() as db:
+            status,_ = original(db,subject,identity)
+            if status=="reserved" or status=="uncertain" and gate.rejected:
+                db.execute("UPDATE execution_intents SET status='withheld',reserve=0 WHERE id=%s",(identity,))
+                record(db,subject.wallet,"withheld:"+identity,dict(kind="withheld",reason=gate.refusal),identity)
+        raise Withheld(gate.refusal)
+    peer.observe_native(subject,identity,result)
+    return reconcile(peer,subject,identity)
+
+
+
+class Fill(Strict):
+    trade: Annotated[str,Field(pattern=r"^[a-zA-Z0-9._:-]{1,120}$")]
+    size: access.Money
+    price: access.Money
+    fee: access.Money
+    state: Literal["pre_broadcast","matched","mined","retrying","confirmed","failed"]
+    balance_verified: bool
+
+
+class Readback(Strict):
+    wallet: Address
+    session: Identifier
+    identity: Identifier
+    venue_order: Identifier
+    asset: str
+    condition: str
+    currency: Literal["pUSD"]
+    terminal: bool
+    complete: bool
+    authoritative: bool
+    cumulative: access.Money
+    fills: Annotated[list[Fill],Field(max_length=128)]
+
+
+def reconcile(peer,subject,identity):
+    """Absolute observations. Only complete order and individual trade coverage can release a remainder."""
+    with connect() as db:
+        authority(db,peer,subject)
+        _,config,_,_,_ = position(db,peer,subject)
+        require("reconcile" in config["actions"], "Reconciliation unavailable")
+        status, original_order = original(db,subject,identity)
+        require(status not in ("reserved","withheld"),"No dispatch evidence")
+    reply = Readback.model_validate(peer.readback(subject,identity))
+    order = original_order["order"]
+    require((reply.wallet,reply.session,reply.identity,reply.asset,reply.condition)==(
+            subject.wallet,subject.session,identity,order["asset"],original_order["condition"]),
+            "Wrong order scope")
+    require(reply.authoritative and reply.complete and len({f.trade for f in reply.fills})==len(reply.fills)
+            and sum((D(f.size) for f in reply.fills),D(0))==D(reply.cumulative)<=D(order["size"]),
+            "Order or trade coverage incomplete")
+    with connect() as db:
+        authority(db,peer,subject,lock=True)
+        position(db,peer,subject,lock=True)
+        status,approved = original(db,subject,identity)
+        require(approved==original_order,"Intent changed")
+        _,fills = usage(db,subject.wallet)
+        previous = {trade:v for (key,trade),v in fills.items() if key==identity}
+        require(previous.keys() <= {f.trade for f in reply.fills}, "Missing previously matched trade")
+        known = db.execute("""SELECT evidence FROM execution_events WHERE wallet=%s AND intent=%s
+                              AND evidence->>'kind'='order' ORDER BY seq DESC LIMIT 1""",
+                           (subject.wallet,identity)).fetchone()
+        if known:
+            require(known[0]["venue_order"]==reply.venue_order,"Order identity changed")
+            require(not known[0]["terminal"] or reply.terminal,"Unverified reopening")
+        cost = fees = D(0)
+        disputed = False
+        for fill in reply.fills:
+            quantity,price,charge = D(fill.size),D(fill.price),D(fill.fee)
+            require(quantity>0 and 0<price<=D(order["limit"]),"Invalid trade economics")
+            debit = quantity*price+charge
+            cost += debit
+            fees += charge
+            row = dict(kind="fill",trade=fill.trade,cost=stamp(debit),quantity=fill.size,
+                       price=fill.price,fee=fill.fee,venue_order=reply.venue_order)
+            prior = previous.get(fill.trade)
+            if prior:
+                require(dict(prior,kind="fill")==row,"Conflicting fill attribution")
+            else:
+                record(db,subject.wallet,"fill:"+reply.venue_order+":"+fill.trade,row,identity)
+            if fill.state in ("confirmed","failed"):
+                kind = "settled" if fill.state=="confirmed" else "void"
+                if prior and prior["kind"] in ("void","settled") and prior["kind"]!=kind:
+                    disputed = True
+                    continue
+                if kind=="settled" and not fill.balance_verified:
+                    continue
+                if not prior or prior["kind"]!=kind:
+                    record(db,subject.wallet,kind+":"+reply.venue_order+":"+fill.trade,
+                           dict(row,kind=kind),identity)
+        require(cost<=D(approved["reserve"]) and fees<=D(approved["max_fee"]),"Excess charge requires review")
+        result = dict(kind="order",terminal=reply.terminal,cumulative=reply.cumulative,
+                      venue_order=reply.venue_order,disputed=disputed)
+        if not known or known[0]!=result:
+            record(db,subject.wallet,"order:"+str(uuid4()),result,identity)
+        remainder = D(approved["reserve"])-cost
+        reserve_left = D(0) if reply.terminal else remainder
+        next_status = ("disputed" if disputed or status=="disputed" else "closed" if reply.terminal
+                       else "partial" if reply.fills else "uncertain")
+        db.execute("UPDATE execution_intents SET status=%s,reserve=%s WHERE id=%s",
+                   (next_status,reserve_left,identity))
+        return dict(status=next_status,reserved=stamp(reserve_left),matched=reply.cumulative)
+
+
+def control(peer,subject,reference,revision,action,*,maximum=None):
+    """One local stop and tightening path, also available during transport loss."""
+    require(action in ("pause","stop","tighten","handover"),"Unknown control")
+    with connect() as db:
+        rev,config,paused,generation,stopped = position(db,peer,subject,lock=True)
+        require(peer.controls(subject), "Operator permission required")
+        request = dict(action=action,revision=revision,maximum=maximum,session=subject.session)
+        prior = db.execute("SELECT evidence FROM execution_events WHERE wallet=%s AND reference=%s",
+                           (subject.wallet,reference)).fetchone()
+        if prior:
+            require(prior[0].get("request")==request,"Different control at this reference")
+            return prior[0]
+        require(revision==rev,"Stale control revision")
+        if action=="tighten":
+            require(isinstance(maximum,str) and pricing.number(maximum,places=6)<=D(config["maximum"]),
+                    "A wider limit needs fresh authorization")
+            config["maximum"] = maximum
+        else:
+            require(maximum is None,"Unexpected limit")
+            paused = True
+            if action in ("stop","handover"):
+                stopped = True
+                generation += 1
+        db.execute("""UPDATE execution_accounts SET paused=%s,stopped=%s,generation=%s,revision=revision+1,policy=%s
+                      WHERE wallet=%s""",(paused,stopped,generation,Jsonb(config),subject.wallet))
+        changed = db.execute("""UPDATE execution_intents SET status='withheld',reserve=0
+                                WHERE wallet=%s AND status='reserved' RETURNING id::text""",(subject.wallet,))
+        result = dict(kind="control",request=request,revision=rev+1,paused=paused,stopped=stopped,
+                      withheld=sorted(r[0] for r in changed))
+        require(peer.controls(subject),"Operator access expired")
+        record(db,subject.wallet,reference,result)
+        return result
+
+
+def inspect(peer,subject):
+    with connect() as db:
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        authority(db,peer,subject)
+        revision,config,paused,generation,stopped = position(db,peer,subject)
+        entries,fills = usage(db,subject.wallet)
+        used = sum((commitment(i,r,fills) for i,_,_,r,_ in entries),D(0))
+        confirmed = {}
+        for (intent,_),fill in fills.items():
+            if fill["kind"]=="settled":
+                asset = next(a["order"]["asset"] for i,_,_,_,a in entries if i==intent)
+                confirmed[asset] = confirmed.get(asset,D(0)) + D(fill["quantity"])
+        return dict(wallet=subject.wallet,environment="isolated",mode="live",currency="pUSD",
+                    revision=revision,generation=generation,paused=paused,stopped=stopped,
+                    committed=stamp(used),remaining=stamp(max(D(0),D(config["maximum"])-used)),
+                    confirmed={k:stamp(v) for k,v in confirmed.items()},
+                    orders=[dict(id=i,draft=key,status=status,reserve=stamp(r),approved=a)
+                            for i,key,status,r,a in entries])
+
