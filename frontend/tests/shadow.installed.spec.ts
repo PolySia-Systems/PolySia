@@ -181,9 +181,24 @@ test("read-only alternate composition follows the shared button variant and post
     await expect(button("Access")).toBeFocused()
     await button("Access").press("Space")
     await expect(report).toContainText("No submission rights")
-    const selected = await button("Access").evaluate((el) => getComputedStyle(el).backgroundColor)
-    if (probe) expect(selected).not.toEqual(original)
-    else original = selected
+    // Resolve the intended theme color independently of the animated toggle.
+    // Wait for that exact result instead of sampling a transition frame.
+    const expected = await button("Access").evaluate(
+      (el, token) => {
+        const sample = document.createElement("span")
+        sample.style.backgroundColor = "var(" + token + ")"
+        el.append(sample)
+        const value = getComputedStyle(sample).backgroundColor
+        sample.remove()
+        return value
+      },
+      probe ? "--picked" : "--surface"
+    )
+    expect(expected).not.toBe("rgba(0, 0, 0, 0)")
+    if (probe) expect(expected).not.toEqual(original)
+    else original = expected
+    await expect(button("Access")).toHaveAttribute("aria-pressed", "true")
+    await expect(button("Access")).toHaveCSS("background-color", expected)
     await expect(button("Activity")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
     await expect(button("Live")).toBeDisabled()
     await page.unrouteAll({ behavior: "wait" })
