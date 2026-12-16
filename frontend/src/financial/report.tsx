@@ -79,11 +79,25 @@ export function PeriodForm({
       <div className="flex items-end flex-wrap gap-3 text-sm">
         <label>
           From
-          <Input name="from" type="date" min="1970-01-01" max="2099-12-31" required />
+          <Input
+            className="@max-[12rem]:px-1"
+            name="from"
+            type="date"
+            min="1970-01-01"
+            max="2099-12-31"
+            required
+          />
         </label>
         <label>
           Through
-          <Input name="through" type="date" min="1970-01-01" max="2099-12-31" required />
+          <Input
+            className="@max-[12rem]:px-1"
+            name="through"
+            type="date"
+            min="1970-01-01"
+            max="2099-12-31"
+            required
+          />
         </label>
         <Button variant="outline" type="submit">
           Show period

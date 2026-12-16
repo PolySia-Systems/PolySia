@@ -215,6 +215,10 @@ export function Detail({
                 ? "The next step checks the reserved order for a match."
                 : "One step checks the next scheduled decision. A reservation requires a later match."}
           </p>
+          <p>
+            After an interruption, compare the account and step ID with the journal before
+            advancing. Each new step is a separate decision.
+          </p>
           {controls.pending ? (
             <>
               <p>Step {controls.pending.step_id}</p>
@@ -344,7 +348,8 @@ export function Detail({
                   #{end - index} · {row.kind.replaceAll("_", " ")} · {row.financial_effect} ·{" "}
                   {new Date(row.booked_ms).toISOString()}
                 </summary>
-                {"member" in row && <p>Member {row.member}</p>}
+                {"member" in row && row.member && <p>Member {row.member}</p>}
+                {"step_id" in row && row.step_id && <p>Recorded step {row.step_id}</p>}
                 {row.financial_effect === "match" && (
                   <p>
                     Gross {row.gross_usd} · Fee {row.fee_usd} · Cash after {row.cash_after_usd} USD

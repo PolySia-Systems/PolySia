@@ -358,7 +358,7 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
       timeout: 50000,
     })
     expect(result.status()).toBe(200)
-    if (steps.length === 1) return route.abort("connectionreset")
+    if (steps.length === 1 || steps.length === 4) return route.abort("connectionreset")
     if (steps.length === 2) await new Promise((resolve) => setTimeout(resolve, 19000))
     await route.fulfill({ response: result })
   })
@@ -440,8 +440,11 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
     await page.request.get("/api/joint-report", { params: { shared_account_id: account }, headers })
   ).json()
   expect(unchanged).toEqual(pending)
+  await page.getByText(/#1 · approved/).click()
   await button("Advance one step").click()
   await expect(page.getByText(/verified · matched/)).toBeVisible({ timeout: 56000 })
+  await expect(page.getByText("Recorded step " + steps[0])).toBeVisible()
+  await button("Show latest activity").click()
   expect(new Set(steps).size).toBe(2)
   expect(steps).toHaveLength(2)
   const current = await (
@@ -487,16 +490,30 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
   await expect(
     approval.getByText("Observation " + event.id + " · Asset " + event.asset, { exact: false })
   ).toBeVisible()
+  await page.route("**/api/joint-report?*", (route) => route.abort(), { times: 1 })
   await button("Advance one step").click()
-  await expect(page.getByText(/verified · matched/)).toBeVisible()
+  await expect(page.getByText(/Outcome unknown. Check the same step/)).toBeVisible()
+  await expect(page.getByText("Step " + steps[3], { exact: true })).toBeVisible()
+  const browser = page.context().browser()!
+  const origin = new URL(page.url()).origin
+  await page.close()
+  const cold = await browser.newPage({ viewport: { width: 375, height: 812 } })
+  const extra: string[] = []
+  cold.on("request", (r) => {
+    if (r.method() === "POST") extra.push(r.url())
+  })
+  await cold.goto(origin + "/?tool=shared")
+  await cold.getByLabel("Shared account ID").fill(account)
+  await cold.getByRole("button", { name: "Open account" }).click()
+  await cold.getByText(/#4 · matched/).click()
+  await expect(cold.getByText("Recorded step " + steps[3])).toBeVisible()
+  await expect(cold.getByRole("button", { name: "Advance one step" })).toBeDisabled()
+  await expect(cold.getByText(/verified · matched/)).toHaveCount(0)
+  expect(extra).toEqual([])
+  await cold.close()
   const done = await read()
   expect(done.finished).toBe(true)
-  await expect(button("Show latest activity")).toBeVisible()
-  await expect(
-    approval.getByText("Member " + next.state.pending.member, { exact: true })
-  ).toBeVisible()
-  await button("Show latest activity").click()
-  await expect(page.getByText(/#4 · matched/)).toBeVisible()
+  expect(done.state.journal[3].expected_version).toBe(next.version)
   expect(done.state.journal.map((row: { step_id: string }) => row.step_id)).toEqual(steps)
   const terminal = await page.request.post("/api/joint-step", {
     headers,
@@ -961,6 +978,7 @@ test("competing controls distinguish a committed request from the later state", 
   await expect(page.getByText("1 of 2 reader slots in use")).toBeVisible()
   await expect(page.locator("#row-" + run)).toBeVisible()
   await button("Review Shared control").click()
+  await expect(button("Back to Operations")).toBeVisible()
   await expect(page.getByText(/Not enough reader slots/)).toBeVisible()
   await expect(button("Start supervised reading")).toBeEnabled()
   expect(await jointReport()).toEqual(before)
@@ -1378,7 +1396,8 @@ test("Forward keeps open evidence while the ledger and control version advance",
   await expect(page.getByText(/#28 · capital return/)).toBeVisible()
   await button("Earlier decisions").click()
   await receive(48, "6.400000", await inspect())
-  await button("Back").click()
+  await button("Back to shared accounts").click()
+  await expect(page.getByLabel("Shared account ID")).toHaveValue(id)
   await open("9a0a9c11-30ba-426f-8fd9-2424b6c50002")
   await expect(row).toBeVisible()
   await expect(evidence).not.toBeVisible()

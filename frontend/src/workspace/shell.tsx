@@ -99,7 +99,7 @@ export function Workspace({ children, home }: { children: ReactNode; home?: () =
         >
           <Logo home={home} />
           <Navigation actions={<span className="contents" ref={setActions} />} />
-          <div className="ms-auto flex min-w-0 items-center gap-6 @max-[20rem]:w-full @max-[20rem]:justify-between max-[1150px]:gap-3 max-[760px]:gap-1">
+          <div className="ms-auto flex min-w-0 items-center gap-6 @max-[20rem]:has-[>span:not(:empty)]:w-full @max-[20rem]:justify-between max-[1150px]:gap-3 max-[760px]:gap-1">
             <span className="contents" ref={setSource} />
             <div
               className="@min-[57rem]:border-s @min-[57rem]:ps-4"

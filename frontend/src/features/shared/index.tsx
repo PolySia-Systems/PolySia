@@ -45,6 +45,7 @@ export default function Shared({
   id,
   open,
   back,
+  origin,
   active,
   visit,
   directory,
@@ -54,21 +55,29 @@ export default function Shared({
   id?: string
   open: (id: string) => void
   back: () => void
+  origin?: string
   active: boolean
   visit: string
   directory?: { pages: string[]; filter: string }
   remember: (view: { pages: string[]; filter: string }) => void
   resume: () => void
 }) {
-  const [reference, find] = useState("")
-  const [view, save] = useState({ visit, pages: directory?.pages ?? [] })
-  if (active && !id && view.visit !== visit) save({ visit, pages: directory?.pages ?? [] })
-  const pages = view.pages
-  function set(next: string[]) {
-    remember({ pages: next, filter: "" })
-    save({ visit, pages: next })
+  const initial = { visit, pages: directory?.pages ?? [], filter: directory?.filter ?? "" }
+  const [view, save] = useState(initial)
+  if (active && !id && view.visit !== visit) save(initial)
+  const { pages, filter: reference } = view
+  const lookup = reference.trim().toLowerCase()
+  function set(next: string[], filter = reference) {
+    remember({ pages: next, filter })
+    save({ visit, pages: next, filter })
   }
   const list = useList(pages.at(-1), active && !id)
+  const exact = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(lookup)
+  const matches = list.data?.accounts.filter((row) =>
+    [row.id, ...Object.values(row.members).map((member) => member.name)].some((value) =>
+      value.toLowerCase().includes(lookup)
+    )
+  )
   const state = useStart(active && !id)
   const steps = useStepHistory()
   return (
@@ -96,7 +105,7 @@ export default function Shared({
       {active && id && (
         <>
           <Button variant="ghost" className="mb-4" onClick={back}>
-            Back
+            Back to {origin ?? "shared accounts"}
           </Button>
           <Account key={id} id={id} steps={steps} />
         </>
@@ -110,24 +119,20 @@ export default function Shared({
               className="flex items-end gap-2 flex-wrap"
               onSubmit={(e) => {
                 e.preventDefault()
-                open(reference.trim().toLowerCase())
+                if (exact) open(lookup)
               }}
             >
               <label className="grow">
-                Shared account ID
+                Shared account ID or name on this page
                 <Input
                   required
                   autoComplete="off"
-                  placeholder="Recover by ID"
+                  placeholder="Filter by name or enter the full ID"
                   value={reference}
-                  onChange={(e) => find(e.target.value)}
+                  onChange={(e) => set(pages, e.target.value)}
                 />
               </label>
-              <Button
-                type="submit"
-                variant="outline"
-                disabled={!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(reference.trim())}
-              >
+              <Button type="submit" variant="outline" disabled={!exact}>
                 Open account
               </Button>
             </form>
@@ -143,7 +148,10 @@ export default function Shared({
             {list.data && !list.data.accounts.length && (
               <p>No shared accounts here. Choose two saved drafts to review a simulation.</p>
             )}
-            {list.data?.accounts.map((row) => (
+            {!!list.data?.accounts.length && !matches?.length && (
+              <p>No match on this page. Open by full ID or try another page.</p>
+            )}
+            {matches?.map((row) => (
               <button
                 key={row.id}
                 className="bg-surface text-start grid gap-1 border rounded-panel p-4 hover:border-primary"

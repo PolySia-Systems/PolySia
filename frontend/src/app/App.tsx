@@ -10,7 +10,7 @@ import { usePreferences } from "@/platform/preferences/settings"
 import { useLocation } from "@/platform/navigation/location"
 import { Discovery } from "@/features/discovery"
 import type { Target } from "@/domain/target"
-import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
 import { Button } from "@/components/ui/button"
 class Surface extends Component<{ children: ReactNode; active: boolean }, { failed: boolean }> {
   state = { failed: false }
@@ -54,6 +54,9 @@ export function App() {
   const params = new URLSearchParams(entry.search)
   const route: Destination =
     destinations.find((item) => item.id === params.get("tool"))?.id ?? "discovery"
+  const origin = destinations.find(
+    (item) => item.id === entry.state.backTo && item.id !== route
+  )?.label
   const building = route === "builder"
   const library = route === "library"
   const independent = route === "independent"
@@ -156,6 +159,7 @@ export function App() {
                 render={
                   <Button
                     variant="ghost"
+                    className="@max-[20rem]:max-w-[5.375rem] @max-[20rem]:flex-col @max-[20rem]:gap-1 @max-[20rem]:px-0"
                     aria-label={
                       "Workspace menu · " + destinations.find((d) => d.id === route)?.label
                     }
@@ -166,7 +170,9 @@ export function App() {
                 {destinations.find((d) => d.id === route)?.label}
               </SheetTrigger>
               <SheetContent side="left" className="w-72 max-w-full">
-                <SheetTitle>Workspace</SheetTitle>
+                <SheetHeader>
+                  <SheetTitle>Menu</SheetTitle>
+                </SheetHeader>
                 <nav className="grid gap-2 justify-items-start" aria-label="Workspace">
                   {links}
                 </nav>
@@ -204,6 +210,7 @@ export function App() {
               id={shared ? run : undefined}
               open={openShared}
               back={back}
+              origin={origin}
             />
           </Surface>
         )}
@@ -216,8 +223,7 @@ export function App() {
               active={independent}
               id={independent ? run : undefined}
               open={openRun}
-              fromBuilder={entry.state?.backTo === "builder"}
-              fromOperations={entry.state?.backTo === "operations"}
+              origin={origin}
               back={back}
             />
           </Surface>

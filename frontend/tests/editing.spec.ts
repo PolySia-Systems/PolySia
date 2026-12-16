@@ -1073,7 +1073,19 @@ test.describe("phone Builder", () => {
     await expect(name).toBeFocused()
     await name.press("Enter")
     await expect(page.getByText("Server preview")).toBeInViewport()
-    await button(page, "Save inactive draft").press("Enter")
+    const save = button(page, "Save inactive draft")
+    await expect(save).toBeEnabled()
+    await expect(page.locator("#preview-answer")).toBeFocused()
+    for (const control of [
+      page.getByText("Simulation limits"),
+      page.getByText(/Save reference · revision/),
+      save,
+    ]) {
+      await page.keyboard.press("Tab")
+      await expect(control).toBeFocused()
+      await expect(control).toBeInViewport()
+    }
+    await page.keyboard.press("Enter")
     await expect(page.getByText(/Inactive draft saved/)).toBeInViewport()
     expect(writes.map((r) => r.address)).toEqual([a.address])
     await page.setViewportSize({ width: 320, height: 740 })

@@ -259,6 +259,27 @@ for (const width of [1440, 375])
     if (phone) {
       await page.keyboard.press("Escape")
       await expect(menu).toBeFocused()
+      await page.setViewportSize({ width: 320, height: 780 })
+      await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" })
+      await page.addStyleTag({ content: "html{font-size:200%}" })
+      await menu.press("Enter")
+      const dialog = page.getByRole("dialog")
+      const title = dialog.getByRole("heading")
+      const close = dialog.getByRole("button", { name: "Close", exact: true })
+      await expect(close).toBeVisible()
+      const ink = await title.evaluate((el) => {
+        const text = document.createRange()
+        text.selectNodeContents(el)
+        return text.getBoundingClientRect().right
+      })
+      expect(ink).toBeLessThan((await close.boundingBox())!.x)
+      const current = dialog.getByRole("button", { name: "Settings" })
+      await current.focus()
+      await expect(current).toBeInViewport()
+      await expect(current).toHaveAttribute("aria-current", "page")
+      expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await page.keyboard.press("Escape")
+      await expect(menu).toBeFocused()
     }
   })
 

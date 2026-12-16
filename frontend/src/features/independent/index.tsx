@@ -361,8 +361,7 @@ export default function Independent({
   id,
   open,
   back,
-  fromBuilder,
-  fromOperations,
+  origin,
   directory,
   remember,
 }: Browse & {
@@ -371,8 +370,7 @@ export default function Independent({
   id?: string
   open: (id: string) => void
   back: () => void
-  fromBuilder: boolean
-  fromOperations: boolean
+  origin?: string
 }) {
   const activity = useControlActivity()
   return (
@@ -385,7 +383,7 @@ export default function Independent({
           <div className="max-w-6xl mx-auto">
             <Button variant="ghost" className="mb-3" onClick={back}>
               <ArrowLeft className="rtl:-scale-x-100" aria-hidden />
-              Back to {fromBuilder ? "Builder" : fromOperations ? "Operations" : "simulations"}
+              Back to {origin ?? "simulations"}
             </Button>
             <Detail key={visit} id={id} activity={activity} />
           </div>
