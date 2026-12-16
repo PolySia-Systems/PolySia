@@ -40,6 +40,10 @@ export class ReadError extends Error {
   }
 }
 
+// A raw denial or conflict can conceal a private view. It never establishes
+// a verified command refusal, provider decision or other effect.
+export class UnverifiedScope extends ReadError {}
+
 export function refused(error: unknown) {
   return error instanceof ReadError && error.definite
 }
@@ -60,6 +64,7 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
   })
   let validate: Checks
   let operation: string
+  let privateRead = false
   let errors: Record<string, string>
   function responseCheck(status: number) {
     return Object.hasOwn(errors, status)
@@ -72,6 +77,7 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
     if (!spec || request.method !== spec.method)
       throw new ReadError("Unknown operation. Nothing sent.", 0)
     operation = spec.id
+    privateRead = spec.effect === "private-read"
     errors = spec.errors
     const key = "../../generated/checks/" + spec.id + ".validator.js"
     validate = entry[key] ?? (await checks[key]())
@@ -112,6 +118,10 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
     return request
   })
   client.interceptors.response.use((response) => {
+    if (privateRead && [401, 403, 409].includes(response.status)) {
+      void response.body?.cancel()
+      throw new UnverifiedScope("Account access must be checked again.")
+    }
     if (operation === "prepareBackup" && response.status === 200) {
       if (response.headers.get("content-type") !== "application/octet-stream") {
         void response.body?.cancel()

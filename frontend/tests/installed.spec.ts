@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process"
+import { AxeBuilder } from "@axe-core/playwright"
 import { runs } from "../src/generated/api/sdk.gen.ts"
 import operations from "../src/generated/operations.json" with { type: "json" }
 import type { Workspace, Shortlist, PersistedDraft } from "../src/generated/api/types.gen.ts"
@@ -789,11 +790,25 @@ test("scoped account sections reject swapped balances and recover without a new 
   await expect(page.getByText("4.60 pUSD", { exact: true })).toBeVisible()
   await expect(page.getByText("1.25 shares committed to sell · asset 12")).toBeVisible()
   await expect(page.getByText("0.25 shares committed to sell · asset 45")).toBeVisible()
+  const audit = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+    .analyze()
+  expect(audit.violations).toEqual([])
   await action("4 open orders").click()
   await expect(page.getByText(/Buy · 2 of 3 shares filled/)).toBeVisible()
   await page.unroute("**/api/account-section")
   for (const width of [1920, 1440, 1024, 728, 390, 375, 320]) {
     await page.setViewportSize({ width, height: width === 1920 ? 1080 : 812 })
+    if (process.env.GITHUB_ACTIONS && (width === 1440 || width === 390)) {
+      await page.screenshot({
+        path: process.env.RUNNER_TEMP + "/account-" + width + ".png",
+        animations: "disabled",
+        mask: [
+          page.locator("code, bdi"),
+          page.locator("p").filter({ hasText: /^(Session|Request) / }),
+        ],
+      })
+    }
     await expect(page.getByText("4.60 pUSD", { exact: true })).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width
@@ -823,6 +838,30 @@ test("scoped account sections reject swapped balances and recover without a new 
   }
   expect(seen.size).toBe(2)
   await page.unroute("**/api/account-section")
+  for (const [status, name] of [
+    [401, "Harbor 1"],
+    [403, "Harbor 2"],
+    [409, "Harbor 1"],
+  ] as const) {
+    const arrived = Promise.withResolvers<void>()
+    await page.route("**/api/account-section", async (route) => {
+      const section = route.request().postDataJSON().section
+      if (section === "positions") arrived.resolve()
+      if (section !== "history") return route.continue()
+      await arrived.promise
+      await route.fulfill({
+        status,
+        contentType: status === 409 ? "application/json" : "text/plain",
+        body: status === 409 ? "{}" : "denied",
+      })
+    })
+    await action(name).click()
+    await expect(page.getByText(/Private readings unavailable/)).toBeVisible()
+    await expect(page.getByText(/^[14]\.60 pUSD$|2\.00 shares · asset 12/)).toHaveCount(0)
+    await page.unroute("**/api/account-section")
+  }
+  await action("Harbor 2").click()
+  await expect(page.getByText("1.60 pUSD", { exact: true })).toBeVisible()
   await action("Harbor 1").click()
   await expect(page.getByText("4.60 pUSD", { exact: true })).toBeVisible()
   await expect(page.getByText(/2.00 shares · asset 12/)).toBeVisible()

@@ -116,13 +116,19 @@ def directory(peer, db, *, locked=False):
             **identity.model_dump(), status="available", operation=None, paused=False, revision=0)
         if entry.wallet != wallet:
             conflict()
-        if entry.model_dump(include=set(Identity.model_fields)) != identity.model_dump():
-            entry = Access(**identity.model_dump(), status="changed", operation=None,
-                           paused=entry.paused, revision=entry.revision)
-        if entry.status == "readable" and not peer.active(entry):
-            entry.status = "revoked"
-        if datetime.fromisoformat(entry.expires) <= datetime.now(UTC):
-            entry.status = "expired"
+        # A replacement offer cannot resolve a prior attempt or silently acquire
+        # its rights. Reconcile against the original session, even after expiry.
+        if entry.status not in ("pending", "revoking"):
+            if entry.model_dump(include=set(Identity.model_fields)) != identity.model_dump():
+                if entry.status == "readable" and peer.active(entry):
+                    entry.status = "changed"
+                else:
+                    entry = Access(**identity.model_dump(), status="changed", operation=None,
+                                   paused=entry.paused, revision=entry.revision)
+            if entry.status == "readable" and not peer.active(entry):
+                entry.status = "revoked"
+            if datetime.fromisoformat(entry.expires) <= datetime.now(UTC):
+                entry.status = "expired"
         accounts[wallet] = entry
     return Directory(lifetime=instance, mode="isolated", accounts=list(accounts.values()))
 
@@ -151,8 +157,9 @@ def decide(peer, subject):
     with connect() as db:
         entry = selected(peer, db, subject, locked=True)
         if action == "connect":
-            if entry.status not in ("available", "changed", "rejected", "revoked") or db.execute(
-                    "SELECT 1 FROM account_access WHERE operation=%s", (subject.operation,)).fetchone():
+            if (entry.status not in ("available", "changed", "rejected", "revoked")
+                    or (entry.status == "changed" and entry.operation is not None)
+                    or db.execute("SELECT 1 FROM account_access WHERE operation=%s", (subject.operation,)).fetchone()):
                 conflict()
             entry.operation = subject.operation
             store(db, peer, subject, entry, "pending")
@@ -164,7 +171,7 @@ def decide(peer, subject):
             entry.paused = action == "pause"
             store(db, peer, subject, entry, entry.status)
             return entry
-        elif action == "revoke" and entry.status == "readable":
+        elif action == "revoke" and entry.status in ("readable","changed") and entry.operation:
             store(db, peer, subject, entry, "revoking")
         elif action != "reconcile" or entry.status not in ("pending", "revoking"):
             conflict()
@@ -192,7 +199,9 @@ def commitments(client, wallet):
         if count > 16 or page.limit_reached or len(page.items) + len(seen) > 512:
             return None
         for order in page.items:
-            if (order.maker_address.lower() != wallet or not order.id or order.id in seen
+            if order.maker_address.lower() != wallet:
+                conflict()
+            if (not order.id or order.id in seen
                     or order.status != "LIVE" or order.side not in ("BUY", "SELL")
                     or not 0 < order.price < 1 or not 0 <= order.size_matched < order.original_size
                     or any(v.as_tuple().exponent < -6 or v >= 10**14 for v in
@@ -238,7 +247,7 @@ def read(peer, subject, section):
             amount, sells, orders = result if result is not None else (None, None, None)
             if (amount is not None and amount == Decimal(source.reserved) <= Decimal(source.cash)
                     and 0 <= (datetime.now(UTC)-datetime.fromisoformat(source.observed)).total_seconds() < 30):
-                base.update(available=format(Decimal(source.cash)-amount, "f"), orders=orders, coverage="complete",
+                base.update(available=format(Decimal(source.cash)-Decimal(source.reserved), "f"), orders=orders, coverage="complete",
                             sell_commitments={asset:format(value, "f") for asset,value in sells.items()})
         else:
             result = peer.section(row, section)

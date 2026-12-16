@@ -9,10 +9,25 @@ import { formatDecimal } from "@/financial/decimal"
 import { utc } from "@/platform/format/time"
 import { useConnections, useAccount, type Access } from "../state/use-connections"
 
-function Amounts({ lifetime, row, clock }: { lifetime: string; row: Access; clock: number }) {
+function Amounts({
+  actions,
+  lifetime,
+  row,
+  clock,
+}: {
+  actions: React.ReactNode
+  lifetime: string
+  row: Access
+  clock: number
+}) {
   const { blocked, cash, held, past, waiting, reading, checking } = useAccount(lifetime, row, clock)
   if (blocked)
-    return <Alert>Private readings unavailable. Checking current access. No trade can start.</Alert>
+    return (
+      <>
+        <Alert>Private readings unavailable. Checking current access. No trade can start.</Alert>
+        {actions}
+      </>
+    )
   const available = cash?.available
   return (
     <div className="grid gap-4 grid-cols-2 @max-[42rem]:grid-cols-1 items-start" role="status">
@@ -35,6 +50,8 @@ function Amounts({ lifetime, row, clock }: { lifetime: string; row: Access; cloc
           <p>Partial coverage. Wallet-wide commitments or freshness unverified.</p>
         )}
         {cash?.source && <p className="text-muted-foreground">{utc(cash.observed)}</p>}
+        <p>Pausing stops reads. Open orders remain at the venue.</p>
+        {actions}
       </div>
       <div className="grid gap-2">
         <h3>Open exposure</h3>
@@ -89,9 +106,9 @@ function Amounts({ lifetime, row, clock }: { lifetime: string; row: Access; cloc
   )
 }
 
-export function Connections() {
-  const { scope, clock, present, row, select, busy, change, failed, denied, records } =
-    useConnections()
+export function Connections({ wallet, select }: { wallet: string; select: (id: string) => void }) {
+  const { scope, clock, present, row, busy, change, failed, denied, records } =
+    useConnections(wallet)
   if (!present) return <Alert>Offline. Private values hidden until access is verified again.</Alert>
   if (denied)
     return (
@@ -107,6 +124,44 @@ export function Connections() {
     )
   const readable = row.status === "readable"
   const pending = row.status === "pending" || row.status === "revoking"
+  const actions = (
+    <div className="flex flex-wrap gap-2">
+      {readable ? (
+        <>
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={() => change(row.paused ? "resume" : "pause")}
+          >
+            {row.paused ? "Resume reading" : "Pause reading"}
+          </Button>
+          <Button variant="outline" disabled={busy} onClick={() => change("revoke")}>
+            Revoke read access
+          </Button>
+        </>
+      ) : row.status === "changed" && row.operation ? (
+        <>
+          <p>
+            A different session was offered. The earlier grant may still be active. Revoke it before
+            reconnecting.
+          </p>
+          <Button variant="outline" disabled={busy} onClick={() => change("revoke")}>
+            Revoke earlier access
+          </Button>
+        </>
+      ) : pending ? (
+        <Button disabled={busy} onClick={() => change("reconcile")}>
+          Check original request
+        </Button>
+      ) : row.status === "expired" ? (
+        <p>Session expired. Verify a new session before reconnecting.</p>
+      ) : (
+        <Button disabled={busy} onClick={() => change("connect")}>
+          Allow simulated reading · {row.label}
+        </Button>
+      )}
+    </div>
+  )
   return (
     <Card className="p-5 grid gap-4 text-sm">
       <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -138,7 +193,7 @@ export function Connections() {
       {busy ? (
         <p role="status">Checking the same connection…</p>
       ) : readable && !row.paused ? (
-        <Amounts clock={clock} lifetime={scope.lifetime} row={row} />
+        <Amounts actions={actions} clock={clock} lifetime={scope.lifetime} row={row} />
       ) : pending ? (
         <Alert>
           Outcome unknown. Check the original request before acting. Closing this page does not
@@ -174,32 +229,7 @@ export function Connections() {
           </p>
         )}
       </div>
-      <div className="flex flex-wrap gap-2">
-        {readable ? (
-          <>
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() => change(row.paused ? "resume" : "pause")}
-            >
-              {row.paused ? "Resume reading" : "Pause reading"}
-            </Button>
-            <Button variant="outline" disabled={busy} onClick={() => change("revoke")}>
-              Revoke read access
-            </Button>
-          </>
-        ) : pending ? (
-          <Button disabled={busy} onClick={() => change("reconcile")}>
-            Check original request
-          </Button>
-        ) : row.status === "expired" ? (
-          <p>Session expired. Verify a new session before reconnecting.</p>
-        ) : (
-          <Button disabled={busy} onClick={() => change("connect")}>
-            Allow simulated reading · {row.label}
-          </Button>
-        )}
-      </div>
+      {(!readable || row.paused) && actions}
     </Card>
   )
 }

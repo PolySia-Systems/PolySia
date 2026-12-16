@@ -166,6 +166,7 @@ function Detail({ wallet: w, s, build }: { wallet: Wallet; s: State; build: Prop
 export default function Wallets({ active, resume, build }: Props) {
   const s = useWallets(active)
   const [connecting, connect] = useState(false)
+  const [tradingWallet, chooseWallet] = useState("")
   const [id, select] = useState("")
   const [text, change] = useState("")
   const [label, name] = useState("")
@@ -197,7 +198,7 @@ export default function Wallets({ active, resume, build }: Props) {
       </div>
       {connecting && (
         <>
-          <Connections />
+          <Connections wallet={tradingWallet} select={chooseWallet} />
           <h2>Public wallets</h2>
         </>
       )}

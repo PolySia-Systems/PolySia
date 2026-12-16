@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from polysia import account_access, web
 from polysia.foundation import connect
+from polysia.errors import WorkspaceError
 from tests.account_peer import A, C, Peer
 from tests.qa_database import database_enabled
 
@@ -24,7 +25,8 @@ class Coverage(TestCase):
         self.assertEqual({k:str(v) for k,v in sells.items()}, {"12":"1.25","45":"0.25"})
         self.assertEqual(len(orders), 4)
         self.assertEqual(peer.pages[-3:], [{}, {"cursor": "next"}, {"cursor": "last"}])
-        self.assertIsNone(account_access.commitments(sdk, C))
+        with self.assertRaises(WorkspaceError):
+            account_access.commitments(sdk, C)
         peer.fail_page = True
         with self.assertRaises(TimeoutError):
             account_access.commitments(sdk, A)
@@ -101,6 +103,19 @@ class Lifecycle(TestCase):
         self.assertEqual(read().status_code, 409)
         self.assertEqual(self.change("connect").status_code, 409)
 
+    def test_maker_disagreement_invalidates_access_and_exact_precision_recovers(self):
+        self.assertEqual(self.change("connect").status_code, 200)
+        body = dict(self.subject(), section="funds")
+        self.peer.other_wallet = True
+        refusal = self.client.post("/api/account-section", json=body)
+        self.assertEqual(refusal.status_code,409)
+        self.assertNotIn("5.00", refusal.text)
+        self.peer.other_wallet, self.peer.six_places = False, True
+        recovered = self.client.post("/api/account-section", json=body)
+        self.assertEqual(recovered.status_code, 200)
+        self.assertEqual(recovered.json()["available"], "4.60")
+        self.assertEqual(len(self.peer.results), 1)
+
     def test_section_recovery_scope_conflict_and_no_late_publication(self):
         self.assertEqual(self.change("connect").status_code, 200)
         subject = self.subject()
@@ -128,6 +143,23 @@ class Lifecycle(TestCase):
         subject.update(self.subject())
         self.assertEqual(read("funds").json()["available"], "4.60")
 
+    def test_unresolved_attempt_survives_session_replacement_in_both_directions(self):
+        original = self.subject()
+        self.peer.interrupted = True
+        for action, state, final in (("connect","pending","readable"),("revoke","revoking","revoked")):
+            self.assertEqual(self.change(action).status_code, 500)
+            self.peer.accounts[0].session = str(uuid4())
+            row = self.client.get("/api/connections").json()["accounts"][0]
+            self.assertEqual((row["status"],row["session"],row["operation"]),
+                             (state,original["session"],self.operation))
+            self.assertEqual(self.change("connect",operation=str(uuid4())).status_code,409)
+            self.assertEqual(self.change("reconcile").json()["status"],final)
+            self.assertEqual(len(self.peer.results),1)
+        self.peer.interrupted = False
+        self.operation = str(uuid4())
+        self.assertEqual(self.change("connect").json()["status"],"readable")
+        self.assertEqual(sum(r["status"]=="readable" for r in self.peer.results.values()),1)
+
     def test_wrong_identity_rejection_expiry_and_rotation(self):
         self.assertEqual(self.change("connect", wallet=C).status_code, 409)
         self.assertEqual(self.change("connect", session=str(uuid4())).status_code, 409)
@@ -139,5 +171,8 @@ class Lifecycle(TestCase):
         query = dict(self.subject(), section="funds")
         self.peer.accounts[0].session = str(uuid4())
         self.assertEqual(self.client.post("/api/account-section", json=query).status_code, 409)
+        self.assertEqual(self.client.get("/api/connections").json()["accounts"][0]["status"], "changed")
+        self.assertEqual(self.change("connect", operation=str(uuid4())).status_code, 409)
+        self.assertEqual(self.change("revoke").json()["status"], "revoked")
         self.peer.accounts[0].expires = (datetime.now(UTC)-timedelta(seconds=1)).isoformat()
         self.assertEqual(self.client.get("/api/connections").json()["accounts"][0]["status"], "expired")

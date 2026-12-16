@@ -3,7 +3,7 @@ import { useState, useEffect } from "react"
 import { useAction } from "@/platform/workspace/action"
 import * as api from "../data/connections"
 
-export function useConnections() {
+export function useConnections(id: string) {
   const client = useQueryClient()
   const records = useQuery({
     queryKey: ["connections"],
@@ -12,7 +12,6 @@ export function useConnections() {
     retry: false,
     refetchInterval: 5000,
   })
-  const [id, select] = useState("")
   const [present, setPresent] = useState(navigator.onLine)
   const [clock, tick] = useState(() => Date.now())
   useEffect(() => {
@@ -36,7 +35,10 @@ export function useConnections() {
   const scope = !present || records.error ? undefined : records.data
   const selected = id ? scope?.accounts.find((a) => a.wallet === id) : scope?.accounts[0]
   const row =
-    selected && clock >= Date.parse(selected.expires)
+    selected &&
+    selected.status !== "pending" &&
+    selected.status !== "revoking" &&
+    clock >= Date.parse(selected.expires)
       ? { ...selected, status: "expired" as const }
       : selected
   const action = useAction(api.decide)
@@ -68,7 +70,6 @@ export function useConnections() {
     clock,
     present,
     row,
-    select,
     busy,
     change,
     failed: action.error,
@@ -107,8 +108,8 @@ export function useAccount(lifetime: string, row: api.Access, clock: number) {
   }, [blocked, client])
   function latest(query: typeof funds) {
     if (query.error || !query.data || blocked) return
-    const age = clock - Date.parse(query.data.observed)
-    if (age < 30000) return query.data
+    const age = Math.max(clock, query.dataUpdatedAt) - Date.parse(query.data.observed)
+    if (age >= 0 && age < 30000) return query.data
   }
   return {
     blocked,

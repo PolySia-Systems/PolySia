@@ -18,6 +18,8 @@ class Peer:
     delay = 0
     fail_page = False
     fail_tail = False
+    other_wallet = False
+    six_places = False
     interrupted = False
     reject = False
 
@@ -62,6 +64,10 @@ class Peer:
                          signer_address=D, owner="nested-must-not-leak", side="BUY", price="0.40",
                          original_size="3", size_matched="2", outcome="Yes", order_type="GTC",
                          status="LIVE", created_at=1_800_000_000)
+            if self.other_wallet:
+                order["maker_address"] = B
+            if self.six_places:
+                order.update(price="0.400000", original_size="3.000000", size_matched="2.000000")
             if params.get("session_keys") == C:
                 return dict(data=[], next_cursor="")
             if params["cursor"] == "next":

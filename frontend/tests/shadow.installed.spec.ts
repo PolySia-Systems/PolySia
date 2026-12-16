@@ -160,6 +160,7 @@ test("read-only alternate composition follows the shared button variant and post
     if (r.method() !== "GET") writes.push(r.url())
   })
   const button = (name: string) => page.getByRole("button", { name, exact: true })
+  let original: string | undefined
   for (const probe of [false, true]) {
     await substitute(page, info, "statement", probe)
     await button("Execution record").click()
@@ -180,8 +181,10 @@ test("read-only alternate composition follows the shared button variant and post
     await expect(button("Access")).toBeFocused()
     await button("Access").press("Space")
     await expect(report).toContainText("No submission rights")
-    await expect(button("Access")).toHaveCSS("font-style", probe ? "italic" : "normal")
-    await expect(button("Activity")).toHaveCSS("font-style", "normal")
+    const selected = await button("Access").evaluate((el) => getComputedStyle(el).backgroundColor)
+    if (probe) expect(selected).not.toEqual(original)
+    else original = selected
+    await expect(button("Activity")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
     await expect(button("Live")).toBeDisabled()
     await page.unrouteAll({ behavior: "wait" })
   }

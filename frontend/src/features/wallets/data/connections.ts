@@ -1,19 +1,19 @@
 import { accountSection, connections, changeConnection } from "@/generated/api/sdk.gen"
 import type { AccountSectionData, Decision, Access } from "@/generated/api/types.gen"
-import { policy, ReadError } from "@/platform/transport/client"
+import { policy, ReadError, UnverifiedScope } from "@/platform/transport/client"
 import { scaled } from "@/domain/strategy"
 
 export type { Access, Decision }
 export type Query = AccountSectionData["body"]
-class Conflict extends ReadError {}
+
 export function scopeLost(error: unknown) {
   return (
-    error instanceof Conflict ||
+    error instanceof UnverifiedScope ||
     (error instanceof ReadError && (error.status === 403 || error.status === 409))
   )
 }
 function verify(ok: unknown): asserts ok {
-  if (!ok) throw new Conflict("Account evidence changed. Check access again.")
+  if (!ok) throw new UnverifiedScope("Account evidence changed. Check access again.")
 }
 export async function offers(signal: AbortSignal) {
   const { data } = await connections(policy(signal))
