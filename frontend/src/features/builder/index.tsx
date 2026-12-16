@@ -104,7 +104,14 @@ export default function Builder({
         </Alert>
       )}
       {state.readError && (
-        <Alert>Workspace refresh failed. Showing the last verified records.</Alert>
+        <Alert>
+          Workspace refresh failed. Showing the last verified records. Current drafts and links are
+          unverified. Closing this tab loses unsaved edits. Keep it open while you{" "}
+          <a href="?tool=builder" target="_blank" rel="noopener noreferrer">
+            open Builder in a fresh tab
+          </a>{" "}
+          and review the saved version again.
+        </Alert>
       )}
       <Workbench state={state}>
         <div id="activation-answer" ref={review} tabIndex={-1} className="empty:hidden">
@@ -173,7 +180,7 @@ export default function Builder({
                 </Button>
                 <Button
                   variant="outline"
-                  disabled={state.busy || action.busy || !!action.stage}
+                  disabled={state.busy || action.busy || !!action.stage || !!state.readError}
                   onClick={() => action.review(d)}
                 >
                   Review Shadow

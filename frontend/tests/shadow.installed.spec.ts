@@ -284,6 +284,52 @@ test("a partial purchase remains visible through resize and a canceled monitorin
   expect(writes).toEqual([])
 })
 
+test("a restored snapshot without the linked run cannot turn a review into a new start", async ({
+  page,
+}) => {
+  const id = "550abb4a-116e-49b6-9f8b-b47e7987e921"
+  const row = page.locator("#saved-drafts > div").filter({ hasText: id })
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const writes: string[] = []
+  page.on("request", (r) => {
+    if (r.method() === "POST") writes.push(new URL(r.url()).pathname)
+  })
+  await page.goto("/?tool=builder")
+  await row.getByText("Reopen").click()
+  const name = page.getByLabel("Draft name")
+  await name.fill("Retained local edit")
+  await row.getByText("Review Shadow").click()
+  await expect(button("Find existing simulation")).toBeEnabled()
+  await page.route("**/api/workspace", async (route) => {
+    const response = await route.fetch()
+    const snapshot: import("../src/generated/api/types.gen.ts").WorkspaceResponse =
+      await response.json()
+    const saved = snapshot.drafts.find((d) => d.id === id)!
+    saved.edit_base = (saved.edit_base[0] === "f" ? "e" : "f").repeat(64)
+    snapshot.linked_runs = snapshot.linked_runs.filter((link) => link.draft_id !== id)
+    await route.fulfill({ response, json: snapshot })
+  })
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")))
+  await expect(page.getByRole("region", { name: "Shadow review" })).toContainText(
+    "Review no longer verified"
+  )
+  await expect(button("Create Shadow simulation")).toHaveCount(0)
+  await expect(button("Find existing simulation")).toHaveCount(0)
+  await expect(name).toHaveValue("Retained local edit")
+  await expect(button("Save inactive draft")).toBeDisabled()
+  await expect(page.getByText(/Closing this tab loses unsaved edits/)).toBeVisible()
+  const opened = page.context().waitForEvent("page")
+  await page.getByRole("link", { name: "open Builder in a fresh tab" }).click()
+  const fresh = await opened
+  const saved = fresh.locator("#saved-drafts > div").filter({ hasText: id })
+  await saved.getByText("Review Shadow").click()
+  await expect(fresh.getByRole("button", { name: "Find existing simulation" })).toBeEnabled()
+  await fresh.close()
+  await button("Cancel").click()
+  await expect(name).toHaveValue("Retained local edit")
+  expect(writes).toEqual(["/api/preview"])
+})
+
 test("saved work, frozen cash decision and both interrupted activations", async ({ page }) => {
   expect(process.env.POLYSIA_TEST_EFFECTS).toBe("1")
   const primary = "550abb4a-116e-49b6-9f8b-b47e7987e921"
