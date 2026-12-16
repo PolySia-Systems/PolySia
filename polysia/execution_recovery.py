@@ -91,7 +91,7 @@ def restore(db,source,final):
             if a["order"]["side"]=="SELL":
                 require(not reserve and a.get("opening"),"Unattributed reduction.")
                 continue
-            require(status in ("closed","disputed") and not reserve or reserve+cost==D(a["reserve"]),
+            require(status in ("closed","settling","disputed") and not reserve or reserve+cost==D(a["reserve"]),
                     "Unexplained change in commitments.")
 
 

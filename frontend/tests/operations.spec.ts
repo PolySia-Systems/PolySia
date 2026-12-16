@@ -703,20 +703,32 @@ test("restriction evidence expires and cannot travel with a changed installation
 test("staged approval is withdrawn on a different offer or running revision", async ({ page }) => {
   await signals(page)
   let target = "d".repeat(40)
+  let holds = ["execution"]
   const writes: string[] = []
   page.on("request", (r) => {
     if (r.method() === "POST") writes.push(r.url())
   })
   await page.route("**/api/release-status", (route) =>
     route.fulfill({
-      json: { id: "a".repeat(32), phase: "staged", target, detail: "Isolated offer" },
+      json: { id: "a".repeat(32), phase: "staged", target, holds, detail: "Isolated offer" },
     })
   )
   await page.goto("/?tool=operations")
   const review = button(page, "Review staged release"),
     confirm = button(page, "Request staged release")
+  await expect(page.getByText(/Maintenance held.*settlements/)).toBeVisible()
+  await expect(review).toHaveCount(0)
+  holds = []
+  await button(page, "Check release").click()
   await review.click()
   await expect(confirm).toBeVisible()
+  holds = ["shadow"]
+  await button(page, "Check release").click()
+  await expect(page.getByText(/Maintenance held.*Shadow/)).toBeVisible()
+  await expect(confirm).toHaveCount(0)
+  holds = []
+  await button(page, "Check release").click()
+  await review.click()
   target = "1".repeat(40)
   await confirm.click()
   await expect(page.getByText(/Request refused/)).toBeVisible()

@@ -37,7 +37,7 @@ def initialize_schema():
             CREATE TABLE execution_intents (
                 id uuid PRIMARY KEY, wallet text NOT NULL REFERENCES execution_accounts(wallet),
                 draft uuid NOT NULL REFERENCES discovery_drafts(id), source_action text NOT NULL,
-                status text NOT NULL CHECK (status IN ('reserved','withheld','uncertain','partial','closed','disputed')),
+                status text NOT NULL CHECK (status IN ('reserved','withheld','uncertain','partial','settling','closed','disputed')),
                 reserve numeric(24,6) NOT NULL CHECK(reserve>=0), approved jsonb NOT NULL,
                 UNIQUE (wallet, draft, source_action)
             );

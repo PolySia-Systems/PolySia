@@ -4764,6 +4764,17 @@
             "title": "Detail",
             "type": "string"
           },
+          "holds": {
+            "items": {
+              "enum": [
+                "shadow",
+                "execution"
+              ],
+              "type": "string"
+            },
+            "title": "Holds",
+            "type": "array"
+          },
           "id": {
             "pattern": "^[a-f0-9]{32}$",
             "title": "Id",
@@ -4794,6 +4805,7 @@
           "id",
           "target",
           "detail",
+          "holds",
           "phase"
         ],
         "title": "Notice",
@@ -5059,6 +5071,7 @@
               "reserved",
               "uncertain",
               "partial",
+              "settling",
               "closed",
               "disputed",
               "withheld"

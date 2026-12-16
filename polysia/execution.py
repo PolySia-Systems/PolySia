@@ -215,6 +215,46 @@ def commitment(intent,reserve,fills):
     return reserve + sum((D(v["cost"]) for v in booked),D(0))
 
 
+def inventory_by_opening(entries,fills):
+    reductions = {}
+    held = {}
+    unsettled = set()
+    for identity,_,status,_,a in entries:
+        opening = a.get("opening",identity)
+        if status!="closed":
+            unsettled.add(opening)
+        for (intent,_),fill in fills.items():
+            if intent!=identity or fill["kind"]=="void":
+                continue
+            if fill["kind"]!="settled":
+                unsettled.add(opening)
+                continue
+            quantities = reductions if a.get("opening") else held
+            quantities[opening] = quantities.get(opening,D(0))+D(fill["quantity"])
+    return held,reductions,unsettled
+
+
+def open_exposure(entries, fills, positions, funds):
+    """Risk follows confirmed holdings. A sale never restores a spending allowance."""
+    from fractions import Fraction
+    held,reductions,unsettled = inventory_by_opening(entries,fills)
+    current = {row.asset:D(row.shares) for row in positions.holdings}
+    result = []
+    for identity,_,_,reserve,a in entries:
+        if a["order"]["side"]!="BUY":
+            continue
+        token = a["order"]["asset"]
+        amount = commitment(identity,reserve,fills)
+        if identity in reductions and identity not in unsettled:
+            acquired = held.get(identity,D(0))
+            residual = acquired-reductions[identity]
+            require(0<=residual==current.get(token,D(0)) and not D(funds.sell_commitments.get(token,"0")),
+                    "Reconcile changed inventory before releasing exposure")
+            amount = Fraction(amount)*Fraction(residual)/Fraction(acquired)
+        result.append((a["condition"],token,amount))
+    return result
+
+
 def reduction(db,subject,grant,draft_id,opening,venue,private,event,book,others,fills,prior,identity,revision,owner):
     """Only proven settled inventory may leave an attributed opening. Never replenish entry capacity."""
     funds,positions,_,snapshot = private
@@ -372,9 +412,8 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
         limit = min(limit,D(prior["order"]["limit"]))
     require(not any(s in ("uncertain","disputed") for _,_,s,_,_ in others),"Unresolved spending capacity")
     require(sum(a["order"]["side"]=="BUY" for *_,a in others)<grant.entries,"Account entry allowance consumed")
-    exposure = [(a["condition"],a["order"]["asset"],commitment(i,reserve,fills))
-                for i,_,_,reserve,a in others]
-    used = sum((amount for _,_,amount in exposure),D(0))
+    exposure = open_exposure(others,fills,positions,funds)
+    used = sum((commitment(i,r,fills) for i,_,_,r,_ in others),D(0))
     run = [r for r in others if r[1]==draft_id and r[-1]["order"]["side"]=="BUY"]
     spent = sum((commitment(i,reserve,fills) for i,_,_,reserve,_ in run),D(0))
     require(rules.get("repeat") or not any(a["order"]["asset"]==asset for *_,a in run),
@@ -637,6 +676,7 @@ def apply_readback(db,subject,identity,approved,reply):
                 D(known[0]["cumulative"])==D(reply.cumulative)), "Terminal order evidence changed")
     sale = order["side"]=="SELL"
     cost = fees = D(0)
+    awaiting = False
     for fill in reply.fills:
         quantity,price,charge = D(fill.size),D(fill.price),D(fill.fee)
         require(quantity>0 and 0<price<1 and
@@ -658,6 +698,9 @@ def apply_readback(db,subject,identity,approved,reply):
             row = dict(prior,kind="fill")
         else:
             record(db,subject.wallet,"fill:"+reply.venue_order+":"+fill.trade,row,identity)
+        conclusive = fill.state=="failed" or fill.state=="confirmed" and fill.balance_verified
+        if not conclusive and (not prior or prior["kind"]=="fill"):
+            awaiting = True
         if fill.state in ("confirmed","failed"):
             kind = "settled" if fill.state=="confirmed" else "void"
             require(not prior or prior["kind"] in ("fill",kind),"Contradictory final trade state")
@@ -673,7 +716,7 @@ def apply_readback(db,subject,identity,approved,reply):
         record(db,subject.wallet,"order:"+str(uuid4()),result,identity)
     remainder = D(0) if sale else D(approved["reserve"])-cost
     reserve_left = D(0) if reply.terminal else remainder
-    next_status = ("closed" if reply.terminal
+    next_status = ("settling" if reply.terminal and awaiting else "closed" if reply.terminal
                    else "partial" if reply.fills else "uncertain")
     db.execute("UPDATE execution_intents SET status=%s,reserve=%s WHERE id=%s",
                (next_status,reserve_left,identity))
@@ -844,7 +887,7 @@ class Outcome(ProposedOrder):
     remaining_shares: access.Money | None
     ioc_cancelled: bool
     cancelled_by: Identifier | None
-    status: Literal["reserved","uncertain","partial","closed","disputed","withheld"]
+    status: Literal["reserved","uncertain","partial","settling","closed","disputed","withheld"]
     reserve: access.Money
     fills: list[MatchedTrade]
     reason: str | None
@@ -922,22 +965,8 @@ def activity_report(db,peer,subject,revision,config,paused,generation,stopped,en
         ORDER BY intent,seq DESC""",(subject.wallet,)).fetchall())
     reports = traces(db,subject.wallet,rows,fills)
     results = []
-    inventory = {}
-    pending = set()
-    for i,a,status,*_ in rows:
-        if status=="withheld":
-            continue
-        opening = a.get("opening",i)
-        if status!="closed":
-            pending.add(opening)
-        for (intent,_),fill in fills.items():
-            if intent!=i:
-                continue
-            if fill["kind"]=="fill":
-                pending.add(opening)
-            if fill["kind"]=="settled":
-                direction = -1 if a.get("opening") else 1
-                inventory[opening] = inventory.get(opening,D(0))+direction*D(fill["quantity"])
+    held,reduced,pending = inventory_by_opening(entries,fills)
+    inventory = {key:value-reduced.get(key,D(0)) for key,value in held.items()}
     for identity,a,status,r,reason,cancelled_by,ioc_cancelled in rows:
         held = conflict(db,identity) if status=="disputed" else None
         results.append(dict(proposal(db,a),status=status,reserve=stamp(r),trace=reports[identity],

@@ -39,18 +39,30 @@ def notice():
     return data
 
 
-def request(fields):
+def maintenance_holds(db):
+    """Only non-sensitive intervention categories. The host checks both sides of shutdown."""
+    shadow,orders = db.execute("""SELECT
+        EXISTS(SELECT FROM shadow_runs WHERE state->>'supervised'='true'
+            OR state->>'pending' IS NOT NULL OR state->>'poll_token' IS NOT NULL)
+        OR EXISTS(SELECT FROM shadow_shared_accounts WHERE state->>'supervised'='true'
+            OR state->>'pending' IS NOT NULL OR state->>'poll_token' IS NOT NULL),
+        EXISTS(SELECT FROM execution_accounts WHERE NOT stopped)
+        OR EXISTS(SELECT FROM execution_intents WHERE status NOT IN ('closed','withheld'))""").fetchone()
+    return [reason for reason,held in (("shadow",shadow),("execution",orders)) if held]
+
+
+def request(fields, *, check):
     import fcntl
 
     try:
         with (ROOT / "state" / "offer.lock").open("rb") as lock:
             fcntl.flock(lock, fcntl.LOCK_SH)
-            return accept(fields)
+            return accept(fields,check)
     except FileNotFoundError:
         raise WorkspaceError(Failure.CONFLICT, "No release has been staged.")
 
 
-def accept(fields):
+def accept(fields,check):
     data = notice()
     if set(fields) != {"id"} or fields["id"] != data.get("id") or not data.get("id"):
         raise WorkspaceError(Failure.CONFLICT, "The staged release changed. Refresh before updating.")
@@ -58,6 +70,8 @@ def accept(fields):
         return data
     if data["phase"] != "staged":
         raise WorkspaceError(Failure.CONFLICT, "Have the operator resolve the recorded failure first.")
+    if check():
+        raise WorkspaceError(Failure.CONFLICT, "Resolve outstanding work before requesting maintenance.")
     inbox = ROOT / "inbox"
     try:
         (inbox / data["id"]).mkdir(mode=0o700, exist_ok=True)

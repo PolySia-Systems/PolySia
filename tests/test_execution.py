@@ -344,6 +344,57 @@ class Execution(TestCase):
             review()
         self.assertEqual(p.admissions,[key,quote.operation])
 
+    def test_market_slot_releases_only_after_confirmed_sale_without_refilling_allowance(self):
+        from tests.test_strategy_policy import MARKET
+        draft = save_draft(dict(id=ref(),revision=0,name="One active market",address=self.leader,
+            budget_usd="5.00",entry_usd="4.50",policy="exit_on_later_sale",
+            sizing=dict(mode="percentage",percent="50"),rules=dict(RULE,max_markets=1,max_entries=2)))
+        p = Receiver()
+        p.other_asset = "76"
+        s = prepare(p,[draft],rights=["increase","reduce","reconcile"],turnover="10.00")
+        self.addCleanup(self.cleanup,p)
+        p.venue = observation(p,self.leader)
+        opening = run.reserve(p,s,draft["id"],p.venue)
+        run.dispatch(p,s,opening)
+        p.orders_seen[opening].update(terminal=True)
+        p.orders_seen[opening]["fills"][0].update(state="confirmed",balance_verified=True)
+        run.reconcile(p,s,opening)
+        p.owned = "2"
+        different = "0x"+"cd"*32
+        def second():
+            when = START+242000
+            value = dict(action(when),leader=self.leader,id=ref(),asset="76",price="0.50",shares="11",
+                         condition=different,market=dict(MARKET,condition=different),outcome_index=1)
+            book = dict(observation(p,self.leader).book.model_dump(),source_ms=when,received_ms=when+5)
+            p.venue = observation(p,self.leader,signal=value,book=book,earliest_ms=when+50,latest_ms=when+55)
+            return run.reserve(p,s,draft["id"],p.venue)
+        with self.assertRaisesRegex(run.Withheld,"active market"):
+            second()
+        when = START+241000
+        signal = dict(action(when),leader=self.leader,id=ref(),side="SELL",price="0.49",outcome_index=0)
+        book = dict(p.venue.book.model_dump(),source_ms=when,received_ms=when+5,minimum="1")
+        p.venue = observation(p,self.leader,signal=signal,book=book,earliest_ms=when+50,latest_ms=when+55,cash_min="0")
+        quote = run.preview(p,run.Exercise(subject=s,draft=draft["id"],terms_id=draft["terms_id"],
+                                           revision=1,operation=ref(),opening=opening))
+        run.exercise(p,run.Approval(**quote.model_dump(include=set(run.Exercise.model_fields)),
+                                   review=quote.review,action="reduce"))
+        reply = p.orders_seen[quote.operation]
+        reply["terminal"]=True
+        run.reconcile(p,s,quote.operation)
+        with self.assertRaisesRegex(run.Withheld,"active market"):
+            second()
+        reply["fills"][0].update(state="confirmed",balance_verified=True)
+        run.reconcile(p,s,quote.operation)
+        with self.assertRaisesRegex(run.Withheld,"inventory"):
+            second()
+        p.owned = "0"
+        p.serial += 1
+        self.assertEqual(D(run.inspect(p,s)["committed"]),D("1.010000"))
+        next_order = second()
+        self.assertEqual(D(run.inspect(p,s)["committed"]),D("3.787500"))
+        run.dispatch(p,s,next_order)
+        self.assertEqual(p.admissions,[opening,quote.operation,next_order])
+
     def test_operator_reads_the_original_pause_and_fences_only_its_account(self):
         from polysia.execution_operator import supervise
         with self.assertRaises(run.Withheld):
@@ -834,12 +885,32 @@ class Execution(TestCase):
         run.dispatch(other,account,key)
         reply = other.orders_seen[key]
         reply["terminal"] = True
+        run.control(other,account,ref(),1,"stop")
+        from polysia.release_request import maintenance_holds
+        def maintenance_blocked():
+            with connect() as db:
+                # The installed check is global. Project this wallet alone so the
+                # unrelated active sibling cannot mask accidental clearance.
+                db.execute("SELECT set_config('polysia.fixture_wallet',%s,true)",(account.wallet,))
+                db.execute("""CREATE TEMP VIEW execution_accounts AS SELECT * FROM public.execution_accounts
+                           WHERE wallet=current_setting('polysia.fixture_wallet')""")
+                db.execute("""CREATE TEMP VIEW execution_intents AS SELECT * FROM public.execution_intents
+                           WHERE wallet=current_setting('polysia.fixture_wallet')""")
+                self.assertEqual(db.execute("SELECT stopped FROM execution_accounts").fetchall(),[(True,)])
+                return "execution" in maintenance_holds(db)
         for state in ("mined","retrying","confirmed"):
             reply["fills"][0]["state"] = state
-            run.reconcile(other,account,key)
+            self.assertEqual(run.reconcile(other,account,key)["status"],"settling")
             self.assertFalse(run.inspect(other,account)["confirmed"])
+            progress = run.inspect(other,account,activity=True).progress
+            self.assertEqual(progress.outstanding,1)
+            self.assertTrue(maintenance_blocked())
         reply["fills"][0]["balance_verified"] = True
-        run.reconcile(other,account,key)
+        self.assertEqual(run.reconcile(other,account,key)["status"],"closed")
+        reply["fills"][0]["state"] = "matched"
+        self.assertEqual(run.reconcile(other,account,key)["status"],"closed")
+        self.assertEqual(run.inspect(other,account,activity=True).progress.outstanding,0)
+        self.assertFalse(maintenance_blocked())
         self.assertEqual(D(run.inspect(other,account)["confirmed"]["77"]),D(2))
         self.assertEqual(D(run.inspect(other,account)["committed"]),1)
         self.assertEqual(other.admissions,[key])

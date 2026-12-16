@@ -14,6 +14,7 @@ const labels = {
   reserved: "Queued · funds reserved",
   uncertain: "Delivery unknown · do not repeat",
   partial: "Partially matched",
+  settling: "Order closed · Settlement unverified",
   closed: "Order closed",
   disputed: "Conflicting evidence · increases blocked",
   withheld: "Not sent",
@@ -249,7 +250,7 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                 {order.ioc_cancelled && (
                   <p>
                     Engine cancelled the immediate order’s remainder.{" "}
-                    {order.status === "closed"
+                    {order.status === "closed" || order.status === "settling"
                       ? "Terminal readback received."
                       : "Check the account for late fills before releasing it."}
                   </p>

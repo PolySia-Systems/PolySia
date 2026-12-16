@@ -2,7 +2,7 @@
 
 from polysia.strategy_policy import EXIT_POLICIES
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 STRATEGY_CONSTRAINT = f"""
 EXISTS (SELECT FROM pg_constraint

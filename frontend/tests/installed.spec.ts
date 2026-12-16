@@ -704,7 +704,7 @@ test("disconnected operator fixture recovers a request and verifies a private tr
   const id = "c60af032".repeat(4),
     target = "a7d44e23".repeat(5)
   const offer = await (await request.get("/api/release-status")).json()
-  expect(offer).toEqual({ id, target, phase: "staged", detail: "Isolated QA offer." })
+  expect(offer).toEqual({ id, target, phase: "staged", holds: [], detail: "Isolated QA offer." })
   const protectedBefore = await snapshot(page)
   const writes: string[] = []
   page.on("request", (r) => {

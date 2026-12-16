@@ -12,6 +12,9 @@ export function Maintenance({ state: s }: { state: OperationsState }) {
   const status = s.notice.data
   const change = status && status.phase !== "unconfigured" ? status : null
   const copy = s.moved ? undefined : s.copy
+  const allowed =
+    change?.phase === "staged" && !s.notice.error && !s.moved && s.ready && !change.holds.length
+  if (review && (!allowed || review !== change.id + change.target)) setReview("")
   return (
     <section className="grid gap-4 border-t pt-5">
       <h2>Maintenance</h2>
@@ -33,9 +36,25 @@ export function Maintenance({ state: s }: { state: OperationsState }) {
             <bdi>{change.target}</bdi>
           </p>
           <p>{change.detail}</p>
-          {change.phase === "staged" &&
-            !s.notice.error &&
-            s.ready &&
+          {change.phase === "staged" && !s.notice.error && (
+            <div className="grid gap-2">
+              {change.holds.includes("shadow") && (
+                <Alert>
+                  Maintenance held. Pause supervision and resolve unfinished Shadow work.
+                </Alert>
+              )}
+              {change.holds.includes("execution") && (
+                <Alert>
+                  Maintenance held. Stop the isolated exercise in Wallets and reconcile outstanding
+                  orders and settlements. Stopping leaves holdings in place.
+                </Alert>
+              )}
+              {allowed && (
+                <p>No pending work reported. The host checks again before and after shutdown.</p>
+              )}
+            </div>
+          )}
+          {allowed &&
             (review === change.id + change.target ? (
               <div className="border-s-2 ps-4 grid gap-2">
                 <strong>

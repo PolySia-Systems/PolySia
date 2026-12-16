@@ -145,7 +145,10 @@ function checked(query: Subject, data: Activity) {
           )
         }
     }
-    const closed = order.status === "closed" || order.status === "withheld"
+    if (order.status === "closed" || order.status === "settling")
+      verify((order.status === "settling") === order.fills.some((f) => f.kind === "fill"))
+    const closed =
+      order.status === "closed" || order.status === "settling" || order.status === "withheld"
     verify(
       matched <= exact(order.quantity) &&
         fees <= exact(order.fee_ceiling) &&

@@ -23,7 +23,7 @@ class ReleaseNotice(unittest.TestCase):
     def test_missing_notice_and_valid_host_phases(self):
         self.assertEqual(release_request.notice(), {"phase": "unconfigured"})
         with self.assertRaises(WorkspaceError) as error:
-            release_request.request({"id": self.valid["id"]})
+            release_request.request({"id": self.valid["id"]},check=lambda:[])
         self.assertEqual(error.exception.kind, Failure.CONFLICT)
         for phase in ("staged", "applying", "verified", "failed", "rolling_back",
                       "rolled_back", "rollback_failed", "withdrawn"):
@@ -48,7 +48,7 @@ class ReleaseNotice(unittest.TestCase):
             with self.subTest(payload=payload[:120]):
                 self.path.write_bytes(payload)
                 for call in (release_request.notice,
-                             lambda: release_request.request({"id": self.valid["id"]})):
+                             lambda: release_request.request({"id": self.valid["id"]},check=lambda:[])):
                     with self.assertRaises(WorkspaceError) as error:
                         call()
                     self.assertEqual(error.exception.kind, Failure.UNAVAILABLE)
@@ -57,11 +57,14 @@ class ReleaseNotice(unittest.TestCase):
     def test_exact_staged_request_and_idempotent_readback(self):
         self.path.write_text(json.dumps(self.valid), encoding="utf-8")
         with self.assertRaises(WorkspaceError) as error:
-            release_request.request({"id": "c" * 32})
+            release_request.request({"id": "c" * 32},check=lambda:[])
         self.assertEqual(error.exception.kind, Failure.CONFLICT)
         self.assertEqual(list((self.root / "inbox").iterdir()), [])
+        with self.assertRaises(WorkspaceError):
+            release_request.request({"id":self.valid["id"]},check=lambda:["execution"])
+        self.assertEqual(list((self.root / "inbox").iterdir()), [])
         expected = dict(self.valid, phase="requested")
-        self.assertEqual(release_request.request({"id": self.valid["id"]}), expected)
-        self.assertEqual(release_request.request({"id": self.valid["id"]}), expected)
+        self.assertEqual(release_request.request({"id": self.valid["id"]},check=lambda:[]), expected)
+        self.assertEqual(release_request.request({"id": self.valid["id"]},check=lambda:[]), expected)
         self.assertEqual(release_request.notice(), expected)
         self.assertEqual([p.name for p in (self.root / "inbox").iterdir()], [self.valid["id"]])
