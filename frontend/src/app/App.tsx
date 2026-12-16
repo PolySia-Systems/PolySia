@@ -76,6 +76,7 @@ export function App() {
     shared,
     preferences,
     wallets,
+    operations,
     independent,
   })
   useLayoutEffect(() => {
@@ -113,6 +114,7 @@ export function App() {
     }
     setVisited((old) => ({
       independent: old.independent || tool === "independent",
+      operations: old.operations || tool === "operations",
       wallets: old.wallets || tool === "wallets",
       preferences: old.preferences || tool === "settings",
       shared: old.shared || tool === "shared",
@@ -188,9 +190,9 @@ export function App() {
         {current.expired && !building && (
           <p role="status">Earlier visit unavailable. Choose a record again. No action was sent.</p>
         )}
-        {operations && (
+        {(visited.operations || operations) && (
           <Surface active={operations}>
-            <Operations openRun={openRun} openShared={openShared} />
+            <Operations active={operations} openRun={openRun} openShared={openShared} />
           </Surface>
         )}
         {!settings.data &&
@@ -239,7 +241,11 @@ export function App() {
             )}
             {(visited.preferences || preferences) && (
               <Surface active={preferences}>
-                <Settings active={preferences} resume={() => navigate("settings")} />
+                <Settings
+                  inspect={() => navigate("operations")}
+                  active={preferences}
+                  resume={() => navigate("settings")}
+                />
               </Surface>
             )}
             <Surface active={discovering}>

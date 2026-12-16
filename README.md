@@ -2,7 +2,7 @@
 
 Research Polymarket traders, save drafts and simulate Predictions strategies in a self-hosted [NautilusTrader V2 workspace](docs/acceptance.md). Browse Predictions, Combos and Perps standings, monitor public wallets or run Independent Shadow, Shared Forward and Recorded Replay. Funded trading is disabled.
 
-**Current source.** New Block 03 workspaces use schema 7 on PostgreSQL 19 for atomic draft receipts. [PR #59](https://github.com/PolySia-Systems/PolySia/pull/59) uses schema 6. Keep existing workspaces on matching tools. This branch cannot update protected data in place. The [last verified owner installation](docs/project-state.md#foundation-v25-release) ran Foundation v2.5 on schema 5. Check the running revision before choosing commands or recovery tools.
+**Current source.** Fresh workspaces use schema 8 on PostgreSQL 19 for account evidence and read limits. Block 04 uses schema 7. [PR #59](https://github.com/PolySia-Systems/PolySia/pull/59) uses schema 6. Keep existing workspaces on matching tools. This branch cannot update protected data in place. The [last verified owner installation](docs/project-state.md#foundation-v25-release) ran Foundation v2.5 on schema 5. Check the running revision before choosing commands or recovery tools.
 
 | Goal | Start here |
 | --- | --- |
@@ -28,6 +28,24 @@ Leave the terminal open. The launcher forwards the workspace on port 18765 and m
 3. Compare up to three Predictions wallets, assess a simulated budget and preview a draft in Builder. Saving an inactive draft requires a saved wallet and starts no run. If interrupted, keep the tab open and verify the exact record before retrying.
 
 Use the [private API](docs/architecture.md#workspace-api-contracts) or [operator commands](#shadow-operator-commands) for simulation. Public research requires no trading credentials. Private account access and funded trading require separate authorization.
+
+## Account and public read decisions
+
+Open Wallets for public research. Connect account explains the current permission gap. The shipped service does not initiate private consent. Only the isolated test peer offers simulated reading. Check the trading wallet and signer separately. A pause hides private readings. Revocation does not settle commitments.
+
+Open Operations → Public reads for the installation's discretionary request ceiling and its limiting reason. Advanced read limits shows Auto, range, units, recent changes and the next admission. To edit, use the displayed command for **your own tab** on the verified host. The public fingerprint grants no access on its own. Authorization replaces any older tab and lasts five minutes. Close early with `python3 tools/ops.py reads close`. No trading, updater or private account rights are granted.
+
+From the installed directory, with its project and port selected, use the same controls without the browser. Review both values, installation lifetime and expected revision. Substitute the reviewed identifiers and revision below. Omission preserves a value. Reset only the named override by specifying `auto`. Use a new preview to revert. Inspect the reference after an interruption before considering another change.
+
+```sh
+python3 tools/ops.py reads inspect --json
+python3 tools/ops.py reads preview --budget 8 --json
+python3 tools/ops.py reads apply --budget 8 --lifetime "$LIFETIME" --revision "$REVISION" --reference "$REFERENCE" --json
+python3 tools/ops.py reads preview --budget auto --json
+python3 tools/ops.py reads reset --budget auto --lifetime "$LIFETIME" --revision "$REVISION" --reference "$REFERENCE" --json
+```
+
+A saved change affects the next admission. Outstanding requests drain and spent units remain charged. Check adoption before relying on a higher limit. [Read boundaries](docs/architecture.md#decision-rights) · [Held recovery](docs/recovery.md)
 
 ## Quick Install
 

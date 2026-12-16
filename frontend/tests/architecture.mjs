@@ -101,6 +101,10 @@ test("features can move views and share navigation while peer, history and hook 
   assert.match(factory.log, /forbid-elements/)
   for (const code of [
     'export const Body = <div role="button">Open</div>',
+    'export const Amounts = <div role="table">Balance</div>',
+    "export const Picker = accounts.map(account => <Action aria-pressed={account.wallet === current}/>)",
+    "export const Switch = options.map(v => {const here = v.key === active; return <Pick aria-pressed={here} />})",
+    "export const Choices = rows.map(r => <Action aria-pressed={selected === r.id} onClick={()=>choose(r.id)} />)",
     'import {createElement as make} from "react";export const Body=make("div",{role:"button",tabIndex:0,onClick:()=>undefined},"Open")',
     'const controls={Action:"button"} as const;export const Body=<controls.Action type="button">Open</controls.Action>',
     'const Local="div"; export const Body=<Local role="button" onClick={()=>{}} tabIndex={0}>Open</Local>',
@@ -117,6 +121,11 @@ test("features can move views and share navigation while peer, history and hook 
     put(nested, code)
     assert.throws(() => owners(dir.path), /shared control/)
   }
+  put(
+    nested,
+    'export const Body=<article><a href="/">Home</a><Choice value={[current]}>{options.map(x=><Item value={x}/>)}</Choice><Action aria-pressed={flag === true}/><Action aria-pressed={pinned}/><Action onClick={save}/></article>'
+  )
+  owners(dir.path)
   put("node_modules/@base-ui/react/button/index.js", "export const Button = 1")
   put(
     nested,
@@ -268,7 +277,7 @@ test("shared CSS and product code keep control styling and financial presentatio
       )
       assert.doesNotMatch(
         code,
-        /\b(?:pnl|volume|amount)\??\.(?:toFixed|toLocaleString)\(|(?<!=)\{\s*[\w.]+\.(?:pnl|volume|budget_usd|entry_usd|minimum_cost|spendable_usd|fees_usd|gross_usd|subtotal_usdc)\s*\}/i,
+        /\b(?:pnl|volume|amount|cash|reserved|available|matched|original|shares)\??\.(?:toFixed|toLocaleString)\(|(?<!=)\{\s*[\w.]+\.(?:pnl|volume|budget_usd|entry_usd|minimum_cost|spendable_usd|fees_usd|gross_usd|subtotal_usdc)\s*\}/i,
         file
       )
     }
@@ -324,14 +333,21 @@ function checkControls(tree, file) {
     }
     return node?.type === "Identifier" ? (aliases.get(node.value) ?? node.value) : node?.value
   }
-  function visit(node) {
+  const tests = new Map()
+  function visit(node, repeated = false) {
     if (!node || typeof node !== "object") return
+    if (
+      node.type === "CallExpression" &&
+      ["map", "flatMap", "from"].includes(node.callee?.property?.value)
+    )
+      repeated = true
     if (node.type === "ImportSpecifier" && node.imported)
       aliases.set(node.local.value, node.imported.value)
     if (node.type === "VariableDeclarator") {
       if (node.id.type === "Identifier") {
         const value = unwrap(node.init)
         aliases.set(node.id.value, name(value))
+        tests.set(node.id.value, value)
         if (value?.type === "ObjectExpression")
           for (const prop of value.properties)
             if (prop.key) aliases.set(node.id.value + "." + prop.key.value, name(prop.value))
@@ -341,6 +357,17 @@ function checkControls(tree, file) {
           if (factories.has(prop.key?.value))
             aliases.set(prop.value?.value ?? prop.key.value, prop.key.value)
       }
+    }
+    if (repeated && (node.name?.value === "aria-pressed" || node.key?.value === "aria-pressed")) {
+      const raw = unwrap(node.value?.expression ?? node.value)
+      const expression = raw?.type === "Identifier" ? tests.get(raw.value) : raw
+      assert.ok(
+        !(
+          expression?.type === "BinaryExpression" &&
+          ["==", "===", "!=", "!=="].includes(expression.operator)
+        ),
+        "shared control for exclusive selection " + file
+      )
     }
     if (node.type === "JSXOpeningElement") {
       const tag = node.name.value
@@ -368,7 +395,7 @@ function checkControls(tree, file) {
         )
       }
     }
-    for (const child of Object.values(node)) visit(child)
+    for (const child of Object.values(node)) visit(child, repeated)
   }
   visit(tree)
 }

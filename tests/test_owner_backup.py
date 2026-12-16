@@ -33,8 +33,14 @@ class BackupHeadroom(unittest.TestCase):
 
         for operator, limit in ((False, 256 * 1024**2), (True, 320 * 1024**2)):
             for size in (limit - 1, limit, limit + 1):
-                with self.subTest(size=size), patch.object(backup, "connect"), \
+                with self.subTest(size=size), patch.object(backup, "connect") as connect, \
                         patch.object(backup.subprocess, "run", side_effect=finish_dump):
+                    database = connect.return_value.__enter__.return_value
+                    rows = [(True,)]
+                    if not operator:
+                        rows.append((False,))
+                    rows.append(("synthetic-snapshot",))
+                    database.execute.return_value.fetchone.side_effect = rows
                     if size < limit:
                         with backup.archive(operator=operator) as (stream, measured):
                             self.assertEqual(measured, size)

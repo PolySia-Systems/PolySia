@@ -19,9 +19,10 @@ from polysia import (
     graphical,
     perps,
     public_http,
+    public_sdk,
     release_request,
 )
-from polysia.api import models, research, runs, shared, wallets
+from polysia.api import accounts, models, read_controls, research, runs, shared, wallets
 from polysia import joint_workspace
 from polysia.api.boundary import Diagnostic, ERRORS, Operation, operation, unmatched
 from polysia.initialize import initialize_schema
@@ -108,7 +109,7 @@ class Restriction(Strict):
     source: Literal["Polymarket geoblock"]
     observed_at: models.Instant
     checked_at: models.Instant
-    valid_seconds: Literal[discovery_data.FRESH_SECONDS]
+    valid_seconds: Literal[public_http.RESTRICTION_SECONDS]
     stale: bool
     country: Annotated[str, Field(pattern="^[A-Z]{2}$")]
     region: Annotated[str, Field(pattern="^[A-Za-z0-9 -]{1,40}$")] | None
@@ -120,9 +121,9 @@ def restriction(refresh: Literal["1"] = None):
     from datetime import UTC, datetime
     target = os.environ["POLYSIA_ENVIRONMENT_NAME"]
     result = discovery_data.public_read(("restriction", target), public_http.restriction,
-                                        source="Polymarket geoblock", provider="restriction",
+                                        source="Polymarket geoblock", provider="restriction", freshness=public_http.RESTRICTION_SECONDS,
                                         reusable=lambda _: not refresh)
-    return dict(result, workspace=target, subject="server_egress", valid_seconds=discovery_data.FRESH_SECONDS,
+    return dict(result, workspace=target, subject="server_egress", valid_seconds=public_http.RESTRICTION_SECONDS,
                 checked_at=datetime.now(UTC).isoformat())
 
 
@@ -195,11 +196,13 @@ def public_provider(request: Request):
 
 
 async def providers(request: Request, factory=Depends(public_provider)):
+    connection = public_sdk.current.set(getattr(request.app.state, "public", None))
     sdk = discovery_data.sdk_factory.set(factory)
     client = perps.current.set(getattr(request.app.state, "perps", None))
     try:
         yield
     finally:
+        public_sdk.current.reset(connection)
         perps.current.reset(client)
         discovery_data.sdk_factory.reset(sdk)
 
@@ -213,10 +216,13 @@ def application(*, installed=False, provider=None, assets_root=graphical.ROOT, s
 
             sinks = enable("polysia-app")
             await asyncio.to_thread(initialize_schema)
+        app.state.public = (asyncio.get_running_loop(), public_sdk.public_client()) if installed else None
         app.state.perps = perps.PublicPerps() if provider is None and not sample else None
         try:
             yield
         finally:
+            if app.state.public:
+                await app.state.public[1].close()
             if app.state.perps:
                 await app.state.perps.client.aclose()
             if installed:
@@ -257,8 +263,10 @@ def application(*, installed=False, provider=None, assets_root=graphical.ROOT, s
     if not sample:
         include(research.public, dependencies=[Depends(providers)])
         include(wallets.router, dependencies=[Depends(providers)])
+        include(accounts.router)
         include(runs.router)
         include(shared.router)
+        include(read_controls.router)
         include(operations)
     return app
 

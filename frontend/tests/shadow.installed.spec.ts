@@ -60,6 +60,26 @@ async function checkDisconnect(page: Page, shared: boolean) {
   expect(traffic).toEqual(["GET"])
 }
 
+test("Wallets on a normal installation preserves public watching without a read grant", async ({
+  page,
+}) => {
+  const writes: string[] = []
+  await page.goto("/?tool=wallets")
+  page.on("request", (r) => {
+    if (r.method() !== "GET") writes.push(new URL(r.url()).pathname)
+  })
+  const denied = page.waitForResponse("**/api/connections")
+  await page.getByRole("button", { name: "Connect account" }).click()
+  expect((await denied).status()).toBe(403)
+  await expect(page.getByRole("heading", { name: "Private access unavailable" })).toBeVisible()
+  const section = page.getByRole("region", { name: "Account permission" })
+  await expect(section.getByText(/pUSD|Allow simulated/)).toHaveCount(0)
+  await section.getByRole("button", { name: /View public wallets/ }).click()
+  await expect(page.getByRole("heading", { name: "Public wallets" })).toBeFocused()
+  await expect(page.getByLabel("Public signer or profile address")).toBeEditable()
+  expect(writes).toEqual([])
+})
+
 test.describe("shared draft choice", () => {
   test.use({ hasTouch: true, viewport: { width: 375, height: 812 } })
   test("a portal cannot choose a blocked member or dispatch while the form is locked", async ({
@@ -160,6 +180,7 @@ test("read-only alternate composition follows the shared button variant and post
     if (r.method() !== "GET") writes.push(r.url())
   })
   const button = (name: string) => page.getByRole("button", { name, exact: true })
+  let original: string | undefined
   for (const probe of [false, true]) {
     await substitute(page, info, "statement", probe)
     await button("Execution record").click()
@@ -175,6 +196,31 @@ test("read-only alternate composition follows the shared button variant and post
     for (const name of ["Overview", "Record identity"])
       await expect(button(name)).toHaveCSS("text-decoration-line", probe ? "underline" : "none")
     await expect(button("Execution record")).toHaveCSS("text-decoration-line", "none")
+    await button("Activity").focus()
+    await button("Activity").press("ArrowRight")
+    await expect(button("Access")).toBeFocused()
+    await button("Access").press("Space")
+    await expect(report).toContainText("No submission rights")
+    // Resolve the intended theme color independently of the animated toggle.
+    // Wait for that exact result instead of sampling a transition frame.
+    const expected = await button("Access").evaluate(
+      (el, token) => {
+        const sample = document.createElement("span")
+        sample.style.backgroundColor = "var(" + token + ")"
+        el.append(sample)
+        const value = getComputedStyle(sample).backgroundColor
+        sample.remove()
+        return value
+      },
+      probe ? "--picked" : "--surface"
+    )
+    expect(expected).not.toBe("rgba(0, 0, 0, 0)")
+    if (probe) expect(expected).not.toEqual(original)
+    else original = expected
+    await expect(button("Access")).toHaveAttribute("aria-pressed", "true")
+    await expect(button("Access")).toHaveCSS("background-color", expected)
+    await expect(button("Activity")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
+    await expect(button("Live")).toBeDisabled()
     await page.unrouteAll({ behavior: "wait" })
   }
   expect(writes).toEqual([])

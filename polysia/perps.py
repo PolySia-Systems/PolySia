@@ -6,7 +6,8 @@ from contextvars import ContextVar
 import httpx
 from polymarket.errors import TransportError
 
-from polysia.public_http import omit_cookies, read_json
+from polysia.public_http import omit_cookies, read_json, retry_delay
+from polysia.public_transport import Metered
 
 ORIGIN = "https://api.perpetuals.polymarket.com"
 LIMIT = 1 << 20
@@ -21,7 +22,7 @@ class PublicPerps:
             trust_env=False,
             follow_redirects=False,
             timeout=5,
-            transport=transport,
+            transport=transport or Metered(httpx.AsyncHTTPTransport(), "perps", retry_delay, LIMIT),
             event_hooks={"request": [omit_cookies]},
             headers={"Accept-Encoding": "identity"},
         )

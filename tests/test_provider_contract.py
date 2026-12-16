@@ -168,6 +168,20 @@ class ProviderTransport(IsolatedAsyncioTestCase):
 
 
 class Decisions(TestCase):
+    def test_future_snapshot_and_updated_tick_need_an_independent_valid_quote(self):
+        from polysia.pricing import executable_price, PriceIssue
+        event = dict(side="BUY", price="0.40", received_ms=10000, source_ms=9000)
+        book = dict(ask="0.40", bid="0.39", ask_size="2", bid_size="1", tick="0.01",
+                    received_ms=10000, source_ms=10000)
+        for changes, expected in (({"source_ms":10033}, PriceIssue.STALE),
+                                  ({"tick":"0.05"}, PriceIssue.INVALID),
+                                  ({"tick":"0.05","bid":"0.35"}, None)):
+            with self.subTest(changes=changes):
+                quoted, reason = executable_price(event, book|changes, one_sided=False)
+                self.assertEqual(reason, expected)
+                self.assertEqual(quoted, Decimal("0.40") if expected is None else None)
+
+
     def test_strict_tokens(self):
         self.assertEqual(number("0.500000000"), number("0.5"))
         for raw in ("0.500000001", True, 0.5, Decimal("0.5"), "NaN", "1e-1"):
@@ -249,7 +263,6 @@ class Decisions(TestCase):
 
         with (
             patch.object(data, "_cache", OrderedDict()),
-            patch.object(data, "_retry_after", {}),
             patch.object(data, "public_client", Public),
             patch.object(public_books, "now_ms", lambda: state["now"]),
             patch.object(explore, "datetime", Clock),
@@ -265,6 +278,6 @@ class Decisions(TestCase):
             check(60000, "observed_fit", 3)
             state["limited"] = True
             check(61001, "insufficient_evidence", 4)
-            check(62000, "insufficient_evidence", 4)
+            check(62000, "insufficient_evidence", 5)
             state.update(limited=False, trade=start + 122000)
-            check(122000, "observed_fit", 5)
+            check(122000, "observed_fit", 6)

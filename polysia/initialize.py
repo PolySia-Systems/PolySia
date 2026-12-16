@@ -20,6 +20,19 @@ def initialize_schema():
                     "Unsupported workspace schema. Initialize a fresh database for this release."
                 )
             return
+        db.execute("""
+            CREATE TABLE account_access (
+                operation uuid PRIMARY KEY, lifetime uuid NOT NULL, wallet text NOT NULL,
+                actor text NOT NULL, evidence jsonb NOT NULL
+            );
+            CREATE INDEX account_subject ON account_access(lifetime, actor, wallet);
+            CREATE TABLE read_policy (
+                singleton boolean PRIMARY KEY CHECK(singleton), revision integer NOT NULL CHECK(revision>=0),
+                caps jsonb NOT NULL, traffic jsonb NOT NULL, held boolean NOT NULL
+            );
+            INSERT INTO read_policy VALUES (true,0,'{"concurrency":null,"budget":null}','{}',false);
+            CREATE TABLE read_changes(reference uuid PRIMARY KEY, revision integer NOT NULL, evidence jsonb NOT NULL)
+        """)
         watch_accounts.create_schema(db)
         discovery_schema.create_schema(db)
         shadow_store.create_schema(db)

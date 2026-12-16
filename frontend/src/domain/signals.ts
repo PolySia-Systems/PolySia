@@ -1,3 +1,4 @@
+export { default as constraints } from "@/generated/limits.json"
 import facts from "@/generated/signals.json"
 import type { Diagnostic } from "@/generated/api/types.gen"
 

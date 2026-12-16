@@ -166,7 +166,7 @@ def drill():
     def verify():
         require(source() == original, "Source ownership changed.")
 
-    def invoke(*args, restored=False, blocked=False):
+    def invoke(*args, restored=False, blocked=False, record=None):
         verify()
         name = clone if restored else project
         if restored:
@@ -181,7 +181,10 @@ def drill():
                    "--read-only", "--tmpfs", "/tmp", *mount, "-v", f"{name}_socket:/var/run/postgresql:ro",
                    "-v", f"{ROOT / 'tests'}:/app/tests:ro", *[x for item in env for x in ("-e", item)],
                    image, "python", *args]
-        result = subprocess.run(command, capture_output=True, timeout=120)
+        if record is not None:
+            command.insert(2, "-i")
+        result = subprocess.run(command, input=json.dumps(record).encode() if record is not None else None,
+                                capture_output=True, timeout=120)
         if blocked:
             require(result.returncode == 1 and b"Restored joint replay is held" in result.stderr,
                     "The restored replay did not reject progression.")
@@ -227,14 +230,19 @@ def drill():
         from polysia.backup_contract import MAX_BYTES
 
         path = Path(private) / "workspace.sql"
+        require(invoke("-c", "import json; from tests.recovery_fixture import web_refusal; "
+                       "print(json.dumps(web_refusal()))", "web", marker) is True,
+                "Oversized web transfer was not refused.")
+        require(invoke("-c", "import json; from tests.recovery_fixture import grant; "
+                       "print(json.dumps(grant()))", "grant", marker) is True,
+                "The synthetic grant was not observed.")
         started = monotonic()
         receipt = maintenance.backup(project, path)
         export_seconds = round(monotonic() - started, 3)
         require(MAX_BYTES < receipt["bytes"] < maintenance.OPERATOR_MAX_BYTES,
                 "The drill must exceed the web limit and fit the operator channel.")
-        require(invoke("-c", "import json; from tests.recovery_fixture import web_refusal; "
-                       "print(json.dumps(web_refusal()))", "web", marker) is True,
-                "Oversized web transfer was not refused.")
+        record = invoke("-c", "import json; from tests.recovery_fixture import restrict; "
+                        "print(json.dumps(restrict()))", "restrict", marker)
         started = monotonic()
         first, acquired = maintenance.restore_with_identity(path, receipt["sha256"])
         restore_seconds = round(monotonic() - started, 3)
@@ -274,6 +282,10 @@ def drill():
                 and sum(row["kind"] == "matched" for row in final["state"]["journal"]) == 2,
                 "Shared replay outcomes differ.")
         final["version"] = source_version
+        require(invoke("-c", "import json,sys; from tests.recovery_fixture import restrictions; "
+                       "print(json.dumps(restrictions(json.load(sys.stdin))))",
+                       "restrictions", marker, restored=True, record=record) is True,
+                "Post-snapshot restrictions were lost.")
         retire_database()
     # Deliberately drop the claim mid-teardown. Recheck remaining resources on re-entry.
     for _ in range(2):
@@ -287,6 +299,7 @@ def drill():
                           pending_survived_restart=True, history_preserved=True, restored_interlock=True,
                           recovered_equals_source=True, cleanup_repeated=True, independent_restores=2,
                           cross_restore_controls_rejected=True, reused_draft_revision_rejected=True,
+                          restored_restrictions=True, private_held=True,
                           spendable=final["shared_spendable_usd"], spent_fees=final["state"]["fees_usd"])))
 
 

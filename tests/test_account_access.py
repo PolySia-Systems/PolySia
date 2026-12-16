@@ -1,0 +1,185 @@
+"""Synthetic grant lifecycle and SDK wallet coverage through installed HTTP operations."""
+from datetime import UTC, datetime, timedelta
+from unittest import TestCase, skipUnless
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from polysia import account_access, web
+from polysia.foundation import connect
+from polysia.errors import WorkspaceError
+from tests.account_peer import A, C, Peer
+from tests.qa_database import database_enabled
+
+
+class Coverage(TestCase):
+    def test_second_session_and_empty_continuation(self):
+        peer = Peer()
+        sdk = peer.orders(peer.accounts[0])
+        self.assertEqual(list(sdk.list_wallet_open_orders(signer_addresses=[C]).iter_items()), [])
+        result = account_access.commitments(sdk, A)
+        self.assertIsNotNone(result)
+        cash, sells, orders = result
+        self.assertEqual(str(cash), "0.40")
+        self.assertEqual({k:str(v) for k,v in sells.items()}, {"12":"1.25","45":"0.25"})
+        self.assertEqual(len(orders), 4)
+        self.assertEqual(peer.pages[-3:], [{}, {"cursor": "next"}, {"cursor": "last"}])
+        with self.assertRaises(WorkspaceError):
+            account_access.commitments(sdk, C)
+        peer.fail_page = True
+        with self.assertRaises(TimeoutError):
+            account_access.commitments(sdk, A)
+
+
+@skipUnless(database_enabled("POLYSIA_TEST_DATABASE"), "requires isolated account storage")
+class Lifecycle(TestCase):
+    def setUp(self):
+        self.peer = Peer()
+        self.peer.actor = str(uuid4())
+        self.app = web.application()
+        self.app.state.account_peer = self.peer
+        self.client = TestClient(self.app, base_url="http://localhost", headers={"origin": "http://localhost"})
+        self.addCleanup(self.client.close)
+        self.addCleanup(self.cleanup_actor)
+        self.operation = str(uuid4())
+
+    def cleanup_actor(self):
+        with connect() as db:
+            db.execute("DELETE FROM account_access WHERE actor=%s", (self.peer.actor,))
+
+    def subject(self):
+        response = self.client.get("/api/connections").json()
+        row = response["accounts"][0]
+        return dict(wallet=row["wallet"], revision=row["revision"], session=row["session"],
+                    lifetime=response["lifetime"])
+
+    def change(self, action, **kwargs):
+        body = dict(self.subject(), action=action, operation=self.operation)
+        return self.client.post("/api/connection", json={**body, **kwargs})
+
+    def test_denial_lost_response_reconciliation_pause_scope_loss_and_revoke(self):
+        original = self.subject()
+        with patch.object(self.app.state, "account_peer", None):
+            self.assertEqual(self.client.get("/api/connections").status_code, 403)
+            self.assertEqual(self.client.post("/api/connection", json=dict(
+                original, operation=self.operation, action="connect")).status_code, 403)
+        self.peer.interrupted = True
+        self.assertEqual(self.change("connect").status_code, 500)
+        self.assertEqual(self.change("connect", **original).status_code, 409)
+        self.assertEqual(self.change("reconcile").json()["status"], "readable")
+        self.assertEqual(len(self.peer.results), 1)
+        query = dict(self.subject(), section="funds")
+
+        def read():
+            return self.client.post("/api/account-section", json=query)
+        self.peer.fail_page = True
+        self.assertIsNone(read().json()["available"])
+        self.peer.fail_page = False
+        self.peer.fail_tail = True
+        incomplete = read().json()
+        self.assertEqual([incomplete[key] for key in ("available","sell_commitments","orders")], [None]*3)
+        self.peer.fail_tail = False
+        self.peer.repeated_cursor = True
+        repeated = read().json()
+        self.assertEqual((repeated["coverage"], repeated["balance"]), ("partial", "5.00"))
+        self.assertEqual([repeated[key] for key in ("available","sell_commitments","orders")], [None]*3)
+        self.peer.repeated_cursor = False
+        with patch.object(self.peer, "balance", return_value={"wallet":"unverified"}):
+            self.assertEqual(read().status_code, 409)
+        result = read()
+        self.assertEqual(result.json()["available"], "4.60")
+        self.assertEqual(result.json()["sell_commitments"], {"12":"1.25","45":"0.25"})
+        self.assertEqual(len(result.json()["orders"]), 4)
+        self.assertNotIn("nested-must-not-leak", result.text)
+        self.assertEqual(self.client.post("/operations/backup").status_code, 409)
+        self.assertTrue(self.change("pause").json()["paused"])
+        self.assertEqual(read().status_code, 409)
+        self.assertFalse(self.change("resume").json()["paused"])
+        query.update(self.subject())
+        original_balance = self.peer.balance
+
+        def late(row):
+            self.peer.allowed = False
+            return original_balance(row)
+        with patch.object(self.peer, "balance", late):
+            self.assertEqual(read().status_code, 409)
+        self.assertEqual(read().status_code, 403)
+        self.peer.allowed, self.peer.interrupted = True, False
+        self.assertEqual(self.change("revoke").json()["status"], "revoked")
+        self.assertEqual(read().status_code, 409)
+        self.assertEqual(self.change("connect").status_code, 409)
+
+    def test_maker_disagreement_invalidates_access_and_exact_precision_recovers(self):
+        self.assertEqual(self.change("connect").status_code, 200)
+        body = dict(self.subject(), section="funds")
+        self.peer.other_wallet = True
+        refusal = self.client.post("/api/account-section", json=body)
+        self.assertEqual(refusal.status_code,409)
+        self.assertNotIn("5.00", refusal.text)
+        self.peer.other_wallet, self.peer.six_places = False, True
+        recovered = self.client.post("/api/account-section", json=body)
+        self.assertEqual(recovered.status_code, 200)
+        self.assertEqual(recovered.json()["available"], "4.60")
+        self.assertEqual(len(self.peer.results), 1)
+
+    def test_section_recovery_scope_conflict_and_no_late_publication(self):
+        self.assertEqual(self.change("connect").status_code, 200)
+        subject = self.subject()
+
+        def read(section):
+            return self.client.post("/api/account-section", json=dict(subject, section=section))
+
+        self.assertEqual(read("history").json()["coverage"], "missing")
+        self.assertEqual(read("funds").json()["available"], "4.60")
+        self.assertEqual(read("positions").json()["holdings"][0]["shares"], "2.00")
+        observed = datetime.now(UTC).isoformat()
+        result = dict(wallet=A, session=subject["session"], observed=observed, count=3)
+        with patch.object(self.peer, "section", return_value=dict(result, session=str(uuid4()))):
+            self.assertEqual(read("history").status_code, 409)
+        with patch.object(self.peer, "section", return_value=result):
+            self.assertEqual(read("history").json()["history_count"], 3)
+        self.assertEqual(len(self.peer.results), 1)
+        def interrupted(*args):
+            self.assertTrue(self.change("pause").json()["paused"])
+            return result
+        with patch.object(self.peer, "section", side_effect=interrupted):
+            self.assertEqual(read("history").status_code, 409)
+        self.assertEqual(read("positions").status_code, 409)
+        self.assertFalse(self.change("resume").json()["paused"])
+        subject.update(self.subject())
+        self.assertEqual(read("funds").json()["available"], "4.60")
+
+    def test_unresolved_attempt_survives_session_replacement_in_both_directions(self):
+        original = self.subject()
+        self.peer.interrupted = True
+        for action, state, final in (("connect","pending","readable"),("revoke","revoking","revoked")):
+            self.assertEqual(self.change(action).status_code, 500)
+            self.peer.accounts[0].session = str(uuid4())
+            row = self.client.get("/api/connections").json()["accounts"][0]
+            self.assertEqual((row["status"],row["session"],row["operation"]),
+                             (state,original["session"],self.operation))
+            self.assertEqual(self.change("connect",operation=str(uuid4())).status_code,409)
+            self.assertEqual(self.change("reconcile").json()["status"],final)
+            self.assertEqual(len(self.peer.results),1)
+        self.peer.interrupted = False
+        self.operation = str(uuid4())
+        self.assertEqual(self.change("connect").json()["status"],"readable")
+        self.assertEqual(sum(r["status"]=="readable" for r in self.peer.results.values()),1)
+
+    def test_wrong_identity_rejection_expiry_and_rotation(self):
+        self.assertEqual(self.change("connect", wallet=C).status_code, 409)
+        self.assertEqual(self.change("connect", session=str(uuid4())).status_code, 409)
+        self.peer.reject = True
+        self.assertEqual(self.change("connect").json()["status"], "rejected")
+        self.operation = str(uuid4())
+        self.peer.reject = False
+        self.assertEqual(self.change("connect").json()["status"], "readable")
+        query = dict(self.subject(), section="funds")
+        self.peer.accounts[0].session = str(uuid4())
+        self.assertEqual(self.client.post("/api/account-section", json=query).status_code, 409)
+        self.assertEqual(self.client.get("/api/connections").json()["accounts"][0]["status"], "changed")
+        self.assertEqual(self.change("connect", operation=str(uuid4())).status_code, 409)
+        self.assertEqual(self.change("revoke").json()["status"], "revoked")
+        self.peer.accounts[0].expires = (datetime.now(UTC)-timedelta(seconds=1)).isoformat()
+        self.assertEqual(self.client.get("/api/connections").json()["accounts"][0]["status"], "expired")

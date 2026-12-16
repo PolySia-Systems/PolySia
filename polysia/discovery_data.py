@@ -8,11 +8,11 @@ from datetime import UTC, datetime
 from threading import BoundedSemaphore, Lock
 from time import monotonic
 
-from polysia.public_sdk import public_client
+from polysia.public_sdk import PublicQuotaExhausted, borrowed, public_client, run_read
 from polymarket.errors import PolymarketError, RateLimitError, RequestRejectedError, UnexpectedResponseError, UserInputError
 from pydantic import ValidationError
 
-from polysia import diagnostics
+from polysia import diagnostics, read_limits
 from polysia.errors import Failure, WorkspaceError
 
 
@@ -23,7 +23,6 @@ MAX_STALE_SECONDS = 3600
 _cache = OrderedDict()
 _lock = Lock()
 _capacity = BoundedSemaphore(4)
-_retry_after = {}
 _latest_read = {}
 _flights = {}
 SOURCE = "Polymarket Predictions Data API v2"
@@ -86,11 +85,11 @@ def discard_rejected_continuation(prefix, cursor, *, shared_first=None):
             del _cache[key]
 
 
-def public_read(key, operation, *, source=SOURCE, provider="data", projection=None, reusable=None):
+def public_read(key, operation, *, source=SOURCE, provider="data", projection=None, reusable=None, freshness=None):
     key = scope(key)
     with diagnostics.operation("provider", "public_read") as observation:
         try:
-            return _shared_read(key, operation, source, provider, observation, projection, reusable)
+            return _shared_read(key, operation, source, provider, observation, projection, reusable, freshness)
         except _AcquisitionUnavailable as error:
             # One failed provider request can affect callers with different usable evidence.
             with _lock:
@@ -102,12 +101,12 @@ def public_read(key, operation, *, source=SOURCE, provider="data", projection=No
             raise
 
 
-def _shared_read(key, operation, source, provider, observation, projection, reusable):
+def _shared_read(key, operation, source, provider, observation, projection, reusable, freshness):
     # Call sites own their normalization, so only matching operations may share a receipt.
     flight_key = (sdk_factory.get(), provider, source, key, operation.__code__)
     with _lock:
         cached = _cache.get(key)
-        if (cached and monotonic() - cached[0] < FRESH_SECONDS
+        if (cached and monotonic() - cached[0] < (FRESH_SECONDS if freshness is None else freshness)
                 and projection not in cached[1].get("retry_projections", ())
                 and (reusable is None or reusable(cached[1]))):
             _cache.move_to_end(key)
@@ -123,10 +122,15 @@ def _shared_read(key, operation, source, provider, observation, projection, reus
         except TimeoutError:
             observation.result("timeout")
             raise WorkspaceError(Failure.UNAVAILABLE, "This public read is still in progress. Retry shortly.")
+    delivery = read_limits.Acquisition(provider)
     try:
-        with diagnostics.operation("provider", "public_acquisition") as acquisition:
+        with (diagnostics.operation("provider", "public_acquisition") as acquisition,
+              read_limits.acquisition.set(delivery)):
             try:
                 result = _read(key, operation, source, provider, acquisition)
+                delivery.verified = (not result.get("reason") and not result.get("limit_reached")
+                                     and result.get("available") is not False
+                                     and (provider != "market-sample" or (result.get("book") and reusable(result))))
             except WorkspaceError:
                 observation.result(acquisition.reason)
                 raise
@@ -138,6 +142,7 @@ def _shared_read(key, operation, source, provider, observation, projection, reus
     finally:
         with _lock:
             del _flights[flight_key]
+        delivery.record(delivery.outcome())
 
 
 class _AcquisitionUnavailable(WorkspaceError):
@@ -152,10 +157,7 @@ def _read(key, operation, source, provider, observation):
 
     token = object()
     query = key[1:] if sdk_factory.get() else key
-    rate_scope = (sdk_factory.get(),provider) if sdk_factory.get() else provider
     with _lock:
-        if monotonic() < _retry_after.get(rate_scope, 0):
-            raise unavailable("rate_limited")
         if not _capacity.acquire(blocking=False):
             raise unavailable("capacity")
         _latest_read[key] = token
@@ -167,13 +169,13 @@ def _read(key, operation, source, provider, observation):
 
     try:
         async def fetch():
-            async with asyncio.timeout(12):
+            async with asyncio.timeout(read_limits.ACQUISITION_MS / 1000):
                 if provider in ("perps", "restriction"):
                     return await operation(None)
-                async with (sdk_factory.get() or public_client)() as client:
+                async with borrowed(sdk_factory.get() or public_client) as client:
                     return await operation(client)
 
-        payload = asyncio.run(fetch())
+        payload = run_read(fetch())
         result = dict(payload, source=source, observed_at=datetime.now(UTC).isoformat(), stale=False)
         with _lock:
             if _latest_read.get(key) is not token:
@@ -183,10 +185,9 @@ def _read(key, operation, source, provider, observation):
             if len(_cache) > 160:
                 _cache.popitem(last=False)
         return result
-    except RateLimitError as error:
-        with _lock:
-            _retry_after[rate_scope] = max(_retry_after.get(rate_scope, 0), monotonic() + (30 if error.retry_after is None else error.retry_after))
-            raise unavailable("rate_limited")
+    except (PublicQuotaExhausted, RateLimitError):
+        # Metered already coordinated the cooldown across app and worker.
+        raise unavailable("rate_limited")
     except UserInputError:
         observation.result("rejected")
         if query[0] in ("board","profile-search","detail") and key[-1]:

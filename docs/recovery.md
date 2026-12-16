@@ -4,7 +4,7 @@ Use the trusted release on the supported Linux Docker Compose host. Restore prod
 
 ## Match the release before recovery
 
-Check schema revision 7, archive format v1 and server major independently. Every draft revision must retain its original save receipt. A restore rotates the workspace identity, so old references remain historical and pre-restore reviews cannot authorize new writes. Use the matching prior release for schema 6. Fresh installations pin PostgreSQL 19 and its dump client to the same image. The first header line identifies 19. Older v1 headers omit the major. Restore known PostgreSQL 18 backups only with the original trusted 18 release, tools, receipt and a separate destination. Stop on unknown provenance.
+Check schema revision 8, archive format v1 and server major independently. Every draft revision must retain its original save receipt. A restore rotates the workspace identity, so old references remain historical and pre-restore reviews cannot authorize new writes. Use the matching prior release for schema 6 or 7. Fresh installations pin PostgreSQL 19 and its dump client to the same image. The first header line identifies 19. Older v1 headers omit the major. Restore known PostgreSQL 18 backups only with the original trusted 18 release, tools, receipt and a separate destination. Stop on unknown provenance.
 
 Never attach an old database or socket volume to another major, edit an archive header, or stage a database switch as an application update. A Git revert cannot restore the database. Keep the original release and storage available for recovery. Use a distinct project and free ports for new installations. If setup encounters resources of uncertain ownership, verify the original project, release, mounts and writers before proceeding.
 
@@ -17,6 +17,10 @@ python3 tools/maintenance.py backup "$HOME/polysia-backups/workspace-001.dump" -
 ```
 
 The owner-only file contains a versioned header and plain SQL. Keep the matching application revision and JSON receipt (SHA-256, bytes and source project) in protected owner records. Transfer product backups by protected SSH to independent owner-controlled encrypted storage. Verify the copy against the original receipt.
+
+Browser export refuses a workspace containing account evidence. Use the protected operator channel for authorized records. Schema 8 includes read policy, usage, change receipts and scoped account metadata. A restored instance starts with all new public requests and private access held. Earlier receipt references cannot authorize it. Keep controls held without independently retained, complete evidence of later restrictions and spent units. Never reconstruct permission from a login, wallet summary or old backup.
+
+The [isolated drill](../tests/recovery_fixture.py) seals the stopped source after a later cap, pause and revocation. A separate test operator checks the original lifetime, target and final digest, continuity of limit revisions and terminal account evidence. [Recovery](../polysia/read_recovery.py) conservatively recharges outstanding public units for a fresh window and leaves private access held. There is no exposed release command for a protected installation. Losing both the source and the independent final record leaves the hold in place. The drill does not establish protected off-host custody.
 
 The snapshot includes workspace settings, selections, strategy drafts, watched wallets, Shadow run state, intents, results, observations, journal, shared accounts and database sequences. It excludes OS accounts, SSH keys, Docker configuration, provider credentials and PostgreSQL roles. Treat the archive as sensitive, including names and associated public wallet addresses. The command accepts the supported schema and Shadow mode, requires an operator archive smaller than 320 MiB and refuses to replace an existing filename.
 

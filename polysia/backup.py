@@ -30,6 +30,8 @@ def archive(*, operator=False):
                               "AND pg_try_advisory_xact_lock_shared(81074001)").fetchone()[0]:
                 raise BackupBusy("Another backup or schema change is in progress. Try again shortly.")
             db.execute(CHECK)
+            if not operator and db.execute("SELECT EXISTS(SELECT FROM account_access)").fetchone()[0]:
+                raise BackupBusy("Account records require protected operator recovery.")
             snapshot = db.execute("SELECT pg_export_snapshot()").fetchone()[0]
             args = ["prlimit", f"--fsize={limit}", "--", "/opt/pgclient/pg_dump",
                     "--dbname=polysia", "--no-owner", "--no-privileges", "--strict-names",

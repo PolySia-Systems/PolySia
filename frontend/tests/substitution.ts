@@ -19,6 +19,8 @@ export async function substitute(
             name: "independent-consumer",
             enforce: "pre",
             transform(source, id) {
+              if (probe && normalizePath(id).endsWith("/src/components/ui/toggle-group.tsx"))
+                return source.replace("data-pressed:bg-surface", "data-pressed:bg-picked")
               if (probe && normalizePath(id).endsWith("/src/components/ui/button.tsx")) {
                 // A single variant change at the control owner, discarded with this build.
                 return source.replace(

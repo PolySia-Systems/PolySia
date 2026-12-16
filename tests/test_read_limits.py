@@ -1,0 +1,402 @@
+"""Two independent consumers on the actual PostgreSQL admission boundary."""
+import asyncio
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
+from pathlib import Path
+import tempfile
+from unittest import TestCase, skipUnless
+from unittest.mock import patch
+from uuid import uuid4
+
+import httpx
+from fastapi.testclient import TestClient
+from psycopg.types.json import Jsonb
+
+from polysia import discovery_data, public_http, read_limits as limits, read_operator, web
+from polysia.foundation import connect
+from polysia.public_transport import Metered
+from tests.qa_database import database_enabled
+
+
+class EvidenceAge(TestCase):
+    def test_server_restriction_lifetime_is_independent_of_wallet_tuning(self):
+        async def venue(_):
+            return dict(country="FI", region=None, blocked=False)
+        with (patch.object(discovery_data, "FRESH_SECONDS", 1), patch.object(discovery_data, "_cache", OrderedDict()),
+              patch.object(public_http, "restriction", side_effect=venue) as upstream,
+              patch.object(discovery_data, "monotonic", return_value=0) as clock):
+            async def fetch(_):
+                return await upstream(None)
+            with patch.object(public_http, "restriction", fetch):
+                first = web.restriction()
+                clock.return_value = 2
+                second = web.restriction()
+        self.assertEqual(first["observed_at"], second["observed_at"])
+        self.assertEqual(first["valid_seconds"], 60)
+        self.assertEqual(upstream.await_count, 1)
+
+
+@skipUnless(database_enabled("POLYSIA_TEST_DATABASE"), "requires isolated read policy")
+class Limits(TestCase):
+    def setUp(self):
+        self.marker = tempfile.TemporaryDirectory()
+        self.addCleanup(self.marker.cleanup)
+        self.enterContext(patch.object(read_operator, "MARKER", Path(self.marker.name)/"operator"))
+        self.tab = str(uuid4())
+        self.headers = {"X-PolySia-Tab": self.tab}
+        self.client = TestClient(web.application(), base_url="http://localhost", headers={"origin":"http://localhost"})
+        self.addCleanup(self.client.close)
+        self.initial = self.state()
+        self.assertFalse(self.initial["permitted"])
+        self.assertFalse(self.initial["held"])
+        with connect() as db:
+            self.saved = db.execute("SELECT caps,traffic,revision FROM read_policy").fetchone()
+            db.execute("UPDATE read_policy SET traffic='{}',caps=%s", (Jsonb(dict(concurrency=None,budget=None)),))
+        self.addCleanup(self.restore)
+        self.references = []
+        self.authorize()
+
+    def authorize(self):
+        read_operator.authorize(sha256(self.tab.encode()).hexdigest(), self.initial["lifetime"])
+
+    def restore(self):
+        with connect() as db:
+            db.execute("DELETE FROM read_changes WHERE reference=ANY(%s::uuid[])", (self.references,))
+            db.execute("UPDATE read_policy SET caps=%s,traffic=%s,revision=%s,held=false",
+                       (Jsonb(self.saved[0]),Jsonb(self.saved[1]),self.saved[2]))
+
+    def state(self):
+        return self.client.get("/api/read-limits", headers=self.headers).json()
+
+    def request(self, **patch):
+        state = self.state()
+        self.references.append(str(uuid4()))
+        return dict(reference=self.references[-1], revision=state["revision"], lifetime=state["lifetime"], change=patch)
+
+    def send(self, data, status=200, action="apply"):
+        result = self.client.post("/api/read-"+action, headers=self.headers, json=data)
+        self.assertEqual(result.status_code, status, result.text)
+        return result.json()
+
+    def test_preview_expiry_replay_stale_target_and_reset(self):
+        prior = self.state()["recent"]
+        body = self.request(concurrency=4)
+        self.assertFalse(self.send(body, action="preview")["committed"])
+        self.assertEqual(self.state()["revision"],body["revision"])
+        with patch.object(read_operator, "monotonic", return_value=10**14):
+            self.send(body,403)
+        self.assertEqual(self.client.post("/api/read-apply",json=body).status_code,403)
+        for value in (0,-1,5,True,"1",1.3):
+            self.send(self.request(concurrency=value),400)
+        self.send(self.request(signer="unsafe"),400)
+        receipt = self.send(body)
+        self.assertEqual(self.send(body),receipt)
+        self.assertEqual(self.send(body, action="preview"),receipt)
+        self.assertEqual(self.state()["recent"],[receipt, *prior][:8])
+        self.assertEqual(self.client.get("/api/read-limits").json()["recent"],[])
+        self.send(dict(body,change={"budget":4}),409)
+        self.send(dict(body,reference=str(uuid4())),409)
+        self.assertEqual(self.state()["requested"],dict(concurrency=4,budget=None))
+        self.assertNotEqual(self.state()["revision"], self.state()["applied"])
+        self.send(self.request(concurrency=None))
+        self.assertEqual(self.state()["revision"],body["revision"]+2)
+
+    def test_draining_restart_urgent_reserve_and_next_admission(self):
+        self.send(self.request(concurrency=1,budget=8))
+        with ThreadPoolExecutor(2) as workers:
+            delays = list(workers.map(lambda token:limits.admit(token,"data",False), ("a","b")))
+        self.assertEqual(delays.count(0),1)
+        for token in ("a","b"):
+            limits.finish(token,200)
+        self.assertEqual(limits.admit("c","book",False,cost=4),0)
+        self.send(self.request(budget=3))
+        limits.finish("c",200)
+        self.assertGreater(limits.admit("retry","data",False,retry=True),0)
+        self.assertEqual(limits.admit("urgent","data",True),0)
+        limits.finish("urgent",200)
+        self.send(self.request(budget=8))
+        self.assertEqual(self.state()["spent"],5)
+        self.assertEqual(limits.admit("last","gamma",False,cost=3),0)
+        limits.finish("last",200)
+        self.assertGreater(limits.admit("excess","gamma",False),0)
+        self.assertEqual(self.state()["revision"], self.state()["applied"])
+        self.assertEqual(self.state()["spent"],8)
+        with connect() as db:
+            db.execute("UPDATE read_policy SET held=true")
+        self.assertIsNone(limits.admit("after-restore","data",False))
+        self.send(self.request(budget=None),409)
+
+    def test_delivery_is_validated_once_after_retry_and_join_with_an_independent_window(self):
+        from concurrent.futures import Future
+        from threading import Event
+        from polysia.errors import WorkspaceError
+
+        joined = Event()
+        attempts = []
+        class Joined(Future):
+            def result(self, *args, **kwargs):
+                joined.set()
+                return super().result(*args, **kwargs)
+
+        async def venue(request):
+            attempts.append(request.url.path)
+            if len(attempts) == 1:
+                self.assertTrue(joined.wait(3))
+                return httpx.Response(502)
+            # Ignore the wire identity after the existing restriction validator checks it.
+            return httpx.Response(200, json=dict(country="FI", blocked=False,
+                ip="invalid" if len(attempts) == 3 else "192.0.2.1"))
+
+        async def fetch(_):
+            transport = Metered(httpx.MockTransport(venue), "restriction", public_http.retry_delay)
+            return await public_http.restriction(None, transport=transport)
+
+        def read(key):
+            return discovery_data.public_read(("restriction",key),fetch,provider="restriction")
+
+        with (patch.object(discovery_data, "_cache", OrderedDict()),
+              patch.object(discovery_data, "Future", Joined), ThreadPoolExecutor(2) as pool):
+            first, second = pool.map(read, ["joined", "joined"])
+            self.assertEqual(first, second)
+            self.assertEqual(read("joined"), first)
+            self.assertEqual(len(attempts), 2)
+            with self.assertRaises(WorkspaceError):
+                read("bad")
+            with patch.object(limits, "monotonic", side_effect=[2, 14.001]):
+                read("late")
+            status = self.state()
+            route, = status["routes"]
+            self.assertEqual((route["attempts"],route["retries"],route["successes"]),(4,1,3))
+            row, = status["deliveries"]
+            self.assertEqual(row, dict(workload="restriction", window_start_ms=row["window_start_ms"],
+                                       deadline_ms=12000, valid_on_time=1, late=1, unverified=1))
+            self.assertNotIn("192.0.2.1",str(status))
+            self.assertNotIn("joined",str(status))
+            self.assertEqual(limits.inspect(lambda _: True).deliveries[0].model_dump(), row)
+            with connect() as db:
+                db.execute("""UPDATE read_policy SET traffic=jsonb_set(traffic,
+                    '{deliveries,restriction,window_start_ms}', '0')""")
+            read("fresh")
+            new, = self.state()["deliveries"]
+            self.assertEqual((new["valid_on_time"],new["late"],new["unverified"]),(1,0,0))
+            self.assertGreater(new["window_start_ms"],row["window_start_ms"])
+            self.assertEqual(self.state()["spent"], 5)
+
+    def test_shared_shadow_activity_earns_one_timely_delivery_and_no_credit_for_clipping(self):
+        from polysia import public_sdk, shadow_public
+        from polysia.public_transport import urgent
+        from polysia.shadow_store import POLL_INTERVAL_MS
+
+        attempts = []
+        async def venue(request):
+            attempts.append(request.url.path)
+            clipped = len(attempts) > 1
+            return httpx.Response(200, json=dict(data=[], pagination=dict(
+                has_more=clipped, next_cursor="next" if clipped else None)))
+
+        async def exercise():
+            async with public_sdk.public_client() as client:
+                client._ctx.data._client._transport.transport = httpx.MockTransport(venue)
+                cfg = dict(leader="0x"+"1"*40, policy="hold_to_resolution")
+                with urgent.set(True), public_sdk.current.set((asyncio.get_running_loop(), client)):
+                    results = await asyncio.gather(*(shadow_public.fetch(cfg, 1000, {}) for _ in range(2)))
+                    self.assertTrue(all(not result[1] for result in results))
+                    self.assertEqual(len(attempts),1)
+                    self.assertTrue((await shadow_public.fetch(cfg, 1000, {}))[1])
+        asyncio.run(exercise())
+        status = self.state()
+        self.assertEqual((len(attempts),status["protected_spent"],status["spent"]),(2,2,0))
+        window, = status["deliveries"]
+        self.assertEqual((window["workload"],window["deadline_ms"],window["valid_on_time"],
+                          window["late"],window["unverified"]), ("shadow",POLL_INTERVAL_MS,1,0,1))
+
+    def test_physical_retries_pressure_and_sustained_recovery(self):
+        calls = []
+        async def send(request):
+            calls.append(request)
+            if len(calls)==1:
+                return httpx.Response(429,headers={"retry-after":"0"},content=b"limited")
+            return httpx.Response(200,content=b"{}")
+        async def exercise():
+            transport = Metered(httpx.MockTransport(send), "gamma", public_http.retry_delay)
+            async with httpx.AsyncClient(transport=transport) as client:
+                for _ in range(4):
+                    self.assertEqual((await client.get("https://isolated.invalid/")).json(),{})
+        asyncio.run(exercise())
+        status = self.state()
+        self.assertEqual((len(calls),status["spent"]), (5,5))
+        route = status["routes"][0]
+        self.assertEqual((route["retries"],route["limited"],route["cap"]),(1,1,3))
+        self.assertEqual(limits.admit("bad","book",False),0)
+        limits.finish("bad",503,60000)
+        self.assertGreater(limits.admit("blocked","book",False),50000)
+        self.assertEqual(limits.admit("healthy","data",False),0)
+        limits.finish("healthy",200)
+
+    def test_sdk_paginator_never_multiplies_retries(self):
+        from polysia.public_sdk import public_client, PublicQuotaExhausted
+        from polysia.public_transport import urgent
+        calls = []
+        async def venue(request):
+            calls.append(request.url.path)
+            return httpx.Response(429, json={"retry_after_seconds": 0},
+                                  headers={"retry-after":"0"} if len(calls)==1 else {})
+        async def read():
+            async with public_client() as client:
+                client._ctx.data._client._transport.transport = httpx.MockTransport(venue)
+                with urgent.set(True), self.assertRaises(PublicQuotaExhausted):
+                    await client.list_activity(user="0x"+"1"*40, sort_direction="DESC",
+                                               page_size=64, start=1).first_page()
+        asyncio.run(read())
+        self.assertEqual(len(calls), 2)
+        state = self.state()
+        data = state["routes"][0]
+        self.assertEqual((state["protected_spent"], data["attempts"], data["retries"], data["limited"]), (2,2,1,2))
+        async def long_hold():
+            async def delayed(request):
+                return httpx.Response(503, json={"retry_after_seconds":60})
+            transport = Metered(httpx.MockTransport(delayed), "book", public_http.retry_delay)
+            async with httpx.AsyncClient(transport=transport) as client:
+                task = asyncio.create_task(client.get("https://isolated.invalid/"))
+                try:
+                    async with asyncio.timeout(3):
+                        while not any(r["route"]=="book" and r["errors"] for r in self.state()["routes"]):
+                            await asyncio.sleep(.01)
+                finally:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+        asyncio.run(long_hold())
+        self.assertGreater(limits.admit("next", "book", True), 50000)
+        self.assertEqual(limits.admit("independent", "gamma", False), 0)
+        limits.finish("independent", 200)
+
+    def test_installed_physical_window_and_late_protected_readers(self):
+        from time import monotonic
+        from polysia.public_transport import urgent
+
+        async def run():
+            seen = set()
+            peak = active = 0
+            started = monotonic()
+            full = asyncio.Event()
+            async def venue(request):
+                nonlocal active, peak
+                self.assertNotIn(request.url.path, seen)
+                seen.add(request.url.path)
+                active += 1
+                peak = max(active, peak)
+                if active == 4:
+                    full.set()
+                async with asyncio.timeout(3):
+                    await full.wait()
+                await asyncio.sleep(.01)
+                active -= 1
+                return httpx.Response(200, json=dict(key=request.url.path))
+
+            transport = Metered(httpx.MockTransport(venue), "book", public_http.retry_delay)
+            async with httpx.AsyncClient(transport=transport, base_url="https://isolated.invalid") as client:
+                async def task(i):
+                    reply = await client.get("/"+str(i))
+                    self.assertEqual(reply.json(), {"key":"/"+str(i)})
+                async def protected(first):
+                    with urgent.set(True):
+                        for index in range(first, first+20):
+                            await task(index)
+                for i in range(0,60,5):
+                    await asyncio.gather(*(task(j) for j in range(i,i+5)))
+                self.assertEqual((peak,len(seen)),(4,60))
+                self.assertGreater(limits.admit("above","book",False),0)
+                late = monotonic()
+                await asyncio.gather(protected(60),protected(80))
+                self.assertGreater(limits.admit("over","book",True),0)
+                elapsed = monotonic()-started
+                self.assertLess(elapsed,10)
+                self.assertEqual(len(seen),100)
+                status = self.state()
+                self.assertEqual((status["spent"],status["protected_spent"],status["outstanding"]),(60,40,0))
+                print("Isolated HTTPX",len(seen),"peak",peak,"elapsed",round(elapsed,3),
+                      "protected",round(monotonic()-late,3),"bytes",status["routes"][0]["bytes_received"])
+        asyncio.run(run())
+
+
+class MixedLoad(TestCase):
+    """Same arrivals and costs for the fixed alternatives and actual admission logic."""
+
+    def replay(self, fixed=None):
+        from contextlib import contextmanager
+        from heapq import heappop, heappush
+
+        # No network or sleeping. Only the PostgreSQL row and provider clock are
+        # substituted. Separate tests exercise real row contention and HTTPX sends.
+        traffic, due, charges, delivered, revisions = {}, [], [], {}, []
+        now = 0
+
+        @contextmanager
+        def row(*, write):
+            self.assertTrue(write)
+            yield None, "qa", 0, limits.ReadCaps(concurrency=fixed, budget=None), traffic, False, now
+
+        def start(key, protected=False):
+            route = "data" if protected else "book"
+            if limits.admit(str(key), route, protected) != 0:
+                return False
+            charges.append(now)
+            self.assertLessEqual(sum(t > now-10000 for t in charges), 100)
+            outstanding = sum(not r[1] for r in traffic["active"].values())
+            self.assertLessEqual(outstanding, fixed or 4)
+            # Delay without a quota signal, then a constrained upstream and recovery.
+            duration = (100 if protected else 2100 if now < 2000 else
+                        2400 if now < 4500 and outstanding > 2 else 200)
+            heappush(due, (now + duration, key, protected))
+            return True
+
+        with patch.object(limits, "locked", row), patch.object(limits, "update"):
+            self.assertEqual(len(charges), 0)
+            next_key = 0
+            for now in range(0, 12001, 50):
+                while due and due[0][0] <= now:
+                    _, key, protected = heappop(due)
+                    self.assertNotIn(key, delivered)
+                    delivered[key] = now
+                    limits.finish(str(key), 200, size=512)
+                    if not protected:
+                        route = traffic["routes"]["book"]
+                        if fixed:
+                            # Fixed reference leaves operator, quota and reserve intact.
+                            route["cap"] = fixed
+                        revisions.append((now, route["cap"]))
+                # Two readers each need ten pairs of attempts, arriving late.
+                if 5000 <= now < 7000 and now % 100 == 0:
+                    for member in range(2):
+                        key = 60 + (now-5000)//50 + member
+                        self.assertTrue(start(key, True))
+                while next_key < 60 and start(next_key):
+                    next_key += 1
+                if now == 9000 and len(charges) == 100:
+                    self.assertGreater(limits.admit("excess", "book", False), 0)
+                    self.assertGreater(limits.admit("excess2", "data", True), 0)
+            self.assertEqual(len(charges), len(set(traffic.get("active", {}))) + len(delivered))
+            self.assertEqual(sum(k>=60 for k in delivered), 40)
+            tail = max(delivered[k] - (5000+(k-60)//2*100) for k in range(60,100))
+            self.assertLessEqual(tail, 10000)
+            self.assertEqual(traffic["routes"]["data"]["attempts"], 40)
+            if not fixed:
+                self.assertEqual(min(r[1] for r in revisions), 2)
+                self.assertLessEqual(next(t for t,cap in revisions if t>4500 and cap==4) - 4500, 20000)
+                self.assertEqual(revisions[-1][1], 4)
+                self.assertEqual(len(charges), 100)
+                self.assertEqual(delivered.keys(), set(range(100)))
+            summary = dict(cap=fixed or "auto", first=min(delivered.values()), tail=tail,
+                           timely=len(delivered), attempts=len(charges), total_ms=sum(delivered.values()),
+                           last=max(delivered.values()), bytes=len(delivered)*512)
+            print("Isolated public replay", summary)
+            return summary
+
+    def test_auto_and_fixed_against_identical_burst_pressure_and_late_demand(self):
+        actual = self.replay()
+        fixed = [self.replay(n) for n in range(1,5)]
+        best = min(fixed, key=lambda x:(-x["timely"], x["total_ms"]))
+        self.assertTrue(actual["timely"] > best["timely"] or
+                        (actual["timely"] == best["timely"] and actual["attempts"] <= best["attempts"]
+                         and actual["total_ms"] < best["total_ms"]))

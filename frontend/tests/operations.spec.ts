@@ -32,7 +32,7 @@ const health = {
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
 async function signals(page: Page) {
   await page.route("**/health", (route) =>
-    route.fulfill({ json: { ...health, ready: true, database: "19", schema: 7 }, headers: header })
+    route.fulfill({ json: { ...health, ready: true, database: "19", schema: 8 }, headers: header })
   )
   await page.route("**/api/release-status", (route) =>
     route.fulfill({ json: { phase: "unconfigured" } })
@@ -167,7 +167,7 @@ test("empty backup request verifies actual bytes before offering a file", async 
   await expect(page.getByText(/cannot confirm the file/)).toBeVisible()
   await page.route("**/health", (route) =>
     route.fulfill({
-      json: { ...health, ready: true, database: "19", schema: 7, environment: "polysia-qa-other" },
+      json: { ...health, ready: true, database: "19", schema: 8, environment: "polysia-qa-other" },
       headers: header,
     })
   )
@@ -522,7 +522,7 @@ test("restriction evidence expires and cannot travel with a changed installation
   await expect(panel.getByText("Restricted", { exact: true })).toHaveCount(0)
   await page.route("**/health", (route) =>
     route.fulfill({
-      json: { ...health, ready: true, database: "19", schema: 7, environment: "polysia-qa-other" },
+      json: { ...health, ready: true, database: "19", schema: 8, environment: "polysia-qa-other" },
       headers: header,
     })
   )
@@ -567,7 +567,7 @@ test("staged approval is withdrawn on a different offer or running revision", as
         ...health,
         ready: true,
         database: "19",
-        schema: 7,
+        schema: 8,
         release: { ...health.release, source_revision: changed },
         diagnostic: { ...health.diagnostic, release: changed },
       },
@@ -597,7 +597,7 @@ test("application readiness leaves old polls and diagnostic loss visible", async
         ...health,
         ready: true,
         database: "19",
-        schema: 7,
+        schema: 8,
         diagnostic: {
           ...health.diagnostic,
           ...(degraded ? { telemetry: "degraded", next_action: "PRIVATE-MARKER" } : {}),

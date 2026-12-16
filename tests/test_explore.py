@@ -11,46 +11,14 @@ from polysia.errors import Failure, WorkspaceError
 
 
 class ExploreTests(TestCase):
-    def test_zero_and_positive_embargo_preserve_scope_without_retrying(self):
-        attempts = []
+    def test_throttle_is_reported_without_repeating_the_logical_read(self):
+        calls = []
         async def limited(_):
-            attempts.append("quota")
-            raise RateLimitError("fixture", retry_after=delay)
-
-        async def healthy(_):
-            attempts.append("read")
-            return {"ok": True}
-
-        for delay in (0, 90, None):
-            attempts.clear()
-            key = ("wait", str(uuid4()))
-            with patch.object(data, "_retry_after", {}), patch.object(data, "monotonic", return_value=200) as clock:
-                with self.assertRaises(WorkspaceError):
-                    data.public_read(key, limited, provider="perps")
-                self.assertEqual(attempts, ["quota"])
-                until = 200 + (delay if delay is not None else 30)
-                if until > 200:
-                    clock.return_value = until - 0.001
-                    with self.assertRaises(WorkspaceError):
-                        data.public_read(key, healthy, provider="perps")
-                    self.assertEqual(attempts, ["quota"])
-                clock.return_value = until
-                for _ in range(2):
-                    self.assertTrue(data.public_read(key, healthy, provider="perps")["ok"])
-                self.assertEqual(attempts, ["quota", "read"])
-
-    def test_perps_throttling_does_not_suspend_other_sources(self):
-        async def limited(_):
-            raise RateLimitError("temporarily limited", retry_after=60)
-        async def healthy(_):
-            return {"ok":True}
-        with patch.object(data, "_retry_after", {}):
-            with self.assertRaises(WorkspaceError):
-                data.public_read(("perps-limit",str(uuid4())), limited, provider="perps")
-            for provider in ("data","gamma"):
-                self.assertTrue(data.public_read(("read",str(uuid4())), healthy, provider=provider)["ok"])
-            with self.assertRaises(WorkspaceError):
-                data.public_read(("perps-limit",str(uuid4())), healthy, provider="perps")
+            calls.append(1)
+            raise RateLimitError("fixture", retry_after=60)
+        with self.assertRaises(WorkspaceError) as caught:
+            data.public_read(("perps-limit", str(uuid4())), limited, provider="perps")
+        self.assertEqual((caught.exception.reason, calls), ("rate_limited", [1]))
 
     def test_incompatible_source_is_distinct_from_transient_outage(self):
         for error, expected in ((TransportError("outage"), Failure.UNAVAILABLE), (UnexpectedResponseError("schema"), Failure.INCOMPATIBLE)):

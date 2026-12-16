@@ -1,0 +1,150 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useState, useEffect, useLayoutEffect } from "react"
+import { usePage } from "@/platform/workspace/paging"
+import { useAction } from "@/platform/workspace/action"
+import * as api from "../data/connections"
+
+export function useConnections(id: string | null, select: (id: string | null) => void) {
+  const client = useQueryClient()
+  const records = useQuery({
+    queryKey: ["connections"],
+    queryFn: ({ signal }) => api.offers(signal),
+    gcTime: 0,
+    retry: false,
+    refetchInterval: 5000,
+  })
+  const [present, setPresent] = useState(navigator.onLine)
+  const [clock, tick] = useState(() => Date.now())
+  useEffect(() => {
+    function clear() {
+      setPresent(false)
+      void client.cancelQueries({ queryKey: ["account-section"] })
+      client.removeQueries({ queryKey: ["account-section"] })
+    }
+    function reconnect() {
+      setPresent(true)
+    }
+    const timer = setInterval(() => tick(Date.now()), 1000)
+    window.addEventListener("offline", clear)
+    window.addEventListener("online", reconnect)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener("offline", clear)
+      window.removeEventListener("online", reconnect)
+    }
+  }, [client])
+  const scope = !present || records.error ? undefined : records.data
+  // Only the very first verified directory may offer a default. Once removed,
+  // even a returning wallet needs an explicit choice before private reads.
+  const selected = id === "" ? scope?.accounts[0] : scope?.accounts.find((a) => a.wallet === id)
+  useLayoutEffect(() => {
+    if (!scope) return
+    if (id === "" && selected) select(selected.wallet)
+    else if (id && !selected) select(null)
+  }, [scope, selected, id, select])
+  const row =
+    selected &&
+    selected.status !== "pending" &&
+    selected.status !== "revoking" &&
+    clock >= Date.parse(selected.expires)
+      ? { ...selected, status: "expired" as const }
+      : selected
+  const action = useAction(api.decide)
+  const [checking, setChecking] = useState(false)
+  const busy = checking || action.isPending
+  async function change(kind: api.Decision["action"]) {
+    if (!row || !scope || busy) return
+    const operation = kind === "connect" ? crypto.randomUUID() : row.operation
+    if (!operation) return
+    setChecking(true)
+    try {
+      await client.cancelQueries({ queryKey: ["account-section"] })
+      client.removeQueries({ queryKey: ["account-section"] })
+      await action.run({
+        operation,
+        lifetime: scope.lifetime,
+        session: row.session,
+        wallet: row.wallet,
+        revision: row.revision,
+        action: kind,
+      })
+      await records.refetch()
+    } finally {
+      setChecking(false)
+    }
+  }
+  return {
+    scope,
+    clock,
+    present,
+    row,
+    busy,
+    change,
+    failed: action.error,
+    clear: action.clear,
+    denied: api.unsupported(records.error),
+    records,
+  }
+}
+
+function useSection(
+  scope: string,
+  row: api.Access,
+  section: api.Query["section"],
+  enabled: boolean
+) {
+  const query = {
+    lifetime: scope,
+    revision: row.revision,
+    session: row.session,
+    wallet: row.wallet,
+    section,
+  }
+  return useQuery({
+    enabled,
+    queryKey: ["account-section", query, row.signer, row.operation, row.expires],
+    queryFn: ({ signal }) => api.section(query, signal),
+    gcTime: 0,
+    retry: false,
+    refetchInterval: 15000,
+  })
+}
+export function useAccount(lifetime: string, row: api.Access, clock: number, enabled: boolean) {
+  const client = useQueryClient()
+  const funds = useSection(lifetime, row, "funds", enabled)
+  const positions = useSection(lifetime, row, "positions", enabled)
+  const history = useSection(lifetime, row, "history", enabled)
+  const blocked = [funds, positions, history].some((r) => api.scopeLost(r.error))
+  useEffect(() => {
+    if (enabled && blocked) {
+      void client.cancelQueries({ queryKey: ["account-section"] })
+      void client.invalidateQueries({ queryKey: ["connections"] })
+    }
+  }, [blocked, client, enabled])
+  function latest(query: typeof funds) {
+    if (!enabled || query.error || !query.data || blocked) return
+    const age = Math.max(clock, query.dataUpdatedAt) - Date.parse(query.data.observed)
+    if (age >= 0 && age < 30000) return query.data
+  }
+  return {
+    blocked: enabled && blocked,
+    cash: latest(funds),
+    held: latest(positions),
+    past: latest(history),
+    waiting: funds.isPending,
+    reading: positions.isPending,
+    checking: history.isPending,
+  }
+}
+export function useAccountPage<T>(items: T[]) {
+  const size = 8
+  const paging = usePage(undefined, String(items.length))
+  const end = paging.page * size
+  return {
+    paging,
+    next: end < items.length ? String(end) : null,
+    rows: items.slice(end - size, end),
+  }
+}
+
+export type { Access } from "../data/connections"

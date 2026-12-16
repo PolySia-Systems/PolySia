@@ -7,7 +7,8 @@ import json
 from uuid import uuid4
 
 from polymarket import PolymarketError
-from polysia.public_sdk import public_client
+from polysia.public_sdk import borrowed, protected_read, public_client
+from polysia.read_limits import QUOTE_PAIRS
 from polymarket.errors import UnexpectedResponseError
 from polymarket.models.data.activity import TradeActivity
 from pydantic import ValidationError
@@ -15,7 +16,7 @@ from pydantic import ValidationError
 from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.foundation import connect
 from polysia.public_identity import decimal_text, public_trade_key, same_source_facts
-from polysia import public_books
+from polysia import public_books, read_limits
 from polysia.pricing import MAX_DELAY_MS, milliseconds
 from polysia.shadow_evidence import validate_observation
 from polysia.shadow_cycle import cancel_unsent, control, hold_conflicting_payouts, observe, recover, settle_due
@@ -69,7 +70,7 @@ async def activity_rows(client, cfg, floor_ms, lots):
     # Spend scarce quote requests on held-position exits first. Event order stays unchanged.
     requested = {}
     for key, event, row in sorted(waiting, key=lambda item: item[1]["side"] != "SELL"):
-        if len(requested) < 4:
+        if len(requested) < QUOTE_PAIRS:
             requested.setdefault(key, row)
     results = await asyncio.gather(*(public_books.executable_book(client, row, allow_one_sided=sale_policy)
                                      for row in requested.values()))
@@ -143,7 +144,26 @@ async def resolved_holdings(client, cfg, lots):
 
 
 async def fetch(cfg, floor_ms, lots):
-    async with public_client() as client:
+    delivery = read_limits.Acquisition("shadow")
+    try:
+        with read_limits.acquisition.set(delivery):
+            result = await _fetch(cfg, floor_ms, lots)
+            rows, clipped, _, resolutions = result
+            delivery.verified = (
+                not clipped
+                and not any(row.get("book_issue") or ("book" in row and not row["book"]) for row in rows)
+                and all(item["status"] not in ("invalid", "multiple", "unavailable")
+                        and (item["status"] != "resolved" or item["payouts_valid"])
+                        for item in resolutions.values())
+            )
+            return result
+    finally:
+        if delivery.received:
+            await asyncio.to_thread(delivery.record, delivery.outcome())
+
+
+async def _fetch(cfg, floor_ms, lots):
+    async with borrowed(public_client) as client:
         activity, settlement = await asyncio.gather(activity_rows(client, cfg, floor_ms, lots),
                                                   resolved_holdings(client, cfg, lots), return_exceptions=True)
     if isinstance(settlement, BaseException):
@@ -240,7 +260,7 @@ def poll_owned(guard, run_id, generation, cfg, state):
     if now_ms() - max(state["last_poll_ms"] or 0, state["floor_ms"]) > MAX_DELAY_MS and not state["gap"]:
         control(run_id, "gap", generation=generation, reason="more than 30 seconds between observations")
     try:
-        rows, clipped, done, resolutions = asyncio.run(fetch(cfg, floor, state["lots"]))
+        rows, clipped, done, resolutions = protected_read(fetch(cfg, floor, state["lots"]))
     except Exception as exc:
         partial = isinstance(exc, ActivityUnavailable)
         reason = "public read failed: " + (str(exc) if partial else type(exc).__name__)

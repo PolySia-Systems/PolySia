@@ -1,0 +1,228 @@
+import { useId } from "react"
+import { ArrowDownLeft, ArrowUpRight } from "lucide-react"
+import { Pages } from "@/components/controls"
+import { Button } from "@/components/ui/button"
+import {
+  Table,
+  TableHeader,
+  TableHead,
+  TableBody,
+  TableRow,
+  TableCell,
+} from "@/components/ui/table"
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
+  SheetTrigger,
+} from "@/components/ui/sheet"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { Skeleton } from "@/components/ui/skeleton"
+import { formatDecimal } from "@/financial/decimal"
+import { utc } from "@/platform/format/time"
+import { useAccountPage, type useAccount } from "../state/use-connections"
+
+type Facts = ReturnType<typeof useAccount>
+
+// Both tables share one set of exact IDs, including assets seen on only one side.
+// Number lookalikes in lexical order across all pages, never by the current row.
+function assetLabels(ids: Set<string>) {
+  const groups = new Map<string, string[]>()
+  for (const id of ids) {
+    if (id.length <= 8) continue
+    const short = id.slice(0, 3) + "…" + id.slice(-3)
+    const group = groups.get(short) ?? []
+    group.push(id)
+    groups.set(short, group)
+  }
+  const labels = new Map<string, string>()
+  for (const [short, group] of groups)
+    group
+      .sort()
+      .forEach((id, i) => labels.set(id, group.length === 1 ? short : short + " (" + (i + 1) + ")"))
+  return labels
+}
+
+function Asset({ id, labels }: { id: string; labels: Map<string, string> }) {
+  const label = labels.get(id)
+  if (!label) return <span>#{id}</span>
+  return (
+    <Sheet>
+      <SheetTrigger
+        render={
+          <Button
+            variant="plain"
+            size="plain"
+            className="text-primary underline underline-offset-2"
+            aria-label={"Show full asset ID " + label}
+          />
+        }
+      >
+        #{label}
+      </SheetTrigger>
+      <SheetContent side="bottom">
+        <SheetHeader>
+          <SheetTitle>Asset #{label}</SheetTitle>
+          <SheetDescription>Full asset ID</SheetDescription>
+        </SheetHeader>
+        <code className="select-all wrap-anywhere" dir="ltr">
+          {id}
+        </code>
+      </SheetContent>
+    </Sheet>
+  )
+}
+
+const columns =
+  "tabular-nums [&_tr]:h-9 [&_th]:px-1 [&_td]:px-1 [&_tr>*:first-child]:ps-0 [&_tr>*:last-child]:pe-0 [&_tr>*:not(:first-child)]:text-end " +
+  "@max-[18rem]:block @max-[18rem]:[&_thead]:sr-only @max-[18rem]:[&_tbody]:block " +
+  "@max-[18rem]:[&_tbody_tr]:grid @max-[18rem]:[&_tbody_tr]:h-auto @max-[18rem]:[&_tbody_tr]:py-3 @max-[18rem]:[&_tbody_tr]:gap-1 " +
+  "@max-[18rem]:[&_td]:px-0 @max-[18rem]:[&_td[data-label]]:flex @max-[18rem]:[&_td[data-label]]:flex-wrap @max-[18rem]:[&_td[data-label]]:justify-between " +
+  "@max-[18rem]:[&_td[data-label]]:before:content-[attr(data-label)] @max-[18rem]:[&_td[data-label]]:before:text-muted-foreground"
+export function Exposure({
+  facts: { cash, held, reading, waiting },
+  open,
+  toggle,
+}: {
+  facts: Facts
+  open: boolean
+  toggle: (open: boolean) => void
+}) {
+  const positions = held?.coverage === "complete" ? held : undefined
+  const holdings = new Map(positions?.holdings.map((h) => [h.asset, h.shares]))
+  const sells = cash?.sell_commitments
+  const ids = new Set([...holdings.keys(), ...Object.keys(sells ?? {})])
+  const orders = cash?.orders
+  const labels = assetLabels(new Set([...ids, ...(orders ?? []).map((o) => o.asset)]))
+  const shares = useAccountPage([...ids])
+  const activity = useAccountPage(orders ?? [])
+  const shareId = useId()
+  const orderId = useId()
+  return (
+    <section className="@container grid gap-2 min-w-0 content-start border-t p-4 @min-[42rem]:px-7 @min-[56rem]:border-t-0 @min-[56rem]:border-s">
+      <h3 className="text-base" id={shareId} tabIndex={-1}>
+        Shares by asset
+      </h3>
+      {reading ? (
+        <Skeleton className="h-9" role="status" aria-label="Checking positions" />
+      ) : !positions ? (
+        <p>Positions unknown</p>
+      ) : (
+        !holdings.size && <p>No positions</p>
+      )}
+      {!!ids.size && (
+        <>
+          <Table aria-label="Shares by asset" className={columns}>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Asset</TableHead>
+                <TableHead>Held</TableHead>
+                <TableHead>Committed to sell</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {shares.rows.map((id) => (
+                <TableRow key={id}>
+                  <TableCell className="font-semibold">
+                    <Asset id={id} labels={labels} />
+                  </TableCell>
+                  <TableCell data-label="Held">
+                    {holdings.has(id) ? formatDecimal(holdings.get(id)!) : "Unknown"}
+                  </TableCell>
+                  <TableCell data-label="Committed to sell">
+                    {sells?.[id] != null
+                      ? formatDecimal(sells[id])
+                      : sells
+                        ? "None listed"
+                        : "Unknown"}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          <Pages
+            resultsId={shareId}
+            paging={shares.paging}
+            next={shares.next}
+            labels={["Previous assets", "Next assets"]}
+          />
+        </>
+      )}
+      <p className="text-caption text-muted-foreground flex flex-wrap gap-x-1.5">
+        {positions && <span>Held {utc(positions.observed, "clock")} UTC</span>}
+        {orders && (
+          <span>
+            {positions && "· "}Orders {utc(cash.observed, "clock")} UTC
+          </span>
+        )}
+      </p>
+      {waiting ? (
+        <Skeleton className="h-9" role="status" aria-label="Checking orders" />
+      ) : !orders ? (
+        <p>Open orders unverified</p>
+      ) : !orders.length ? (
+        <p>No open orders</p>
+      ) : (
+        <Collapsible open={open} onOpenChange={toggle} className="min-w-0 border-t">
+          <CollapsibleTrigger id={orderId}>
+            {orders.length} open {orders.length === 1 ? "order" : "orders"}
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <Table aria-label="Open orders" className={columns}>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Order</TableHead>
+                  <TableHead>Shares filled</TableHead>
+                  <TableHead>pUSD / share</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {activity.rows.map((o, i) => (
+                  <TableRow
+                    key={[
+                      o.asset,
+                      o.side,
+                      o.price,
+                      o.original,
+                      o.matched,
+                      activity.paging.page,
+                      i,
+                    ].join(":")}
+                  >
+                    <TableCell>
+                      <div className="flex items-center flex-wrap gap-x-1.5">
+                        <span className="inline-flex items-center gap-1 font-semibold">
+                          {o.side === "BUY" ? (
+                            <ArrowDownLeft aria-hidden className="size-4 text-primary" />
+                          ) : (
+                            <ArrowUpRight aria-hidden className="size-4 text-muted-foreground" />
+                          )}
+                          {o.side === "BUY" ? "Buy" : "Sell"}
+                        </span>
+                        <span className="text-muted-foreground">
+                          <Asset id={o.asset} labels={labels} />
+                        </span>
+                      </div>
+                    </TableCell>
+                    <TableCell data-label="Shares filled">
+                      {formatDecimal(o.matched)} of {formatDecimal(o.original)}
+                    </TableCell>
+                    <TableCell data-label="pUSD / share">{formatDecimal(o.price)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+            <Pages
+              resultsId={orderId}
+              paging={activity.paging}
+              next={activity.next}
+              labels={["Previous orders", "Next orders"]}
+            />
+          </CollapsibleContent>
+        </Collapsible>
+      )}
+    </section>
+  )
+}

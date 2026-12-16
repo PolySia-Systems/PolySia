@@ -7,12 +7,30 @@ import { test } from "node:test"
 import { createRequire } from "node:module"
 import {
   api as entry,
+  readSettings,
   entryPath,
   registry,
   resolveResponses,
   uri,
   base,
 } from "../generator/registry.mjs"
+
+test("operator settings have complete metadata across consumers", () => {
+  const valid = structuredClone(entry)
+  valid.components.schemas.Moved = valid.components.schemas.ReadPatch
+  valid.components.schemas.ReadChange.properties.change.$ref = "#/components/schemas/Moved"
+  assert.deepEqual(
+    readSettings(valid),
+    JSON.parse(readFileSync("src/generated/limits.json", "utf8"))
+  )
+  for (const key of ["owner", "unit", "scope", "category"]) {
+    const changed = structuredClone(valid)
+    delete changed.components.schemas.Moved.properties.concurrency.anyOf[0]["x-setting"][key]
+    assert.throws(() => readSettings(changed))
+  }
+  valid.components.schemas.Moved.properties.signer = { type: "string" }
+  assert.throws(() => readSettings(valid))
+})
 
 const require = createRequire(import.meta.url)
 const ajv = await registry()
@@ -27,7 +45,7 @@ test("wire identities, status variants and independently owned representations s
   const documents = files.map((file) => JSON.parse(readFileSync(file, "utf8")))
   assert.equal(
     createHash("sha256").update(JSON.stringify(documents)).digest("hex"),
-    "08becc5cceb2b4ead489486c45e4863df064f84980a1704dde55e7f46f6249d7"
+    "357df92b86d76c2437473c26fe13d53a342c4ea58f6b5d4293839dfc4a09b836"
   )
 })
 

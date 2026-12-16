@@ -1,3 +1,4 @@
+import { Connections } from "./ui/connections"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { isWalletAddress } from "@/domain/wallet"
 import { RulesLink } from "@/financial/market"
@@ -164,6 +165,8 @@ function Detail({ wallet: w, s, build }: { wallet: Wallet; s: State; build: Prop
 
 export default function Wallets({ active, resume, build }: Props) {
   const s = useWallets(active)
+  const [connecting, connect] = useState(false)
+  const [tradingWallet, chooseWallet] = useState<string | null>("")
   const [id, select] = useState("")
   const [text, change] = useState("")
   const [label, name] = useState("")
@@ -186,8 +189,19 @@ export default function Wallets({ active, resume, build }: Props) {
       </WorkspaceNotice>
     ) : null
   return (
-    <div className="grid gap-5 wrap-anywhere">
-      <h1>Public wallets</h1>
+    <div className="grid gap-4 wrap-anywhere">
+      <div className="flex flex-wrap gap-3 items-center justify-between">
+        <h1>{connecting ? "Account access" : "Public wallets"}</h1>
+        <Button variant="outline" aria-expanded={connecting} onClick={() => connect(!connecting)}>
+          {connecting ? "Hide details" : "Connect account"}
+        </Button>
+      </div>
+      {connecting && (
+        <>
+          <Connections wallet={tradingWallet} select={chooseWallet} />
+          <h2 id="public-wallets" tabIndex={-1}>Public wallets</h2>
+        </>
+      )}
       {rows &&
         edits
           .filter((e) => !ids.has(e.original.id))

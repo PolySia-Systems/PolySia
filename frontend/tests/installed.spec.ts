@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process"
+import { AxeBuilder } from "@axe-core/playwright"
 import { runs } from "../src/generated/api/sdk.gen.ts"
 import operations from "../src/generated/operations.json" with { type: "json" }
 import type { Workspace, Shortlist, PersistedDraft } from "../src/generated/api/types.gen.ts"
@@ -699,6 +701,16 @@ test("disconnected operator fixture recovers a request and verifies a private tr
   await page.goto("/?tool=operations")
   const button = (name: string) => page.getByRole("button", { name, exact: true })
   await expect(page.getByText("Proposed revision · " + target)).toBeVisible()
+  await expect(page.getByText("Not blocked", { exact: true })).toBeVisible()
+  await button("Advanced read limits").click()
+  await button("Check operator access").click()
+  await expect(
+    page.getByText(/restriction · 1 verified on time · 0 late · 0 unverified/)
+  ).toBeVisible()
+  await button("HTTP attempts by route").click()
+  const restriction = page.getByText(/^restriction · up to /).locator("..")
+  await expect(restriction.getByText(/· 1 HTTP success · 0 waiting/)).toBeVisible()
+  await button("HTTP attempts by route").click()
   await page.getByText("Investigate & export diagnostics").click()
   const preview = await page.locator("pre:visible").innerText()
   const diagnostic = page.waitForEvent("download")
@@ -708,7 +720,16 @@ test("disconnected operator fixture recovers a request and verifies a private tr
     await import("node:fs/promises")
   ).readFile(await local.path(), "utf8")
   expect(JSON.parse(diagnosticBytes)).toEqual(JSON.parse(preview))
-  expect(diagnosticBytes).not.toMatch(/Synthetic local edit|0x[0-9a-f]{40}|private note/i)
+  const reads = JSON.parse(diagnosticBytes).public_reads
+  expect(reads.deliveries).toContainEqual(
+    expect.objectContaining({ workload: "restriction", valid_on_time: 1, late: 0, unverified: 0 })
+  )
+  expect(reads.routes).toContainEqual(
+    expect.objectContaining({ route: "restriction", successes: 1, attempts: 1 })
+  )
+  expect(diagnosticBytes).not.toMatch(
+    /Synthetic local edit|0x[0-9a-f]{40}|private note|192\.0\.2\.1/i
+  )
   await local.delete()
   expect(writes).toEqual([])
   await page.getByText("Private backup", { exact: true }).click()
@@ -758,4 +779,617 @@ test("disconnected operator fixture recovers a request and verifies a private tr
   expect(await snapshot(reopened)).toEqual(protectedBefore)
   expect(writes).toEqual(["/operations/backup", "/api/release-request"])
   await reopened.close()
+})
+
+test("scoped account sections reject swapped balances and recover without a new grant", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const before = await snapshot(page)
+  const effects: string[] = []
+  const action = (name: string) => page.getByRole("button", { name, exact: true })
+  page.on("request", (r) => {
+    if (r.method() === "POST" && !r.url().endsWith("/api/account-section"))
+      effects.push(new URL(r.url()).pathname)
+  })
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "light" })
+  await page.goto("/")
+  await expect(page.getByRole("button", { name: /^Compare/ }).first()).toBeVisible()
+  await action("Wallets").click()
+  const cash = page.getByRole("group", { name: "Available cash in pUSD" })
+  const holdings = page.getByRole("table", { name: "Shares by asset" })
+  const orders = page.getByRole("table", { name: "Open orders" })
+  const section = page.getByRole("region", { name: "Account permission" })
+  const pause = action("Pause reading"),
+    resume = action("Resume reading"),
+    revoke = action("Revoke read access")
+  const second = "0x" + "2".repeat(40)
+  let directory: "ordinary" | "reorder" | "remove" = "ordinary"
+  let reversed = false
+  await page.route("**/api/connections", async (route) => {
+    const response = await route.fetch()
+    const result = await response.json()
+    if (directory === "reorder") {
+      result.accounts.reverse()
+      reversed = true
+    } else if (directory === "remove")
+      result.accounts = result.accounts.filter((a: { wallet: string }) => a.wallet !== second)
+    await route.fulfill({ response, json: result })
+  })
+  await action("Connect account").click()
+  await expect(section.getByRole("heading", { name: "Harbor 1", exact: true })).toBeVisible()
+  await expect(section.getByText(/Signer/)).toContainText(cedar)
+  await expect(section.getByText(/Session ·/)).toBeVisible()
+  await expect(section.getByText(/Expires ·/)).toBeVisible()
+  await expect(section.getByText(/at no cost/)).toBeVisible()
+  await expect(section.getByText(/No trading, cancellation or withdrawals/)).toBeVisible()
+  await expect(section.getByText(/provider may return incomplete/)).toBeVisible()
+  const copy = action("Copy full wallet address")
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: () => Promise.reject(Error("denied")) },
+    })
+  )
+  await copy.click()
+  await expect(section.getByText(/Copy unavailable/)).toBeVisible()
+  await expect(section).toContainText(aspen)
+  await page.evaluate(() => {
+    let text = ""
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (s: string) => {
+          text = s
+        },
+        readText: async () => text,
+      },
+    })
+  })
+  await copy.click()
+  await expect(section.getByText("Wallet address copied.")).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(aspen)
+  let lostHistory = 0
+  let reads = 0
+  await page.route("**/api/account-section", async (route) => {
+    reads++
+    if (route.request().postDataJSON().section !== "history") return route.continue()
+    lostHistory++
+    await route.abort("timedout")
+  })
+  directory = "reorder"
+  await action("Allow simulated reading · Harbor 1").click()
+  await expect(cash).toHaveText("4.60 pUSD")
+  expect(reversed).toBe(true)
+  await expect(action("Harbor 1")).toHaveAttribute("aria-pressed", "true")
+  await expect(section).toContainText(aspen)
+  const warning = section.getByText(/History missing/)
+  await expect(warning).toBeVisible()
+  await expect(section.getByText("Equity unknown", { exact: true })).toBeVisible()
+  await expect(holdings.getByRole("row")).toHaveCount(3)
+  await expect(holdings.getByRole("row").nth(1).getByRole("cell")).toHaveText([
+    "#12",
+    "2.00",
+    "1.25",
+  ])
+  await expect(holdings.getByRole("row").nth(2).getByRole("cell")).toHaveText([
+    "#45",
+    "0.75",
+    "0.25",
+  ])
+  await expect(section.getByRole("definition")).toHaveText(["5.00 pUSD", "0.40 pUSD"])
+  expect(lostHistory).toBe(1)
+  await expect(orders.getByRole("row")).toHaveCount(5)
+  for (const [index, [side, filled, asset]] of [
+    ["Sell", "0.50 of 1.50", "12"],
+    ["Buy", "2 of 3", "12"],
+    ["Sell", "1 of 1.25", "12"],
+    ["Sell", "0.25 of 0.50", "45"],
+  ].entries()) {
+    const cells = orders
+      .getByRole("row")
+      .nth(index + 1)
+      .getByRole("cell")
+    await expect(cells).toHaveText([side + "#" + asset, filled, "0.40"])
+  }
+  const audit = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+    .analyze()
+  expect(audit.violations).toEqual([])
+  const decision = [
+    section.getByText("Simulation · Live off"),
+    section.getByRole("heading", { name: "Harbor 1", exact: true }),
+    cash,
+    warning,
+    pause,
+    revoke,
+  ]
+  const starts = reads
+  const disclosure = action("4 open orders")
+  for (const [width, height] of [
+    [1280, 720],
+    [1366, 768],
+    [1920, 1080],
+    [1440, 965],
+    [1024, 812],
+    [728, 812],
+    [375, 812],
+    [320, 760],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await page.evaluate(() => window.scrollTo(0, 0))
+    if (width === 1280 || width === 1366) {
+      const links = page.getByRole("navigation", { name: "Workspace" }).getByRole("button")
+      await expect(links).toHaveCount(8)
+      const band = [
+        ...(await links.all()),
+        page.getByRole("combobox", { name: "Appearance for this tab" }),
+      ]
+      const rects = await Promise.all(
+        band.map((el) =>
+          el.evaluate((n) => {
+            const b = n.getBoundingClientRect()
+            return [b.top, b.bottom]
+          })
+        )
+      )
+      expect(Math.max(...rects.map((r) => r[0]))).toBeLessThan(Math.min(...rects.map((r) => r[1])))
+      for (const row of await orders.getByRole("row").all())
+        await expect(row).toBeInViewport({ ratio: 1 })
+    }
+    if (width === 390 || width === 1280 || width === 1366)
+      for (const item of decision) await expect(item).toBeInViewport({ ratio: 1 })
+    if (process.env.GITHUB_ACTIONS && (width === 1440 || width === 390)) {
+      await page.screenshot({
+        path: process.env.RUNNER_TEMP + "/account-" + width + ".png",
+        animations: "disabled",
+        mask: [page.locator("code"), page.locator("bdi").filter({ hasText: /^0x/ })],
+      })
+    }
+    await expect(cash).toHaveText("4.60 pUSD")
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width
+    )
+  }
+  for (const button of [copy, pause, revoke, action("Harbor 1"), disclosure]) {
+    const rect = await button.boundingBox()
+    expect(Math.min(rect!.height, rect!.width)).toBeGreaterThanOrEqual(44)
+  }
+  const positions = () =>
+    Promise.all(
+      decision.map((el) => el.evaluate((node) => node.getBoundingClientRect().top + scrollY))
+    )
+  const original = await positions()
+  await disclosure.click()
+  await expect(orders).toHaveCount(0)
+  await disclosure.press("Enter")
+  await expect(orders).toBeVisible()
+  expect(await positions()).toEqual(original)
+  await disclosure.press("Space")
+  await page.emulateMedia({ colorScheme: "dark" })
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await expect(disclosure).toHaveAttribute("aria-expanded", "false")
+  await expect(disclosure).toBeFocused()
+  expect(reads).toBe(starts)
+  await page.unroute("**/api/account-section")
+  await action("Harbor 2").click()
+  await expect(cash).toHaveCount(0)
+  await action("Allow simulated reading · Harbor 2").click()
+  await expect(cash).toHaveText("1.60 pUSD")
+  await expect(warning).toBeVisible()
+  directory = "remove"
+  await revoke.focus()
+  await expect(section.getByText(/Selected wallet no longer listed/)).toBeVisible({ timeout: 9000 })
+  await expect(section).toBeFocused()
+  await expect(cash).toHaveCount(0)
+  await expect(holdings).toHaveCount(0)
+  await expect(orders).toHaveCount(0)
+  await expect(revoke).toHaveCount(0)
+  await expect(pause).toHaveCount(0)
+  await expect(section).not.toContainText(second)
+  await expect(action("Harbor 1")).toHaveAttribute("aria-pressed", "false")
+  await action("Harbor 1").click()
+  await expect(cash).toHaveText("4.60 pUSD")
+  await page.unroute("**/api/connections")
+  await expect(action("Harbor 2")).toBeVisible({ timeout: 9000 })
+  await action("Harbor 2").click()
+  await expect(cash).toHaveText("1.60 pUSD")
+  const seen = new Set<string>()
+  await page.route("**/api/account-section", async (route) => {
+    if (route.request().postDataJSON().section !== "funds") return route.continue()
+    const response = await route.fetch()
+    const data = await response.json()
+    if (data.section === "funds") {
+      seen.add(data.wallet)
+      data.balance = data.wallet === aspen ? "2.00" : "5.00"
+      data.available = data.wallet === aspen ? "1.60" : "4.60"
+    }
+    await route.fulfill({ response, json: data })
+  })
+  for (const id of [1, 2]) {
+    await action("Harbor " + id).click()
+    await expect(page.getByText(/Private readings unavailable/)).toBeVisible()
+    await expect(cash).toHaveCount(0)
+    await expect(holdings).toHaveCount(0)
+  }
+  expect(seen.size).toBe(2)
+  await page.unroute("**/api/account-section")
+  for (const [status, name] of [
+    [401, "Harbor 1"],
+    [403, "Harbor 2"],
+    [409, "Harbor 1"],
+    [200, "Harbor 2"],
+    [200, "Harbor 1"],
+  ] as const) {
+    const arrived = Promise.withResolvers<void>()
+    await page.route("**/api/account-section", async (route) => {
+      const section = route.request().postDataJSON().section
+      if (section === "positions") arrived.resolve()
+      if (section !== "history") return route.continue()
+      await arrived.promise
+      if (status === 200) {
+        const response = await route.fetch()
+        const data = await response.json()
+        expect(data.section).toBe("history")
+        data.wallet = name === "Harbor 2" ? "unverified" : "0x" + "2".repeat(40)
+        return route.fulfill({ response, json: data })
+      }
+      await route.fulfill({
+        status,
+        contentType: status === 409 ? "application/json" : "text/plain",
+        body: status === 409 ? "{}" : "denied",
+      })
+    })
+    await action(name).click()
+    await expect(page.getByText(/Private readings unavailable/)).toBeVisible()
+    await expect(cash).toHaveCount(0)
+    await expect(holdings).toHaveCount(0)
+    await page.unroute("**/api/account-section")
+  }
+  await action("Harbor 2").click()
+  await expect(cash).toHaveText("1.60 pUSD")
+  await action("Harbor 1").click()
+  await expect(cash).toHaveText("4.60 pUSD")
+  await expect(holdings.getByRole("cell", { name: "2.00", exact: true })).toBeVisible()
+  await page.context().setOffline(true)
+  await expect(page.getByText(/Private values hidden/)).toBeVisible()
+  await expect(cash).toHaveCount(0)
+  await expect(holdings).toHaveCount(0)
+  await page.context().setOffline(false)
+  await expect(cash).toHaveText("4.60 pUSD")
+  await expect(holdings.getByRole("cell", { name: "2.00", exact: true })).toBeVisible()
+  await disclosure.click()
+  await disclosure.focus()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await expect(disclosure).toHaveAttribute("aria-expanded", "false")
+  await expect(disclosure).toBeFocused()
+  const entered = Promise.withResolvers<void>(),
+    finish = Promise.withResolvers<void>()
+  await page.route(
+    "**/api/connection",
+    async (route) => {
+      const response = await route.fetch({ maxRetries: 0 })
+      expect(route.request().postDataJSON()).toMatchObject({ wallet: aspen, action: "pause" })
+      entered.resolve()
+      await finish.promise
+      await route.fulfill({ response })
+    },
+    { times: 1 }
+  )
+  await pause.focus()
+  await page.keyboard.press("Enter")
+  await entered.promise
+  await expect(pause).toBeFocused()
+  finish.resolve()
+  await expect(resume).toBeEnabled()
+  await expect(resume).toBeFocused()
+  await expect(cash).toHaveCount(0)
+  await page.keyboard.press("Space")
+  await expect(cash).toHaveText("4.60 pUSD")
+  await expect(pause).toBeFocused()
+  await expect(disclosure).toHaveAttribute("aria-expanded", "false")
+  await expect(holdings.getByRole("cell", { name: "2.00", exact: true })).toBeVisible()
+  await expect(pause).toBeFocused()
+  const moved = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>()
+  await page.route(
+    "**/api/connection",
+    async (route) => {
+      moved.resolve()
+      await release.promise
+      await route.continue()
+    },
+    { times: 1 }
+  )
+  await page.keyboard.press("Enter")
+  await moved.promise
+  await copy.focus()
+  release.resolve()
+  await expect(resume).toBeEnabled()
+  await expect(copy).toBeFocused()
+  await expect(section.getByText("Reading paused", { exact: true })).toBeVisible()
+  await page.route("**/api/connection", async (route) => {
+    const response = await route.fetch({ maxRetries: 0 })
+    expect(response.status()).toBe(200)
+    await route.abort("connectionreset")
+  })
+  await action("Revoke read access").click()
+  await expect(page.getByText("Access revoked", { exact: true })).toBeVisible()
+  expect(effects).toEqual(Array(6).fill("/api/connection"))
+  await page.close()
+  const other = await browser.newPage({ baseURL, hasTouch: true })
+  await other.goto("/?tool=wallets")
+  await other.getByRole("button", { name: "Connect account" }).click()
+  await expect(other.getByText("Access revoked", { exact: true })).toBeVisible()
+  await other.getByRole("button", { name: "Harbor 2", exact: true }).click()
+  await expect(other.getByRole("group", { name: "Available cash in pUSD" })).toHaveText("1.60 pUSD")
+  await accountScale(other)
+  expect(await snapshot(other)).toEqual(before)
+  await other.close()
+})
+
+// Shape only the display evidence for the already granted synthetic wallet.
+// The ordinary case above checks the installed synthetic peer and durable effects.
+async function accountScale(page: Page) {
+  const section = page.getByRole("region", { name: "Account permission" })
+  const select = section.getByRole("combobox", { name: "Trading wallet" })
+  const cash = section.getByRole("group", { name: "Available cash in pUSD" })
+  const orders = section.getByRole("table", { name: "Open orders" })
+  const assets = section.getByRole("table", { name: "Shares by asset" })
+  const one = "123" + "4".repeat(72) + "789",
+    two = "123" + "5".repeat(72) + "789"
+  const wallet = "0x" + "2".repeat(40)
+  let mode: "large" | "partial" | "unpaired" | "empty" = "large"
+  let reads = 0
+  await page.route("**/api/connections", async (route) => {
+    const response = await route.fetch()
+    const result = await response.json()
+    const [a, b] = result.accounts
+    expect(b.wallet).toBe(wallet)
+    result.accounts = [
+      { ...a, label: "Harbor" },
+      { ...b, label: "Harbor" },
+      ...Array.from({ length: 14 }, (_, index) => ({
+        ...a,
+        label: "Other " + index,
+        wallet: "0x" + (index + 10).toString(16).padStart(40, "0"),
+      })),
+    ]
+    await route.fulfill({ response, json: result })
+  })
+  await page.route("**/api/account-section", async (route) => {
+    reads++
+    const response = await route.fetch()
+    const data = await response.json()
+    expect(data.wallet).toBe(wallet)
+    if (data.section === "funds") {
+      if (mode === "partial")
+        Object.assign(data, {
+          coverage: "partial",
+          available: null,
+          orders: null,
+          sell_commitments: null,
+        })
+      if (mode === "empty") {
+        data.source.reserved = "0.00"
+        Object.assign(data, { orders: [], sell_commitments: {}, available: data.source.cash })
+      }
+      if (mode === "large") {
+        data.source.cash = data.balance = "12345678901234.123456"
+        data.available = "12345678901233.723456"
+        data.orders = [
+          data.orders[1],
+          ...Array.from({ length: 511 }, (_, index) => ({
+            side: "SELL",
+            original: "2",
+            matched: "1",
+            price: "0.33",
+            asset: index === 0 ? one : two,
+          })),
+        ]
+        data.sell_commitments = { [one]: "1", [two]: "510" }
+      }
+    }
+    if (data.section === "positions") {
+      data.holdings =
+        mode === "large"
+          ? [
+              { asset: one, shares: "1.50" },
+              { asset: two, shares: "600" },
+              ...Array.from({ length: 98 }, (_, i) => ({
+                asset: String(i + 100),
+                shares: "3.000000",
+              })),
+            ]
+          : [{ asset: "45", shares: "7.01" }]
+    }
+    await route.fulfill({ response, json: data })
+  })
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await page.goto("/?tool=wallets")
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  await button("Connect account").click()
+  await select.press("Enter")
+  await expect(page.getByRole("option")).toHaveCount(16)
+  await page.getByRole("option").filter({ hasText: wallet }).tap()
+  await expect(cash).toHaveText("12,345,678,901,233.723456 pUSD")
+  await page.evaluate(() => document.fonts.ready)
+  const lines = await cash.evaluate((node) => {
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    const boxes = Array.from(range.getClientRects()).filter((rect) => rect.width > 0)
+    return Math.max(...boxes.map((b) => b.top)) < Math.min(...boxes.map((b) => b.bottom))
+  })
+  expect(lines).toBe(true)
+  await expect(button("512 open orders")).toBeVisible()
+  await expect(orders.getByRole("row")).toHaveCount(9)
+  await expect(assets.getByRole("row")).toHaveCount(9)
+  await expect(assets.getByRole("row").nth(1).getByRole("cell")).toHaveText([
+    "#123…789 (1)",
+    "1.50",
+    "1",
+  ])
+  await expect(assets.getByRole("row").nth(2).getByRole("cell")).toHaveText([
+    "#123…789 (2)",
+    "600",
+    "510",
+  ])
+  const count = reads
+  for (const [index, id] of [one, two].entries()) {
+    const show = assets.getByRole("button", {
+      name: "Show full asset ID 123…789 (" + (index + 1) + ")",
+    })
+    await show.press("Enter")
+    const detail = page.getByRole("dialog")
+    await expect(detail.getByText(id, { exact: true })).toHaveCSS("user-select", "all")
+    await page.keyboard.press("Escape")
+    await expect(show).toBeFocused()
+  }
+  await button("Next orders").tap()
+  await expect(button("Previous orders")).toBeEnabled()
+  await button("Next assets").tap()
+  await expect(assets.getByRole("cell", { name: "#106", exact: true })).toBeVisible()
+  await page.setViewportSize({ width: 375, height: 844 })
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = "200%"
+  })
+  await expect(button("Previous orders")).toBeEnabled()
+  await expect(button("Previous assets")).toBeEnabled()
+  await expect(cash).toHaveText("12,345,678,901,233.723456 pUSD")
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
+  expect(await cash.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true)
+  for (const amount of [
+    orders.getByRole("cell", { name: "pUSD / share 0.33", exact: true }).first(),
+    assets.getByRole("cell", { name: "Held 3.000000", exact: true }).first(),
+  ]) {
+    const intact = await amount.evaluate((el) => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      return Array.from(range.getClientRects()).filter((rect) => rect.width > 0).length === 1
+    })
+    expect(intact).toBe(true)
+  }
+  expect(reads).toBe(count)
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = ""
+  })
+  for (const scenario of ["partial", "unpaired", "empty"] as const) {
+    mode = scenario
+    await button("Hide details").click()
+    await button("Connect account").click()
+    await expect(assets.getByRole("cell", { name: "7.01", exact: true })).toBeVisible()
+    if (scenario !== "unpaired") await expect(orders).toHaveCount(0)
+    if (scenario === "partial") {
+      await expect(cash).toHaveCount(0)
+      await expect(section.getByText("Reported reserve", { exact: true })).toBeVisible()
+      await expect(section.getByText("Open orders unverified")).toBeVisible()
+      await expect(assets.getByRole("row").nth(1).getByRole("cell")).toHaveText([
+        "#45",
+        "7.01",
+        "Unknown",
+      ])
+    } else if (scenario === "unpaired") {
+      await expect(assets.getByRole("row").nth(1).getByRole("cell")).toHaveText([
+        "#45",
+        "7.01",
+        "0.25",
+      ])
+      await expect(assets.getByRole("row").nth(2).getByRole("cell")).toHaveText([
+        "#12",
+        "Unknown",
+        "1.25",
+      ])
+    } else {
+      await expect(cash).toHaveText("2.00 pUSD")
+      await expect(section.getByText("No open orders")).toBeVisible()
+    }
+  }
+}
+
+test("operator preview, navigation and lost limit reply preserve one revision", async ({
+  page,
+}) => {
+  const id = process.env.POLYSIA_TEST_FIXTURE
+  if (!id || !/^[a-f0-9]{64}$/.test(id)) throw Error("Missing isolated test fixture")
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const observed = execFileSync(
+    "docker",
+    [
+      "exec",
+      id,
+      "python",
+      "-c",
+      "from tests.qa_database import database_enabled; import os; assert database_enabled('POLYSIA_TEST_DATABASE'); print(os.environ['POLYSIA_TEST_PROJECT'],os.environ['POLYSIA_TEST_REVISION'])",
+    ],
+    { encoding: "utf8" }
+  )
+  expect(observed.trim()).toBe(
+    process.env.POLYSIA_TEST_PROJECT + " " + process.env.POLYSIA_TEST_REVISION
+  )
+  const host = (...args: string[]) =>
+    JSON.parse(
+      execFileSync(
+        "docker",
+        ["exec", id, "python", "-m", "polysia.read_operator", ...args, "--json"],
+        { encoding: "utf8", timeout: 15000 }
+      )
+    )
+  const before = host("inspect")
+  const writes: string[] = []
+  await page.goto("/?tool=operations")
+  await button("Advanced read limits").click()
+  const key = (await page.locator("code").filter({ hasText: "fingerprint" }).innerText())
+    .split(" ")
+    .at(-1)
+  if (!key || !/^[a-f0-9]{64}$/.test(key)) throw Error("Missing fingerprint")
+  await expect(page.getByLabel(/Request budget/)).toHaveCount(0)
+  host("authorize", "--fingerprint", key)
+  try {
+    await button("Check operator access").click()
+    const field = page.getByLabel(/Request budget/)
+    await field.fill("0")
+    await expect(button("Preview limits")).toBeDisabled()
+    await field.fill("8")
+    for (const width of [1920, 1440, 1024, 728, 390, 320, 1440]) {
+      await page.setViewportSize({ width, height: width === 1920 ? 1080 : 810 })
+      await expect(field).toBeFocused()
+      await expect(field).toHaveValue("8")
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width
+      )
+    }
+    await button("Settings").click()
+    await button("Operations").click()
+    await expect(field).toHaveValue("8")
+    await button("Preview limits").click()
+    await expect(button("Apply read limits")).toBeVisible()
+    expect(host("inspect").revision).toBe(before.revision)
+    await page.route("**/api/read-apply", async (route) => {
+      const response = await route.fetch({ maxRetries: 0 })
+      expect(response.status()).toBe(200)
+      writes.push(route.request().postDataJSON().reference)
+      await route.abort("connectionreset")
+    })
+    await button("Apply read limits").click()
+    await expect(button("Check original change")).toBeVisible()
+    await button("Check original change").click()
+    await expect(page.getByText(/Confirmed original change/)).toBeVisible()
+    const current = host("inspect")
+    expect(current.requested.budget).toBe(8)
+    expect(current.revision).toBe(before.revision + 1)
+    expect(writes).toEqual([current.recent[0].request.reference])
+    await page.unroute("**/api/read-apply")
+    await button("Reset Request budget to Auto").click()
+    await button("Preview limits").click()
+    await button("Apply read limits").click()
+    await expect(page.getByText(/Saved revision .*Check adoption/)).toBeVisible()
+    expect(host("inspect").requested).toEqual(before.requested)
+  } finally {
+    host("close")
+  }
 })

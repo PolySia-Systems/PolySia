@@ -26,6 +26,8 @@ PSQL = ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-d", "polysia"]
 # Commit the restore interlock and its audit evidence with the recovered records.
 # Deliberately retain pending intent, reservation, cash, exposure and source timestamps.
 FENCE = """
+UPDATE public.read_policy SET held=true,
+    traffic=traffic || jsonb_build_object('restored_from',(SELECT instance_id FROM public.schema_metadata));
 UPDATE public.schema_metadata SET instance_id = pg_catalog.gen_random_uuid();
 WITH fenced AS (
   UPDATE public.shadow_runs SET state = state || jsonb_build_object(

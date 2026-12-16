@@ -1,3 +1,4 @@
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
@@ -25,6 +26,7 @@ import { cashChange, matchLabel } from "@/domain/run"
 import { pairName, memberLabel } from "@/features/shared/model/decision"
 
 function Evidence({ report }: { report: Account }) {
+  const [basis, choose] = useState("record")
   const { state, config } = report
   const match = state.journal.findLast((row) => row.financial_effect === "match")
   if (!match || !("supervised" in state)) return <Alert>No verified Forward match.</Alert>
@@ -48,6 +50,20 @@ function Evidence({ report }: { report: Account }) {
         </p>
       ))}
       <p>Read only · No real funds</p>
+      <ToggleGroup
+        aria-label="Evidence"
+        value={[basis]}
+        onValueChange={(keys) => {
+          if (keys[0]) choose(keys[0])
+        }}
+      >
+        <ToggleGroupItem value="record">Activity</ToggleGroupItem>
+        <ToggleGroupItem value="access">Access</ToggleGroupItem>
+        <ToggleGroupItem value="unavailable" disabled>
+          Live
+        </ToggleGroupItem>
+      </ToggleGroup>
+      {basis === "access" && <p>No submission rights</p>}
       <Collapsible>
         <CollapsibleTrigger render={<Button variant="outline" />}>
           Record identity

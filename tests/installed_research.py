@@ -148,7 +148,11 @@ def controlled():
     from tests.installed_operations import fixture
     verify_storage(False)
     fixture()
-    return web.application(provider=PublicObservations)
+    from tests.account_peer import Peer
+    app = web.application(provider=PublicObservations)
+    app.state.account_peer = Peer()
+    app.state.account_peer.delay = 1.2
+    return app
 
 
 if __name__ == "__main__":
@@ -162,5 +166,10 @@ if __name__ == "__main__":
         from tests.installed_operations import verify
         verify_storage(True)
         verify()
+        with foundation.connect() as db:
+            rows = db.execute("SELECT wallet,evidence->>'status' FROM account_access ORDER BY wallet").fetchall()
+            if rows != [(WALLETS[0], "revoked"), (WALLETS[1], "readable")]:
+                raise RuntimeError("Account grants or revocation differ from the two reviewed decisions")
+            db.execute("DELETE FROM account_access WHERE actor='synthetic-owner'")
     else:
         sys.exit("Choose serve or verify.")

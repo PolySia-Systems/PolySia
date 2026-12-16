@@ -75,7 +75,6 @@ class SharedReceipts(unittest.TestCase):
 class ShortlistReceipts(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(discovery_data._cache, clear=True))
-        self.enterContext(patch.dict(discovery_data._retry_after, clear=True))
 
     def test_simultaneous_policies_share_reads_but_decide_and_record_separately(self):
         def assess(policy):
@@ -115,7 +114,7 @@ class ShortlistReceipts(unittest.TestCase):
                     stale = explore.market_sample(LEADER, policy)
                     self.assertEqual(stale, dict(original, stale=True))
                     self.assertEqual(explore.evaluate_sample(stale, "2.02", policy, now_ms())[0], "insufficient_evidence")
-                limited.assert_called_once()
+                self.assertEqual(limited.call_count, 2)
             clock.return_value += 61
             self.assertFalse(explore.market_sample(LEADER, EXIT_ON_LATER_SALE)["stale"])
             self.assertEqual(client.list_activity.call_count, 3)
