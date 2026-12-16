@@ -1,6 +1,8 @@
 import { test, expect } from "@playwright/test"
 import { execFileSync } from "node:child_process"
 
+test.use({ hasTouch: true })
+
 test("one reviewed revision survives a lost reply, pause, independent readback and partial fill", async ({
   page,
 }) => {
@@ -99,11 +101,28 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(comparison).toContainText("5.50 of 5.50 shares · Depth 11")
   await expect(comparison).toContainText("5.50 requested · Depth 2 · 1 sent")
   await expect(comparison).toContainText("No profit comparison")
-  for (const name of ["Shadow", "Live", "All"]) {
+  const risk = activity.getByRole("region", { name: "Live account risk" })
+  const original = activity.getByRole("article").filter({ hasText: "Delivery unknown" })
+  const jump = risk.getByRole("button", { name: "Go to original order" })
+  const liveIntent = (await lost).request().postDataJSON().operation
+  for (const name of ["Live", "All", "Shadow"]) {
     await activity.getByRole("button", { name, exact: true }).click()
     await expect(button("Pause new entries")).toBeEnabled()
     await expect(button("Stop this exercise")).toBeEnabled()
     await expect(activity.getByText(/Delivery unknown/)).toHaveCount(name === "Shadow" ? 0 : 1)
+  }
+  await expect(risk).toContainText("Live")
+  await expect(risk).toContainText("2.777500 pUSD committed")
+  await expect(risk).toContainText("1 unresolved")
+  for (const phone of [true, false]) {
+    if (!phone) await page.setViewportSize({ width: 1280, height: 720 })
+    await expect(original).toHaveCount(0)
+    if (phone) await jump.tap()
+    else await jump.press("Enter")
+    await expect(original).toBeFocused()
+    await expect(original).toHaveAttribute("id", "order-" + liveIntent)
+    await expect(review).toHaveCount(0)
+    await activity.getByRole("button", { name: "Shadow", exact: true }).click()
   }
   expect(actions).toEqual(["cancel", "dispatch"])
   await page.route(
@@ -119,10 +138,28 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await button("Pause new entries").press("Enter")
   await expect(activity).toContainText("Verified by account readback · pause")
   await expect(start).toHaveCount(0)
+  await expect(original).toHaveCount(0)
+  expect(actions).toEqual(["cancel", "dispatch", "pause"])
+  expect((await pause).postDataJSON().subject).toEqual(
+    (await lost).request().postDataJSON().subject
+  )
   await button("Operator recovery").click()
   const operation = (await pause).postDataJSON().operation
   const recovery = activity.getByText(/^Exercise [0-9a-f-]{36} · Control 2/)
   const target = (await recovery.innerText()).split(" ")[1]
+  await page.route("**/api/account-activity", async (route) => {
+    const response = await route.fetch()
+    const changed = await response.json()
+    changed.session = crypto.randomUUID()
+    await route.fulfill({ response, json: changed })
+  })
+  await button("Check activity").click()
+  await expect(page.getByText(/Private readings unavailable/)).toBeVisible()
+  await expect(risk).toHaveCount(0)
+  await expect(activity.getByText(/Verified by account readback/)).toHaveCount(0)
+  await expect(button("Stop this exercise")).toHaveCount(0)
+  expect(actions).toEqual(["cancel", "dispatch", "pause"])
+  await page.unroute("**/api/account-activity")
   await page.context().setOffline(true)
   try {
     const readback = inspect(target, operation)
@@ -140,6 +177,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   } finally {
     await page.context().setOffline(false)
   }
+  await page.setViewportSize({ width: 390, height: 844 })
   await page.reload()
   await button("Connect account").click()
   await expect(activity).toContainText("Live exercise · Paused")

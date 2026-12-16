@@ -194,35 +194,101 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
             </Alert>
           ))}
       </div>
+      <section aria-label="Live account risk" className={review ? "order-last" : "grid gap-2"}>
+        <div className="grid gap-2 bg-muted px-4 py-3 @min-[42rem]:grid-cols-[1fr_auto] items-center tabular-nums">
+          <div>
+            <h3>Live · {data.progress.outstanding} unresolved</h3>
+            <strong className="text-xl">{formatDecimal(data.committed)} pUSD committed</strong>
+            <p>
+              Limit {formatDecimal(data.maximum)} · Remaining allowance{" "}
+              {formatDecimal(data.remaining)} pUSD
+            </p>
+            <p className="text-caption text-muted-foreground">
+              Includes unsettled matches and reserves. Check available cash separately.
+            </p>
+          </div>
+          {data.original && !review && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                const id = "order-" + data.original
+                view.choose("live")
+                requestAnimationFrame(() => document.getElementById(id)?.focus())
+              }}
+            >
+              Go to original order
+            </Button>
+          )}
+        </div>
+        <div className="flex items-center flex-wrap gap-x-4 gap-y-1">
+          <strong>{view.blocker ?? "Review each new entry separately"}</strong>
+          {data.host_target && (
+            <Collapsible>
+              <CollapsibleTrigger>Operator recovery</CollapsibleTrigger>
+              <CollapsibleContent className="grid gap-1">
+                <p>
+                  {data.writer ? "Writer verified" : "Writer withheld"} · Generation{" "}
+                  {data.generation}
+                </p>
+                {data.progress.oldest && (
+                  <p>Oldest unresolved request {utc(data.progress.oldest)}</p>
+                )}
+                <p>
+                  {data.progress.latest
+                    ? "Last verified order check " + utc(data.progress.latest)
+                    : "No verified order check yet"}
+                </p>
+                <p>The authorized host operator can check a lost reply and pause new entries.</p>
+                <p>
+                  Exercise <bdi>{data.host_target}</bdi> · Control {data.control}
+                </p>
+                {(view.intervention || pending || data.last_control) && (
+                  <p>
+                    Request{" "}
+                    <bdi>
+                      {view.intervention?.operation ?? pending?.operation ?? data.last_control}
+                    </bdi>
+                  </p>
+                )}
+                <p>
+                  If unreachable, contact the host operator. A disconnected screen cannot confirm a
+                  pause.
+                </p>
+              </CollapsibleContent>
+            </Collapsible>
+          )}
+          <Button variant="ghost" disabled={busy} onClick={view.refresh}>
+            Check activity
+          </Button>
+        </div>
+        {pending &&
+          !receipt &&
+          (busy ? (
+            <p role="status">Checking {pending.action}…</p>
+          ) : (
+            <Alert>
+              {view.rejected
+                ? pending.action === "reconcile"
+                  ? "Reconciliation refused. The last verified amounts remain below. Check the original order again."
+                  : "Request refused. Check the current account and permission."
+                : "Reply unconfirmed. Check the original request before acting again."}{" "}
+              <bdi>{pending.operation}</bdi>
+            </Alert>
+          ))}
+        {pending && receipt && (
+          <p role="status">
+            {view.outcome
+              ? (view.outcome.trace.admitted ? "Dispatch recorded · " : "No dispatch recorded · ") +
+                (view.outcome.status === "uncertain"
+                  ? "Check the original order"
+                  : labels[view.outcome.status])
+              : "Verified by account readback · " + pending.action}
+          </p>
+        )}
+      </section>
       <div className="grid gap-5 @min-[56rem]:grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))]">
         {filter !== "shadow" && (
           <div className="grid content-start gap-3">
-            {pending &&
-              !receipt &&
-              (busy ? (
-                <p role="status">Checking {pending.action}…</p>
-              ) : (
-                <Alert>
-                  {view.rejected
-                    ? pending.action === "reconcile"
-                      ? "Reconciliation refused. The last verified amounts remain below. Check the original order again."
-                      : "Request refused. Check the current account and permission."
-                    : "Reply unconfirmed. Check the original request before acting again."}{" "}
-                  <bdi>{pending.operation}</bdi>
-                </Alert>
-              ))}
-            {pending && receipt && (
-              <p role="status">
-                {view.outcome
-                  ? (view.outcome.trace.admitted
-                      ? "Dispatch recorded · "
-                      : "No dispatch recorded · ") +
-                    (view.outcome.status === "uncertain"
-                      ? "Check the original order"
-                      : labels[view.outcome.status])
-                  : "Verified by account readback · " + pending.action}
-              </p>
-            )}
             {view.expired && (
               <Alert>Review expired. Check the saved revision and current permission.</Alert>
             )}
@@ -314,54 +380,13 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                 </Button>
               ))
             )}
-            <div className="bg-muted p-4 rounded-xl grid gap-1 tabular-nums">
-              <strong className="text-xl">{formatDecimal(data.committed)} pUSD committed</strong>
-              <p>
-                Limit {formatDecimal(data.maximum)} · Remaining allowance{" "}
-                {formatDecimal(data.remaining)} pUSD
-              </p>
-              <p>Includes unsettled matches and reserves. Check available cash separately.</p>
-            </div>
-            <div className="grid gap-1 text-sm">
-              <strong>{view.blocker ?? "Review each new entry separately"}</strong>
-              <p>
-                {data.progress.outstanding} unresolved ·{" "}
-                {data.writer ? "Writer verified" : "Writer withheld"} · Generation {data.generation}
-              </p>
-              {data.progress.oldest && <p>Oldest unresolved request {utc(data.progress.oldest)}</p>}
-              <p>
-                {data.progress.latest
-                  ? "Last verified order check " + utc(data.progress.latest)
-                  : "No verified order check yet"}
-              </p>
-              {data.host_target && (
-                <Collapsible>
-                  <CollapsibleTrigger>Operator recovery</CollapsibleTrigger>
-                  <CollapsibleContent className="grid gap-1">
-                    <p>
-                      The authorized host operator can check a lost reply and pause new entries.
-                    </p>
-                    <p>
-                      Exercise <bdi>{data.host_target}</bdi> · Control {data.control}
-                    </p>
-                    {(view.intervention || pending || data.last_control) && (
-                      <p>
-                        Request{" "}
-                        <bdi>
-                          {view.intervention?.operation ?? pending?.operation ?? data.last_control}
-                        </bdi>
-                      </p>
-                    )}
-                    <p>
-                      If unreachable, contact the host operator. A disconnected screen cannot
-                      confirm a pause.
-                    </p>
-                  </CollapsibleContent>
-                </Collapsible>
-              )}
-            </div>
             {data.orders.map((order) => (
-              <article key={order.operation} className="grid gap-2 pt-3 border-t tabular-nums">
+              <article
+                key={order.operation}
+                id={"order-" + order.operation}
+                tabIndex={-1}
+                className="scroll-mt-24 grid gap-2 pt-3 border-t tabular-nums"
+              >
                 <h4 className="font-semibold">
                   {order.name} · Revision {order.revision}
                 </h4>
@@ -576,9 +601,6 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                 ),
               }}
             />
-            <Button variant="ghost" disabled={busy} onClick={view.refresh}>
-              Check activity
-            </Button>
           </div>
         )}
         {filter !== "live" && (

@@ -1,6 +1,6 @@
 import { exact } from "@/domain/strategy"
 import { useList } from "@/platform/workspace/shared-directory"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { workspaceQuery } from "@/platform/workspace/query"
 import { refused, useAction } from "@/platform/workspace/action"
@@ -30,6 +30,7 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
   const review = quoted?.order
   const [expired, setExpired] = useState(false)
   const [filter, choose] = useState<"all" | "live" | "shadow">("all")
+  const context = useRef(0)
   const preview = useAction(api.preview)
   const effect = useAction(api.command)
   const busy = effect.isPending || preview.isPending || safety.isPending
@@ -125,7 +126,12 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
     blocker,
     reducible,
     filter,
-    choose,
+    choose: (value: typeof filter) => {
+      if (value !== filter) {
+        context.current++
+        choose(value)
+      }
+    },
     busy,
     review: current ? review : undefined,
     expired,
@@ -151,6 +157,7 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
       setQuote(undefined)
       setExpired(false)
       preview.clear()
+      const origin = context.current
       const quote = await preview.run({
         subject,
         draft: draft.id,
@@ -159,7 +166,8 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
         revision: draft.revision,
         operation: crypto.randomUUID(),
       })
-      if (quote) setQuote({ order: quote, failure: records.errorUpdatedAt })
+      if (quote && context.current === origin)
+        setQuote({ order: quote, failure: records.errorUpdatedAt })
     },
     submit: () => {
       if (!current || !review || !subject || (pending && !receipt)) return

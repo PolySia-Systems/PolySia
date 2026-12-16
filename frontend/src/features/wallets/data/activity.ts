@@ -208,7 +208,10 @@ function checked(query: Subject, data: Activity) {
     committed === exact(data.committed) &&
       exact(data.remaining) === (cap > committed ? cap - committed : 0n)
   )
-  return data
+  const original =
+    unsettled.values().next().value ??
+    data.orders.find((o) => o.holding && exact(o.holding.remaining) > 0n)?.operation
+  return { ...data, original }
 }
 export async function activity(body: Subject, signal: AbortSignal) {
   return checked(body, (await accountActivity({ ...policy(signal), body })).data)
