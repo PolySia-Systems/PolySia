@@ -1,4 +1,5 @@
 import { test, expect, type Page, type Request } from "@playwright/test"
+import type { AccountBalance } from "../src/generated/api/types.gen.ts"
 import { status200 as periodSchema } from "../src/generated/checks/jointPeriod.validator.js"
 import { AxeBuilder } from "@axe-core/playwright"
 
@@ -1307,7 +1308,7 @@ for (const [suffix, asset, expected] of [
     await page.goto("/?tool=shared")
     await page.getByLabel("Shared account ID").fill(id)
     await button("Open account").click()
-    let last
+    let last: AccountBalance | undefined
     for (const [i, values] of expected.entries()) {
       for (const key of ["from", "through"])
         await page.locator("input[name=" + key + "]").fill("2026-12-" + (13 + i))
@@ -1316,11 +1317,12 @@ for (const [suffix, asset, expected] of [
       const current = await (await read).json()
       expect(periodSchema(current)).toBe(true)
       if (last) expect(current.period.opening).toEqual(last)
-      last = current.period.closing
-      const members = Object.keys(last.members).filter((k) => last.members[k].assets[asset])
+      const closing: AccountBalance = current.period.closing
+      last = closing
+      const members = Object.keys(closing.members).filter((k) => closing.members[k].assets[asset])
       expect(members).toHaveLength(suffix === "4" ? 1 : 2)
       for (const key of members) {
-        const lot = last.members[key].assets[asset]
+        const lot = closing.members[key].assets[asset]
         expect([lot.open_units, lot.settlement, lot.receivable_usd, lot.returned_usd]).toEqual(
           values
         )
