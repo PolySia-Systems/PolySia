@@ -43,32 +43,47 @@ def competing_research(channel):
     from polysia.web import application
     from tests.installed_research import PublicObservations
     from threading import Barrier
+    import httpx
+    from polysia.public_transport import Metered
 
     batch, release, calls = Barrier(5, timeout=6), Event(), []
 
     class Blocked(PublicObservations):
         def list_trader_leaderboard(self, **kwargs):
-            calls.append(kwargs["window"])
-            if len(calls) <= 4:
-                batch.wait()
-                assert release.wait(8)
+            async def send(request):
+                calls.append(kwargs["window"])
+                if len(calls) <= 4:
+                    batch.wait()
+                    assert release.wait(8)
+                return httpx.Response(200, json=[])
+
+            transport = Metered(httpx.MockTransport(send), "data", None)
+            asyncio.run(transport.handle_async_request(httpx.Request("GET", "https://fixture.invalid/")))
             return super().list_trader_leaderboard(**kwargs)
 
-    with TestClient(application(provider=Blocked), base_url="http://localhost") as client, ThreadPoolExecutor(4) as pool:
+    with TestClient(application(provider=Blocked), base_url="http://localhost") as client, ThreadPoolExecutor(5) as pool:
         def board(period, category="overall"):
             return client.get("/api/explore-board", params=dict(family="predictions", period=period, category=category))
 
         reads = [pool.submit(board, window) for window in ("day", "week", "month", "all")]
         try:
             batch.wait()
-            fifth = board("week", "sports")
-            channel.send((fifth.status_code, fifth.json()["diagnostic"]["reason"], len(calls)))
+            fifth = pool.submit(board, "week", "sports")
+            deadline = monotonic() + 2
+            while monotonic() < deadline:
+                with foundation.connect() as db:
+                    traffic, = db.execute("SELECT traffic FROM read_policy").fetchone()
+                if traffic.get("waiting"):
+                    break
+                sleep(.02)
+            channel.send((len(traffic["active"]), len(traffic.get("waiting", {})), len(calls), fifth.done()))
             assert channel.poll(8) and channel.recv() == "resume"
         finally:
             release.set()
         pages = [read.result(timeout=3) for read in reads]
         assert all(page.status_code == 200 and not page.json()["stale"] for page in pages)
         assert board("week").json() == pages[1].json()
+        assert fifth.result(timeout=3).status_code == 200
         assert board("week", "sports").status_code == 200
         channel.send(sorted(calls))
 
@@ -81,7 +96,7 @@ def saturated_research():
     browser.start()
     child.close()
     try:
-        assert parent.poll(15) and parent.recv() == (503, "capacity", 4)
+        assert parent.poll(15) and parent.recv() == (4, 1, 4, False)
         yield
         parent.send("resume")
         assert parent.poll(6) and parent.recv() == ["all", "day", "month", "week", "week"]
