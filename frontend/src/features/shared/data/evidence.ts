@@ -8,6 +8,7 @@ import type {
 import {
   postedFlows,
   consistentCash,
+  consistentSpendable,
   consistentFlows,
   flowFields,
   utcBounds,
@@ -237,7 +238,7 @@ export function verifiedExposure(run: Account) {
     replay === "schedule" in run.config &&
     replay === !("observations" in state) &&
     reserved === exact(state.pending?.reserve_usd ?? "0") &&
-    exact(run.shared_spendable_usd) === (disputed ? 0n : exact(state.cash_usd) - reserved) &&
+    consistentSpendable(state.cash_usd, run.reserved_usd, run.shared_spendable_usd, disputed) &&
     verifiedRows(
       exposure,
       run.config.members,
@@ -333,8 +334,7 @@ function consistentPeriod(
       dispute < period.journal_through_seq &&
       run.state.journal[dispute].booked_ms < boundary
     if (
-      exact(balance.spendable_usd) !==
-        (held ? 0n : exact(balance.cash_usd) - exact(balance.reserved_usd)) ||
+      !consistentSpendable(balance.cash_usd, balance.reserved_usd, balance.spendable_usd, held) ||
       entries.length !== members.length ||
       !consistentCash(balance, balance.cash_usd, active ? run.request.starting_cash_usd : "0") ||
       entries.reduce((sum, member) => sum + member.pending_intents, 0) !==

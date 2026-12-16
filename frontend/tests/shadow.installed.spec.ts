@@ -243,7 +243,7 @@ test("retain verified cash and focus when evidence, dates or the connection fail
     (r) => r.url().includes("run-export?") && r.url().includes("from=")
   )
   await button("Show period").click()
-  const served = await (await actual).json()
+  let served = await (await actual).json()
   await expect(page.getByText(/Opening cash 6.00.*Closing cash 2.000400/)).toBeVisible()
   expect(await download("period")).toEqual(served)
   expect(served.period.journal_through_seq).toBe(lifetime.journal.at(-1).seq)
@@ -255,6 +255,24 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   await expect(evidence).toContainText("Outcome 8011")
   await expect(evidence).toContainText("2026-12-14 00:00:00.005 UTC")
   await expect(evidence).not.toContainText("Outcome 8012")
+  for (const field of ["spendable_usd", "reserved_usd", "fees"] as const) {
+    const bad = structuredClone(served)
+    if (field === "fees") bad.snapshot_at_export.state.fees = "0.000000"
+    else bad.period.closing[field] = field === "reserved_usd" ? "1.000000" : "999.000000"
+    await page.route("**/api/run-export?*", (r) => r.fulfill({ json: bad }), { times: 1 })
+    const response = page.waitForResponse((r) => r.url().includes("from=2026-12-14"))
+    await button("Refresh").click()
+    await (await response).finished()
+    await expect(
+      page.getByText(field === "fees" ? /export snapshot conflicts/ : /period totals do not match/)
+    ).toBeVisible()
+    expect(await download("period")).toEqual(served)
+  }
+  const recovered = page.waitForResponse((r) => r.url().includes("from=2026-12-14"))
+  await button("Retry").click()
+  served = await (await recovered).json()
+  await expect(page.getByText(/Showing the last verified page/)).toHaveCount(0)
+  expect(await download("period")).toEqual(served)
   for (const field of ["gross_usd", "settled_cash_usd"]) {
     await page.route(
       "**/api/run-export?*",
@@ -315,7 +333,7 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   await button("Show period").click()
   await expect(page.getByText(/No journal entries/)).toBeVisible()
   await expect(from).toHaveValue("2026-12-12")
-  // The period contains no intents. The snapshot still includes the whole run's capacity.
+  // The period predates activation. Later postings outside it can change current capacity.
   for (const [amount, whole, remaining, hold, full, expected] of [
     ["4.000000", 1, 12, null, 1, "Cash available for entries"],
     ["4.000000", 0, 12, null, 0, null],
@@ -332,6 +350,7 @@ test("retain verified cash and focus when evidence, dates or the connection fail
       async (route) => {
         const json = await (await route.fetch()).json()
         const current = json.snapshot_at_export
+        json.period.journal_through_seq += 500
         current.state.cash = hold === "disputes" ? "4.000000" : amount
         current.state.paused = hold === "paused" || hold === "disputes"
         if (hold === "disputes")

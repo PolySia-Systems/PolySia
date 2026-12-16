@@ -1,6 +1,7 @@
 import rules from "@/generated/entry.json"
 import type { EntryCapacityV1Schema, Match, RunResponse } from "@/generated/api/types.gen"
 import { exact } from "./strategy"
+import { consistentSpendable } from "./interval"
 
 export function verifiedCapacity(
   capacity: EntryCapacityV1Schema,
@@ -27,8 +28,6 @@ export function verifiedCapacity(
 
 export function verifiedRun(run: RunResponse, lifetimeIntents?: number) {
   const { config, state, entry_capacity: capacity } = run
-  const cash = exact(state.cash)
-  const held = exact(state.reserved)
   const disputes = Object.keys(state.disputes ?? {}).length > 0
   const hold = disputes
     ? "disputes"
@@ -53,8 +52,10 @@ export function verifiedRun(run: RunResponse, lifetimeIntents?: number) {
   return (
     config.fee_model === rules.independent_fee_model &&
     config.settlement_model === rules.independent_settlement_model &&
-    held <= cash &&
-    exact(run.spendable_usd) === (disputes ? 0n : cash - held) &&
+    consistentSpendable(state.cash, state.reserved, run.spendable_usd, disputes) &&
+    (state.pending !== null || exact(state.reserved) === 0n) &&
+    exact(run.pending_settlement_usd) ===
+      state.receivables.reduce((sum, item) => sum + exact(item.amount), 0n) &&
     capacity.basis === "run_spendable" &&
     capacity.remaining_approvals <= limit &&
     verifiedCapacity(capacity, run.spendable_usd, config.entry, limit - used, hold)

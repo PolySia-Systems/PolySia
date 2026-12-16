@@ -3,6 +3,7 @@ import {
   postedFlows,
   flowFields,
   consistentCash,
+  consistentSpendable,
   consistentFlows,
   utcBounds,
 } from "@/domain/interval"
@@ -10,7 +11,7 @@ import { verifiedRun } from "@/domain/run"
 import { exact } from "@/domain/strategy"
 import { identical } from "@/platform/transport/values"
 import { policy, ReadError } from "@/platform/transport/client"
-import type { RunExportResponse } from "@/generated/api/types.gen"
+import type { Balance, RunExportResponse, RunResponse } from "@/generated/api/types.gen"
 
 export async function directory(signal: AbortSignal, cursor?: string) {
   const page = (await runs({ ...policy(signal), query: cursor ? { cursor } : {} })).data
@@ -58,6 +59,30 @@ function covered(result: RunExportResponse) {
   )
 }
 
+function verifiedBoundary(balance: Balance, allocation: string) {
+  const assets = Object.values(balance.assets)
+  return (
+    exact(balance.allocated_usd) === exact(allocation) &&
+    consistentCash(balance, balance.cash_usd, allocation) &&
+    consistentSpendable(
+      balance.cash_usd,
+      balance.reserved_usd,
+      balance.spendable_usd,
+      balance.disputed
+    ) &&
+    (balance.pending_intents > 0 || exact(balance.reserved_usd) === 0n) &&
+    (["fees_usd", "returned_usd", "receivable_usd"] as const).every(
+      (key) => assets.reduce((sum, asset) => sum + exact(asset[key]), 0n) === exact(balance[key])
+    )
+  )
+}
+
+// Poll attempts may change without a journal posting. Compare only booked facts.
+function booked({ state, entry_approvals }: RunResponse) {
+  const { cash, fees, reserved, pending, lots, receivables, disputes } = state
+  return { cash, fees, reserved, pending, lots, receivables, disputes, entry_approvals }
+}
+
 export async function report(
   signal: AbortSignal,
   run: string,
@@ -93,17 +118,19 @@ export async function report(
       )
   }
   if ("period" in result) {
-    const { opening, closing, activity } = result.period
+    const { opening, closing, activity, start_ms, end_exclusive_ms } = result.period
+    const allocation = (boundary: number) =>
+      result.config.start_ms < boundary ? result.config.budget : "0"
     if (
       !!closing !== !!activity ||
+      (opening && !verifiedBoundary(opening, allocation(start_ms))) ||
       (activity &&
         (!opening ||
           !closing ||
+          !verifiedBoundary(closing, allocation(end_exclusive_ms)) ||
           !consistentFlows(opening, closing, activity) ||
           exact(closing.allocated_usd) - exact(opening.allocated_usd) !==
             exact(activity.allocated_usd) ||
-          !consistentCash(opening, opening.cash_usd, opening.allocated_usd) ||
-          !consistentCash(closing, closing.cash_usd, closing.allocated_usd) ||
           exact(closing.cash_usd) - exact(opening.cash_usd) !==
             (activity.cash_usd.startsWith("-")
               ? -exact(activity.cash_usd.slice(1))
@@ -121,7 +148,11 @@ export async function report(
     !Number.isSafeInteger(t) || (!!window && (t < window.start || t >= window.end))
   // The SQL journal is append-only. Compare only the intersection of both snapshots.
   if (!lifetime && prior && !("period" in prior)) {
-    const through = Math.min(prior.journal.at(-1)?.seq ?? 0, result.period.journal_through_seq ?? 0)
+    const priorEnd = prior.journal.at(-1)?.seq ?? 0
+    const end = result.period.journal_through_seq ?? 0
+    if (priorEnd === end && !identical(booked(prior), booked(snapshot)))
+      throw new ReadError("The export snapshot conflicts with the verified journal.")
+    const through = Math.min(priorEnd, end)
     let index = 0
     for (const row of prior.journal) {
       if (row.seq > through) break

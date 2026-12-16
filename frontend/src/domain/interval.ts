@@ -36,6 +36,15 @@ export function consistentFlows(open: Flows, close: Flows, activity: Flows) {
 export function consistentCash(balance: Flows, cash: string, allocation: string) {
   return postedFlows(balance).cash(allocation) === exact(cash)
 }
+export function consistentSpendable(
+  cash: string,
+  reserved: string,
+  spendable: string,
+  disputed: boolean
+) {
+  const free = exact(cash) - exact(reserved)
+  return free >= 0n && exact(spendable) === (disputed ? 0n : free)
+}
 export type Interval = { from: string; through: string }
 export function utcBounds({ from, through }: Interval) {
   return {
