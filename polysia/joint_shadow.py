@@ -416,9 +416,9 @@ def _match_pending(state, *, forward=False):
 
     intent = state["pending"]
     order = intent["order"]
-    sale = order["side"] == "SELL"
+    # Rebuild the same per-member instrument history for additions and exits.
     history = [j for j in state["journal"] if j["kind"] == "matched" and j["member"] == intent["member"]
-               and j["order"]["asset"] == order["asset"]] if sale else []
+               and j["order"]["asset"] == order["asset"]]
     orders = [dict(j["order"], result=j["result"]) for j in history]
     starting_cash = history[0]["cash_before_usd"] if history else intent["cash_before_usd"]
     return match([*orders, order], starting_cash)
