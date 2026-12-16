@@ -314,6 +314,16 @@ class Execution(TestCase):
         self.assertEqual(summary.orders[0].fills[0].side,"SELL")
         next_exit = review()
         self.assertEqual((D(next_exit.quantity),next_exit.exit_reason),(1,"stop loss"))
+        # Sale proceeds must never cancel out a local debit in an increase check.
+        with connect() as db:
+            rows,ledger = run.usage(db,s.wallet)
+        trade = sold["fills"][0]["trade"]
+        p.debits = [dict(venue_order=sold["venue_order"],trade=trade,
+                         amount=ledger[quote.operation,trade]["cost"])]
+        with self.assertRaises(run.Withheld):
+            run.reflected(run.facts(p,s),rows,ledger)
+        p.debits = []
+        self.assertEqual(run.reflected(run.facts(p,s),rows,ledger),0)
         run.control(p,s,ref(),2,"stop")
         with self.assertRaises(run.Withheld):
             review()

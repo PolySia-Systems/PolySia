@@ -3637,7 +3637,7 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
     await page.locator("#budget").fill("50")
     await page.locator("#entry").fill("5")
     await choose("Copy size", mode)
-    if(mode===cases[0][0])await choose("Holding policy","Exit on a later sale")
+    if (mode === cases[0][0]) await choose("Holding policy", "Exit on a later sale")
     await button("Entry rules and protection").click()
     await button("Customize this draft").click()
     await choose("Entry timing", "Late · last 20%")

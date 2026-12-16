@@ -348,7 +348,11 @@ def controlled():
             reply["fills"][0].update(state="confirmed",balance_verified=True)
             peer.owned = "2" if step==5 else "1"
             peer.serial += 1
+        if step==7:
+            peer.cash = "4.475010"
         if step==5:
+            peer.cash = "3.99"
+            peer.debits = [dict(venue_order=reply["venue_order"],trade=reply["fills"][0]["trade"],amount="1.010000")]
             when = now+1000
             book = dict(signal["book"],minimum="1",bid_size="1",source_ms=when,received_ms=when+5)
             sale = dict(signal,id="subsequent-sale",side="SELL",shares="2",price="0.49",

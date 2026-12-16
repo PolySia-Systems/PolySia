@@ -122,7 +122,8 @@ def reflected(private,entries,fills):
         for fill in local:
             debit = posted.pop((venue,fill["trade"]),None)
             if debit is not None:
-                require(fill["kind"]!="void" and D(fill["cost"])==debit, "Conflicting posted debit")
+                require(a["order"]["side"]=="BUY" and fill["kind"]!="void" and D(fill["cost"])==debit,
+                        "Conflicting posted debit")
                 overlap += debit
         active = opened.get(venue)
         if active:
