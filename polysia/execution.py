@@ -436,4 +436,3 @@ def inspect(peer,subject):
                     confirmed={k:stamp(v) for k,v in confirmed.items()},
                     orders=[dict(id=i,draft=key,status=status,reserve=stamp(r),approved=a)
                             for i,key,status,r,a in entries])
-

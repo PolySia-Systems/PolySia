@@ -228,4 +228,3 @@ class Execution(TestCase):
         self.assertEqual(D(run.inspect(other,account)["committed"]),1)
         self.assertEqual(other.admissions,[key])
         self.assertEqual(D(run.inspect(p,s)["remaining"]),2)
-
