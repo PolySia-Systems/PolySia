@@ -272,7 +272,7 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
         <Controls
           activity={activity}
           run={report}
-          blocked={offline || !!all.error || all.isFetching || all.isPaused}
+          blocked={historical || !!all.error || all.isFetching || all.isPaused}
         />
       )}
       {state.gap && <Alert>Observation gap. Check the journal before relying on coverage.</Alert>}

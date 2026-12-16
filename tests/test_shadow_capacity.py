@@ -59,6 +59,7 @@ class PositionCapacity(unittest.TestCase):
         for i in range(602, 633):
             self.assertEqual(replay(run, [action(i, "BUY", i)])["decisions"], ["recorded"])
         self.assertIn("entry approval capacity", observe(run, action(633, "BUY", 633)))
+        self.assertIs(report(run)["latest_decision"]["evidence"]["intent_limit"], True)
         self.assertEqual(replay(run, [action(634, "SELL", 602)])["decisions"], ["recorded"])
         self.assertEqual(report(run)["state"]["admission"]["entries"], 64)
 

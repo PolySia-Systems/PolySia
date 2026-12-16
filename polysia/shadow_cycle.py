@@ -25,14 +25,24 @@ class CashShortfall(NamedTuple):
     required_entry_usd: str
 
 
-def journal_skip(db, run_id, event, decision):
+def journal_skip(db, run_id, event, decision, *, intent_limit=False):
     evidence = dict(source_id=event["id"])
+    if intent_limit:
+        evidence["intent_limit"] = True
     if isinstance(decision, CashShortfall):
         reason = "fixed entry exceeds remaining spendable cash"
         evidence.update(spendable_usd=decision.spendable_usd, required_entry_usd=decision.required_entry_usd)
     else:
         reason = decision
     append(db, run_id, "skipped", event["received_ms"], dict(evidence, reason=reason))
+    return reason
+
+
+def observation_gap(db, run_id, state, event, reason):
+    if not state["gap"]:
+        append(db, run_id, "gap", event["received_ms"],
+               dict(reason=reason, asset=event["asset"], source_id=event["id"]))
+        state["gap"] = True
     return reason
 
 
@@ -288,9 +298,12 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
         when = max(when, state["cursor_ms"])
         state["cursor_ms"] = when
         settle_due(db, run_id, state, when)
+        limited = state.get("intent_limit")
         reason = decide(db, run_id, cfg, state, dict(event, received_ms=when), superseded)
         save(db, run_id, state)
-        return journal_skip(db, run_id, event, reason) if reason else "recorded"
+        if not reason:
+            return "recorded"
+        return journal_skip(db, run_id, event, reason, intent_limit=not limited and state.get("intent_limit"))
 
 
 def resolution_value(shares, payout):
@@ -354,8 +367,7 @@ def decide(db, run_id, cfg, state, event, superseded):
     if side == "RESOLVE":
         payout = number(event["payout"], maximum=D(1), places=6, zero=True)
         if terminal and D(terminal[0]["payout"]) != payout:
-            state["gap"] = True
-            return "conflicting terminal payout; inspect evidence"
+            return observation_gap(db, run_id, state, event, "conflicting terminal payout; inspect evidence")
         if state["pending"]:
             pending = db.execute("SELECT intent FROM shadow_intents WHERE id=%s", (state["pending"],)).fetchone()[0]
             if pending["asset"] == asset:
@@ -370,8 +382,8 @@ def decide(db, run_id, cfg, state, event, superseded):
             "AND intent->>'side'='BUY' AND jsonb_array_length(result->'fills') > 0", (run_id, asset)
         ).fetchone()[0]
         if entered is None or entered > event["source_ms"]:
-            state["gap"] = True
-            return "position opened after terminal evidence; review simulated ledger"
+            return observation_gap(db, run_id, state, event,
+                                   "position opened after terminal evidence; review simulated ledger")
         value = resolution_value(lot["size"], payout)
         state["receivables"].append(dict(asset=asset, amount=format(value, "f"), due_ms=when + 60_000))
         lot.update(size="0", resolved=True)
@@ -404,11 +416,8 @@ def decide(db, run_id, cfg, state, event, superseded):
             if event["source_ms"] <= lot["source_entry_ms"]:
                 return "sale precedes copied entry or source ordering is ambiguous"
             if quarantined_future_sale(lot, event):
-                if not state["gap"]:
-                    append(db, run_id, "gap", when, dict(reason="ambiguous sale identity after future source evidence",
-                                                         asset=asset, source_id=event["id"]))
-                state["gap"] = True
-                cancel_unsent(db, run_id, state, "ambiguous sale identity after future source evidence", when)
+                reason = observation_gap(db, run_id, state, event, "ambiguous sale identity after future source evidence")
+                cancel_unsent(db, run_id, state, reason, when)
                 return "sale identity may repeat omitted future evidence; coverage gap, wait for a distinct sale"
             if omitted_sale(lot, event):
                 return "sale at or before omitted source evidence; wait for a later eligible sale"

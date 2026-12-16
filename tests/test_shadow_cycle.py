@@ -449,6 +449,22 @@ class ShadowCycle(unittest.TestCase):
         self.assertTrue(snapshot["state"]["lots"]["YES01"]["resolved"])
         self.assertEqual(sum(r["kind"] == "modeled_capital_return" for r in snapshot["journal"]), 1)
 
+    def test_terminal_gaps_record_the_trigger_even_when_the_decision_is_skipped(self):
+        for entered in (False, True):
+            with self.subTest(entered=entered):
+                run = self.run_id()
+                if entered:
+                    replay(run, [event("buy")])
+                else:
+                    observe(run, event("first", "RESOLVE", offset=500, payout="0"))
+                terminal = event("terminal", "RESOLVE", offset=2000, source_ms=START + 800, payout="1")
+                observe(run, terminal)
+                snapshot = report(run, export=True)
+                self.assertTrue(snapshot["state"]["gap"])
+                self.assertEqual(snapshot["latest_decision"]["kind"], "skipped")
+                self.assertEqual(snapshot["last_gap"]["evidence"]["source_id"], terminal["id"])
+                self.assertEqual(snapshot["observation_coverage"]["gap_declarations"], 1)
+
     def test_resolution_hold_zero_and_deferred_cash(self):
         run = self.run_id(policy='hold_to_resolution')
         replay(run, [event("buy1"), event("buy2", asset="NO02", offset=1500)])

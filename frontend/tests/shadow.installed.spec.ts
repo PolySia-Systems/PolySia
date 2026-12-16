@@ -166,6 +166,70 @@ test("saved work, frozen cash decision and both interrupted activations", async 
   await expect(page.getByLabel("Draft name")).toHaveValue("PRIVATE-TEST-MARKER")
 })
 
+test("first read and restored controls require journal evidence before use", async ({ page }) => {
+  const workspace = await (await page.request.get("/api/workspace")).json()
+  const run = workspace.linked_runs.find(
+    (link: { draft_id: string }) => link.draft_id === "550abb4a-116e-49b6-9f8b-b47e7987e921"
+  ).run_id
+  const actual = await (await page.request.get("/api/run-export", { params: { run } })).json()
+  expect(actual.state).toMatchObject({ supervised: true, paused: false, last_poll_ms: null })
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const inject = (json: typeof actual) =>
+    page.route("**/api/run-export?*", (r) => r.fulfill({ json }), { times: 1 })
+  const failure = page.getByText(/export snapshot conflicts/)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto("/?tool=independent")
+  await page.getByLabel("Filter this page").fill(run)
+  for (const [i, change] of [
+    { supervised: false },
+    { paused: true },
+    { generation: actual.state.generation + 1 },
+    { last_poll_ms: actual.state.cursor_ms },
+    { floor_ms: actual.state.floor_ms + 1 },
+  ].entries()) {
+    const bad = structuredClone(actual)
+    Object.assign(bad.state, change)
+    if (bad.state.paused) bad.entry_capacity.hold = "paused"
+    await inject(bad)
+    const read = page.waitForResponse((r) => r.url().includes("run-export?"))
+    await (i ? button("Retry") : page.locator("#row-" + run)).click()
+    await (await read).finished()
+    await expect(failure).toBeVisible()
+    await expect(button("Download independent-lifetime JSON")).toHaveCount(0)
+    await expect(button("Pause entries")).toHaveCount(0)
+    await expect(page.getByText("Monitoring off", { exact: true })).toHaveCount(0)
+  }
+  await button("Retry").click()
+  await expect(button("Pause entries")).toBeEnabled()
+  expect(await independentDownload(page, "lifetime")).toEqual(actual)
+
+  const restored = structuredClone(actual)
+  const generation = actual.state.generation + 1
+  const last = actual.journal.at(-1)
+  restored.control_version = "d".repeat(64)
+  restored.latest_decision = {
+    kind: "restored_paused",
+    occurred_ms: last.occurred_ms + 1,
+    evidence: { generation, pending: null },
+  }
+  restored.journal.push({ ...restored.latest_decision, seq: last.seq + 7 })
+  Object.assign(restored.state, { supervised: false, generation, paused: true, gap: true })
+  restored.entry_capacity.hold = "gap"
+  await inject(restored)
+  await button("Refresh").click()
+  await expect(button("Resume entries")).toBeEnabled()
+  await expect(page.getByText("Monitoring off", { exact: true })).toBeVisible()
+  expect(await independentDownload(page, "lifetime")).toEqual(restored)
+  const bad = structuredClone(restored)
+  bad.state.last_poll_ms = last.occurred_ms
+  await inject(bad)
+  await button("Refresh").click()
+  await expect(failure).toBeVisible()
+  await expect(button("Resume entries")).toBeDisabled()
+  await expect(button("Start supervised reading")).toBeDisabled()
+  expect(await independentDownload(page, "lifetime")).toEqual(restored)
+})
+
 test("retain verified cash and focus when evidence, dates or the connection fail", async ({
   page,
 }) => {
@@ -322,13 +386,7 @@ test("retain verified cash and focus when evidence, dates or the connection fail
     )
     await from.fill("2026-12-13")
     await button(field === "gross_usd" ? "Show period" : "Retry").click()
-    await expect(
-      page.getByText(
-        field === "gross_usd"
-          ? /period totals do not match/
-          : /period conflicts with the verified journal/
-      )
-    ).toBeVisible()
+    await expect(page.getByText(/period conflicts with the verified journal/)).toBeVisible()
     expect(await independentDownload(page, "period")).toEqual(served)
   }
   await from.fill("2026-12-13")
@@ -1462,10 +1520,26 @@ test("competing controls distinguish a committed request from the later state", 
     page.getByText("Through record " + cutoff + " · Exported", { exact: false })
   ).toBeVisible()
   expect(await independentDownload(page, "period")).toEqual(previous)
-  for (const field of ["fees", "cash"]) {
+  expect(previous.snapshot_at_export.control_version).not.toBe(end.control_version)
+  for (const field of [
+    "fees",
+    "cash",
+    "supervised",
+    "paused",
+    "last_poll_ms",
+    "coverage",
+    "lots",
+  ]) {
     const bad = structuredClone(previous)
     const current = bad.snapshot_at_export
-    if (field === "fees") current.state.fees = "0.000000"
+    if (field === "coverage") current.observation_coverage.recorded_observations = 0
+    else if (field === "lots") current.state.lots = {}
+    else if (field === "supervised") current.state.supervised = false
+    else if (field === "paused") {
+      current.state.paused = true
+      current.entry_capacity.hold = "paused"
+    } else if (field === "last_poll_ms") current.state.last_poll_ms = current.state.cursor_ms
+    else if (field === "fees") current.state.fees = "0.000000"
     else {
       current.state.cash = current.spendable_usd = "4.000000"
       Object.assign(current.entry_capacity, {
@@ -1750,9 +1824,10 @@ test("partial sale, disputed cash and limited coverage stay distinct from a quie
   await page.locator("#row-" + run).click()
   await button("Show earlier records").click()
   await sold.click()
-  for (const field of ["coverage", "execution"]) {
+  for (const field of ["coverage", "execution", "erased poll"]) {
     const json = structuredClone(report)
     if (field === "coverage") json.observation_coverage.public_polls.incomplete_pages = 0
+    else if (field === "erased poll") json.state.last_poll_ms = null
     else
       json.journal.find(
         (r: { evidence: { intent_id?: string } }) => r.evidence.intent_id === sale.intent.id
