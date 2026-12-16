@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState } from "react"
 import { ArrowLeft, Plus } from "lucide-react"
 import type { Target } from "@/domain/target"
 import { Alert } from "@/components/ui/alert"
+import { focusHeading, useReviewFocus } from "@/components/controls"
 import { Button } from "@/components/ui/button"
 import { Identity } from "@/financial/identity"
 import { WorkspaceNotice } from "@/workspace/shell"
@@ -33,6 +34,17 @@ export default function Builder({
   const [expanded, expand] = useState("")
   const review = useRef<HTMLDivElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
+  const inReview = useRef(false)
+  const fresh = useRef<HTMLAnchorElement>(null)
+  const focus = useReviewFocus(
+    action.review,
+    action.close,
+    state.readError ? "fresh-builder" : "saved-drafts",
+    !!state.readError
+  )
+  useLayoutEffect(() => {
+    if (active && state.readError && inReview.current) focusHeading(fresh.current)
+  }, [active, state.readError])
   useLayoutEffect(() => {
     if (active)
       title.current?.focus({
@@ -103,12 +115,40 @@ export default function Builder({
           wallet.
         </Alert>
       )}
-      {state.readError && (
-        <Alert>Workspace refresh failed. Showing the last verified records.</Alert>
-      )}
       <Workbench state={state}>
-        <div id="activation-answer" ref={review} tabIndex={-1} className="empty:hidden">
-          <ActivationReview editor={state} action={action} openRun={openRun} />
+        {state.readError && (
+          <Alert>
+            Workspace refresh failed. Showing the last verified records. Current drafts and links
+            are unverified. Closing this tab loses unsaved edits. Keep it open while you{" "}
+            <a
+              id="fresh-builder"
+              ref={fresh}
+              href="?tool=builder"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              open Builder in a fresh tab
+            </a>{" "}
+            and review the saved version again.
+          </Alert>
+        )}
+        <div
+          id="activation-answer"
+          ref={review}
+          tabIndex={-1}
+          className="empty:hidden"
+          onFocusCapture={() => {
+            inReview.current = true
+          }}
+          onBlurCapture={(event) => {
+            if (event.relatedTarget) inReview.current = false
+          }}
+        >
+          <ActivationReview
+            editor={state}
+            action={{ ...action, close: focus.cancel }}
+            openRun={openRun}
+          />
         </div>
         <section id="saved-drafts" tabIndex={-1} className="min-w-0 text-sm wrap-anywhere">
           <div className="flex flex-wrap items-center gap-2 justify-between">
@@ -173,8 +213,8 @@ export default function Builder({
                 </Button>
                 <Button
                   variant="outline"
-                  disabled={state.busy || action.busy || !!action.stage}
-                  onClick={() => action.review(d)}
+                  disabled={state.busy || action.busy || !!action.stage || !!state.readError}
+                  onClick={(event) => focus.review(event.currentTarget, d)}
                 >
                   Review Shadow
                 </Button>

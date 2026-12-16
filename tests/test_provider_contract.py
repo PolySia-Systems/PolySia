@@ -93,7 +93,10 @@ class ProviderTransport(IsolatedAsyncioTestCase):
             transport = httpx.MockTransport(respond)
             result = await public_http.restriction(None, transport=transport)
             self.assertEqual(result, dict(blocked=blocked, country="FI", region="18"))
-            for key, invalid in (("blocked", 1), ("ip", "unverified"), ("country", "xx"), ("region", "203.0.113.1"),
+            del record["region"]
+            self.assertEqual(await public_http.restriction(None, transport=transport),
+                             dict(blocked=blocked, country="FI", region=None))
+            for key, invalid in (("close_only", True), ("blocked", 1), ("ip", "unverified"), ("country", "xx"), ("region", "203.0.113.1"),
                                  ("allowed", blocked)):
                 with patch.dict(record, {key: invalid}), self.assertRaises(UnexpectedResponseError):
                     await public_http.restriction(None, transport=transport)

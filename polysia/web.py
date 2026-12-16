@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, FastAPI, Request, Response, HTTPExceptio
 from pydantic import Field
 from starlette.exceptions import HTTPException
 
+from polysia.backup_contract import MAX_BYTES as WEB_BACKUP_LIMIT
 from polysia import (
     backup_web,
     diagnostics,
@@ -151,7 +152,7 @@ def request_release(body: ReleaseRequest):
                     },
                     "Content-Length": {
                         "required": True,
-                        "schema": {"type": "integer", "minimum": 1, "exclusiveMaximum": 268435456},
+                        "schema": {"type": "integer", "minimum": 1, "exclusiveMaximum": WEB_BACKUP_LIMIT},
                     },
                     "X-Backup-Capacity-Warning": {"schema": {"type": "string"}},
                     "Content-Disposition": {"required": True, "schema": {"type": "string"}},

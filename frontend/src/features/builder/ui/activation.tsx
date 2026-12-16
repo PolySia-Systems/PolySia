@@ -7,7 +7,7 @@ import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import type { Activation } from "../state/use-activation"
 import type { BuilderState } from "../state/use-builder"
-import { policies } from "@/domain/strategy"
+import { policies, sameDraftInput } from "@/domain/strategy"
 
 export function ActivationReview({
   action,
@@ -24,7 +24,32 @@ export function ActivationReview({
   const current = editor.drafts.find((d) => d.id === saved.id)
   const links = editor.links[saved.id] ?? []
   const exists = links.some((r) => r.draft_revision === saved.revision && r.source === "public")
-  const stale = current?.revision !== saved.revision || current.terms_id !== saved.terms_id
+  const stale =
+    editor.readError ||
+    !current ||
+    !sameDraftInput(current, saved) ||
+    current.terms_id !== saved.terms_id
+  if (
+    (step.kind === "review" && stale) ||
+    (step.kind === "found" &&
+      (editor.readError || !links.some((link) => link.run_id === step.report.run)))
+  ) {
+    return (
+      <Card
+        as="section"
+        aria-label="Shadow review"
+        className="p-5 grid gap-3 text-sm wrap-anywhere"
+      >
+        <Alert>
+          Review no longer verified. Check the current saved draft and linked simulations before
+          starting a new review. Your edits are still here.
+        </Alert>
+        <Button variant="ghost" disabled={action.busy} onClick={action.close}>
+          Cancel
+        </Button>
+      </Card>
+    )
+  }
   return (
     <Card as="section" aria-label="Shadow review" className="p-5 grid gap-3 text-sm wrap-anywhere">
       <p className="text-primary font-medium">Independent Shadow · Simulation only</p>
@@ -63,11 +88,8 @@ export function ActivationReview({
               ? "A simulation is already linked. Check it without changing its monitoring."
               : "Create a separate simulation or find the existing one. A new simulation starts with monitoring off."}
           </p>
-          {stale && (
-            <Alert>The saved draft changed. Close this review and check the new revision.</Alert>
-          )}
           <div className="flex flex-wrap gap-2">
-            <Button disabled={action.busy || stale} onClick={action.proceed}>
+            <Button disabled={action.busy} onClick={action.proceed}>
               <Play aria-hidden />
               {exists ? "Find existing simulation" : "Create Shadow simulation"}
             </Button>

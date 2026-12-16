@@ -52,7 +52,16 @@ test("features can move views and share navigation while peer, history and hook 
   }
   const graph = () =>
     check("dependency-cruiser/bin/dependency-cruiser.mjs", "--config", ".dependency-cruiser.mjs")
-  const lint = () => check("oxlint/bin/oxlint", "--deny-warnings")
+  const lint = () => check("oxlint/bin/oxlint", "--deny-warnings", "tests")
+  const alternate = "tests/alternate.tsx"
+  put(alternate, "export const Alternate = () => <button>Review</button>")
+  const raw = lint()
+  assert.notEqual(raw.code, 0)
+  assert.match(raw.log, /forbid-elements/)
+  put(
+    alternate,
+    'import {Button} from "@/components/ui/button"; export const Alternate = () => <Button>Review</Button>'
+  )
   for (const result of [graph(), lint()]) assert.equal(result.code, 0, result.log)
   put(
     "src/features/ledger/ui/total.tsx",

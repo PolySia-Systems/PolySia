@@ -3,17 +3,46 @@ import { resolve } from "node:path"
 export async function substitute(
   page: Page,
   info: TestInfo,
-  mode: "isolated" | "inspection" | "edit"
+  mode: "isolated" | "inspection" | "edit" | "planner" | "statement",
+  probe = false
 ) {
   const isolated = mode === "isolated"
-  const { build } = await import("vite")
-  const dir = info.outputPath("substitution")
+  const alternate = mode === "planner" || mode === "statement"
+  const { build, normalizePath } = await import("vite")
+  const dir = info.outputPath(probe ? "perturbed" : "substitution")
   await build({
     logLevel: "error",
     build: { outDir: dir },
+    plugins: alternate
+      ? [
+          {
+            name: "independent-consumer",
+            enforce: "pre",
+            transform(source, id) {
+              if (probe && normalizePath(id).endsWith("/src/components/ui/button.tsx")) {
+                // A single variant change at the control owner, discarded with this build.
+                return source.replace(
+                  "shadow-panel hover:bg-muted",
+                  "shadow-panel underline hover:bg-muted"
+                )
+              }
+            },
+            generateBundle(_, bundle) {
+              const ids = Object.values(bundle)
+                .flatMap((item) => (item.type === "chunk" ? Object.keys(item.modules) : []))
+                .map(normalizePath)
+              expect(ids.some((id) => id.endsWith("/tests/alternate.tsx"))).toBe(true)
+              expect(
+                ids.filter((id) => /\/src\/(app\/App\.tsx|features\/[^/]+\/(state|ui)\/)/.test(id))
+              ).toEqual([])
+            },
+          },
+        ]
+      : [],
     resolve: {
-      alias:
-        mode === "edit"
+      alias: alternate
+        ? [{ find: /^\.\/App$/, replacement: resolve("tests/alternate.tsx") }]
+        : mode === "edit"
           ? [
               {
                 find: "@/features/builder/ui/workbench",
@@ -51,7 +80,13 @@ export async function substitute(
     expect(url.pathname).toMatch(/^\/(?:assets\/[\w.-]+)?$/)
     return route.fulfill({ path: resolve(dir, url.pathname.slice(1) || "index.html") })
   })
-  await page.goto(mode === "edit" ? "/?tool=builder" : "/")
+  await page.goto(
+    mode === "edit"
+      ? "/?tool=builder"
+      : mode === "statement"
+        ? "/?account=9a0a9c11-30ba-426f-8fd9-2424b6c50003"
+        : "/"
+  )
 }
 export async function exerciseWorkbench(
   page: Page,

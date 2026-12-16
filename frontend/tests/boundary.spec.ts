@@ -923,6 +923,8 @@ test("each persisted field is stable at its revision on full reads and scoped re
       )
       .toBe(false)
     if (scope !== "bookmark" && !["draft id", "draft address"].includes(label)) {
+      // Exercise receipt validation on a verified base, independently of the failed read.
+      await page.evaluate(() => window.probe.refresh())
       expect
         .soft(
           await page.evaluate(
@@ -987,7 +989,28 @@ test("run links retain their exact historical draft identity across edits and in
     expect.soft(await read({ ...edited, linked_runs })).toBe(false)
   }
   expect(await page.evaluate(() => window.probe.cached())).toEqual(edited)
+  const publish = () =>
+    page.evaluate(() => {
+      const { cached, defaults, draft } = window.probe
+      const current = cached()
+      return [
+        () => defaults({ ...current, revision: 1, period: "month" }),
+        () => draft({ ...current.drafts[0], revision: 3 }),
+      ].map((send) => {
+        try {
+          send()
+          return true
+        } catch {
+          return false
+        }
+      })
+    })
+  expect(await publish()).toEqual([false, false])
+  expect(await page.evaluate(() => window.probe.cached())).toEqual(edited)
   expect(await read({ ...edited, linked_runs: [another, link] })).toBe(true)
+  expect(await publish()).toEqual([true, true])
+  const recovered = await page.evaluate(() => window.probe.cached())
+  expect([recovered.period, recovered.drafts[0].revision]).toEqual(["month", 3])
 })
 
 test("saved definitions, identities and original observations stay bound to the right record", async ({

@@ -69,7 +69,74 @@ def _seed(account, events):
         raise RuntimeError("The shared reservation was not created.")
 
 
-def capture(action, marker):
+HISTORY_LEADER = "0x" + "8" * 40
+HISTORY_RUNS = 850
+OBSERVATIONS = 480
+
+
+def _grow(event):
+    """Repeat an authentic bounded, paused history across independent replay IDs."""
+    start = event["received_ms"] - 1000
+    with connect() as db:
+        template = create(db, leader=HISTORY_LEADER, budget=Decimal("50.00"), entry=Decimal("10.00"),
+                          policy="hold_to_resolution", source="replay", start_ms=start)
+    control(template, "pause")
+    for index in range(OBSERVATIONS):
+        when = start + 1000 * (index + 1)
+        sample = dict(event, id=f"sample-{index}", leader=HISTORY_LEADER,
+                      received_ms=when, source_ms=when - 100,
+                      book=dict(event["book"], received_ms=when, source_ms=when - 50))
+        if observe(template, sample) != "entry paused, data gap or superseding sale":
+            raise ValueError("Unexpected recovery history decision.")
+    with connect() as db:
+        db.execute("CREATE TEMP TABLE copies (id uuid) ON COMMIT DROP")
+        for first in range(1, HISTORY_RUNS, 25):
+            db.execute("TRUNCATE copies")
+            db.execute("INSERT INTO copies SELECT gen_random_uuid() FROM generate_series(1, %s)",
+                       (min(25, HISTORY_RUNS - first),))
+            db.execute("INSERT INTO shadow_runs SELECT c.id,r.config,r.state FROM copies c "
+                       "CROSS JOIN shadow_runs r WHERE r.id=%s", (template,))
+            db.execute("INSERT INTO shadow_observations SELECT c.id,o.source_id,o.event FROM copies c "
+                       "CROSS JOIN shadow_observations o WHERE o.run_id=%s", (template,))
+            db.execute("INSERT INTO shadow_journal(run_id,kind,occurred_ms,evidence) "
+                       "SELECT c.id,j.kind,j.occurred_ms,j.evidence FROM copies c CROSS JOIN "
+                       "shadow_journal j WHERE j.run_id=%s ORDER BY c.id,j.seq", (template,))
+
+
+def history(restored):
+    """Fingerprint each repeat without exporting private rows to the host."""
+    import hashlib
+
+    digest = hashlib.sha256()
+    with connect() as db:
+        rows = db.execute("SELECT id,config,state FROM shadow_runs WHERE config->>'leader'=%s ORDER BY id",
+                          (HISTORY_LEADER,)).fetchall()
+        if len(rows) != HISTORY_RUNS:
+            raise ValueError("Missing recovery histories.")
+        for run, config, state in rows:
+            if (not state["paused"] or state["supervised"] or state["pending"]
+                    or state["generation"] != int(restored) or state["gap"] != restored):
+                raise ValueError("Recovery history fence differs.")
+            stable = {k: v for k, v in state.items() if k not in ("gap", "generation", "poll_token")}
+            digest.update(json.dumps([str(run), config, stable], sort_keys=True).encode())
+        for first in range(0, HISTORY_RUNS, 25):
+            ids = [row[0] for row in rows[first:first + 25]]
+            for table, order, count in (("shadow_observations", "source_id", OBSERVATIONS),
+                                        ("shadow_journal", "seq", 2 * OBSERVATIONS + 2)):
+                skip = "AND kind <> 'restored_paused'" if table == "shadow_journal" else ""
+                checks = db.execute(f"""
+                    SELECT run_id, count(*), encode(sha256(string_agg(sha256(convert_to(t::text, 'UTF8')), ''::bytea ORDER BY {order})), 'hex')
+                    FROM {table} t WHERE run_id=ANY(%s) {skip}
+                    GROUP BY run_id ORDER BY run_id
+                """, (ids,)).fetchall()
+                if [(key, n) for key, n, _ in checks] != [(key, count) for key in ids]:
+                    raise ValueError("Recovery history is incomplete.")
+                for _, _, checksum in checks:
+                    digest.update(checksum.encode())
+    return dict(runs=HISTORY_RUNS, observations=HISTORY_RUNS * OBSERVATIONS, checksum=digest.hexdigest())
+
+
+def capture(action, marker, *, measure=False):
     validate_mode()
     account = UUID(marker)
     project = os.environ["POLYSIA_ENVIRONMENT_NAME"]
@@ -87,11 +154,13 @@ def capture(action, marker):
             raise ValueError("Wrong source drill target.")
         if action == "seed":
             _seed(account, events)
+            _grow(events[0])
     joint = joint_shadow.report(account)
     with connect() as db:
         receipts = db.execute("SELECT draft_id::text,revision,reference,terms_id,recorded_at::text "
                               "FROM draft_receipts ORDER BY draft_id,revision").fetchall()
-        ids = [row[0] for row in db.execute("SELECT id FROM shadow_runs ORDER BY id")]
+        ids = [row[0] for row in db.execute(
+            "SELECT id FROM shadow_runs WHERE config->>'leader' <> %s ORDER BY id", (HISTORY_LEADER,))]
     runs = [report(run, export=True) for run in ids]
     if action == "restored":
         public = next(r for r in runs if r["config"]["source"] == "public")
@@ -108,7 +177,26 @@ def capture(action, marker):
         if (decision["budget_usd"] != amount or decision["status"] != "observed_fit"
                 or decision["observation_id"] != observation_identity(decision, "budget")):
             raise AssertionError("Lost retained budget facts")
-    return dict(receipts=receipts, workspace=saved, watched=list_wallets(), runs=runs, joint=joint)
+    result = dict(receipts=receipts, workspace=saved, watched=list_wallets(), runs=runs, joint=joint)
+    if measure:
+        result["history"] = history(action == "restored")
+    return result
+
+
+def web_refusal():
+    from polysia import backup_web
+    from polysia.errors import Failure, WorkspaceError
+
+    if not database_enabled("POLYSIA_RECOVERY_TEST_DB"):
+        raise ValueError("Wrong recovery target.")
+    try:
+        transfer = backup_web.download()
+    except WorkspaceError as error:
+        if error.kind != Failure.UNAVAILABLE or "python3 tools/maintenance.py backup" not in str(error):
+            raise
+        return True
+    transfer.resources.close()
+    raise AssertionError("Oversized history became available to the browser.")
 
 
 def restored_controls(marker, other):

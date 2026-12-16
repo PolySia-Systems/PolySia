@@ -1,6 +1,7 @@
 import { test, expect, type Page, type Request } from "@playwright/test"
 import type { AccountBalance } from "../src/generated/api/types.gen.ts"
 import { status200 as periodSchema } from "../src/generated/checks/jointPeriod.validator.js"
+import { substitute } from "./substitution.ts"
 import { AxeBuilder } from "@axe-core/playwright"
 
 async function independentDownload(page: Page, scope: "lifetime" | "period") {
@@ -148,6 +149,41 @@ test.describe("shared draft choice", () => {
   })
 })
 
+test("read-only alternate composition follows the shared button variant and posted quantities", async ({
+  page,
+}, info) => {
+  const id = "9a0a9c11-30ba-426f-8fd9-2424b6c50003"
+  const url = "/api/joint-report?shared_account_id=" + id
+  const initial = await (await page.request.get(url)).json()
+  const writes: string[] = []
+  page.on("request", (r) => {
+    if (r.method() !== "GET") writes.push(r.url())
+  })
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  for (const probe of [false, true]) {
+    await substitute(page, info, "statement", probe)
+    await button("Execution record").click()
+    const report = page.getByRole("article")
+    await expect(report).toContainText("Shared Forward · Shadow")
+    await expect(report).toContainText("5 of 12.69 bought · 7.69 canceled")
+    await expect(report).toContainText(
+      "Available now · " + initial.shared_spendable_usd + " simulated USD"
+    )
+    await expect(report).toContainText("−1.9695 simulated USD including 0.019500 USD fee")
+    await expect(report).toContainText("Monitoring off")
+    await expect(report.getByText(/Entries paused/)).toHaveCount(2)
+    for (const name of ["Overview", "Record identity"])
+      await expect(button(name)).toHaveCSS("text-decoration-line", probe ? "underline" : "none")
+    await expect(button("Execution record")).toHaveCSS("text-decoration-line", "none")
+    await page.unrouteAll({ behavior: "wait" })
+  }
+  expect(writes).toEqual([])
+  expect(await (await page.request.get(url)).json()).toEqual(initial)
+  await page.goto("/?tool=shared")
+  await expect(page.getByRole("heading", { name: "Forward & Replay" })).toBeVisible()
+  await expect(button("Execution record")).toHaveCount(0)
+})
+
 test("a partial purchase remains visible through resize and a canceled monitoring review", async ({
   page,
 }) => {
@@ -246,6 +282,87 @@ test("a partial purchase remains visible through resize and a canceled monitorin
   await expect(filter).toHaveValue("Breakwater")
   await expect(row).toBeFocused()
   expect(writes).toEqual([])
+})
+
+test("a restored snapshot without the linked run cannot turn a review into a new start", async ({
+  page,
+}) => {
+  const id = "550abb4a-116e-49b6-9f8b-b47e7987e921"
+  const row = page.locator("#saved-drafts > div").filter({ hasText: id })
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const writes: string[] = []
+  page.on("request", (r) => {
+    if (r.method() === "POST") writes.push(new URL(r.url()).pathname)
+  })
+  await page.goto("/?tool=builder")
+  await row.getByText("Reopen").click()
+  const name = page.getByLabel("Draft name")
+  await page.setViewportSize({ width: 375, height: 750 })
+  await name.fill("Retained local edit")
+  await page.route("**/api/draft", (route) => route.abort("connectionreset"))
+  await button("Preview draft").click()
+  await button("Save inactive draft").click()
+  await expect(button("Retry same draft")).toBeEnabled()
+  await row.getByText("Review Shadow").click()
+  const find = button("Find existing simulation")
+  await expect(find).toBeEnabled()
+  await find.focus()
+  await expect(find).toBeFocused()
+  await page.route("**/api/workspace", async (route) => {
+    const response = await route.fetch()
+    const snapshot: import("../src/generated/api/types.gen.ts").WorkspaceResponse =
+      await response.json()
+    const saved = snapshot.drafts.find((d) => d.id === id)!
+    saved.edit_base = (saved.edit_base[0] === "f" ? "e" : "f").repeat(64)
+    snapshot.linked_runs = snapshot.linked_runs.filter((link) => link.draft_id !== id)
+    await route.fulfill({ response, json: snapshot })
+  })
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")))
+  await expect(page.getByRole("region", { name: "Shadow review" })).toContainText(
+    "Review no longer verified"
+  )
+  await expect(button("Create Shadow simulation")).toHaveCount(0)
+  await expect(button("Find existing simulation")).toHaveCount(0)
+  await expect(name).toHaveValue("Retained local edit")
+  await expect(button("Save inactive draft")).toBeDisabled()
+  await expect(page.getByText(/Closing this tab loses unsaved edits/)).toBeVisible()
+  await expect(button("Retry same draft")).toHaveCount(0)
+  await expect(button("Check this draft")).toBeEnabled()
+  const recovery = page.getByRole("link", { name: "open Builder in a fresh tab" })
+  await expect(recovery).toBeFocused()
+  await expect(recovery).toBeInViewport()
+  // A scoped settings receipt cannot verify an unrelated draft or its missing run.
+  await page.route("**/api/settings", (route) => {
+    const body = route.request().postDataJSON()
+    return route.fulfill({ json: { ...body, revision: body.revision + 1 } })
+  })
+  const menu = page.getByRole("button", { name: /Workspace menu/ })
+  await menu.click()
+  await button("Settings").click()
+  const zone = page.getByLabel("Time zone · IANA")
+  await zone.fill((await zone.inputValue()) === "UTC" ? "Europe/Helsinki" : "UTC")
+  await button("Save defaults").click()
+  await expect(page.getByText(/Save unconfirmed/)).toBeVisible()
+  await menu.click()
+  await button("Builder").click()
+  await expect(recovery).toBeVisible()
+  await expect(name).toHaveValue("Retained local edit")
+  await expect(find).toHaveCount(0)
+  await expect(button("Create Shadow simulation")).toHaveCount(0)
+  await expect(button("Retry same draft")).toHaveCount(0)
+  await expect(button("Save inactive draft")).toBeDisabled()
+  const opened = page.context().waitForEvent("page")
+  await recovery.press("Enter")
+  const fresh = await opened
+  const saved = fresh.locator("#saved-drafts > div").filter({ hasText: id })
+  await saved.getByText("Review Shadow").click()
+  await expect(fresh.getByRole("button", { name: "Find existing simulation" })).toBeEnabled()
+  await fresh.close()
+  await button("Cancel").press("Enter")
+  await expect(recovery).toBeFocused()
+  await expect(recovery).toBeInViewport()
+  await expect(name).toHaveValue("Retained local edit")
+  expect(writes).toEqual(["/api/preview", "/api/draft", "/api/preview", "/api/settings"])
 })
 
 test("saved work, frozen cash decision and both interrupted activations", async ({ page }) => {

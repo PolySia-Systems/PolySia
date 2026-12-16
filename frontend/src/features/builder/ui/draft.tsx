@@ -147,37 +147,30 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
       </div>
       {s.different && (
         <Alert>
-          {current?.revision === s.base.revision ? (
-            <p>
-              The draft was restored or replaced. Saved budget {formatDecimal(current.budget_usd)}{" "}
-              USD, entry {formatDecimal(current.entry_usd)} USD. Your input is still here.
-            </p>
-          ) : (
-            "Another revision is saved. Your input is still here."
-          )}{" "}
-          {s.conflict && (
+          <p>
+            Editing authority changed since revision {s.base.revision}. Your input is still here.
+            {current ? (
+              <>
+                {" "}
+                Saved revision {current.revision} · {current.name} ·{" "}
+                {formatDecimal(current.budget_usd)} USD budget · {formatDecimal(current.entry_usd)}{" "}
+                USD per entry · {policies[current.policy]}.
+              </>
+            ) : (
+              " The saved draft is unavailable."
+            )}
+          </p>
+          {current && (
             <>
               <p>
-                Started from revision {s.base.revision}.{" "}
-                {s.conflict.overlapping.length
-                  ? "Both changed " + s.conflict.overlapping.join(", ") + "."
-                  : ""}
+                Opening the saved version discards your unsaved changes. Review it before editing
+                again.
               </p>
-              <Button disabled={s.busy} variant="outline" onClick={() => s.rebase(true)}>
-                {s.conflict.overlapping.length
-                  ? "Keep my conflicting fields"
-                  : "Combine independent changes"}
+              <Button variant="outline" disabled={s.locked} onClick={() => s.open(current)}>
+                Review saved version
               </Button>
-              {!!s.conflict.overlapping.length && (
-                <Button disabled={s.busy} variant="outline" onClick={() => s.rebase(false)}>
-                  Use saved conflicting fields
-                </Button>
-              )}
             </>
           )}
-          <Button variant="outline" disabled={s.busy} onClick={() => s.open(current)}>
-            Review saved version
-          </Button>
         </Alert>
       )}
       <div ref={answer} id="draft-answer" className="grid gap-3 empty:-mb-4" tabIndex={-1}>

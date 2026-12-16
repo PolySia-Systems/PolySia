@@ -18,8 +18,8 @@ from workspace import claim, one_off, preflight
 
 
 sys.path.insert(0, str(ROOT))
-from polysia.backup_capacity import capacity_warning
-from polysia.backup_contract import CHECK, CHECK_SERVER, HEADER, MAX_BYTES
+from polysia.backup_capacity import MIB, OPERATOR_MAX_BYTES, capacity_warning
+from polysia.backup_contract import CHECK, CHECK_SERVER, HEADER
 
 PSQL = ["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-d", "polysia"]
 
@@ -104,7 +104,7 @@ def limit_dump_size():
     import resource
 
     _, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
-    bounded = MAX_BYTES if hard == resource.RLIM_INFINITY else min(MAX_BYTES, hard)
+    bounded = OPERATOR_MAX_BYTES if hard == resource.RLIM_INFINITY else min(OPERATOR_MAX_BYTES, hard)
     resource.setrlimit(resource.RLIMIT_FSIZE, (bounded, hard))
 
 
@@ -117,8 +117,8 @@ def backup(project, path, view=None):
         with phase(view, "Take a consistent PostgreSQL snapshot"), one_off(project, image, "backup") as command:
             subprocess.run(command, cwd=ROOT, timeout=300, check=True, stdout=staging, preexec_fn=limit_dump_size)
         size = os.fstat(staging.fileno()).st_size
-        if not len(HEADER) < size < MAX_BYTES:
-            raise ValueError("Archive size outside the supported 256 MiB limit.")
+        if not len(HEADER) < size < OPERATOR_MAX_BYTES:
+            raise ValueError(f"Archive size outside the supported {OPERATOR_MAX_BYTES // MIB} MiB limit.")
         checksum = digest(staging)
         os.fsync(staging.fileno())
         os.link(staging.name, path)
@@ -127,7 +127,7 @@ def backup(project, path, view=None):
             os.fsync(directory)
         finally:
             os.close(directory)
-    warning = capacity_warning(size)
+    warning = capacity_warning(size, operator=True)
     if warning:
         print(warning, file=sys.stderr, flush=True)
     return dict(backup=str(path), sha256=checksum, bytes=size, source=project)
@@ -146,8 +146,8 @@ def restore_with_identity(path, expected, view=None):
     with os.fdopen(fd, "rb") as stream:
         metadata = os.fstat(fd)
         if (not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.geteuid()
-                or metadata.st_mode & 0o077 or not len(HEADER) < metadata.st_size < MAX_BYTES):
-            raise ValueError("Use an owner-only regular archive (chmod 600), smaller than 256 MiB.")
+                or metadata.st_mode & 0o077 or not len(HEADER) < metadata.st_size < OPERATOR_MAX_BYTES):
+            raise ValueError(f"Use an owner-only regular archive (chmod 600), smaller than {OPERATOR_MAX_BYTES // MIB} MiB.")
         with phase(view, "Verify archive header and SHA-256"):
             if stream.readline(len(HEADER) + 1) != HEADER or digest(stream) != expected.lower():
                 raise ValueError("Backup integrity check failed. Retrieve the verified owner copy and original receipt.")
@@ -228,4 +228,4 @@ if __name__ == "__main__":
         sys.exit(str(exc))
     except (OSError, subprocess.SubprocessError) as exc:
         sys.exit(f"Maintenance failed ({type(exc).__name__}). Check the archive permissions, database "
-                 "readiness, supported schema and free disk space, then retry with a verified copy.")
+                 f"readiness, free disk space and the {OPERATOR_MAX_BYTES // MIB} MiB operator limit.")

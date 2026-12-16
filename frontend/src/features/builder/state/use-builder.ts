@@ -2,8 +2,7 @@ import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { workspaceQuery, type ResearchWorkspace } from "@/platform/workspace/query"
 import { useAction, useProtect } from "@/platform/workspace/action"
-import { amounts, editBase, sameDraftInput, type Draft, type Plan } from "@/domain/strategy"
-import { compareEdit } from "@/domain/edits"
+import { amounts, sameDraftInput, type Draft, type Plan } from "@/domain/strategy"
 import type { Target } from "@/domain/target"
 import { assess, describe, type Proposal, type Saved, type Assessment } from "../data/requests"
 import { useDraftSave } from "./use-draft-save"
@@ -65,8 +64,8 @@ export function useBuilder(request?: Target) {
   const single = target.single
   const addresses = single ? [single] : (request?.picks.map((p) => p.address) ?? [])
   const current = drafts.find((d) => d.id === input.id)
-  const different =
-    !!current && (current.revision !== base.revision || current.edit_base !== editBase(base))
+  // A revision number alone cannot establish continuity across a restore.
+  const different = current ? !sameDraftInput(current, base) : base.revision > 0
   const dirty = !sameDraftInput(input, base)
   const plan = amounts(input)
   const selected = wallets.find((w) => w.address === input.address)
@@ -76,7 +75,7 @@ export function useBuilder(request?: Target) {
   }>()
   const effects = useDraftSave(
     input,
-    drafts,
+    records.error ? undefined : drafts,
     preview && preview.data.review !== undefined ? preview.data : undefined,
     (intent) => setPreview((current) => (current?.data === intent ? undefined : current)),
     (saved, text) => {
@@ -137,6 +136,7 @@ export function useBuilder(request?: Target) {
     proposal.review !== undefined &&
     !!selected &&
     !different &&
+    !records.error &&
     !locked &&
     !uncertain &&
     (input.revision === 0 || dirty)
@@ -183,8 +183,6 @@ export function useBuilder(request?: Target) {
     if (update.address && (!request || single || !addresses.includes(update.address)))
       setTarget({ request, single: update.address })
   }
-  const conflict =
-    current && different ? compareEdit(base, input, edit(current), fields) : undefined
   return {
     input,
     base,
@@ -215,22 +213,9 @@ export function useBuilder(request?: Target) {
     decisions,
     effects,
     uncertain,
-    conflict,
     readError: records.error,
     assessError: assessed === target ? assessRequest.error : null,
     previewError: described === target ? previewRequest.error : null,
-    rebase(mine: boolean) {
-      if (!current || !conflict || busy) return
-      const next = conflict.merged
-      if (!mine)
-        for (const key of fields)
-          if (conflict.overlapping.includes(key)) Object.assign(next, { [key]: current[key] })
-      clearOutput()
-      setBase(edit(current))
-      setInput(next)
-      setTarget({ request, single: next.address })
-      setResult(undefined)
-    },
     useComparison: () => setTarget({ request, single: "" }),
     useDraftWallet: () => setTarget({ request, single: input.address }),
     retained: (address: string) =>
