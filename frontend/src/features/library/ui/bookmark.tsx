@@ -75,7 +75,12 @@ export function BookmarkView({
             <Button variant="outline" disabled={s.comparison.isFetching} onClick={s.review}>
               {s.comparison.isFetching ? "Checking standing…" : "Check for change"}
             </Button>
-            <Button onClick={() => build(savedTarget(r))}>Assess in Builder</Button>
+            <Button
+              id={"assess-library-" + r.family + "-" + r.address}
+              onClick={() => build(savedTarget(r))}
+            >
+              Assess in Builder
+            </Button>
           </div>
           {s.show && s.comparison.error && (
             <Alert>

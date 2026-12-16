@@ -92,12 +92,25 @@ function controls({ state }: RunResponse) {
     supervised,
     paused,
     gap,
-    floor_ms, interrupted_ms,recovered_ms,
+    floor_ms,
+    interrupted_ms,
+    recovered_ms,
     capacity_reached,
     intent_limit,
     disputes,
   } = state
-  return { generation, supervised, paused, gap, floor_ms, interrupted_ms,recovered_ms, capacity_reached, intent_limit, disputes }
+  return {
+    generation,
+    supervised,
+    paused,
+    gap,
+    floor_ms,
+    interrupted_ms,
+    recovered_ms,
+    capacity_reached,
+    intent_limit,
+    disputes,
+  }
 }
 
 function booked({

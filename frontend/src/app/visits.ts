@@ -4,6 +4,7 @@ import { useLayoutEffect, useMemo, useState } from "react"
 
 type Visit = {
   route: Destination
+  parent?: string
   target?: Target
   run?: string
   anchor?: string
@@ -74,11 +75,12 @@ export function useVisits(route: Destination, key: string, expected: boolean) {
   function next(destination: Destination, target?: Target, run?: string, anchor?: string) {
     const token = crypto.randomUUID()
     book.update(key, { scroll: window.scrollY, anchor })
-    book.remember(token, { route: destination, target, run })
+    book.remember(token, { route: destination, target, run, parent: key })
     return token
   }
   return {
     current,
+    previousVisit: current.parent ? book.get(current.parent) : undefined,
     next,
     saveDirectory: (directory: NonNullable<Visit["directory"]>) => {
       book.update(key, { directory })

@@ -6,7 +6,7 @@ type Source = Pick<
 >
 export type Target = {
   origin: "Comparison" | "Saved research" | "Wallet standing"
-  picks: ReturnType<typeof researchPick>[]
+  picks: (ReturnType<typeof researchPick> & { name?: string | null })[]
 }
 
 export function researchPick(

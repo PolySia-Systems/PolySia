@@ -152,7 +152,11 @@ function Detail({ wallet: w, s, build }: { wallet: Wallet; s: State; build: Prop
         </Alert>
       )}
       {match ? (
-        <Button variant="outline" onClick={() => build(savedTarget(match))}>
+        <Button
+          id={"assess-wallet-" + w.id}
+          variant="outline"
+          onClick={() => build(savedTarget(match))}
+        >
           Assess saved match in Builder
         </Button>
       ) : (
@@ -199,7 +203,9 @@ export default function Wallets({ active, resume, build }: Props) {
       {connecting && (
         <>
           <Connections wallet={tradingWallet} select={chooseWallet} />
-          <h2 id="public-wallets" tabIndex={-1}>Public wallets</h2>
+          <h2 id="public-wallets" tabIndex={-1}>
+            Public wallets
+          </h2>
         </>
       )}
       {rows &&

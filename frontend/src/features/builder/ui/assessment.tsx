@@ -43,9 +43,15 @@ export function Assessment({ state: s }: { state: BuilderState }) {
         {!s.single && !!addresses.length && (
           <div className="text-sm space-y-2 wrap-anywhere">
             {addresses.map((a, i) => (
-              <code className="block text-xs" key={a}>
-                {i + 1}. {a}
-              </code>
+              <div key={a} role="group" aria-label={"Assessment " + (i + 1)}>
+                <Identity
+                  row={{
+                    name: s.request?.picks.find((p) => p.address === a)?.name ?? a,
+                    address: a,
+                  }}
+                />
+                <WalletAddress address={a} />
+              </div>
             ))}
             {!!input.address && (
               <Button variant="outline" onClick={s.useDraftWallet}>

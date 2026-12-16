@@ -44,6 +44,56 @@ export function checkDestinations<T extends Partial<Record<Destination, Task>>>(
           await page.getByRole("button", { name: "Retry", exact: true }).click()
         }
         await expect(page).toHaveTitle(label + " · PolySia")
+        if (id !== "operations") {
+          const menu = page.getByRole("button", { name: /Workspace menu/ })
+          const visit = async (name: string) => {
+            if (width === 390) await menu.click()
+            await page
+              .getByRole("navigation", { name: "Workspace" })
+              .getByRole("button", { name, exact: true })
+              .press("Enter")
+            await expect(page.getByRole("dialog")).toHaveCount(0)
+          }
+          await visit("Operations")
+          const refresh = page.getByRole("button", { name: "Refresh status", exact: true })
+          await expect(refresh).toBeVisible()
+          const departed = await refresh.elementHandle()
+          const name = id === "library" ? "Research library" : label
+          await visit(name)
+          await expect(page).toHaveTitle(label + " · PolySia")
+          const heading = page.getByRole("heading", { level: 1, name: task.title, exact: true })
+          await expect(heading).toBeInViewport({ ratio: 1 })
+          const isolated = () => departed.evaluate((el) => !el.getClientRects().length)
+          await expect.poll(isolated).toBe(true)
+          await expect(refresh).toHaveCount(0)
+          if (id === "discovery") {
+            await departed.evaluate((el) => {
+              const shell = el.closest<HTMLElement>("[hidden]")!
+              shell.setAttribute("aria-hidden", "true")
+              shell.hidden = false
+            })
+            await expect(refresh).toHaveCount(0)
+            expect(await isolated()).toBe(false)
+            await departed.evaluate((el) => {
+              const shell = el.closest<HTMLElement>("[inert]")!
+              shell.hidden = true
+              shell.removeAttribute("aria-hidden")
+            })
+            await page.goBack()
+            await expect(refresh).toBeVisible()
+            await page.goForward()
+            await expect(heading).toBeInViewport({ ratio: 1 })
+            expect(await isolated()).toBe(true)
+          }
+          if (width === 390) await expect(menu).toHaveAccessibleName("Workspace menu · " + label)
+          else
+            await expect(
+              page
+                .getByRole("navigation", { name: "Workspace" })
+                .getByRole("button", { name, exact: true })
+            ).toHaveAttribute("aria-current", "page")
+          await expect(page.locator("main h1:visible")).toHaveCount(1)
+        }
         await task.exercise(page)
         expect(effects).toEqual(id === "builder" ? ["/api/preview"] : [])
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
@@ -106,6 +156,15 @@ export const shadowTasks = {
     title: "Independent Shadow",
     async exercise(page) {
       const row = page.getByRole("button", { name: /Harbor.*Public reading/ }).first()
+      const next = page.getByRole("button", { name: "Next page", exact: true })
+      const results = page.getByText(/matching simulations on this page/)
+      await expect(results).toBeVisible()
+      while (!(await row.isVisible()) && (await next.isVisible()) && (await next.isEnabled())) {
+        const response = page.waitForResponse((r) => r.url().includes("/api/runs?cursor="))
+        await next.click()
+        expect((await response).ok()).toBe(true)
+        await expect(results).toBeVisible()
+      }
       await row.click()
       await expect(page.getByRole("heading", { name: /Harbor.*Frozen revision 1/ })).toBeVisible()
       await expect(page.locator("p > bdi").filter({ hasText: /^2[.]000400$/ })).toBeVisible()

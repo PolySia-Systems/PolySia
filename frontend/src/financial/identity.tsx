@@ -54,15 +54,21 @@ export function Identity({ row, compact = false }: { row: WalletIdentity; compac
   )
 }
 
-export function WalletAddress({ address }: { address: string }) {
-  return <AddressCopy key={address} address={address} />
+export function WalletAddress({
+  address,
+  compact = false,
+}: {
+  address: string
+  compact?: boolean
+}) {
+  return <AddressCopy key={address} address={address} compact={compact} />
 }
-function AddressCopy({ address }: { address: string }) {
+function AddressCopy({ address, compact }: { address: string; compact: boolean }) {
   const attempt = useRef(0)
   const [result, setResult] = useState<"copied" | "denied">()
   return (
     <div>
-      <div className="my-2.5 flex items-center justify-between gap-2">
+      <div className={"flex items-center justify-between gap-2 " + (compact ? "" : "my-2.5")}>
         <code
           className="select-all font-mono text-xs text-muted-foreground text-balance wrap-anywhere"
           dir="ltr"

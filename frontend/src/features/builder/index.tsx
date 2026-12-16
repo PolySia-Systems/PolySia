@@ -21,14 +21,16 @@ export default function Builder({
   unavailable,
   resume,
   picks,
-  returnToDiscovery,
+  returnLabel,
+  onReturn,
   openRun,
 }: {
   active: boolean
   unavailable: boolean
   resume: () => void
   picks?: Target
-  returnToDiscovery: () => void
+  returnLabel: string
+  onReturn: () => void
   openRun: (id: string) => void
 }) {
   const state = useBuilder(picks)
@@ -108,8 +110,8 @@ export default function Builder({
           <Button variant="ghost" onClick={() => document.getElementById("saved-drafts")?.focus()}>
             Saved drafts ({state.drafts.length})
           </Button>
-          <Button variant="outline" onClick={returnToDiscovery}>
-            <ArrowLeft className="rtl:-scale-x-100" data-icon="inline-start" /> Back to Discovery
+          <Button variant="outline" onClick={onReturn}>
+            <ArrowLeft className="rtl:-scale-x-100" data-icon="inline-start" /> {returnLabel}
           </Button>
         </div>
       </div>

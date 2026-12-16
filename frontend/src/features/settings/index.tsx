@@ -39,8 +39,8 @@ export default function Settings({
     <section ref={form} className="max-w-3xl mx-auto grid gap-5">
       <h1>Settings</h1>
       <p>
-        Display times use your selected zone. Report dates remain UTC. The appearance menu in the
-        header changes this tab temporarily.
+        Display times use your selected zone. Report dates remain UTC. The appearance menu changes
+        only this tab.
       </p>
       <Preferences state={defaults} />
       <section className="grid gap-3">

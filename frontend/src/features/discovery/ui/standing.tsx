@@ -13,7 +13,9 @@ export function Profile({
   research,
   address,
   zone,
+  compact = false,
 }: {
+  compact?: boolean
   research: Standing
   address: string
   zone: string
@@ -24,34 +26,43 @@ export function Profile({
   const record = research.existing(address)
   const pending = research.unresolved(address)
   return (
-    <div className="mt-2 text-caption wrap-anywhere">
-      <Button
-        className="w-full"
-        variant="outline"
-        disabled={research.busy}
-        onClick={() => research.review(address)}
-      >
-        <ScanSearch data-icon="inline-start" />
-        {selected && research.busy
-          ? "Checking…"
-          : data
-            ? "Refresh standing"
-            : "Review wallet standing"}
-      </Button>
-      <WalletPanels
-        key={research.scope.family + address}
-        address={address}
-        family={research.scope.family}
-        zone={zone}
-        attributed={
-          !!row &&
-          !research.error &&
-          !data?.stale &&
-          data?.family === "predictions" &&
-          data.source_id === "data_standing" &&
-          data.source_version === 2
-        }
-      />
+    <div className={compact ? "text-caption wrap-anywhere" : "mt-2 text-caption wrap-anywhere"}>
+      <div className="grid grid-cols-2 gap-1 @max-[18rem]:grid-cols-1">
+        <Button
+          className="w-full px-1 text-caption"
+          variant="outline"
+          disabled={research.busy}
+          onClick={() => research.review(address)}
+        >
+          <ScanSearch data-icon="inline-start" />
+          {selected && research.busy ? (
+            "Checking…"
+          ) : data ? (
+            "Refresh standing"
+          ) : compact ? (
+            <>
+              <span className="sr-only">Review wallet </span>Standing
+            </>
+          ) : (
+            "Review wallet standing"
+          )}
+        </Button>
+        <WalletPanels
+          compact={compact}
+          key={research.scope.family + address}
+          address={address}
+          family={research.scope.family}
+          zone={zone}
+          attributed={
+            !!row &&
+            !research.error &&
+            !data?.stale &&
+            data?.family === "predictions" &&
+            data.source_id === "data_standing" &&
+            data.source_version === 2
+          }
+        />
+      </div>
       {selected && research.error && (
         <Alert>
           {research.error.message} {data ? "Showing the last verified standing." : ""}

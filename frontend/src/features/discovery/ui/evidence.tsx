@@ -1,3 +1,7 @@
+import { chartAmount } from "@/financial/decimal"
+import { Badge } from "@/components/ui/badge"
+import { Alert } from "@/components/ui/alert"
+import { ItemGroup, Item, ItemContent, ItemActions } from "@/components/ui/item"
 import { instant } from "@/domain/instant"
 import type { Standing } from "../state/use-standing"
 import { Profile } from "./standing"
@@ -27,40 +31,58 @@ import {
   type Trader,
 } from "@/features/discovery/model/markets"
 
-function TraderEvidence({ board, row, action }: { board: Board; row: Trader; action?: ReactNode }) {
-  const visible = metricOptions(board.family)
+type Measures = Partial<Record<Board["sort"], number>>
+function TraderEvidence({
+  board,
+  row,
+  action,
+  scale,
+}: {
+  board: Board
+  row: Trader
+  action?: ReactNode
+  scale?: Measures
+}) {
   return (
     <>
-      <div className="flex min-h-target items-center gap-3 @max-[22rem]:flex-wrap [&>span:first-child]:me-auto">
+      <div className="flex items-center min-h-target gap-2 [&>span:first-child]:me-auto">
         <Identity row={row} />
-        <span
-          data-rank={row.rank}
-          className="shrink-0 rounded-md bg-picked px-2 py-1 text-compact text-primary font-semibold"
-        >
-          Rank {row.rank ?? "unknown"}
-        </span>
+        <Badge data-rank={row.rank}>Rank {row.rank ?? "unknown"}</Badge>
         {action}
       </div>
-      <WalletAddress key={row.address} address={row.address} />
+      <WalletAddress compact key={row.address} address={row.address} />
       <dl
-        className={action ? "flex flex-wrap gap-4" : "flex flex-wrap gap-4 mt-1 border-t pt-4 mb-5"}
+        className={
+          action
+            ? "grid gap-x-3 grid-cols-2 @max-[18rem]:grid-cols-1 @min-[54rem]:grid-cols-1 @min-[54rem]:divide-y"
+            : "grid grid-cols-2 gap-3 @max-[18rem]:grid-cols-1 mt-2 border-t pt-2 mb-2"
+        }
       >
-        {visible.map((metric) => (
-          <div key={metric} className="flex-auto min-w-0 @max-[18rem]:basis-full">
-            <dt className="text-compact text-muted-foreground">
-              {metrics[metric]} · {board.definitions[metric].unit}
-            </dt>
-            <dd
-              className={
-                action
-                  ? "mt-1 text-base font-semibold wrap-anywhere tabular-nums"
-                  : "mt-1 text-[clamp(1rem,1.3vw,1.25rem)] font-semibold tracking-tight wrap-anywhere tabular-nums"
-              }
-            >
-              <MetricValue kind={presentation[metric]} value={row[metric]} />
-            </dd>
-          </div>
-        ))}
+        {metricOptions(board.family).map((metric) => {
+          const maximum = scale?.[metric]
+          const amount = chartAmount(row[metric])
+          return (
+            <div key={metric} className={action ? "min-w-0 @min-[54rem]:py-3" : "min-w-0"}>
+              <dt className="text-caption text-muted-foreground">
+                {metrics[metric]} · {board.definitions[metric].unit}
+              </dt>
+              <dd className="font-semibold text-base tabular-nums wrap-anywhere @min-[54rem]:text-2xl">
+                <MetricValue kind={presentation[metric]} value={row[metric]} />
+                {maximum !== undefined && amount !== null && (
+                  <span
+                    aria-hidden
+                    className="block h-1 rounded-full bg-muted @max-[22rem]:hidden @min-[54rem]:mt-2"
+                  >
+                    <span
+                      className="block rounded-full h-full bg-primary"
+                      style={{ width: (amount / maximum) * 100 + "%" }}
+                    />
+                  </span>
+                )}
+              </dd>
+            </div>
+          )
+        })}
       </dl>
     </>
   )
@@ -87,10 +109,12 @@ export function TraderDetails({
   return (
     <>
       <TraderEvidence board={board} row={row} />
-      {children}
-      <p className="text-caption text-muted-foreground">{board.definitions.pnl.meaning}</p>
+      <p className="text-caption text-muted-foreground">{board.definitions[board.sort].meaning}</p>
+      <Alert tone="info" className="my-1 gap-1.5 py-1.5 px-2 text-caption">
+        Rank reflects {metrics[board.sort]}. It does not measure copy suitability.
+      </Alert>
       <Button
-        className="mt-4 w-full"
+        className="mt-1 w-full"
         variant={added ? "outline" : "default"}
         disabled={disabled}
         onClick={() => toggle(row.address)}
@@ -103,6 +127,7 @@ export function TraderDetails({
             : "Add to comparison"}
       </Button>
       <Profile research={research} zone={zone} address={row.address} />
+      {children}
     </>
   )
 }
@@ -131,11 +156,11 @@ export function EvidenceSheet({ board, zone }: { board: Board; zone: string }) {
           <SheetDescription>{rankingLabel(board)}</SheetDescription>
         </SheetHeader>
         <div className="text-sm text-muted-foreground leading-relaxed wrap-anywhere [&>h3]:mt-5 [&>h3]:mb-1">
-          <p className="flex gap-3 items-start bg-muted rounded-lg p-4 text-foreground [&>svg]:shrink-0">
+          <Alert tone="info">
             <Info aria-hidden="true" size={18} />
             Rank measures reported performance or activity. It cannot tell you whether copying a
             trader fits your budget.
-          </p>
+          </Alert>
           {metricOptions(board.family).map((key) => (
             <section className="mt-5" key={key}>
               <h3 className="mb-1">
@@ -178,13 +203,59 @@ export function Comparison({
     picks.map((p) => [instant(p.board.observed_at), instant(p.board.provider_at)].join("/"))
   )
   const sorts = new Set(picks.map((p) => p.board.sort))
+  const first = picks[0]?.board ?? board
+  const shared =
+    clocks.size <= 1 &&
+    sorts.size <= 1 &&
+    picks.every((p) => p.board.stale === first.stale && p.board.source === first.source)
+  const scale: Measures = {}
+  if (picks.length > 1 && shared && !first.stale && !board.stale) {
+    for (const key of metricOptions(first.family)) {
+      const amounts = picks.map(({ row }) => chartAmount(row[key]))
+      if (amounts.every((v): v is number => v !== null && v >= 0)) {
+        const max = Math.max(...amounts)
+        if (max > 0 && amounts.filter((v) => v === max).length === 1) scale[key] = max
+      }
+    }
+  }
+  function provenance(source: Board) {
+    return (
+      <p className="text-caption leading-tight text-muted-foreground wrap-anywhere">
+        {source.stale && "Stale · "}
+        {source.source}{" "}
+        <time className="inline-block" dateTime={source.observed_at}>
+          {observationTime(source.observed_at, zone, true)}
+        </time>
+        {!shared && " · Rank by " + metrics[source.sort]}
+        {clocks.size > 1 &&
+          " · Provider " +
+            (source.provider_at ? observationTime(source.provider_at, zone, true) : "unavailable")}
+      </p>
+    )
+  }
+  function remove(index: number) {
+    const peer = picks[index + 1] ?? picks[index - 1]
+    toggle(picks[index].row.address)
+    document.getElementById(peer ? "choice-" + peer.row.address : "comparison-title")?.focus()
+  }
   return (
     <>
-      <SheetHeader>
-        <SheetTitle>Compare traders</SheetTitle>
-        <SheetDescription>
-          {rankingLabel(board)}. Choose up to {comparisonLimit} wallets. Picks stay in this tab.
+      <SheetHeader className="gap-0.5 @min-[54rem]:gap-1">
+        <SheetTitle
+          id="comparison-title"
+          tabIndex={-1}
+          className="flex gap-2 flex-wrap items-center @min-[54rem]:text-3xl"
+        >
+          Compare traders{" "}
+          <Badge>
+            {picks.length} of {comparisonLimit}
+          </Badge>
+        </SheetTitle>
+        <SheetDescription className="text-caption leading-tight">
+          {rankingLabel(first, sorts.size <= 1)}{" "}
+          <span className="inline-block">Picks stay in this tab.</span>
         </SheetDescription>
+        {shared && provenance(first)}
         {clocks.size > 1 && (
           <p className="text-caption text-warning">
             Observed at different times. Compare snapshots only, without a common ranking clock.
@@ -196,48 +267,74 @@ export function Comparison({
           </p>
         )}
       </SheetHeader>
-      {picks.length === 0 && (
-        <p className="text-caption text-muted-foreground">
-          Use the checkboxes next to traders to compare them here.
-        </p>
-      )}
-      {picks.map(({ row, board: source }) => (
-        <section className="py-3 border-t" key={row.address}>
-          <p className="text-caption text-muted-foreground wrap-anywhere">
-            {source.source} · Rank by {metrics[source.sort]} · {source.stale ? "Stale · " : ""}
-            {observationTime(source.observed_at, zone, true)}
-          </p>
-          <TraderEvidence
-            board={source}
-            row={row}
-            action={
-              <Button
-                size="icon"
-                variant="ghost"
-                aria-label={"Remove " + nameOf(row)}
-                onClick={() => toggle(row.address)}
-              >
-                <X />
-              </Button>
-            }
-          />
-          <Profile research={research} zone={zone} address={row.address} />
-        </section>
-      ))}
-      {picks.length > 0 && (
+      {!picks.length ? (
+        <p>Use the checkboxes next to traders to compare them here.</p>
+      ) : (
         <>
-          <p className="text-caption text-muted-foreground">
-            {board.definitions.pnl.meaning} Ranking alone cannot establish copy suitability.
-          </p>
+          <ItemGroup
+            className="grid gap-0 border-y divide-y @min-[54rem]:grid-flow-col @min-[54rem]:auto-cols-fr @min-[54rem]:divide-y-0 @min-[54rem]:divide-x @min-[54rem]:border"
+            aria-label="Selected traders"
+          >
+            {picks.map(({ row, board: source }, i) => (
+              <Item
+                key={row.address}
+                id={"choice-" + row.address}
+                tabIndex={-1}
+                aria-label={nameOf(row)}
+                className="py-0.5 @min-[54rem]:p-4"
+              >
+                <ItemContent className="gap-0">
+                  {!shared && provenance(source)}
+                  <TraderEvidence
+                    board={source}
+                    row={row}
+                    scale={scale}
+                    action={
+                      <ItemActions>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          aria-label={"Remove " + nameOf(row)}
+                          onClick={() => remove(i)}
+                        >
+                          <X />
+                        </Button>
+                      </ItemActions>
+                    }
+                  />
+                  <Profile compact research={research} zone={zone} address={row.address} />
+                </ItemContent>
+              </Item>
+            ))}
+          </ItemGroup>
+          {Object.keys(scale).length > 0 && (
+            <p className="text-caption text-muted-foreground @max-[22rem]:hidden">
+              Each measure scaled to the largest shown
+            </p>
+          )}
+          <div className="text-caption leading-tight">
+            <strong>Rank alone cannot establish copy suitability.</strong>
+            <p className="text-muted-foreground">
+              {[...sorts].map((sort) => first.definitions[sort].meaning).join(" ")}
+            </p>
+          </div>
           {board.family === "predictions" ? (
-            <Button className="w-full" onClick={build}>
-              Check budget in Builder
-            </Button>
+            <div className="flex flex-col items-center gap-1 @min-[40rem]:flex-row-reverse @min-[40rem]:justify-between @min-[54rem]:border-t @min-[54rem]:pt-3">
+              <Button id="comparison-budget" className="w-full @min-[40rem]:w-auto" onClick={build}>
+                Check budget in Builder
+              </Button>
+              <span className="text-caption text-muted-foreground">
+                Sizing only. No order is placed.
+              </span>
+            </div>
           ) : (
             <p>Budget checks and drafts are available for Predictions only.</p>
           )}
         </>
       )}
+      <span role="status" className="sr-only">
+        {picks.length} of {comparisonLimit} traders selected
+      </span>
     </>
   )
 }

@@ -11,7 +11,7 @@ import {
   ChartCandlestick,
   ChartColumn,
   ChartNoAxesCombined,
-  Info,
+  Database,
   CircleAlert,
   GitCompareArrows,
   Layers3,
@@ -36,7 +36,8 @@ import { Comparison, EvidenceSheet, TraderDetails } from "./ui/evidence"
 import { hasVolume, metrics, type Period } from "@/features/discovery/model/markets"
 import { rankingLabel, markets, periods, topics } from "./model/scope"
 import { useRankings } from "./state/use-rankings"
-import { WorkspaceTools } from "@/workspace/shell"
+import { WorkspaceNotice } from "@/workspace/shell"
+import { Badge } from "@/components/ui/badge"
 import { useStanding } from "./state/use-standing"
 import { comparisonLimit } from "./state/comparison"
 import type { Target } from "@/domain/target"
@@ -73,6 +74,8 @@ export function Discovery({
   startWallet,
   zone,
   visible,
+  resume,
+  restoreComparison = false,
   build,
 }: {
   startBudget?: () => void
@@ -80,6 +83,8 @@ export function Discovery({
   savedPeriod: Period
   zone: string
   visible: boolean
+  resume?: () => void
+  restoreComparison?: boolean
   build: (intent: Target) => void
 }) {
   const [view, setView] = useState<View>("table")
@@ -114,14 +119,21 @@ export function Discovery({
     panel,
     close,
     compare,
-  } = useRankings(savedPeriod, narrow, visible)
+  } = useRankings(savedPeriod, narrow, visible, restoreComparison)
   const research = useStanding({ family, category, period, sort }, (intent) => {
     close()
     build(intent)
   })
   if (!visible)
     return research.pending.length ? (
-      <Alert>Open Discovery to check an unconfirmed research save.</Alert>
+      <WorkspaceNotice>
+        <Alert>
+          Discovery · Research save unconfirmed.
+          <Button variant="outline" onClick={resume}>
+            Check saved research
+          </Button>
+        </Alert>
+      </WorkspaceNotice>
     ) : null
   const { data: board } = query
   const { rows, hidden, clear } = comparison
@@ -148,29 +160,48 @@ export function Discovery({
   ) : null
   return (
     <>
-      <WorkspaceTools source={board?.source}>
-        <Button
-          variant="navigation"
-          size="plain"
-          onClick={(event) => compare(event.currentTarget)}
-          disabled={!hasRows}
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 mb-2 @max-[20rem]:grid-cols-1">
+        <h1
+          className="@max-[36rem]:text-2xl @max-[26rem]:text-[1.3rem]"
+          ref={rankStart}
+          tabIndex={-1}
         >
-          <GitCompareArrows /> Compare{" "}
-          <span className="bg-muted min-w-5.5 rounded-full text-xs leading-5.5">{rows.length}</span>
-          <span className="sr-only">selected {rows.length === 1 ? "trader" : "traders"}</span>
-        </Button>
-      </WorkspaceTools>
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-6 @max-[36rem]:mb-4 @max-[26rem]:gap-1">
-        <div className="min-w-0 wrap-anywhere">
-          <h1
-            className="@max-[36rem]:text-2xl @max-[26rem]:text-[1.3rem]"
-            ref={rankStart}
-            tabIndex={-1}
+          Trader discovery
+        </h1>
+        <div
+          className="row-start-2 col-span-full flex flex-wrap items-center gap-x-3 text-caption text-muted-foreground @max-[26rem]:text-xs"
+          role="status"
+        >
+          {board && (
+            <>
+              <span className="inline-flex items-center gap-1.5">
+                <Database className="size-4" />
+                {board.source}
+              </span>
+              <span>
+                {query.isFetching ? "Refreshing" : isStale ? "Last observed" : "Observed"}{" "}
+                <time dateTime={board.observed_at}>{observationTime(board.observed_at, zone)}</time>
+              </span>
+            </>
+          )}
+          {!board && (query.isPending ? "Loading rankings" : "Rankings unavailable")}
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-1 @max-[36rem]:contents">
+          <Button
+            id="compare-traders"
+            variant="ghost"
+            className="px-2 @max-[36rem]:justify-self-end"
+            onClick={(event) => compare(event.currentTarget)}
+            disabled={!hasRows}
           >
-            Trader discovery
-          </h1>
+            <GitCompareArrows /> Compare{" "}
+            <Badge variant={rows.length ? "default" : "secondary"}>{rows.length}</Badge>
+            <span className="sr-only">selected {rows.length === 1 ? "trader" : "traders"}</span>
+          </Button>
+        </div>
+        <div className="col-span-full flex flex-wrap justify-between items-center gap-x-1">
           {startBudget && startWallet && (
-            <div className="flex flex-wrap gap-x-4 text-sm text-primary">
+            <div className="flex flex-wrap gap-x-3 text-sm text-primary @max-[26rem]:text-caption">
               <Button variant="plain" size="plain" onClick={startBudget}>
                 I have a budget
               </Button>
@@ -179,56 +210,35 @@ export function Discovery({
               </Button>
             </div>
           )}
-          <div
-            className="mt-2 flex items-center gap-2 text-caption text-muted-foreground @max-[26rem]:text-xs"
-            role="status"
-          >
-            {board && (
-              <>
-                <span
-                  className={
-                    "size-1.5 shrink-0 rounded-full " + (isStale ? "bg-warning" : "bg-primary")
-                  }
-                />
-                <span>
-                  {query.isFetching ? "Refreshing" : isStale ? "Last observed" : "Observed"}{" "}
-                  <time dateTime={board.observed_at}>
-                    {observationTime(board.observed_at, zone)}
-                  </time>
-                </span>
-              </>
+          <div className="flex flex-wrap items-center gap-1 @max-[36rem]:gap-0">
+            {changed && (
+              <Button
+                variant="ghost"
+                size="responsive"
+                aria-label="Reset filters"
+                title="Reset filters"
+                onClick={reset}
+              >
+                <RotateCcw />
+                <span>Reset</span>
+              </Button>
             )}
-            {!board && (query.isPending ? "Loading rankings" : "Rankings unavailable")}
+            <SearchWallet research={research} zone={zone} />
+            {board && <EvidenceSheet board={board} zone={zone} />}
+            <Button
+              size="icon"
+              variant="outline"
+              aria-label="Refresh rankings"
+              title="Refresh rankings"
+              disabled={query.isFetching}
+              onClick={() => query.refetch()}
+            >
+              <RefreshCw className={query.isFetching ? "animate-spin" : ""} />
+            </Button>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-1 @max-[36rem]:gap-0">
-          {changed && (
-            <Button
-              variant="ghost"
-              size="responsive"
-              aria-label="Reset filters"
-              title="Reset filters"
-              onClick={reset}
-            >
-              <RotateCcw />
-              <span>Reset</span>
-            </Button>
-          )}
-          <SearchWallet research={research} zone={zone} />
-          {board && <EvidenceSheet board={board} zone={zone} />}
-          <Button
-            size="icon"
-            variant="outline"
-            aria-label="Refresh rankings"
-            title="Refresh rankings"
-            disabled={query.isFetching}
-            onClick={() => query.refetch()}
-          >
-            <RefreshCw className={query.isFetching ? "animate-spin" : ""} />
-          </Button>
-        </div>
       </div>
-      <div className="flex flex-wrap gap-3 justify-between items-center mb-5 @max-[46rem]:gap-2 @max-[46rem]:mb-2">
+      <div className="flex flex-wrap gap-3 justify-between items-center mb-3 @max-[46rem]:gap-2 @max-[46rem]:mb-2">
         <Segments
           className="@max-[46rem]:w-full"
           label="Market"
@@ -378,7 +388,7 @@ export function Discovery({
               aria-label="Rank profile and inspected trader"
             >
               {active ? (
-                <Card className="p-5 @max-[36rem]:p-3.5">
+                <Card className="p-4 @container">
                   <h2 className="sr-only">Inspected trader</h2>
                   <TraderDetails
                     board={board}
@@ -402,17 +412,28 @@ export function Discovery({
               ) : (
                 <p>Select a trader in the rankings to inspect their details.</p>
               )}
-              <p className="flex items-start gap-2 wrap-anywhere text-caption text-muted-foreground [&>svg]:shrink-0 [&>svg]:mt-0.5">
-                <Info size={16} />
-                Rank reflects {metrics[sort]}. It does not measure copy suitability.
-              </p>
             </aside>
           </div>
         </>
       )}
       {board && (
         <Sheet open={panel !== null} onOpenChange={close}>
-          <SheetContent className="w-full max-w-[30rem]" side="right" finalFocus={returnFocus}>
+          <SheetContent
+            className={
+              panel === "compare"
+                ? "w-full max-w-[68rem] gap-3 max-[639px]:gap-1 max-[639px]:p-3 max-[420px]:p-3"
+                : "w-full max-w-[30rem]"
+            }
+            side="right"
+            initialFocus={
+              restoreComparison && panel === "compare"
+                ? () =>
+                    document.getElementById("comparison-budget") ??
+                    document.getElementById("comparison-title")
+                : undefined
+            }
+            finalFocus={returnFocus}
+          >
             {freshness}
             {panel === "compare" ? (
               <Comparison
@@ -421,12 +442,12 @@ export function Discovery({
                 zone={zone}
                 research={research}
                 build={() => {
-                  close()
                   build({
                     origin: "Comparison",
-                    picks: comparison.picks.map(({ row, board }) =>
-                      researchPick(row.address, board)
-                    ),
+                    picks: comparison.picks.map(({ row, board }) => ({
+                      ...researchPick(row.address, board),
+                      name: row.name,
+                    })),
                   })
                 }}
               />
@@ -452,7 +473,7 @@ export function Discovery({
           </SheetContent>
         </Sheet>
       )}
-      <span className="sr-only" aria-live="polite">
+      <span className="sr-only" aria-live={panel === "compare" ? "off" : "polite"}>
         {rows.length} of {comparisonLimit} traders selected
       </span>
     </>

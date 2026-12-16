@@ -11,6 +11,11 @@ export function formatDecimal(value: string | null, positive = false) {
   )
 }
 
+export function chartAmount(value: string | null) {
+  const projected = value === null ? null : Number(value)
+  return projected !== null && Number.isFinite(projected) ? projected : null
+}
+
 export const shortTick = new Intl.NumberFormat("en-US", {
   notation: "compact",
   maximumFractionDigits: 1,

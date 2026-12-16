@@ -5,8 +5,18 @@ import { fetchBoard } from "../data/board"
 import { useRankingPage } from "../navigation/use-ranking-page"
 import { useComparison } from "./comparison"
 
-export function useRankings(savedPeriod: Period, narrow = false, visible = true) {
-  const { focus, trail, advance, previous, ...route } = useRankingPage(savedPeriod, narrow)
+export function useRankings(
+  savedPeriod: Period,
+  narrow = false,
+  visible = true,
+  restoreComparison = false
+) {
+  const { focus, trail, advance, previous, ...route } = useRankingPage(
+    savedPeriod,
+    narrow,
+    visible,
+    restoreComparison
+  )
   const { page } = route
   const client = useQueryClient()
   const query = useQuery({

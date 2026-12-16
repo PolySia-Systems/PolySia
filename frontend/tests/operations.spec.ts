@@ -191,6 +191,126 @@ const sampleTasks = {
       await expect(comparison.locator("code")).toHaveCount(1)
       await page.keyboard.press("Escape")
       await expect(compare).toBeChecked()
+      const width = page.viewportSize()!.width
+      await page.evaluate(() => document.fonts.ready)
+      const rows = page.getByRole("table").locator("tbody tr")
+      const fit = async () =>
+        rows.evaluateAll(
+          (nodes) =>
+            nodes.filter((el) => {
+              const r = el.getBoundingClientRect()
+              return (
+                r.top >= 0 &&
+                r.bottom <= innerHeight &&
+                el.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 2))
+              )
+            }).length
+        )
+      for (const [w, h, min] of width === 1280
+        ? [
+            [1440, 900, 10],
+            [1024, 768, 8],
+            [1280, 720, 7],
+          ]
+        : [[390, 844, 6]]) {
+        await page.setViewportSize({ width: w, height: h })
+        await expect.poll(fit).toBeGreaterThanOrEqual(min)
+        if (w >= 1024) {
+          const details = page.getByRole("complementary")
+          await expect(details.getByText(/Rank reflects PnL/)).toBeInViewport({ ratio: 1 })
+          for (const name of [
+            "Remove from comparison",
+            "Review wallet standing",
+            "Public profile & positions",
+          ])
+            await expect(details.getByRole("button", { name })).toBeInViewport({ ratio: 1 })
+        }
+      }
+      const second = page.getByRole("button", { name: /Inspect meridian.eth/ })
+      await second.click()
+      const details = width === 390 ? comparison : page.getByRole("complementary")
+      await expect(details.getByText(/Rank reflects PnL/)).toBeInViewport({ ratio: 1 })
+      if (width !== 390) await expect(compare).toBeChecked()
+      await details.getByRole("button", { name: "Add to comparison" }).press("Enter")
+      if (width === 390) await page.keyboard.press("Escape")
+      await page.getByRole("checkbox", { name: "Compare Quasar" }).click()
+      await button(page, "Compare 3 selected traders").click()
+      const go = button(page, "Check budget in Builder")
+      const peers = comparison.getByRole("listitem")
+      await expect(peers).toHaveCount(3)
+      await expect(comparison.getByText("Each measure scaled to the largest shown")).toBeVisible()
+      const exact = [
+        ["Northstar", "0x0675cd822278152d8d416ab6506fa22b4468de56", "+284,730.58", "3,452,061.79"],
+        [
+          "meridian.eth",
+          "0x9790e4401c4fdf8bb9dfde6e639230ecb03affde",
+          "+219,405.20",
+          "12,859,917.34",
+        ],
+        ["Quasar", "0x0aee1baad0e187ae1f05ca35ee62b80941a03a97", "+172,951.03", "1,640,232.00"],
+      ]
+      const aligned = async () =>
+        peers.evaluateAll(
+          (items, expected) =>
+            items.every((item, i) => {
+              const [name, address, pnl, volume] = expected[i]
+              const facts = [...item.querySelectorAll("dt")].map((dt) => [
+                dt.textContent,
+                dt.nextElementSibling?.textContent,
+              ])
+              return (
+                item.textContent?.includes(name) &&
+                item.querySelector("code")?.textContent === address &&
+                facts.some(([label, value]) => label === "PnL · USDC" && value === pnl) &&
+                facts.some(([label, value]) => label === "Volume · shares" && value === volume)
+              )
+            }),
+          exact
+        )
+      await expect.poll(aligned).toBe(true)
+      const swap = () =>
+        peers.evaluateAll((items) => {
+          const [a, b] = items.map((el) => el.querySelector('[data-metric="change"]')!)
+          const original = a.innerHTML
+          a.innerHTML = b.innerHTML
+          b.innerHTML = original
+        })
+      await swap()
+      expect(await aligned()).toBe(false)
+      await swap()
+      expect(await aligned()).toBe(true)
+      for (const w of width === 390 ? [360, 390] : [1440, 1280]) {
+        await page.setViewportSize({
+          width: w,
+          height: w === 360 ? 800 : w === 390 ? 844 : w === 1440 ? 900 : 720,
+        })
+        await expect(go).toBeInViewport({ ratio: 1 })
+        await expect(comparison.getByText(/No order is placed/)).toBeInViewport({ ratio: 1 })
+        expect(
+          await comparison.evaluate(
+            (el) => el.scrollTop === 0 && el.scrollHeight <= el.clientHeight + 1
+          )
+        ).toBe(true)
+        await expect(comparison.getByText("Each measure scaled to the largest shown")).toBeVisible({
+          visible: w !== 360,
+        })
+      }
+      await button(page, "Remove meridian.eth").press("Enter")
+      await expect(comparison.getByRole("listitem", { name: "Quasar" })).toBeFocused()
+      await page.keyboard.press("Tab")
+      await expect(button(page, "Remove Quasar")).toBeFocused()
+      await go.press("Enter")
+      const pair = [exact[0], exact[2]]
+      for (const [i, [name, address]] of pair.entries()) {
+        const group = page.getByRole("group", { name: "Assessment " + (i + 1), exact: true })
+        await expect(group).toContainText(name)
+        await expect(group.locator("code")).toHaveText(address)
+      }
+      await button(page, "Back to comparison").click()
+      await expect(go).toBeFocused()
+      await expect(comparison.locator("code")).toHaveText(pair.map((x) => x[1]))
+      await page.keyboard.press("Escape")
+      await expect(button(page, "Compare 2 selected traders")).toBeFocused()
     },
   },
   wallets: {

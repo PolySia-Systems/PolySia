@@ -1,4 +1,4 @@
-import { shortTick } from "@/financial/decimal"
+import { chartAmount, shortTick } from "@/financial/decimal"
 import { nameOf } from "@/domain/wallet"
 import { MetricValue } from "@/financial/values"
 import { useState } from "react"
@@ -27,12 +27,11 @@ export default function RankChart({
   const def = board.definitions[metric]
   const points = board.rows.map((row) => {
     const value = row[metric]
-    const projected = value === null ? null : Number(value)
     return {
       row,
       value,
       rank: row.rank ?? "—",
-      amount: projected !== null && Number.isFinite(projected) ? projected : null,
+      amount: chartAmount(value),
       fill: row.address === active ? "var(--part-chart-current)" : "var(--part-chart-bar)",
     }
   })

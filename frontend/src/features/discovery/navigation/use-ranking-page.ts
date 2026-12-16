@@ -35,13 +35,24 @@ function readScope(period: Period, query: string): Page {
   }
 }
 
-export function useRankingPage(savedPeriod: Period, narrow: boolean) {
+export function useRankingPage(
+  savedPeriod: Period,
+  narrow: boolean,
+  visible: boolean,
+  restoreComparison: boolean
+) {
   const [panel, setPanel] = useState<"trader" | "compare" | null>(null)
   const close = useCallback(() => setPanel(null), [setPanel])
   const { entry, push, replace, back } = useLocation(close)
   const focus: string = entry.state?.inspected ?? ""
   const opener = useRef<HTMLButtonElement | null>(null)
   const rankStart = useRef<HTMLHeadingElement>(null)
+  const visit = visible ? entry.state.visit : undefined
+  const [presented, present] = useState(visit)
+  if (presented !== visit) {
+    present(visit)
+    setPanel(visible && restoreComparison ? "compare" : null)
+  }
 
   // A new selection changes history state, but must not remount focused table cells.
   const { navigate, ...route } = useMemo(() => {
@@ -102,7 +113,11 @@ export function useRankingPage(savedPeriod: Period, narrow: boolean) {
       setPanel("compare")
     },
     returnFocus: () => {
-      const trigger = opener.current
+      const trigger = opener.current?.isConnected
+        ? opener.current
+        : restoreComparison
+          ? document.querySelector<HTMLButtonElement>("#compare-traders")
+          : null
       return trigger?.isConnected && !trigger.disabled && trigger.getClientRects().length
         ? trigger
         : rankStart.current

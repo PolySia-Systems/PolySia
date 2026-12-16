@@ -44,10 +44,10 @@ export function marketScope(
 }
 export const defaultScope = (period: Period) => marketScope("predictions", period, "pnl")
 
-export function rankingLabel({ family, period, sort, category }: Board) {
+export function rankingLabel({ family, period, sort, category }: Board, includeSort = true) {
   const topic =
     family === "predictions" && category ? topics[category as keyof typeof topics] : null
-  return [markets[family], topic, periods[period], "Rank by " + metrics[sort]]
+  return [markets[family], topic, periods[period], includeSort && "Rank by " + metrics[sort]]
     .filter(Boolean)
     .join(" · ")
 }

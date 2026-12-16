@@ -7,7 +7,7 @@ function ToggleGroup({ className, ...props }: ToggleGroupPrimitive.Props) {
     <ToggleGroupPrimitive
       data-slot="toggle-group"
       className={cn(
-        "flex max-w-full flex-wrap w-fit items-center rounded-[calc(var(--radius)+3px)] bg-muted p-[3px] text-muted-foreground data-vertical:flex-col",
+        "flex max-w-full flex-wrap w-fit items-center rounded-[calc(var(--part-control-curve)+3px)] bg-muted p-[3px] text-muted-foreground data-vertical:flex-col",
         className
       )}
       {...props}
