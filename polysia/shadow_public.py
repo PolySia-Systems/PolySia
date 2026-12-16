@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.foundation import connect
-from polysia.public_identity import decimal_text, public_trade_key, same_source_facts
+from polysia.public_identity import condition_key, same_condition, decimal_text, public_trade_key, same_source_facts
 from polysia import public_books, read_limits
 from polysia.pricing import MAX_DELAY_MS, milliseconds
 from polysia.shadow_evidence import validate_observation
@@ -97,7 +97,7 @@ async def activity_rows(client, cfg, floor_ms, lots):
                          slug=row.slug, condition=str(row.condition_id), outcome_index=row.outcome_index)
             lot = lots.get(event["asset"])
             open_sale = (sale_policy and event["side"] == "SELL" and lot and not lot["resolved"]
-                         and Decimal(lot["size"]) > 0 and lot["condition"] == event["condition"]
+                         and Decimal(lot["size"]) > 0 and same_condition(lot["condition"],event["condition"])
                          and lot["outcome_index"] == event["outcome_index"])
             if ((event["side"] == "BUY" or open_sale) and not page.next_cursor and
                     floor_ms < source_ms <= arrival and arrival - source_ms <= MAX_DELAY_MS):
@@ -127,10 +127,10 @@ async def activity_rows(client, cfg, floor_ms, lots):
 async def resolved_holdings(client, cfg, lots):
     rows = []
     open_lots = {asset: lot for asset, lot in lots.items()
-                 if lot.get("condition") and (lot.get("monitor_resolution") or lot["resolved"] or Decimal(lot["size"]) > 0)}
+                 if condition_key(lot.get("condition")) and (lot.get("monitor_resolution") or lot["resolved"] or Decimal(lot["size"]) > 0)}
     resolution_states = {}
     if open_lots:
-        resolution_states = {lot["condition"]: {"status": "unavailable"} for lot in open_lots.values()}
+        resolution_states = {condition_key(lot["condition"]): {"status": "unavailable"} for lot in open_lots.values()}
         try:
             async with asyncio.timeout(5):
                 # Each wallet reader supplies its own terminal evidence for reconciliation.
@@ -146,7 +146,8 @@ async def resolved_holdings(client, cfg, lots):
                 evidence["reason"] = type(exc).__name__
         claims = {}
         for resolved in resolutions:
-            if resolved.condition_id not in resolution_states:
+            key = condition_key(resolved.condition_id)
+            if key not in resolution_states:
                 continue
             status = str(resolved.status)
             payouts = resolved.payouts
@@ -157,7 +158,7 @@ async def resolved_holdings(client, cfg, lots):
             detail = dict(status=status, disputed=resolved.was_disputed, updated=resolved.last_updated_at.isoformat(),
                           payouts_available=payouts is not None, payouts_valid=valid, payouts=list(pair))
             # Compare distinct financial claims even if the provider delivers the same condition twice.
-            by_fact = claims.setdefault(resolved.condition_id, {})
+            by_fact = claims.setdefault(key, {})
             fact = (status, pair, payouts is not None)
             old = by_fact.get(fact)
             if old is None or (detail["updated"], detail["disputed"]) > (old["updated"], old["disputed"]):
@@ -165,7 +166,7 @@ async def resolved_holdings(client, cfg, lots):
             if status != "resolved" or not valid:
                 continue
             for asset, lot in open_lots.items():
-                if resolved.condition_id != lot["condition"] or lot["outcome_index"] not in (0, 1):
+                if key != condition_key(lot["condition"]) or lot["outcome_index"] not in (0, 1):
                     continue
                 # Observation is verified now; original resolution time stays distinct.
                 arrived = now_ms()
@@ -252,7 +253,7 @@ def poll(run_id, *, generation=None):
 def increase_superseded(event, rows):
     """Use only the delivered batch. Provider timestamps can tie within one second."""
     return any(sale["side"] in ("SELL", "RESOLVE") and sale["asset"] == event["asset"]
-               and sale.get("condition") == event.get("condition")
+               and same_condition(sale.get("condition"),event.get("condition"))
                and (sale["side"] == "RESOLVE" or sale.get("outcome_index") == event.get("outcome_index"))
                and sale["source_ms"] <= sale["received_ms"]
                and (sale["side"] == "RESOLVE" or sale["source_ms"] >= event["source_ms"]) for sale in rows)

@@ -1,8 +1,30 @@
 import { test, expect } from "@playwright/test"
+import { execFileSync } from "node:child_process"
 
 test("one reviewed revision survives a lost reply, pause, independent readback and partial fill", async ({
   page,
 }) => {
+  const id = process.env.POLYSIA_TEST_FIXTURE!
+  const inspect = (target: string, operation: string) =>
+    JSON.parse(
+      execFileSync(
+        "docker",
+        [
+          "exec",
+          id,
+          "python",
+          "-m",
+          "polysia.execution_operator",
+          "inspect",
+          "--target",
+          target,
+          "--operation",
+          operation,
+          "--json",
+        ],
+        { encoding: "utf8", timeout: 15000 }
+      )
+    )
   const actions: string[] = []
   const attempts: string[] = []
   const button = (name: string) => page.getByRole("button", { name, exact: true })
@@ -50,9 +72,31 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
     },
     { times: 1 }
   )
+  const pause = page.waitForRequest((r) => r.url().endsWith("/api/account-command"))
   await button("Pause new entries").press("Enter")
   await expect(activity).toContainText("Verified by account readback · pause")
   await expect(start).toHaveCount(0)
+  await button("Operator recovery").click()
+  const operation = (await pause).postDataJSON().operation
+  const recovery = activity.getByText(/^Exercise [0-9a-f-]{36} · Control 2/)
+  const target = (await recovery.innerText()).split(" ")[1]
+  await page.context().setOffline(true)
+  try {
+    const readback = inspect(target, operation)
+    expect(readback).toMatchObject({
+      operation,
+      target,
+      control: 2,
+      paused: true,
+      stopped: false,
+      outstanding: 1,
+      receipt: { action: "pause", revision: 2, source: "account", withheld: 0 },
+    })
+    expect(readback.oldest).toBeTruthy()
+    expect(readback).not.toHaveProperty("wallet")
+  } finally {
+    await page.context().setOffline(false)
+  }
   await page.reload()
   await button("Connect account").click()
   await expect(activity).toContainText("Live exercise · Paused")

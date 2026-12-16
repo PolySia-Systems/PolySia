@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal as D
 from unittest import TestCase, skipUnless
 from uuid import uuid4
-from threading import Event
+from threading import Barrier, Event
 
 from polysia import account_access as access, execution as run
 from polysia.foundation import connect
@@ -29,9 +29,17 @@ class Receiver(Peer):
         self.orders_seen = {}
         self.admissions = []
         self.after = lambda:None
+        self.cash,self.held = "5.00","0.40"
+        self.serial = 1
+        self.scope = None
+        self.debits = []
+
+    def account_snapshot(self,subject):
+        return dict(subject=dict(subject.model_dump(),session=self.scope or subject.session),
+                    revision=self.serial,complete=self.coverage,debited=self.debits)
 
     def balance(self,row,check):
-        return dict(super().balance(row,check),cash="5.00")
+        return dict(super().balance(row,check),cash=self.cash,reserved=self.held)
 
     def section(self,row,section,check):
         return dict(super().section(row,section,check),complete=self.coverage)
@@ -49,12 +57,12 @@ class Receiver(Peer):
         assert self.controls(subject) and draft in self.grant.strategies
         return self.venue
 
-    def after_wait(self,_):
-        self.after()
-        return self.venue
+    def admission_snapshot(self,_):
+        return self.venue.model_dump(exclude_unset=True)
 
-    def accepts(self,subject,identity,venue,receive):
-        if not self.controls(subject) or self.generation!=venue.generation or identity in self.admissions:
+    def accepts(self,subject,identity,generation,receive):
+        self.after()
+        if not self.controls(subject) or self.generation!=generation or identity in self.admissions:
             return False
         receive()
         self.admissions.append(identity)
@@ -76,7 +84,7 @@ class Receiver(Peer):
         return self.orders_seen[identity]
 
 
-def prepare(peer, drafts, *, asset="77"):
+def prepare(peer, drafts, *, asset="77", host=False):
     account = peer.accounts[0]
     with connect() as db:
         lifetime = access.lifetime(db)
@@ -85,8 +93,8 @@ def prepare(peer, drafts, *, asset="77"):
     subject.revision = selection.revision
     peer.grant = run.Mandate(environment="isolated",wallet=account.wallet,network="Polygon",
         session=account.session,signer=account.signer,reference=ref(),expires_ms=START+300000,
-        generation=1,route=ref(),entries=4,per_order="4.60",maximum="4.60",fees="0.50",
-        loss="4.60",turnover="4.60",assets=[asset],actions=["increase","reconcile"],
+        generation=1,route=ref(),host_intervention=host,entries=4,per_order="4.60",maximum="4.60",fees="0.50",
+        loss="4.60",turnover="4.60",assets=[asset]+([peer.other_asset] if hasattr(peer,"other_asset") else []),actions=["increase","reconcile"],
         strategies={row["id"]:row["terms_id"] for row in drafts})
     run.provision(peer,subject)
     return subject
@@ -203,6 +211,250 @@ class Execution(TestCase):
                 pending.result(10)
                 self.assertEqual((peer.admissions,peer.orders_seen),([],{}))
                 self.assertEqual(D(run.inspect(peer,subject)["committed"]),0)
+
+    def test_operator_reads_the_original_pause_and_fences_only_its_account(self):
+        from polysia.execution_operator import supervise
+        with self.assertRaises(run.Withheld):
+            supervise(self.peer.grant.reference,None)
+        p = Receiver()
+        s = prepare(p,self.drafts,host=True)
+        self.addCleanup(self.cleanup,p)
+        target = p.grant.reference
+        p.venue = observation(p,self.leader)
+        key = run.reserve(p,s,self.key,p.venue)
+        operation = ref()
+        state = supervise(target,operation)
+        self.assertEqual((state["outstanding"],state["receipt"],state["paused"]),(1,None,False))
+        self.assertTrue(state["oldest"])
+        self.assertNotIn(s.wallet,str(state))
+        def pause(installation):
+            return supervise(target,operation,revision=1,installation=installation,pause=True)
+        with self.assertRaises(run.Withheld):
+            pause(ref())
+        p.allowed = False
+        first = pause(s.lifetime)
+        self.assertEqual(first["receipt"],dict(action="pause",revision=2,source="host",withheld=1))
+        self.assertEqual(first,pause(s.lifetime))
+        self.assertEqual(first,supervise(target,operation))
+        self.assertEqual((first["paused"],first["outstanding"]),(True,0))
+        p.allowed = True
+        with self.assertRaises(run.Withheld):
+            run.dispatch(p,s,key)
+        self.assertEqual(p.admissions,[])
+        actual = run.inspect(p,s,activity=True)
+        self.assertEqual((actual.last_control,actual.host_target,actual.control),(operation,target,2))
+        other = self.reserve()
+        run.dispatch(self.peer,self.subject,other)
+        self.assertEqual(self.peer.admissions,[other])
+
+    def test_external_reserve_and_debit_consume_cash_once_without_refilling_the_limit(self):
+        p,s = self.peer,self.subject
+        first = self.reserve()
+        run.dispatch(p,s,first)
+        reply = p.orders_seen[first]
+        fill = reply["fills"][0]
+        p.debits = [dict(venue_order=reply["venue_order"],trade=fill["trade"],amount="1.010000")]
+        p.open_buy = dict(id=reply["venue_order"],asset_id="77",price="0.50",
+                          original_size="5.50",size_matched="2")
+        p.cash,p.held = "3.99","1.75"
+        p.serial += 1
+        p.venue = observation(p,self.leader)
+        p.venue.book.ask,p.venue.book.bid = "0.32","0.31"
+        key = self.drafts[1]["id"]
+        request = run.Exercise(subject=s,draft=key,revision=1,terms_id=self.drafts[1]["terms_id"],operation=ref())
+        for wrong in ("debit","size","duplicate"):
+            with self.subTest(wrong=wrong),self.assertRaises(run.Withheld):
+                if wrong=="debit":
+                    p.debits[0]["amount"] = "1.02"
+                elif wrong=="size":
+                    p.debits[0]["amount"] = "1.01"
+                    p.open_buy.update(original_size="6.50",size_matched="3")
+                else:
+                    p.open_buy.update(original_size="5.50",size_matched="2")
+                    p.debits.append(p.debits[0])
+                run.preview(p,request)
+        p.debits.pop()
+        quote = run.preview(p,request)
+        # 3.99 cash less 1.75 external principal and 0.0175 unbooked fee.
+        self.assertEqual(D(quote.available),D("2.2225"))
+        self.assertEqual(D(run.inspect(p,s)["committed"]),D("2.7775"))
+        second = run.reserve(p,s,key,p.venue)
+        state = run.inspect(p,s)
+        self.assertEqual(D(state["committed"]),D("2.7775")+D(quote.amount))
+        self.assertEqual(D(state["remaining"]),D("4.60")-D(state["committed"]))
+        self.assertEqual(p.admissions,[first])
+        p.cash="10.00"
+        p.serial += 1
+        with self.assertRaises(run.Withheld):
+            run.dispatch(p,s,second)
+        self.assertEqual(D(run.inspect(p,s)["remaining"]),D("1.8225"))
+
+    def test_canonical_opposite_outcome_under_review_and_at_delivery(self):
+        from tests.test_strategy_policy import MARKET
+        market = "0x"+"ab"*32
+        upper = "0x"+"AB"*32
+        different = "0x"+"cd"*32
+        for rule,same in ((dict(exclude_conditions=[market]),False),(dict(condition_usd="3.00"),False),
+                          (dict(max_markets=1),True)):
+            draft = save_draft(dict(id=ref(),revision=0,name="Opposite",address=self.leader,
+                budget_usd="5.00",entry_usd="4.50",policy="hold_to_resolution",
+                sizing=dict(mode="percentage",percent="50"),rules=dict(RULE,**rule)))
+            p = Receiver()
+            p.other_asset = "76"
+            s = prepare(p,[self.drafts[0],draft])
+            self.addCleanup(self.cleanup,p)
+            def offer(asset,condition,index):
+                venue = observation(p,self.leader)
+                value = dict(venue.signal.model_dump(exclude_unset=True),condition=condition,asset=asset,
+                             outcome_index=index,market=dict(MARKET,condition=condition))
+                return observation(p,self.leader,signal=value)
+            p.venue = offer("76",upper,0)
+            first = run.reserve(p,s,self.key,p.venue)
+            run.dispatch(p,s,first)
+            p.orders_seen[first].update(terminal=True,condition=market)
+            run.reconcile(p,s,first)
+            for condition,index in ((market,0),("bad",1),(different if same else upper,1)):
+                with self.assertRaises(run.Withheld):
+                    run.reserve(p,s,draft["id"],offer("77",condition,index))
+                self.assertEqual(len(run.inspect(p,s)["orders"]),1)
+            p.venue = offer("77",market if same else different,1)
+            second = run.reserve(p,s,draft["id"],p.venue)
+            if same:
+                p.venue.signal.condition = upper
+                p.venue.signal.market.condition = upper
+            run.dispatch(p,s,second)
+            self.assertEqual(p.admissions,[first,second])
+            self.assertEqual(D(run.inspect(p,s)["committed"]),D("3.7875"))
+
+    def test_account_changed_or_expired_while_waiting_for_the_wallet_lock(self):
+        from datetime import UTC, datetime, timedelta
+        from unittest.mock import patch
+        p,s = self.peer,self.subject
+        acquire = run.position
+        for reason in ("obligation","coverage","expiry","session"):
+            identity = self.reserve()
+            waiting = Event()
+            def hold():
+                with connect() as db:
+                    db.execute("SELECT wallet FROM execution_accounts WHERE wallet=%s FOR UPDATE",(s.wallet,))
+                    locked.set()
+                    self.assertTrue(waiting.wait(10))
+                    if reason=="obligation":
+                        p.cash = "2.00"
+                        p.serial += 1
+                    elif reason=="coverage":
+                        p.coverage = False
+                    elif reason=="expiry":
+                        clock.current += timedelta(seconds=30)
+                    else:
+                        p.scope = ref()
+            def position(*args,**kwargs):
+                if kwargs.get("lock"):
+                    waiting.set()
+                return acquire(*args,**kwargs)
+            class clock(datetime):
+                current = datetime.now(UTC)+timedelta(seconds=1)
+                @classmethod
+                def now(cls, zone=None):
+                    return cls.current
+            locked = Event()
+            with self.subTest(reason=reason), ThreadPoolExecutor(1) as pool, patch.object(
+                    run,"position",position),patch.object(access,"datetime",clock):
+                blocker = pool.submit(hold)
+                self.assertTrue(locked.wait(10))
+                with self.assertRaises(run.Withheld):
+                    run.dispatch(p,s,identity)
+                blocker.result(10)
+            p.cash,p.coverage,p.scope = "5.00",True,None
+            p.serial += 1
+        self.assertEqual(p.admissions,[])
+        key = self.reserve()
+        run.dispatch(p,s,key)
+        self.assertEqual(p.admissions,[key])
+
+    def test_receiver_refreshes_after_wait_and_preserves_a_prior_acceptance(self):
+        p,s = self.peer,self.subject
+        original = p.accepts
+        for change in ("expired","fee","scope"):
+            identity = self.reserve()
+            def queued(*args):
+                if change=="scope":
+                    p.allowed = False
+                else:
+                    update = {"latest_ms":p.venue.expires_ms} if change=="expired" else {"fee_rate":"0.03"}
+                    p.venue = p.venue.model_copy(update=update)
+                return original(*args)
+            p.accepts = queued
+            with self.subTest(change=change), self.assertRaises(run.Withheld):
+                run.dispatch(p,s,identity)
+            p.allowed = True
+        self.assertEqual(p.admissions,[])
+        key = self.reserve()
+        accepted,release = Event(),Event()
+        def received(*args):
+            result = original(*args)
+            accepted.set()
+            self.assertTrue(release.wait(10))
+            return result
+        p.accepts = received
+        def stop():
+            try:
+                self.assertTrue(accepted.wait(10))
+                self.assertEqual(p.admissions,[key])
+                self.assertEqual(run.control(p,s,ref(),1,"stop")["withheld"],[])
+            finally:
+                release.set()
+        with ThreadPoolExecutor(1) as pool:
+            stopped = pool.submit(stop)
+            p.lost = True
+            with self.assertRaises(TimeoutError):
+                run.dispatch(p,s,key)
+            stopped.result(10)
+        self.assertEqual(run.inspect(p,s)["committed"],"2.777500")
+        with self.assertRaises(run.Withheld):
+            run.dispatch(p,s,key)
+        self.assertEqual(run.reconcile(p,s,key)["reserved"],"1.767500")
+        self.assertEqual(p.admissions,[key])
+
+    def test_competing_first_reports_for_one_venue_order(self):
+        p,s = self.peer,self.subject
+        # Construct the loss of the first observation from two real isolated receipts.
+        keys = []
+        for draft in self.drafts:
+            p.venue = observation(p,self.leader)
+            p.venue.book.ask,p.venue.book.bid = "0.39","0.38"
+            key = run.reserve(p,s,draft["id"],p.venue)
+            keys.append(key)
+            run.dispatch(p,s,key)
+        with connect() as db:
+            db.execute("""DELETE FROM execution_events WHERE wallet=%s AND
+                           evidence->>'kind' IN ('order','fill')""",(s.wallet,))
+            db.execute("""UPDATE execution_intents SET status='uncertain',
+                          reserve=(approved->>'reserve')::numeric WHERE wallet=%s""",(s.wallet,))
+        common = ref()
+        first_reads = Barrier(2)
+        def readback(subject,key):
+            result = p.orders_seen[key]
+            first_reads.wait(10)
+            return dict(result,venue_order=common,fills=[dict(result["fills"][0],trade=key)])
+        p.readback = readback
+        def check(key):
+            try:
+                return run.reconcile(p,s,key)["status"]
+            except run.Withheld as exc:
+                return str(exc)
+        with ThreadPoolExecutor(2) as pool:
+            outcomes = list(pool.map(check,keys))
+        self.assertCountEqual(outcomes,["partial","Venue order already owned by another intent"])
+        activity = run.inspect(p,s,activity=True)
+        self.assertCountEqual([row.status for row in activity.orders],["partial","disputed"])
+        self.assertEqual(sum(len(row.fills) for row in activity.orders),1)
+        self.assertEqual(p.admissions,keys)
+        disputed = next(row for row in activity.orders if row.status=="disputed")
+        del p.readback
+        p.orders_seen[disputed.operation].update(resolves=disputed.conflict)
+        self.assertEqual(run.reconcile(p,s,disputed.operation)["status"],"partial")
+        self.assertEqual(sum(len(row.fills) for row in run.inspect(p,s,activity=True).orders),2)
 
     def test_joint_ceiling_applies_before_either_strategy(self):
         for ceiling in ("3.00","4.00"):

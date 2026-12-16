@@ -568,6 +568,18 @@
             "title": "Generation",
             "type": "integer"
           },
+          "host_target": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Target"
+          },
           "last_control": {
             "anyOf": [
               {
@@ -610,6 +622,9 @@
             "title": "Permitted",
             "type": "boolean"
           },
+          "progress": {
+            "$ref": "#/components/schemas/ExecutionProgress"
+          },
           "remaining": {
             "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
             "title": "Remaining",
@@ -649,6 +664,10 @@
             "pattern": "^0x[0-9a-fA-F]{40}$",
             "title": "Wallet",
             "type": "string"
+          },
+          "writer": {
+            "title": "Writer",
+            "type": "boolean"
           }
         },
         "required": [
@@ -656,6 +675,9 @@
           "wallet",
           "revision",
           "session",
+          "host_target",
+          "progress",
+          "writer",
           "mode",
           "environment",
           "currency",
@@ -1525,7 +1547,7 @@
           },
           "exclude_outcomes": {
             "items": {
-              "pattern": "^[0-9]{1,78}$",
+              "pattern": "^(0|[1-9][0-9]{0,77})$",
               "type": "string"
             },
             "maxItems": 32,
@@ -1664,7 +1686,7 @@
           },
           "outcomes": {
             "items": {
-              "pattern": "^[0-9]{1,78}$",
+              "pattern": "^(0|[1-9][0-9]{0,77})$",
               "type": "string"
             },
             "maxItems": 32,
@@ -3209,6 +3231,46 @@
           "proposed_usd"
         ],
         "title": "EventExposure",
+        "type": "object"
+      },
+      "ExecutionProgress": {
+        "additionalProperties": false,
+        "properties": {
+          "latest": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest"
+          },
+          "oldest": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest"
+          },
+          "outstanding": {
+            "title": "Outstanding",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "outstanding",
+          "oldest",
+          "latest"
+        ],
+        "title": "ExecutionProgress",
         "type": "object"
       },
       "Exercise": {

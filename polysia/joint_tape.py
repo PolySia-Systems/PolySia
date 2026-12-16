@@ -4,6 +4,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, HOLD_TO_RESOLUTION, protective, fragment_ids, source_terms
+from polysia.public_identity import market_facts
 from polysia.pricing import number, timestamp
 from polysia.shadow_evidence import SaleNotice, validate_replay
 
@@ -40,7 +41,7 @@ def canonical_request(drafts, cash, start_ms, events):
             if snapshots.setdefault(identity, facts) != facts:
                 raise ValueError("Conflicting depth or market rules for the same book snapshot")
         identity = (event["leader"], event["id"])
-        if unique.setdefault(identity, event) != event:
+        if market_facts(unique.setdefault(identity, event)) != market_facts(event):
             raise ValueError("Conflicting source observation identity")
     ordered = sorted(unique.values(), key=lambda e: (e["received_ms"], e["leader"], e["id"]))
     # A transport redelivery cannot grant new liquidity or choose a more convenient clock.
@@ -49,7 +50,7 @@ def canonical_request(drafts, cash, start_ms, events):
         ids = fragment_ids(event)
         if ids:
             source_terms(event)
-            terms = {key:value for key,value in event.items()
+            terms = {key:value for key,value in market_facts(event).items()
                      if key not in ("id","received_ms","activity_arrival_ms","book","fragments")}
             terms["fragments"] = {f["id"]:(f["source_ms"], Decimal(f["price"]), Decimal(f["shares"]))
                                   for f in event["fragments"]}

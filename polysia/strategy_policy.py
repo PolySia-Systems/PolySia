@@ -2,6 +2,9 @@
 
 from decimal import Decimal as D
 from fractions import Fraction
+import re
+
+from polysia.public_identity import condition_key, same_condition, token_id
 
 
 HOLD_TO_RESOLUTION = "hold_to_resolution"
@@ -61,9 +64,11 @@ def entry_window(rules, event, earliest, latest, *, schedule=None):
     if basis == "recorded" and (source % 1000 or end_source % 1000):
         return None, "recorded buy time requires whole block seconds"
     if (not facts or not facts.get("verified") or not facts.get("cycle")
-            or facts.get("condition") != event.get("condition") or not facts.get("revision")
+            or not same_condition(facts.get("condition"),event.get("condition")) or not facts.get("revision")
             or facts.get("known_ms", latest+1) > earliest
-            or facts.get("status") != "open" or schedule is not None and facts != schedule):
+            or facts.get("status") != "open" or schedule is not None and (
+                not same_condition(facts.get("condition"),schedule.get("condition"))
+                or dict(facts,condition=None)!=dict(schedule,condition=None))):
         return None, "market clock missing, suspended or changed"
     start, end = facts.get("start_ms"), facts.get("end_ms")
     if not start or not end or start >= end or facts.get("basis") != "fixed":
@@ -123,13 +128,17 @@ def entry_issue(rules, event, earliest, latest, *, schedule=None):
         return None
     if event.get("market") and event["market"].get("status") != "open":
         return "market not open for increases"
-    for field, value in (("tags",event.get("tags")), ("conditions",[event.get("condition")]),
+    for field, value in (("tags",event.get("tags")), ("conditions",[condition_key(event.get("condition"))]),
                          ("outcomes",[event.get("asset")])):
         include, exclude = rules.get(field), rules.get("exclude_"+field)
         if not (include or exclude):
             continue
         if (not value or None in value or field == "tags" and not event.get("tags_complete")):
             return "missing verified " + field
+        if field=="tags" and (len(value)!=len(set(value)) or any(not re.fullmatch("[1-9][0-9]{0,30}",v) for v in value)):
+            return "invalid verified tags"
+        if field=="outcomes" and not token_id(event.get("asset")):
+            return "invalid verified outcome token"
         if exclude and set(exclude).intersection(value):
             return "excluded " + field
         if include and not set(include).intersection(value):
@@ -168,7 +177,8 @@ def capacity_issue(rules, condition, asset, debit, entries, exposure, *, spent):
     """Exposure entries carry condition, outcome and remaining committed cost in USD."""
     if not rules:
         return None
-    held = [(key, token, Fraction(value)) for key,token,value in exposure if value > 0]
+    condition = condition_key(condition)
+    held = [(condition_key(key), token, Fraction(value)) for key,token,value in exposure if value > 0]
     if "max_entries" in rules and entries >= rules["max_entries"]:
         return "run entry limit reached"
     if "max_markets" in rules or "condition_usd" in rules:

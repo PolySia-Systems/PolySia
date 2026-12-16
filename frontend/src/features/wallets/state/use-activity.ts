@@ -35,11 +35,23 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
     session: data.session,
     wallet: data.wallet,
   }
+  const blocker = !data
+    ? "Check account evidence"
+    : data.stopped
+      ? "Exercise stopped"
+      : data.paused
+        ? "New entries paused"
+        : !data.permitted
+          ? "Separate test permission required"
+          : !data.writer
+            ? "Current writer unavailable"
+            : data.orders.some((o) => o.status === "disputed" || o.status === "uncertain")
+              ? "Reconcile the original order before another buy"
+              : undefined
   const current =
     review &&
     data?.control === review.control &&
-    data.permitted &&
-    !data.paused &&
+    !blocker &&
     drafts.some(
       (d) =>
         d.id === review.draft &&
@@ -72,6 +84,7 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
   }
   return {
     data,
+    blocker,
     filter,
     choose,
     busy,

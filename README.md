@@ -65,6 +65,8 @@ Quick Install builds the locked runtime, initializes PostgreSQL, provisions Graf
 
 ## Preview Discovery
 
+During an explicitly delegated **isolated exercise** use Wallets → Operator recovery for the nonsecret target. On the verified host run `python3 tools/ops.py execution inspect --target TARGET --operation ORIGINAL --json`. A missing receipt leaves the outcome unknown. Check the original control before intervening. With host intervention rights, use `python3 tools/ops.py execution pause --target TARGET --lifetime INSTALLATION --revision CONTROL --operation NEW_UUID` with the inspected values and a fresh UUID. Inspect that same UUID if the reply is lost. No command grants account access or trading rights. A pause prevents new entries and preserves unresolved requests. Use authorized Wallets readback to reconcile. If the authority is unreachable escalate to the designated host operator.
+
 For development, check the [authorized assignment](docs/project-state.md#current-source-and-continuation) and [execution rules](AGENTS.md). Develop on the laptop. Qualify an immutable release in isolated Helsinki QA.
 
 Use Linux x86_64, CPython 3.14.11, uv, Node 26.15.0 and npm 12.2.3. Run from the repository root. After changing API definitions, run `python3 -m polysia.api.export` in the locked environment before the check.

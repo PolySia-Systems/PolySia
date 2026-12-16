@@ -4,6 +4,48 @@ from decimal import Decimal
 import re
 
 
+def condition_key(value):
+    """Only provider bytes32 conditions are case-insensitive. Keep the receipt untouched."""
+    if isinstance(value,str) and re.fullmatch("0x[0-9a-fA-F]{64}",value):
+        return value.lower()
+
+
+def same_condition(left,right):
+    key = condition_key(left)
+    return key is not None and key == condition_key(right)
+
+
+def market_facts(event):
+    """For equality only. Never replace the raw event or normalize unrelated identifiers."""
+    def keyed(row):
+        key = condition_key(row.get("condition"))
+        return dict(row,condition=key) if key else row
+    facts = keyed(event)
+    return dict(facts,market=keyed(facts["market"])) if facts.get("market") else facts
+
+
+def outcome_key(item):
+    key = condition_key(item.get("condition"))
+    index = item.get("outcome_index")
+    return (key,index) if key and type(index) is int and index in (0,1) else None
+
+
+def compatible_outcome(event, holdings):
+    """An outcome is one-to-one with its token, including opposite held positions."""
+    key = outcome_key(event)
+    if not key:
+        return False
+    for asset, prior in holdings:
+        other = outcome_key(prior)
+        if (event["asset"]==asset) != (key==other):
+            return False
+    return True
+
+
+def token_id(value):
+    return isinstance(value,str) and bool(re.fullmatch("0|[1-9][0-9]{0,77}",value)) and int(value)<2**256
+
+
 def decimal_text(value):
     """Preserve exact decimal value without expanding unbounded provider exponents."""
     if value is None:
@@ -32,8 +74,13 @@ def same_source_facts(previous, event, keys):
         left, right = previous.get(field), event.get(field)
         if field in ("price", "shares", "payout"):
             left, right = decimal_text(left), decimal_text(right)
-        elif field in ("transaction", "condition") and isinstance(left, str) and isinstance(right, str):
-            left, right = left.lower(), right.lower()
+        elif field=="condition" and left != right:
+            if not same_condition(left,right):
+                return False
+            continue
+        elif field=="transaction" and isinstance(left,str) and isinstance(right,str):
+            if re.fullmatch("0x[0-9a-fA-F]{64}",left) and re.fullmatch("0x[0-9a-fA-F]{64}",right):
+                left,right = left.lower(),right.lower()
         if left != right:
             return False
     return True

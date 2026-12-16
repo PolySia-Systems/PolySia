@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 
 from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.foundation import connect, validate_mode
-from polysia.public_identity import public_trade_key, same_source_facts
+from polysia.public_identity import condition_key, outcome_key, token_id, public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, ordinary_room, quarantined_future_sale, remember_omitted_sale
 from polysia.shadow_evidence import require_sale_terms, validate_observation
 from polysia.shadow_store import PollOwner, append, check_control, check_generation, control_version, now_ms, read, save
@@ -126,8 +126,7 @@ def resolution_conflict(details, payouts, outcome_index):
 
 def terminal_identity_issue(event, lot):
     if (sale_policy_identity(event, public=False)
-            or (lot and (event["condition"].lower(), event["outcome_index"]) !=
-                (lot["condition"].lower(), lot["outcome_index"]))):
+            or (lot and outcome_key(event) != outcome_key(lot))):
         return "terminal outcome identity is missing or differs from copied holding"
     if event.get("lifecycle", "resolved") != "resolved":
         return "terminal lifecycle is not resolved"
@@ -147,7 +146,7 @@ def hold_conflicting_payouts(run_id, rows, generation, when, metadata):
         check_generation(state, generation)
         changed = False
         for asset, lot in state["lots"].items():
-            detail = metadata.get(lot.get("condition"))
+            detail = metadata.get(condition_key(lot.get("condition")))
             events = payouts.get(asset, ())
             if cfg["policy"] == EXIT_ON_LATER_SALE:
                 events = [row for row in events if not terminal_identity_issue(row, lot)]
@@ -339,10 +338,9 @@ def settlement_scenarios(state):
 
 
 def sale_policy_identity(event, *, public):
-    if (not re.fullmatch(r"0x[0-9a-fA-F]{64}", str(event.get("condition") or ""))
-            or type(event.get("outcome_index")) is not int or event["outcome_index"] not in (0, 1)):
+    if not outcome_key(event):
         return "missing or invalid trade outcome identity"
-    if public and (not re.fullmatch(r"[0-9]{1,78}", event["asset"])
+    if public and (not token_id(event["asset"])
                    or not re.fullmatch(r"0x[0-9a-fA-F]{64}", str(event.get("transaction") or ""))):
         return "missing or invalid public trade identity"
     return None
@@ -408,12 +406,11 @@ def decide(db, run_id, cfg, state, event, superseded):
         if state["pending"]:
             pending = db.execute("SELECT intent FROM shadow_intents WHERE id=%s", (state["pending"],)).fetchone()[0]
             if (pending["asset"] == asset and pending["side"] == "BUY"
-                    and pending.get("condition") == event.get("condition")
-                    and pending.get("outcome_index") == event.get("outcome_index")
+                    and outcome_key(pending) == outcome_key(event)
                     and event["source_ms"] >= pending["source_entry_ms"]):
                 cancel_unsent(db, run_id, state, "subsequent or concurrent leader sale", when)
         if lot:
-            if (event.get("condition"), event.get("outcome_index")) != (lot.get("condition"), lot.get("outcome_index")):
+            if outcome_key(event) != outcome_key(lot):
                 return "sale outcome identity differs from copied holding"
             if event["source_ms"] <= lot["source_entry_ms"]:
                 return "sale precedes copied entry or source ordering is ambiguous"

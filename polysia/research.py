@@ -121,7 +121,7 @@ class CopySize(Strict):
 DecimalInput = Annotated[str, Field(pattern=r"^[0-9]{1,3}(?:\.[0-9]{1,6})?$")]
 Tag = Annotated[str, Field(pattern="^[1-9][0-9]{0,30}$")]
 Condition = Annotated[str, Field(pattern="^0x[0-9a-f]{64}$")]
-Outcome = Annotated[str, Field(pattern="^[0-9]{1,78}$")]
+Outcome = Annotated[str, Field(pattern="^(0|[1-9][0-9]{0,77})$")]
 Tags = Annotated[list[Tag], Field(min_length=1, max_length=32)]
 Markets = Annotated[list[Condition], Field(min_length=1, max_length=32)]
 Outcomes = Annotated[list[Outcome], Field(min_length=1, max_length=32)]
@@ -166,7 +166,10 @@ class CopyRules(Strict):
 
     @model_validator(mode="after")
     def consistent(self):
+        from polysia.public_identity import token_id
         from polysia.strategy_policy import ranges
+        if any(not token_id(v) for v in [*(self.outcomes or []),*(self.exclude_outcomes or [])]):
+            raise ValueError("Invalid outcome token ID.")
         if self.windows:
             ranges([v.model_dump() for v in self.windows])
         if (self.scope == "selected") != bool(self.tags or self.conditions or self.outcomes):

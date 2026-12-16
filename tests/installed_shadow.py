@@ -327,7 +327,7 @@ def controlled():
         draft,receipt = execution.draft_terms(db,key)
     assert draft["revision"]==1 and signal["market"]["revision"]=="7810021"
     peer = Receiver()
-    subject = prepare(peer,[dict(id=key,terms_id=receipt)],asset=signal["asset"])
+    subject = prepare(peer,[dict(id=key,terms_id=receipt)],asset=signal["asset"],host=True)
     assert subject.wallet==peer.accounts[0].wallet
     now = signal["received_ms"]
     peer.venue = observation(peer,draft["address"],signal=signal,

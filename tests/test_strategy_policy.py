@@ -124,6 +124,15 @@ class Strategy(TestCase):
         self.assertEqual(bound(".39",side="SELL"),D(".38"))
         self.assertEqual(bound(".39","0.05","SELL"),D(".40"))
 
+    def test_noncanonical_ids_do_not_bypass_exclusions(self):
+        for name,value in (("tags","01"),("outcomes","077"),("outcomes",str(2**256))):
+            with self.assertRaises(ValueError):
+                CopyRules.model_validate(dict(RULE,scope="selected",**{name:[value]}))
+        e = action(tags=["1","64"],tags_complete=True)
+        for changes in (dict(tags=["1","064"]),dict(tags=["1","1"]),dict(asset="077")):
+            self.assertTrue(policy.entry_issue(dict(RULE,exclude_tags=["2"],exclude_outcomes=["78"]),
+                                               e|changes,e["received_ms"],e["received_ms"]))
+
     def test_proportional_cost_cannot_round_a_cap_down(self):
         from fractions import Fraction
         from polysia.joint_exposure import open_cost

@@ -14,7 +14,7 @@ from polysia.joint_coverage import retain_receipt
 from polysia import shadow_public
 from polysia.foundation import connect, required_package_version, validate_mode
 from polysia.joint_tape import SALE_PRIORITY, canonical_revisions, schedule
-from polysia.public_identity import public_trade_key, same_source_facts
+from polysia.public_identity import condition_key, same_condition, public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, quarantined_future_sale, remember_omitted_sale
 from polysia.pricing import MAX_DELAY_MS, number
 from polysia.shadow_cycle import resolution_conflict
@@ -252,7 +252,7 @@ def inspect_terminal_batch(state, batches, when):
             continue
         lots = [m["lots"][asset] for m in state["members"].values() if asset in m["lots"]]
         events = [e for e in (*state["observations"], *incoming) if e["side"] == "RESOLVE" and e["asset"] == asset]
-        conditions = {lot["condition"] for lot in lots}
+        conditions = {condition_key(lot["condition"]) for lot in lots}
         outcomes = {lot["outcome_index"] for lot in lots}
         payouts = set()
         evidence = []
@@ -262,7 +262,7 @@ def inspect_terminal_batch(state, batches, when):
             evidence.append(dict(prior, basis="recorded terminal"))
         issue = None
         for event in events:
-            conditions.add(event.get("condition"))
+            conditions.add(condition_key(event.get("condition")))
             if event.get("outcome_index") is not None:
                 outcomes.add(event["outcome_index"])
             evidence.append({k:event.get(k) for k in ("leader","id","source_ms","condition","outcome_index","payout")})
@@ -453,9 +453,9 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=Non
     side, asset, leader = event["side"], event["asset"], event["leader"]
     pending = state["pending"]
     journal_start = len(state["journal"])
-    condition = event.get("condition")
+    condition = condition_key(event.get("condition"))
     terminal = any(r["side"] == "RESOLVE" and r["source_ms"] <= r["received_ms"] <= when
-                   and (r["asset"] == asset or (condition and r.get("condition") == condition))
+                   and (r["asset"] == asset or (condition and condition_key(r.get("condition")) == condition))
                    for r in state["observations"]) or any(
         metadata.get(condition, {}).get("status") == "resolved"
         for metadata in state["latest_resolution_evidence"].values())
@@ -487,7 +487,7 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=Non
         elif side == "RESOLVE":
             try:
                 payout = number(event["payout"], maximum=Decimal(1), places=6, zero=True)
-                if any(lot.get("condition") != event.get("condition") for m in state["members"].values()
+                if any(not same_condition(lot.get("condition"),event.get("condition")) for m in state["members"].values()
                        if (lot := m["lots"].get(asset))):
                     raise ValueError("terminal condition differs from held outcome")
                 if any(lot["entered_ms"] > event["source_ms"] for m in state["members"].values()
@@ -546,9 +546,9 @@ def independent_exit(event, lots, waiting):
     asset = event["asset"]
     if event["side"] != "SELL" or asset not in lots[event["leader"]]:
         return False
-    condition = event.get("condition")
+    condition = condition_key(event.get("condition"))
     return all(asset not in lots[leader] and
-               all(lot["condition"] != condition for lot in lots[leader].values()) for leader in waiting)
+               all(condition_key(lot["condition"]) != condition for lot in lots[leader].values()) for leader in waiting)
 
 
 def dispatch_queue(db, run, owner, initial, lots, batches, unread, waiting, issues):

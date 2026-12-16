@@ -64,6 +64,41 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
               </p>
               <p>Includes unsettled matches and reserves. Check available cash separately.</p>
             </div>
+            <div className="grid gap-1 text-sm">
+              <strong>{view.blocker ?? "Review each new entry separately"}</strong>
+              <p>
+                {data.progress.outstanding} unresolved ·{" "}
+                {data.writer ? "Writer verified" : "Writer withheld"} · Generation {data.generation}
+              </p>
+              {data.progress.oldest && <p>Oldest unresolved request {utc(data.progress.oldest)}</p>}
+              <p>
+                {data.progress.latest
+                  ? "Last verified order check " + utc(data.progress.latest)
+                  : "No verified order check yet"}
+              </p>
+              {data.host_target && (
+                <Collapsible>
+                  <CollapsibleTrigger>Operator recovery</CollapsibleTrigger>
+                  <CollapsibleContent className="grid gap-1">
+                    <p>
+                      The authorized host operator can check a lost reply and pause new entries.
+                    </p>
+                    <p>
+                      Exercise <bdi>{data.host_target}</bdi> · Control {data.control}
+                    </p>
+                    {(pending || data.last_control) && (
+                      <p>
+                        Request <bdi>{pending?.operation ?? data.last_control}</bdi>
+                      </p>
+                    )}
+                    <p>
+                      If unreachable, contact the host operator. A disconnected screen cannot
+                      confirm a pause.
+                    </p>
+                  </CollapsibleContent>
+                </Collapsible>
+              )}
+            </div>
             {pending &&
               !receipt &&
               (busy ? (
@@ -189,8 +224,7 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                 </Button>
               </div>
             ) : (
-              data.permitted &&
-              !data.paused &&
+              !view.blocker &&
               (!pending || receipt) &&
               view.drafts.map((d) => (
                 <Button

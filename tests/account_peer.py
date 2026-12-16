@@ -81,7 +81,7 @@ class Peer:
                 return dict(data=[], next_cursor="")
             if params["cursor"] == "next":
                 sell = dict(order, id="sell", side="SELL", original_size="1.50", size_matched="0.50")
-                return dict(data=[sell, order], next_cursor="last")
+                return dict(data=[sell, dict(order,**getattr(self,"open_buy",{}))], next_cursor="last")
             if self.fail_tail:
                 raise TimeoutError
             return dict(data=[dict(order, id="sell2", side="SELL", original_size="1.25", size_matched="1"),

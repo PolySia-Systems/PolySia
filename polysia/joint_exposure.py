@@ -3,7 +3,7 @@
 from collections import defaultdict
 from decimal import Decimal, localcontext
 from fractions import Fraction
-import re
+from polysia.public_identity import outcome_key
 
 
 def open_cost(lot):
@@ -62,12 +62,9 @@ def exposure(request, config, state):
             next_buy = event["asset"], member, terms["entry_usd"]
 
     def bind(asset, item, event_id=None):
-        condition = item.get("condition")
-        index = item.get("outcome_index")
-        if not (isinstance(condition, str) and re.fullmatch("0x[0-9a-fA-F]{64}", condition)
-                and type(index) is int and index in (0, 1)):
+        scope = outcome_key(item)
+        if not scope:
             return
-        scope = condition.lower(), index
         tokens[scope].add(asset)
         scopes[asset].add(scope)
         if event_id:

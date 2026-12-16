@@ -6,21 +6,21 @@ from polymarket.errors import RequestRejectedError, UnexpectedResponseError, Use
 from polymarket.models.types import to_market_condition_id
 
 from polysia import discovery_data
+from polysia.public_identity import condition_key, same_condition, token_id
 from polysia.errors import Failure, WorkspaceError
 
 
 MARKET_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-ASSET = re.compile(r"[0-9]{1,78}")
 
 
 def market_identity(slug, condition_id, asset_id):
     if (isinstance(slug, str) and len(slug) <= 256 and MARKET_SLUG.fullmatch(slug)
-            and isinstance(asset_id, str) and ASSET.fullmatch(asset_id)):
+            and token_id(asset_id)):
         try:
             condition = to_market_condition_id(condition_id)
         except TypeError:
             return None
-        return {"slug": slug, "condition_id": condition, "asset_id": asset_id}
+        return {"slug": slug, "condition_id": condition_key(condition), "asset_id": asset_id} if condition_key(condition) else None
     return None
 
 
@@ -56,7 +56,7 @@ def market_rules(fields):
     result = discovery_data.public_read(("market-rules", slug), lookup,
                                         source="Polymarket Gamma market", provider="gamma")
     outcome = result["outcomes"].get(fields["asset_id"])
-    if result["condition_id"] != identity["condition_id"] or not outcome:
+    if not same_condition(result["condition_id"],identity["condition_id"]) or not outcome:
         raise WorkspaceError(Failure.CONFLICT, "The public market and outcome no longer match this position.")
     public = {key: value for key, value in result.items() if key != "outcomes"}
     return dict(public, asset_id=fields["asset_id"], outcome=outcome)

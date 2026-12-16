@@ -11,6 +11,7 @@ from psycopg.types.json import Jsonb
 from polysia import joint_coverage, joint_exposure, strategy_policy as policy_rules
 from polysia.shadow_evidence import require_sale_terms
 from polysia.shadow_store import control_stamp
+from polysia.public_identity import compatible_outcome, same_condition, outcome_key
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, HOLD_TO_RESOLUTION
 from polysia.foundation import connect, required_package_version, validate_mode
 from polysia.joint_tape import PRIORITY, SALE_PRIORITY, canonical_request, current_book, schedule
@@ -135,7 +136,7 @@ def create(run, drafts, cash, start_ms, events, *, review, recorded=None, receip
             if any(k in rules for k in ("windows","first_seconds","last_seconds")):
                 if not any(e["leader"] == member["leader"] and e.get("market",{}).get("verified")
                            and e["market"]["basis"] == "fixed" and e.get("clock") == rules["clock"]
-                           and e["market"]["condition"] == e.get("condition")
+                           and same_condition(e["market"]["condition"],e.get("condition"))
                            and e["market"]["start_ms"] < e["market"]["end_ms"]
                            and any(policy_rules.intervals(rules,e["market"]["end_ms"]-e["market"]["start_ms"]))
                            for e in request["events"]):
@@ -268,6 +269,10 @@ def _settle(state, when, *, booked_ms=None):
 def _resolve(state, event):
     asset = event["asset"]
     payout = D(event["payout"])
+    for member in state["members"].values():
+        lot = member["lots"].get(asset)
+        if lot and lot.get("condition") and (not outcome_key(event) or outcome_key(event)!=outcome_key(lot)):
+            raise ValueError("Terminal outcome identity differs from copied holding")
     prior = state["terminal"].get(asset)
     if prior is not None:
         if D(prior["payout"]) != payout:
@@ -321,7 +326,7 @@ def _claim(run, cfg, state, member_id, event, book, request):
             return "no unresolved copied exposure"
         if event["source_ms"] <= lot["source_entry_ms"]:
             return "sale precedes copied entry or source ordering is ambiguous"
-        if (event.get("condition"), event.get("outcome_index")) != (lot["condition"], lot["outcome_index"]):
+        if outcome_key(event) != outcome_key(lot):
             return "sale outcome identity differs from copied holding"
     elif asset in state["terminal"] or lot and not rules.get("repeat"):
         return "resolved or already attempted outcome"
@@ -334,10 +339,14 @@ def _claim(run, cfg, state, member_id, event, book, request):
     if when - event["source_ms"] > MAX_DELAY_MS:
         return "leader observation exceeded 30-second delay"
     if not sale:
+        if depth_model and not compatible_outcome(event, (
+                (token,held) for m in state["members"].values() for token,held in m["lots"].items()
+                if D(held["shares"])>0)):
+            return "ambiguous token or outcome mapping"
         issue = policy_rules.entry_issue(rules, event, when, when)
         if issue:
             return issue
-        if lot and (lot.get("condition") != event.get("condition") or "sales" in lot or "protection" in lot
+        if lot and (not same_condition(lot.get("condition"),event.get("condition")) or "sales" in lot or "protection" in lot
                     or D(lot["shares"]) != D(lot["acquired_shares"])):
             return "prior reduction requires separate attributable lot evidence"
     limit, reason = executable_price(event, book, one_sided=depth_model, rules=rules, protective=protective)

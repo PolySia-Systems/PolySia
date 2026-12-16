@@ -32,6 +32,38 @@ def observation(source="entry", leader=A, received=100, **changes):
 
 
 class EngineReceipts(unittest.TestCase):
+    def test_condition_identity_across_restored_opposite_exposure(self):
+        from polysia.joint_tape import canonical_request
+        from polysia.research import CopyRules
+        from tests.test_strategy_policy import RULE
+        a,other = "0x"+"ab"*32,"0x"+"cd"*32
+        upper = "0x"+"AB"*32
+        left,right = [str(uuid4()) for _ in range(2)]
+        for rule,same,different in ((dict(exclude_conditions=[a]),False,True),
+                                    (dict(condition_usd="5.00"),False,True),
+                                    (dict(max_markets=1),True,False)):
+            rules = CopyRules.model_validate(RULE|rule).model_dump(exclude_unset=True)
+            terms = dict(policy="hold_to_resolution",budget_usd="10.00",entry_usd="2.00")
+            members = {left:dict(terms,leader=A),right:dict(terms,leader=B,rules=rules)}
+            cfg = dict(mode="joint_shadow_replay",members=members)
+            for held,incoming,allowed in ((a,a,same),(a,upper,same),(upper,a,same),(upper,other,different),
+                                         (a,"0xBad",False)):
+                with self.subTest(rule=rule,held=held,incoming=incoming):
+                    event = observation("decision",B,asset="77",price="0.40",condition=incoming,outcome_index=1)
+                    event["book"].update(ask="0.40",bid="0.39",ask_size="20")
+                    req = canonical_request([(left,1),(right,1)],"10",START,[event])
+                    state = joint.initial_state(START,"6.00",members)
+                    state["members"][left]["lots"]["76"] = dict(condition=held,outcome_index=0,
+                        cost_basis_usd="4.00",shares="10",acquired_shares="10")
+                    restored = json.loads(json.dumps(state))
+                    result = joint._claim(uuid4(),cfg,restored,right,req["events"][0],event["book"],req)
+                    self.assertEqual(result=="approved",allowed,result)
+                    self.assertEqual(req["events"][0]["condition"],incoming)
+                    if allowed:
+                        self.assertEqual(D(restored["pending"]["reserve_usd"]),D("1.999800"))
+                    else:
+                        self.assertEqual(restored,state)
+
     def test_native_ioc_history_and_depth_at_the_approved_limit(self):
         from polysia import shadow_match as engine
 
