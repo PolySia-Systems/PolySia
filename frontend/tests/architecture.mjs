@@ -94,6 +94,8 @@ test("features can move views and share navigation while peer, history and hook 
     'export const Body = <div role="button">Open</div>',
     'import {createElement as make} from "react";export const Body=make("div",{role:"button",tabIndex:0,onClick:()=>undefined},"Open")',
     'const controls={Action:"button"} as const;export const Body=<controls.Action type="button">Open</controls.Action>',
+    'const Local="div"; export const Body=<Local role="button" onClick={()=>{}} tabIndex={0}>Open</Local>',
+    'const props={role:"button"};export const Body=<div {...props}/>',
     'const Local = "button";export const Body = <Local/>',
     'const Local = ("button" as const);export const Body = <Local/>',
     'import React from "react";const {createElement: make}=React;export const Body=make("button")',
@@ -335,19 +337,18 @@ function checkControls(tree, file) {
       const tag = node.name.value
       if (node.name.type === "JSXMemberExpression" || (/^[A-Z_$]/.test(tag) && aliases.has(tag)))
         assert.ok(!covered.has(name(node.name)), "shared control " + file)
-      if (/^[a-z]/.test(tag)) {
-        const role = node.attributes.find((a) => a.name?.value === "role")?.value
-        assert.ok(!roles.has(name(role?.expression ?? role)), "shared control " + file)
-      }
+    }
+    // Interactive semantics belong to the primitive regardless of which element,
+    // component alias, factory or props spread eventually receives the role.
+    if (
+      (node.type === "JSXAttribute" && node.name?.value === "role") ||
+      (node.type === "KeyValueProperty" && node.key?.value === "role")
+    ) {
+      const value = node.value
+      assert.ok(!roles.has(name(value?.expression ?? value)), "shared control " + file)
     }
     if (node.type === "CallExpression" && factories.has(name(node.callee))) {
       const tag = node.arguments[0]?.expression
-      const props = unwrap(node.arguments[1]?.expression)
-      if (props?.type === "ObjectExpression") {
-        for (const prop of props.properties)
-          if (prop.key?.value === "role")
-            assert.ok(!roles.has(name(prop.value)), "shared control " + file)
-      }
       // Literal createElement is already checked by Oxlint. Dynamic tag factories
       // cannot prove that the caller supplied a structural element. Use JSX or a component.
       if (node.callee.value !== "createElement" || tag?.type !== "StringLiteral") {

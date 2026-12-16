@@ -1312,8 +1312,30 @@ for (const [suffix, asset, expected] of [
     for (const [i, values] of expected.entries()) {
       for (const key of ["from", "through"])
         await page.locator("input[name=" + key + "]").fill("2026-12-" + (13 + i))
+      const challenge = suffix === "5" && i === 1
+      if (challenge) {
+        await page.route(
+          "**/api/joint-period?*",
+          async (route) => {
+            const response = await route.fetch()
+            const json = await response.json()
+            expect(json.period.decisions[0].kind).toBe("capital_return")
+            json.period.decisions[0].asset = "9999"
+            expect(periodSchema(json)).toBe(true)
+            await route.fulfill({ response, json })
+          },
+          { times: 1 }
+        )
+        const rejected = page.waitForResponse((r) => r.url().includes("/api/joint-period?"))
+        await button("Show period").click()
+        expect((await (await rejected).json()).period.decisions[0].asset).toBe("9999")
+        await expect(page.getByText(/Showing the last verified period below/)).toBeVisible()
+        await expect(button("Retry")).toBeEnabled()
+        await expect(page.getByText("9999", { exact: true })).toHaveCount(0)
+      }
       const read = page.waitForResponse((r) => r.url().includes("/api/joint-period?"))
-      await button("Show period").click()
+      await button(challenge ? "Retry" : "Show period").click()
+      await expect(page.getByText(/Showing the last verified period below/)).toHaveCount(0)
       const current = await (await read).json()
       expect(periodSchema(current)).toBe(true)
       if (last) expect(current.period.opening).toEqual(last)
