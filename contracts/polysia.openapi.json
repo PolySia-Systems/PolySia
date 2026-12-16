@@ -14615,6 +14615,45 @@
     "fee_rate": "0.01",
     "independent_fee_model": "assumed 1% of gross notional in simulated USD, rounded up to 0.000001",
     "independent_settlement_model": "modeled cash return after 60 seconds",
+    "initial_example": {
+      "examples": [
+        {
+          "debit": "4.999500",
+          "fee": "0.049500",
+          "leader_gross": "4.50",
+          "leader_shares": "9",
+          "skip": null,
+          "target": "9.90",
+          "target_cost": "4.999500"
+        },
+        {
+          "debit": "4.999500",
+          "fee": "0.049500",
+          "leader_gross": "5.50",
+          "leader_shares": "11",
+          "skip": null,
+          "target": "9.90",
+          "target_cost": "4.999500"
+        }
+      ],
+      "minimum": "5",
+      "plan": {
+        "budget_usd": "50.00",
+        "entry_usd": "5.00",
+        "policy": "hold_to_resolution",
+        "sizing": {
+          "mode": "fixed"
+        }
+      },
+      "price": "0.50",
+      "windows": [
+        {
+          "end": "2026-12-15T06:15:00+00:00",
+          "seconds": "300",
+          "start": "2026-12-15T06:10:00+00:00"
+        }
+      ]
+    },
     "max_shares": "1000000000",
     "reviews": {
       "exit_on_later_sale": {

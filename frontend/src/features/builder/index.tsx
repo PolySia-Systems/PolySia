@@ -1,7 +1,7 @@
 import { formatDecimal } from "@/financial/decimal"
 import { utc } from "@/platform/format/time"
 import { useLayoutEffect, useRef, useState } from "react"
-import { ArrowLeft, Plus } from "lucide-react"
+import { ArrowLeft, Plus, FlaskConical, LockKeyhole, FilePenLine } from "lucide-react"
 import type { Target } from "@/domain/target"
 import { Alert } from "@/components/ui/alert"
 import { focusHeading, useReviewFocus } from "@/components/controls"
@@ -9,10 +9,11 @@ import { Button } from "@/components/ui/button"
 import { Identity, WalletAddress } from "@/financial/identity"
 import { WorkspaceNotice } from "@/workspace/shell"
 import { Workbench } from "@/features/builder/ui/workbench"
+import { Card } from "@/components/ui/card"
 import { SaveHistory } from "./ui/history"
 import { ActivationReview } from "./ui/activation"
 import { useActivation } from "./state/use-activation"
-import { sizeLabel } from "@/domain/strategy"
+import { policies, sizeLabel } from "@/domain/strategy"
 import { useBuilder } from "./state/use-builder"
 
 export default function Builder({
@@ -94,16 +95,16 @@ export default function Builder({
   }
   return (
     <>
-      <div className="flex items-center flex-wrap justify-between gap-3 mb-6">
+      <div className="flex items-center flex-wrap justify-between gap-2 mb-4">
         <div>
           <h1 ref={title} tabIndex={-1}>
             Strategy Builder
           </h1>
-          <p className="mt-2 text-sm text-muted-foreground">
+          <p className="mt-1 text-sm text-muted-foreground">
             Predictions · Simulated USD · Inactive drafts
           </p>
         </div>
-        <div className="flex items-center flex-wrap gap-2">
+        <div className="flex items-center flex-wrap gap-2 @max-[36rem]:w-full @max-[36rem]:justify-between">
           <Button variant="ghost" onClick={() => document.getElementById("saved-drafts")?.focus()}>
             Saved drafts ({state.drafts.length})
           </Button>
@@ -156,48 +157,109 @@ export default function Builder({
             openRun={openRun}
           />
         </div>
-        <section id="saved-drafts" tabIndex={-1} className="min-w-0 text-sm wrap-anywhere">
-          <div className="flex flex-wrap items-center gap-2 justify-between">
-            <h2>Saved drafts · {state.drafts.length}</h2>
-            <Button variant="ghost" disabled={state.busy} onClick={() => state.open()}>
-              <Plus data-icon="inline-start" /> New draft
-            </Button>
+        <Card
+          as="section"
+          id="saved-drafts"
+          tabIndex={-1}
+          className="@container min-w-0 text-sm wrap-anywhere"
+        >
+          <div className="px-4 pt-3 pb-4">
+            <div className="flex flex-wrap items-center gap-2 justify-between">
+              <h2>Saved drafts · {state.drafts.length}</h2>
+              <Button variant="ghost" disabled={state.busy} onClick={() => state.open()}>
+                <Plus data-icon="inline-start" /> New draft
+              </Button>
+            </div>
+            <p className="text-caption text-muted-foreground">
+              Drafts stay inactive. Edits stay in this tab.
+            </p>
           </div>
-          <p className="my-2 text-caption text-muted-foreground">
-            Saving never starts a simulation. After a lost reply check the ID and revision before
-            trying again. Unsent edits stay in this tab.
-          </p>
           {state.drafts.map((d) => (
             <div
               key={d.id}
               role="group"
-              aria-labelledby={
-                "draft-heading-" + d.id + " draft-wallet-" + d.id + " draft-ref-" + d.id
-              }
-              className="grid gap-2 border-t py-4"
+              aria-label={[
+                d.name,
+                "revision " + d.revision,
+                state.byAddress.get(d.address)?.name,
+                d.address,
+                d.id,
+              ].join(" · ")}
+              className="grid gap-2 border-t px-4 pt-4 pb-2"
             >
-              <div className="min-w-0">
-                <h3 id={"draft-heading-" + d.id}>
-                  {d.name} · revision {d.revision}
-                </h3>
-                <p>
-                  {sizeLabel(d.sizing)} · {formatDecimal(d.budget_usd)} USD ·{" "}
-                  {formatDecimal(d.entry_usd)} USD per entry
-                </p>
-                <div id={"draft-wallet-" + d.id}>
-                  <span>
-                    {state.wallets.find((w) => w.address === d.address)?.name ||
-                      "Predictions wallet"}
-                  </span>
-                  <WalletAddress address={d.address} />
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2 @max-[19rem]:grid-cols-1">
+                <div className="min-w-0 grid gap-1">
+                  <h3>
+                    {d.name}{" "}
+                    <span className="text-caption font-normal text-muted-foreground">
+                      · revision {d.revision}
+                    </span>
+                  </h3>
+                  <Identity
+                    compact
+                    row={state.byAddress.get(d.address) ?? { name: d.address, address: d.address }}
+                  />
                 </div>
-                <p className="flex items-center flex-wrap gap-x-2 text-caption text-muted-foreground">
-                  Draft{" "}
-                  <code id={"draft-ref-" + d.id} className="select-all text-xs">
-                    {d.id}
-                  </code>
-                </p>
+                <div className="text-end @max-[19rem]:text-start">
+                  <strong className="text-lg tracking-tight tabular-nums">
+                    {formatDecimal(d.budget_usd)} USD
+                  </strong>
+                  <p className="text-caption text-muted-foreground">Draft budget</p>
+                </div>
+              </div>
+              {(state.ambiguous(d.address) ||
+                state.readError ||
+                state.effects.open.some((r) => r.intent.input.id === d.id)) && (
+                <div className="text-caption text-muted-foreground">
+                  <WalletAddress address={d.address} />
+                  Draft <code className="select-all">{d.id}</code>
+                </div>
+              )}
+              <p>
+                {sizeLabel(d.sizing)} · Max {formatDecimal(d.entry_usd)} USD per buy
+              </p>
+              <p className="text-caption text-muted-foreground">
+                {d.rules?.fraction_sold ? "Follow fraction sold" : policies[d.policy]}
+                {d.rules && " · Custom rules"}
+              </p>
+              <div className="grid grid-cols-2 gap-2 @max-[19rem]:grid-cols-1">
+                <Button
+                  variant="outline"
+                  className="px-2"
+                  disabled={state.busy || action.busy || !!action.stage || !!state.readError}
+                  onClick={(event) => focus.review(event.currentTarget, d)}
+                >
+                  <FlaskConical className="text-primary" aria-hidden /> Review Shadow
+                </Button>
+                <Button
+                  variant="outline"
+                  className="px-2"
+                  disabled={state.busy || action.busy || !!action.stage || !!state.readError}
+                  onClick={(event) => focus.review(event.currentTarget, d, true)}
+                >
+                  <LockKeyhole className="text-warning" aria-hidden /> Review for Live
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-start gap-x-2">
+                <Button
+                  variant="ghost"
+                  className="px-1 text-primary"
+                  disabled={state.busy}
+                  onClick={() => state.open(d)}
+                >
+                  <FilePenLine aria-hidden /> Reopen
+                </Button>
+                <Button
+                  variant="ghost"
+                  className="px-1 text-muted-foreground"
+                  disabled={state.busy}
+                  onClick={() => state.open(d, true)}
+                >
+                  Duplicate
+                </Button>
                 <SaveHistory draft={d} />
+              </div>
+              <div className="min-w-0 empty:hidden">
                 {state.links[d.id]?.slice(0, expanded === d.id ? undefined : 1).map((r) => (
                   <div key={r.run_id} className="grid gap-1 my-1">
                     <Button
@@ -227,31 +289,9 @@ export default function Builder({
                   </Button>
                 )}
               </div>
-              <div className="grid grid-cols-2 gap-2 @min-[34rem]:grid-cols-4 [&>button]:whitespace-normal">
-                <Button variant="outline" disabled={state.busy} onClick={() => state.open(d)}>
-                  Reopen
-                </Button>
-                <Button variant="ghost" disabled={state.busy} onClick={() => state.open(d, true)}>
-                  Duplicate
-                </Button>
-                <Button
-                  variant="outline"
-                  disabled={state.busy || action.busy || !!action.stage || !!state.readError}
-                  onClick={(event) => focus.review(event.currentTarget, d)}
-                >
-                  Review Shadow
-                </Button>
-                <Button
-                  variant="outline"
-                  disabled={state.busy || action.busy || !!action.stage || !!state.readError}
-                  onClick={(event) => focus.review(event.currentTarget, d, true)}
-                >
-                  Review for Live
-                </Button>
-              </div>
             </div>
           ))}
-        </section>
+        </Card>
         <section className="min-w-0 text-sm">
           <h2 className="mb-3">Saved Predictions wallets</h2>
           {state.wallets

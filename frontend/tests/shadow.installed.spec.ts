@@ -378,7 +378,7 @@ test("a restored snapshot without the linked run cannot turn a review into a new
   page,
 }) => {
   const id = "550abb4a-116e-49b6-9f8b-b47e7987e921"
-  const row = page.locator("#saved-drafts > div").filter({ hasText: id })
+  const row = page.getByRole("group", { name: new RegExp(id) })
   const button = (name: string) => page.getByRole("button", { name, exact: true })
   const writes: string[] = []
   page.on("request", (r) => {
@@ -445,7 +445,7 @@ test("a restored snapshot without the linked run cannot turn a review into a new
   const opened = page.context().waitForEvent("page")
   await recovery.press("Enter")
   const fresh = await opened
-  const saved = fresh.locator("#saved-drafts > div").filter({ hasText: id })
+  const saved = fresh.getByRole("group", { name: new RegExp(id) })
   await saved.getByText("Review Shadow").click()
   await expect(fresh.getByRole("button", { name: "Find existing simulation" })).toBeEnabled()
   await fresh.close()
@@ -460,7 +460,7 @@ test("saved work, frozen cash decision and both interrupted activations", async 
   expect(process.env.POLYSIA_TEST_EFFECTS).toBe("1")
   const primary = "550abb4a-116e-49b6-9f8b-b47e7987e921"
   const other = "1688a5f4-665b-44b5-bcdf-1e4fd5de40aa"
-  const row = (id: string) => page.locator("#saved-drafts > div").filter({ hasText: id })
+  const row = (id: string) => page.getByRole("group", { name: new RegExp(id) })
   const button = (name: string) => page.getByRole("button", { name, exact: true })
   const writes: string[] = []
   await page.route("**/api/activate", async (route) => {
@@ -1905,7 +1905,7 @@ test("an overwritten save is identifiable after closing every tab", async ({
   await save(draft)
   await page.goto("/")
   await page.getByRole("button", { name: "Builder", exact: true }).click()
-  const row = page.locator("#saved-drafts > div").filter({ hasText: draft.id })
+  const row = page.getByRole("group", { name: new RegExp(draft.id) })
   await row.getByText("Reopen").click()
   await page.getByLabel("Draft name").fill("Revised")
   const preview = page.waitForResponse((r) => r.url().endsWith("/api/preview"))
@@ -1954,7 +1954,7 @@ test("an overwritten save is identifiable after closing every tab", async ({
   })
   await fresh.goto("/")
   await fresh.getByRole("button", { name: "Builder", exact: true }).click()
-  const target = fresh.locator("#saved-drafts > div").filter({ hasText: draft.id })
+  const target = fresh.getByRole("group", { name: new RegExp(draft.id) })
   await expect(target.getByText(/Archive sample · revision 3/)).toBeVisible()
   await target.getByText("Check earlier saves").click()
   await target.getByLabel("Saved revision").fill("2")
@@ -2986,7 +2986,7 @@ test("two same-name strategies retain unequal fills under reordered and swapped 
   expect(writes).toEqual([])
   expect(await (await page.request.get(url)).json()).toEqual(good)
   await page.goto("/?tool=builder")
-  const draft = page.locator("#saved-drafts > div").filter({ hasText: b })
+  const draft = page.getByRole("group", { name: new RegExp(b) })
   const read = page.waitForResponse("**/api/preview")
   await draft.getByText("Review for Live").click()
   const proposal = await (await read).json()
@@ -3030,80 +3030,161 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
   page,
 }) => {
   const primary = "550abb4a-116e-49b6-9f8b-b47e7987e921"
-  const row = page.locator("#saved-drafts > div").filter({ hasText: primary })
+  const row = page.getByRole("group", { name: new RegExp(primary) })
   const before = await (await page.request.get("/api/workspace")).json()
   const writes: string[] = []
   page.on("request", (r) => {
     if (r.method() !== "GET") writes.push(new URL(r.url()).pathname)
   })
-  await page.goto("/")
-  await page.getByRole("button", { name: "Builder", exact: true }).click()
   const choice = page.getByRole("combobox", { name: "Copy size" })
   const box = page.getByRole("region", { name: "Copy size example" })
+  const rows = box.getByRole("row").filter({ has: page.getByRole("rowheader") })
+  const firstView = async () => {
+    await page.evaluate(() => document.fonts.ready)
+    return rows.evaluateAll(
+      (items) =>
+        items.length === 2 &&
+        items.every((el) => {
+          const r = el.getBoundingClientRect()
+          if (
+            r.width <= 0 ||
+            r.height <= 0 ||
+            r.top + scrollY < 0 ||
+            r.bottom + scrollY > innerHeight ||
+            r.left < 0 ||
+            r.right > innerWidth
+          )
+            return false
+          for (
+            let node: Element | null = el;
+            node && node !== document.body;
+            node = node.parentElement
+          ) {
+            const bounds = node.getBoundingClientRect(),
+              style = getComputedStyle(node)
+            if (
+              style.overflowX !== "visible" &&
+              (node.scrollWidth > node.clientWidth + 1 || node.scrollLeft !== 0)
+            )
+              return false
+            if (
+              style.overflowY !== "visible" &&
+              (bounds.top > r.top + 1 || bounds.bottom < r.bottom - 1 || node.scrollTop !== 0)
+            )
+              return false
+          }
+          return el.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+        })
+    )
+  }
   for (const [width, height] of [
     [1280, 720],
     [390, 844],
   ]) {
     await page.setViewportSize({ width, height })
-    await choice.click()
-    await page.getByRole("option", { name: "Percentage of trader shares" }).click()
-    await expect(box).toContainText("2.777500 USD")
-    const rows = box.getByRole("row").filter({ has: page.getByRole("rowheader") })
+    await page.emulateMedia({ colorScheme: width === 390 ? "dark" : "light" })
+    await page.goto("/")
+    if (width === 390) await page.getByRole("button", { name: /Workspace menu/ }).click()
+    await page.getByRole("button", { name: "Builder", exact: true }).click()
+    await expect(page.getByRole("heading", { name: "Strategy Builder" })).toBeInViewport()
     await expect(rows).toHaveCount(2)
+    expect(await page.evaluate(() => window.scrollY)).toBe(0)
+    expect(await firstView()).toBe(true)
+    await expect(rows).toHaveText([
+      /9 shares.*9[.]90 shares.*Would copy.*4[.]999500 USD/s,
+      /11 shares.*9[.]90 shares.*Would copy.*4[.]999500 USD/s,
+    ])
+    const selected = page.getByRole("group", { name: /78f23215-80e1-4ad3-9bc5-b17b5d994600/ })
+    await selected.getByRole("button", { name: "Duplicate" }).click()
+    await page.getByLabel("Draft name").fill("Morning trades")
+    await page.locator("#budget").fill("50.00")
+    await page.locator("#entry").fill("5.00")
+    await choice.press("Enter")
+    await page.getByRole("option", { name: "Percentage of trader shares" }).press("Enter")
+    await expect(box).toContainText("2.777500 USD")
+    await expect(rows).toHaveCount(2)
+    expect(await firstView()).toBe(true)
+    await expect(rows.last()).toBeInViewport({ ratio: 1 })
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await expect(page.getByRole("banner")).toBeInViewport()
+    await expect(choice).toBeInViewport({ ratio: 1 })
+    await expect(page.getByRole("heading", { name: "Copy settings" })).toBeInViewport()
     const valid = async () =>
       rows.evaluateAll((items) => {
         const expected = [
-          [
-            "9 shares",
-            "4.50 USD",
-            "4.50 shares",
-            "Would skip",
-            "0 USD debit",
-            "rounded size below market minimum",
-          ],
+          ["9 shares", "4.50 USD", "4.50 shares", "Would skip", "0 USD", "Below 5 shares"],
           [
             "11 shares",
             "5.50 USD",
             "5.50 shares",
             "Would copy",
-            "2.777500 USD debit",
+            "2.777500 USD",
             "0.027500 USD fee",
           ],
         ]
         return (
           items.length === expected.length &&
-          items.every((row, index) => {
-            const cells = [...row.querySelectorAll("th,td")].map((cell) =>
-              (cell as HTMLElement).innerText.replace(/\s+/g, " ").trim()
-            )
-            const [leader, cost, target, effect, debit, reason] = expected[index]
+          items.every((row, i) => {
+            const [leader, cost, target, effect, debit, reason] = expected[i]
+            const header = (
+              row.querySelector("th,[role=rowheader]") as HTMLElement
+            )?.innerText.replace(/\s+/g, " ")
+            const content = (row as HTMLElement).innerText.replace(/\s+/g, " ")
+            const words = content.split(" ")
             return (
-              cells.length === 3 &&
-              cells[0].includes(leader) &&
-              cells[0].includes(cost) &&
-              cells[1].includes(target) &&
-              [effect, debit, reason].every((value) => cells[2].includes(value))
+              header?.includes(leader) &&
+              header.includes(cost) &&
+              content.includes(target) &&
+              content.includes(effect) &&
+              words.includes(debit.split(" ")[0]) &&
+              content.includes(debit) &&
+              content.includes(reason)
             )
           })
         )
       })
     expect(await valid()).toBe(true)
-    const swap = async (index: number) =>
-      rows.evaluateAll((items, n) => {
-        const [a, b] = items.map((r) => r.querySelectorAll("td:last-child > div > span")[n])
-        const marker = document.createTextNode("")
-        a.replaceWith(marker)
-        b.replaceWith(a)
-        marker.replaceWith(b)
-      }, index)
-    for (const index of [0, 1]) {
-      await swap(index)
+    expect(
+      await rows.evaluateAll((items) =>
+        items.every((row) => {
+          const r = row.getBoundingClientRect()
+          return [r.left + 4, r.right - 4].every((x) =>
+            [r.top + 4, r.bottom - 4].every((y) => row.contains(document.elementFromPoint(x, y)))
+          )
+        })
+      )
+    ).toBe(true)
+    await box.evaluate((el) => (el.style.paddingTop = "100vh"))
+    expect(await firstView()).toBe(false)
+    await box.evaluate((el) => el.style.removeProperty("padding-top"))
+    expect(await firstView()).toBe(true)
+    for (const [a, b] of [
+      ["Would skip", "Would copy"],
+      ["0", "2.777500"],
+    ]) {
+      const swap = async () =>
+        box.evaluate(
+          (el, [a, b]) => {
+            const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+            const pair = new Map<string, Node>()
+            for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+              if (node.textContent === a || node.textContent === b) pair.set(node.textContent, node)
+            }
+            pair.get(a)!.textContent = b
+            pair.get(b)!.textContent = a
+          },
+          [a, b]
+        )
+      await swap()
       expect(await valid()).toBe(false)
-      await swap(index)
+      await swap()
       expect(await valid()).toBe(true)
     }
+    await box.getByRole("button", { name: "Cost details" }).click()
+    await expect(box).toContainText("2.272500 USD")
+    await box.getByRole("button", { name: "Cost details" }).click()
     await choice.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 98))
-    await expect(box).toBeInViewport({ ratio: 1 })
+    await expect(rows.last()).toBeInViewport({ ratio: 1 })
     await expect(choice).toBeInViewport({ ratio: 1 })
     if (width === 390) {
       await page.evaluate(() => (document.documentElement.style.fontSize = "200%"))
@@ -3163,7 +3244,7 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
     await page.getByRole("combobox", { name: label, exact: true }).click()
     await page.getByRole("option", { name, exact: true }).click()
   }
-  const row = (id: string) => page.locator("#saved-drafts > div").filter({ hasText: id })
+  const row = (id: string) => page.getByRole("group", { name: new RegExp(id) })
   const cases = [
     ["Percentage of trader shares", "11", "5.50", "2.777500", "0.027500"],
     ["1:1 share target", "9", "9.00", "4.545000", "0.045000"],
@@ -3300,7 +3381,8 @@ test("Live review keeps the selected wallet through a competing edit and a missi
     for (const n of [0, 1]) {
       const row = draft(page, n)
       await expect(row.getByRole("heading")).toHaveText("Partner · revision 1")
-      await expect(row).toContainText("10.00 USD · 2.02 USD per entry")
+      await expect(row).toContainText("10.00 USD")
+      await expect(row).toContainText("Max 2.02 USD per buy")
       await expect(row.locator("code").filter({ hasText: partner(n) })).toBeVisible()
       await expect(row).not.toContainText(partner(1 - n))
       await expect(row).toHaveAccessibleName(

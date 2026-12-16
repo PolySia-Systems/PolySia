@@ -21,7 +21,9 @@ def document():
         "actions": diagnostics.ACTIONS,
         "scan_interval_ms": shadow_store.POLL_INTERVAL_MS,
     }
+    initial = {key: discovery_schema.DEFAULT_PREFERENCES[key] for key in ("budget_usd", "entry_usd", "policy")}
     schema["x-shadow-entry"] = {
+        "initial_example": preview.illustrate(dict(initial, sizing={"mode": "fixed"})),
         "reviews": {key: preview.rules(key) for key in preview.EXIT_RULES},
         "independent_fee_model": shadow_store.FEE_MODEL,
         "independent_settlement_model": shadow_store.SETTLEMENT_MODEL,

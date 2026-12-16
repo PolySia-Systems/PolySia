@@ -85,15 +85,19 @@ export const shadowTasks = {
       await expect(page.getByRole("heading", { level: 1, name: "Strategy Builder" })).toBeVisible()
       expect(await usable()).toBe(false)
       await page
-        .locator("#saved-drafts [hidden]")
-        .filter({ hasText: id })
+        .getByRole("group", { name: new RegExp(id), includeHidden: true })
         .evaluate((el) => el.removeAttribute("hidden"))
       expect(await usable()).toBe(true)
       await live.press("Enter")
       const proposal = page.getByRole("region", { name: "Live review" })
       await expect(proposal).toContainText(id)
       await expect(proposal).toContainText("0 USD authorized")
-      await expect(proposal).toContainText("4.00 USD per entry, 6.00 USD total")
+      await expect(proposal.getByText("Draft budget", { exact: true }).locator("+ dd")).toHaveText(
+        "6.00 USD"
+      )
+      await expect(proposal.getByText("Max per buy", { exact: true }).locator("+ dd")).toHaveText(
+        "4.00 USD"
+      )
       await proposal.getByRole("button", { name: "Back to saved drafts" }).press("Enter")
       await expect(live).toBeFocused()
     },

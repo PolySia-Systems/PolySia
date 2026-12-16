@@ -7,7 +7,7 @@ import {
   activate as callActivate,
   run as callRun,
 } from "@/generated/api/sdk.gen"
-import { reviewRules } from "@/domain/strategy"
+import { initialExample, reviewRules } from "@/domain/strategy"
 import { verifiedCapacity, verifiedRun } from "@/domain/run"
 import { identical } from "@/platform/transport/values"
 import { validDecision, validFee } from "@/domain/decision"
@@ -149,6 +149,10 @@ export async function inspectActivation(saved: Saved, id: string) {
   )
     throw new ReadError("The simulation does not match the saved terms.")
   return result
+}
+
+export function initialFor(plan?: import("@/generated/api/types.gen").EntryExample) {
+  return plan && identical(plan, initialExample.plan) ? initialExample : undefined
 }
 
 export async function example(

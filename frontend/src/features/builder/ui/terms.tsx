@@ -1,8 +1,33 @@
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { RuleSummary } from "./rules"
 import { formatDecimal } from "@/financial/decimal"
-import { reviewRules, sizeLabel } from "@/domain/strategy"
+import { policies, reviewRules, sizeLabel } from "@/domain/strategy"
 import type { Draft } from "@/domain/strategy"
+
+export function DraftSummary({
+  draft,
+  mode = "draft",
+}: {
+  draft: Draft
+  mode?: "draft" | "live" | "shadow"
+}) {
+  return (
+    <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5 border-y py-3 [&>dt]:text-muted-foreground [&>dd]:font-medium [&>dd]:text-end tabular-nums">
+      <dt>{mode === "live" ? "Draft budget" : "Budget"}</dt>
+      <dd>
+        <strong className={mode === "draft" ? "text-xl font-semibold tracking-tight" : ""}>
+          {draft.budget_usd || "—"} {mode === "shadow" ? "simulated USD" : "USD"}
+        </strong>
+      </dd>
+      <dt>Max per buy</dt>
+      <dd>{draft.entry_usd || "—"} USD</dd>
+      <dt>Copy size</dt>
+      <dd>{sizeLabel(draft.sizing)}</dd>
+      <dt>Exit</dt>
+      <dd>{draft.rules?.fraction_sold ? "Follow fraction sold" : policies[draft.policy]}</dd>
+    </dl>
+  )
+}
 
 export function Terms({ draft, identified = false }: { draft: Draft; identified?: boolean }) {
   const rule = reviewRules[draft.policy]

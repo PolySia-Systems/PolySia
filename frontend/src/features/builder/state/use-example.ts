@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { example } from "../data/requests"
+import { example, initialFor } from "../data/requests"
 
 export function useExample(plan?: Parameters<typeof example>[0]) {
   const key = JSON.stringify(plan)
@@ -11,6 +11,7 @@ export function useExample(plan?: Parameters<typeof example>[0]) {
   }, [key])
   const result = useQuery({
     queryKey: ["entry-example", plan],
+    initialData: initialFor(plan),
     enabled: !!plan && key === ready,
     queryFn: ({ signal }) => example(plan!, signal),
     staleTime: Infinity,

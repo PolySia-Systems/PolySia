@@ -1803,7 +1803,7 @@ for (const [count, per] of [
     await page.goto("/?tool=builder")
     const links = page.locator("[id^='linked-']")
     await expect(links).toHaveCount(count)
-    const row = page.locator("#saved-drafts > div").filter({ hasText: data.drafts[1].id })
+    const row = page.getByRole("group", { name: new RegExp(data.drafts[1].id) })
     await row.getByText("Reopen").click()
     await page.getByLabel("Draft name").fill("Unsaved benchmark")
     await row.getByText("All linked runs (" + per + ")").click()

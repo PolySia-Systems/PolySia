@@ -1,13 +1,14 @@
-import { WalletAddress } from "@/financial/identity"
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
+import { Identity, WalletAddress } from "@/financial/identity"
 import { formatDecimal } from "@/financial/decimal"
 import { Card } from "@/components/ui/card"
-import { Terms } from "./terms"
-import { ArrowRight, Play } from "lucide-react"
+import { DraftSummary, Terms } from "./terms"
+import { ArrowRight, Play, LockKeyhole, FlaskConical } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import type { Activation } from "../state/use-activation"
 import type { BuilderState } from "../state/use-builder"
-import { policies, sameDraftInput } from "@/domain/strategy"
+import { reviewRules, policies, sameDraftInput } from "@/domain/strategy"
 
 export function ActivationReview({
   action,
@@ -54,13 +55,45 @@ export function ActivationReview({
           Review no longer verified. Check the current saved draft and linked simulations before
           starting a new review. Your edits are still here.
         </Alert>
-        <Button variant="ghost" disabled={action.busy} onClick={action.close}>
+        <Button variant="default" disabled={action.busy} onClick={action.close}>
           Cancel
         </Button>
       </Card>
     )
   }
-  if (step.kind === "live")
+  const supplied =
+    !!saved.rules || saved.sizing?.mode === "percentage" || saved.sizing?.mode === "mirror"
+  const live = step.kind === "live"
+  const Badge = live ? LockKeyhole : FlaskConical
+  const heading = (
+    <>
+      <div className="flex items-center justify-between gap-2 flex-wrap border-b pb-3">
+        <h2 className="flex items-center gap-2">
+          <Badge aria-hidden className={live ? "text-warning" : "text-primary"} />
+          {title}
+        </h2>
+        <span className={live ? "text-warning font-semibold" : "text-primary font-semibold"}>
+          {live ? "Live disabled" : "Simulation only"}
+        </span>
+      </div>
+      <h3>
+        {saved.name} · Revision {saved.revision}
+      </h3>
+      <div>
+        <Identity
+          compact
+          row={
+            editor.byAddress.get(saved.address) ?? { name: saved.address, address: saved.address }
+          }
+        />
+        <WalletAddress address={saved.address} />
+        <p className="text-caption text-muted-foreground">
+          Draft <code className="select-all">{saved.id}</code>
+        </p>
+      </div>
+    </>
+  )
+  if (live)
     return (
       <Card
         as="section"
@@ -68,28 +101,21 @@ export function ActivationReview({
         aria-label={title}
         className="p-5 grid gap-3 text-sm wrap-anywhere"
       >
-        <p className="text-warning font-medium">{mode} disabled · No trading authorization</p>
-        <h2>
-          {saved.name} · Revision {saved.revision}
-        </h2>
-        <WalletAddress address={saved.address} />
-        <p className="text-xl tabular-nums font-semibold">0 USD authorized</p>
-        <p>
-          Real orders are unavailable on this installation. No trading permission or funds are
-          attached. Shadow stays unchanged.
-        </p>
-        <p>
-          Draft maximum · {formatDecimal(saved.entry_usd)} USD per entry,{" "}
-          {formatDecimal(saved.budget_usd)} USD total.
-        </p>
+        {heading}
+        <div>
+          <p className="text-2xl tabular-nums font-semibold tracking-tight">0 USD authorized</p>
+          <p>No trading authorization. Real orders are unavailable here. Shadow stays unchanged.</p>
+        </div>
+        <DraftSummary draft={saved} mode="live" />
         <Button onClick={action.close}>Back to saved drafts</Button>
-        <code>{saved.id}</code>
-        <p>Saved simulation assumptions</p>
-        <Terms draft={saved} identified />
+        <Collapsible>
+          <CollapsibleTrigger>Saved simulation assumptions</CollapsibleTrigger>
+          <CollapsibleContent>
+            <Terms draft={saved} identified />
+          </CollapsibleContent>
+        </Collapsible>
       </Card>
     )
-  const supplied =
-    !!saved.rules || saved.sizing?.mode === "percentage" || saved.sizing?.mode === "mirror"
   return (
     <Card
       as="section"
@@ -97,20 +123,17 @@ export function ActivationReview({
       aria-label={title}
       className="p-5 grid gap-3 text-sm wrap-anywhere"
     >
-      <p className="text-primary font-medium">Independent {mode} · Simulation only</p>
-      <h2>
-        {saved.name} · Saved revision {saved.revision}
-      </h2>
-      <p>
-        {formatDecimal(saved.budget_usd)} simulated USD · {formatDecimal(saved.entry_usd)} USD per
-        entry · {policies[saved.policy]}
-      </p>
-      <div className="text-caption text-muted-foreground">
-        <WalletAddress address={saved.address} />
+      {heading}
+      <div>
+        <p className="text-2xl tabular-nums font-semibold tracking-tight">
+          {formatDecimal(saved.budget_usd)} simulated USD
+        </p>
         <p>
-          Draft <bdi>{saved.id}</bdi>
+          Independent Shadow · No real funds. Fee {Number(reviewRules[saved.policy].fee_rate) * 100}
+          % of gross.
         </p>
       </div>
+      <DraftSummary draft={saved} mode="shadow" />
       {action.error && <Alert>{action.error.message}</Alert>}
       {step.kind === "review" && (
         <>
@@ -127,7 +150,6 @@ export function ActivationReview({
               )}
             </Alert>
           )}
-          <Terms draft={saved} identified />
           {supplied ? (
             <Alert>
               Public activity cannot verify all required action and market facts. Use supplied
@@ -141,14 +163,28 @@ export function ActivationReview({
             </p>
           )}
           <div className="flex flex-wrap gap-2">
-            <Button disabled={action.busy || supplied} onClick={action.proceed}>
+            <Button
+              variant={supplied ? "outline" : "default"}
+              disabled={action.busy || supplied}
+              onClick={action.proceed}
+            >
               <Play aria-hidden />
               {exists ? "Find existing simulation" : "Create Shadow simulation"}
             </Button>
-            <Button variant="ghost" disabled={action.busy} onClick={action.close}>
+            <Button
+              variant={supplied ? "default" : "ghost"}
+              disabled={action.busy}
+              onClick={action.close}
+            >
               Cancel
             </Button>
           </div>
+          <Collapsible>
+            <CollapsibleTrigger>Simulation terms and risks</CollapsibleTrigger>
+            <CollapsibleContent>
+              <Terms draft={saved} identified />
+            </CollapsibleContent>
+          </Collapsible>
         </>
       )}
       {step.kind === "checking" && <p role="status">Checking the linked simulation…</p>}

@@ -1,3 +1,4 @@
+import { WalletAddress } from "@/financial/identity"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { Button } from "@/components/ui/button"
@@ -64,9 +65,14 @@ function Lookup({ draft }: { draft: Saved }) {
 
 export function SaveHistory({ draft }: { draft: Saved }) {
   return (
-    <Collapsible>
+    <Collapsible className="ms-auto data-[open]:basis-full">
       <CollapsibleTrigger>Check earlier saves</CollapsibleTrigger>
       <CollapsibleContent>
+        <p>
+          Draft <code className="select-all">{draft.id}</code>
+        </p>
+        <WalletAddress address={draft.address} />
+        <p>After a lost reply, check the ID and revision before retrying.</p>
         <Lookup draft={draft} key={draft.revision} />
       </CollapsibleContent>
     </Collapsible>

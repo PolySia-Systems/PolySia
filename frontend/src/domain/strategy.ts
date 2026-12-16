@@ -6,6 +6,8 @@ function options<T extends string>(keys: string[], labels: Record<T, string>) {
   return Object.fromEntries(keys.map((key) => [key, labels[key as T]])) as Record<T, string>
 }
 export const reviewRules = rules.reviews
+export const initialExample =
+  rules.initial_example as import("@/generated/api/types.gen").EntryIllustration
 // The server owns acceptance and all calculations.
 export type Plan = Pick<
   import("@/generated/api/types.gen").DraftResponse,

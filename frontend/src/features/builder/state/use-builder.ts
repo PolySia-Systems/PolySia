@@ -1,8 +1,16 @@
+import { shortAddress } from "@/domain/wallet"
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { workspaceQuery, type ResearchWorkspace } from "@/platform/workspace/query"
 import { useAction, useProtect } from "@/platform/workspace/action"
-import { amounts, sameDraftInput, type Draft, type Plan } from "@/domain/strategy"
+import {
+  initialExample,
+  samePlan,
+  amounts,
+  sameDraftInput,
+  type Draft,
+  type Plan,
+} from "@/domain/strategy"
 import type { Target } from "@/domain/target"
 import { assess, describe, type Proposal, type Saved, type Assessment } from "../data/requests"
 import { useDraftSave } from "./use-draft-save"
@@ -48,7 +56,19 @@ export function edit({
 function selectRecords(w: ResearchWorkspace) {
   const links: Record<string, ResearchWorkspace["linked_runs"]> = {}
   for (const link of w.linked_runs) (links[link.draft_id] ??= []).push(link)
+  const byAddress = new Map(
+    w.selections.filter((s) => s.family === "predictions").map((w) => [w.address, w])
+  )
+  const short = new Map<string, string>()
+  const collisions = new Set<string>()
+  for (const address of byAddress.keys()) {
+    const label = shortAddress(address)
+    if (short.has(label)) collisions.add(label)
+    short.set(label, address)
+  }
   return {
+    byAddress,
+    ambiguous: (address: string) => collisions.has(shortAddress(address)),
     drafts: w.drafts,
     links,
     preferences: w.preferences,
@@ -67,7 +87,7 @@ function selectRecords(w: ResearchWorkspace) {
 const fields = ["name", "sizing", "rules", "budget_usd", "entry_usd", "policy", "address"] as const
 export function useBuilder(request?: Target) {
   const records = useQuery({ ...workspaceQuery, select: selectRecords })
-  const { preferences, wallets, drafts, links } = records.data!
+  const { preferences, wallets, drafts, links, byAddress, ambiguous } = records.data!
   const [base, setBase] = useState(() => blank(preferences))
   const [input, setInput] = useState<Draft>(base)
   const [percentage, rememberPercentage] = useState("50")
@@ -90,7 +110,8 @@ export function useBuilder(request?: Target) {
       /[1-9]/.test(sizing.percent ?? ""))
   const plan = amounts(input)
   const [requested, showExample] = useState(false)
-  const exampleVisible = requested || !!sizing || !!input.rules
+  const exampleVisible =
+    requested || !!sizing || !!input.rules || (!!plan && samePlan(plan, initialExample.plan))
   const example = useExample(
     exampleVisible && plan && validSize
       ? {
@@ -247,6 +268,8 @@ export function useBuilder(request?: Target) {
     percentage,
     selected,
     preferences,
+    byAddress,
+    ambiguous,
     wallets,
     drafts,
     links,

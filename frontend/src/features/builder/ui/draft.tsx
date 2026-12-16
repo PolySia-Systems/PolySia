@@ -1,13 +1,13 @@
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { formatDecimal } from "@/financial/decimal"
-import { Terms } from "./terms"
+import { DraftSummary, Terms } from "./terms"
 import { useLayoutEffect, useRef } from "react"
 import { Button } from "@/components/ui/button"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
 import { Card } from "@/components/ui/card"
-import { WalletAddress } from "@/financial/identity"
+import { Identity, WalletAddress } from "@/financial/identity"
 import { policies, sizeLabel } from "@/domain/strategy"
 import { FileCheck2, FileText, Save } from "lucide-react"
 import type { BuilderState } from "../state/use-builder"
@@ -36,25 +36,25 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
     else if (!receipt && (base !== prior.base || prior.discard)) name.current?.focus()
   }, [base, discard, receipt])
   return (
-    <Card className="p-6 @max-[36rem]:p-4 gap-4 wrap-anywhere">
+    <Card className="p-5 @max-[36rem]:p-4 gap-2 wrap-anywhere">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2>{input.revision ? "Edit inactive draft" : "New inactive draft"}</h2>
         <FileText aria-hidden className="text-muted-foreground" />
       </div>
       {input.address ? (
         <div>
-          <p className="text-muted-foreground">
-            Predictions wallet{!s.selected ? " · unsaved" : ""}
-          </p>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <Identity compact row={s.selected ?? { address: input.address, name: input.address }} />
+            {s.addresses.includes(input.address) && (
+              <Button
+                variant="ghost"
+                onClick={() => document.getElementById("pick-" + input.address)?.focus()}
+              >
+                Back to selected wallet
+              </Button>
+            )}
+          </div>
           <WalletAddress address={input.address} />
-          {s.addresses.includes(input.address) && (
-            <Button
-              variant="ghost"
-              onClick={() => document.getElementById("pick-" + input.address)?.focus()}
-            >
-              Back to selected wallet
-            </Button>
-          )}
           {!s.selected && (
             <p className="text-warning">
               Review and save this wallet’s standing in Discovery to enable saving.
@@ -73,7 +73,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
           document.getElementById("preview-answer")?.focus()
         }}
       >
-        <FieldGroup>
+        <FieldGroup className="gap-3">
           <Field>
             <FieldLabel htmlFor="draft-name">Draft name</FieldLabel>
             <Input
@@ -103,18 +103,13 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
               <code className="text-xs">{current.address}</code>
             </div>
           )}
-          {!receipt && (
-            <p>
-              Requested · {sizeLabel(input.sizing)} · {input.budget_usd || "—"} USD total · Max{" "}
-              {input.entry_usd || "—"} USD per entry · {policies[input.policy]}
-            </p>
-          )}
+          {!receipt && <DraftSummary draft={input} />}
           <Button variant={canPreview ? "default" : "outline"} type="submit" disabled={!canPreview}>
             {s.previewing ? "Preparing preview…" : "Preview draft"}
           </Button>
         </FieldGroup>
       </form>
-      <div id="preview-answer" tabIndex={-1} aria-live="polite">
+      <div id="preview-answer" className="empty:hidden" tabIndex={-1} aria-live="polite">
         {s.previewing && <p>Preparing server preview…</p>}
         {s.previewError && <Alert>{s.previewError.message}</Alert>}
         {proposal && (
@@ -172,7 +167,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
           )}
         </Alert>
       )}
-      <div ref={answer} id="draft-answer" className="grid gap-3 empty:-mb-4" tabIndex={-1}>
+      <div ref={answer} id="draft-answer" className="grid gap-3 empty:hidden" tabIndex={-1}>
         {s.effects.error && <Alert>{s.effects.error.message} Your input is retained.</Alert>}
         {s.effects.notice && <Alert>{s.effects.notice}</Alert>}
         {(s.effects.saving || s.message) && (
@@ -256,8 +251,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
         Save inactive draft
       </Button>
       <p className="text-caption text-muted-foreground">
-        Saving stores this plan only. No account, order or run is created. The entire allocated
-        stake would be at risk.
+        Saving starts no run or order. The full budget would be at risk if traded.
       </p>
       {s.dirty && (
         <Button disabled={s.busy} variant="ghost" onClick={() => s.open(current)}>

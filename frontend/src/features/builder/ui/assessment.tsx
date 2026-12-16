@@ -26,31 +26,39 @@ export function Assessment({ state: s }: { state: BuilderState }) {
   const capacity = data?.entry_capacity
   return (
     <section className="min-w-0 grid gap-5">
-      <Card className="p-6 @max-[36rem]:p-4 gap-5">
-        <div>
-          <h2>What can your budget cover?</h2>
-          <p className="mt-1 text-muted-foreground">
-            Sample recent Predictions buys for up to three wallets, in your selection order.
-          </p>
-        </div>
-        <div className="text-sm space-y-2 wrap-anywhere">
-          <h3>Assessing · {s.single ? "One wallet" : (s.request?.origin ?? "Choose a wallet")}</h3>
-          {addresses.map((a, i) => (
-            <code className="block text-xs" key={a}>
-              {i + 1}. {a}
-            </code>
-          ))}
-          {s.single && s.request && (
-            <Button variant="outline" onClick={s.useComparison}>
-              Return to {s.request.origin.toLowerCase()} · {s.request.picks.length}
-            </Button>
-          )}
-          {!s.single && input.address && (
-            <Button variant="outline" onClick={s.useDraftWallet}>
-              Assess draft wallet only
-            </Button>
+      <Card className="p-5 @max-[36rem]:p-4 gap-3 @container">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <h2>Copy settings</h2>
+          {s.single ? (
+            <Identity compact row={s.selected ?? { name: s.single, address: s.single }} />
+          ) : s.request ? (
+            <h3>Assessing · {s.request.origin}</h3>
+          ) : (
+            <span className="text-muted-foreground">No wallet selected</span>
           )}
         </div>
+        {s.single && s.ambiguous(s.single) && (
+          <code className="text-xs text-end wrap-anywhere select-all">{s.single}</code>
+        )}
+        {!s.single && !!addresses.length && (
+          <div className="text-sm space-y-2 wrap-anywhere">
+            {addresses.map((a, i) => (
+              <code className="block text-xs" key={a}>
+                {i + 1}. {a}
+              </code>
+            ))}
+            {!!input.address && (
+              <Button variant="outline" onClick={s.useDraftWallet}>
+                Assess draft wallet only
+              </Button>
+            )}
+          </div>
+        )}
+        {s.single && s.request && (
+          <Button variant="outline" onClick={s.useComparison}>
+            Return to {s.request.origin.toLowerCase()} · {s.request.picks.length}
+          </Button>
+        )}
         <form
           onSubmit={(event) => {
             event.preventDefault()
@@ -58,8 +66,8 @@ export function Assessment({ state: s }: { state: BuilderState }) {
             document.getElementById("assessment-answer")?.focus()
           }}
         >
-          <FieldGroup>
-            <div className="grid gap-3 grid-cols-2 @max-[28rem]:grid-cols-1">
+          <FieldGroup className="gap-3">
+            <div className="grid gap-3 grid-cols-2 @max-[19rem]:grid-cols-1">
               <Field data-invalid={!s.plan}>
                 <FieldLabel htmlFor="budget">Total budget · USD</FieldLabel>
                 <Input
@@ -76,7 +84,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
               </Field>
               <Field data-invalid={!s.plan}>
                 <FieldLabel htmlFor="entry">
-                  {s.fixed ? "Per entry · USD" : "Maximum per entry · USD"}
+                  {s.fixed ? "Per entry · USD" : "Max per buy · USD"}
                 </FieldLabel>
                 <Input
                   id="entry"
@@ -128,8 +136,14 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                 inside the budget.
               </Alert>
             )}
-            <div className="flex items-center flex-wrap gap-3">
+            <div className="border-t pt-4 grid gap-2">
+              <h3>What can your budget cover?</h3>
+              <p className="text-muted-foreground">
+                Sample recent Predictions buys for up to three wallets, in your selection order.
+              </p>
               <Button
+                variant="outline"
+                className="justify-self-start"
                 type="submit"
                 disabled={!s.fixed || !s.plan || !addresses.length || s.locked || s.different}
               >
