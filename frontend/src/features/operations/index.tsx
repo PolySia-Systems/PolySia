@@ -21,6 +21,8 @@ export default function Operations({
   const slots = s.slots.data
   const verified = !!slots && s.holderList === slots
   const checkProgress = !!s.unconfirmed?.length
+  const inspect = (h: NonNullable<typeof slots>["holders"][number]) =>
+    h.mode === "independent" ? openRun(h.target) : openShared(h.target)
   const release = s.notice.data?.phase
   const incident =
     release === "failed" || release === "rollback_failed" || release === "rolling_back"
@@ -52,9 +54,9 @@ export default function Operations({
             Operations · {health?.environment ?? "Workspace unknown"}
           </p>
           <h1>{issue}</h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Worker progress unknown here. Check scans separately.
-          </p>
+          {!checkProgress && (
+            <p className="text-sm text-muted-foreground mt-1">Check worker scans separately.</p>
+          )}
         </div>
         <Button
           variant="outline"
@@ -77,10 +79,18 @@ export default function Operations({
       )}
       {checkProgress && (
         <Alert>
-          {s.unconfirmed?.length} supervised{" "}
-          {s.unconfirmed?.length === 1 ? "account has" : "accounts have"} no recent poll on record.
-          New activity may be missing. Inspect the affected journal and check the worker privately.
-          A pause can leave reading enabled.
+          <p>No recent poll confirmed. New activity may be missing.</p>
+          {s.unconfirmed?.map((h) => (
+            <Button
+              variant="outline"
+              key={h.target}
+              id={"row-" + h.target}
+              onClick={() => inspect(h)}
+            >
+              Inspect {h.mode === "independent" ? "Independent" : "Shared"} activity
+              {s.unconfirmed!.length > 1 ? " · " + h.target : ""}
+            </Button>
+          ))}
         </Alert>
       )}
       {s.moved && (
@@ -147,25 +157,22 @@ export default function Operations({
                   <Button
                     variant="record"
                     key={h.target}
-                    id={"row-" + h.target}
-
-                    onClick={() =>
-                      h.mode === "independent" ? openRun(h.target) : openShared(h.target)
-                    }
+                    id={s.unconfirmed?.includes(h) ? undefined : "row-" + h.target}
+                    onClick={() => inspect(h)}
                   >
                     <strong>
                       {h.mode === "independent" ? "Independent Shadow" : "Shared Forward"} ·{" "}
-                      {h.slots} {h.slots === 1 ? "reader" : "readers"}
+                      {h.slots}&nbsp;{h.slots === 1 ? "reader" : "readers"}
                     </strong>
                     <span>{h.target}</span>
-                    {s.unconfirmed?.includes(h) && (
-                      <strong>
-                        {h.last_poll_ms === null
-                          ? "No recorded poll"
-                          : "Check the gap since this poll"}
-                      </strong>
+                    {h.last_poll_ms === null ? (
+                      <strong>Awaiting first recorded poll</strong>
+                    ) : (
+                      <span>
+                        {s.unconfirmed?.includes(h) ? "Check the gap since" : "Last poll ·"}{" "}
+                        {utc(h.last_poll_ms)}
+                      </span>
                     )}
-                    <span>Last poll · {h.last_poll_ms ? utc(h.last_poll_ms) : "Unknown"}</span>
                   </Button>
                 ))}
               </>
@@ -176,7 +183,7 @@ export default function Operations({
                   : "Reader occupancy unknown. Refresh status or check the operator console."}
               </p>
             )}
-            <p>Monitoring is a saved instruction. A poll cannot prove current coverage.</p>
+            <p>A monitoring request does not confirm current coverage.</p>
             <details>
               <summary className="cursor-pointer min-h-target py-3">
                 Check worker progress privately

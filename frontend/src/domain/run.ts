@@ -1,5 +1,5 @@
 import rules from "@/generated/entry.json"
-import type { EntryCapacityV1Schema, RunResponse } from "@/generated/api/types.gen"
+import type { EntryCapacityV1Schema, Match, RunResponse } from "@/generated/api/types.gen"
 import { exact } from "./strategy"
 
 export function verifiedCapacity(
@@ -59,4 +59,13 @@ export function verifiedRun(run: RunResponse, lifetimeIntents?: number) {
     capacity.remaining_approvals <= limit &&
     verifiedCapacity(capacity, run.spendable_usd, config.entry, limit - used, hold)
   )
+}
+
+export function matchLabel(result: Match) {
+  if (result.status === "FILLED") return "Filled"
+  return result.fills.length ? "Partially filled · remainder canceled" : "Canceled without a fill"
+}
+
+export function reservationLabel(side: "BUY" | "SELL") {
+  return side === "BUY" ? "Cash reserved" : "Sale approved"
 }

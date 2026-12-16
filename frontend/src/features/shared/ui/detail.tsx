@@ -1,3 +1,4 @@
+import { decisionLabel, memberLabel } from "../model/decision"
 import { WalletAddress } from "@/financial/identity"
 import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
@@ -9,6 +10,7 @@ import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
 import { ReadFailure } from "@/components/controls"
 import {
+  reportCount,
   useJournalWindow,
   ExactEvidence,
   ExportReport,
@@ -106,6 +108,7 @@ export function Detail({
     (_, index) => index + 1
   )
   const { lookup } = controls
+  const label = (key: string) => memberLabel(key, config.members)
   const selected = review?.member ? config.members[review.member] : undefined
   return (
     <div className="grid gap-5 text-sm wrap-anywhere">
@@ -136,7 +139,7 @@ export function Detail({
               ? "Restore hold"
               : forward
                 ? state.supervised
-                  ? "Monitoring enabled"
+                  ? "Monitoring requested"
                   : "Monitoring off"
                 : controls.pending
                   ? "Check interrupted step"
@@ -148,7 +151,9 @@ export function Detail({
           </h2>
           <p>
             {forward
-              ? "Last poll · " + (state.last_poll_ms ? utc(state.last_poll_ms) : "Unknown")
+              ? state.last_poll_ms
+                ? "Last poll · " + utc(state.last_poll_ms)
+                : "No poll on record"
               : "Simulated time · " + utc(state.clock_ms)}
           </p>
           {"asset_cap_usd" in run.request && (
@@ -160,7 +165,7 @@ export function Detail({
       {state.pending && (
         <div>
           <strong>
-            Pending {state.pending.order.side} · {state.pending.member}
+            Pending {state.pending.order.side} · {label(state.pending.member)}
           </strong>
           <ExactEvidence value={state.pending} title="Pending order and reservation" />
         </div>
@@ -181,10 +186,7 @@ export function Detail({
       )}
       {forward ? (
         <div className="grid gap-2">
-          <p>
-            Monitoring shows the saved setting. Check Operations for worker progress. Both members
-            draw from the same cash.
-          </p>
+          <p>Check Operations for worker progress. Both members draw from the same cash.</p>
           <Button
             variant="outline"
             disabled={disabled || paused}
@@ -195,20 +197,23 @@ export function Detail({
           {"observation_coverage" in run && (
             <div className="grid gap-1">
               <p>
-                {run.state.poll_count} completed polls · {run.observation_coverage.partial_receipts}{" "}
-                partial receipts · {run.state.omitted} omitted observations
+                {reportCount(run.state.poll_count, "completed poll")} ·{" "}
+                {reportCount(run.observation_coverage.partial_receipts, "partial receipt")} ·{" "}
+                {reportCount(run.state.omitted, "omitted observation")}
               </p>
               {!!run.observation_coverage.earlier_unknown && (
                 <p>
-                  Earlier coverage unknown for {run.observation_coverage.earlier_unknown} polls.
+                  Earlier coverage unknown for{" "}
+                  {reportCount(run.observation_coverage.earlier_unknown, "poll")}.
                 </p>
               )}
               {Object.entries(run.observation_coverage.wallets).map(
                 ([leader, issue]) =>
                   issue && (
                     <p key={leader}>
-                      Wallet <bdi>{leader}</bdi> · {issue.affected_receipts} affected reads ·{" "}
-                      {issue.last_reason} · {utc(issue.last_ms)}
+                      Wallet <bdi>{leader}</bdi> ·{" "}
+                      {reportCount(issue.affected_receipts, "affected read")} · {issue.last_reason}{" "}
+                      · {utc(issue.last_ms)}
                     </p>
                   )
               )}
@@ -293,26 +298,28 @@ export function Detail({
           return (
             <Card as="section" className="p-5 grid gap-2 min-w-0" key={key}>
               <h2>
-                {m.name} · Frozen revision {m.revision}
+                {m.name} · <span className="text-primary">{label(key)}</span>
               </h2>
-              <p>Member {key}</p>
+              <p>
+                Frozen revision {m.revision} ·{" "}
+                <bdi className="select-all font-mono text-xs text-balance">{key}</bdi>
+              </p>
               <WalletAddress address={m.leader} />
               <p>
-                {policies[m.policy]} · {formatDecimal(m.entry_usd)} USD per buy ·{" "}
-                {formatDecimal(m.budget_usd)} USD budget
+                {policies[m.policy]} · {formatDecimal(m.entry_usd)}&nbsp;USD per buy ·{" "}
+                {formatDecimal(m.budget_usd)}&nbsp;USD budget
               </p>
               <strong>
-                {formatDecimal(member.available_usd)} USD member allowance ·{" "}
+                {formatDecimal(member.available_usd)}&nbsp;USD member allowance ·{" "}
                 {member.paused ? "Paused" : "Entries enabled"}
               </strong>
               {"gap" in member && member.gap && <Alert>Coverage gap. Inspect the journal.</Alert>}
               {Object.entries(member.lots).map(([asset, lot]) => (
                 <div key={asset} className="border-t py-2">
                   <p>
-                    Outcome {asset} · {lot.shares} shares · Cost basis{" "}
-                    {formatDecimal(lot.cost_basis_usd)} USD
+                    Outcome {asset} · {lot.shares}&nbsp;shares · Cost basis{" "}
+                    {formatDecimal(lot.cost_basis_usd)}&nbsp;USD
                   </p>
-                  <p>Condition {lot.condition ?? "unknown"}</p>
                   <ExactEvidence value={lot} title="Payout and settlement evidence" />
                 </div>
               ))}
@@ -321,6 +328,7 @@ export function Detail({
               )}
               <Button
                 variant="outline"
+                aria-label={(member.paused ? "Resume " : "Pause ") + label(key).toLowerCase()}
                 aria-describedby={member.paused && run.resume_blocker ? "resume-" + key : undefined}
                 disabled={disabled || paused || (member.paused && !!run.resume_blocker)}
                 onClick={() => controls.open(member.paused ? "resume" : "pause", key)}
@@ -339,7 +347,8 @@ export function Detail({
           <p>Account {id}</p>
           {selected && (
             <p>
-              {selected.name} · revision {selected.revision} · Member {review.member}
+              {selected.name} · {review.member && label(review.member)} · revision{" "}
+              {selected.revision} · <bdi className="select-all">{review.member}</bdi>
             </p>
           )}
           <p>{descriptions[review.action][1]}</p>
@@ -394,7 +403,7 @@ export function Detail({
               }}
             >
               <summary className="min-h-target cursor-pointer py-3">
-                #{end - index} · {row.kind.replaceAll("_", " ")} · {row.financial_effect} ·{" "}
+                #{end - index} · {decisionLabel(row)} · {row.member && label(row.member) + " · "}
                 {utc(row.booked_ms)}
               </summary>
               {"member" in row && row.member && <p>Member {row.member}</p>}
@@ -402,7 +411,7 @@ export function Detail({
               {row.financial_effect === "match" && (
                 <p>
                   Gross {formatDecimal(row.gross_usd)} · Fee {formatDecimal(row.fee_usd)} · Cash
-                  after {formatDecimal(row.cash_after_usd)} USD
+                  after trade check {formatDecimal(row.cash_after_usd)}&nbsp;USD
                 </p>
               )}
               {row.financial_effect === "reserve" && (

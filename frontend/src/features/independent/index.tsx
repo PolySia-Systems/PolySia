@@ -259,12 +259,12 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
             {config.source === "replay"
               ? "Recorded replay"
               : state.supervised
-                ? "Monitoring enabled"
+                ? "Monitoring requested"
                 : "Monitoring off"}
           </p>
           <p className="mt-1 text-muted-foreground">
             {state.paused ? "Entries paused" : "Entries enabled"} ·{" "}
-            {state.last_poll_ms ? "Last poll " + utc(state.last_poll_ms) : "No poll recorded"}
+            {state.last_poll_ms ? "Last poll " + utc(state.last_poll_ms) : "No poll on record"}
           </p>
         </div>
       </Card>

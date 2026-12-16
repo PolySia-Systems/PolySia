@@ -1,3 +1,4 @@
+import { decisionLabel, memberLabel } from "../model/decision"
 export { usePage, type Browse } from "@/platform/workspace/paging"
 export { useReportOffline } from "@/platform/workspace/reports"
 import { useVerifiedReport } from "@/platform/workspace/reports"
@@ -183,7 +184,9 @@ export function useCommands(run: api.Account, steps: Steps, blocked: boolean) {
     show("")
     const finish = steps.activity.begin(
       id,
-      [input.action, input.member].filter(Boolean).join(" · ")
+      [input.action, input.member && memberLabel(input.member, run.config.members), input.member]
+        .filter(Boolean)
+        .join(" · ")
     )
     let status = ""
     let receipt
@@ -260,7 +263,7 @@ export function useCommands(run: api.Account, steps: Steps, blocked: boolean) {
         (!receipt || receipt.decision === rows[0].kind)
       ) {
         steps.settle(command)
-        show("Step " + command.step_id + " verified · " + rows[0].kind.replaceAll("_", " "))
+        show("Step " + command.step_id + " verified · " + decisionLabel(rows[0]))
         return
       }
       if (!rows.length && receipt?.outcome === "unchanged" && data.finished) {

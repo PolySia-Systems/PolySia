@@ -593,6 +593,7 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   await page.goto("/?tool=operations")
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Check worker progress")
   const holder = page.getByRole("button", { name: new RegExp(target) })
+  await expect(page.getByRole("button", { name: "Inspect Independent activity" })).toBeVisible()
   await expect(holder).toContainText("Check the gap")
   await expect(holder).toContainText("2026-12-14 23:59:30.005 UTC")
   await page.getByText("Check worker progress privately").click()

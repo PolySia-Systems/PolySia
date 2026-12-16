@@ -1,5 +1,5 @@
 import { runs, runExport } from "@/generated/api/sdk.gen"
-import { consistentCash, consistentFlows, utcBounds } from "@/domain/interval"
+import { postedFlows, consistentCash, consistentFlows, utcBounds } from "@/domain/interval"
 import { verifiedRun } from "@/domain/run"
 import { exact } from "@/domain/strategy"
 import { identical } from "@/platform/transport/values"
@@ -90,6 +90,23 @@ export async function report(
   const observation = result.journal.findLast((row) => row.kind === "observed")
   const events = new Map(result.observations.map(({ event }) => [event.id, event]))
   const intents = new Map(result.intents.map((item) => [item.intent.id, item]))
+  if (!("period" in result)) {
+    const posted = postedFlows()
+    for (const row of result.journal) {
+      if (row.kind === "matched") {
+        const order = intents.get(row.evidence.intent_id)?.intent
+        if (!order) throw new ReadError("The matched order is missing.")
+        posted.match(order.side, row.evidence)
+        if (posted.cash(result.config.budget) !== exact(row.evidence.settled_cash_usd))
+          throw new ReadError("The recorded cash after a match is inconsistent.")
+      } else if (row.kind === "modeled_capital_return") posted.returned(row.evidence.amount)
+    }
+    if (
+      posted.sums.fees_usd !== exact(result.state.fees) ||
+      posted.cash(result.config.budget) !== exact(result.state.cash)
+    )
+      throw new ReadError("Cash or fees do not match the recorded activity.")
+  }
   const window = dates && utcBounds(dates)
   const outside = (t: number) =>
     !Number.isSafeInteger(t) || (!!window && (t < window.start || t >= window.end))

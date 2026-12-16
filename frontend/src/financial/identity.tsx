@@ -64,10 +64,14 @@ function AddressCopy({ address }: { address: string }) {
     <div>
       <div className="my-2.5 flex items-center justify-between gap-2">
         <code
-          className="select-all font-mono text-xs text-muted-foreground wrap-anywhere"
+          className="select-all font-mono text-xs text-muted-foreground text-balance wrap-anywhere"
           dir="ltr"
         >
-          {address}
+          {address.match(/.{1,7}/g)?.map((part, i) => (
+            <span className="inline-block" key={i}>
+              {part}
+            </span>
+          ))}
         </code>
         <Button
           variant="ghost"

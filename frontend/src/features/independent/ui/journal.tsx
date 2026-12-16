@@ -1,3 +1,4 @@
+import { matchLabel, reservationLabel } from "@/domain/run"
 import { ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Button } from "@/components/ui/button"
 import { ExactEvidence, useJournalWindow } from "@/financial/report"
@@ -9,11 +10,6 @@ import { useState } from "react"
 import { CircleSlash, ArrowDownLeft, CircleCheck, Eye, CircleDot } from "lucide-react"
 import type { Entry, Report } from "../state/use-report"
 
-function matchLabel(result: Extract<Entry, { kind: "matched" }>["evidence"]["result"]) {
-  if (result.status === "FILLED") return "Filled"
-  return result.fills.length ? "Partially filled · remainder canceled" : "Canceled without a fill"
-}
-
 function summary(row: Entry) {
   switch (row.kind) {
     case "skipped":
@@ -24,7 +20,7 @@ function summary(row: Entry) {
       }
     case "approved":
       return {
-        label: row.evidence.side === "BUY" ? "Cash reserved" : "Sale approved",
+        label: reservationLabel(row.evidence.side),
         detail: formatDecimal(row.evidence.reserve) + " simulated USD",
         Icon: ArrowDownLeft,
       }
@@ -33,9 +29,9 @@ function summary(row: Entry) {
         label: "Order checked",
         detail:
           matchLabel(row.evidence.result) +
-          " · " +
+          " · Cash after trade check " +
           formatDecimal(row.evidence.settled_cash_usd) +
-          " USD cash",
+          "\u00a0USD",
         Icon: CircleCheck,
       }
     case "settlement_disputed":
@@ -85,7 +81,11 @@ function summary(row: Entry) {
         Icon: CircleDot,
       }
     case "subscription_started":
-      return { label: "Monitoring enabled", detail: "Public reading requested", Icon: CircleDot }
+      return {
+        label: "Monitoring requested",
+        detail: "Waiting for evidence of public reads",
+        Icon: CircleDot,
+      }
     case "subscription_stopped":
       return { label: "Monitoring stopped", detail: "Entries paused", Icon: CircleDot }
     case "pause":

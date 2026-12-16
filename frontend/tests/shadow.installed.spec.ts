@@ -20,7 +20,7 @@ async function checkDisconnect(page: Page, shared: boolean) {
   const endpoint = shared ? "/api/joint-report?" : "/api/run-export?"
   const control = page
     .getByRole("button", {
-      name: shared ? /^(Start supervised reading|Pause member)$/ : /^Pause entries$/,
+      name: shared ? /^(Start supervised reading|Pause member .*)$/ : /^Pause entries$/,
     })
     .first()
   await expect(control).toBeEnabled()
@@ -106,7 +106,7 @@ test("saved work, frozen cash decision and both interrupted activations", async 
   expect(writes).toEqual([])
   for (const [id, label, monitor] of [
     [other, "Create Shadow simulation", "Monitoring off"],
-    [primary, "Find existing simulation", "Monitoring enabled"],
+    [primary, "Find existing simulation", "Monitoring requested"],
   ]) {
     await page.route(
       "**/api/preview",
@@ -174,12 +174,33 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   const button = (name: string) => page.getByRole("button", { name, exact: true })
   const cash = page.locator("p > bdi").filter({ hasText: /^2[.]000400$/ })
   await expect(cash).toBeVisible()
-  for (const field of ["draft", "amount", "capacity", "approvals", "hold"]) {
+  async function download(label: string) {
+    const file = page.waitForEvent("download")
+    await button("Download independent-" + label + " JSON").click()
+    const { readFile } = await import("node:fs/promises")
+    return JSON.parse(await readFile(await (await file).path(), "utf8"))
+  }
+  const lifetime = await download("lifetime")
+  expect(lifetime).toEqual(
+    await (await page.request.get("/api/run-export", { params: { run } })).json()
+  )
+  for (const field of [
+    "draft",
+    "amount",
+    "capacity",
+    "approvals",
+    "hold",
+    "fee_usd",
+    "settled_cash_usd",
+  ]) {
     await page.route(
       "**/api/run-export?*",
       async (route) => {
         const json = await (await route.fetch()).json()
         if (field === "draft") json.config.draft.id = "1688a5f4-665b-44b5-bcdf-1e4fd5de40aa"
+        else if (field === "fee_usd" || field === "settled_cash_usd")
+          json.journal.find((r: { kind: string }) => r.kind === "matched").evidence[field] =
+            "0.000000"
         else if (field === "capacity")
           Object.assign(json.entry_capacity, { cash_allowances: 1, full_allowance_entries: 1 })
         else if (field === "approvals") json.entry_capacity.remaining_approvals = 12
@@ -195,6 +216,8 @@ test("retain verified cash and focus when evidence, dates or the connection fail
     await expect(page.getByText(/Showing the last verified page/)).toBeVisible()
     await expect(cash).toBeVisible()
     await expect(page.getByText("Cash available for entries")).toHaveCount(0)
+    if (field === "fee_usd" || field === "settled_cash_usd")
+      expect(await download("lifetime")).toEqual(lifetime)
     await expect(page.getByText(/Last verified available cash/)).toBeVisible()
     await button("Retry").click()
     await expect(page.getByText(/Showing the last verified page/)).toHaveCount(0)
@@ -215,16 +238,6 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   await button("Show period").click()
   await expect(page.getByText(/Choose an end date/)).toBeVisible()
   await expect(cash).toBeVisible()
-  async function download(label: string) {
-    const file = page.waitForEvent("download")
-    await button("Download independent-" + label + " JSON").click()
-    const { readFile } = await import("node:fs/promises")
-    return JSON.parse(await readFile(await (await file).path(), "utf8"))
-  }
-  const lifetime = await download("lifetime")
-  expect(lifetime).toEqual(
-    await (await page.request.get("/api/run-export", { params: { run } })).json()
-  )
   await from.fill("2026-12-14")
   const actual = page.waitForResponse(
     (r) => r.url().includes("run-export?") && r.url().includes("from=")
@@ -235,7 +248,9 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   expect(await download("period")).toEqual(served)
   expect(served.period.journal_through_seq).toBe(lifetime.journal.at(-1).seq)
   expect(served.observations[0].event.source_ms).toBe(Date.parse("2026-12-13T23:59:59.995Z"))
-  await page.getByRole("button", { name: /Order checked/ }).click()
+  await page
+    .getByRole("button", { name: /Order checked.*Filled · Cash after trade check 2[.]000400/ })
+    .click()
   const evidence = page.getByRole("listitem").filter({ hasText: "Order checked" })
   await expect(evidence).toContainText("Outcome 8011")
   await expect(evidence).toContainText("2026-12-14 00:00:00.005 UTC")
@@ -433,7 +448,7 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
   await expect(button("Advance one step")).toHaveCount(0)
   await expect(page.getByText("Step " + steps[0], { exact: true })).toBeVisible()
   await button("Check same step").click()
-  await expect(page.getByText(/verified · approved/)).toBeVisible()
+  await expect(page.getByText(/verified · Cash reserved/)).toBeVisible()
   expect(steps).toHaveLength(1)
   await expect(page.getByText("Match pending", { exact: true })).toBeVisible()
   const fee = page
@@ -483,9 +498,9 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
     await page.request.get("/api/joint-report", { params: { shared_account_id: account }, headers })
   ).json()
   expect(unchanged).toEqual(pending)
-  await page.getByText(/#1 · approved/).click()
+  await page.getByText(/#1 · Cash reserved/).click()
   await button("Advance one step").click()
-  await expect(page.getByText(/verified · matched/)).toBeVisible({ timeout: 56000 })
+  await expect(page.getByText(/verified · Filled/)).toBeVisible({ timeout: 56000 })
   await expect(page.getByText("Recorded step " + steps[0])).toBeVisible()
   await button("Show latest activity").click()
   expect(new Set(steps).size).toBe(2)
@@ -498,7 +513,7 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
   expect(current.request.events).toEqual([event])
   const match = page
     .locator("details")
-    .filter({ has: page.locator("summary").filter({ hasText: "#2 · matched" }) })
+    .filter({ has: page.locator("summary").filter({ hasText: "#2 · Filled" }) })
   await match.locator("summary").first().click()
   await expect(
     match.getByText("Observation " + event.id + " · Asset " + event.asset, { exact: false })
@@ -509,7 +524,7 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
   await page.getByLabel("Shared account ID").fill(account)
   await button("Open account").click()
   await expect(page.getByText("Account " + account, { exact: true })).toBeVisible()
-  await expect(page.getByText(/#2 · matched/)).toBeVisible()
+  await expect(page.getByText(/#2 · Filled/)).toBeVisible()
   expect(steps).toHaveLength(2)
   const read = async () =>
     await (
@@ -519,13 +534,13 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
       })
     ).json()
   await button("Advance one step").click()
-  await expect(page.getByText(/verified · approved/)).toBeVisible()
+  await expect(page.getByText(/verified · Cash reserved/)).toBeVisible()
   const next = await read()
   expect(next.state.pending.member).not.toBe(pending.state.pending.member)
   expect(next.state.journal[2].event_index).toBe(0)
   const approval = page
     .locator("details")
-    .filter({ has: page.locator("summary").filter({ hasText: "#3 · approved" }) })
+    .filter({ has: page.locator("summary").filter({ hasText: "#3 · Cash reserved" }) })
   await approval.locator("summary").first().click()
   await expect(
     approval.getByText("Member " + next.state.pending.member, { exact: true })
@@ -548,10 +563,10 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
   await cold.goto(origin + "/?tool=shared")
   await cold.getByLabel("Shared account ID").fill(account)
   await cold.getByRole("button", { name: "Open account" }).click()
-  await cold.getByText(/#4 · matched/).click()
+  await cold.getByText(/#4 · Filled/).click()
   await expect(cold.getByText("Recorded step " + steps[3])).toBeVisible()
   await expect(cold.getByRole("button", { name: "Advance one step" })).toBeDisabled()
-  await expect(cold.getByText(/verified · matched/)).toHaveCount(0)
+  await expect(cold.getByText(/verified · Filled/)).toHaveCount(0)
   expect(extra).toEqual([])
   await cold.close()
   const done = await read()
@@ -655,6 +670,18 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
     await expect(risk).toContainText("Event 47008 · 2 outcomes with shared event risk")
     await expect(risk).toContainText("Combined held cost " + report.exposure.events[0].held_usd)
     await expect(risk).toContainText(suffix === 1 ? "Public observations" : "Supplied tape only")
+    for (const key of Object.keys(report.config.members)) {
+      const card = page
+        .locator("section")
+        .filter({ has: page.getByRole("heading", { name: "Partner · Member …" + key.slice(-6) }) })
+        .last()
+      await expect(card).toContainText(key)
+      await expect(card.locator("code").first()).toHaveText(report.config.members[key].leader)
+      await expect(
+        card.getByRole("button", { name: /^(Resume|Pause) member / })
+      ).toHaveAccessibleName(new RegExp(key.slice(-6) + "$"))
+    }
+    if (suffix === 1) await expect(page.getByText(/1 completed poll ·/)).toBeVisible()
     const decision = (n: number) =>
       page
         .locator("details")
@@ -663,6 +690,11 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
       const row = decision(n)
       await row.locator("summary").first().click()
       const index = n < 3 ? 0 : 1
+      await expect(row.locator("summary").first()).toContainText(
+        (n % 2 ? "Cash reserved" : "Filled") +
+          " · Member …" +
+          report.state.journal[n - 1].member.slice(-6)
+      )
       await expect(
         row.getByText(
           "Observation ref-8 · Asset 802" + index + " · Wallet 0x" + ("e03" + index).repeat(10)
@@ -681,6 +713,9 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
     const error = page.getByText(/Showing the last verified page/)
     for (const change of [
       "aggregate",
+      "fees",
+      "member fees",
+      "posted cash",
       "missing",
       "extra",
       "duplicated",
@@ -695,6 +730,10 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
       const group = bad.exposure.events[0],
         row = group.outcomes[0]
       if (change === "aggregate") group.held_usd = "0"
+      if (change === "fees") bad.state.fees_usd = "0.000000"
+      if (change === "member fees")
+        bad.state.members[Object.keys(report.config.members)[0]].fees_usd = "0"
+      if (change === "posted cash") bad.state.journal[3].cash_after_usd = "0.000000"
       if (change === "missing") bad.exposure.events = []
       if (change === "extra")
         bad.exposure.unlinked = [{ ...row, held_by_member: {}, held_usd: "0", asset: "8099" }]
@@ -1037,7 +1076,7 @@ test("competing controls distinguish a committed request from the later state", 
   await button("Forward & Replay").click()
   await page.getByLabel("Shared account ID").fill(joint)
   await button("Open account").click()
-  const resume = button("Resume member").first()
+  const resume = page.getByRole("button", { name: /^Resume member / }).first()
   await expect(resume).toBeDisabled()
   await expect(resume).toHaveAccessibleDescription(/Start supervised reading/)
   await button("Start supervised reading").click()
@@ -1095,7 +1134,7 @@ test("competing controls distinguish a committed request from the later state", 
   }
   const tab = await page.context().newPage()
   const sharedButton = (name: string) => tab.getByRole("button", { name, exact: true })
-  const resumePeer = sharedButton("Resume member").first()
+  const resumePeer = tab.getByRole("button", { name: /^Resume member / }).first()
   await tab.goto("/?tool=shared")
   await tab.getByLabel("Shared account ID").fill(joint)
   await sharedButton("Open account").click()
@@ -1436,7 +1475,7 @@ test("Forward keeps open evidence while the ledger and control version advance",
     await page.request.get("/api/joint-report", { params: { shared_account_id: id } })
   ).json()
   const button = (name: string) => page.getByRole("button", { name, exact: true })
-  const row = page.locator("summary").filter({ hasText: "#1 · approved" })
+  const row = page.locator("summary").filter({ hasText: "#1 · Cash reserved" })
   const evidence = row.locator("..").getByText("Original evidence")
   const writes: string[] = []
   page.on("request", (r) => {
@@ -1464,6 +1503,9 @@ test("Forward keeps open evidence while the ledger and control version advance",
         booked_ms: booked_ms + i,
         returned_usd: "0.010000",
       })
+    const cents = 798 + count - 4
+    data.state.members[member].available_usd =
+      String(Math.floor(cents / 100)) + "." + String(cents % 100).padStart(2, "0")
     data.shared_spendable_usd = data.state.cash_usd =
       "6." + String(count - 8).padStart(2, "0") + "0000"
     return route.fulfill({ json: data })
@@ -1510,7 +1552,7 @@ test("Forward keeps open evidence while the ledger and control version advance",
   await receive(28, "6.200000", top)
   await expect(page.locator("summary").filter({ hasText: /^#\d+ ·/ })).toHaveCount(12)
   await button("Show latest activity").click()
-  await expect(page.getByText(/#28 · capital return/)).toBeVisible()
+  await expect(page.getByText(/#28 · Cash returned/)).toBeVisible()
   await button("Earlier decisions").click()
   await receive(48, "6.400000", await inspect())
   await button("Back to shared accounts").click()
@@ -1658,14 +1700,23 @@ test("interrupted dispatch preserves one start, one decision and attributable co
       },
       { times: 1 }
     )
-    await button(pause ? "Pause member" : "Resume member")
-      .first()
-      .click()
+    const action = button((pause ? "Pause member …" : "Resume member …") + member.slice(-6))
+    await action.focus()
+    await action.press("Enter")
+    const confirm = page.locator("section").filter({ has: button("Confirm change") })
+    await expect(confirm).toContainText("Member …" + member.slice(-6))
+    await expect(confirm).toContainText(member)
     await button("Confirm change").click()
     const valid = ["missing", "later", "valid"].includes(fault)
     await expect(
       page.getByText(valid ? /Change committed\./ : /Outcome unknown\. This request/)
     ).toBeVisible()
+    await expect(
+      page
+        .getByRole("status")
+        .filter({ hasText: "Member …" + member.slice(-6) })
+        .first()
+    ).toContainText(member)
     if (fault === "later") await expect(page.getByText(/changed since this result/)).toBeVisible()
     expect(reads - prior).toBe(valid && fault !== "missing" ? 0 : 1)
   }

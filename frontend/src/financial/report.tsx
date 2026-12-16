@@ -137,6 +137,15 @@ export function PeriodForm({
   )
 }
 
+export function reportCount(value: number, unit: string) {
+  return (
+    <span className="whitespace-nowrap">
+      {value} {unit}
+      {value === 1 ? "" : "s"}
+    </span>
+  )
+}
+
 export function Coverage({
   value,
 }: {
@@ -156,12 +165,14 @@ export function Coverage({
   return (
     <div className="text-sm grid gap-1">
       <p>
-        {value.recorded_observations} observations · {value.gap_declarations} declared gaps
+        {reportCount(value.recorded_observations, "observation")} ·{" "}
+        {reportCount(value.gap_declarations, "declared gap")}
       </p>
       {poll ? (
         <>
           <p>
-            {poll.completed} completed polls · {poll.page_receipts} page receipts · Incomplete pages{" "}
+            {reportCount(poll.completed, "completed poll")} ·{" "}
+            {reportCount(poll.page_receipts, "page receipt")} · Incomplete pages{" "}
             {poll.incomplete_pages ?? "unknown"}
           </p>
           <p>

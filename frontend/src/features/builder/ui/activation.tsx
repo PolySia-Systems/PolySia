@@ -95,7 +95,7 @@ export function ActivationReview({
               {step.interrupted ? "Reply interrupted. Simulation found." : "Simulation verified."}
             </p>
             <p>
-              {step.report.state.supervised ? "Monitoring enabled" : "Monitoring off"} ·{" "}
+              {step.report.state.supervised ? "Monitoring requested" : "Monitoring off"} ·{" "}
               {step.report.state.paused ? "Entries paused" : "Entries enabled"} at last check
             </p>
             <p>

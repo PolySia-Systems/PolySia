@@ -5,7 +5,13 @@ import type {
   StartReview,
   SourceEvent,
 } from "@/generated/api/types.gen"
-import { consistentCash, consistentFlows, flowFields, utcBounds } from "@/domain/interval"
+import {
+  postedFlows,
+  consistentCash,
+  consistentFlows,
+  flowFields,
+  utcBounds,
+} from "@/domain/interval"
 import { exact, scaled } from "@/domain/strategy"
 import { identical } from "@/platform/transport/values"
 
@@ -183,13 +189,50 @@ export function verifiedStart(review: StartReview) {
   return verifiedRows(review.exposure, review.members, events, undefined, first)
 }
 
+function postedByMember(run: Account, rows: Iterable<Posting>, lifetime = false) {
+  const members = new Map(Object.keys(run.config.members).map((key) => [key, postedFlows()]))
+  const total = postedFlows()
+  const cash = () => total.cash(run.request.starting_cash_usd)
+  for (const row of rows) {
+    if (row.financial_effect !== "match" && row.financial_effect !== "return") continue
+    const part = members.get(row.member)
+    if (!part) return
+    if (row.financial_effect === "match") {
+      if (lifetime && cash() !== exact(row.cash_before_usd)) return
+      total.match(row.order.side, row)
+      part.match(row.order.side, row)
+      if (lifetime && cash() !== exact(row.cash_after_usd)) return
+    } else {
+      total.returned(row.returned_usd)
+      part.returned(row.returned_usd)
+    }
+  }
+  if (
+    lifetime &&
+    (total.sums.fees_usd !== exact(run.state.fees_usd) || cash() !== exact(run.state.cash_usd))
+  )
+    return
+  return members
+}
+
 export function verifiedExposure(run: Account) {
   const { request, state, exposure } = run
   const replay = "events" in request
   const source = replay ? ("recorded" in request ? "recorded" : "supplied") : "public"
+  const postings = postedByMember(run, state.journal, true)
   const reserved = exact(run.reserved_usd)
   const disputed = "disputes" in state && Object.keys(state.disputes ?? {}).length > 0
   return (
+    !!postings &&
+    Object.entries(run.config.members).every(([key, terms]) => {
+      const member = state.members[key]
+      const posted = postings.get(key)!
+      return (
+        member &&
+        posted.sums.fees_usd === exact(member.fees_usd) &&
+        posted.cash(terms.budget_usd) === exact(member.available_usd)
+      )
+    }) &&
     source === exposure.source &&
     replay === "schedule" in run.config &&
     replay === !("observations" in state) &&
@@ -323,20 +366,16 @@ function consistentPeriod(
     }
   }
   // Check the published deltas against the dated postings, without pricing orders.
+  const postings = postedByMember(
+    run,
+    decisions.map((d) => d.evidence)
+  )
+  if (!postings) return false
   return members.every((key) => {
     const part = activity.members[key]
     if (!part || !consistentFlows(opening.members[key], closing.members[key], part)) return false
-    const totals = { fees_usd: 0n, buy_gross_usd: 0n, sale_gross_usd: 0n, returned_usd: 0n }
-    for (const { evidence: row } of decisions) {
-      if (row.member !== key) continue
-      if (row.financial_effect === "match") {
-        totals.fees_usd += exact(row.fee_usd)
-        totals[row.order.side === "BUY" ? "buy_gross_usd" : "sale_gross_usd"] += exact(
-          row.gross_usd
-        )
-      } else if (row.financial_effect === "return") totals.returned_usd += exact(row.returned_usd)
-    }
-    return flowFields.every((field) => totals[field] === exact(part[field]))
+    const posted = postings.get(key)!
+    return flowFields.every((field) => posted.sums[field] === exact(part[field]))
   })
 }
 
