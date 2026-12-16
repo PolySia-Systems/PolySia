@@ -102,7 +102,6 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
         Two saved drafts draw from one pool of simulated USD. Separate independent runs are
         excluded.
       </p>
-      {offline && <Alert>Offline. Reconnect to verify saved drafts and continue.</Alert>}
       <fieldset
         disabled={locked || !!reviewed}
         className="grid gap-4 min-w-0"

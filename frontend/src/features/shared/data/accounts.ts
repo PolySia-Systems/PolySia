@@ -49,6 +49,8 @@ export async function list(query: JointListData["query"], signal: AbortSignal) {
           (r.mode === "joint_shadow_forward") === (r.supervised !== null) &&
           Object.keys(r.members).length === 2 &&
           Object.keys(r.paused).length === 2 &&
+          (r.supervised !== false || Object.values(r.paused).every(Boolean)) &&
+          (!r.restore_hold || !r.supervised) &&
           Object.keys(r.members).every((key) => Object.hasOwn(r.paused, key))
       )
   )
@@ -102,8 +104,20 @@ export async function preview({ request, pair }: { request: Input; pair: Pair })
   )
   return { request, review: data }
 }
-export async function account(id: string, signal?: AbortSignal, reviewed?: Start) {
+export async function account(
+  id: string,
+  signal?: AbortSignal,
+  reviewed?: Start,
+  previous?: Account
+) {
   const { data } = await jointReport({ ...policy(signal), query: { shared_account_id: id } })
+  if (previous?.version === data.version) {
+    assertMatch(
+      identical(effects(previous.state), effects(data.state)) &&
+        identical(previous.state.pending, data.state.pending) &&
+        identical(previous.state.controls, data.state.controls)
+    )
+  }
   return verifiedAccount(data, id, reviewed)
 }
 function verifiedAccount(data: Account, id: string, reviewed?: Start) {

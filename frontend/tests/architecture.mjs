@@ -93,6 +93,11 @@ test("features can move views and share navigation while peer, history and hook 
   for (const code of [
     'export const Body = <div role="button">Open</div>',
     'const Local = "button";export const Body = <Local/>',
+    'const Local = ("button" as const);export const Body = <Local/>',
+    'import React from "react";const {createElement: make}=React;export const Body=make("button")',
+    'import {createElement} from "react";const make=(kind:"button")=>createElement(kind);export const Body=make("button")',
+    "/* oxlint-disable */ export const Body=<button/>",
+    "/* eslint-disable-next-line react/forbid-elements */\nexport const Body=<select/>",
     'import {createElement as make} from "react";export const Body = make("select")',
     'import R from "react";const make=R.createElement;export const Body = make("button")',
   ]) {
@@ -284,20 +289,40 @@ const roles = new Set([
 ])
 function checkControls(tree, file) {
   const aliases = new Map()
+  const factories = new Set(["createElement", "jsx", "jsxs", "jsxDEV"])
+  const unwrap = (node) => {
+    while (
+      [
+        "TsAsExpression",
+        "TsConstAssertion",
+        "TsSatisfiesExpression",
+        "ParenthesisExpression",
+        "TsNonNullExpression",
+      ].includes(node?.type)
+    )
+      node = node.expression
+    return node
+  }
   const name = (node) => {
-    const value =
-      node?.value ??
-      (node?.type === "MemberExpression" && node.property.value === "createElement"
-        ? "createElement"
-        : undefined)
-    return aliases.get(value) ?? value
+    node = unwrap(node)
+    if (node?.type === "MemberExpression") {
+      const key = node.property.expression ?? node.property
+      return factories.has(key.value) ? key.value : undefined
+    }
+    return node?.type === "Identifier" ? (aliases.get(node.value) ?? node.value) : node?.value
   }
   function visit(node) {
     if (!node || typeof node !== "object") return
     if (node.type === "ImportSpecifier" && node.imported)
       aliases.set(node.local.value, node.imported.value)
-    if (node.type === "VariableDeclarator" && node.id.type === "Identifier")
-      aliases.set(node.id.value, name(node.init))
+    if (node.type === "VariableDeclarator") {
+      if (node.id.type === "Identifier") aliases.set(node.id.value, name(node.init))
+      if (node.id.type === "ObjectPattern") {
+        for (const prop of node.id.properties)
+          if (factories.has(prop.key?.value))
+            aliases.set(prop.value?.value ?? prop.key.value, prop.key.value)
+      }
+    }
     if (node.type === "JSXOpeningElement") {
       const tag = node.name.value
       if (/^[A-Z_$]/.test(tag) && aliases.has(tag))
@@ -307,13 +332,17 @@ function checkControls(tree, file) {
         assert.ok(!roles.has(name(role?.expression ?? role)), "shared control " + file)
       }
     }
-    if (
-      node.type === "CallExpression" &&
-      ["createElement", "jsx", "jsxs", "jsxDEV"].includes(name(node.callee))
-    ) {
+    if (node.type === "CallExpression" && factories.has(name(node.callee))) {
       const tag = node.arguments[0]?.expression
-      if (node.callee.value !== "createElement" || tag?.type !== "StringLiteral")
-        assert.ok(!covered.has(name(tag)), "shared control " + file)
+      // Literal createElement is already checked by Oxlint. Dynamic tag factories
+      // cannot prove that the caller supplied a structural element. Use JSX or a component.
+      if (node.callee.value !== "createElement" || tag?.type !== "StringLiteral") {
+        const target = name(tag)
+        assert.ok(
+          !covered.has(target) && (unwrap(tag)?.type === "StringLiteral" || /^[A-Z]/.test(target)),
+          "shared control " + file
+        )
+      }
     }
     for (const child of Object.values(node)) visit(child)
   }
@@ -326,7 +355,13 @@ function owners(cwd) {
     cwd,
     exclude: ["src/generated/**"],
   })) {
-    const tree = parseSync(source(join(cwd, file)), {
+    const code = source(join(cwd, file))
+    assert.doesNotMatch(
+      code,
+      /(?:\/\/|\/\*)\s*(?:oxlint|eslint)-disable\b/,
+      "shared control " + file
+    )
+    const tree = parseSync(code, {
       syntax: "typescript",
       tsx: file.endsWith("x"),
     })

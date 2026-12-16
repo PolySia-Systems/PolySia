@@ -138,10 +138,10 @@ export function Detail({
         </div>
         <p className="text-caption text-muted-foreground">Account {id}</p>
       </div>
-      <Card as="section" className="p-5 flex-row flex-wrap gap-6 justify-between">
+      <Card as="section" className="p-5 @max-[24rem]:p-3 flex-row flex-wrap gap-6 justify-between">
         <div>
           <p>{blocked ? "Last verified available cash" : "Available"} · simulated USD</p>
-          <p className="text-4xl font-semibold tracking-tight tabular-nums">
+          <p className="text-4xl @max-[24rem]:text-xl font-semibold tracking-tight tabular-nums">
             <MetricValue kind="amount" value={run.shared_spendable_usd} />
           </p>
           <p>

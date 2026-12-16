@@ -147,7 +147,7 @@ export function PeriodForm({
 
 export function reportCount(value: number, unit: string) {
   return (
-    <span className="whitespace-nowrap">
+    <span>
       {value} {unit}
       {value === 1 ? "" : "s"}
     </span>

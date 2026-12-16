@@ -21,6 +21,7 @@ def seed():
             raise RuntimeError("Use a fresh exercise.")
     shared_evidence()
     partial_evidence()
+    fractional_exposure()
     settlement_evidence()
     save_selection(dict(name="Atlas", address=LEADER))
     draft = dict(id=FIRST, revision=0, address=LEADER, name="Harbor",
@@ -225,3 +226,26 @@ def partial_evidence():
     assert buy["order"]["size"] == "12.69" and buy["result"]["status"] == "CANCELED"
     assert Decimal(state["cash_usd"]) == Decimal("8.030500")
     assert Decimal(state["fees_usd"]) == Decimal("0.019500")
+
+
+def fractional_exposure():
+    """A repeating cost proportion backed by real IOC receipts and a partial sale."""
+    from uuid import UUID
+    from tests.research_fixture import reviewed
+    from tests.test_joint_forward import trade
+    from polysia import joint_shadow
+
+    if not database_enabled("POLYSIA_SHADOW_TEST_DB"):
+        raise RuntimeError("Require isolated nontrading QA.")
+    account = UUID("9a0a9c11-30ba-426f-8fd9-2424b6c50004")
+    members = [(f"78f23215-80e1-4ad3-9bc5-b17b5d99460{n}", 1) for n in range(2)]
+    leader = "0x" + "e030" * 10
+    buy = trade(10, "BUY", leader, CLOCK + 1000, "3.01", "8080")
+    buy.update(price="0.3333", event_id="47010")
+    buy["book"].update(ask="0.3333", tick="0.0001")
+    sale = dict(trade(11, "SELL", leader, CLOCK + 2000, "2.01", "8080"), event_id="47010")
+    reviewed(joint_shadow.create, account, members, "10.00", CLOCK, [buy, sale])
+    for step in ("approved", "matched", "approved", "matched"):
+        assert joint_shadow.advance(account) == step
+    result = joint_shadow.report(account)
+    assert result["exposure"]["events"][0]["held_usd"] == "0.3366332225913621262458471761"

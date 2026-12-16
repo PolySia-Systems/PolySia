@@ -75,6 +75,7 @@ export default function Shared({
 }) {
   const paging = usePage({ directory, remember }, active && !id ? visit : undefined)
   const { text: reference, lookup, exactId: exact } = paging
+  const offline = useReportOffline()
   const list = useList(paging.cursor, active && !id)
   const matches = list.data?.accounts.filter((row) =>
     [row.id, ...Object.values(row.members).flatMap((member) => [member.name, member.leader])].some(
@@ -118,6 +119,17 @@ export default function Shared({
         <div className="grid gap-8 grid-cols-2 items-start @max-[58rem]:grid-cols-1">
           <section className="grid gap-3 content-start text-sm min-w-0">
             <h2>Shared accounts</h2>
+            {active && !id && offline && (
+              <Alert>
+                Offline. Account states may be out of date. Reconnect to verify accounts and saved
+                drafts.
+              </Alert>
+            )}
+            {!offline && list.data && (list.isFetching || list.isPaused || list.error) && (
+              <p role="status">
+                Last verified account states. Open a report to check current permissions.
+              </p>
+            )}
             <form
               className="flex items-end gap-2 flex-wrap"
               onSubmit={(e) => {

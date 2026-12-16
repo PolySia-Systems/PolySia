@@ -39,7 +39,7 @@ async function checkDisconnect(page: Page, shared: boolean) {
       traffic.push(request.method())
   }
   page.on("request", track)
-  const status = page.getByText(/Offline. Reconnect to verify/)
+  const status = page.getByRole("status").filter({ hasText: /Offline. Reconnect to verify/ })
   await page.context().setOffline(true)
   await expect(status).toBeVisible()
   await expect(control).toBeDisabled()
@@ -124,6 +124,16 @@ test("a partial purchase remains visible through resize and a canceled monitorin
   const filter = page.getByLabel("Shared account ID")
   await filter.fill("Breakwater")
   const row = page.getByRole("button").filter({ hasText: "Breakwater" })
+  // CI also has later accounts from the installed backend exercises. The filter
+  // is deliberately page-local. Follow only the server's published continuation.
+  const next = page.getByRole("button", { name: "Next page", exact: true })
+  await expect(row.or(next).first()).toBeVisible()
+  while (!(await row.count()) && (await next.isEnabled())) {
+    const response = page.waitForResponse((r) => r.url().includes("/api/joint-list?"))
+    await next.click()
+    expect((await response).status()).toBe(200)
+    await expect(page.getByText("Reading accounts…")).toHaveCount(0)
+  }
   await expect(row).toContainText("Monitoring off")
   await row.press("Enter")
   await expect(page.getByRole("heading", { name: /Shared Forward.*Breakwater r1/ })).toBeFocused()
@@ -143,6 +153,13 @@ test("a partial purchase remains visible through resize and a canceled monitorin
       width
     )
   }
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.evaluate(() => (document.documentElement.style.fontSize = "200%"))
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+  expect(
+    await page.getByText("8.030500", { exact: true }).evaluate((el) => el.getClientRects().length)
+  ).toBe(1)
+  await page.evaluate(() => document.documentElement.style.removeProperty("font-size"))
   await trigger.press("Enter")
   const review = page.getByRole("heading", { name: /Start monitoring/ })
   await expect(review).toBeFocused()
@@ -447,7 +464,9 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   expect(served.period.journal_through_seq).toBe(lifetime.journal.at(-1).seq)
   expect(served.observations[0].event.source_ms).toBe(Date.parse("2026-12-13T23:59:59.995Z"))
   await page
-    .getByRole("button", { name: /Order checked.*Filled · 7[.]92 bought · Cash after trade check 2[.]000400/ })
+    .getByRole("button", {
+      name: /Order checked.*Filled · 7[.]92 bought · Cash after trade check 2[.]000400/,
+    })
     .click()
   const evidence = page.getByRole("listitem").filter({ hasText: "Order checked" })
   await expect(evidence).toContainText("Outcome 8011")
@@ -1127,6 +1146,131 @@ test("interrupted watch changes and re-add retain independent records", async ({
   expect(await workspace()).toEqual(before)
 })
 
+test("the approved order, holding, permission and cumulative period must have independent witnesses", async ({
+  page,
+}) => {
+  const id = "9a0a9c11-30ba-426f-8fd9-2424b6c50003"
+  const params = { shared_account_id: id }
+  const good = await (await page.request.get("/api/joint-report", { params })).json()
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const writes: string[] = []
+  page.on("request", (r) => {
+    if (r.method() === "POST") writes.push(r.url())
+  })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto("/?tool=shared")
+  const inject = async (json: typeof good) =>
+    page.route("**/api/joint-report?*", (route) => route.fulfill({ json }), { times: 1 })
+  const bad = structuredClone(good)
+  bad.state.journal[1].order.size = "22.69"
+  await inject(bad)
+  await page.getByLabel("Shared account ID").fill(id)
+  await button("Open account").click()
+  const issue = page.getByText(/account, revision or evidence did not match/)
+  await expect(issue).toBeVisible()
+  await expect(button("Start monitoring")).toHaveCount(0)
+  await expect(button("Download shared-lifetime JSON")).toHaveCount(0)
+  await button("Retry").click()
+  const start = button("Start monitoring")
+  await expect(start).toBeEnabled()
+  const download = async (scope: string) => {
+    const file = page.waitForEvent("download")
+    await button("Download shared-" + scope + " JSON").click()
+    const { readFile } = await import("node:fs/promises")
+    return JSON.parse(await readFile(await (await file).path(), "utf8"))
+  }
+  for (const field of ["holding", "member", "monitor", "same version"]) {
+    const changed = structuredClone(good)
+    const state = changed.state
+    const key = state.journal[1].member
+    if (field === "holding")
+      Object.assign(state.members[key].lots["8090"], { shares: "7.00", acquired_shares: "7.00" })
+    if (field === "member") state.members[key].paused = false
+    if (field === "monitor") state.supervised = true
+    if (field === "same version") {
+      state.supervised = true
+      state.controls.push({ action: "supervise", clock_ms: state.clock_ms })
+      changed.resume_blocker = null
+    }
+    await inject(changed)
+    await button("Refresh").click()
+    await expect(issue).toBeVisible()
+    await expect(start).toBeDisabled()
+    expect(await download("lifetime")).toEqual(good)
+    await button("Retry").click()
+    await expect(start).toBeEnabled()
+  }
+  const day = "2026-12-14"
+  const dates = async (value: string) => {
+    for (const key of ["from", "through"]) await page.locator("input[name=" + key + "]").fill(value)
+  }
+  await dates("2026-12-13")
+  await button("Show period").click()
+  const previous = await download("period")
+  await dates(day)
+  const quiet = await (
+    await page.request.get("/api/joint-period", { params: { ...params, from: day, through: day } })
+  ).json()
+  expect(quiet.period.decisions).toEqual([])
+  for (const failure of ["return", "fees"]) {
+    const wrong = structuredClone(quiet)
+    for (const balance of [wrong.period.opening, wrong.period.closing]) {
+      const member = balance.members[good.state.journal[1].member]
+      if (failure === "return") member.returned_usd = balance.returned_usd = "1.00"
+      else member.fees_usd = balance.fees_usd = "0.000000"
+      member.available_usd =
+        balance.cash_usd =
+        balance.spendable_usd =
+          failure === "return" ? "9.030500" : "8.050000"
+    }
+    await page.route("**/api/joint-period?*", (route) => route.fulfill({ json: wrong }), {
+      times: 1,
+    })
+    const read = page.waitForResponse((r) => r.url().includes("/api/joint-period?"))
+    await button(failure === "return" ? "Show period" : "Retry").click()
+    expect(await (await read).json()).toEqual(wrong)
+    await expect(page.getByText(/Showing the last verified period below/)).toBeVisible()
+    expect(await download("period")).toEqual(previous)
+  }
+  await button("Retry").click()
+  await expect(page.getByText(/Showing the last verified period below/)).toHaveCount(0)
+  await page.context().setOffline(true)
+  await button("Back to shared accounts").click()
+  await expect(page.getByText(/Account states may be out of date/)).toBeVisible()
+  await page.context().setOffline(false)
+  expect(writes).toEqual([])
+})
+
+test("a fractional cost must agree with the recorded partial sale down to its last place", async ({
+  page,
+}) => {
+  const id = "9a0a9c11-30ba-426f-8fd9-2424b6c50004"
+  await page.goto("/?tool=shared")
+  await page.getByLabel("Shared account ID").fill(id)
+  const read = page.waitForResponse((r) => r.url().includes("/api/joint-report?"))
+  await page.getByRole("button", { name: "Open account", exact: true }).click()
+  const partial = await (await read).json()
+  const group = partial.exposure.events[0]
+  expect(group.held_usd).toBe("0.3366332225913621262458471761")
+  const risk = page.getByRole("region", { name: "Shared exposure" })
+  await expect(risk).toContainText("Combined held cost " + group.held_usd)
+  await expect(page.getByRole("heading", { name: "2.01 of 3.01 sold · 1 canceled" })).toBeVisible()
+  const wrong = structuredClone(partial)
+  const changed = wrong.exposure.events[0]
+  const positions = changed.outcomes[0].held_by_member
+  changed.held_usd =
+    changed.outcomes[0].held_usd =
+    positions[Object.keys(positions)[0]] =
+      "0.3366332225913621262458471762"
+  await page.route("**/api/joint-report?*", (route) => route.fulfill({ json: wrong }), { times: 1 })
+  await page.getByRole("button", { name: "Refresh", exact: true }).click()
+  await expect(page.getByText(/Showing the last verified page/)).toBeVisible()
+  const file = page.waitForEvent("download")
+  await page.getByRole("button", { name: "Download shared-lifetime JSON" }).click()
+  const { readFile } = await import("node:fs/promises")
+  expect(JSON.parse(await readFile(await (await file).path(), "utf8"))).toEqual(partial)
+})
+
 test("each leader retains ref-8 in Forward and Replay decisions, matches and exports", async ({
   page,
 }) => {
@@ -1192,6 +1336,9 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
     }
     const error = page.getByText(/Showing the last verified page/)
     for (const change of [
+      "approved order",
+      "acquired and remaining",
+      "approval identity",
       "aggregate",
       "fees",
       "member fees",
@@ -1209,6 +1356,14 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
       const bad = structuredClone(report)
       const group = bad.exposure.events[0],
         row = group.outcomes[0]
+      const match = bad.state.journal[1]
+      if (change === "approved order") match.order.size = "22.69"
+      if (change === "approval identity") match.order.id = "060f9b9e-6cc0-402a-a480-6f138a3d3292"
+      if (change === "acquired and remaining")
+        Object.assign(bad.state.members[match.member].lots[match.order.asset], {
+          shares: "7.00",
+          acquired_shares: "7.00",
+        })
       if (change === "aggregate") group.held_usd = "0"
       if (change === "fees") bad.state.fees_usd = "0.000000"
       if (change === "member fees")
@@ -1239,26 +1394,8 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
       await refresh(report)
       await expect(error).toHaveCount(0)
     }
-    const partial = structuredClone(report)
-    const group = partial.exposure.events[0],
-      first = group.outcomes[0]
-    const key = Object.keys(first.held_by_member)[0]
-    Object.assign(partial.state.members[key].lots[first.asset], {
-      shares: "1",
-      acquired_shares: "3",
-      cost_basis_usd: "1.00",
-    })
-    first.held_usd = first.held_by_member[key] = "0." + "3".repeat(28)
-    group.held_usd = "2.35" + "3".repeat(26)
-    await refresh(partial)
-    await expect(risk).toContainText("Combined held cost " + group.held_usd)
-    expect(await exported("lifetime")).toEqual(partial)
-    const wrong = structuredClone(partial)
-    wrong.exposure.events[0].outcomes[0].held_by_member[key] = "0." + "3".repeat(27) + "4"
-    await refresh(wrong)
-    await expect(error).toBeVisible()
-    expect(await exported("lifetime")).toEqual(partial)
-    const unknown = structuredClone(partial)
+    const first = report.exposure.events[0].outcomes[0]
+    const unknown = structuredClone(report)
     for (const e of unknown.request.events ?? unknown.state.observations) delete e.event_id
     unknown.exposure.unlinked = unknown.exposure.events[0].outcomes
     unknown.exposure.events = []
@@ -1324,7 +1461,7 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
       "8021",
       "8021",
     ])
-    for (const variant of ["other order", "wrong index", "missing origin", "ambiguous origin"]) {
+    for (const variant of ["other order", "wrong index", "ambiguous origin"]) {
       await page.route(
         "**/api/joint-report?*",
         async (route) => {
@@ -1338,7 +1475,7 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
           else if (variant === "ambiguous origin") {
             const events = json.request.events ?? json.state.observations
             events.push({ ...events[0] })
-          } else rows[1].order.id = "060f9b9e-6cc0-402a-a480-6f138a3d3292"
+          }
           await route.fulfill({ json })
         },
         { times: 1 }
@@ -2042,6 +2179,7 @@ test("Forward keeps open evidence while the ledger and control version advance",
     const data = structuredClone(base)
     data.version = String(count).padStart(64, "0")
     data.state.supervised = true
+    data.state.controls.push({ action: "supervise", clock_ms: base.state.clock_ms })
     data.resume_blocker = null
     const rows = data.state.journal
     const { member, booked_ms } = rows[0]

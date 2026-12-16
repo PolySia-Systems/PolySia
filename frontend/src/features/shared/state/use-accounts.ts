@@ -124,7 +124,8 @@ export function useAccount(id: string, verifiedStart: boolean) {
     queryKey: ["jointReport", id],
     // Only the just-verified start supplies the first read. Reopening other accounts revalidates controls.
     staleTime: verifiedStart ? 3000 : 0,
-    queryFn: ({ signal }) => api.account(id, signal),
+    queryFn: ({ signal, client, queryKey }) =>
+      api.account(id, signal, undefined, client.getQueryData<api.Account>(queryKey)),
     retry: false,
     refetchOnWindowFocus: "always",
     refetchOnReconnect: "always",
@@ -179,7 +180,9 @@ export function useCommands(run: api.Account, steps: Steps, blocked: boolean) {
     const queryKey = ["jointReport", id]
     await client.cancelQueries({ queryKey })
     const data =
-      snapshot && client.getQueryData(queryKey) === run ? snapshot : await api.account(id)
+      snapshot && client.getQueryData(queryKey) === run
+        ? snapshot
+        : await api.account(id, undefined, undefined, client.getQueryData<api.Account>(queryKey))
     client.setQueryData(queryKey, data)
     return data
   }
