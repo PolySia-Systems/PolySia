@@ -12,7 +12,9 @@ export default class Required implements Reporter {
       process.env.POLYSIA_TEST_EFFECTS === "1"
         ? [
             process.env.POLYSIA_TEST_SHADOW === "1"
-              ? "shadow.installed.spec.ts"
+              ? process.env.POLYSIA_TEST_FIXTURE
+                ? "execution.installed.spec.ts"
+                : "shadow.installed.spec.ts"
               : "installed.spec.ts",
           ]
         : [

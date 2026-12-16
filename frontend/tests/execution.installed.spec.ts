@@ -1,0 +1,64 @@
+import { test, expect } from "@playwright/test"
+
+test("one reviewed revision survives a lost reply, pause, independent readback and partial fill", async ({
+  page,
+}) => {
+  const actions: string[] = []
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const activity = page.getByRole("region", { name: "Strategy activity" })
+  const start = activity.getByRole("button", { name: /^Review isolated buy/ })
+  const review = activity.getByRole("region", { name: "Isolated order review" })
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/account-command")) actions.push(r.postDataJSON().action)
+  })
+  const before = await (await page.request.get("/api/workspace")).json()
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto("/")
+  await button("Wallets").click()
+  await button("Connect account").click()
+  await expect(activity).toContainText("0 pUSD committed")
+  await expect(start).toContainText("Interval · Percentage of trader shares r1")
+  await start.click()
+  await expect(review).toContainText("Maximum 2.777500 pUSD")
+  await page.setViewportSize({ width: 390, height: 844 })
+  await button("Cancel review").click()
+  await expect(review).toHaveCount(0)
+  expect(actions).toEqual([])
+  await start.click()
+  await expect(review).toContainText("Buy 5.50 shares")
+  const lost = page.waitForResponse((r) => r.url().endsWith("/api/account-command"))
+  await button("Confirm one isolated buy").click()
+  expect((await lost).status()).toBe(503)
+  await expect(activity).toContainText("Delivery unknown")
+  await expect(activity).toContainText("2.777500 pUSD still reserved")
+  for (const name of ["Shadow", "Live", "All"]) {
+    await activity.getByText(name, { exact: true }).click()
+    await expect(activity.getByText(/Delivery unknown/)).toHaveCount(name === "Shadow" ? 0 : 1)
+  }
+  expect(actions).toEqual(["dispatch"])
+  await page.route(
+    "**/api/account-command",
+    async (route) => {
+      const response = await route.fetch({ maxRetries: 0 })
+      expect(response.status()).toBe(200)
+      await route.abort("connectionreset")
+    },
+    { times: 1 }
+  )
+  await button("Pause new entries").press("Enter")
+  await expect(activity).toContainText("Verified by account readback · pause")
+  await expect(start).toHaveCount(0)
+  await page.reload()
+  await button("Connect account").click()
+  await expect(activity).toContainText("Live exercise · Paused")
+  await button("Reconcile original order").click()
+  await expect(activity).toContainText("Partially matched")
+  await expect(activity).toContainText("1.767500 pUSD still reserved")
+  await expect(activity).toContainText("0.010000 fee")
+  await button("Stop this exercise").click()
+  await expect(activity).toContainText("Live exercise · Stopped")
+  await expect(activity).toContainText("1.767500 pUSD still reserved")
+  await page.setViewportSize({ width: 1280, height: 720 })
+  expect(actions).toEqual(["dispatch", "pause", "reconcile", "stop"])
+  expect(await (await page.request.get("/api/workspace")).json()).toEqual(before)
+})

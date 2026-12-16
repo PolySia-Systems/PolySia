@@ -269,8 +269,11 @@ test("a partial purchase remains visible through resize and a canceled monitorin
   })
   await page.goto("/?tool=shared")
   const filter = page.getByLabel("Shared account ID")
-  await filter.fill("Breakwater")
-  const row = page.getByRole("button").filter({ hasText: "Breakwater" })
+  const forward = "9a0a9c11-30ba-426f-8fd9-2424b6c50003"
+  await filter.fill(forward)
+  const row = page
+    .getByRole("button", { name: /^Forward · Breakwater r1/ })
+    .filter({ hasText: forward })
   // CI also has later accounts from the installed backend exercises. The filter
   // is deliberately page-local. Follow only the server's published continuation.
   const next = page.getByRole("button", { name: "Next page", exact: true })
@@ -355,7 +358,7 @@ test("a partial purchase remains visible through resize and a canceled monitorin
     await expect(trigger).toBeEnabled()
   }
   await page.getByRole("button", { name: "Back to shared accounts" }).click()
-  await expect(filter).toHaveValue("Breakwater")
+  await expect(filter).toHaveValue(forward)
   await expect(row).toBeFocused()
   expect(writes).toEqual([])
 })

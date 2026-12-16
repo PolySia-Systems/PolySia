@@ -303,3 +303,60 @@ def terminal_history(members):
     rows = joint_shadow.report(account)["state"]["journal"]
     assert [r["financial_effect"] for r in rows if r["financial_effect"] != "none"] == [
         "reserve", "match", "reserve", "match", "resolve", "return", "return", "dispute"]
+
+
+def controlled():
+    """Exercise the saved, matched late-window revision. Fixture inputs never ship."""
+    from polysia import execution, web
+    from tests.installed_research import PublicObservations
+    from tests.test_execution import Receiver, prepare, observation
+    if not database_enabled("POLYSIA_TEST_DATABASE") or not foundation.status()["ready"]:
+        raise RuntimeError("Requires the verified disposable installation.")
+    with foundation.connect() as db:
+        records = db.execute("""SELECT d.id::text, s.request->'events'->0
+            FROM discovery_drafts d JOIN shadow_shared_accounts s ON s.config->'members' ? d.id::text
+            WHERE d.name='Interval · Percentage of trader shares'
+              AND s.state->'journal'->1->>'kind'='matched'
+              AND s.state->'journal'->1->>'member'=d.id::text""").fetchall()
+        [(key,signal)] = records
+        draft,receipt = execution.draft_terms(db,key)
+    assert draft["revision"]==1 and signal["market"]["revision"]=="7810021"
+    peer = Receiver()
+    subject = prepare(peer,[dict(id=key,terms_id=receipt)],asset=signal["asset"])
+    assert subject.wallet==peer.accounts[0].wallet
+    now = signal["received_ms"]
+    peer.venue = observation(peer,draft["address"],signal=signal,
+        book=dict(signal["book"],ask_size="2"),earliest_ms=now,latest_ms=now+5,
+        expires_ms=now+5000,route_expires_ms=now+30000)
+    peer.lost = True
+    app = web.application(provider=PublicObservations)
+    app.state.execution_peer = app.state.account_peer = peer
+    return app
+
+
+def verify_execution():
+    from decimal import Decimal
+    if not database_enabled("POLYSIA_TEST_DATABASE"):
+        raise RuntimeError("Require isolated QA")
+    with foundation.connect() as db:
+        [(wallet,identity,approved,reserve,revision,paused,stopped,original)] = db.execute("""
+            SELECT i.wallet,i.id,i.approved,i.reserve,a.revision,a.paused,a.stopped,s.state->'journal'->1
+            FROM execution_intents i JOIN execution_accounts a USING(wallet)
+            JOIN shadow_shared_accounts s ON s.config->'members' ? i.draft::text
+            WHERE i.approved->'terms'->>'name'='Interval · Percentage of trader shares'
+              AND s.state->'journal'->1->>'member'=i.draft::text
+            """).fetchall()
+        assert (reserve,revision,paused,stopped)==(Decimal("1.767500"),3,True,True)
+        assert original["order"]["size"]==approved["order"]["size"]=="5.50"
+        assert original["gross_usd"] and Decimal(original["gross_usd"])+Decimal(original["fee_usd"])==Decimal("2.7775")
+        events = [r[0] for r in db.execute("SELECT evidence FROM execution_events WHERE wallet=%s ORDER BY seq",(wallet,))]
+        assert [event["kind"] for event in events]==["provision","approved","dispatch","control","fill","order","control"]
+        fill = events[4]
+        assert Decimal(fill["quantity"])==2 and Decimal(fill["fee"])==Decimal("0.01")
+        assert Decimal(fill["cost"])+reserve==Decimal(approved["reserve"])==Decimal("2.777500")
+        assert approved["source_action"]==original["source_id"] and str(identity)==approved["order"]["id"]
+
+
+if __name__ == "__main__":
+    from polysia import server
+    server.launch("tests.installed_shadow:controlled")
