@@ -12,7 +12,7 @@ export default function Settings({
 }: {
   active: boolean
   resume: () => void
-  inspect: () => void
+  inspect: (tool: "operations" | "builder" | "shared") => void
 }) {
   const defaults = useDefaults()
   const form = useRef<HTMLDivElement>(null)
@@ -43,9 +43,21 @@ export default function Settings({
         header changes this tab temporarily.
       </p>
       <Preferences state={defaults} />
-      <Button variant="outline" onClick={inspect}>
-        Inspect public read limits in Operations
-      </Button>
+      <section className="grid gap-3">
+        <h2>Reviewed choices</h2>
+        <p>Changes apply to new runs after review. Active strategies keep their original terms.</p>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => inspect("builder")}>
+            Edit strategy rules in Builder
+          </Button>
+          <Button variant="outline" onClick={() => inspect("shared")}>
+            Review shared allocations
+          </Button>
+          <Button variant="outline" onClick={() => inspect("operations")}>
+            Inspect public read limits in Operations
+          </Button>
+        </div>
+      </section>
     </section>
   )
 }

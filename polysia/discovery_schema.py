@@ -20,6 +20,7 @@ from polysia.errors import Failure, WorkspaceError
 
 
 FAMILIES = ("predictions", "combos", "perps")
+DEFAULT_PERIOD = 'week'
 DEFAULT_PREFERENCES = dict(budget_usd="50.00", entry_usd="5.00", policy=HOLD_TO_RESOLUTION,
                            appearance="system", time_zone="UTC")
 
@@ -99,7 +100,7 @@ def create_schema(db):
             preferences jsonb NOT NULL
         )
     """)
-    db.execute("INSERT INTO discovery_settings VALUES (true, 'week', 0, %s)", (Jsonb(DEFAULT_PREFERENCES),))
+    db.execute("INSERT INTO discovery_settings VALUES (true, %s, 0, %s)", (DEFAULT_PERIOD,Jsonb(DEFAULT_PREFERENCES)))
 
 
 def initial_appearance():

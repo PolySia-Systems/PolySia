@@ -79,6 +79,19 @@ def money(raw, label):
     return checked(_MONEY, raw, f"Enter {label} as a positive dollar amount with up to two decimal places.")
 
 
+def choice(unit, absent=None, *, owner="Builder", timing=None):
+    """Describe the same field used for strict input, review and generated editor guidance."""
+    shared = owner == "Shared"
+    preferences = owner == "Settings"
+    metadata = dict(category="preference" if preferences else "financial", owner=owner, unit=unit,
+                    scope="workspace" if preferences else "shared simulation" if shared else "strategy revision",
+                    operation="apply preference" if preferences else "review and confirm" if shared else "preview and save",
+                    timing=timing or ("After save" if preferences else "At shared start" if shared else
+                                      "New runs only. Existing runs keep their reviewed terms."),
+                    default=absent if absent is not None else "Required")
+    return Field(... if absent is None else None, json_schema_extra={"x-setting": metadata})
+
+
 class Allocation(Strict):
     budget_usd: Money
     entry_usd: Money
@@ -92,8 +105,8 @@ class Allocation(Strict):
 
 
 class CopySize(Strict):
-    mode: Literal["fixed", "minimum", "percentage", "mirror"]
-    percent: Annotated[str, Field(pattern=r"^[0-9]{1,2}(?:\.[0-9]{1,6})?$")] = None
+    mode: Literal["fixed", "minimum", "percentage", "mirror"] = choice("target basis")
+    percent: Annotated[str, Field(pattern=r"^[0-9]{1,2}(?:\.[0-9]{1,6})?$")] = choice("percent of executed shares", "Off")
 
     @model_validator(mode="after")
     def check_percentage(self):
@@ -115,41 +128,41 @@ Outcomes = Annotated[list[Outcome], Field(min_length=1, max_length=32)]
 
 
 class EntryRange(Strict):
-    lower: DecimalInput
-    upper: DecimalInput
+    lower: DecimalInput = choice("percent inclusive")
+    upper: DecimalInput = choice("percent exclusive")
 
 
 class CopyRules(Strict):
     version: Literal[1]
-    scope: Literal["all", "selected"]
-    clock: Literal["recorded", "execution"]
-    tags: Tags = None
-    exclude_tags: Tags = None
-    conditions: Markets = None
-    exclude_conditions: Markets = None
-    outcomes: Outcomes = None
-    exclude_outcomes: Outcomes = None
-    windows: Annotated[list[EntryRange], Field(min_length=1, max_length=8)] = None
-    first_seconds: Annotated[int, Field(ge=1, le=31536000)] = None
-    last_seconds: Annotated[int, Field(ge=1, le=31536000)] = None
-    age_seconds: Annotated[int, Field(ge=1, le=30)] = None
-    repeat: bool = None
-    source_min_usd: Money = None
-    order_min_usd: Money = None
-    price_min: DecimalInput = None
-    price_max: DecimalInput = None
-    adverse_cents: DecimalInput = None
-    slippage_cents: DecimalInput = None
-    max_markets: Annotated[int, Field(ge=1, le=64)] = None
-    max_entries: Annotated[int, Field(ge=1, le=64)] = None
-    outcome_usd: Money = None
-    condition_usd: Money = None
-    account_usd: Money = None
-    run_usd: Money = None
-    fraction_sold: bool = None
-    stop_loss: DecimalInput = None
-    take_profit: DecimalInput = None
-    sell_floor: DecimalInput = None
+    scope: Literal["all", "selected"] = choice("market coverage")
+    clock: Literal["recorded", "execution"] = choice("source timestamp")
+    tags: Tags = choice("provider tag IDs", "Off")
+    exclude_tags: Tags = choice("provider tag IDs", "Off")
+    conditions: Markets = choice("condition IDs", "Off")
+    exclude_conditions: Markets = choice("condition IDs", "Off")
+    outcomes: Outcomes = choice("outcome token IDs", "Off")
+    exclude_outcomes: Outcomes = choice("outcome token IDs", "Off")
+    windows: Annotated[list[EntryRange], Field(min_length=1, max_length=8)] = choice("percent of fixed interval", "Anytime")
+    first_seconds: Annotated[int, Field(ge=1, le=31536000)] = choice("seconds", "Off")
+    last_seconds: Annotated[int, Field(ge=1, le=31536000)] = choice("seconds", "Off")
+    age_seconds: Annotated[int, Field(ge=1, le=30)] = choice("seconds", "30")
+    repeat: bool = choice("buys per outcome", "First eligible buy")
+    source_min_usd: Money = choice("USD before costs", "Off")
+    order_min_usd: Money = choice("USD including costs", "Off")
+    price_min: DecimalInput = choice("USD per share", "0")
+    price_max: DecimalInput = choice("USD per share", "1")
+    adverse_cents: DecimalInput = choice("cents per share", "0")
+    slippage_cents: DecimalInput = choice("cents per share", "0")
+    max_markets: Annotated[int, Field(ge=1, le=64)] = choice("open conditions", "Off")
+    max_entries: Annotated[int, Field(ge=1, le=64)] = choice("admissions", "Off")
+    outcome_usd: Money = choice("USD per outcome", "Off")
+    condition_usd: Money = choice("USD per condition", "Off")
+    account_usd: Money = choice("USD per account", "Off")
+    run_usd: Money = choice("USD per run", "Off")
+    fraction_sold: bool = choice("sale fraction", "Off")
+    stop_loss: DecimalInput = choice("percent below cost", "Off")
+    take_profit: DecimalInput = choice("percent above cost", "Off")
+    sell_floor: DecimalInput = choice("USD per share", "Off")
 
     @model_validator(mode="after")
     def consistent(self):
@@ -179,13 +192,19 @@ class CopyRules(Strict):
         return self
 
 
-class EntryExample(Allocation):
-    sizing: CopySize
-    rules: CopyRules = None
+class StrategyAllocation(Allocation):
+    budget_usd: Money = choice("USD per strategy")
+    entry_usd: Money = choice("USD per entry including costs")
+    policy: Policy = choice("base exit")
 
 
-class DraftInput(Allocation):
-    rules: CopyRules = None
+class EntryExample(StrategyAllocation):
+    sizing: CopySize = choice("copy size")
+    rules: CopyRules = choice("entry and exit rules", "Off")
+
+
+class DraftInput(StrategyAllocation):
+    rules: CopyRules = choice("entry and exit rules", "Off")
 
     @model_validator(mode="after")
     def check_rules(self):
@@ -196,7 +215,7 @@ class DraftInput(Allocation):
                 raise ValueError("The order floor exceeds the entry ceiling.")
         return self
 
-    sizing: CopySize = None
+    sizing: CopySize = choice("copy size", "Fixed amount")
     id: Identifier
     revision: Revision
     address: Address

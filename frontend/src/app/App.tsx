@@ -242,7 +242,7 @@ export function App() {
             {(visited.preferences || preferences) && (
               <Surface active={preferences}>
                 <Settings
-                  inspect={() => navigate("operations")}
+                  inspect={navigate}
                   active={preferences}
                   resume={() => navigate("settings")}
                 />

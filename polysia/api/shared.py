@@ -10,7 +10,7 @@ from polysia import joint_forward, joint_period, joint_shadow, joint_source, joi
 from polysia.api.boundary import ERRORS, Operation, external, operation
 from polysia.api.runs import Cursor, Day, Page, Run
 from polysia.errors import Failure, WorkspaceError, decode
-from polysia.research import CopySize, CopyRules, Address, Identifier, Money, ObservationId, Policy, SavedRevision, Strict
+from polysia.research import choice, CopySize, CopyRules, Address, Identifier, Money, ObservationId, Policy, SavedRevision, Strict
 from polysia.shadow_evidence import ReplayTape
 from polysia.shadow_period import bounds
 from polysia.shadow_store import ReaderLimit
@@ -72,12 +72,12 @@ Draft = Annotated[
 
 
 class Start(Account):
-    drafts: Annotated[list[Draft], Field(min_length=2, max_length=2)]
-    cash: Money
+    drafts: Annotated[list[Draft], Field(min_length=2, max_length=2)] = choice("reviewed strategy pair", owner="Shared")
+    cash: Money = choice("simulated USD", owner="Shared")
 
 
 class Forward(Start):
-    asset_cap_usd: Money
+    asset_cap_usd: Money = choice("simulated USD per outcome", owner="Shared")
 
 
 class Recording(Start):
@@ -92,8 +92,8 @@ def read_tape(value):
 
 
 class Replay(Start):
-    weights: dict[Identifier, Annotated[str, Field(pattern=r"^[0-9]{1,2}(?:\.[0-9]{1,6})?$")]] = None
-    start_ms: Annotated[int, Field(gt=0, lt=3_900_000_000_000)]
+    weights: dict[Identifier, Annotated[str, Field(pattern=r"^[0-9]{1,2}(?:\.[0-9]{1,6})?$")]] = choice("percent of shared cash", "Shared pool", owner="Shared")
+    start_ms: Annotated[int, Field(gt=0, lt=3_900_000_000_000)] = choice("Unix milliseconds", owner="Shared")
     tape: Annotated[
         ReplayTape,
         BeforeValidator(read_tape, json_schema_input_type=Json[ReplayTape]),

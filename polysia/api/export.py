@@ -15,6 +15,7 @@ ENTRY = Path(__file__).resolve().parents[2] / "contracts" / "polysia.openapi.jso
 def document():
     app = application()
     schema = app.openapi()
+    schema["x-workspace-defaults"] = dict(discovery_schema.DEFAULT_PREFERENCES,period=discovery_schema.DEFAULT_PERIOD)
     schema["x-observation-text"] = discovery_schema.OBSERVATION_TEXT
     schema["x-operator-signals"] = {
         "actions": diagnostics.ACTIONS,

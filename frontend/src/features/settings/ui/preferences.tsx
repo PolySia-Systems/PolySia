@@ -1,3 +1,5 @@
+import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { formatDecimal } from "@/financial/decimal"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -7,11 +9,19 @@ import { ChoiceMenu } from "@/components/controls"
 import { policies } from "@/domain/strategy"
 import type { useDefaults } from "../state/use-settings"
 import { EditActions } from "@/components/edit-actions"
-import { periods, modes } from "@/domain/preferences"
+import { periods, modes, initialPreferences as baseline } from "@/domain/preferences"
 export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults> }) {
   const p = s.input,
     period = p.period
   const saved = s.current
+  const resetLabels = {
+    period: "Period · " + periods[baseline.period],
+    appearance: "Appearance · " + modes[baseline.appearance],
+    time_zone: "Time zone · " + baseline.time_zone,
+    budget_usd: "Budget · " + baseline.budget_usd + " USD",
+    entry_usd: "Entry · " + baseline.entry_usd + " USD",
+    policy: "Exit · " + policies[baseline.policy],
+  }
   const disabled = s.busy || !!s.pending || s.discard
   return (
     <Card className="p-5 min-w-0 gap-5 wrap-anywhere">
@@ -107,6 +117,27 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
               onChange={(policy) => s.update({ policy })}
             />
           </Field>
+          <Collapsible>
+            <CollapsibleTrigger>Reset one default</CollapsibleTrigger>
+            <CollapsibleContent>
+              <p className="text-sm mb-2">
+                Choose a value to restore in this form. Save to apply it to the workspace.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {(Object.keys(resetLabels) as (keyof typeof baseline)[]).map((key) => (
+                  <Button
+                    key={key}
+                    type="button"
+                    variant="outline"
+                    disabled={disabled || p[key] === baseline[key]}
+                    onClick={() => s.update({ [key]: baseline[key] })}
+                  >
+                    {resetLabels[key]}
+                  </Button>
+                ))}
+              </div>
+            </CollapsibleContent>
+          </Collapsible>
           <div className="rounded-lg p-3 bg-muted text-sm">
             <h3>Confirmed · revision {s.current.revision}</h3>
             <p>

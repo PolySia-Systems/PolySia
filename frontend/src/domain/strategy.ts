@@ -1,4 +1,10 @@
 import rules from "@/generated/entry.json"
+import settings from "@/generated/choices.json"
+export const guidance = settings.Builder
+
+function options<T extends string>(keys: string[], labels: Record<T, string>) {
+  return Object.fromEntries(keys.map((key) => [key, labels[key as T]])) as Record<T, string>
+}
 export const reviewRules = rules.reviews
 // The server owns acceptance and all calculations.
 export type Plan = Pick<
@@ -20,22 +26,22 @@ export function sameRules(a?: Rules, b?: Rules) {
   )
 }
 export type Sizing = NonNullable<Draft["sizing"]>
-export const sizes = {
+export const sizes = options(guidance["sizing.mode"].choices, {
   fixed: "Fixed amount",
   minimum: "Market minimum",
   percentage: "Percentage of trader shares",
   mirror: "1:1 share target",
-} satisfies Record<Sizing["mode"], string>
+} satisfies Record<Sizing["mode"], string>)
 export function sizeLabel(sizing?: Sizing) {
   return sizing?.mode === "percentage"
     ? sizing.percent + "% of trader shares"
     : sizes[sizing?.mode ?? "fixed"]
 }
 export const sameSize = (a?: Sizing, b?: Sizing) => a?.mode === b?.mode && a?.percent === b?.percent
-export const policies = {
+export const policies = options(guidance.policy.choices, {
   hold_to_resolution: "Hold to resolution",
   exit_on_later_sale: "Exit on a later sale",
-} satisfies Record<Plan["policy"], string>
+} satisfies Record<Plan["policy"], string>)
 // Keep supplied quote and retained minimum precision when checking consistency.
 export const unit = 10n ** 18n
 export function exact(text: unknown) {

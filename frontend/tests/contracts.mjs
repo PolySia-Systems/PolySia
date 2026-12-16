@@ -8,6 +8,7 @@ import { createRequire } from "node:module"
 import {
   api as entry,
   readSettings,
+  reviewedSettings,
   entryPath,
   registry,
   resolveResponses,
@@ -32,6 +33,38 @@ test("operator settings have complete metadata across consumers", () => {
   assert.throws(() => readSettings(valid))
 })
 
+test("reviewed fields retain their owner across module moves and reject unclassified writes", () => {
+  const valid = structuredClone(entry)
+  const schemas = valid.components.schemas
+  schemas.MovedRules = schemas.CopyRules
+  for (const schema of Object.values(schemas)) {
+    if (schema.properties?.rules?.$ref === "#/components/schemas/CopyRules")
+      schema.properties.rules.$ref = "#/components/schemas/MovedRules"
+  }
+  delete schemas.CopyRules
+  const actual = reviewedSettings(valid)
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(actual)),
+    JSON.parse(readFileSync("src/generated/choices.json", "utf8"))
+  )
+  for (const name of ["scope", "unit", "owner", "timing", "operation", "default"]) {
+    const changed = structuredClone(valid)
+    delete changed.components.schemas.MovedRules.properties.age_seconds["x-setting"][name]
+    assert.throws(() => reviewedSettings(changed))
+  }
+  for (const [type, field] of [
+    ["MovedRules", "unknown"],
+    ["ReviewedReplay", "new_cap"],
+    ["PreferenceChanges", "unowned"],
+  ]) {
+    const changed = structuredClone(valid)
+    changed.components.schemas[type].properties[field] = { type: "integer" }
+    assert.throws(() => reviewedSettings(changed))
+  }
+  schemas.MovedRules.properties.signer = schemas.MovedRules.properties.max_entries
+  assert.throws(() => reviewedSettings(valid))
+})
+
 const require = createRequire(import.meta.url)
 const ajv = await registry()
 const validator = (id) => require("../src/generated/checks/" + id + ".validator.js")
@@ -45,7 +78,7 @@ test("wire identities, status variants and independently owned representations s
   const documents = files.map((file) => JSON.parse(readFileSync(file, "utf8")))
   assert.equal(
     createHash("sha256").update(JSON.stringify(documents)).digest("hex"),
-    "a1a14884b366ea282dbfd3561fff142cef48013e4ba7ddedffe664dc4299e9cf"
+    "f2c649ffc4562341ecec3d484ccd175d24ce76b77f33ed68a93f3ef308a3fe42"
   )
 })
 

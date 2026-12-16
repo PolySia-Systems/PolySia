@@ -1212,7 +1212,16 @@
               "all"
             ],
             "title": "Period",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "preference",
+              "default": "Required",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "ranking window"
+            }
           },
           "preferences": {
             "$ref": "#/components/schemas/PreferenceChanges"
@@ -1405,18 +1414,45 @@
           "account_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Account Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per account"
+            }
           },
           "adverse_cents": {
             "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
             "title": "Adverse Cents",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "0",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "cents per share"
+            }
           },
           "age_seconds": {
             "maximum": 30.0,
             "minimum": 1.0,
             "title": "Age Seconds",
-            "type": "integer"
+            "type": "integer",
+            "x-setting": {
+              "category": "financial",
+              "default": "30",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "seconds"
+            }
           },
           "clock": {
             "enum": [
@@ -1424,12 +1460,30 @@
               "execution"
             ],
             "title": "Clock",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "source timestamp"
+            }
           },
           "condition_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Condition Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per condition"
+            }
           },
           "conditions": {
             "items": {
@@ -1439,7 +1493,16 @@
             "maxItems": 32,
             "minItems": 1,
             "title": "Conditions",
-            "type": "array"
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "condition IDs"
+            }
           },
           "exclude_conditions": {
             "items": {
@@ -1449,7 +1512,16 @@
             "maxItems": 32,
             "minItems": 1,
             "title": "Exclude Conditions",
-            "type": "array"
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "condition IDs"
+            }
           },
           "exclude_outcomes": {
             "items": {
@@ -1459,7 +1531,16 @@
             "maxItems": 32,
             "minItems": 1,
             "title": "Exclude Outcomes",
-            "type": "array"
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "outcome token IDs"
+            }
           },
           "exclude_tags": {
             "items": {
@@ -1469,45 +1550,117 @@
             "maxItems": 32,
             "minItems": 1,
             "title": "Exclude Tags",
-            "type": "array"
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "provider tag IDs"
+            }
           },
           "first_seconds": {
             "maximum": 31536000.0,
             "minimum": 1.0,
             "title": "First Seconds",
-            "type": "integer"
+            "type": "integer",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "seconds"
+            }
           },
           "fraction_sold": {
             "title": "Fraction Sold",
-            "type": "boolean"
+            "type": "boolean",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "sale fraction"
+            }
           },
           "last_seconds": {
             "maximum": 31536000.0,
             "minimum": 1.0,
             "title": "Last Seconds",
-            "type": "integer"
+            "type": "integer",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "seconds"
+            }
           },
           "max_entries": {
             "maximum": 64.0,
             "minimum": 1.0,
             "title": "Max Entries",
-            "type": "integer"
+            "type": "integer",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "admissions"
+            }
           },
           "max_markets": {
             "maximum": 64.0,
             "minimum": 1.0,
             "title": "Max Markets",
-            "type": "integer"
+            "type": "integer",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "open conditions"
+            }
           },
           "order_min_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Order Min Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD including costs"
+            }
           },
           "outcome_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Outcome Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per outcome"
+            }
           },
           "outcomes": {
             "items": {
@@ -1517,26 +1670,71 @@
             "maxItems": 32,
             "minItems": 1,
             "title": "Outcomes",
-            "type": "array"
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "outcome token IDs"
+            }
           },
           "price_max": {
             "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
             "title": "Price Max",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "1",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per share"
+            }
           },
           "price_min": {
             "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
             "title": "Price Min",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "0",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per share"
+            }
           },
           "repeat": {
             "title": "Repeat",
-            "type": "boolean"
+            "type": "boolean",
+            "x-setting": {
+              "category": "financial",
+              "default": "First eligible buy",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "buys per outcome"
+            }
           },
           "run_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Run Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per run"
+            }
           },
           "scope": {
             "enum": [
@@ -1544,27 +1742,72 @@
               "selected"
             ],
             "title": "Scope",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "market coverage"
+            }
           },
           "sell_floor": {
             "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
             "title": "Sell Floor",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per share"
+            }
           },
           "slippage_cents": {
             "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
             "title": "Slippage Cents",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "0",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "cents per share"
+            }
           },
           "source_min_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Source Min Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD before costs"
+            }
           },
           "stop_loss": {
             "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
             "title": "Stop Loss",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "percent below cost"
+            }
           },
           "tags": {
             "items": {
@@ -1574,12 +1817,30 @@
             "maxItems": 32,
             "minItems": 1,
             "title": "Tags",
-            "type": "array"
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "provider tag IDs"
+            }
           },
           "take_profit": {
             "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
             "title": "Take Profit",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "percent above cost"
+            }
           },
           "version": {
             "const": 1,
@@ -1593,7 +1854,16 @@
             "maxItems": 8,
             "minItems": 1,
             "title": "Windows",
-            "type": "array"
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Anytime",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "percent of fixed interval"
+            }
           }
         },
         "required": [
@@ -1615,12 +1885,30 @@
               "mirror"
             ],
             "title": "Mode",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "target basis"
+            }
           },
           "percent": {
             "pattern": "^[0-9]{1,2}(?:\\.[0-9]{1,6})?$",
             "title": "Percent",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "percent of executed shares"
+            }
           }
         },
         "required": [
@@ -1668,12 +1956,30 @@
           "budget_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Budget Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per strategy"
+            }
           },
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Entry Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per entry including costs"
+            }
           },
           "id": {
             "format": "uuid",
@@ -1692,7 +1998,16 @@
               "exit_on_later_sale"
             ],
             "title": "Policy",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "base exit"
+            }
           },
           "review": {
             "pattern": "^[a-f0-9]{64}$",
@@ -1707,10 +2022,28 @@
             "type": "integer"
           },
           "rules": {
-            "$ref": "#/components/schemas/CopyRules"
+            "$ref": "#/components/schemas/CopyRules",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "entry and exit rules"
+            }
           },
           "sizing": {
-            "$ref": "#/components/schemas/CopySize"
+            "$ref": "#/components/schemas/CopySize",
+            "x-setting": {
+              "category": "financial",
+              "default": "Fixed amount",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "copy size"
+            }
           }
         },
         "required": [
@@ -2161,12 +2494,30 @@
           "budget_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Budget Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per strategy"
+            }
           },
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Entry Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per entry including costs"
+            }
           },
           "id": {
             "format": "uuid",
@@ -2185,7 +2536,16 @@
               "exit_on_later_sale"
             ],
             "title": "Policy",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "base exit"
+            }
           },
           "revision": {
             "const": 0,
@@ -2195,10 +2555,28 @@
             "type": "integer"
           },
           "rules": {
-            "$ref": "#/components/schemas/CopyRules"
+            "$ref": "#/components/schemas/CopyRules",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "entry and exit rules"
+            }
           },
           "sizing": {
-            "$ref": "#/components/schemas/CopySize"
+            "$ref": "#/components/schemas/CopySize",
+            "x-setting": {
+              "category": "financial",
+              "default": "Fixed amount",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "copy size"
+            }
           }
         },
         "required": [
@@ -2224,7 +2602,16 @@
           "budget_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Budget Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per strategy"
+            }
           },
           "edit_base": {
             "pattern": "^[a-f0-9]{64}$",
@@ -2234,7 +2621,16 @@
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Entry Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per entry including costs"
+            }
           },
           "id": {
             "format": "uuid",
@@ -2253,7 +2649,16 @@
               "exit_on_later_sale"
             ],
             "title": "Policy",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "base exit"
+            }
           },
           "revision": {
             "exclusiveMaximum": 2147483647.0,
@@ -2262,10 +2667,28 @@
             "type": "integer"
           },
           "rules": {
-            "$ref": "#/components/schemas/CopyRules"
+            "$ref": "#/components/schemas/CopyRules",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "entry and exit rules"
+            }
           },
           "sizing": {
-            "$ref": "#/components/schemas/CopySize"
+            "$ref": "#/components/schemas/CopySize",
+            "x-setting": {
+              "category": "financial",
+              "default": "Fixed amount",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "copy size"
+            }
           }
         },
         "required": [
@@ -2357,7 +2780,16 @@
           "budget_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Budget Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per strategy"
+            }
           },
           "edit_base": {
             "pattern": "^[a-f0-9]{64}$",
@@ -2367,7 +2799,16 @@
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Entry Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per entry including costs"
+            }
           },
           "id": {
             "format": "uuid",
@@ -2386,7 +2827,16 @@
               "exit_on_later_sale"
             ],
             "title": "Policy",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "base exit"
+            }
           },
           "review": {
             "pattern": "^[a-f0-9]{64}$",
@@ -2400,10 +2850,28 @@
             "type": "integer"
           },
           "rules": {
-            "$ref": "#/components/schemas/CopyRules"
+            "$ref": "#/components/schemas/CopyRules",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "entry and exit rules"
+            }
           },
           "sizing": {
-            "$ref": "#/components/schemas/CopySize"
+            "$ref": "#/components/schemas/CopySize",
+            "x-setting": {
+              "category": "financial",
+              "default": "Fixed amount",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "copy size"
+            }
           }
         },
         "required": [
@@ -2532,12 +3000,30 @@
           "budget_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Budget Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per strategy"
+            }
           },
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Entry Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per entry including costs"
+            }
           },
           "policy": {
             "enum": [
@@ -2545,13 +3031,40 @@
               "exit_on_later_sale"
             ],
             "title": "Policy",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "base exit"
+            }
           },
           "rules": {
-            "$ref": "#/components/schemas/CopyRules"
+            "$ref": "#/components/schemas/CopyRules",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "entry and exit rules"
+            }
           },
           "sizing": {
-            "$ref": "#/components/schemas/CopySize"
+            "$ref": "#/components/schemas/CopySize",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "copy size"
+            }
           }
         },
         "required": [
@@ -2615,12 +3128,30 @@
           "lower": {
             "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
             "title": "Lower",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "percent inclusive"
+            }
           },
           "upper": {
             "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
             "title": "Upper",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "percent exclusive"
+            }
           }
         },
         "required": [
@@ -2724,12 +3255,30 @@
           "asset_cap_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Asset Cap Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "simulated USD per outcome"
+            }
           },
           "cash": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Cash",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "simulated USD"
+            }
           },
           "drafts": {
             "items": {
@@ -2751,7 +3300,16 @@
             "maxItems": 2,
             "minItems": 2,
             "title": "Drafts",
-            "type": "array"
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "reviewed strategy pair"
+            }
           },
           "shared_account_id": {
             "format": "uuid",
@@ -4196,7 +4754,16 @@
           "budget_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Budget Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per strategy"
+            }
           },
           "edit_base": {
             "pattern": "^[a-f0-9]{64}$",
@@ -4206,7 +4773,16 @@
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Entry Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per entry including costs"
+            }
           },
           "id": {
             "format": "uuid",
@@ -4225,7 +4801,16 @@
               "exit_on_later_sale"
             ],
             "title": "Policy",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "base exit"
+            }
           },
           "preview": {
             "minLength": 1,
@@ -4239,10 +4824,28 @@
             "type": "integer"
           },
           "rules": {
-            "$ref": "#/components/schemas/CopyRules"
+            "$ref": "#/components/schemas/CopyRules",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "entry and exit rules"
+            }
           },
           "sizing": {
-            "$ref": "#/components/schemas/CopySize"
+            "$ref": "#/components/schemas/CopySize",
+            "x-setting": {
+              "category": "financial",
+              "default": "Fixed amount",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "copy size"
+            }
           },
           "terms_id": {
             "pattern": "^[a-f0-9]{64}$",
@@ -4275,17 +4878,44 @@
               "light"
             ],
             "title": "Appearance",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "preference",
+              "default": "Unchanged",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "theme"
+            }
           },
           "budget_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Budget Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "preference",
+              "default": "Unchanged",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "New draft defaults after save",
+              "unit": "USD per strategy"
+            }
           },
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Entry Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "preference",
+              "default": "Unchanged",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "New draft defaults after save",
+              "unit": "USD per entry including costs"
+            }
           },
           "policy": {
             "enum": [
@@ -4293,11 +4923,29 @@
               "exit_on_later_sale"
             ],
             "title": "Policy",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "preference",
+              "default": "Unchanged",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "New draft defaults after save",
+              "unit": "base exit"
+            }
           },
           "time_zone": {
             "title": "Time Zone",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "preference",
+              "default": "Unchanged",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "display time zone"
+            }
           }
         },
         "title": "PreferenceChanges",
@@ -5298,7 +5946,16 @@
           "cash": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Cash",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "simulated USD"
+            }
           },
           "drafts": {
             "items": {
@@ -5320,7 +5977,16 @@
             "maxItems": 2,
             "minItems": 2,
             "title": "Drafts",
-            "type": "array"
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "reviewed strategy pair"
+            }
           },
           "shared_account_id": {
             "format": "uuid",
@@ -5471,7 +6137,16 @@
           "cash": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Cash",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "simulated USD"
+            }
           },
           "drafts": {
             "items": {
@@ -5493,7 +6168,16 @@
             "maxItems": 2,
             "minItems": 2,
             "title": "Drafts",
-            "type": "array"
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "reviewed strategy pair"
+            }
           },
           "shared_account_id": {
             "format": "uuid",
@@ -5504,7 +6188,16 @@
             "exclusiveMaximum": 3900000000000.0,
             "exclusiveMinimum": 0.0,
             "title": "Start Ms",
-            "type": "integer"
+            "type": "integer",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "Unix milliseconds"
+            }
           },
           "tape": {
             "contentMediaType": "application/json",
@@ -5523,7 +6216,16 @@
               "format": "uuid"
             },
             "title": "Weights",
-            "type": "object"
+            "type": "object",
+            "x-setting": {
+              "category": "financial",
+              "default": "Shared pool",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "percent of shared cash"
+            }
           }
         },
         "required": [
@@ -5907,12 +6609,30 @@
           "asset_cap_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Asset Cap Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "simulated USD per outcome"
+            }
           },
           "cash": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Cash",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "simulated USD"
+            }
           },
           "drafts": {
             "items": {
@@ -5934,7 +6654,16 @@
             "maxItems": 2,
             "minItems": 2,
             "title": "Drafts",
-            "type": "array"
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "reviewed strategy pair"
+            }
           },
           "review": {
             "pattern": "^[a-f0-9]{64}$",
@@ -5963,7 +6692,16 @@
           "cash": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Cash",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "simulated USD"
+            }
           },
           "drafts": {
             "items": {
@@ -5985,7 +6723,16 @@
             "maxItems": 2,
             "minItems": 2,
             "title": "Drafts",
-            "type": "array"
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "reviewed strategy pair"
+            }
           },
           "review": {
             "pattern": "^[a-f0-9]{64}$",
@@ -6025,7 +6772,16 @@
           "cash": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Cash",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "simulated USD"
+            }
           },
           "drafts": {
             "items": {
@@ -6047,7 +6803,16 @@
             "maxItems": 2,
             "minItems": 2,
             "title": "Drafts",
-            "type": "array"
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "reviewed strategy pair"
+            }
           },
           "review": {
             "pattern": "^[a-f0-9]{64}$",
@@ -6063,7 +6828,16 @@
             "exclusiveMaximum": 3900000000000.0,
             "exclusiveMinimum": 0.0,
             "title": "Start Ms",
-            "type": "integer"
+            "type": "integer",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "Unix milliseconds"
+            }
           },
           "tape": {
             "contentMediaType": "application/json",
@@ -6082,7 +6856,16 @@
               "format": "uuid"
             },
             "title": "Weights",
-            "type": "object"
+            "type": "object",
+            "x-setting": {
+              "category": "financial",
+              "default": "Shared pool",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "percent of shared cash"
+            }
           }
         },
         "required": [
@@ -13852,5 +14635,13 @@
     },
     "share_increment": "0.01",
     "trade_price_places": 8
+  },
+  "x-workspace-defaults": {
+    "appearance": "system",
+    "budget_usd": "50.00",
+    "entry_usd": "5.00",
+    "period": "week",
+    "policy": "hold_to_resolution",
+    "time_zone": "UTC"
   }
 }

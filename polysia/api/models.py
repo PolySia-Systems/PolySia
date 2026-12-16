@@ -24,6 +24,7 @@ from polysia.research import (
     Revision,
     SelectionReceipt,
     Strict,
+    choice,
 )
 
 Instant = Annotated[str, Field(json_schema_extra={"format": "date-time"})]
@@ -371,16 +372,16 @@ class Preferences(Allocation):
 
 
 class PreferenceChanges(Strict):
-    budget_usd: Money = None
-    entry_usd: Money = None
-    policy: Policy = None
-    appearance: Appearance = None
-    time_zone: str = None
+    budget_usd: Money = choice("USD per strategy", "Unchanged", owner="Settings", timing="New draft defaults after save")
+    entry_usd: Money = choice("USD per entry including costs", "Unchanged", owner="Settings", timing="New draft defaults after save")
+    policy: Policy = choice("base exit", "Unchanged", owner="Settings", timing="New draft defaults after save")
+    appearance: Appearance = choice("theme", "Unchanged", owner="Settings")
+    time_zone: str = choice("display time zone", "Unchanged", owner="Settings")
 
 
 class ChangePeriod(Strict):
     revision: Revision
-    period: Period
+    period: Period = choice("ranking window", owner="Settings")
     preferences: PreferenceChanges = None
 
 

@@ -107,7 +107,7 @@ export default {
     edge("^src/financial/", shared),
     edge("^src/domain/", [
       "^src/domain/",
-      "^src/generated/(?:api/types[.]gen[.]ts|(?:metrics|entry|observation|signals|limits)[.]json)$",
+      "^src/generated/(?:api/types[.]gen[.]ts|(?:metrics|entry|observation|signals|limits|choices|defaults)[.]json)$",
     ]),
     edge(platform + "workspace/", "^src/domain/"),
     edge(ui, ui),

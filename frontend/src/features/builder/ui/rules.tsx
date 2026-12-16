@@ -5,7 +5,7 @@ import { Field, FieldLabel, FieldDescription } from "@/components/ui/field"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Input } from "@/components/ui/input"
 import { ChoiceMenu } from "@/components/controls"
-import type { Rules } from "@/domain/strategy"
+import { guidance, type Rules } from "@/domain/strategy"
 import type { BuilderState } from "../state/use-builder"
 
 const bounds = {
@@ -118,7 +118,8 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
     return (
       <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))]">
         {entries(labels).map(([key, label]) => {
-          const count = key in duration || key === "max_entries" || key === "max_markets"
+          const definition = guidance[`rules.${key}`]
+          const count = "minimum" in definition
           return (
             <Field key={key}>
               <FieldLabel stacked>
@@ -126,7 +127,14 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                 <Input
                   inputMode={count ? "numeric" : "decimal"}
                   value={r?.[key] ?? ""}
-                  placeholder={key === "slippage_cents" || key === "adverse_cents" ? "0" : "Off"}
+                  placeholder={definition.default}
+                  title={definition.unit + " · " + definition.timing}
+                  pattern={count ? "[0-9]+" : definition.pattern}
+                  aria-invalid={
+                    count &&
+                    r?.[key] !== undefined &&
+                    (Number(r[key]) < definition.minimum || Number(r[key]) > definition.maximum)
+                  }
                   onChange={(e) => {
                     const v = e.target.value
                     if (count && !/^\d{0,8}$/.test(v)) return
@@ -134,6 +142,12 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                   }}
                 />
               </FieldLabel>
+              {count && (
+                <FieldDescription>
+                  {definition.minimum}–{definition.maximum} {definition.unit} · Default{" "}
+                  {definition.default}
+                </FieldDescription>
+              )}
             </Field>
           )
         })}
@@ -146,8 +160,8 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
       <CollapsibleContent>
         <fieldset disabled={s.locked} className="grid gap-4 pt-3 min-w-0">
           <FieldDescription>
-            Custom rules require supplied Replay evidence. Public activity cannot verify every
-            trade, market clock or protective bid. Live stays off.
+            {guidance.rules.timing} Custom rules require supplied Replay evidence. Public activity
+            cannot verify every trade, market clock or protective bid. Live stays off.
           </FieldDescription>
           {!r ? (
             <Button type="button" variant="outline" onClick={() => change({})}>
