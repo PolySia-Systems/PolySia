@@ -7,17 +7,24 @@ import type { BuilderState } from "../state/use-builder"
 import { defaults } from "./rules"
 
 function matchingRule(r: Rules | undefined, m: NamedMarket) {
-  if (r?.exclude_conditions?.includes(m.condition_id)) return "Excluded market"
-  if (r?.exclude_outcomes?.includes(m.asset_id)) return "Excluded outcome"
-  if (r?.outcomes?.includes(m.asset_id)) return "Selected outcome"
-  if (r?.conditions?.includes(m.condition_id)) return "Selected market"
+  if (r?.exclude_conditions?.includes(m.condition_id))
+    return { label: "Excluded market", outcome: undefined }
+  if (r?.exclude_outcomes?.includes(m.asset_id))
+    return { label: "Excluded outcome", outcome: m.outcome }
+  if (r?.outcomes?.includes(m.asset_id)) return { label: "Selected outcome", outcome: m.outcome }
+  if (r?.conditions?.includes(m.condition_id))
+    return { label: "Selected market", outcome: undefined }
 }
 export function MarketLabel({ value, market }: { value?: Rules; market?: NamedMarket }) {
   const match = market && matchingRule(value, market)
   if (!match) return null
   return (
     <p className="text-sm font-medium">
-      {match} · {market.question} · {match.endsWith("outcome") ? market.outcome : "All outcomes"}
+      {match.label} · {market.question} ·{" "}
+      {match.outcome ??
+        (value?.outcomes?.length || value?.exclude_outcomes?.length
+          ? "Outcome filters apply"
+          : "All outcomes")}
     </p>
   )
 }
@@ -53,8 +60,8 @@ export function MarketChoice({
         <p>Token {m.asset_id}</p>
       </div>
       <p>
-        {match ? match + " · " : ""}This choice edits the market rules only. Your draft wallet stays
-        the same.
+        {match ? match.label + " · " : ""}This choice edits the market rules only. Your draft wallet
+        stays the same.
       </p>
       <div className="flex flex-wrap gap-2">
         <Button

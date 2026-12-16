@@ -221,7 +221,7 @@ export function Detail({
           </p>
         </section>
       )}
-      <Exposure risk={run.exposure} />
+      <Exposure risk={run.exposure} members={config.members} pending={state.pending} />
       {state.pending && (
         <div>
           <strong>

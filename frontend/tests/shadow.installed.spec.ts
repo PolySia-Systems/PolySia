@@ -263,6 +263,78 @@ test("read-only alternate composition follows the shared button variant and post
   await expect(button("Execution record")).toHaveCount(0)
 })
 
+test("five independent runs separate source, interruption and gap and restore the chosen row", async ({
+  page,
+}) => {
+  const id = "f63bc09c-bf4f-4696-9dc8-7fd382fc48ae"
+  type Directory = import("../src/generated/api/types.gen.ts").RunDirectoryV1Schema
+  const rows: Directory["runs"] = []
+  let cursor: string | null = null
+  do {
+    const response = await page.request.get("/api/runs", { params: cursor ? { cursor } : {} })
+    const data: Directory = await response.json()
+    rows.push(...data.runs)
+    cursor = data.next_cursor
+  } while (cursor && (!rows.some((r) => r.id === id) || rows.length < 5))
+  const gap = rows.find((r) => r.id === id)!
+  expect(gap).toMatchObject({ paused: true, gap: true, name: "Replay", source: "public" })
+  const others = rows.filter((r) => r.id !== id).slice(0, 4)
+  const writes: string[] = []
+  page.on("request", (r) => {
+    if (r.method() !== "GET") writes.push(r.url())
+  })
+  await page.route("**/api/runs", (r) =>
+    r.fulfill({
+      json: {
+        runs: [{ ...gap, interrupted_ms: gap.last_poll_ms ?? gap.started_ms }, ...others],
+        next_cursor: null,
+      },
+    })
+  )
+  for (const [width, height] of [
+    [1280, 720],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await page.goto("/?tool=independent")
+    const filter = page.getByLabel("Filter this page")
+    await expect(filter).toHaveAttribute("placeholder", /Name, run ID or wallet/)
+    const runs = page.locator('button[id^="row-"]')
+    await expect(runs).toHaveCount(5)
+    await page.evaluate(() => document.fonts.ready)
+    if (width === 1280) {
+      expect(
+        await runs.evaluateAll((rows) =>
+          rows.every((r) => {
+            const { height, top, bottom } = r.getBoundingClientRect()
+            return (
+              height >= 44 &&
+              top >= 0 &&
+              bottom <= innerHeight &&
+              r.clientWidth >= r.scrollWidth - 1
+            )
+          })
+        )
+      ).toBe(true)
+      for (const row of [gap, ...others])
+        await expect(page.locator("#row-" + row.id)).toContainText(row.id)
+    }
+    const selected = page.locator("#row-" + id)
+    await expect(selected).toHaveAccessibleName(
+      /Replay.*Public reading.*Entries paused.*Read interrupted.*Coverage gap/
+    )
+    await filter.fill(id.slice(0, 12))
+    await expect(runs).toHaveCount(1)
+    await selected.press("Enter")
+    await expect(page.getByText("Independent Shadow · Simulation only")).toBeVisible()
+    await page.getByRole("button", { name: "Back to simulations" }).press("Enter")
+    await expect(selected).toBeFocused()
+    await expect(selected).toBeInViewport({ ratio: 1 })
+    await expect(filter).toHaveValue(id.slice(0, 12))
+  }
+  expect(writes).toEqual([])
+})
+
 test("a partial purchase remains visible through resize and a canceled monitoring review", async ({
   page,
 }) => {
@@ -1180,7 +1252,7 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
   await expect(exposure).toContainText("Supplied tape only")
   await expect(exposure).toContainText("Event overlap unknown")
   await expect(exposure).toContainText("Next possible entry · 4.00 simulated USD")
-  await expect(exposure).toContainText("Held cost 0 · Reserved 0")
+  await expect(exposure).toContainText(/Held cost 0\s*Reserved 0/)
   await button("Start Replay").click()
   for (const n of [1, 2]) {
     await expect(button("Check account")).toBeEnabled()
@@ -1673,6 +1745,12 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
     await expect(risk).toContainText("Combined held cost " + report.exposure.events[0].held_usd)
     await expect(risk).toContainText(suffix === 1 ? "Public observations" : "Supplied tape only")
     for (const key of Object.keys(report.config.members)) {
+      const facts = report.exposure.events[0].outcomes.find(
+        (o: { held_by_member: Record<string, string> }) => Object.hasOwn(o.held_by_member, key)
+      )
+      const owner = risk.getByText("Outcome " + facts.asset, { exact: true }).locator("..")
+      await expect(owner).toContainText("Partner · Member …" + key.slice(-6))
+      await expect(owner.locator("..")).toContainText("Held cost " + facts.held_usd)
       const card = page
         .locator("section")
         .filter({ has: page.getByRole("heading", { name: "Partner · Member …" + key.slice(-6) }) })
@@ -3126,13 +3204,14 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
         }
       }, before)
     const beforeAnswer = await underPointer()
-    if (width === 390) expect(beforeAnswer.hit).toBe(true)
+    expect(beforeAnswer.hit).toBe(true)
+    await page.mouse.move(beforeAnswer.point[0], beforeAnswer.point[1])
     await expect(choice).toBeFocused()
     gate.resolve()
     await expect(box).toContainText("2.777500 USD")
     const ready = await underPointer(beforeAnswer.point)
     expect(Math.abs(ready.top - beforeAnswer.top)).toBeLessThan(1)
-    if (beforeAnswer.hit) expect(ready.hit).toBe(true)
+    expect(ready.hit).toBe(true)
     await expect(choice).toBeFocused()
     await expect(page.getByLabel("Draft name")).toHaveValue("Morning trades")
     await expect(rows).toHaveCount(2)

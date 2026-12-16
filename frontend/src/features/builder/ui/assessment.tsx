@@ -50,16 +50,17 @@ export function Assessment({ state: s }: { state: BuilderState }) {
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <h2>Copy settings</h2>
           {s.single ? (
-            <Identity compact row={s.selected ?? { name: s.single, address: s.single }} />
+            <Identity
+              compact
+              wallets={s.identities}
+              row={s.selected ?? { name: s.single, address: s.single }}
+            />
           ) : s.request ? (
             <h3>Assessing · {s.request.origin}</h3>
           ) : (
             <span className="text-muted-foreground">No wallet selected</span>
           )}
         </div>
-        {s.single && s.identities.marks(s.single) && (
-          <WalletReference address={s.single} wallets={s.identities} />
-        )}
         {candidate && (
           <div
             role="group"
@@ -147,7 +148,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
               />
             </div>
             <CopySize state={s} />
-            <Field>
+            <Field className="@min-[28rem]:grid @min-[28rem]:grid-cols-[auto_1fr] @min-[28rem]:items-center @min-[28rem]:gap-x-4">
               <span className="font-medium">Holding policy</span>
               <ChoiceMenu
                 className="w-full justify-between whitespace-normal"
@@ -165,7 +166,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                   })
                 }
               />
-              <FieldDescription id="plan-note">
+              <FieldDescription className="col-span-full" id="plan-note">
                 {input.revision
                   ? "Opened from draft revision " + input.revision + "."
                   : "Started with workspace defaults of " +

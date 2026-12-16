@@ -19,7 +19,9 @@ import {
 } from "@/financial/report"
 import { Button } from "@/components/ui/button"
 import { ReadFailure, Pages, focusHeading } from "@/components/controls"
-import { Input } from "@/components/ui/input"
+import { InputField } from "@/components/ui/field"
+import { ItemGroup, Item } from "@/components/ui/item"
+import { TriangleAlert } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { dailyEquity } from "@/domain/run"
 import { policies } from "@/domain/strategy"
@@ -43,17 +45,23 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
     [r.leader, r.name, r.id].some((value) => value.toLowerCase().includes(lookup))
   )
   return (
-    <div className="grid gap-5">
-      <h1>Independent Shadow</h1>
-      <p>Each simulation has its own cash. Open one to check decisions and monitoring.</p>
-      <Input
-        className="max-w-md"
-        type="search"
-        aria-label="Filter this page"
-        placeholder="Find by name, run ID or wallet on this page"
-        value={text}
-        onChange={(e) => filter(e.target.value)}
-      />
+    <div className="grid gap-3 @container">
+      <div className="flex flex-wrap gap-3 justify-between items-end">
+        <div className="grid gap-1">
+          <h1>Independent Shadow</h1>
+          <p className="text-sm text-muted-foreground">
+            Separate cash per simulation · Open a run to review activity and controls.
+          </p>
+        </div>
+        <InputField
+          label="Filter this page"
+          containerClass="max-w-sm text-sm gap-1"
+          type="search"
+          placeholder="Name, run ID or wallet"
+          value={text}
+          onChange={(e) => filter(e.target.value)}
+        />
+      </div>
       {list.error && (
         <ReadFailure error={list.error} retained={!!list.data} retry={() => list.refetch()} />
       )}
@@ -86,34 +94,68 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
           Open by exact run ID
         </Button>
       )}
-      <div className="grid gap-3">
-        {matches?.map((r) => (
-          <Button
-            variant="record"
-            key={r.id}
-            id={"row-" + r.id}
-            onClick={() => open(r.id)}
-            className="flex items-center justify-between gap-3 p-5"
+      {!!matches?.length && (
+        <Card className="overflow-clip gap-0 [--columns:minmax(0,2.1fr)_minmax(0,0.9fr)_minmax(0,1.1fr)_9rem_1.25rem]">
+          <div
+            aria-hidden
+            className="hidden @min-[55rem]:grid grid-cols-(--columns) gap-3 bg-muted px-4 py-3 text-caption font-medium text-muted-foreground border-b"
           >
-            <span className="grid gap-1">
-              <strong>
-                {r.name} · {r.source === "public" ? "Public reading" : "Recorded"}
-              </strong>
-              <span className="text-sm">
-                {r.paused
-                  ? "Entries paused"
-                  : r.gap || r.interrupted_ms !== undefined
-                    ? "Entries held"
-                    : "Entries enabled"}
-                {r.interrupted_ms !== undefined && " · Read interrupted"}{" "}
-                {r.gap ? " · Coverage gap" : ""} · Started {utc(r.started_ms)}
-              </span>
-              <bdi className="text-caption text-muted-foreground">Run {r.id}</bdi>
-            </span>
-            <ArrowRight aria-hidden className="rtl:-scale-x-100 shrink-0 size-5" />
-          </Button>
-        ))}
-      </div>
+            <span>Simulation and run ID</span>
+            <span>Source</span>
+            <span>Entry status</span>
+            <span>Started · UTC</span>
+          </div>
+          <ItemGroup className="gap-0 divide-y">
+            {matches.map((r) => {
+              const interrupted = r.interrupted_ms !== undefined
+              const warning = r.gap || interrupted
+              return (
+                <Item key={r.id}>
+                  <Button
+                    variant="plain"
+                    id={"row-" + r.id}
+                    onClick={() => open(r.id)}
+                    className="w-full grid text-start grid-cols-[1fr_auto] @min-[55rem]:grid-cols-(--columns) gap-x-3 gap-y-1 px-4 py-3 text-sm font-normal hover:bg-muted focus-visible:-outline-offset-2 whitespace-normal tabular-nums"
+                  >
+                    <span className="grid gap-1 min-w-0">
+                      <strong className="text-base font-semibold">{r.name}</strong>
+                      <bdi className="text-caption text-muted-foreground">Run {r.id}</bdi>
+                    </span>
+                    <span className="col-start-1 @min-[55rem]:col-auto">
+                      <span className="sr-only">Source · </span>
+                      {r.source === "public" ? "Public reading" : "Recorded Replay"}
+                    </span>
+                    <span className="grid gap-1 col-start-1 @min-[55rem]:col-auto">
+                      <strong className="font-medium">
+                        {r.paused ? "Entries paused" : warning ? "Entries held" : "Entries enabled"}
+                      </strong>
+                      {warning && (
+                        <span className="inline-flex items-center gap-1.5 text-warning font-medium">
+                          <TriangleAlert aria-hidden className="shrink-0" />
+                          {interrupted && "Read interrupted"}
+                          {interrupted && r.gap && " · "}
+                          {r.gap && "Coverage gap"}
+                        </span>
+                      )}
+                    </span>
+                    <span className="flex flex-wrap gap-x-1 @min-[55rem]:grid col-start-1 @min-[55rem]:col-auto text-caption text-muted-foreground">
+                      <span className="@min-[55rem]:sr-only">Started</span>
+                      <span className="text-foreground text-sm">
+                        {utc(r.started_ms).slice(0, 10)}
+                      </span>
+                      <span>{utc(r.started_ms).slice(11)}</span>
+                    </span>
+                    <ArrowRight
+                      aria-hidden
+                      className="row-start-1 row-span-4 col-start-2 @min-[55rem]:row-auto @min-[55rem]:col-auto rtl:-scale-x-100 text-primary size-5"
+                    />
+                  </Button>
+                </Item>
+              )
+            })}
+          </ItemGroup>
+        </Card>
+      )}
       <Pages
         resultsId="independent-results"
         paging={paging}

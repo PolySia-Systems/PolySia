@@ -332,7 +332,9 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
               Separate outcomes in one event do not share this limit.
             </p>
           )}
-          {!reviewed.review.existing && <Exposure risk={reviewed.review.exposure} />}
+          {!reviewed.review.existing && (
+            <Exposure risk={reviewed.review.exposure} members={reviewed.review.members} />
+          )}
           {reviewed.review.existing ? (
             <p>This ID already exists. Inspect the current account and its commitments.</p>
           ) : forward ? (
