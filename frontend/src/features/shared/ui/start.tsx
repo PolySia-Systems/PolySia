@@ -13,7 +13,15 @@ import { Button } from "@/components/ui/button"
 import { ExactEvidence } from "@/financial/report"
 import { Input, Textarea } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
-import { sizeLabel, exitLabel, sameAmount, exact, dollars } from "@/domain/strategy"
+import {
+  sizeLabel,
+  exitLabel,
+  sameAmount,
+  exact,
+  dollars,
+  needsSuppliedReplay,
+  suppliedReplayReason,
+} from "@/domain/strategy"
 import {
   useReportOffline,
   type StartState,
@@ -38,10 +46,15 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
   const drafts = s.drafts.data ?? []
   const draftsById = new Map(drafts.map((d) => [d.id, d]))
   const wallets = walletSet(drafts.map((d) => d.address))
+  const unsupported = new Set(
+    mode === "tape" ? [] : drafts.filter(needsSuppliedReplay).map((d) => d.id)
+  )
+  const incompatible = chosen.some((id) => unsupported.has(id))
   const draftLabels = Object.fromEntries(
     drafts.map((d) => [
       d.id,
-      d.name +
+      (unsupported.has(d.id) ? "Replay JSON only · " : "") +
+        d.name +
         " · " +
         wallets.short(d.address) +
         " · " +
@@ -66,6 +79,7 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
   function prepare() {
     const [a, b] = pair
     if (!a || !b || a.id === b.id) return warn("Choose two different saved drafts.")
+    if (incompatible) return warn(suppliedReplayReason)
     if (!dollars(cash)) return warn("Choose positive shared cash with up to two decimals.")
     if (
       forward &&
@@ -147,6 +161,7 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
               disabled={locked || !!reviewed}
               options={draftLabels}
               unavailable={(id) =>
+                unsupported.has(id) ||
                 id === chosen[1 - i] ||
                 (forward && draftsById.get(id)?.policy !== "exit_on_later_sale")
               }
@@ -163,6 +178,7 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
             )}
           </div>
         ))}
+        {incompatible && !reviewed && <Alert>{suppliedReplayReason}</Alert>}
         {forward && (
           <p>Forward needs two later-sale drafts. Create or duplicate drafts in Builder.</p>
         )}
@@ -290,7 +306,11 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
             </p>
           </>
         )}
-        <Button hidden={!!reviewed} onClick={(event) => focus.review(event.currentTarget)}>
+        <Button
+          hidden={!!reviewed}
+          disabled={incompatible}
+          onClick={(event) => focus.review(event.currentTarget)}
+        >
           {s.review.isPending ? "Checking terms…" : "Review shared simulation"}
         </Button>
       </FieldSet>

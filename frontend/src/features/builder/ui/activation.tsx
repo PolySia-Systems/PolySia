@@ -8,7 +8,13 @@ import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import type { Activation } from "../state/use-activation"
 import type { BuilderState } from "../state/use-builder"
-import { reviewRules, exitLabel, sameDraftInput } from "@/domain/strategy"
+import {
+  reviewRules,
+  exitLabel,
+  sameDraftInput,
+  needsSuppliedReplay,
+  suppliedReplayReason,
+} from "@/domain/strategy"
 
 export function ActivationReview({
   action,
@@ -61,8 +67,7 @@ export function ActivationReview({
       </Card>
     )
   }
-  const supplied =
-    !!saved.rules || saved.sizing?.mode === "percentage" || saved.sizing?.mode === "mirror"
+  const supplied = needsSuppliedReplay(saved)
   const live = step.kind === "live"
   const Badge = live ? LockKeyhole : FlaskConical
   const heading = (
@@ -156,10 +161,7 @@ export function ActivationReview({
             </Alert>
           )}
           {supplied ? (
-            <Alert>
-              Public activity cannot verify all required action and market facts. Use supplied
-              Replay with complete actions. No monitoring started.
-            </Alert>
+            <Alert>{suppliedReplayReason} No monitoring started.</Alert>
           ) : (
             <p>
               {exists

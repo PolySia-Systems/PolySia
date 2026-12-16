@@ -3862,6 +3862,28 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
     await button("Forward & Replay").click()
     await button("Replay JSON").click()
     await selectMembers(page, key, "78f23215-80e1-4ad3-9bc5-b17b5d994610")
+    if (mode === cases[0][0]) {
+      const first = page.getByRole("combobox", { name: "Member 1" })
+      const review = button("Review shared simulation")
+      for (const source of ["Shared Forward", "Recorded window"]) {
+        await button(source).click()
+        await expect(first).toContainText(key)
+        await expect(page.getByText(/Use Replay JSON with complete actions/)).toBeVisible()
+        await expect(review).toBeDisabled()
+        await first.click()
+        const item = page.getByRole("option").filter({ hasText: key })
+        await expect(item).toContainText("Replay JSON only")
+        await expect(item).toBeDisabled()
+        await expect(
+          page.getByRole("option").filter({ hasText: "78f23215-80e1-4ad3-9bc5-b17b5d994611" })
+        ).toBeEnabled()
+        await page.keyboard.press("Escape")
+        await expect(page.getByRole("listbox")).toHaveCount(0)
+      }
+      await button("Replay JSON").click()
+      await expect(first).toContainText(key)
+      await expect(review).toBeEnabled()
+    }
     await page.getByLabel("Shared cash").fill("50.00")
     await page.getByLabel("Start · Unix milliseconds").fill(String(start))
     const at = start + 240000

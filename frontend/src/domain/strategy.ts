@@ -44,6 +44,11 @@ export const policies = options(guidance.policy.choices, {
   hold_to_resolution: "Hold to resolution",
   exit_on_later_sale: "Exit on a later sale",
 } satisfies Record<Plan["policy"], string>)
+export function needsSuppliedReplay(draft: Pick<Draft, "rules" | "sizing">) {
+  return !!draft.rules || draft.sizing?.mode === "percentage" || draft.sizing?.mode === "mirror"
+}
+export const suppliedReplayReason =
+  "Public and recorded activity cannot verify all required action and market facts. Use Replay JSON with complete actions."
 export const saleQuantities = { all: "Exit remaining shares", fraction: "Follow fraction sold" }
 export function exitLabel(draft: Pick<Draft, "policy" | "rules">) {
   if (draft.policy !== "exit_on_later_sale") return policies[draft.policy]
