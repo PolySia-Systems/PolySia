@@ -100,7 +100,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
             </p>
           )}
           <Button
-            variant="outline"
+            variant={proposal || s.previewing ? "outline" : "default"}
             type="submit"
             disabled={
               !input.address ||
@@ -247,6 +247,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
         ))}
       </div>
       <Button
+        variant={s.canSave ? "default" : "outline"}
         disabled={!s.canSave}
         onClick={() => {
           answer.current?.focus()

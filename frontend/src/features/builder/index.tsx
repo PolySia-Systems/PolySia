@@ -6,7 +6,7 @@ import type { Target } from "@/domain/target"
 import { Alert } from "@/components/ui/alert"
 import { focusHeading, useReviewFocus } from "@/components/controls"
 import { Button } from "@/components/ui/button"
-import { Identity } from "@/financial/identity"
+import { Identity, WalletAddress } from "@/financial/identity"
 import { WorkspaceNotice } from "@/workspace/shell"
 import { Workbench } from "@/features/builder/ui/workbench"
 import { SaveHistory } from "./ui/history"
@@ -103,12 +103,14 @@ export default function Builder({
             Predictions · Simulated USD · Inactive drafts
           </p>
         </div>
-        <Button variant="ghost" onClick={() => document.getElementById("saved-drafts")?.focus()}>
-          Saved drafts ({state.drafts.length})
-        </Button>
-        <Button variant="outline" onClick={returnToDiscovery}>
-          <ArrowLeft className="rtl:-scale-x-100" data-icon="inline-start" /> Back to Discovery
-        </Button>
+        <div className="flex items-center flex-wrap gap-2">
+          <Button variant="ghost" onClick={() => document.getElementById("saved-drafts")?.focus()}>
+            Saved drafts ({state.drafts.length})
+          </Button>
+          <Button variant="outline" onClick={returnToDiscovery}>
+            <ArrowLeft className="rtl:-scale-x-100" data-icon="inline-start" /> Back to Discovery
+          </Button>
+        </div>
       </div>
       {unavailable && !state.single && (
         <Alert>
@@ -168,17 +170,33 @@ export default function Builder({
           {state.drafts.map((d) => (
             <div
               key={d.id}
-              className="border-t py-3 flex flex-wrap items-center gap-2 justify-between"
+              role="group"
+              aria-labelledby={
+                "draft-heading-" + d.id + " draft-wallet-" + d.id + " draft-ref-" + d.id
+              }
+              className="grid gap-2 border-t py-4"
             >
               <div className="min-w-0">
-                <h3>
+                <h3 id={"draft-heading-" + d.id}>
                   {d.name} · revision {d.revision}
                 </h3>
                 <p>
                   {sizeLabel(d.sizing)} · {formatDecimal(d.budget_usd)} USD ·{" "}
                   {formatDecimal(d.entry_usd)} USD per entry
                 </p>
-                <code className="block text-xs text-muted-foreground">{d.id}</code>
+                <div id={"draft-wallet-" + d.id}>
+                  <span>
+                    {state.wallets.find((w) => w.address === d.address)?.name ||
+                      "Predictions wallet"}
+                  </span>
+                  <WalletAddress address={d.address} />
+                </div>
+                <p className="flex items-center flex-wrap gap-x-2 text-caption text-muted-foreground">
+                  Draft{" "}
+                  <code id={"draft-ref-" + d.id} className="select-all text-xs">
+                    {d.id}
+                  </code>
+                </p>
                 <SaveHistory draft={d} />
                 {state.links[d.id]?.slice(0, expanded === d.id ? undefined : 1).map((r) => (
                   <div key={r.run_id} className="grid gap-1 my-1">

@@ -9479,6 +9479,11 @@
           "skip": {
             "anyOf": [
               {
+                "enum": [
+                  "rounded size below market minimum",
+                  "target exceeds all-in entry ceiling",
+                  "target exceeds remaining spendable cash"
+                ],
                 "type": "string"
               },
               {
@@ -9490,6 +9495,10 @@
           "target": {
             "title": "Target",
             "type": "string"
+          },
+          "target_cost": {
+            "title": "Target Cost",
+            "type": "string"
           }
         },
         "required": [
@@ -9497,6 +9506,7 @@
           "leader_gross",
           "target",
           "fee",
+          "target_cost",
           "debit",
           "skip"
         ],

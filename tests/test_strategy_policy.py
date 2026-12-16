@@ -26,6 +26,9 @@ class Strategy(TestCase):
     def test_worked_interval_is_shared_and_never_rounded(self):
         from polysia.preview import illustrate
         plan = dict(sizing=dict(mode="minimum"), budget_usd="50", entry_usd="5")
+        skip,copy = illustrate(dict(plan,sizing=dict(mode="percentage",percent="50")))["examples"]
+        self.assertEqual((skip["target"],skip["target_cost"],skip["debit"]),("4.50","2.272500","0"))
+        self.assertEqual((copy["target"],copy["debit"],copy["fee"]),("5.50","2.777500","0.027500"))
         def spans(*windows, **durations):
             return illustrate(dict(plan,rules=dict(RULE,windows=windows,**durations)))["windows"]
         self.assertEqual(spans(window(80,100)), [dict(start="2026-12-15T06:14:00+00:00",

@@ -424,8 +424,10 @@ class WorkedEntry(Strict):
     leader_gross: str
     target: str
     fee: str
+    target_cost: str
     debit: str
-    skip: str | None
+    skip: Literal["rounded size below market minimum","target exceeds all-in entry ceiling",
+                  "target exceeds remaining spendable cash"] | None
 
 
 class WorkedWindow(Strict):

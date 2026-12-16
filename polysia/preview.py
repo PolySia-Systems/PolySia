@@ -64,7 +64,7 @@ def illustrate(plan):
             plan["sizing"], Decimal(plan["entry_usd"]), price, minimum, shares, Decimal(plan["budget_usd"]))
         rows.append(dict(leader_shares=shares, leader_gross=str(Decimal(shares) * price),
                          target=format(target, "f"), fee=format(pricing.fee(target * price), "f"),
-                         debit=format(debit, "f"), skip=reason))
+                         target_cost=format(debit,"f"), debit="0" if reason else format(debit,"f"), skip=reason))
     from datetime import UTC, datetime, timedelta
     from polysia.strategy_policy import intervals
     start = datetime(2026, 12, 15, 6, 10, tzinfo=UTC)

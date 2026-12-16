@@ -3,7 +3,15 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ChoiceMenu } from "@/components/controls"
 import { sizes, type Sizing } from "@/domain/strategy"
-import { formatDecimal } from "@/financial/decimal"
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableHead,
+  TableCell,
+  TableRow,
+} from "@/components/ui/table"
+import { MetricValue } from "@/financial/values"
 import type { BuilderState } from "../state/use-builder"
 
 const meaning = {
@@ -60,7 +68,7 @@ export function CopySize({ state: s }: { state: BuilderState }) {
         aria-live="polite"
         aria-label="Copy size example"
         role="region"
-        className="bg-muted rounded-xl p-3 grid gap-2 text-sm wrap-anywhere tabular-nums"
+        className="@container bg-muted rounded-xl p-3 grid grid-cols-1 gap-2 text-sm wrap-break-word tabular-nums"
       >
         {!visible ? (
           <Button type="button" variant="outline" onClick={() => show(true)}>
@@ -92,32 +100,80 @@ export function CopySize({ state: s }: { state: BuilderState }) {
         ) : (
           <>
             <div className="flex flex-wrap justify-between font-semibold gap-x-3">
-              <span>Shadow example</span>
-              <span>Max {formatDecimal(plan.entry_usd)} USD per buy</span>
+              <span>Shadow · Sizing only</span>
+              <span>
+                Max <MetricValue value={plan.entry_usd} kind="amount" /> USD per buy
+              </span>
             </div>
             <p className="text-caption text-muted-foreground">
-              Illustrative · Sizing only · {result.data.price} USD/share · Minimum{" "}
-              {result.data.minimum} shares · 1% fee
+              Example at {result.data.price} USD/share · Minimum {result.data.minimum} shares · 1%
+              fee
             </p>
-            {result.data.examples.map((row) => (
-              <div key={row.leader_shares} className="grid gap-1 border-t pt-2">
-                <div className="flex flex-wrap justify-between gap-x-2">
-                  <span>
-                    Trader · {row.leader_shares} shares · {formatDecimal(row.leader_gross)} USD
-                  </span>
-                  <strong className={row.skip ? "text-warning" : "text-primary"}>
-                    {row.skip ? "Would skip" : "Would copy"}
-                  </strong>
-                </div>
-                <p>
-                  Your target · {formatDecimal(row.target)} shares · {formatDecimal(row.debit)} USD
-                  including {formatDecimal(row.fee)} fee
-                </p>
-                {row.skip && (
-                  <p className="text-caption">Skip · {row.skip}. No debit. Monitoring continues.</p>
-                )}
-              </div>
-            ))}
+            <Table aria-label="Illustrative Shadow buys" className="@max-[31rem]:block">
+              <TableHeader className="@max-[31rem]:sr-only">
+                <TableRow>
+                  <TableHead className="ps-0">Trader</TableHead>
+                  <TableHead className="text-end">Your target</TableHead>
+                  <TableHead className="pe-0 text-end">Simulated debit</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody className="@max-[31rem]:block">
+                {result.data.examples.map((row) => (
+                  <TableRow
+                    key={row.leader_shares}
+                    className="@max-[31rem]:grid @max-[31rem]:grid-cols-2 @max-[18rem]:grid-cols-1 @max-[31rem]:py-2 @max-[31rem]:gap-y-1"
+                  >
+                    <TableHead
+                      scope="row"
+                      className="ps-0 text-foreground @min-[31rem]:py-3 align-top @max-[31rem]:px-0"
+                    >
+                      <span className="block text-caption text-muted-foreground @min-[31rem]:hidden">
+                        Trader
+                      </span>
+                      <MetricValue kind="amount" value={row.leader_shares} /> shares
+                      <span className="block font-normal text-muted-foreground">
+                        <MetricValue kind="amount" value={row.leader_gross} /> USD
+                      </span>
+                    </TableHead>
+                    <TableCell className="text-end @max-[18rem]:text-start align-top @min-[31rem]:py-3 @max-[31rem]:px-0">
+                      <span className="block text-caption text-muted-foreground @min-[31rem]:hidden">
+                        Your target
+                      </span>
+                      <strong>
+                        <MetricValue kind="amount" value={row.target} /> shares
+                      </strong>
+                      {row.skip && (
+                        <span className="block text-caption text-muted-foreground">
+                          Would cost <MetricValue kind="amount" value={row.target_cost} /> USD
+                        </span>
+                      )}
+                    </TableCell>
+                    <TableCell className="align-top text-end @min-[31rem]:py-3 pe-0 @max-[31rem]:px-0 @max-[31rem]:col-span-full @max-[31rem]:text-start">
+                      <div className="flex flex-wrap gap-x-2 justify-end @max-[31rem]:justify-between items-baseline font-semibold">
+                        <span className={row.skip ? "text-warning" : "text-primary"}>
+                          {row.skip ? "Would skip" : "Would copy"}
+                        </span>
+                        <span>
+                          <MetricValue kind="amount" value={row.debit} /> USD debit
+                        </span>
+                      </div>
+                      <p className="text-caption">
+                        {row.skip ? (
+                          row.skip
+                        ) : (
+                          <>
+                            Includes <MetricValue kind="amount" value={row.fee} /> USD fee
+                          </>
+                        )}
+                      </p>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+            <p className="text-caption">
+              Skipped buys cost nothing. Monitoring continues. Other rules can still block a buy.
+            </p>
           </>
         )}
       </div>

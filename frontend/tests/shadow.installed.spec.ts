@@ -979,14 +979,15 @@ test("a period needs the postings through its own cutoff before changing cash or
     await expect(page.getByText(/Available at export/)).toBeVisible()
 
     // A fabricated cutoff cannot be confirmed even by a successful second read.
-    const ahead = structuredClone(file)
+    const recovered = await independentDownload(page, "period")
+    const ahead = structuredClone(recovered)
     ahead.period.journal_through_seq += 500
     await page.route(dated, (r) => r.fulfill({ json: ahead }), { times: 1 })
     reads.length = 0
     await button("Refresh").click()
     await expect(page.getByText(/journal does not cover this export/)).toBeVisible()
     await expect(page.getByText(/Last verified available cash/)).toBeVisible()
-    expect(await independentDownload(page, "period")).toEqual(file)
+    expect(await independentDownload(page, "period")).toEqual(recovered)
     expect(reads).toEqual(["period", "ledger"])
     await button("Retry").click()
     await expect(page.getByText(/Available at export/)).toBeVisible()
@@ -3042,12 +3043,76 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
     await choice.click()
     await page.getByRole("option", { name: "Percentage of trader shares" }).click()
     await expect(box).toContainText("2.777500 USD")
-    await expect(box).toContainText("4.50 shares")
-    await expect(box).toContainText("Would skip")
-    await expect(box).toContainText("Would copy")
+    const rows = box.getByRole("row").filter({ has: page.getByRole("rowheader") })
+    await expect(rows).toHaveCount(2)
+    const valid = async () =>
+      rows.evaluateAll((items) => {
+        const expected = [
+          [
+            "9 shares",
+            "4.50 USD",
+            "4.50 shares",
+            "Would skip",
+            "0 USD debit",
+            "rounded size below market minimum",
+          ],
+          [
+            "11 shares",
+            "5.50 USD",
+            "5.50 shares",
+            "Would copy",
+            "2.777500 USD debit",
+            "0.027500 USD fee",
+          ],
+        ]
+        return (
+          items.length === expected.length &&
+          items.every((row, index) => {
+            const cells = [...row.querySelectorAll("th,td")].map((cell) =>
+              (cell as HTMLElement).innerText.replace(/\s+/g, " ").trim()
+            )
+            const [leader, cost, target, effect, debit, reason] = expected[index]
+            return (
+              cells.length === 3 &&
+              cells[0].includes(leader) &&
+              cells[0].includes(cost) &&
+              cells[1].includes(target) &&
+              [effect, debit, reason].every((value) => cells[2].includes(value))
+            )
+          })
+        )
+      })
+    expect(await valid()).toBe(true)
+    const swap = async (index: number) =>
+      rows.evaluateAll((items, n) => {
+        const [a, b] = items.map((r) => r.querySelectorAll("td:last-child > div > span")[n])
+        const marker = document.createTextNode("")
+        a.replaceWith(marker)
+        b.replaceWith(a)
+        marker.replaceWith(b)
+      }, index)
+    for (const index of [0, 1]) {
+      await swap(index)
+      expect(await valid()).toBe(false)
+      await swap(index)
+      expect(await valid()).toBe(true)
+    }
     await choice.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 98))
     await expect(box).toBeInViewport({ ratio: 1 })
     await expect(choice).toBeInViewport({ ratio: 1 })
+    if (width === 390) {
+      await page.evaluate(() => (document.documentElement.style.fontSize = "200%"))
+      expect(await valid()).toBe(true)
+      expect(
+        await box
+          .locator("bdi")
+          .evaluateAll((nodes) => nodes.every((el) => el.getClientRects().length === 1))
+      ).toBe(true)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width
+      )
+      await page.evaluate(() => document.documentElement.style.removeProperty("font-size"))
+    }
     await page.getByLabel("Share %").fill("100")
     await expect(box).toContainText("choose 1:1")
     if (width === 1280)
@@ -3069,6 +3134,9 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
     const live = page.getByRole("region", { name: "Live review" })
     await expect(live).toContainText("0 USD authorized")
     await expect(live).toContainText("Harbor")
+    await expect(live).toContainText("No trading authorization")
+    await expect(live).not.toContainText("No trading account")
+    await expect(live.getByText("0 USD authorized")).toBeInViewport({ ratio: 1 })
     const back = live.getByRole("button", { name: "Back to saved drafts" })
     await expect(back).toBeInViewport({ ratio: 1 })
     await back.click()

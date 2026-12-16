@@ -170,10 +170,12 @@ export async function example(
         exact(row.leader_gross) !== price * BigInt(row.leader_shares) ||
         size % (unit / 100n) !== 0n ||
         !validFee(gross, charge) ||
-        gross + charge !== exact(row.debit) ||
-        (row.skip === null &&
-          (size < exact(data.minimum) || exact(row.debit) > exact(plan.entry_usd))) ||
-        (row.skip !== null && !row.skip.trim())
+        gross + charge !== exact(row.target_cost) ||
+        exact(row.debit) !== (row.skip === null ? exact(row.target_cost) : 0n) ||
+        (row.skip === "rounded size below market minimum") !== size < exact(data.minimum) ||
+        (row.skip === "target exceeds all-in entry ceiling") !==
+          (size >= exact(data.minimum) && exact(row.target_cost) > exact(plan.entry_usd)) ||
+        row.skip === "target exceeds remaining spendable cash"
       )
     })
   )

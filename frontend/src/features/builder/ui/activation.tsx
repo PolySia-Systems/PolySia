@@ -23,6 +23,8 @@ export function ActivationReview({
   const step = action.stage
   if (!step) return action.error ? <Alert>{action.error.message}</Alert> : null
   const { saved } = step.intent
+  const mode = step.kind === "live" ? "Live" : "Shadow"
+  const title = mode + " review"
   const current = editor.drafts.find((d) => d.id === saved.id)
   const links = editor.links[saved.id] ?? []
   const exists = links.some((r) => r.draft_revision === saved.revision && r.source === "public")
@@ -39,9 +41,15 @@ export function ActivationReview({
     return (
       <Card
         as="section"
-        aria-label="Shadow review"
+        aria-label={title}
+        onKeyDown={onKeyDown}
         className="p-5 grid gap-3 text-sm wrap-anywhere"
       >
+        <h2>
+          {title} · {saved.name} · Revision {saved.revision}
+        </h2>
+        <WalletAddress address={saved.address} />
+        <code>{saved.id}</code>
         <Alert>
           Review no longer verified. Check the current saved draft and linked simulations before
           starting a new review. Your edits are still here.
@@ -57,13 +65,14 @@ export function ActivationReview({
       <Card
         as="section"
         onKeyDown={onKeyDown}
-        aria-label="Live review"
+        aria-label={title}
         className="p-5 grid gap-3 text-sm wrap-anywhere"
       >
-        <p className="text-warning font-medium">Live disabled · No trading account</p>
+        <p className="text-warning font-medium">{mode} disabled · No trading authorization</p>
         <h2>
           {saved.name} · Revision {saved.revision}
         </h2>
+        <WalletAddress address={saved.address} />
         <p className="text-xl tabular-nums font-semibold">0 USD authorized</p>
         <p>
           Real orders are unavailable on this installation. No trading permission or funds are
@@ -74,15 +83,16 @@ export function ActivationReview({
           {formatDecimal(saved.budget_usd)} USD total.
         </p>
         <Button onClick={action.close}>Back to saved drafts</Button>
-        <Terms draft={saved} />
         <code>{saved.id}</code>
+        <p>Saved simulation assumptions</p>
+        <Terms draft={saved} />
       </Card>
     )
   const supplied =
     !!saved.rules || saved.sizing?.mode === "percentage" || saved.sizing?.mode === "mirror"
   return (
-    <Card as="section" aria-label="Shadow review" className="p-5 grid gap-3 text-sm wrap-anywhere">
-      <p className="text-primary font-medium">Independent Shadow · Simulation only</p>
+    <Card as="section" aria-label={title} className="p-5 grid gap-3 text-sm wrap-anywhere">
+      <p className="text-primary font-medium">Independent {mode} · Simulation only</p>
       <h2>
         {saved.name} · Saved revision {saved.revision}
       </h2>
