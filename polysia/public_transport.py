@@ -24,6 +24,31 @@ class Metered(httpx.AsyncBaseTransport):
     async def aclose(self):
         await self.transport.aclose()
 
+    async def _admit(self, token, retry):
+        started = monotonic()
+        while True:
+            pending = asyncio.create_task(asyncio.to_thread(
+                read_limits.admit, token, self.group, urgent.get(), retry=retry,
+                wait_ms=int((monotonic()-started)*1000)))
+            try:
+                delay = await asyncio.shield(pending)
+                if delay is None:
+                    await asyncio.to_thread(read_limits.withdraw, token)
+                    raise httpx.TransportError("Public reads held for recovery")
+                if not delay:
+                    return
+                await asyncio.sleep(min(delay/1000, .5) + uniform(.002, .015))
+            except asyncio.CancelledError:
+                # The DB thread can commit after cancellation. Resolve the result
+                # first, preserving the charge if it won this race.
+                async def settle():
+                    if await pending == 0:
+                        await asyncio.to_thread(read_limits.finish, token, 0)
+                    else:
+                        await asyncio.to_thread(read_limits.withdraw, token)
+                await asyncio.shield(settle())
+                raise
+
     async def handle_async_request(self, request):
         if request.method != "GET":
             raise httpx.TransportError("Only public GET requests are supported")
@@ -33,19 +58,7 @@ class Metered(httpx.AsyncBaseTransport):
             async with asyncio.timeout(read_limits.SEND_MS / 1000):
                 for attempt in range(read_limits.ATTEMPTS):
                     token = str(uuid4())
-                    started = monotonic()
-                    while True:
-                        delay = await asyncio.to_thread(read_limits.admit, token, self.group, urgent.get(),
-                            retry=bool(attempt), wait_ms=int((monotonic()-started)*1000))
-                        if delay is None:
-                            raise httpx.TransportError("Public reads held for recovery")
-                        if not delay:
-                            break
-                        try:
-                            await asyncio.sleep(min(delay/1000, .5) + uniform(.002, .015))
-                        except asyncio.CancelledError:
-                            await asyncio.shield(asyncio.to_thread(read_limits.withdraw, token))
-                            raise
+                    await self._admit(token, bool(attempt))
                     status, cooldown = 0, 0
                     data = bytearray()
                     try:

@@ -2,6 +2,8 @@
 import asyncio
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from time import monotonic, sleep
 from hashlib import sha256
 from pathlib import Path
 import tempfile
@@ -78,6 +80,83 @@ class Limits(TestCase):
         result = self.client.post("/api/read-"+action, headers=self.headers, json=data)
         self.assertEqual(result.status_code, status, result.text)
         return result.json()
+
+    def test_waiting_discovery_does_not_consume_physical_slots(self):
+        def read(route, key):
+            async def fetch(_):
+                async def receive(request):
+                    calls[route].append(monotonic())
+                    if route == "data" and retry and len(calls[route]) == 1:
+                        return httpx.Response(429, headers={"retry-after":"1.6"})
+                    return httpx.Response(200, content=b"ok")
+                meter = Metered(httpx.MockTransport(receive), route, lambda _: 1.6)
+                response = await meter.handle_async_request(httpx.Request("GET", "https://example.invalid"))
+                return dict(answer=response.text)
+            with discovery_data.sdk_factory.set(nullcontext):
+                return discovery_data.public_read((key,), fetch, provider=route)["answer"]
+
+        for count, retry in ((3, False), (4, False), (4, True)):
+            with self.subTest(count=count, retry=retry), ThreadPoolExecutor(max_workers=6) as pool:
+                with connect() as db:
+                    db.execute("UPDATE read_policy SET traffic='{}'")
+                calls = {"data": [], "perps": []}
+                if not retry:
+                    self.assertEqual(limits.admit("hold","data",False),0)
+                    limits.finish("hold",429,1600)
+                def wait_for(n):
+                    end = monotonic()+1.3
+                    while monotonic()<end:
+                        state = limits.inspect(lambda _: False)
+                        if any(row.route=="data" and row.waiting==n for row in state.routes):
+                            return state
+                        sleep(.015)
+                    self.fail("Data waiters did not reach admission")
+                first = pool.submit(read,"data",str(uuid4()))
+                if retry:
+                    wait_for(1)
+                waiting = [first, *(pool.submit(read,"data",str(uuid4())) for _ in range(count-1))]
+                held = wait_for(count)
+                until = held.routes[0].retry_at_ms
+                self.assertEqual(read("perps",str(uuid4())), "ok")
+                self.assertEqual(limits.admit("shadow","book",True),0)
+                limits.finish("shadow",200)
+                self.assertLess(limits.inspect(lambda _: False).observed_ms, until)
+                self.assertEqual(len(calls["data"]),int(retry))
+                self.assertEqual([task.result() for task in waiting], ["ok"]*count)
+                state = limits.inspect(lambda _: False)
+                data = next(row for row in state.routes if row.route=="data")
+                self.assertEqual((data.attempts,data.retries,data.waiting), (count+1,int(retry),0))
+                self.assertEqual((state.spent,state.protected_spent,state.outstanding), (count+2,1,0))
+                self.assertEqual((len(calls["data"]),len(calls["perps"])),(count+int(retry),1))
+
+    def test_cancel_during_admission_and_deadline_while_waiting(self):
+        from threading import Event
+        entered, release = Event(), Event()
+        original = limits.admit
+        def delayed(*args, **kwargs):
+            result = original(*args, **kwargs)
+            entered.set()
+            release.wait(2)
+            return result
+        async def run():
+            meter = Metered(httpx.MockTransport(lambda _: self.fail("unexpected send")), "data", None)
+            request = httpx.Request("GET","https://example.invalid")
+            with patch.object(limits, "admit", delayed):
+                task = asyncio.create_task(meter.handle_async_request(request))
+                self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+                task.cancel()
+                release.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+            self.assertEqual(original("hold","data",False),0)
+            limits.finish("hold",429,1600)
+            with patch.object(limits,"SEND_MS",150), self.assertRaises(httpx.TransportError):
+                await meter.handle_async_request(request)
+        asyncio.run(run())
+        with limits.locked() as (_, _, _, _, traffic, _, _):
+            self.assertFalse(traffic["active"] or traffic["waiting"])
+            self.assertEqual(len(traffic["charges"]),2)
+            self.assertEqual(traffic["routes"]["data"]["timeouts"],1)
 
     def test_preview_expiry_replay_stale_target_and_reset(self):
         prior = self.state()["recent"]
