@@ -64,7 +64,7 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
         <div
           ref={ref}
           data-slot="sidebar-wrapper"
-          className="flex min-h-svh w-full flex-wrap items-start"
+          className="flex min-h-svh w-full flex-wrap content-start items-start"
         >
           {children}
         </div>

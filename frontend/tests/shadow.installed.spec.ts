@@ -3099,9 +3099,42 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
     await page.getByLabel("Draft name").fill("Morning trades")
     await page.locator("#budget").fill("50.00")
     await page.locator("#entry").fill("5.00")
+    const gate = Promise.withResolvers<void>()
+    await page.route(
+      "**/api/entry-example",
+      async (route) => {
+        if (route.request().postDataJSON().sizing.mode === "percentage") await gate.promise
+        await route.continue()
+      },
+      { times: 1 }
+    )
     await choice.press("Enter")
     await page.getByRole("option", { name: "Percentage of trader shares" }).press("Enter")
+    const waiting = box.getByText("Checking simulated costs…")
+    await expect(waiting).toBeVisible()
+    await expect(box).not.toContainText("USD fee")
+    await expect(box).not.toContainText("Would copy")
+    const holding = page.getByRole("combobox", { name: "Holding policy" })
+    const underPointer = (before?: number[]) =>
+      holding.evaluate((el, prior) => {
+        const r = el.getBoundingClientRect()
+        const point = prior ?? [r.x + r.width / 2, r.y + r.height / 2]
+        return {
+          point,
+          top: r.top + scrollY,
+          hit: el.contains(document.elementFromPoint(point[0], point[1])),
+        }
+      }, before)
+    const beforeAnswer = await underPointer()
+    if (width === 390) expect(beforeAnswer.hit).toBe(true)
+    await expect(choice).toBeFocused()
+    gate.resolve()
     await expect(box).toContainText("2.777500 USD")
+    const ready = await underPointer(beforeAnswer.point)
+    expect(Math.abs(ready.top - beforeAnswer.top)).toBeLessThan(1)
+    if (beforeAnswer.hit) expect(ready.hit).toBe(true)
+    await expect(choice).toBeFocused()
+    await expect(page.getByLabel("Draft name")).toHaveValue("Morning trades")
     await expect(rows).toHaveCount(2)
     expect(await firstView()).toBe(true)
     await expect(rows.last()).toBeInViewport({ ratio: 1 })
@@ -3154,6 +3187,20 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
         })
       )
     ).toBe(true)
+    if (width === 390) {
+      for (const [w, h] of [
+        [375, 812],
+        [360, 800],
+        [359, 800],
+        [390, 844],
+      ]) {
+        await page.setViewportSize({ width: w, height: h })
+        await expect(page.getByRole("banner")).toBeInViewport()
+        expect(await firstView()).toBe(true)
+        expect(await valid()).toBe(true)
+        await expect(rows.last()).toBeInViewport({ ratio: 1 })
+      }
+    }
     await box.evaluate((el) => (el.style.paddingTop = "100vh"))
     expect(await firstView()).toBe(false)
     await box.evaluate((el) => el.style.removeProperty("padding-top"))
@@ -3200,7 +3247,7 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
       await page.evaluate(() => document.documentElement.style.removeProperty("font-size"))
     }
     await page.getByLabel("Share %").fill("100")
-    await expect(box).toContainText("choose 1:1")
+    await expect(page.getByLabel("Share %")).toHaveAccessibleDescription(/choose 1:1/)
     if (width === 1280)
       await page.route("**/api/entry-example", (route) => route.abort(), { times: 1 })
     await page.getByLabel("Share %").fill("60.1")
@@ -3211,9 +3258,9 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
     await expect(rows.last()).toContainText("Over per-buy limit")
     await expect(rows.last()).toContainText("0 USD")
     await expect(rows.last()).not.toContainText("5.555000 USD")
-    await box.getByRole("button",{name:"Cost details"}).click()
+    await box.getByRole("button", { name: "Cost details" }).click()
     await expect(box).toContainText("Hypothetical cost 5.555000 USD")
-    await box.getByRole("button",{name:"Cost details"}).click()
+    await box.getByRole("button", { name: "Cost details" }).click()
     await choice.click()
     await page.getByRole("option", { name: "Percentage of trader shares" }).click()
     await expect(page.getByLabel("Share %")).toHaveValue("60.1")
@@ -3365,6 +3412,68 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
     await expect(page.locator("#shared-" + id)).toContainText("Interval · " + mode + " r1")
     expect((await read()).state).toEqual(report.state)
   }
+})
+
+test("choose both Partner wallets by their visible differences and return to the same unsaved note", async ({
+  page,
+}) => {
+  const writes: string[] = []
+  page.on("request", (r) => {
+    if (r.method() !== "GET") writes.push(new URL(r.url()).pathname)
+  })
+  const open = (n: number) =>
+    page.getByRole("button", { name: new RegExp("^Partner.*" + partner(n)) })
+  for (const [width, height] of [
+    [1280, 720],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await page.emulateMedia({ colorScheme: width === 390 ? "dark" : "light" })
+    await page.goto("/?tool=library")
+    await expect(page.getByRole("button", { name: /^Partner/ })).toHaveCount(2)
+    for (const n of [0, 1]) {
+      const row = open(n)
+      await expect(row).toBeInViewport({ ratio: 1 })
+      const address = row.locator("bdi").filter({ hasText: "0x" })
+      await expect(address).toHaveText(partner(n))
+      await expect(address.locator("strong")).toHaveText(["e03" + n, "e03" + n])
+      await expect(address.locator("strong").first()).toHaveCSS("text-decoration-line", "underline")
+    }
+    await expect(page.getByRole("button", { name: /^Atlas/ }).locator("bdi strong")).toHaveCount(0)
+    for (const n of [0, 1]) {
+      const row = open(n)
+      await row.press("Enter")
+      const note = page.getByLabel("Private note")
+      await note.fill("Local note " + n)
+      await expect(row).toContainText("Unsaved")
+      const enter = page.getByRole("button", { name: "Assess in Builder" })
+      await enter.press("Enter")
+      const candidate = page.getByRole("group", { name: "Assessment 1", exact: true })
+      await expect(candidate).toContainText(partner(n))
+      await expect(candidate).toContainText("Partner")
+      const use = candidate.getByRole("button", { name: "Use for draft" })
+      await expect(use).toBeInViewport({ ratio: 1 })
+      const draft = page.getByLabel("Draft name")
+      if (!n) await draft.fill("Keep these edits")
+      await expect(draft).toHaveValue("Keep these edits")
+      await use.press("Enter")
+      await expect(draft).toBeFocused()
+      await expect(
+        page
+          .getByRole("complementary", { name: "Inactive drafts" })
+          .locator("code")
+          .filter({ hasText: partner(n) })
+          .first()
+      ).toBeVisible()
+      await page.getByRole("button", { name: "Back to selected wallet" }).press("Enter")
+      await expect(candidate.getByRole("button", { name: "Selected for draft" })).toBeFocused()
+      await page.getByRole("button", { name: "Back to Library" }).press("Enter")
+      await expect(enter).toBeFocused()
+      await expect(note).toHaveValue("Local note " + n)
+      await row.click()
+    }
+  }
+  expect(writes).toEqual([])
 })
 
 test("Live review keeps the selected wallet through a competing edit and a missing draft", async ({

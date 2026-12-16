@@ -5,7 +5,7 @@ import { ItemGroup, Item, ItemContent, ItemActions } from "@/components/ui/item"
 import { instant } from "@/domain/instant"
 import type { Standing } from "../state/use-standing"
 import { Profile } from "./standing"
-import { nameOf } from "@/domain/wallet"
+import { walletSet, type WalletSet } from "@/domain/wallet"
 import { comparisonLimit, type Selection } from "../state/comparison"
 import { observationTime } from "@/platform/format/time"
 import { ArrowUpRight, CircleHelp, Info, Plus, Check, X } from "lucide-react"
@@ -36,11 +36,13 @@ function TraderEvidence({
   board,
   row,
   action,
+  wallets,
   scale,
 }: {
   board: Board
   row: Trader
   action?: ReactNode
+  wallets?: WalletSet
   scale?: Measures
 }) {
   return (
@@ -50,7 +52,7 @@ function TraderEvidence({
         <Badge data-rank={row.rank}>Rank {row.rank ?? "unknown"}</Badge>
         {action}
       </div>
-      <WalletAddress compact key={row.address} address={row.address} />
+      <WalletAddress compact wallets={wallets} key={row.address} address={row.address} />
       <dl
         className={
           action
@@ -199,6 +201,7 @@ export function Comparison({
   build: () => void
 }) {
   const { picks, toggle } = selection
+  const wallets = walletSet(picks.map((p) => p.row.address))
   const clocks = new Set(
     picks.map((p) => [instant(p.board.observed_at), instant(p.board.provider_at)].join("/"))
   )
@@ -280,12 +283,13 @@ export function Comparison({
                 key={row.address}
                 id={"choice-" + row.address}
                 tabIndex={-1}
-                aria-label={nameOf(row)}
+                aria-label={wallets.name(row)}
                 className="py-0.5 @min-[54rem]:p-4"
               >
                 <ItemContent className="gap-0">
                   {!shared && provenance(source)}
                   <TraderEvidence
+                    wallets={wallets}
                     board={source}
                     row={row}
                     scale={scale}
@@ -294,7 +298,7 @@ export function Comparison({
                         <Button
                           size="icon"
                           variant="ghost"
-                          aria-label={"Remove " + nameOf(row)}
+                          aria-label={"Remove " + wallets.name(row)}
                           onClick={() => remove(i)}
                         >
                           <X />

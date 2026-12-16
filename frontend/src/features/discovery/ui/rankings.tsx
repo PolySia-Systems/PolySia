@@ -1,6 +1,6 @@
 import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
-import { nameOf } from "@/domain/wallet"
+import { walletSet } from "@/domain/wallet"
 import { comparisonLimit, type Selection } from "../state/comparison"
 import { useMemo } from "react"
 import { ArrowDown, ArrowDownUp, ChevronRight } from "lucide-react"
@@ -54,6 +54,7 @@ type Props = {
 export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
   const { rowSelection, toggle, canToggle } = selection
   const columns = useMemo(() => {
+    const wallets = walletSet(board.rows.map((r) => r.address))
     const available = metricOptions(board.family)
     const heading = (metric: Metric) => {
       const current = board.sort === metric
@@ -94,7 +95,7 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
               <Checkbox
                 checked={row.getIsSelected()}
                 disabled={disabled}
-                aria-label={"Compare " + nameOf(row.original)}
+                aria-label={"Compare " + wallets.name(row.original)}
                 onCheckedChange={() => toggle(row.id)}
               />
             </Label>
@@ -120,7 +121,7 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
             onClick={(event) => inspect(row.original, event.currentTarget)}
           >
             <span className="sr-only">Inspect</span>
-            <Identity row={row.original} compact />
+            <Identity row={row.original} compact wallets={wallets} />
           </Button>
         ),
       }),

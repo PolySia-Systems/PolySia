@@ -1,6 +1,6 @@
 import { Monitor, Moon, Sun } from "lucide-react"
 import { ChoiceMenu } from "@/components/controls"
-import { useAppearance } from "@/platform/preferences/settings"
+import type { useTabAppearance } from "@/platform/preferences/settings"
 import { modes } from "@/domain/preferences"
 import lightLogo from "../../../brand/lockup-on-light.svg"
 import darkLogo from "../../../brand/lockup-on-dark.svg"
@@ -55,16 +55,18 @@ type Link<T> = {
 }
 export function Navigation<T extends string>({
   items,
+  theme,
   route,
   navigate,
 }: {
   items: readonly Link<T>[]
+  theme: ReturnType<typeof useTabAppearance>
   route: T
   navigate: (id: T) => void
 }) {
   const { mode, collapsed, setOpenMobile } = useSidebar()
   const mobile = mode === "mobile"
-  const theme = useAppearance()
+
   const location = items.find((item) => item.id === route)!.label
   useLayoutEffect(() => setOpenMobile(false), [route, setOpenMobile])
   const group = (name: Link<T>["group"]) => (

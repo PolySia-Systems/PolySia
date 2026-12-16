@@ -4,14 +4,13 @@ import type { BuilderState } from "../state/use-builder"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
 import { Card } from "@/components/ui/card"
-import { Field, FieldGroup, FieldLabel, FieldDescription } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
+import { Field, FieldGroup, focusIssue, InputField, FieldDescription } from "@/components/ui/field"
 import { ChoiceMenu } from "@/components/controls"
 import { StrategyRules } from "./rules"
 import { CopySize } from "./copy-size"
 import { policies } from "@/domain/strategy"
 import { MetricValue, QuoteCost } from "@/financial/values"
-import { Identity, WalletAddress } from "@/financial/identity"
+import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
 import { observationTime } from "@/platform/format/time"
 import { ArrowRight, ScanLine, Check } from "lucide-react"
 
@@ -21,12 +20,32 @@ const outcomes = {
   insufficient_evidence: "Insufficient evidence",
 }
 
+function DraftChoice({ state: s, address }: { state: BuilderState; address: string }) {
+  const picked = address === s.input.address
+  return (
+    <Button
+      id={"pick-" + address}
+      disabled={s.locked || s.different}
+      variant={!picked && (!s.input.address || s.addresses.length === 1) ? "default" : "outline"}
+      onClick={() => {
+        if (!picked) s.change({ address })
+        document.getElementById("draft-name")?.focus()
+      }}
+    >
+      {picked ? <Check /> : <ArrowRight className="rtl:-scale-x-100" />}
+      {picked ? "Selected for draft" : "Use for draft"}
+    </Button>
+  )
+}
+
 export function Assessment({ state: s }: { state: BuilderState }) {
   const { input, assessment: data, addresses, preferences } = s
   const capacity = data?.entry_capacity
+  const candidate = !s.single && s.request?.picks.length === 1 ? s.request.picks[0] : undefined
+  const saved = candidate && s.byAddress.get(candidate.address)
   return (
     <section className="min-w-0 grid gap-5">
-      <Card className="p-5 @max-[36rem]:p-4 gap-3 @container">
+      <Card className="p-5 @max-[36rem]:p-4 @max-[22rem]:px-2.5 gap-3 @container">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <h2>Copy settings</h2>
           {s.single ? (
@@ -37,10 +56,36 @@ export function Assessment({ state: s }: { state: BuilderState }) {
             <span className="text-muted-foreground">No wallet selected</span>
           )}
         </div>
-        {s.single && s.ambiguous(s.single) && (
-          <code className="text-xs text-end wrap-anywhere select-all">{s.single}</code>
+        {s.single && s.identities.marks(s.single) && (
+          <WalletReference address={s.single} wallets={s.identities} />
         )}
-        {!s.single && !!addresses.length && (
+        {candidate && (
+          <div
+            role="group"
+            aria-label="Assessment 1"
+            className="grid gap-y-1 gap-x-2 grid-cols-[minmax(0,1fr)_auto] items-center"
+          >
+            <div className="flex items-baseline flex-wrap gap-x-2">
+              <strong className="wrap-anywhere">{saved?.name || candidate.name || "Wallet"}</strong>
+              <span className="text-caption text-muted-foreground">
+                {!saved
+                  ? "Save standing before saving"
+                  : candidate.stale
+                    ? "Stale observation"
+                    : !candidate.provider_at
+                      ? "No provider timestamp"
+                      : "Saved observation"}
+              </span>
+            </div>
+            <div className="@min-[30rem]:row-span-2">
+              <DraftChoice state={s} address={candidate.address} />
+            </div>
+            <div className="col-span-full @min-[30rem]:col-span-1 leading-none">
+              <WalletReference address={candidate.address} wallets={s.identities} />
+            </div>
+          </div>
+        )}
+        {!s.single && !candidate && !!addresses.length && (
           <div className="text-sm space-y-2 wrap-anywhere">
             {addresses.map((a, i) => (
               <div key={a} role="group" aria-label={"Assessment " + (i + 1)}>
@@ -66,44 +111,38 @@ export function Assessment({ state: s }: { state: BuilderState }) {
           </Button>
         )}
         <form
+          noValidate
           onSubmit={(event) => {
             event.preventDefault()
+            if (focusIssue(event.currentTarget)) return
             s.assess()
             document.getElementById("assessment-answer")?.focus()
           }}
         >
           <FieldGroup className="gap-3">
             <div className="grid gap-3 grid-cols-2 @max-[19rem]:grid-cols-1">
-              <Field data-invalid={!s.plan}>
-                <FieldLabel htmlFor="budget">Total budget · USD</FieldLabel>
-                <Input
-                  id="budget"
-                  className="font-semibold tabular-nums"
-                  required
-                  inputMode="decimal"
-                  disabled={s.locked}
-                  aria-invalid={!s.plan}
-                  aria-describedby={s.plan ? "plan-note" : "plan-note budget-error"}
-                  value={input.budget_usd}
-                  onChange={(event) => s.change({ budget_usd: event.target.value })}
-                />
-              </Field>
-              <Field data-invalid={!s.plan}>
-                <FieldLabel htmlFor="entry">
-                  {s.fixed ? "Per entry · USD" : "Max per buy · USD"}
-                </FieldLabel>
-                <Input
-                  id="entry"
-                  className="font-semibold tabular-nums"
-                  required
-                  inputMode="decimal"
-                  disabled={s.locked}
-                  aria-invalid={!s.plan}
-                  aria-describedby={s.plan ? "plan-note" : "plan-note budget-error"}
-                  value={input.entry_usd}
-                  onChange={(event) => s.change({ entry_usd: event.target.value })}
-                />
-              </Field>
+              <InputField
+                label="Total budget · USD"
+                id="budget"
+                inputMode="decimal"
+                required
+                disabled={s.locked}
+                className="font-semibold tabular-nums"
+                issue={s.amounts.budget}
+                value={input.budget_usd}
+                onChange={(event) => s.change({ budget_usd: event.target.value })}
+              />
+              <InputField
+                label={s.fixed ? "Per entry · USD" : "Max per buy · USD"}
+                id="entry"
+                inputMode="decimal"
+                required
+                disabled={s.locked}
+                className="font-semibold tabular-nums"
+                issue={s.amounts.entry}
+                value={input.entry_usd}
+                onChange={(event) => s.change({ entry_usd: event.target.value })}
+              />
             </div>
             <CopySize state={s} />
             <Field>
@@ -136,12 +175,6 @@ export function Assessment({ state: s }: { state: BuilderState }) {
               </FieldDescription>
             </Field>
             <StrategyRules state={s} />
-            {!s.plan && (
-              <Alert id="budget-error">
-                Use 0.01 to 1,000,000 USD with up to two decimals. The entry allowance must fit
-                inside the budget.
-              </Alert>
-            )}
             <div className="border-t pt-4 grid gap-2">
               <h3>What can your budget cover?</h3>
               <p className="text-muted-foreground">
@@ -198,7 +231,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
         <div>
           <h2>Selected wallets</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Choose one wallet for your draft. Save its standing in Discovery before saving a draft.
+            Review the observation behind each wallet. A saved standing is required to save a draft.
           </p>
         </div>
       )}
@@ -209,7 +242,6 @@ export function Assessment({ state: s }: { state: BuilderState }) {
         const book = sample?.book
         const received = (book ?? sample?.observed_levels)?.received_ms
         const wallet = s.wallets.find((w) => w.address === address)
-        const picked = address === input.address
         const retained = s.retained(address)
         return (
           <article key={address} className="text-sm border-t pt-4 min-w-0 wrap-anywhere">
@@ -220,7 +252,8 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                 {wallet ? (wallet.visible ? "Saved" : "Saved, hidden") : "Unsaved"}
               </span>
             </div>
-            <WalletAddress address={address} />
+            <WalletAddress wallets={s.identities} address={address} />
+            {!candidate && <DraftChoice state={s} address={address} />}
             {!s.single && s.request && (
               <p className="text-caption text-muted-foreground wrap-anywhere mb-2">
                 {s.request.picks[index].source} · {s.request.picks[index].category} ·{" "}
@@ -332,19 +365,6 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                 </Collapsible>
               </>
             )}
-            <Button
-              variant={picked ? "default" : "outline"}
-              id={"pick-" + address}
-              disabled={s.locked}
-              className="mt-2"
-              onClick={() => {
-                if (!picked) s.change({ address })
-                document.getElementById("draft-name")?.focus()
-              }}
-            >
-              {picked ? <Check /> : <ArrowRight className="rtl:-scale-x-100" />}
-              {picked ? "Selected for draft" : "Use for draft"}
-            </Button>
             {!s.assessError &&
               wallet &&
               row?.observation_id &&

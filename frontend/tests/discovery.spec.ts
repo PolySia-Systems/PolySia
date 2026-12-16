@@ -323,7 +323,7 @@ for (const [saved, system] of [
         requestAnimationFrame(record)
       })
       const seen = () => page.evaluate(() => Reflect.get(window, "paints") as string[])
-      const pixel = () => page.screenshot({ clip: { x: 2, y: 600, width: 1, height: 1 } })
+      const pixel = () => page.screenshot({ clip: { x: 230, y: 600, width: 1, height: 1 } })
       const request = page.waitForRequest("**/api/workspace")
       await page.goto("/", { waitUntil: "commit" })
       let initial: Buffer

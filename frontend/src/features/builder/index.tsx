@@ -209,11 +209,11 @@ export default function Builder({
                   <p className="text-caption text-muted-foreground">Draft budget</p>
                 </div>
               </div>
-              {(state.ambiguous(d.address) ||
+              {(state.identities.marks(d.address) ||
                 state.readError ||
                 state.effects.open.some((r) => r.intent.input.id === d.id)) && (
                 <div className="text-caption text-muted-foreground">
-                  <WalletAddress address={d.address} />
+                  <WalletAddress address={d.address} wallets={state.identities} />
                   Draft <code className="select-all">{d.id}</code>
                 </div>
               )}

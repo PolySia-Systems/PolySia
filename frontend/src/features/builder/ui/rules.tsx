@@ -1,7 +1,14 @@
 import { RangeSlider } from "@/components/ui/slider"
 import { observationTime } from "@/platform/format/time"
 import { Button } from "@/components/ui/button"
-import { Field, FieldLabel, FieldDescription } from "@/components/ui/field"
+import {
+  InputField,
+  FieldSet,
+  FieldLegend,
+  Field,
+  FieldLabel,
+  FieldDescription,
+} from "@/components/ui/field"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Input } from "@/components/ui/input"
 import { ChoiceMenu } from "@/components/controls"
@@ -158,7 +165,8 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
     <Collapsible>
       <CollapsibleTrigger>Entry rules and protection{r ? " · Custom" : ""}</CollapsibleTrigger>
       <CollapsibleContent>
-        <fieldset disabled={s.locked} className="grid gap-4 pt-3 min-w-0">
+        <FieldSet disabled={s.locked} className="grid gap-4 pt-3 min-w-0">
+          <FieldLegend className="sr-only">Entry rules and protection</FieldLegend>
           <FieldDescription>
             {guidance.rules.timing} Custom rules require supplied Replay evidence. Public activity
             cannot verify every trade, market clock or protective bid. Live stays off.
@@ -255,41 +263,37 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
               </FieldDescription>
               {r.windows?.map((row, i) => (
                 <div key={i} className="grid gap-1">
-                  {Number(row.lower) >= 0 &&
-                    Number(row.upper) <= 100 &&
-                    row.lower &&
-                    Number(row.lower) < Number(row.upper) && (
-                      <RangeSlider
-                        disabled={s.locked}
-                        label={"Range " + (i + 1) + " · " + row.lower + "–" + row.upper + "%"}
-                        value={[Number(row.lower), Number(row.upper)]}
-                        onChange={([lower, upper]) =>
+                  {!s.ranges?.[i].lower && !s.ranges?.[i].upper && (
+                    <RangeSlider
+                      disabled={s.locked}
+                      label={"Range " + (i + 1) + " · " + row.lower + "–" + row.upper + "%"}
+                      value={[Number(row.lower), Number(row.upper)]}
+                      onChange={([lower, upper]) =>
+                        change({
+                          windows: r.windows?.map((w, n) =>
+                            n === i ? { lower: String(lower), upper: String(upper) } : w
+                          ),
+                        })
+                      }
+                    />
+                  )}
+                  <div className="flex flex-wrap gap-2 items-end">
+                    {(["lower", "upper"] as const).map((k) => (
+                      <InputField
+                        key={k}
+                        containerClass="flex-1 min-w-24"
+                        label={k === "lower" ? "From %" : "Until %"}
+                        issue={s.ranges?.[i][k]}
+                        inputMode="decimal"
+                        value={row[k]}
+                        onChange={(e) =>
                           change({
                             windows: r.windows?.map((w, n) =>
-                              n === i ? { lower: String(lower), upper: String(upper) } : w
+                              n === i ? { ...w, [k]: e.target.value } : w
                             ),
                           })
                         }
                       />
-                    )}
-                  <div className="flex flex-wrap gap-2 items-end">
-                    {(["lower", "upper"] as const).map((k) => (
-                      <Field key={k} className="flex-1 min-w-24">
-                        <FieldLabel stacked>
-                          {k === "lower" ? "From %" : "Until %"}
-                          <Input
-                            inputMode="decimal"
-                            value={row[k]}
-                            onChange={(e) =>
-                              change({
-                                windows: r.windows?.map((w, n) =>
-                                  n === i ? { ...w, [k]: e.target.value } : w
-                                ),
-                              })
-                            }
-                          />
-                        </FieldLabel>
-                      </Field>
                     ))}
                     <Button
                       type="button"
@@ -406,7 +410,7 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
               </Button>
             </>
           )}
-        </fieldset>
+        </FieldSet>
       </CollapsibleContent>
     </Collapsible>
   )

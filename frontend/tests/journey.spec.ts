@@ -180,7 +180,7 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
   await button("Compare 2 selected traders").click()
   const dialog = page.getByRole("dialog")
   await expect(dialog).toContainText("Observed at different times")
-  const first = dialog.locator("section").filter({ hasText: "Northstar" })
+  const first = dialog.getByRole("listitem", { name: "Northstar" })
   await first.getByRole("button", { name: "Review wallet standing" }).click()
   await first.getByRole("button", { name: "Save research" }).click()
   await expect(first).toContainText("Saved research verified")

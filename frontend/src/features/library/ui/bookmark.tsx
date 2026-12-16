@@ -7,7 +7,8 @@ import { savedTarget, type Target } from "@/domain/target"
 import { Button } from "@/components/ui/button"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input, Textarea } from "@/components/ui/input"
-import { Identity, WalletAddress } from "@/financial/identity"
+import { nameOf, type WalletSet } from "@/domain/wallet"
+import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
 import { MetricValue, QuoteCost } from "@/financial/values"
 import { observationTime } from "@/platform/format/time"
 import { policies } from "@/domain/strategy"
@@ -218,19 +219,47 @@ export function BookmarkSummary({
   record: r,
   dirty,
   pending,
+  conflict,
+  identities,
 }: {
   record: Saved
   dirty: boolean
   pending: boolean
+  conflict: boolean
+  identities: WalletSet
 }) {
+  const change = pending
+    ? "Check pending save"
+    : conflict
+      ? "Changed elsewhere"
+      : dirty
+        ? "Unsaved"
+        : ""
+  const family = r.family[0].toUpperCase() + r.family.slice(1)
+  const revision = "Revision " + r.revision
   return (
-    <CollapsibleTrigger className="w-full flex-wrap justify-between gap-3">
-      <Identity compact row={r} />
-      <span className="text-caption text-muted-foreground">
-        {r.label && <bdi>{r.label} · </bdi>}
-        {r.family} · revision {r.revision}
-        {r.visible ? "" : " · Hidden"}
-        {pending ? " · Check pending save" : dirty ? " · Unsaved" : ""}
+    <CollapsibleTrigger
+      aria-label={[nameOf(r), r.address, family, revision, r.visible ? "" : "Hidden", change]
+        .filter(Boolean)
+        .join(" · ")}
+      className="w-full flex-row-reverse gap-2 py-4 font-normal"
+    >
+      <span className="grid min-w-0 flex-1 items-center gap-x-3 gap-y-1.5 grid-cols-[1fr_auto] @min-[51rem]:grid-cols-[minmax(0,1fr)_21rem_8rem_8rem]">
+        <span className="min-w-0 grid gap-1">
+          <Identity compact nameOnly row={r} />
+          {r.label && <bdi className="text-caption text-muted-foreground">{r.label}</bdi>}
+        </span>
+        <span className="col-span-full row-start-3 @min-[51rem]:col-auto @min-[51rem]:row-auto">
+          <WalletReference address={r.address} wallets={identities} />
+        </span>
+        <span className="text-muted-foreground text-caption row-start-2 @min-[51rem]:row-auto @min-[51rem]:text-sm">
+          {family}
+        </span>
+        <span className="grid gap-1 text-caption text-muted-foreground col-start-2 row-start-1 @min-[51rem]:col-auto @min-[51rem]:row-auto @min-[51rem]:text-sm">
+          {revision}
+          {!r.visible && <span>Hidden</span>}
+          {change && <strong className="text-warning">{change}</strong>}
+        </span>
       </span>
     </CollapsibleTrigger>
   )

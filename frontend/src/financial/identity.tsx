@@ -1,10 +1,20 @@
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { useRef, useState, type CSSProperties } from "react"
 import { Check, Copy } from "lucide-react"
-import { nameOf, shortAddress, type WalletIdentity } from "@/domain/wallet"
+import { nameOf, shortAddress, type WalletSet, type WalletIdentity } from "@/domain/wallet"
 import { Button } from "@/components/ui/button"
 
-export function Identity({ row, compact = false }: { row: WalletIdentity; compact?: boolean }) {
+export function Identity({
+  row,
+  compact = false,
+  wallets,
+  nameOnly,
+}: {
+  row: WalletIdentity
+  compact?: boolean
+  wallets?: WalletSet
+  nameOnly?: boolean
+}) {
   const name = nameOf(row)
   const initials =
     name === shortAddress(row.address)
@@ -41,29 +51,88 @@ export function Identity({ row, compact = false }: { row: WalletIdentity; compac
         >
           {name}
         </b>
-        {compact && name !== shortAddress(row.address) && (
-          <span
-            dir="ltr"
-            className="font-mono text-xs text-muted-foreground wrap-anywhere @max-[36rem]:text-[.6875rem]"
-          >
-            {shortAddress(row.address)}
-          </span>
-        )}
+        {compact &&
+          !nameOnly &&
+          (wallets?.marks(row.address) ? (
+            <WalletReference address={row.address} wallets={wallets} />
+          ) : (
+            name !== shortAddress(row.address) && (
+              <span
+                dir="ltr"
+                className="font-mono text-xs text-muted-foreground wrap-anywhere @max-[36rem]:text-[.6875rem]"
+              >
+                {shortAddress(row.address)}
+              </span>
+            )
+          ))}
       </span>
     </span>
   )
 }
 
+export function WalletReference({
+  address,
+  wallets,
+  abbreviate = false,
+}: {
+  address: string
+  wallets?: WalletSet
+  abbreviate?: boolean
+}) {
+  const marks = wallets?.marks(address)
+  return (
+    <bdi
+      dir="ltr"
+      className="select-all font-mono text-xs @min-[51rem]:text-sm font-normal text-muted-foreground wrap-anywhere"
+    >
+      {marks ? (
+        <>
+          0x
+          {address
+            .slice(2)
+            .match(/.{4}/g)
+            ?.map((part, i) =>
+              marks.has(2 + i * 4) ? (
+                <strong
+                  key={i}
+                  className="font-bold text-primary bg-picked underline decoration-2 underline-offset-4"
+                >
+                  {part}
+                </strong>
+              ) : (
+                part
+              )
+            )}
+        </>
+      ) : abbreviate ? (
+        shortAddress(address)
+      ) : (
+        address
+      )}
+    </bdi>
+  )
+}
+
 export function WalletAddress({
   address,
+  wallets,
   compact = false,
 }: {
   address: string
+  wallets?: WalletSet
   compact?: boolean
 }) {
-  return <AddressCopy key={address} address={address} compact={compact} />
+  return <AddressCopy key={address} address={address} compact={compact} wallets={wallets} />
 }
-function AddressCopy({ address, compact }: { address: string; compact: boolean }) {
+function AddressCopy({
+  address,
+  compact,
+  wallets,
+}: {
+  address: string
+  compact: boolean
+  wallets?: WalletSet
+}) {
   const attempt = useRef(0)
   const [result, setResult] = useState<"copied" | "denied">()
   return (
@@ -73,11 +142,7 @@ function AddressCopy({ address, compact }: { address: string; compact: boolean }
           className="select-all font-mono text-xs text-muted-foreground text-balance wrap-anywhere"
           dir="ltr"
         >
-          {address.match(/.{1,7}/g)?.map((part, i) => (
-            <span className="inline-block" key={i}>
-              {part}
-            </span>
-          ))}
+          <WalletReference address={address} wallets={wallets} />
         </code>
         <Button
           variant="ghost"

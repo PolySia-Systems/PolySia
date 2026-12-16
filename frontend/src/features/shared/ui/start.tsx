@@ -1,5 +1,6 @@
+import { FieldSet, FieldLegend } from "@/components/ui/field"
 import { Field, FieldLabel } from "@/components/ui/field"
-import { shortAddress } from "@/domain/wallet"
+import { walletSet } from "@/domain/wallet"
 import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
 import { utc } from "@/platform/format/time"
@@ -36,12 +37,13 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
   const [issue, warn] = useState("")
   const drafts = s.drafts.data ?? []
   const draftsById = new Map(drafts.map((d) => [d.id, d]))
+  const wallets = walletSet(drafts.map((d) => d.address))
   const draftLabels = Object.fromEntries(
     drafts.map((d) => [
       d.id,
       d.name +
         " · " +
-        shortAddress(d.address) +
+        wallets.short(d.address) +
         " · " +
         formatDecimal(d.entry_usd) +
         " USD · r" +
@@ -117,11 +119,12 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
         Two saved drafts draw from one pool of simulated USD. Separate independent runs are
         excluded.
       </p>
-      <fieldset
+      <FieldSet
         disabled={locked || !!reviewed}
         className="grid gap-4 min-w-0"
         onChange={() => warn("")}
       >
+        <FieldLegend className="sr-only">Simulation and funding assumptions</FieldLegend>
         <Segments
           label="Simulation source"
           options={modes}
@@ -291,7 +294,7 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
             {s.review.isPending ? "Checking terms…" : "Review shared simulation"}
           </Button>
         )}
-      </fieldset>
+      </FieldSet>
       {(issue || s.check.error || s.review.error || s.commit.error) && (
         <Alert id="shared-error">
           {issue || s.commit.error?.message || s.review.error?.message || s.check.error?.message}

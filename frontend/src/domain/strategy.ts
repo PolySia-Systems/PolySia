@@ -65,11 +65,43 @@ export function dollars(raw: string) {
   if (cents > 0n && cents <= 100000000n)
     return { cents, value: BigInt(whole) + "." + fraction.padEnd(2, "0") }
 }
-export function amounts(plan: Plan) {
+export function assessAmounts(plan: Plan) {
   const budget = dollars(plan.budget_usd)
   const entry = dollars(plan.entry_usd)
-  if (!budget || !entry || entry.cents > budget.cents) return
-  return { budget_usd: budget.value, entry_usd: entry.value, policy: plan.policy }
+  const exceeds = !!budget && !!entry && entry.cents > budget.cents
+  const amount = "Use 0.01 to 1,000,000 USD with up to two decimals."
+  return {
+    budget: !budget
+      ? amount
+      : exceeds
+        ? "Budget must cover the per-entry amount. Raise it or lower the entry."
+        : undefined,
+    entry: !entry
+      ? amount
+      : exceeds
+        ? "The entry must fit the budget. Enter at most " + budget.value + " USD."
+        : undefined,
+    plan:
+      budget && entry && !exceeds
+        ? { budget_usd: budget.value, entry_usd: entry.value, policy: plan.policy }
+        : undefined,
+  }
+}
+export function amounts(plan: Plan) {
+  return assessAmounts(plan).plan
+}
+
+export function rangeIssue(row: NonNullable<Rules["windows"]>[number]) {
+  const valid = (value: string) =>
+    /^\d{1,3}(?:\.\d{1,6})?$/.test(value) && exact(value) <= 100n * unit
+  const lower = valid(row.lower),
+    upper = valid(row.upper)
+  const reversed = lower && upper && exact(row.lower) >= exact(row.upper)
+  const message = "Enter 0 to 100% with up to six decimal places."
+  return {
+    lower: !lower ? message : reversed ? "From must be less than Until." : undefined,
+    upper: !upper ? message : reversed ? "Until must be greater than From." : undefined,
+  }
 }
 export const samePlan = (a: Plan, b: Plan) =>
   a.policy === b.policy && a.budget_usd === b.budget_usd && a.entry_usd === b.entry_usd

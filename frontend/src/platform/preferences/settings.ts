@@ -16,8 +16,10 @@ export function tabAppearance() {
   return (document.documentElement.dataset.appearance as Appearance) || undefined
 }
 
-export function useAppearance() {
-  const { data } = usePreferences()
+export function useTabAppearance(data: ReturnType<typeof usePreferences>["data"]) {
+  const [shown, show] = useState(
+    document.documentElement.classList.contains("dark") ? ("dark" as const) : ("light" as const)
+  )
   const [override, setOverride] = useState(tabAppearance)
   const value =
     override ??
@@ -26,7 +28,10 @@ export function useAppearance() {
     "system"
   useLayoutEffect(() => {
     const media = matchMedia("(prefers-color-scheme: dark)")
-    const update = () => applyAppearance(value)
+    const update = () => {
+      applyAppearance(value)
+      show(document.documentElement.classList.contains("dark") ? "dark" : "light")
+    }
     update()
     if (value === "system") {
       media.addEventListener("change", update)
@@ -35,6 +40,8 @@ export function useAppearance() {
   }, [value])
   return {
     value,
+    override,
+    shown,
     change: (mode: Appearance) => {
       applyAppearance(mode, true)
       setOverride(mode)

@@ -19,6 +19,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
     input.address &&
     s.plan &&
     s.validSize &&
+    s.validRules &&
     input.name.trim() &&
     !s.locked &&
     !s.different &&
@@ -29,6 +30,16 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
   const keep = useRef<HTMLButtonElement>(null)
   const name = useRef<HTMLInputElement>(null)
   const answer = useRef<HTMLDivElement>(null)
+  const preview = useRef<HTMLDivElement>(null)
+  const requested = useRef<"preview" | "save" | null>(null)
+  useLayoutEffect(() => {
+    if (!requested.current) return
+    const node = requested.current === "preview" ? preview.current : answer.current
+    if (node?.getClientRects().length) {
+      requested.current = null
+      node.focus()
+    }
+  })
   useLayoutEffect(() => {
     const prior = previous.current
     previous.current = { base, discard }
@@ -69,8 +80,9 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
       <form
         onSubmit={(e) => {
           e.preventDefault()
+          if (!canPreview) return
+          requested.current = "preview"
           s.preview()
-          document.getElementById("preview-answer")?.focus()
         }}
       >
         <FieldGroup className="gap-3">
@@ -109,7 +121,13 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
           </Button>
         </FieldGroup>
       </form>
-      <div id="preview-answer" className="empty:hidden" tabIndex={-1} aria-live="polite">
+      <div
+        ref={preview}
+        id="preview-answer"
+        className="empty:hidden"
+        tabIndex={-1}
+        aria-live="polite"
+      >
         {s.previewing && <p>Preparing server preview…</p>}
         {s.previewError && <Alert>{s.previewError.message}</Alert>}
         {proposal && (
@@ -243,7 +261,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
         variant={s.canSave ? "default" : "outline"}
         disabled={!s.canSave}
         onClick={() => {
-          answer.current?.focus()
+          requested.current = "save"
           s.submit()
         }}
       >

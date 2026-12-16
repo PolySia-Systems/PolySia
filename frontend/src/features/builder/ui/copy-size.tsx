@@ -1,8 +1,7 @@
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { CircleMinus, ArrowUpRight } from "lucide-react"
-import { Field, FieldLabel, FieldDescription } from "@/components/ui/field"
+import { Field, InputField, FieldDescription } from "@/components/ui/field"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { ChoiceMenu } from "@/components/controls"
 import { sizes, type Sizing } from "@/domain/strategy"
 import {
@@ -14,6 +13,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { MetricValue } from "@/financial/values"
+import { Skeleton } from "@/components/ui/skeleton"
 import type { BuilderState } from "../state/use-builder"
 
 const meaning = {
@@ -31,7 +31,7 @@ export function CopySize({ state: s }: { state: BuilderState }) {
   return (
     <div className="grid gap-2">
       <div className="flex items-start gap-3 flex-wrap">
-        <Field className="flex-1 min-w-[min(100%,13rem)]">
+        <Field className="flex-1 min-w-[min(100%,12.75rem)]">
           <span className="font-medium">Copy size</span>
           <ChoiceMenu
             label="Copy size"
@@ -48,17 +48,20 @@ export function CopySize({ state: s }: { state: BuilderState }) {
           />
         </Field>
         {mode === "percentage" && (
-          <Field className="w-24">
-            <FieldLabel htmlFor="copy-ratio">Share %</FieldLabel>
-            <Input
-              id="copy-ratio"
-              value={percent ?? ""}
-              inputMode="decimal"
-              aria-invalid={!s.validSize}
-              disabled={s.locked}
-              onChange={(e) => s.change({ sizing: { mode, percent: e.target.value } })}
-            />
-          </Field>
+          <InputField
+            label="Share %"
+            containerClass="w-24 @max-[21rem]:w-20"
+            id="copy-ratio"
+            value={percent ?? ""}
+            inputMode="decimal"
+            issue={
+              s.validSize
+                ? undefined
+                : "Use more than 0% and less than 100%, up to six decimals. For 100%, choose 1:1."
+            }
+            disabled={s.locked}
+            onChange={(e) => s.change({ sizing: { mode, percent: e.target.value } })}
+          />
         )}
       </div>
       <FieldDescription>
@@ -77,10 +80,9 @@ export function CopySize({ state: s }: { state: BuilderState }) {
             Compare two example buys
           </Button>
         ) : !s.validSize ? (
-          <p className="text-warning">
-            Enter a positive percentage below 100 with up to six decimal places. For 100%, choose
-            1:1.
-          </p>
+          <p>Correct the share percentage to compare costs.</p>
+        ) : !s.validRules ? (
+          <p>Correct the entry rules to compare costs.</p>
         ) : !plan ? (
           <p>Correct the budget to see the example.</p>
         ) : result.isError ? (
@@ -97,8 +99,6 @@ export function CopySize({ state: s }: { state: BuilderState }) {
               Retry example
             </Button>
           </div>
-        ) : !result.data ? (
-          <p>Checking simulated costs…</p>
         ) : (
           <>
             <div className="flex flex-wrap items-baseline justify-between gap-x-2">
@@ -108,10 +108,16 @@ export function CopySize({ state: s }: { state: BuilderState }) {
               </span>
             </div>
             <p className="text-caption text-muted-foreground">
-              {result.data.price} USD/share · Min. {result.data.minimum} shares · 1% fee
+              {result.data ? (
+                <>
+                  {result.data.price} USD/share · Min. {result.data.minimum} shares · 1% fee
+                </>
+              ) : (
+                <>Checking simulated costs…</>
+              )}
             </p>
             <Table aria-label="Illustrative Shadow buys" className="@max-[20rem]:block">
-              <TableHeader className="@max-[20rem]:sr-only">
+              <TableHeader className="@max-[20rem]:sr-only @max-[20rem]:[&_th]:sr-only @max-[20rem]:[&_tr]:sr-only">
                 <TableRow>
                   <TableHead className="ps-0 py-2">Trader</TableHead>
                   <TableHead className="text-end px-1">Your target</TableHead>
@@ -119,59 +125,87 @@ export function CopySize({ state: s }: { state: BuilderState }) {
                 </TableRow>
               </TableHeader>
               <TableBody className="@max-[20rem]:block">
-                {result.data.examples.map((row) => (
+                {(result.data?.examples ?? [null, null]).map((row, i) => (
                   <TableRow
-                    key={row.leader_shares}
+                    key={row?.leader_shares ?? i}
+                    aria-hidden={!row || undefined}
                     className="@max-[20rem]:grid @max-[20rem]:py-3 @max-[20rem]:gap-y-3"
                   >
                     <TableHead scope="row" className="ps-0 pe-1 text-foreground @min-[20rem]:py-2">
                       <span className="block text-caption text-muted-foreground @min-[20rem]:hidden">
                         Trader
                       </span>
-                      <MetricValue kind="amount" value={row.leader_shares} /> shares
-                      <span className="block text-caption font-normal text-muted-foreground">
-                        <MetricValue kind="amount" value={row.leader_gross} /> USD
-                      </span>
+                      {row ? (
+                        <>
+                          <MetricValue kind="amount" value={row.leader_shares} /> shares
+                          <span className="block text-caption font-normal text-muted-foreground">
+                            <MetricValue kind="amount" value={row.leader_gross} /> USD
+                          </span>
+                        </>
+                      ) : (
+                        <div aria-hidden className="grid gap-1">
+                          <Skeleton className="max-w-full w-14 text-sm h-[1lh]" />
+                          <Skeleton className="max-w-full w-14 text-sm text-caption h-[calc(1lh-0.25rem)]" />
+                        </div>
+                      )}
                     </TableHead>
                     <TableCell className="text-end px-1 @max-[20rem]:text-start @max-[20rem]:px-0">
                       <span className="block text-caption text-muted-foreground @min-[20rem]:hidden">
                         Your target
                       </span>
-                      <span className="font-medium">
-                        <MetricValue kind="amount" value={row.target} /> shares
-                      </span>
-                      <span
-                        className={
-                          "flex items-center gap-1 justify-end @max-[20rem]:justify-start text-caption font-medium " +
-                          (row.skip ? "text-warning" : "text-primary")
-                        }
-                      >
-                        {row.skip ? (
-                          <CircleMinus aria-hidden className="size-3.5" />
-                        ) : (
-                          <ArrowUpRight aria-hidden className="size-3.5" />
-                        )}
-                        {row.skip ? "Would skip" : "Would copy"}
-                      </span>
+                      {row ? (
+                        <>
+                          <span className="font-medium">
+                            <MetricValue kind="amount" value={row.target} /> shares
+                          </span>
+                          <span
+                            className={
+                              "flex items-center gap-1 justify-end @max-[20rem]:justify-start text-caption font-medium " +
+                              (row.skip ? "text-warning" : "text-primary")
+                            }
+                          >
+                            {row.skip ? (
+                              <CircleMinus aria-hidden className="size-3.5" />
+                            ) : (
+                              <ArrowUpRight aria-hidden className="size-3.5" />
+                            )}
+                            {row.skip ? "Would skip" : "Would copy"}
+                          </span>
+                        </>
+                      ) : (
+                        <div aria-hidden className="grid gap-1">
+                          <Skeleton className="max-w-full w-20 ms-auto text-sm h-[1lh]" />
+                          <Skeleton className="max-w-full w-20 ms-auto text-sm text-caption h-[calc(1lh-0.25rem)]" />
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell className="text-end pe-0 ps-1 @max-[20rem]:text-start @max-[20rem]:ps-0">
                       <span className="block text-caption text-muted-foreground @min-[20rem]:hidden">
                         Simulated debit
                       </span>
-                      <strong className="block text-lg @max-[24rem]:text-base font-semibold tracking-tight">
-                        <MetricValue kind="amount" value={row.debit} /> USD
-                      </strong>
-                      <span className="block text-caption text-muted-foreground">
-                        {row.skip === "rounded size below market minimum"
-                          ? "Below " + result.data.minimum + " shares"
-                          : row.skip === "target exceeds all-in entry ceiling"
-                            ? "Over per-buy limit"
-                            : (row.skip ?? (
-                                <>
-                                  Incl. <MetricValue kind="amount" value={row.fee} /> USD fee
-                                </>
-                              ))}
-                      </span>
+                      {row ? (
+                        <>
+                          <strong className="block text-lg @max-[24rem]:text-base font-semibold tracking-tight">
+                            <MetricValue kind="amount" value={row.debit} /> USD
+                          </strong>
+                          <span className="block text-caption text-muted-foreground">
+                            {row.skip === "rounded size below market minimum"
+                              ? "Below " + result.data?.minimum + " shares"
+                              : row.skip === "target exceeds all-in entry ceiling"
+                                ? "Over per-buy limit"
+                                : (row.skip ?? (
+                                    <>
+                                      Incl. <MetricValue kind="amount" value={row.fee} /> USD fee
+                                    </>
+                                  ))}
+                          </span>
+                        </>
+                      ) : (
+                        <div aria-hidden className="grid gap-1">
+                          <Skeleton className="max-w-full w-28 ms-auto text-lg @max-[24rem]:text-base h-[1lh]" />
+                          <Skeleton className="max-w-full w-28 ms-auto text-lg @max-[24rem]:text-base text-caption h-[calc(1lh-0.25rem)]" />
+                        </div>
+                      )}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -182,14 +216,14 @@ export function CopySize({ state: s }: { state: BuilderState }) {
                 <p className="text-caption text-muted-foreground">
                   Monitoring continues after a skip.
                 </p>
-                <CollapsibleTrigger>Cost details</CollapsibleTrigger>
+                <CollapsibleTrigger disabled={!result.data}>Cost details</CollapsibleTrigger>
               </div>
               <CollapsibleContent className="grid gap-2 pb-2">
                 <p>
                   Maximum per buy · <MetricValue value={plan.entry_usd} kind="amount" /> USD
                   including fees
                 </p>
-                {result.data.examples.map((row) => (
+                {result.data?.examples.map((row) => (
                   <p key={row.leader_shares}>
                     Trader · {row.leader_shares} shares.{" "}
                     {row.skip ? "Hypothetical cost" : "Modeled debit"}{" "}

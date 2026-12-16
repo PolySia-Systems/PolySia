@@ -18,7 +18,8 @@ export function useRecord<T extends { revision: number }>(
   const input = edit?.typed ?? current,
     base = edit?.base ?? current
   const { merged, overlapping } = compareEdit(base, input, current, fields)
-  const changed = compareEdit(base, input, base, fields).changed.length > 0
+  const { changed: changedFields } = compareEdit(base, input, base, fields)
+  const changed = changedFields.length > 0
   const conflict = !!edit && current.revision !== base.revision
   const action = useAction(async ({ value, check }: { value: T; check: boolean }) => {
     let interrupted = check,
@@ -95,6 +96,7 @@ export function useRecord<T extends { revision: number }>(
     conflict,
     dirty,
     changed,
+    changedFields,
     busy,
     pending,
     discard,

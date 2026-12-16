@@ -6,6 +6,7 @@ import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { useSaved, useBookmark, type Saved } from "./state/use-library"
+import { walletSet, type WalletSet } from "@/domain/wallet"
 import { BookmarkSummary, BookmarkView } from "./ui/bookmark"
 
 type Props = { active: boolean; zone: string; build: (p: Target) => void; resume: () => void }
@@ -28,7 +29,8 @@ function Bookmark({
   build,
   active,
   showHidden,
-}: Props & { record: Saved; showHidden: boolean }) {
+  identities,
+}: Props & { record: Saved; showHidden: boolean; identities: WalletSet }) {
   const state = useBookmark(record)
   const [opened, setOpened] = useState(false)
   const detail = useRef<HTMLDivElement>(null)
@@ -54,6 +56,8 @@ function Bookmark({
     >
       <BookmarkSummary
         record={record}
+        identities={identities}
+        conflict={!!state.conflict}
         dirty={state.dirty}
         pending={!!state.pending || state.busy}
       />
@@ -66,6 +70,7 @@ function Bookmark({
 export default function Library({ active, zone, build, resume }: Props) {
   const [showHidden, setShowHidden] = useState(false)
   const saved = useSaved()
+  const identities = walletSet(saved.data?.map((row) => row.address) ?? [])
   const hidden = saved.data?.filter((s) => !s.visible).length ?? 0
   const title = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => {
@@ -77,12 +82,11 @@ export default function Library({ active, zone, build, resume }: Props) {
         Research library
       </h1>
       <p className="text-muted-foreground my-3">
-        Revisit saved evidence and compare it with a new observation. Notes are private to this
-        workspace.
+        Compare saved evidence with a fresh observation. Notes stay private to this workspace.
       </p>
       {saved.error && <Alert>Refresh failed. Showing the last verified records.</Alert>}
       <div className="max-w-5xl mt-6">
-        <Card className="p-5 min-w-0 gap-3">
+        <Card className="@container p-4 min-w-0 gap-0">
           <div className="flex flex-wrap gap-2 items-center justify-between">
             <h2>Saved research · {saved.data?.filter((s) => s.visible).length}</h2>
             {hidden > 0 && (
@@ -100,10 +104,19 @@ export default function Library({ active, zone, build, resume }: Props) {
               Open a trader in Discovery and review the wallet standing to save your first bookmark.
             </p>
           )}
+          <div
+            aria-hidden
+            className="hidden @min-[51rem]:grid grid-cols-[minmax(0,1fr)_21rem_8rem_8rem] gap-3 pe-6 bg-muted py-2 mt-4 text-caption text-muted-foreground"
+          >
+            <span>Wallet</span>
+            <span>Address</span>
+            <span>Family</span>
+            <span>Revision</span>
+          </div>
           {saved.data?.map((record) => (
             <Bookmark
               key={record.family + record.address}
-              {...{ active, record, zone, build, showHidden, resume }}
+              {...{ active, record, zone, build, showHidden, resume, identities }}
             />
           ))}
         </Card>

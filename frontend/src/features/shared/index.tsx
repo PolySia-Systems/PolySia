@@ -1,6 +1,7 @@
 import { Field, FieldLabel } from "@/components/ui/field"
 import { memberLabel, pairName } from "./model/decision"
-import { shortAddress } from "@/domain/wallet"
+import { WalletReference } from "@/financial/identity"
+import { walletSet } from "@/domain/wallet"
 import { utc } from "@/platform/format/time"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
@@ -77,6 +78,9 @@ export default function Shared({
   const { text: reference, lookup, exactId: exact } = paging
   const offline = useReportOffline()
   const list = useList(paging.cursor, active && !id)
+  const wallets = walletSet(
+    list.data?.accounts.flatMap((r) => Object.values(r.members).map((m) => m.leader)) ?? []
+  )
   const matches = list.data?.accounts.filter((row) =>
     [row.id, ...Object.values(row.members).flatMap((member) => [member.name, member.leader])].some(
       (value) => value.toLowerCase().includes(lookup)
@@ -204,7 +208,8 @@ export default function Shared({
                 </span>
                 {Object.entries(row.members).map(([key, member]) => (
                   <span key={key}>
-                    {memberLabel(key, row.members)} · <bdi>{shortAddress(member.leader)}</bdi> ·{" "}
+                    {memberLabel(key, row.members)} ·{" "}
+                    <WalletReference wallets={wallets} address={member.leader} abbreviate /> ·{" "}
                     {row.paused[key]
                       ? "Entries paused"
                       : row.interrupted?.[key] !== undefined

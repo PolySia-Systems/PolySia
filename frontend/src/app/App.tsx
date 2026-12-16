@@ -6,7 +6,7 @@ import { Navigation } from "@/workspace/navigation"
 import { Workspace } from "@/workspace/shell"
 import { ReadFailure } from "@/components/controls"
 import { Skeleton } from "@/components/ui/skeleton"
-import { usePreferences } from "@/platform/preferences/settings"
+import { usePreferences, useTabAppearance } from "@/platform/preferences/settings"
 import { useLocation } from "@/platform/navigation/location"
 import { Discovery } from "@/features/discovery"
 import type { Target } from "@/domain/target"
@@ -50,6 +50,7 @@ function Opening() {
 }
 export function App() {
   const settings = usePreferences()
+  const appearance = useTabAppearance(settings.data)
   const { entry, push, back } = useLocation()
   const params = new URLSearchParams(entry.search)
   const route: Destination =
@@ -141,7 +142,11 @@ export function App() {
       </main>
     )
   return (
-    <Workspace navigation={<Navigation route={route} items={destinations} navigate={navigate} />}>
+    <Workspace
+      navigation={
+        <Navigation theme={appearance} route={route} items={destinations} navigate={navigate} />
+      }
+    >
       {current.expired && !building && (
         <p role="status">Earlier visit unavailable. Choose a record again. No action was sent.</p>
       )}
@@ -197,6 +202,7 @@ export function App() {
           {(visited.preferences || preferences) && (
             <Surface active={preferences}>
               <Settings
+                theme={appearance}
                 inspect={navigate}
                 active={preferences}
                 resume={() => navigate("settings")}

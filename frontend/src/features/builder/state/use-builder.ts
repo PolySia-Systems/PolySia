@@ -1,4 +1,4 @@
-import { shortAddress } from "@/domain/wallet"
+import { walletSet } from "@/domain/wallet"
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { workspaceQuery, type ResearchWorkspace } from "@/platform/workspace/query"
@@ -6,7 +6,8 @@ import { useAction, useProtect } from "@/platform/workspace/action"
 import {
   initialExample,
   samePlan,
-  amounts,
+  assessAmounts,
+  rangeIssue,
   sameDraftInput,
   type Draft,
   type Plan,
@@ -59,16 +60,9 @@ function selectRecords(w: ResearchWorkspace) {
   const byAddress = new Map(
     w.selections.filter((s) => s.family === "predictions").map((w) => [w.address, w])
   )
-  const short = new Map<string, string>()
-  const collisions = new Set<string>()
-  for (const address of byAddress.keys()) {
-    const label = shortAddress(address)
-    if (short.has(label)) collisions.add(label)
-    short.set(label, address)
-  }
   return {
     byAddress,
-    ambiguous: (address: string) => collisions.has(shortAddress(address)),
+    identities: walletSet([...byAddress.keys(), ...w.drafts.map((d) => d.address)]),
     drafts: w.drafts,
     links,
     preferences: w.preferences,
@@ -87,7 +81,7 @@ function selectRecords(w: ResearchWorkspace) {
 const fields = ["name", "sizing", "rules", "budget_usd", "entry_usd", "policy", "address"] as const
 export function useBuilder(request?: Target) {
   const records = useQuery({ ...workspaceQuery, select: selectRecords })
-  const { preferences, wallets, drafts, links, byAddress, ambiguous } = records.data!
+  const { preferences, wallets, drafts, links, byAddress, identities } = records.data!
   const [base, setBase] = useState(() => blank(preferences))
   const [input, setInput] = useState<Draft>(base)
   const [percentage, rememberPercentage] = useState("50")
@@ -108,12 +102,15 @@ export function useBuilder(request?: Target) {
     sizing?.mode !== "percentage" ||
     (/^[0-9]{1,2}(?:\.[0-9]{1,6})?$/.test(sizing.percent ?? "") &&
       /[1-9]/.test(sizing.percent ?? ""))
-  const plan = amounts(input)
+  const amounts = assessAmounts(input)
+  const plan = amounts.plan
+  const ranges = input.rules?.windows?.map(rangeIssue)
+  const validRules = !ranges?.some((row) => row.lower || row.upper)
   const [requested, showExample] = useState(false)
   const exampleVisible =
     requested || !!sizing || !!input.rules || (!!plan && samePlan(plan, initialExample.plan))
   const example = useExample(
-    exampleVisible && plan && validSize
+    exampleVisible && plan && validSize && validRules
       ? {
           ...plan,
           sizing: sizing ?? { mode: "fixed" },
@@ -265,11 +262,14 @@ export function useBuilder(request?: Target) {
     plan,
     fixed,
     validSize,
+    ranges,
+    validRules,
+    amounts,
     percentage,
     selected,
     preferences,
     byAddress,
-    ambiguous,
+    identities,
     wallets,
     drafts,
     links,
@@ -318,7 +318,16 @@ export function useBuilder(request?: Target) {
       if (data) setResult({ target, data, revision: input.revision })
     },
     async preview() {
-      if (!validSize || !plan || !input.address || !input.name.trim() || locked || different) return
+      if (
+        !validSize ||
+        !validRules ||
+        !plan ||
+        !input.address ||
+        !input.name.trim() ||
+        locked ||
+        different
+      )
+        return
       if (proposal) return
       effects.clear()
       if (current && !dirty) {
