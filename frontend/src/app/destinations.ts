@@ -19,3 +19,4 @@ export const destinations = [
   { id: "settings", group: "Workspace", label: "Settings", Icon: Settings2 },
 ] as const
 export type Destination = (typeof destinations)[number]["id"]
+export const home: Destination = "discovery"

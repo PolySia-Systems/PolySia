@@ -163,6 +163,15 @@ export async function example(
   const price = exact(data.price)
   if (
     !identical(data.plan, plan) ||
+    !data.decision.reason.trim() ||
+    !Number.isSafeInteger(data.decision.source_ms) ||
+    !Number.isSafeInteger(data.decision.dispatch_ms) ||
+    data.decision.source_ms > data.decision.dispatch_ms ||
+    (data.decision.status === "copy"
+      ? data.examples[1].skip !== null || data.decision.debit !== data.examples[1].debit
+      : data.decision.status === "skip"
+        ? data.decision.debit !== "0"
+        : data.decision.debit !== null) ||
     price <= 0n ||
     price >= unit ||
     exact(data.minimum) <= 0n ||

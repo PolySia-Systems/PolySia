@@ -408,9 +408,9 @@ def _claim(run, cfg, state, member_id, event, book, request):
             issue = policy_rules.capacity_issue(effective,event.get("condition"),asset,reserve,len(orders),exposure,spent=spent)
             if issue:
                 return issue
-            if (rules.get("take_profit") and reserve*(100+D(rules["take_profit"])) >= size*100
-                    or rules.get("stop_loss") and reserve*(100-D(rules["stop_loss"])) < size*D(rules["sell_floor"])*100):
-                return "protective threshold cannot be reached within approved prices"
+            issue = policy_rules.protection_issue(rules,reserve,size)
+            if issue:
+                return issue
         if "asset_cap_usd" in request:
             if joint_exposure.held(state, asset) + Fraction(cap if fixed else reserve) > D(request["asset_cap_usd"]):
                 return "fixed entry exceeds shared outcome exposure limit" if fixed else "shared outcome exposure limit"

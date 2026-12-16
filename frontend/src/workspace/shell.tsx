@@ -1,6 +1,6 @@
 import { utc } from "@/platform/format/time"
 import { SidebarProvider } from "@/components/ui/sidebar"
-import { createContext, useState, useContext, type ReactNode } from "react"
+import { createContext, useState, useContext, useLayoutEffect, useRef, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 const NoticeSlot = createContext<HTMLDivElement | null>(null)
 export function WorkspaceNotice({ children }: { children: ReactNode }) {
@@ -26,6 +26,32 @@ export function Workspace({
 }) {
   const [notices, setNotices] = useState<HTMLDivElement | null>(null)
 
+  const content = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const root = content.current!
+    let width = root.clientWidth
+    const resize = new ResizeObserver(() => {
+      if (width === root.clientWidth) return
+      width = root.clientWidth
+      const focused = document.activeElement
+      if (
+        !(focused instanceof HTMLElement) ||
+        focused === root ||
+        !root.contains(focused) ||
+        !focused.getClientRects().length
+      )
+        return
+      const { top, bottom, height } = focused.getBoundingClientRect()
+      if (
+        top >= window.innerHeight ||
+        bottom <= 0 ||
+        (height <= window.innerHeight && (top < 0 || bottom > window.innerHeight))
+      )
+        focused.scrollIntoView({ block: height > window.innerHeight ? "start" : "nearest" })
+    })
+    resize.observe(root)
+    return () => resize.disconnect()
+  }, [])
   return (
     <>
       <a
@@ -38,6 +64,7 @@ export function Workspace({
         {navigation}
         <main
           className="@container min-w-0 flex-auto w-0 max-w-[1504px] mx-auto pt-6 px-4 pb-12 min-[76rem]:px-7 max-[760px]:pt-4 max-[420px]:px-3 max-[380px]:px-2"
+          ref={content}
           id="workspace"
           tabIndex={-1}
         >

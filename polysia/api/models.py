@@ -436,7 +436,16 @@ class WorkedWindow(Strict):
     seconds: str
 
 
+class ExampleDecision(Strict):
+    status: Literal["copy","skip","unknown"]
+    debit: str | None
+    reason: str
+    source_ms: int
+    dispatch_ms: int
+
+
 class EntryIllustration(Strict):
+    decision: ExampleDecision
     windows: list[WorkedWindow]
     plan: EntryExample
     price: str

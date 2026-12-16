@@ -1,7 +1,7 @@
 import { Alert } from "@/components/ui/alert"
 import { Component, type ReactNode, lazy, Suspense, useState, useRef, useLayoutEffect } from "react"
 import { useVisits } from "./visits"
-import { destinations, type Destination } from "./destinations"
+import { destinations, home, type Destination } from "./destinations"
 import { Navigation } from "@/workspace/navigation"
 import { Workspace } from "@/workspace/shell"
 import { ReadFailure } from "@/components/controls"
@@ -53,16 +53,27 @@ export function App() {
   const appearance = useTabAppearance(settings.data)
   const { entry, push, back } = useLocation()
   const params = new URLSearchParams(entry.search)
-  const route: Destination =
-    destinations.find((item) => item.id === params.get("tool"))?.id ?? "discovery"
-  const building = route === "builder"
-  const library = route === "library"
-  const independent = route === "independent"
-  const wallets = route === "wallets"
-  const preferences = route === "settings"
-  const shared = route === "shared"
-  const operations = route === "operations"
-  const discovering = route === "discovery"
+  const route: Destination = destinations.find((item) => item.id === params.get("tool"))?.id ?? home
+  const active = {
+    library: route === "library",
+    builder: route === "builder",
+    shared: route === "shared",
+    settings: route === "settings",
+    wallets: route === "wallets",
+    operations: route === "operations",
+    independent: route === "independent",
+    discovery: route === home,
+  } satisfies Record<Destination, boolean>
+  const {
+    library,
+    builder: building,
+    shared,
+    settings: preferences,
+    wallets,
+    operations,
+    independent,
+    discovery: discovering,
+  } = active
   const key: string = entry.state.visit
   const { current, next, saveDirectory, previousVisit } = useVisits(
     route,
@@ -71,15 +82,8 @@ export function App() {
   )
   const { run, target } = current
   const origin = destinations.find((d) => d.id === previousVisit?.route && d.id !== route)?.label
-  const [visited, setVisited] = useState({
-    library,
-    building,
-    shared,
-    preferences,
-    wallets,
-    operations,
-    independent,
-  })
+  const [visited, setVisited] = useState(active)
+  if (!visited[route]) setVisited({ ...visited, [route]: true })
   useLayoutEffect(() => {
     document.title = (destinations.find((d) => d.id === route)?.label ?? "Workspace") + " · PolySia"
   }, [route])
@@ -90,7 +94,6 @@ export function App() {
     previous.current = route
   }, [route, current, building])
   function openAccount(id: string, destination: "shared" | "independent") {
-    setVisited((v) => ({ ...v, [destination]: true }))
     const visit = next(destination, target, id, (building ? "linked-" : "row-") + id)
     params.set("tool", destination)
     push("?" + params.toString(), { ...entry.state, visit, context: true, backTo: route })
@@ -108,24 +111,14 @@ export function App() {
       return
     }
     if (route === tool) return
-    setVisited((old) => ({
-      independent: old.independent || tool === "independent",
-      operations: old.operations || tool === "operations",
-      wallets: old.wallets || tool === "wallets",
-      preferences: old.preferences || tool === "settings",
-      shared: old.shared || tool === "shared",
-      building: old.building || tool === "builder",
-      library: old.library || tool === "library",
-    }))
     const trigger = document.activeElement
     const anchor =
       discovering && intent?.origin === "Comparison"
         ? "comparison-budget"
-        : intent && trigger instanceof HTMLElement
-          ? trigger.id
-          : undefined
+        : (intent?.market?.anchor ??
+          (intent && trigger instanceof HTMLElement ? trigger.id : undefined))
     const visit = next(tool, intent ?? target, undefined, anchor)
-    if (tool === "discovery") params.delete("tool")
+    if (tool === home) params.delete("tool")
     else params.set("tool", tool)
     push("?" + params.toString(), { ...entry.state, visit, context: true, backTo: route })
   }
@@ -144,9 +137,21 @@ export function App() {
   return (
     <Workspace
       navigation={
-        <Navigation theme={appearance} route={route} items={destinations} navigate={navigate} />
+        <Navigation
+          theme={appearance}
+          route={route}
+          items={destinations}
+          home={home}
+          navigate={navigate}
+        />
       }
     >
+      {settings.data?.unsupportedZone && (
+        <Alert>
+          Showing times in UTC. This browser cannot display {settings.data.unsupportedZone}. Choose
+          another zone in Settings. Your saved zone is unchanged.
+        </Alert>
+      )}
       {current.expired && !building && (
         <p role="status">Earlier visit unavailable. Choose a record again. No action was sent.</p>
       )}
@@ -199,7 +204,7 @@ export function App() {
               <Wallets active={wallets} resume={() => navigate("wallets")} build={open} />
             </Surface>
           )}
-          {(visited.preferences || preferences) && (
+          {(visited.settings || preferences) && (
             <Surface active={preferences}>
               <Settings
                 theme={appearance}
@@ -213,7 +218,7 @@ export function App() {
             <Discovery
               startBudget={() => navigate("builder")}
               startWallet={() => navigate("wallets")}
-              resume={() => navigate("discovery")}
+              resume={() => navigate(home)}
               restoreComparison={current.anchor === "comparison-budget"}
               visible={discovering}
               savedPeriod={settings.data.period}
@@ -231,9 +236,10 @@ export function App() {
               />
             </Surface>
           )}
-          {(visited.building || building) && (
+          {(visited.builder || building) && (
             <Surface active={building}>
               <Builder
+                zone={settings.data.zone}
                 resume={() => navigate("builder")}
                 unavailable={!!current.expired}
                 active={building}
@@ -246,7 +252,7 @@ export function App() {
                       : "Back to " + origin
                     : "Open Discovery"
                 }
-                onReturn={origin ? back : () => navigate("discovery")}
+                onReturn={origin ? back : () => navigate(home)}
               />
             </Surface>
           )}

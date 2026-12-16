@@ -1,6 +1,7 @@
 import {
   Sheet,
   SheetTrigger,
+  SheetClose,
   SheetContent,
   SheetTitle,
   SheetDescription,
@@ -10,11 +11,20 @@ import { Button } from "@/components/ui/button"
 import { ReadFailure } from "@/components/controls"
 import { observationTime } from "@/platform/format/time"
 import { useRules, type Identity } from "./state/market"
-type RulesProps = { identity: Identity; outcome: string; zone?: string }
+import type { NamedMarket } from "@/domain/target"
+type RulesProps = {
+  identity: Identity
+  outcome: string
+  zone?: string
+  anchor?: string
+  choose?: (market: NamedMarket) => void
+}
 export function RulesLink(props: RulesProps) {
   return (
     <Sheet>
-      <SheetTrigger render={<Button variant="outline" />}>Inspect market rules</SheetTrigger>
+      <SheetTrigger id={props.anchor} render={<Button variant="outline" />}>
+        Inspect market rules
+      </SheetTrigger>
       <SheetContent className="w-full max-w-[35rem]">
         <SheetHeader>
           <SheetTitle>Market rules</SheetTitle>
@@ -25,7 +35,7 @@ export function RulesLink(props: RulesProps) {
     </Sheet>
   )
 }
-function Rules({ identity, outcome, zone = "UTC" }: RulesProps) {
+function Rules({ identity, outcome, zone = "UTC", anchor, choose }: RulesProps) {
   const result = useRules(identity, outcome)
   const { data, error } = result
   return (
@@ -44,6 +54,28 @@ function Rules({ identity, outcome, zone = "UTC" }: RulesProps) {
             {data.stale ? "Stale · " : ""}
             {data.source} · {observationTime(data.observed_at, zone, true)}
           </p>
+          {choose &&
+            anchor &&
+            (data.question?.trim() && !data.stale && !error && !result.isFetching ? (
+              <SheetClose
+                render={<Button />}
+                onClick={() =>
+                  choose({
+                    ...identity,
+                    outcome,
+                    question: data.question!,
+                    observed_at: data.observed_at,
+                    anchor,
+                  })
+                }
+              >
+                Use this market
+              </SheetClose>
+            ) : (
+              <p className="text-warning">
+                A current, matching market and outcome are required for Builder.
+              </p>
+            ))}
           <p>
             Scheduled end ·{" "}
             {data.scheduled_end ? observationTime(data.scheduled_end, zone, true) : "Unavailable"}

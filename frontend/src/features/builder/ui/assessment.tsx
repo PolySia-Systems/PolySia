@@ -6,8 +6,9 @@ import { Alert } from "@/components/ui/alert"
 import { Card } from "@/components/ui/card"
 import { Field, FieldGroup, focusIssue, InputField, FieldDescription } from "@/components/ui/field"
 import { ChoiceMenu } from "@/components/controls"
+import { MarketChoice } from "./market"
 import { StrategyRules } from "./rules"
-import { CopySize } from "./copy-size"
+import { CopySize, ExampleDecision } from "./copy-size"
 import { policies } from "@/domain/strategy"
 import { MetricValue, QuoteCost } from "@/financial/values"
 import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
@@ -105,7 +106,8 @@ export function Assessment({ state: s }: { state: BuilderState }) {
             )}
           </div>
         )}
-        {s.single && s.request && (
+        {s.request?.market && <MarketChoice state={s} market={s.request.market} />}
+        {s.single && s.request && !!s.request.picks.length && (
           <Button variant="outline" onClick={s.useComparison}>
             Return to {s.request.origin.toLowerCase()} · {s.request.picks.length}
           </Button>
@@ -174,6 +176,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                 Editing here leaves preferences unchanged.
               </FieldDescription>
             </Field>
+            {(!s.input.rules || !s.rulesOpen) && <ExampleDecision state={s} />}
             <StrategyRules state={s} />
             <div className="border-t pt-4 grid gap-2">
               <h3>What can your budget cover?</h3>

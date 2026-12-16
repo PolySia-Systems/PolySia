@@ -22,6 +22,7 @@ export default function Builder({
   unavailable,
   resume,
   picks,
+  zone,
   returnLabel,
   onReturn,
   openRun,
@@ -30,11 +31,12 @@ export default function Builder({
   unavailable: boolean
   resume: () => void
   picks?: Target
+  zone: string
   returnLabel: string
   onReturn: () => void
   openRun: (id: string) => void
 }) {
-  const state = useBuilder(picks)
+  const state = useBuilder(zone, picks)
   const action = useActivation()
   const [expanded, expand] = useState("")
   const review = useRef<HTMLDivElement>(null)

@@ -327,17 +327,36 @@ def controlled():
         draft,receipt = execution.draft_terms(db,key)
     assert draft["revision"]==1 and signal["market"]["revision"]=="7810021"
     peer = Receiver()
-    subject = prepare(peer,[dict(id=key,terms_id=receipt)],asset=signal["asset"],host=True)
+    subject = prepare(peer,[dict(id=key,terms_id=receipt)],asset=signal["asset"],host=True,
+                      rights=["increase","cancel","reduce","reconcile"],turnover="10.00")
     assert subject.wallet==peer.accounts[0].wallet
     now = signal["received_ms"]
     peer.venue = observation(peer,draft["address"],signal=signal,
         book=dict(signal["book"],ask_size="2"),earliest_ms=now,latest_ms=now+5,
         expires_ms=now+5000,route_expires_ms=now+30000)
+    queued = peer.venue.model_copy(deep=True)
+    queued.signal.id = "prior-buy"
+    execution.reserve(peer,subject,key,queued)
     peer.lost = True
     original = peer.readback
-    checks = iter((True,False,True,True))
+    checks = iter(range(1,8))
     def readback(account,identity):
-        return dict(original(account,identity),complete=next(checks))
+        step = next(checks)
+        reply = original(account,identity)
+        if step in (5,7):
+            reply["terminal"] = True
+            reply["fills"][0].update(state="confirmed",balance_verified=True)
+            peer.owned = "2" if step==5 else "1"
+            peer.serial += 1
+        if step==5:
+            when = now+1000
+            book = dict(signal["book"],minimum="1",bid_size="1",source_ms=when,received_ms=when+5)
+            sale = dict(signal,id="subsequent-sale",side="SELL",shares="2",price="0.49",
+                        source_ms=when,received_ms=when+5,book=book)
+            peer.venue = observation(peer,draft["address"],signal=sale,book=book,
+                earliest_ms=when+10,latest_ms=when+15,cash_min="0",
+                expires_ms=when+5000,route_expires_ms=when+30000)
+        return dict(reply,complete=step!=2)
     peer.readback = readback
     app = web.application(provider=PublicObservations)
     app.state.execution_peer = app.state.account_peer = peer
@@ -354,21 +373,26 @@ def verify_execution():
             FROM execution_intents i JOIN execution_accounts a USING(wallet)
             JOIN shadow_shared_accounts s ON s.config->'members' ? i.draft::text
             WHERE i.approved->'terms'->>'name'='Interval · Percentage of trader shares'
-              AND s.state->'journal'->1->>'member'=i.draft::text
+              AND s.state->'journal'->1->>'member'=i.draft::text AND i.source_action='buy'
             """).fetchall()
-        assert (reserve,revision,paused,stopped)==(Decimal("1.767500"),3,True,True)
+        assert (reserve,revision,paused,stopped)==(0,3,True,True)
         assert original["order"]["size"]==approved["order"]["size"]=="5.50"
         assert original["gross_usd"] and Decimal(original["gross_usd"])+Decimal(original["fee_usd"])==Decimal("2.7775")
         events = [r[0] for r in db.execute("SELECT evidence FROM execution_events WHERE wallet=%s ORDER BY seq",(wallet,))]
         assert [event["kind"] for event in events]==[
-            "provision","approved","dispatch","native","control","fill","order","reconcile",
-            "conflict","resolution","reconcile","reconcile","control"]
-        assert len({e["operation"] for e in events if e["kind"]=="reconcile"})==3
-        assert events[3]["cancelled"]
-        fill = events[5]
-        assert Decimal(fill["quantity"])==2 and Decimal(fill["fee"])==Decimal("0.01")
-        assert Decimal(fill["cost"])+reserve==Decimal(approved["reserve"])==Decimal("2.777500")
+            "provision","approved","withheld","approved","dispatch","native","control","fill","order","reconcile",
+            "conflict","resolution","reconcile","reconcile","settled","order","reconcile",
+            "approved","dispatch","native","fill","order","reconcile","control","settled","order","reconcile"]
+        assert len({e["operation"] for e in events if e["kind"]=="reconcile"})==6
+        assert events[5]["cancelled"] and events[19]["cancelled"]
+        assert events[2]["reason"]=="Cancelled before dispatch"
+        buy,sale = [e for e in events if e["kind"]=="settled"]
+        assert (buy["side"],sale["side"])==("BUY","SELL")
+        assert Decimal(buy["cost"])==Decimal("1.010000") and Decimal(buy["fee"])==Decimal("0.01")
+        assert Decimal(buy["quantity"])-Decimal(sale["quantity"])==1
+        assert Decimal(sale["cost"])+Decimal(sale["fee"])==Decimal("0.49")
         assert approved["source_action"]==original["source_id"] and str(identity)==approved["order"]["id"]
+        assert db.execute("SELECT count(*),sum(reserve) FROM execution_intents WHERE wallet=%s",(wallet,)).fetchone()==(3,0)
 
 
 if __name__ == "__main__":

@@ -44,7 +44,7 @@ class Receiver(Peer):
     def section(self,row,section,check):
         result = dict(super().section(row,section,check),complete=self.coverage)
         if hasattr(self,"owned"):
-            result["holdings"].append(dict(asset="77",shares=self.owned))
+            result["holdings"].append(dict(asset=self.grant.assets[0],shares=self.owned))
         return result
 
     def mandate(self,subject):

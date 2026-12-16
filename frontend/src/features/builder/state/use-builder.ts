@@ -81,7 +81,7 @@ function selectRecords(w: ResearchWorkspace) {
   }
 }
 const fields = ["name", "sizing", "rules", "budget_usd", "entry_usd", "policy", "address"] as const
-export function useBuilder(request?: Target) {
+export function useBuilder(zone: string, request?: Target) {
   const records = useQuery({ ...workspaceQuery, select: selectRecords })
   const { preferences, wallets, drafts, links, byAddress, identities } = records.data!
   const [base, setBase] = useState(() => blank(preferences))
@@ -282,7 +282,7 @@ export function useBuilder(request?: Target) {
     amounts,
     percentage,
     selected,
-    preferences,
+    preferences: { ...preferences, time_zone: zone },
     byAddress,
     identities,
     wallets,

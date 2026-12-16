@@ -10,7 +10,8 @@ const checks = import.meta.glob<Checks>([
   "../../generated/checks/*.validator.js",
   "!../../generated/checks/{workspace,exploreBoard,failures}.validator.js",
 ])
-const routes = new Map(Object.entries(operations).map(([id, op]) => [op.path, { ...op, id }]))
+import { operationIndex } from "./operations"
+const lookup = operationIndex(operations)
 
 type Diagnostic = import("@/generated/api/types.gen").Diagnostic
 export class UnreadyWorkspace extends Error {
@@ -73,9 +74,8 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
   }
   client.interceptors.request.use(async (request, options) => {
     connected()
-    const spec = routes.get(options.url)
-    if (!spec || request.method !== spec.method)
-      throw new ReadError("Unknown operation. Nothing sent.", 0)
+    const spec = lookup(request.method, options.url)
+    if (!spec) throw new ReadError("Unknown operation. Nothing sent.", 0)
     operation = spec.id
     privateRead = spec.effect === "private-read"
     errors = spec.errors

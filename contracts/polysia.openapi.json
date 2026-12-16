@@ -3164,6 +3164,9 @@
       "EntryIllustration": {
         "additionalProperties": false,
         "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/ExampleDecision"
+          },
           "examples": {
             "maxItems": 2,
             "minItems": 2,
@@ -3198,6 +3201,7 @@
           }
         },
         "required": [
+          "decision",
           "windows",
           "plan",
           "price",
@@ -3294,6 +3298,52 @@
           "proposed_usd"
         ],
         "title": "EventExposure",
+        "type": "object"
+      },
+      "ExampleDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "debit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Debit"
+          },
+          "dispatch_ms": {
+            "title": "Dispatch Ms",
+            "type": "integer"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "source_ms": {
+            "title": "Source Ms",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "copy",
+              "skip",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "debit",
+          "reason",
+          "source_ms",
+          "dispatch_ms"
+        ],
+        "title": "ExampleDecision",
         "type": "object"
       },
       "ExecutionProgress": {
@@ -14894,6 +14944,13 @@
     "independent_fee_model": "assumed 1% of gross notional in simulated USD, rounded up to 0.000001",
     "independent_settlement_model": "modeled cash return after 60 seconds",
     "initial_example": {
+      "decision": {
+        "debit": "4.999500",
+        "dispatch_ms": 1797315240000,
+        "reason": "First eligible buy in an empty account",
+        "source_ms": 1797315240000,
+        "status": "copy"
+      },
       "examples": [
         {
           "debit": "4.999500",

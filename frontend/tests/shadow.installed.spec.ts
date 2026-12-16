@@ -3091,8 +3091,8 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
     expect(await page.evaluate(() => window.scrollY)).toBe(0)
     expect(await firstView()).toBe(true)
     await expect(rows).toHaveText([
-      /9 shares.*9[.]90 shares.*Would copy.*4[.]999500 USD/s,
-      /11 shares.*9[.]90 shares.*Would copy.*4[.]999500 USD/s,
+      /9 shares.*9[.]90 shares.*Size fits.*4[.]999500 USD/s,
+      /11 shares.*9[.]90 shares.*Size fits.*4[.]999500 USD/s,
     ])
     const selected = page.getByRole("group", { name: /78f23215-80e1-4ad3-9bc5-b17b5d994600/ })
     await selected.getByRole("button", { name: "Duplicate" }).click()
@@ -3113,7 +3113,7 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
     const waiting = box.getByText("Checking simulated costs…")
     await expect(waiting).toBeVisible()
     await expect(box).not.toContainText("USD fee")
-    await expect(box).not.toContainText("Would copy")
+    await expect(box).not.toContainText("Size fits")
     const holding = page.getByRole("combobox", { name: "Holding policy" })
     const underPointer = (before?: number[]) =>
       holding.evaluate((el, prior) => {
@@ -3145,15 +3145,8 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
     const valid = async () =>
       rows.evaluateAll((items) => {
         const expected = [
-          ["9 shares", "4.50 USD", "4.50 shares", "Would skip", "0 USD", "Below 5 shares"],
-          [
-            "11 shares",
-            "5.50 USD",
-            "5.50 shares",
-            "Would copy",
-            "2.777500 USD",
-            "0.027500 USD fee",
-          ],
+          ["9 shares", "4.50 USD", "4.50 shares", "Size fails", "0 USD", "Below 5 shares"],
+          ["11 shares", "5.50 USD", "5.50 shares", "Size fits", "2.777500 USD", "0.027500 USD fee"],
         ]
         return (
           items.length === expected.length &&
@@ -3206,7 +3199,7 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
     await box.evaluate((el) => el.style.removeProperty("padding-top"))
     expect(await firstView()).toBe(true)
     for (const [a, b] of [
-      ["Would skip", "Would copy"],
+      ["Size fails", "Size fits"],
       ["0", "2.777500"],
     ]) {
       const swap = async () =>
@@ -3285,6 +3278,199 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
   }
   expect(writes.filter((p) => p !== "/api/preview" && p !== "/api/entry-example")).toEqual([])
   expect(await (await page.request.get("/api/workspace")).json()).toEqual(before)
+})
+
+test("a named outcome keeps one edited draft and the current server verdict through review", async ({
+  page,
+}, info) => {
+  test.setTimeout(50000)
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const watch = {
+    id: "0c121d82-1341-4ccd-a1af-83444592afdd",
+    revision: 1,
+    label: "Public scope",
+    address: "0x" + "7".repeat(40),
+  }
+  const positions = ["ab", "bc"].map((k, i) => ({
+    condition_id: "0x" + k.repeat(32),
+    asset_id: String(75 + i),
+    slug: "late-" + i,
+  }))
+  const at = "2026-12-15T06:10:00+00:00"
+  const title = "Threshold above 50?"
+  let rules = 0
+  let writes = 0
+  const started = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>(),
+    responded = Promise.withResolvers<void>()
+  page.on("request", (r) => {
+    if (
+      r.method() !== "GET" &&
+      !["/api/preview", "/api/entry-example"].includes(new URL(r.url()).pathname)
+    )
+      writes++
+  })
+  await page.route("**/api/workspace", async (route) => {
+    const json = await (await route.fetch()).json()
+    json.preferences.time_zone = "Asia/Tehran"
+    await route.fulfill({ json })
+  })
+  await page.route("**/api/watched", (r) => r.fulfill({ json: { wallets: [watch] } }))
+  await page.route("**/api/watch-view?*", (r) =>
+    r.fulfill({
+      json: {
+        ...watch,
+        portfolio: { unavailable: true, temporary: true },
+        positions: {
+          address: watch.address,
+          wallet_id: watch.id,
+          source: "Polymarket Predictions Data API v2",
+          currency: "USDC",
+          cursor: null,
+          next_cursor: null,
+          more: false,
+          limit_reached: false,
+          observed_at: at,
+          stale: false,
+          items: positions.map((m) => ({
+            asset_id: m.asset_id,
+            market_identity: m,
+            title,
+            outcome: "Yes",
+            status: "OPEN",
+            shares: "1.00",
+            value_usdc: "0.51",
+          })),
+        },
+      },
+    })
+  )
+  await page.route("**/api/market-rules?*", (r) => {
+    const query = Object.fromEntries(new URL(r.request().url()).searchParams)
+    rules++
+    return r.fulfill({
+      json: {
+        ...query,
+        source: "Polymarket Gamma market",
+        observed_at: at,
+        stale: false,
+        question: title,
+        rules: "Higher at close.",
+        closed: false,
+        scheduled_end: null,
+        source_url: "https://gamma-api.polymarket.com/markets/slug/" + query.slug,
+        outcome: rules === 1 ? "No" : "Yes",
+      },
+    })
+  })
+  await page.route("**/api/entry-example", async (route) => {
+    if (
+      route.request().postDataJSON().rules?.price_max !== "0.60" ||
+      route.request().postDataJSON().rules?.conditions
+    )
+      return route.continue()
+    const response = await route.fetch()
+    expect((await response.json()).decision.status).toBe("copy")
+    started.resolve()
+    await release.promise
+    try {
+      await route.fulfill({ response })
+    } finally {
+      responded.resolve()
+    }
+  })
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto("/?tool=builder")
+  await page
+    .getByRole("group", { name: /78f23215-80e1-4ad3-9bc5-b17b5d994600/ })
+    .getByRole("button", { name: "Duplicate" })
+    .click()
+  const name = page.getByLabel("Draft name")
+  await name.fill("Morning trades")
+  await page.locator("#entry").fill("5.00")
+  await page.locator("#budget").fill("50.00")
+  await button("Entry rules and protection").click()
+  await button("Customize this draft").click()
+  await button("Which buys to copy").click()
+  const cap = page.getByLabel("Maximum · USD/share", { exact: true })
+  const verdict = page.getByRole("region", { name: "Strategy example" })
+  await cap.fill("0.40")
+  await expect(verdict).toContainText("Trader price 0.50 exceeds 0.40")
+  await expect(verdict).toContainText("0 USD debit")
+  await expect(verdict).toContainText("Would skip")
+  await cap.fill("0.50")
+  await expect(verdict).toContainText("Would copy")
+  await cap.fill("0.60")
+  await started.promise
+  try {
+    await cap.fill("0.40")
+    await expect(verdict).toContainText("Would skip")
+  } finally {
+    release.resolve()
+  }
+  await responded.promise
+  await expect(verdict).toContainText("Trader price 0.50 exceeds 0.40")
+  await button("Wallets").click()
+  await page.getByText("Public scope", { exact: true }).click()
+  const inspect = button("Inspect market rules")
+  await expect(inspect).toHaveCount(2)
+  await inspect.last().click()
+  await expect(page.getByRole("dialog")).toContainText("Token 76")
+  await expect(page.getByRole("dialog").getByRole("alert")).toBeVisible()
+  await expect(button("Use this market")).toHaveCount(0)
+  await button("Retry").click()
+  await expect(page.getByRole("dialog")).toContainText("late-1")
+  await button("Use this market").click()
+  await expect(name).toHaveValue("Morning trades")
+  await expect(verdict).toContainText("Trader price 0.50 exceeds 0.40")
+  await button("Which buys to copy").click()
+  await expect(cap).toHaveValue("0.40")
+  await button("Exclude market").click()
+  await expect(button("Only Yes")).toBeDisabled()
+  await expect(page.getByText(/Remove the conflicting exclusion/)).toBeVisible()
+  await button("Markets and exclusions").click()
+  const exclusion = page.getByLabel("Exclude condition IDs")
+  await expect(exclusion).toHaveValue(positions[1].condition_id)
+  await exclusion.fill("")
+  await button("Markets and exclusions").click()
+  await button("Only Yes").click()
+  await page.getByRole("combobox", { name: "Entry timing" }).click()
+  await page.getByRole("option", { name: "Late · last 20%" }).click()
+  const time = page.getByRole("region", { name: "Timing example" })
+  await expect(time).toContainText("09:44:00–09:45:00 Asia/Tehran")
+  await expect(time).toContainText("06:14:00–06:15:00")
+  await expect(time).toContainText("end excluded")
+  await expect(verdict).toContainText("Trader price 0.50 exceeds 0.40")
+  await cap.fill("0.50")
+  await expect(verdict).toContainText("Cannot verify")
+  await expect(verdict).toContainText("No verified market")
+  await expect(verdict).not.toContainText("USD debit")
+  const lower = page.getByLabel("From %", { exact: true })
+  await lower.fill("80.000001")
+  await expect(time).toContainText("09:44:00.000003")
+  await expect(time).toContainText("06:14:00.000003")
+  await expect(verdict).toContainText("Would skip")
+  await lower.fill("80")
+  await expect(verdict).toContainText("Cannot verify")
+  await button("Preview draft").click()
+  const preview = page.locator("#preview-answer")
+  await expect(preview).toContainText("Selected outcome · " + title + " · Yes")
+  await expect(preview).toContainText(positions[1].condition_id)
+  await expect(preview).not.toContainText(positions[0].condition_id)
+  await expect(preview).toContainText("Include outcome tokens · 76")
+  await expect(preview).toContainText("80–100%")
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(preview).toBeFocused()
+  await expect(preview.getByRole("heading", { name: "Server preview" })).toBeInViewport({
+    ratio: 1,
+  })
+  await expect(preview.getByText(/Selected outcome ·/)).toBeInViewport({ ratio: 1 })
+  await page.screenshot({ path: info.outputPath("market-review.png"), animations: "disabled" })
+  await button("Back to Wallets").click()
+  await expect(inspect.last()).toBeFocused()
+  await expect(inspect.last()).toBeInViewport()
+  expect(rules).toBe(2)
+  expect(writes).toBe(0)
 })
 
 test("the same draft retains its exact timing, evidence and focused input", async ({ page }) => {
@@ -3451,6 +3637,7 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
     await page.locator("#budget").fill("50")
     await page.locator("#entry").fill("5")
     await choose("Copy size", mode)
+    if(mode===cases[0][0])await choose("Holding policy","Exit on a later sale")
     await button("Entry rules and protection").click()
     await button("Customize this draft").click()
     await choose("Entry timing", "Late · last 20%")

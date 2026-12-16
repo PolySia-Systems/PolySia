@@ -165,7 +165,7 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                 </p>
                 {order.remaining_shares !== null && (
                   <p>
-                    {formatDecimal(order.remaining_shares)} shares still held · Verified settlements
+                    {formatDecimal(order.remaining_shares)} {formatDecimal(order.remaining_shares)==="1" ? "share" : "shares"} still held · Verified settlements
                   </p>
                 )}
                 {order.ioc_cancelled && (

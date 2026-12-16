@@ -43,6 +43,11 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await page.goto("/")
   await button("Wallets").click()
   await button("Connect account").click()
+  await expect(activity).toContainText("2.777500 pUSD still reserved")
+  await button("Cancel queued entry").press("Enter")
+  await expect(activity).toContainText("Cancelled before dispatch")
+  await expect(activity).toContainText("Verified by account readback · cancel")
+  await expect(button("Cancel queued entry")).toHaveCount(0)
   await expect(activity).toContainText("0 pUSD committed")
   await expect(start).toContainText("Interval · Percentage of trader shares r1")
   await start.click()
@@ -50,7 +55,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await page.setViewportSize({ width: 390, height: 844 })
   await button("Cancel review").click()
   await expect(review).toHaveCount(0)
-  expect(actions).toEqual([])
+  expect(actions).toEqual(["cancel"])
   await start.click()
   await expect(review).toContainText("Buy 5.50 shares")
   const lost = page.waitForResponse((r) => r.url().endsWith("/api/account-command"))
@@ -65,7 +70,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
     await activity.getByText(name, { exact: true }).click()
     await expect(activity.getByText(/Delivery unknown/)).toHaveCount(name === "Shadow" ? 0 : 1)
   }
-  expect(actions).toEqual(["dispatch"])
+  expect(actions).toEqual(["cancel","dispatch"])
   await page.route(
     "**/api/account-command",
     async (route) => {
@@ -136,18 +141,48 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   expect(new Set(attempts).size).toBe(4)
   expect(result.orders[0].last_recheck).toBe((await completed).request().postDataJSON().operation)
   await expect(verified).toBeVisible()
+  await expect(activity).toContainText("1.767500 pUSD still reserved")
+  await recheck.click()
+  await expect(activity).toContainText("2 shares still held")
+  await expect(start).toHaveCount(0)
+  await button("Review isolated reduction").click()
+  await expect(review).toContainText("later leader sale")
+  await expect(review).toContainText("Sell 2.00 shares")
+  const sale=page.waitForResponse(r=>r.url().endsWith("/api/account-command"))
+  await button("Confirm one isolated reduction").click()
+  expect((await sale).status()).toBe(503)
+  const exit=activity.getByRole("article").filter({hasText:"Sell 2.00 shares"})
+  await expect(exit).toContainText("Delivery unknown")
+  const trace=exit.getByRole("button",{name:"Reconcile original order"})
+  await trace.click()
+  await expect(exit).toContainText("Net proceeds")
+  await expect(exit).toContainText("Partially matched")
+  await expect(button("Review isolated reduction")).toHaveCount(0)
   await button("Stop this exercise").click()
   await expect(activity).toContainText("Live exercise · Stopped")
-  await expect(activity).toContainText("1.767500 pUSD still reserved")
+  await expect(exit).toContainText("Partially matched")
+  await page.reload()
+  await button("Connect account").click()
+  await expect(activity).toContainText("Live exercise · Stopped")
+  await trace.click()
+  await expect(activity).toContainText("1 share still held")
+  await expect(activity).toContainText("1.01 pUSD committed")
+  await expect(button("Review isolated reduction")).toHaveCount(0)
+  await expect(start).toHaveCount(0)
   await page.setViewportSize({ width: 1280, height: 720 })
   expect(actions).toEqual([
+    "cancel",
     "dispatch",
     "pause",
     "reconcile",
     "reconcile",
     "reconcile",
     "reconcile",
+    "reconcile",
+    "reduce",
+    "reconcile",
     "stop",
+    "reconcile",
   ])
   expect(await (await page.request.get("/api/workspace")).json()).toEqual(before)
 })

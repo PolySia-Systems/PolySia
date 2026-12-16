@@ -4,6 +4,7 @@ import { DraftSummary, Terms } from "./terms"
 import { useLayoutEffect, useRef } from "react"
 import { Button } from "@/components/ui/button"
 import { InputField, FieldGroup } from "@/components/ui/field"
+import { MarketLabel } from "./market"
 import { RuleSummary } from "./rules"
 import { Alert } from "@/components/ui/alert"
 import { Card } from "@/components/ui/card"
@@ -126,7 +127,12 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
               <strong>Proposed terms</strong>
             </div>
           )}
-          {!receipt && <DraftSummary draft={input} />}
+          {!receipt && (
+            <>
+              <MarketLabel value={input.rules} market={s.request?.market} />
+              <DraftSummary draft={input} />
+            </>
+          )}
           {s.rulesOpen && (
             <p className="text-caption text-muted-foreground">
               Supplied Replay only · Live off. Maximum debit unavailable without a current quote.
@@ -152,6 +158,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
             {!s.dirty && current && (
               <p className="text-muted-foreground">From saved revision {current.revision}</p>
             )}
+            <MarketLabel value={proposal.input.rules} market={s.request?.market} />
             <Terms draft={proposal.input} />
             {proposal.review && (
               <Collapsible className="wrap-anywhere">

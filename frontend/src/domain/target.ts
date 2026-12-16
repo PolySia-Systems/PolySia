@@ -1,11 +1,23 @@
-import type { Selection, StandingEvidence } from "../generated/api/types.gen.ts"
+import type {
+  Selection,
+  StandingEvidence,
+  MarketRulesV1Schema,
+} from "../generated/api/types.gen.ts"
 
 type Source = Pick<
   StandingEvidence,
   "source" | "observed_at" | "period" | "category" | "sort" | "stale" | "provider_at"
 >
+export type NamedMarket = Pick<
+  MarketRulesV1Schema,
+  "slug" | "condition_id" | "asset_id" | "outcome" | "observed_at"
+> & {
+  question: string
+  anchor: string
+}
 export type Target = {
-  origin: "Comparison" | "Saved research" | "Wallet standing"
+  market?: NamedMarket
+  origin: "Comparison" | "Public position" | "Saved research" | "Wallet standing"
   picks: (ReturnType<typeof researchPick> & { name?: string | null })[]
 }
 

@@ -384,6 +384,7 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
             "Intersecting account limit")
     require(sum((D(row[-1]["max_fee"]) for row in others),D(0))+charge<=D(grant.fees),"Fee allowance")
     issue = policy.capacity_issue(rules,event["condition"],asset,debit,len(run),exposure,spent=spent)
+    issue = issue or policy.protection_issue(rules,debit,size)
     require(not issue,issue)
     order = dict(id=prior["order"]["id"] if prior else identity or str(uuid4()), asset=asset, side="BUY", size=stamp(size),
                  limit=stamp(limit), book=book, book_model="L2_MBP")

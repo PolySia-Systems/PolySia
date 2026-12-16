@@ -1,18 +1,18 @@
 import { applyAppearance } from "./appearance"
 import { useLayoutEffect, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { workspaceQuery, type ResearchWorkspace } from "@/platform/workspace/query"
+import {
+  displayPreferences,
+  workspaceQuery,
+  type ResearchWorkspace,
+} from "@/platform/workspace/query"
 
 type Appearance = ResearchWorkspace["preferences"]["appearance"]
-function preferences({ period, preferences }: ResearchWorkspace) {
-  return { period, appearance: preferences.appearance, zone: preferences.time_zone }
-}
-
 export function usePreferences() {
-  return useQuery({ ...workspaceQuery, select: preferences })
+  return useQuery({ ...workspaceQuery, select: displayPreferences })
 }
 
-export function tabAppearance() {
+export function tabAppearance(): Appearance | undefined {
   return (document.documentElement.dataset.appearance as Appearance) || undefined
 }
 
@@ -42,9 +42,13 @@ export function useTabAppearance(data: ReturnType<typeof usePreferences>["data"]
     value,
     override,
     shown,
-    change: (mode: Appearance) => {
+    change: (mode: Appearance | "workspace") => {
       applyAppearance(mode, true)
-      setOverride(mode)
+      if (mode === "workspace")
+        applyAppearance(
+          data?.appearance ?? document.documentElement.dataset.workspaceAppearance ?? "system"
+        )
+      setOverride(mode === "workspace" ? undefined : mode)
     },
   }
 }

@@ -207,6 +207,12 @@ def reduction_target(original, sales, step):
     return ((Fraction(original)-remaining)//Fraction(step))*step
 
 
+def protection_issue(rules, reserve, size):
+    if (rules.get("take_profit") and reserve*(100+D(rules["take_profit"])) >= size*100
+            or rules.get("stop_loss") and reserve*(100-D(rules["stop_loss"])) < size*D(rules["sell_floor"])*100):
+        return "protective threshold cannot be reached within approved prices"
+
+
 def trigger(rules, cost, shares, bid):
     if shares <= 0 or cost <= 0:
         return None

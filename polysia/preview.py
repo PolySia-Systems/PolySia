@@ -54,6 +54,54 @@ def save_reference(review):
     return sha256(("draft-save-v1:" + review).encode("ascii")).hexdigest()
 
 
+def example_decision(plan, row, start_ms, price):
+    """First 11-share opportunity in a fresh modeled account. No market lookup."""
+    from decimal import Decimal as D
+    from polysia import strategy_policy as policy
+    rules = plan.get("rules",{})
+    when = start_ms+240000
+    condition = "0x"+"01"*32
+    evidence = dict(condition=condition,cycle="illustration",revision="fixed-1",
+                    start_ms=start_ms,end_ms=start_ms+300000,known_ms=start_ms,
+                    basis="fixed",status="open",verified=True)
+    buy = dict(side="BUY",condition=condition,asset="1",outcome_index=0,price=str(price),
+               shares=row["leader_shares"],source_ms=when,received_ms=when,complete=True,
+               clock="recorded",market=evidence)
+    def answer(status,reason,debit):
+        return dict(status=status,reason=reason,debit=debit,source_ms=when,dispatch_ms=when)
+    def skip(reason):
+        return answer("skip",reason,"0")
+
+    # A decisive price or size cannot be repaired by an unknown tag or clock.
+    price_issue = policy.entry_issue({key:rules[key] for key in ("price_min","price_max","source_min_usd")
+                                      if key in rules},buy,when,when)
+    if price_issue:
+        if price_issue=="leader price outside inclusive entry band":
+            return skip(f"Trader price {price} exceeds {rules['price_max']} USD/share" if
+                        price>D(rules.get("price_max","1")) else f"Trader price {price} below {rules['price_min']} USD/share")
+        return skip(price_issue)
+    if row["skip"]:
+        return skip(row["skip"])
+    # The illustrative clock is verified, the example has no provider market mapping.
+    scope = {"tags","conditions","outcomes","exclude_tags","exclude_conditions","exclude_outcomes"}
+    missing = "No verified market or tag mapping for this example" if scope.intersection(rules) else None
+    decision = policy.entry_issue({k:v for k,v in rules.items() if k not in scope},buy,when,when)
+    if decision=="source clock unavailable for this rule":
+        missing = "No verified execution time for this recorded buy"
+    elif decision:
+        return skip(decision)
+    debit = D(row["target_cost"])
+    issue = policy.capacity_issue(rules,condition,"1",debit,0,[],spent=D(0))
+    if issue:
+        return skip(issue)
+    issue = policy.protection_issue(rules,debit,D(row["target"]))
+    if issue:
+        return skip(issue)
+    if missing:
+        return answer("unknown",missing,None)
+    return answer("copy","First eligible buy in an empty account",row["debit"])
+
+
 def illustrate(plan):
     """Use the same modeled book and decision for both illustrative buys."""
     from decimal import Decimal
@@ -74,7 +122,8 @@ def illustrate(plan):
 
     spans = [dict(start=label(left), end=label(right), seconds=format((right-left)/100000, "f"))
              for left, right in intervals(plan.get("rules", {}), 300000)]
-    return dict(plan=plan, price=str(price), minimum=str(minimum), examples=tuple(rows), windows=spans)
+    return dict(plan=plan, price=str(price), minimum=str(minimum), examples=tuple(rows), windows=spans,
+                decision=example_decision(plan,rows[1],int(start.timestamp())*1000,price))
 
 
 def with_preview(draft):

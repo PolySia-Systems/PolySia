@@ -23,6 +23,26 @@ def window(a,b):
 
 
 class Strategy(TestCase):
+    def test_sizing_is_not_a_complete_approval(self):
+        from polysia.preview import illustrate
+        def demo(maximum,**fields):
+            answer = illustrate(dict(sizing=dict(mode="fixed"),budget_usd="50",entry_usd="5",
+                rules=dict(RULE,price_max=maximum,**fields)))
+            self.assertEqual(answer["examples"][1]["target_cost"],"4.999500")
+            return answer["decision"]
+        for limit in ("0.50","0.60"):
+            valid = demo(limit)
+            self.assertEqual((valid["status"],valid["debit"]),("copy","4.999500"))
+        for options in ({},dict(exclude_tags=["1"])):
+            held = demo("0.40",**options)
+            self.assertEqual((held["status"],held["debit"]),("skip","0"))
+            self.assertIn("0.50 exceeds 0.40",held["reason"])
+        missing = demo("0.50",exclude_tags=["1"])
+        self.assertEqual((missing["status"],missing["debit"]),("unknown",None))
+        self.assertEqual(demo("0.50",windows=[window(0,20)])["status"],"skip")
+        self.assertEqual(demo("0.50",windows=[window(80,100)])["status"],"copy")
+        self.assertEqual(demo("0.50",account_usd="4.99")["status"],"skip")
+
     def test_worked_interval_is_shared_and_never_rounded(self):
         from polysia.preview import illustrate
         plan = dict(sizing=dict(mode="minimum"), budget_usd="50", entry_usd="5")

@@ -55,11 +55,13 @@ type Link<T> = {
 }
 export function Navigation<T extends string>({
   items,
+  home,
   theme,
   route,
   navigate,
 }: {
   items: readonly Link<T>[]
+  home: T
   theme: ReturnType<typeof useTabAppearance>
   route: T
   navigate: (id: T) => void
@@ -109,8 +111,8 @@ export function Navigation<T extends string>({
       }
       label="Appearance for this tab"
       icon={signs[theme.value]}
-      options={modes}
-      value={theme.value}
+      options={{ workspace: "Use workspace default", ...modes }}
+      value={theme.override ?? "workspace"}
       onChange={theme.change}
     />
   )
@@ -120,10 +122,7 @@ export function Navigation<T extends string>({
       header={
         <header>
           <SidebarHeader className={mobile ? "px-3 py-1.5" : "justify-center"}>
-            <Logo
-              compact={mobile || collapsed || mode === "rail"}
-              home={() => navigate(items[0].id)}
-            />
+            <Logo compact={mobile || collapsed || mode === "rail"} home={() => navigate(home)} />
             <SidebarTrigger location={location} />
             {mobile && appearance}
           </SidebarHeader>

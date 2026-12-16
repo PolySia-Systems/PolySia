@@ -21,6 +21,15 @@ export function observationTime(value: string | number, zone: string, exact = fa
   )
 }
 
+export function intervalTime(start: string, end: string, zone: string) {
+  const from = observationTime(start, zone, true)
+  const until = observationTime(end, zone, true)
+  const date = from.split(", ")[0]
+  return until.startsWith(date + ", ")
+    ? from.slice(0, -zone.length - 1) + "–" + until.slice(date.length + 2)
+    : from + " – " + until
+}
+
 const clock = new Intl.DateTimeFormat("en-GB", {
   timeZone: "UTC",
   hour: "2-digit",

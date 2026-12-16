@@ -1,5 +1,6 @@
+import { ExampleDecision } from "./copy-size"
 import { RangeSlider } from "@/components/ui/slider"
-import { observationTime, utc } from "@/platform/format/time"
+import { intervalTime, observationTime, utc } from "@/platform/format/time"
 import { Button } from "@/components/ui/button"
 import { InputField, FieldSet, FieldLegend, Field, FieldDescription } from "@/components/ui/field"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -69,7 +70,7 @@ const exits = {
   sell_floor: "Sell floor · USD/share",
 }
 const numeric = { ...prices, ...risk, ...duration, ...exits }
-const defaults: Rules = { version: 1, scope: "all", clock: "recorded" }
+export const defaults: Rules = { version: 1, scope: "all", clock: "recorded" }
 const entries = <T extends object>(record: T) =>
   Object.entries(record) as [keyof T & string, T[keyof T]][]
 
@@ -96,7 +97,7 @@ export function RuleSummary({ value: r }: { value?: Rules }) {
         </p>
       </div>
       <div className="flex justify-between gap-2">
-        <span className="text-muted-foreground">Buy</span>
+        <span className="text-muted-foreground shrink-0">Buy</span>
         <span className="font-medium text-end">
           {r.repeat ? "Repeat buys" : "First eligible per outcome"} · {scope[r.scope]}
         </span>
@@ -163,6 +164,13 @@ function WindowExample({ state: s }: { state: BuilderState }) {
           </div>
         ))
       )}
+      {result.data &&
+        s.preferences.time_zone !== "UTC" &&
+        result.data.windows.map((w) => (
+          <p key={w.start} className="text-primary font-semibold">
+            {intervalTime(w.start, w.end, s.preferences.time_zone)}
+          </p>
+        ))}
       <p>
         Start included, end excluded. Both signal and dispatch must fit the same interval. Fills may
         come later.
@@ -268,7 +276,8 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                     }
                   />
                   <FieldDescription>
-                    Use comma-separated provider IDs. Match every included group. Any exclusion
+                    Choose a named outcome from Wallets → Public positions → Inspect market rules,
+                    or use comma-separated provider IDs. Match every included group. Any exclusion
                     blocks a buy. Choose at least one group for selected markets.
                   </FieldDescription>
                   {entries(groups).map(
@@ -423,6 +432,7 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                   Add percentage range
                 </Button>
                 <WindowExample state={s} />
+                <ExampleDecision state={s} />
                 <div className="flex flex-wrap gap-2 @min-[57rem]/workbench:hidden">
                   <Button
                     type="button"

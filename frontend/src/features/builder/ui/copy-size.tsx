@@ -16,6 +16,47 @@ import { MetricValue } from "@/financial/values"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { BuilderState } from "../state/use-builder"
 
+import { utc } from "@/platform/format/time"
+
+export function ExampleDecision({ state: s }: { state: BuilderState }) {
+  const result = s.example.data?.decision
+  if (!result)
+    return s.example.isFetching ||
+      (s.exampleVisible && s.plan && s.validRules && s.validSize && !s.example.isError) ? (
+      <div aria-hidden className="grid gap-1 border-t pt-2 min-h-24 content-start">
+        <Skeleton className="w-full h-5" />
+        <Skeleton className="w-3/4 h-5" />
+        <Skeleton className="w-full h-5" />
+      </div>
+    ) : null
+  return (
+    <section
+      aria-label="Strategy example"
+      className="grid gap-1 border-t pt-2 tabular-nums text-sm min-h-24 content-start"
+    >
+      <div className="flex items-baseline gap-2 justify-between flex-wrap">
+        <strong className={result.status === "copy" ? "text-primary" : "text-warning"}>
+          {result.status === "copy"
+            ? "Would copy"
+            : result.status === "skip"
+              ? "Would skip"
+              : "Cannot verify"}
+        </strong>
+        {result.debit !== null && (
+          <strong>
+            <MetricValue kind="amount" value={result.debit} /> USD debit
+          </strong>
+        )}
+      </div>
+      <p>{result.reason}</p>
+      <p className="text-caption text-muted-foreground">
+        All entry rules · First 11-share example · Signal and dispatch at{" "}
+        {utc(result.source_ms, "clock").replace(/\.000$/, "")} UTC
+      </p>
+    </section>
+  )
+}
+
 const meaning = {
   fixed: "The full allowance must be available. You could spend more than the trader.",
   minimum: "Buy the smallest allowed quantity only if the total fits your maximum.",
@@ -103,9 +144,7 @@ export function CopySize({ state: s }: { state: BuilderState }) {
           <>
             <div className="flex flex-wrap items-baseline justify-between gap-x-2">
               <h3 className="text-base font-semibold">Shadow example</h3>
-              <span className="text-caption text-muted-foreground">
-                Sizing only · No real funds
-              </span>
+              <span className="text-caption text-muted-foreground">Sizing · No real funds</span>
             </div>
             <p className="text-caption text-muted-foreground">
               {result.data ? (
@@ -121,7 +160,7 @@ export function CopySize({ state: s }: { state: BuilderState }) {
                 <TableRow>
                   <TableHead className="ps-0 py-2">Trader</TableHead>
                   <TableHead className="text-end px-1">Your target</TableHead>
-                  <TableHead className="pe-0 text-end">Simulated debit</TableHead>
+                  <TableHead className="pe-0 text-end">Size-only debit</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody className="@max-[20rem]:block">
@@ -169,7 +208,7 @@ export function CopySize({ state: s }: { state: BuilderState }) {
                             ) : (
                               <ArrowUpRight aria-hidden className="size-3.5" />
                             )}
-                            {row.skip ? "Would skip" : "Would copy"}
+                            {row.skip ? "Size fails" : "Size fits"}
                           </span>
                         </>
                       ) : (
@@ -181,7 +220,7 @@ export function CopySize({ state: s }: { state: BuilderState }) {
                     </TableCell>
                     <TableCell className="text-end pe-0 ps-1 @max-[20rem]:text-start @max-[20rem]:ps-0">
                       <span className="block text-caption text-muted-foreground @min-[20rem]:hidden">
-                        Simulated debit
+                        Size-only debit
                       </span>
                       {row ? (
                         <>
@@ -234,7 +273,6 @@ export function CopySize({ state: s }: { state: BuilderState }) {
                 ))}
               </CollapsibleContent>
             </Collapsible>
-            <p className="text-caption text-muted-foreground">Other rules can still block a buy.</p>
           </>
         )}
       </div>
