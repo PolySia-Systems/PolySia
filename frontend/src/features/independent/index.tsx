@@ -1,3 +1,4 @@
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { WalletAddress } from "@/financial/identity"
 import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
@@ -119,49 +120,49 @@ function Positions({ snapshot }: { snapshot: Snapshot }) {
         </Alert>
       ))}
       {positions.length > 0 && (
-        <details className="text-sm border-t">
-          <summary className="min-h-target cursor-pointer py-3 font-medium">
-            Holdings and payout examples
-          </summary>
-          <p>
-            {snapshot.valuation} Examples assume a binary payout of 1 or 0 USD per share. Net
-            amounts subtract the original purchase cost including fees.
-          </p>
-          {positions.map(([asset, lot]) => {
-            const example = scenarios[asset]
-            return (
-              <div key={asset} className="grid gap-1 py-3 border-b">
-                <h3>
-                  Outcome {asset} · {lot.size} shares remaining
-                </h3>
-                <p>
-                  Original purchase · {lot.original_size} shares for{" "}
-                  {formatDecimal(lot.cost_basis_usd)} simulated USD
-                </p>
-                {state.disputes?.[asset] ? (
-                  <p>Disputed. No payout estimate.</p>
-                ) : lot.resolved ? (
-                  <p>Resolved. Check the journal for the recorded return.</p>
-                ) : example?.status === "illustrated" ? (
-                  <>
-                    <p>
-                      Win · Gross {formatDecimal(example.win_gross_usd)} USD · Net{" "}
-                      <bdi>{formatDecimal(example.win_net_usd)} USD</bdi>
-                    </p>
-                    <p>
-                      Loss · Gross {formatDecimal(example.loss_gross_usd)} USD · Net{" "}
-                      <bdi>{formatDecimal(example.loss_net_usd)} USD</bdi>
-                    </p>
-                  </>
-                ) : example?.status === "previous_sale" ? (
-                  <p>Previous sale. The original payout example no longer applies.</p>
-                ) : (
-                  <p>No payout example available for this holding.</p>
-                )}
-              </div>
-            )
-          })}
-        </details>
+        <Collapsible className="text-sm border-t">
+          <CollapsibleTrigger>Holdings and payout examples</CollapsibleTrigger>
+          <CollapsibleContent>
+            <p>
+              {snapshot.valuation} Examples assume a binary payout of 1 or 0 USD per share. Net
+              amounts subtract the original purchase cost including fees.
+            </p>
+            {positions.map(([asset, lot]) => {
+              const example = scenarios[asset]
+              return (
+                <div key={asset} className="grid gap-1 py-3 border-b">
+                  <h3>
+                    Outcome {asset} · {lot.size} shares remaining
+                  </h3>
+                  <p>
+                    Original purchase · {lot.original_size} shares for{" "}
+                    {formatDecimal(lot.cost_basis_usd)} simulated USD
+                  </p>
+                  {state.disputes?.[asset] ? (
+                    <p>Disputed. No payout estimate.</p>
+                  ) : lot.resolved ? (
+                    <p>Resolved. Check the journal for the recorded return.</p>
+                  ) : example?.status === "illustrated" ? (
+                    <>
+                      <p>
+                        Win · Gross {formatDecimal(example.win_gross_usd)} USD · Net{" "}
+                        <bdi>{formatDecimal(example.win_net_usd)} USD</bdi>
+                      </p>
+                      <p>
+                        Loss · Gross {formatDecimal(example.loss_gross_usd)} USD · Net{" "}
+                        <bdi>{formatDecimal(example.loss_net_usd)} USD</bdi>
+                      </p>
+                    </>
+                  ) : example?.status === "previous_sale" ? (
+                    <p>Previous sale. The original payout example no longer applies.</p>
+                  ) : (
+                    <p>No payout example available for this holding.</p>
+                  )}
+                </div>
+              )
+            })}
+          </CollapsibleContent>
+        </Collapsible>
       )}
     </>
   )
@@ -287,31 +288,31 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
         report={report}
       />
       <Positions snapshot={now} />
-      <details className="border-t text-sm">
-        <summary className="min-h-target cursor-pointer py-3 font-medium">
-          Frozen terms & coverage
-        </summary>
-        <p>
-          {policies[config.policy]} · Starting budget {formatDecimal(config.budget)} simulated USD ·
-          Fees paid <MetricValue kind="amount" value={state.fees} /> USD
-        </p>
-        <p>
-          {config.fee_model} · {config.settlement_model}
-        </p>
-        <p>{now.valuation}</p>
-        <WalletAddress address={config.leader} />
-        <p>Run {report.run}</p>
-        {draft && (
+      <Collapsible className="border-t text-sm">
+        <CollapsibleTrigger>Frozen terms & coverage</CollapsibleTrigger>
+        <CollapsibleContent>
           <p>
-            Draft {draft.id} · revision {draft.revision}
+            {policies[config.policy]} · Starting budget {formatDecimal(config.budget)} simulated USD
+            · Fees paid <MetricValue kind="amount" value={state.fees} /> USD
           </p>
-        )}
-        <p>
-          Simulation started {utc(config.start_ms)} · Engine {config.engine_version}
-        </p>
-        <p>Lifetime coverage at export</p>
-        <Coverage value={now.observation_coverage} />
-      </details>
+          <p>
+            {config.fee_model} · {config.settlement_model}
+          </p>
+          <p>{now.valuation}</p>
+          <WalletAddress address={config.leader} />
+          <p>Run {report.run}</p>
+          {draft && (
+            <p>
+              Draft {draft.id} · revision {draft.revision}
+            </p>
+          )}
+          <p>
+            Simulation started {utc(config.start_ms)} · Engine {config.engine_version}
+          </p>
+          <p>Lifetime coverage at export</p>
+          <Coverage value={now.observation_coverage} />
+        </CollapsibleContent>
+      </Collapsible>
       <ExactEvidence
         value={{
           coverage: now.observation_coverage,

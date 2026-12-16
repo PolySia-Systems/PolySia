@@ -1,3 +1,4 @@
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { ExactEvidence } from "@/financial/report"
 import { utc } from "@/platform/format/time"
 import { Card } from "@/components/ui/card"
@@ -127,19 +128,21 @@ export default function Operations({
             {health && (
               <>
                 <p>Observed {utc(health.diagnostic.observed_at)}</p>
-                <details>
-                  <summary className="cursor-pointer py-3 min-h-target">Service details</summary>
-                  <p>Revision · {health.release.source_revision ?? "Unknown"}</p>
-                  <p>
-                    Database {health.database ?? "unknown"} · Schema {health.schema ?? "unknown"}
-                  </p>
-                  <p>
-                    Python {health.python} · NautilusTrader{" "}
-                    {health.release.packages["nautilus-trader"] ?? "unknown"} · Polymarket SDK{" "}
-                    {health.release.packages["polymarket-client"] ?? "unknown"}
-                  </p>
-                  <p>Installed versions do not confirm execution.</p>
-                </details>
+                <Collapsible>
+                  <CollapsibleTrigger>Service details</CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <p>Revision · {health.release.source_revision ?? "Unknown"}</p>
+                    <p>
+                      Database {health.database ?? "unknown"} · Schema {health.schema ?? "unknown"}
+                    </p>
+                    <p>
+                      Python {health.python} · NautilusTrader{" "}
+                      {health.release.packages["nautilus-trader"] ?? "unknown"} · Polymarket SDK{" "}
+                      {health.release.packages["polymarket-client"] ?? "unknown"}
+                    </p>
+                    <p>Installed versions do not confirm execution.</p>
+                  </CollapsibleContent>
+                </Collapsible>
               </>
             )}
           </Card>
@@ -184,30 +187,30 @@ export default function Operations({
               </p>
             )}
             <p>A monitoring request does not confirm current coverage.</p>
-            <details>
-              <summary className="cursor-pointer min-h-target py-3">
-                Check worker progress privately
-              </summary>
-              <p>
-                In Grafana Viewer, open Inspect worker subscription scans for this workspace and
-                revision. A scan is normally due every {s.scanSeconds} seconds. The reminder appears
-                after three intervals without a recorded poll, or when none is known. Allow for
-                collection delay and an in-flight read before judging progress.
-              </p>
-              <p>
-                Idle means no eligible subscription at that scan. Deferred work waits for
-                maintenance. Neither is a poll or match.
-              </p>
-              <p>
-                If scans stop advancing, check Recent instrument collection for both services and
-                review the last operation time. Missing telemetry leaves progress unknown. With the
-                installation’s project selected, run{" "}
-                <code>docker compose ps --all shadow-worker</code> from its release directory on the
-                host. An exited worker cannot schedule polls. Check the operator’s recovery
-                instructions and verify new scans and existing pauses after restart.{" "}
-                <code>python3 tools/ops.py status --json</code> checks application readiness only.
-              </p>
-            </details>
+            <Collapsible>
+              <CollapsibleTrigger>Check worker progress privately</CollapsibleTrigger>
+              <CollapsibleContent>
+                <p>
+                  In Grafana Viewer, open Inspect worker subscription scans for this workspace and
+                  revision. A scan is normally due every {s.scanSeconds} seconds. The reminder
+                  appears after three intervals without a recorded poll, or when none is known.
+                  Allow for collection delay and an in-flight read before judging progress.
+                </p>
+                <p>
+                  Idle means no eligible subscription at that scan. Deferred work waits for
+                  maintenance. Neither is a poll or match.
+                </p>
+                <p>
+                  If scans stop advancing, check Recent instrument collection for both services and
+                  review the last operation time. Missing telemetry leaves progress unknown. With
+                  the installation’s project selected, run{" "}
+                  <code>docker compose ps --all shadow-worker</code> from its release directory on
+                  the host. An exited worker cannot schedule polls. Check the operator’s recovery
+                  instructions and verify new scans and existing pauses after restart.{" "}
+                  <code>python3 tools/ops.py status --json</code> checks application readiness only.
+                </p>
+              </CollapsibleContent>
+            </Collapsible>
           </section>
           <ExactEvidence
             title="Investigate & export diagnostics"
@@ -246,24 +249,26 @@ export default function Operations({
                 {geo.region && " · " + geo.region} · {Math.floor(s.age / 1000)} seconds ago
               </p>
             )}
-            <details>
-              <summary className="cursor-pointer py-3 min-h-target">Restriction check</summary>
-              <p>
-                Polymarket geoblock ·{" "}
-                {geo && !s.moved && geo.workspace === health?.environment
-                  ? utc(geo.checked_at)
-                  : "No verified check"}
-              </p>
-              {s.geo.error && <p>Check unavailable. Previous readings are historical.</p>}
-              <Button
-                className="mt-2"
-                variant="outline"
-                disabled={s.geo.isFetching}
-                onClick={s.recheck}
-              >
-                {s.geo.isFetching ? "Checking…" : "Check again"}
-              </Button>
-            </details>
+            <Collapsible>
+              <CollapsibleTrigger>Restriction check</CollapsibleTrigger>
+              <CollapsibleContent>
+                <p>
+                  Polymarket geoblock ·{" "}
+                  {geo && !s.moved && geo.workspace === health?.environment
+                    ? utc(geo.checked_at)
+                    : "No verified check"}
+                </p>
+                {s.geo.error && <p>Check unavailable. Previous readings are historical.</p>}
+                <Button
+                  className="mt-2"
+                  variant="outline"
+                  disabled={s.geo.isFetching}
+                  onClick={s.recheck}
+                >
+                  {s.geo.isFetching ? "Checking…" : "Check again"}
+                </Button>
+              </CollapsibleContent>
+            </Collapsible>
           </Card>
           <Maintenance state={s} />
         </div>

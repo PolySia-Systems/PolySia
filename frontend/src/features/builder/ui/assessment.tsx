@@ -1,3 +1,4 @@
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { formatDecimal } from "@/financial/decimal"
 import type { BuilderState } from "../state/use-builder"
 import { Button } from "@/components/ui/button"
@@ -235,60 +236,64 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                     </div>
                   </dl>
                 )}
-                <details>
-                  <summary className="cursor-pointer min-h-target py-3 font-medium">
-                    Evidence &amp; limits
-                  </summary>
-                  <p className="whitespace-pre-line leading-relaxed">{row.reason}</p>
-                  {sample && sample.trade_at && sample.price && (
-                    <p>
-                      Leader buy · {sample.shares && <>{sample.shares} shares at </>}
-                      {formatDecimal(sample.price)} USD/share at{" "}
-                      {observationTime(sample.trade_at, preferences.time_zone, true)}
+                <Collapsible>
+                  <CollapsibleTrigger>Evidence &amp; limits</CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <p className="whitespace-pre-line leading-relaxed">{row.reason}</p>
+                    {sample && sample.trade_at && sample.price && (
+                      <p>
+                        Leader buy · {sample.shares && <>{sample.shares} shares at </>}
+                        {formatDecimal(sample.price)} USD/share at{" "}
+                        {observationTime(sample.trade_at, preferences.time_zone, true)}
+                      </p>
+                    )}
+                    {sample?.transaction && (
+                      <p className="text-caption">
+                        Transaction <code>{sample.transaction}</code>
+                      </p>
+                    )}
+                    {sample?.condition && (
+                      <p className="text-caption">
+                        Condition <code>{sample.condition}</code> · Token{" "}
+                        <code>{sample.asset ?? "unavailable"}</code>
+                        {sample.outcome_index != null && (
+                          <> · Outcome index {sample.outcome_index}</>
+                        )}
+                      </p>
+                    )}
+                    {received !== undefined && (
+                      <p>
+                        Book received · {observationTime(received, preferences.time_zone, true)}
+                      </p>
+                    )}
+                    {book?.bid && (
+                      <p>
+                        Bid · {formatDecimal(book.bid)} USD/share{" "}
+                        {book.bid_size ? " · " + book.bid_size + " shares" : ""}
+                      </p>
+                    )}
+                    {sample?.observed_levels?.bid && (
+                      <p>
+                        Bid · {formatDecimal(sample.observed_levels.bid)} USD/share{" "}
+                        {sample.observed_levels.bid_size
+                          ? " · " + sample.observed_levels.bid_size + " shares"
+                          : ""}{" "}
+                        · ask unavailable
+                      </p>
+                    )}
+                    {q && <QuoteCost quote={q} zone={preferences.time_zone} />}
+                    {book && (
+                      <p>
+                        Minimum {book.minimum} shares · quote{" "}
+                        {observationTime(book.at, preferences.time_zone, true)}
+                      </p>
+                    )}
+                    <p className="mt-3 text-caption text-muted-foreground">
+                      {sample?.source ?? "No sample"} ·{" "}
+                      <code>{row.observation_id ?? "No receipt"}</code>
                     </p>
-                  )}
-                  {sample?.transaction && (
-                    <p className="text-caption">
-                      Transaction <code>{sample.transaction}</code>
-                    </p>
-                  )}
-                  {sample?.condition && (
-                    <p className="text-caption">
-                      Condition <code>{sample.condition}</code> · Token{" "}
-                      <code>{sample.asset ?? "unavailable"}</code>
-                      {sample.outcome_index != null && <> · Outcome index {sample.outcome_index}</>}
-                    </p>
-                  )}
-                  {received !== undefined && (
-                    <p>Book received · {observationTime(received, preferences.time_zone, true)}</p>
-                  )}
-                  {book?.bid && (
-                    <p>
-                      Bid · {formatDecimal(book.bid)} USD/share{" "}
-                      {book.bid_size ? " · " + book.bid_size + " shares" : ""}
-                    </p>
-                  )}
-                  {sample?.observed_levels?.bid && (
-                    <p>
-                      Bid · {formatDecimal(sample.observed_levels.bid)} USD/share{" "}
-                      {sample.observed_levels.bid_size
-                        ? " · " + sample.observed_levels.bid_size + " shares"
-                        : ""}{" "}
-                      · ask unavailable
-                    </p>
-                  )}
-                  {q && <QuoteCost quote={q} zone={preferences.time_zone} />}
-                  {book && (
-                    <p>
-                      Minimum {book.minimum} shares · quote{" "}
-                      {observationTime(book.at, preferences.time_zone, true)}
-                    </p>
-                  )}
-                  <p className="mt-3 text-caption text-muted-foreground">
-                    {sample?.source ?? "No sample"} ·{" "}
-                    <code>{row.observation_id ?? "No receipt"}</code>
-                  </p>
-                </details>
+                  </CollapsibleContent>
+                </Collapsible>
               </>
             )}
             <Button

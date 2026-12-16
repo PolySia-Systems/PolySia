@@ -1,3 +1,4 @@
+import { Field, FieldLabel } from "@/components/ui/field"
 import { memberLabel, pairName } from "./model/decision"
 import { shortAddress } from "@/domain/wallet"
 import { utc } from "@/platform/format/time"
@@ -124,16 +125,18 @@ export default function Shared({
                 if (exact) open(lookup)
               }}
             >
-              <label className="grow">
-                Shared account ID or name on this page · Wallet
-                <Input
-                  required
-                  autoComplete="off"
-                  placeholder="Filter by name or enter the full ID"
-                  value={reference}
-                  onChange={(e) => paging.filter(e.target.value)}
-                />
-              </label>
+              <Field className="grow">
+                <FieldLabel stacked>
+                  Shared account ID or name on this page · Wallet
+                  <Input
+                    required
+                    autoComplete="off"
+                    placeholder="Filter by name or enter the full ID"
+                    value={reference}
+                    onChange={(e) => paging.filter(e.target.value)}
+                  />
+                </FieldLabel>
+              </Field>
               <Button type="submit" variant="outline" disabled={!exact}>
                 Open account
               </Button>
@@ -159,7 +162,6 @@ export default function Shared({
               <Button
                 variant="record"
                 key={row.id}
-
                 id={"row-" + row.id}
                 onClick={() => open(row.id)}
               >

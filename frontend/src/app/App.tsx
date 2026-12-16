@@ -3,7 +3,7 @@ import { Component, type ReactNode, lazy, Suspense, useState, useRef, useLayoutE
 import { useVisits } from "./visits"
 import { Menu } from "lucide-react"
 import { destinations, type Destination } from "./destinations"
-import { PrimaryNavigation, navigationItem } from "@/workspace/navigation"
+import { PrimaryNavigation } from "@/workspace/navigation"
 import { Workspace } from "@/workspace/shell"
 import { ReadFailure } from "@/components/controls"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -139,10 +139,9 @@ export function App() {
     )
   const links = destinations.map(({ id, label, Icon }) => (
     <Button
-      variant="plain"
+      variant="navigation"
       size="plain"
       key={id}
-      className={navigationItem}
       aria-label={id === "library" ? "Research library" : label}
       aria-current={route === id ? "page" : undefined}
       onClick={() => navigate(id)}

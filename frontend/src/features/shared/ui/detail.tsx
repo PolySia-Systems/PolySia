@@ -1,3 +1,4 @@
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { cashChange } from "@/domain/run"
 import { decisionLabel, memberLabel, pairName } from "../model/decision"
 import { WalletAddress } from "@/financial/identity"
@@ -100,7 +101,12 @@ export function Detail({
 }) {
   const controls = useCommands(run, steps, blocked)
   const { review, slots } = controls
-  const focus = useReviewFocus(controls.open, controls.close, "shared-" + run.shared_account_id)
+  const focus = useReviewFocus(
+    controls.open,
+    controls.close,
+    "shared-" + run.shared_account_id,
+    blocked || (!!review && review.version !== run.version)
+  )
   const { config, state, shared_account_id: id } = run
   const forward = "supervised" in state
   const paused = state.restore_hold
@@ -403,7 +409,7 @@ export function Detail({
           <p>{descriptions[review.action][1]}</p>
           {review.action === "supervise" && "reader_slots" in config && (
             <p>
-              {config.reader_slots} readers needed.{" "}
+              {config.reader_slots} {config.reader_slots === 1 ? "reader" : "readers"} needed.{" "}
               {!blocked && slots.data && !slots.error && !slots.isPaused
                 ? slots.data.occupied + " of " + slots.data.limit + " in use."
                 : "Occupancy unknown."}{" "}
@@ -418,7 +424,7 @@ export function Detail({
           {review.version !== run.version && (
             <Alert>Controls changed. Check the latest state before continuing.</Alert>
           )}
-          <div className="flex gap-2">
+          <div ref={focus.actions} className="flex flex-wrap gap-2 scroll-my-3">
             <Button
               focusableWhenDisabled
               disabled={
@@ -450,40 +456,43 @@ export function Detail({
         {rows.map((row, index) => {
           const source = lookup(row)
           return (
-            <details
+            <Collapsible
               key={end - index}
               className="py-2 border-b"
-              onToggle={(event) => {
-                if (event.currentTarget.open) inspect()
+              onOpenChange={(open) => {
+                if (open) inspect()
               }}
             >
-              <summary className="min-h-target cursor-pointer py-3">
+              <CollapsibleTrigger>
                 #{end - index} · {decisionLabel(row)} · {row.member && label(row.member) + " · "}
                 {utc(row.booked_ms)}
-              </summary>
-              {"member" in row && row.member && <p>Member {row.member}</p>}
-              {"step_id" in row && row.step_id && <p>Recorded step {row.step_id}</p>}
-              {row.financial_effect === "match" && (
-                <p>
-                  Cash change {cashChange(row.order.side, row)} simulated USD · Gross{" "}
-                  {formatDecimal(row.gross_usd)} · Fee {formatDecimal(row.fee_usd)} · Cash after
-                  trade check {formatDecimal(row.cash_after_usd)}&nbsp;USD
-                </p>
-              )}
-              {row.financial_effect === "reserve" && (
-                <p>
-                  Reserved {formatDecimal(row.reserve_usd)} simulated USD at approval. A match is a
-                  separate posting.
-                </p>
-              )}
-              {source && (
-                <p>
-                  Observation {source.id} · Asset {source.asset} · Wallet <bdi>{source.leader}</bdi>
-                </p>
-              )}
-              {!source && <p>Original observation not linked in this view.</p>}
-              <ExactEvidence value={{ row, source }} />
-            </details>
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                {"member" in row && row.member && <p>Member {row.member}</p>}
+                {"step_id" in row && row.step_id && <p>Recorded step {row.step_id}</p>}
+                {row.financial_effect === "match" && (
+                  <p>
+                    Cash change {cashChange(row.order.side, row)} simulated USD · Gross{" "}
+                    {formatDecimal(row.gross_usd)} · Fee {formatDecimal(row.fee_usd)} · Cash after
+                    trade check {formatDecimal(row.cash_after_usd)}&nbsp;USD
+                  </p>
+                )}
+                {row.financial_effect === "reserve" && (
+                  <p>
+                    Reserved {formatDecimal(row.reserve_usd)} simulated USD at approval. A match is
+                    a separate posting.
+                  </p>
+                )}
+                {source && (
+                  <p>
+                    Observation {source.id} · Asset {source.asset} · Wallet{" "}
+                    <bdi>{source.leader}</bdi>
+                  </p>
+                )}
+                {!source && <p>Original observation not linked in this view.</p>}
+                <ExactEvidence value={{ row, source }} />
+              </CollapsibleContent>
+            </Collapsible>
           )
         })}
         {earlier && (

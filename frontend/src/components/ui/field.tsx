@@ -26,12 +26,17 @@ function Field({ className, ...props }: React.ComponentProps<"div">) {
     />
   )
 }
-function FieldLabel({ className, ...props }: React.ComponentProps<typeof Label>) {
+function FieldLabel({
+  className,
+  stacked,
+  ...props
+}: React.ComponentProps<typeof Label> & { stacked?: boolean }) {
   return (
     <Label
       data-slot="field-label"
       className={cn(
         "group/field-label flex w-fit gap-2 leading-snug group-data-[disabled=true]/field:opacity-50",
+        stacked && "grid w-full gap-1",
         className
       )}
       {...props}

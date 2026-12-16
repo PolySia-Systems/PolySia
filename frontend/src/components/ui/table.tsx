@@ -29,7 +29,14 @@ function TableBody({ className, ...props }: React.ComponentProps<"tbody">) {
 
 function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
   return (
-    <tr data-slot="table-row" className={cn("border-b transition-colors", className)} {...props} />
+    <tr
+      data-slot="table-row"
+      className={cn(
+        "border-b transition-colors data-[current]:hover:bg-primary/5 data-[current=true]:bg-picked data-[current=true]:shadow-current forced-colors:data-[current=true]:outline-2 has-[button:focus-visible]:outline-2 has-[button:focus-visible]:-outline-offset-2 has-[button:focus-visible]:outline-ring",
+        className
+      )}
+      {...props}
+    />
   )
 }
 

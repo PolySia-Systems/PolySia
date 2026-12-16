@@ -1,3 +1,4 @@
+import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { nameOf } from "@/domain/wallet"
 import { comparisonLimit, type Selection } from "../state/comparison"
@@ -58,9 +59,9 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
       const current = board.sort === metric
       return (
         <Button
-          variant="plain"
+          variant="sort"
           size="plain"
-          className="ms-auto flex min-h-target max-w-full items-center gap-1 justify-end text-end aria-disabled:text-primary hover:text-primary [&_svg]:shrink-0"
+          className="ms-auto"
           aria-disabled={current}
           onClick={() => {
             if (!current) sortBy(metric)
@@ -84,7 +85,7 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
         cell: ({ row }) => {
           const disabled = !row.getCanSelect()
           return (
-            <label
+            <Label
               className="relative z-10 flex min-h-target min-w-target items-center justify-center cursor-pointer"
               title={
                 disabled ? "Choose up to " + comparisonLimit + " traders" : "Add to comparison"
@@ -96,7 +97,7 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
                 aria-label={"Compare " + nameOf(row.original)}
                 onCheckedChange={() => toggle(row.id)}
               />
-            </label>
+            </Label>
           )
         },
       }),
@@ -188,7 +189,7 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
           <TableRow
             key={row.id}
             data-current={row.id === active}
-            className="group relative isolate @max-[18rem]:grid @max-[18rem]:grid-cols-[auto_minmax(0,1fr)] @max-[18rem]:items-center @max-[18rem]:gap-x-1 @max-[18rem]:gap-y-1 @max-[18rem]:p-2 hover:bg-primary/5 data-[current=true]:bg-picked data-[current=true]:shadow-current forced-colors:data-[current=true]:outline-2 has-[button:focus-visible]:outline-2 has-[button:focus-visible]:-outline-offset-2 has-[button:focus-visible]:outline-ring"
+            className="group relative isolate @max-[18rem]:grid @max-[18rem]:grid-cols-[auto_minmax(0,1fr)] @max-[18rem]:items-center @max-[18rem]:gap-x-1 @max-[18rem]:gap-y-1 @max-[18rem]:p-2"
           >
             {row.getAllCells().map((cell) => (
               <TableCell

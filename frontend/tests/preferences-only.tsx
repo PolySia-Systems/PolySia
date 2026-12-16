@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button"
 import { useQuery } from "@tanstack/react-query"
 import { workspaceQuery } from "@/platform/workspace/query"
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table"
@@ -25,7 +26,7 @@ export function Discovery(_props: Record<string, unknown>) {
       <h1>Workspace preferences</h1>
       <p>Time zone {data?.zone}</p>
       <p>Revision {revision.data}</p>
-      <button onClick={() => revision.refetch()}>Reload workspace</button>
+      <Button onClick={() => revision.refetch()}>Reload workspace</Button>
       <Table aria-label="Precision samples">
         <TableBody>
           <TableRow>

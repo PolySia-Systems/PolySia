@@ -37,7 +37,6 @@ import { hasVolume, metrics, type Period } from "@/features/discovery/model/mark
 import { rankingLabel, markets, periods, topics } from "./model/scope"
 import { useRankings } from "./state/use-rankings"
 import { WorkspaceTools } from "@/workspace/shell"
-import { navigationItem } from "@/workspace/navigation"
 import { useStanding } from "./state/use-standing"
 import { comparisonLimit } from "./state/comparison"
 import type { Target } from "@/domain/target"
@@ -151,9 +150,8 @@ export function Discovery({
     <>
       <WorkspaceTools source={board?.source}>
         <Button
-          variant="plain"
+          variant="navigation"
           size="plain"
-          className={navigationItem}
           onClick={(event) => compare(event.currentTarget)}
           disabled={!hasRows}
         >
@@ -173,20 +171,10 @@ export function Discovery({
           </h1>
           {startBudget && startWallet && (
             <div className="flex flex-wrap gap-x-4 text-sm text-primary">
-              <Button
-                variant="plain"
-                size="plain"
-                className="min-h-target font-medium"
-                onClick={startBudget}
-              >
+              <Button variant="plain" size="plain" onClick={startBudget}>
                 I have a budget
               </Button>
-              <Button
-                variant="plain"
-                size="plain"
-                className="min-h-target font-medium"
-                onClick={startWallet}
-              >
+              <Button variant="plain" size="plain" onClick={startWallet}>
                 I know a wallet
               </Button>
             </div>

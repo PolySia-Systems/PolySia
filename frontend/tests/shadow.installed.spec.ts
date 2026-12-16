@@ -57,6 +57,62 @@ async function checkDisconnect(page: Page, shared: boolean) {
   expect(traffic).toEqual(["GET"])
 }
 
+test.describe("shared draft choice", () => {
+  test.use({ hasTouch: true, viewport: { width: 375, height: 812 } })
+  test("a portal cannot choose a blocked member or dispatch while the form is locked", async ({
+    page,
+  }) => {
+    const writes: string[] = []
+    page.on("request", (r) => {
+      if (r.method() === "POST") writes.push(r.url())
+    })
+    await page.goto("/?tool=shared")
+    const first = page.getByRole("combobox", { name: "Member 1" })
+    const second = page.getByRole("combobox", { name: "Member 2" })
+    const member = (n: number) => page.getByRole("option").filter({ hasText: "b17b5d99461" + n })
+    await expect(first).toContainText("Choose a saved draft")
+    await first.tap()
+    await expect(page.getByRole("option").filter({ hasText: "Harbor" }).first()).toBeDisabled()
+    await expect(member(0)).toBeEnabled()
+    await expect(page.locator("fieldset").getByRole("option")).toHaveCount(0)
+    await member(0).tap()
+    await expect(first).toContainText("b17b5d994610")
+    await expect(page.getByRole("listbox")).toHaveCount(0)
+    await second.press("Enter")
+    await expect(member(0)).toBeDisabled()
+    await expect(member(1)).toBeEnabled()
+    await member(0).tap({ force: true })
+    await expect(second).toContainText("Choose a saved draft")
+    await page.context().setOffline(true)
+    await expect(second).toBeDisabled()
+    await expect(member(1)).toBeDisabled()
+    await member(1).tap({ force: true })
+    await page.keyboard.press("Enter")
+    await expect(second).toContainText("Choose a saved draft")
+    await page.keyboard.press("Escape")
+    await page.context().setOffline(false)
+    await expect(second).toBeEnabled()
+    await expect(page.getByRole("listbox")).toHaveCount(0)
+    await second.tap()
+    await member(1).tap()
+    await expect(page.getByRole("listbox")).toHaveCount(0)
+    await expect(second).toContainText("b17b5d994611")
+    const amount = page.getByLabel("Shared cash")
+    await amount.fill("11.00")
+    for (const width of [1024, 944, 900, 390]) {
+      await page.setViewportSize({ width, height: 768 })
+      await expect(amount).toBeFocused()
+      await expect(amount).toHaveValue("11.00")
+      await expect(first).toContainText("b17b5d994610")
+      await expect(second).toContainText("b17b5d994611")
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width
+      )
+    }
+    expect(writes).toEqual([])
+  })
+})
+
 test("a partial purchase remains visible through resize and a canceled monitoring review", async ({
   page,
 }) => {
@@ -95,24 +151,37 @@ test("a partial purchase remains visible through resize and a canceled monitorin
   await expect(review).toBeFocused()
   await page.keyboard.press("Escape")
   await expect(trigger).toBeFocused()
-  await trigger.click()
-  await expect(review).toContainText("Shadow Forward")
-  await expect(review.locator("..")).toContainText("Breakwater r1 + Breakwater r1")
-  const confirm = page.getByRole("button", { name: "Confirm change" })
-  await page.keyboard.press("Tab")
-  await expect(confirm).toBeFocused()
-  await page.context().setOffline(true)
-  await expect(confirm).toBeDisabled()
-  await expect(confirm).toBeFocused()
-  await page.keyboard.press("Enter")
-  await page.keyboard.press("Space")
-  await expect(review.locator("..")).toContainText("Current account unverified")
-  await expect(review.locator("..")).toContainText("Occupancy unknown")
-  await page.keyboard.press("Escape")
-  await expect(review).toHaveCount(0)
-  await expect(page.getByRole("heading", { name: /Shared Forward.*Breakwater r1/ })).toBeFocused()
-  await page.context().setOffline(false)
-  await expect(trigger).toBeEnabled()
+  for (const [width, height] of [
+    [320, 568],
+    [360, 640],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await trigger.click()
+    await expect(review).toContainText("Shadow Forward")
+    await expect(review.locator("..")).toContainText("Breakwater r1 + Breakwater r1")
+    const confirm = page.getByRole("button", { name: "Confirm change" })
+    await page.keyboard.press("Tab")
+    await expect(confirm).toBeFocused()
+    const action =
+      width === 320 ? confirm : page.getByRole("button", { name: "Cancel", exact: true })
+    if (width !== 320) await page.keyboard.press("Tab")
+    await expect(action).toBeFocused()
+    await page.context().setOffline(true)
+    await expect(confirm).toBeDisabled()
+    await expect(action).toBeFocused()
+    await expect(action).toBeInViewport({ ratio: 1 })
+    if (width === 320) {
+      await page.keyboard.press("Enter")
+      await page.keyboard.press("Space")
+    }
+    await expect(review.locator("..")).toContainText("Current account unverified")
+    await expect(review.locator("..")).toContainText("Occupancy unknown")
+    await page.keyboard.press("Escape")
+    await expect(review).toHaveCount(0)
+    await expect(page.getByRole("heading", { name: /Shared Forward.*Breakwater r1/ })).toBeFocused()
+    await page.context().setOffline(false)
+    await expect(trigger).toBeEnabled()
+  }
   await page.getByRole("button", { name: "Back to shared accounts" }).click()
   await expect(filter).toHaveValue("Breakwater")
   await expect(row).toBeFocused()
@@ -378,7 +447,7 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   expect(served.period.journal_through_seq).toBe(lifetime.journal.at(-1).seq)
   expect(served.observations[0].event.source_ms).toBe(Date.parse("2026-12-13T23:59:59.995Z"))
   await page
-    .getByRole("button", { name: /Order checked.*Filled · Cash after trade check 2[.]000400/ })
+    .getByRole("button", { name: /Order checked.*Filled · 7[.]92 bought · Cash after trade check 2[.]000400/ })
     .click()
   const evidence = page.getByRole("listitem").filter({ hasText: "Order checked" })
   await expect(evidence).toContainText("Outcome 8011")
@@ -908,10 +977,10 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
   expect(current.state.journal.map((r: { step_id: string }) => r.step_id)).toEqual(steps)
   expect(current.state.pending).toBeNull()
   expect(current.request.events).toEqual([event])
-  const match = page
-    .locator("details")
-    .filter({ has: page.locator("summary").filter({ hasText: "#2 · Filled" }) })
-  await match.locator("summary").first().click()
+  const match = page.locator('[data-slot="collapsible"]').filter({
+    has: page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: "#2 · Filled" }),
+  })
+  await match.locator('[data-slot="collapsible-trigger"]').first().click()
   await expect(
     match.getByText("Observation " + event.id + " · Asset " + event.asset, { exact: false })
   ).toBeVisible()
@@ -935,10 +1004,12 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
   const next = await read()
   expect(next.state.pending.member).not.toBe(pending.state.pending.member)
   expect(next.state.journal[2].event_index).toBe(0)
-  const approval = page
-    .locator("details")
-    .filter({ has: page.locator("summary").filter({ hasText: "#3 · Cash reserved" }) })
-  await approval.locator("summary").first().click()
+  const approval = page.locator('[data-slot="collapsible"]').filter({
+    has: page
+      .locator('[data-slot="collapsible-trigger"]')
+      .filter({ hasText: "#3 · Cash reserved" }),
+  })
+  await approval.locator('[data-slot="collapsible-trigger"]').first().click()
   await expect(
     approval.getByText("Member " + next.state.pending.member, { exact: true })
   ).toBeVisible()
@@ -1092,15 +1163,15 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
     }
     if (suffix === 1) await expect(page.getByText(/1 completed poll ·/)).toBeVisible()
     const decision = (n: number) =>
-      page
-        .locator("details")
-        .filter({ has: page.locator("summary").filter({ hasText: "#" + n + " ·" }) })
+      page.locator('[data-slot="collapsible"]').filter({
+        has: page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: "#" + n + " ·" }),
+      })
     for (const n of [1, 2, 3, 4]) {
       const row = decision(n)
-      await row.locator("summary").first().click()
+      await row.locator('[data-slot="collapsible-trigger"]').first().click()
       const index = n < 3 ? 0 : 1
-      await expect(row.locator("summary").first()).toContainText(
-        (n % 2 ? "Cash reserved" : "Filled") +
+      await expect(row.locator('[data-slot="collapsible-trigger"]').first()).toContainText(
+        (n % 2 ? "Cash reserved" : "Filled · 4 bought") +
           " · Member …" +
           report.state.journal[n - 1].member.slice(-6)
       )
@@ -1954,7 +2025,9 @@ test("Forward keeps open evidence while the ledger and control version advance",
     await page.request.get("/api/joint-report", { params: { shared_account_id: id } })
   ).json()
   const button = (name: string) => page.getByRole("button", { name, exact: true })
-  const row = page.locator("summary").filter({ hasText: "#1 · Cash reserved" })
+  const row = page
+    .locator('[data-slot="collapsible-trigger"]')
+    .filter({ hasText: "#1 · Cash reserved" })
   const evidence = row.locator("..").getByText("Original evidence")
   const writes: string[] = []
   page.on("request", (r) => {
@@ -2029,7 +2102,9 @@ test("Forward keeps open evidence while the ledger and control version advance",
   await receive(13, "6.050000", top)
   await receive(14, "6.060000", top)
   await receive(28, "6.200000", top)
-  await expect(page.locator("summary").filter({ hasText: /^#\d+ ·/ })).toHaveCount(12)
+  await expect(
+    page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: /^#\d+ ·/ })
+  ).toHaveCount(12)
   await button("Show latest activity").click()
   await expect(page.getByText(/#28 · Cash returned/)).toBeVisible()
   await button("Earlier decisions").click()

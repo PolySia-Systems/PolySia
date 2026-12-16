@@ -1,3 +1,4 @@
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible"
 import { useLayoutEffect, useRef, useState } from "react"
 import { WorkspaceNotice } from "@/workspace/shell"
 import type { Target } from "@/domain/target"
@@ -30,7 +31,7 @@ function Bookmark({
 }: Props & { record: Saved; showHidden: boolean }) {
   const state = useBookmark(record)
   const [opened, setOpened] = useState(false)
-  const detail = useRef<HTMLDetailsElement>(null)
+  const detail = useRef<HTMLDivElement>(null)
   if (!active)
     return state.pending || state.busy ? (
       <Pending
@@ -45,20 +46,21 @@ function Bookmark({
     ) : null
   if (!record.visible && !showHidden && !state.dirty && !opened) return null
   return (
-    <details
+    <Collapsible
       open={opened}
+      onOpenChange={setOpened}
       ref={detail}
-
       className="border-t min-w-0 wrap-anywhere"
     >
       <BookmarkSummary
-        toggle={() => setOpened(!opened)}
         record={record}
         dirty={state.dirty}
         pending={!!state.pending || state.busy}
       />
-      {opened && <BookmarkView record={record} state={state} zone={zone} build={build} />}
-    </details>
+      <CollapsibleContent>
+        <BookmarkView record={record} state={state} zone={zone} build={build} />
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 export default function Library({ active, zone, build, resume }: Props) {

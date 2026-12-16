@@ -1,3 +1,4 @@
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { formatDecimal } from "@/financial/decimal"
 import { reviewRules } from "@/domain/strategy"
 import type { Draft } from "@/domain/strategy"
@@ -26,20 +27,23 @@ export function Terms({ draft }: { draft: Draft }) {
           ? "Request an exit on a strictly later, fresh sale by this trader in the same outcome. Ties cannot trigger a fill. Unfilled shares stay exposed."
           : "Hold positions through resolution."}
       </p>
-      <details>
-        <summary className="min-h-target cursor-pointer py-3">Simulation limits</summary>
-        <p>
-          {rule.max_intents} entry approvals · {rule.share_increment} share increments · {rule.rule}
-        </p>
-        {limits && (
+      <Collapsible>
+        <CollapsibleTrigger>Simulation limits</CollapsibleTrigger>
+        <CollapsibleContent>
           <p>
-            Per {limits.window_ms / 60000} minutes, up to {limits.sales_per_outcome_per_window} sale
-            approvals per holding and {limits.observations_per_window} ordinary receipts. Total
-            ordinary storage {limits.ordinary_receipt_bytes / 1048576} MiB. The first omitted
-            ordinary receipt closes entries. Exits and settlement continue.
+            {rule.max_intents} entry approvals · {rule.share_increment} share increments ·{" "}
+            {rule.rule}
           </p>
-        )}
-      </details>
+          {limits && (
+            <p>
+              Per {limits.window_ms / 60000} minutes, up to {limits.sales_per_outcome_per_window}{" "}
+              sale approvals per holding and {limits.observations_per_window} ordinary receipts.
+              Total ordinary storage {limits.ordinary_receipt_bytes / 1048576} MiB. The first
+              omitted ordinary receipt closes entries. Exits and settlement continue.
+            </p>
+          )}
+        </CollapsibleContent>
+      </Collapsible>
     </div>
   )
 }

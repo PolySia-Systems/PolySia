@@ -1,3 +1,4 @@
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { WalletPanels } from "./profile"
 import { metricOptions, metrics, presentation } from "../model/markets"
 import type { Standing } from "../state/use-standing"
@@ -79,17 +80,19 @@ export function Profile({
           <p className="text-muted-foreground">
             {data.source} · {observationTime(data.observed_at, zone, true)}
           </p>
-          <details>
-            <summary className="cursor-pointer min-h-target py-3">Scope &amp; receipt</summary>
-            <p>
-              {data.category ?? "All"} · {data.definitions.pnl.meaning}
-            </p>
-            <p>
-              Provider clock{" "}
-              {data.provider_at ? observationTime(data.provider_at, zone, true) : "unavailable"}
-            </p>
-            <code>{data.observation_id ?? "No receipt available"}</code>
-          </details>
+          <Collapsible>
+            <CollapsibleTrigger>Scope &amp; receipt</CollapsibleTrigger>
+            <CollapsibleContent>
+              <p>
+                {data.category ?? "All"} · {data.definitions.pnl.meaning}
+              </p>
+              <p>
+                Provider clock{" "}
+                {data.provider_at ? observationTime(data.provider_at, zone, true) : "unavailable"}
+              </p>
+              <code>{data.observation_id ?? "No receipt available"}</code>
+            </CollapsibleContent>
+          </Collapsible>
           {record ? (
             <p>
               Saved{!record.visible ? " · hidden" : ""} · revision {record.revision}. First evidence

@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button"
 import { CircleAlert, ArrowLeft, ArrowRight } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
-import { useRef, type ReactNode } from "react"
+import { useRef, useLayoutEffect, type ReactNode } from "react"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   Select,
@@ -19,9 +19,16 @@ export function focusHeading(node: HTMLElement | null) {
 export function useReviewFocus<Args extends unknown[]>(
   open: (...args: Args) => void,
   close: () => void,
-  headingId: string
+  headingId: string,
+  unavailable: boolean
 ) {
   const origin = useRef<HTMLElement | null>(null)
+  const actions = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    // A warning inserted above an already focused action can move it off screen.
+    if (actions.current?.contains(document.activeElement))
+      actions.current.scrollIntoView({ block: "nearest" })
+  }, [unavailable])
   function cancel() {
     const target = origin.current
     close()
@@ -37,6 +44,7 @@ export function useReviewFocus<Args extends unknown[]>(
       origin.current = target
       open(...args)
     },
+    actions,
     cancel,
     onKeyDown: (event: React.KeyboardEvent) => {
       if (event.key === "Escape") cancel()
@@ -95,7 +103,11 @@ export function ChoiceMenu<K extends string>({
       <SelectContent align="end" alignItemWithTrigger={false}>
         <SelectGroup>
           {items.map((item) => (
-            <SelectItem disabled={unavailable?.(item.value)} key={item.value} value={item.value}>
+            <SelectItem
+              disabled={disabled || unavailable?.(item.value)}
+              key={item.value}
+              value={item.value}
+            >
               {item.label}
             </SelectItem>
           ))}
@@ -128,7 +140,7 @@ export function Segments<K extends string>({
       value={value ? [value] : []}
       onValueChange={(keys) => {
         const key = keys[0] as K
-        if (!disabled && key && key in options) onChange(key)
+        if (!disabled && key && Object.hasOwn(options, key)) onChange(key)
       }}
     >
       {(Object.keys(options) as K[]).map((k) => (

@@ -334,7 +334,7 @@ test("ordered research survives a denied save and a committed create with a lost
   await button("Confirm discard").click()
   await button(/Workspace menu/).click()
   await button("Research library").click()
-  const summary = page.locator("summary").filter({ hasText: "Aspen" })
+  const summary = page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: "Aspen" })
   await summary.click()
   const checkQuotes = async () => {
     const receipts = page.getByText("Recorded decision", { exact: true }).locator("..")
@@ -343,7 +343,7 @@ test("ordered research survives a denied save and a committed create with a lost
       const q = decision?.entry_quote
       if (!q) throw Error("Expected both retained Aspen quotes")
       const receipt = receipts.nth(i)
-      await receipt.locator("summary").click()
+      await receipt.locator('[data-slot="collapsible-trigger"]').click()
       await expect(receipt).toContainText(
         "Saved ask · " +
           q.ask_usd_per_share +
@@ -424,7 +424,9 @@ test("ordered research survives a denied save and a committed create with a lost
   // Two real editors. Refresh both independent baselines after the other writer commits.
   const second = await context.newPage()
   await second.goto("/?tool=library")
-  const otherRecord = second.locator("summary").filter({ hasText: "Aspen" })
+  const otherRecord = second
+    .locator('[data-slot="collapsible-trigger"]')
+    .filter({ hasText: "Aspen" })
   await otherRecord.click()
   await note.fill("Synthetic local edit")
   await second.getByRole("checkbox", { name: "Show in saved research" }).click()
@@ -496,7 +498,10 @@ test("ordered research survives a denied save and a committed create with a lost
   await button("Assess budget").click()
   expect((await single).request().postDataJSON().addresses).toEqual(["0x" + "2".repeat(40)])
   await expect(page.getByText(/1 insufficient evidence/)).toBeVisible()
-  await page.locator("summary").filter({ hasText: "Evidence & limits" }).click()
+  await page
+    .locator('[data-slot="collapsible-trigger"]')
+    .filter({ hasText: "Evidence & limits" })
+    .click()
   await expect(page.getByText(/Bid · 0.39 USD.*ask unavailable/)).toBeVisible()
   expect((await snapshot(page)).selections).toHaveLength(1)
   // Substitute only the test layout for a distinct, deliberate edit. Dispatch and

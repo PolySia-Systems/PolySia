@@ -33,12 +33,12 @@ export function Controls({
   activity: ControlActivity
 }) {
   const { review, slots, submit, current, open, close } = useControls(run, activity, blocked)
-  const focus = useReviewFocus(open, close, "independent-" + run.run)
+  const stale = blocked || (!!review && review.version !== run.control_version)
+  const focus = useReviewFocus(open, close, "independent-" + run.run, stale)
   if (run.config.source !== "public") return null
   const { state, config } = run
   const held =
     !!Object.keys(state.disputes ?? {}).length || state.capacity_reached || state.intent_limit
-  const stale = blocked || (review && review.version !== run.control_version)
   const busy = (!!current && !current.result) || submit.isPending || !!review || blocked
   return (
     <section className="text-sm grid gap-2">
@@ -85,7 +85,7 @@ export function Controls({
               Control status changed or could not be verified. Close and review the current state.
             </Alert>
           )}
-          <div className="flex gap-2 flex-wrap">
+          <div ref={focus.actions} className="flex gap-2 flex-wrap scroll-my-3">
             <Button
               focusableWhenDisabled
               disabled={!!stale || submit.isPending}

@@ -275,7 +275,7 @@ export function Journal({ report }: { report: Report }) {
             return (
               <li key={r.seq}>
                 <ToggleGroupItem
-                  className="text-start flex items-start gap-3 p-4 w-full hover:bg-muted data-pressed:bg-picked data-pressed:shadow-current data-pressed:text-foreground justify-start rounded-none font-normal focus-visible:-outline-offset-3 text-sm wrap-anywhere"
+                  variant="journal"
                   pressed={active}
                   onClick={(e) => {
                     const anchor = e.currentTarget

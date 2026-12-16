@@ -1,3 +1,5 @@
+import { Field, FieldLabel } from "@/components/ui/field"
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { download } from "@/platform/format/download"
 import type { Interval } from "@/domain/interval"
 import { useState, type ReactNode } from "react"
@@ -52,16 +54,18 @@ export function ExactEvidence({
   const [expanded, setExpanded] = useState(false)
   const json = expanded ? JSON.stringify(value, null, 2) : undefined
   return (
-    <details onToggle={(e) => setExpanded(e.currentTarget.open)}>
-      <summary className="min-h-target cursor-pointer py-3 font-medium">{title}</summary>
-      {children}
-      {json && (
-        <>
-          <pre className="text-caption whitespace-pre-wrap wrap-anywhere">{json}</pre>
-          {exportAs && <ExportReport value={json} {...exportAs} />}
-        </>
-      )}
-    </details>
+    <Collapsible open={expanded} onOpenChange={setExpanded}>
+      <CollapsibleTrigger>{title}</CollapsibleTrigger>
+      <CollapsibleContent>
+        {children}
+        {json && (
+          <>
+            <pre className="text-caption whitespace-pre-wrap wrap-anywhere">{json}</pre>
+            {exportAs && <ExportReport value={json} {...exportAs} />}
+          </>
+        )}
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 
@@ -94,28 +98,32 @@ export function PeriodForm({
       <h2>UTC report</h2>
       {problem && <Alert>{problem}</Alert>}
       <div className="flex items-end flex-wrap gap-3 text-sm">
-        <label>
-          From
-          <Input
-            className="@max-[12rem]:px-1"
-            name="from"
-            type="date"
-            min="1970-01-01"
-            max="2099-12-31"
-            required
-          />
-        </label>
-        <label>
-          Through
-          <Input
-            className="@max-[12rem]:px-1"
-            name="through"
-            type="date"
-            min="1970-01-01"
-            max="2099-12-31"
-            required
-          />
-        </label>
+        <Field>
+          <FieldLabel stacked>
+            From
+            <Input
+              className="@max-[12rem]:px-1"
+              name="from"
+              type="date"
+              min="1970-01-01"
+              max="2099-12-31"
+              required
+            />
+          </FieldLabel>
+        </Field>
+        <Field>
+          <FieldLabel stacked>
+            Through
+            <Input
+              className="@max-[12rem]:px-1"
+              name="through"
+              type="date"
+              min="1970-01-01"
+              max="2099-12-31"
+              required
+            />
+          </FieldLabel>
+        </Field>
         <Button variant="outline" type="submit">
           Show period
         </Button>
