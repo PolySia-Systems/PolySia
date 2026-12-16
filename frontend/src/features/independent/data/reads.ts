@@ -83,6 +83,37 @@ function booked({ state, entry_approvals }: RunResponse) {
   return { cash, fees, reserved, pending, lots, receivables, disputes, entry_approvals }
 }
 
+function postings(
+  journal: RunExportResponse["journal"],
+  intents: Map<string, RunExportResponse["intents"][number]>,
+  budget?: string,
+  through = Infinity
+) {
+  const posted = postedFlows()
+  let approvals = 0
+  let last = 0
+  for (const row of journal) {
+    if (row.seq > through) break
+    last = row.seq
+    if (row.kind === "matched") {
+      const order = intents.get(row.evidence.intent_id)?.intent
+      if (!order) throw new ReadError("The matched order is missing.")
+      posted.match(order.side, row.evidence)
+      if (budget !== undefined && posted.cash(budget) !== exact(row.evidence.settled_cash_usd))
+        throw new ReadError("The recorded cash after a match is inconsistent.")
+    } else if (row.kind === "modeled_capital_return") posted.returned(row.evidence.amount)
+    else if (row.kind === "approved" && row.evidence.side === "BUY") approvals++
+  }
+  return { posted, approvals, last }
+}
+
+function consistentSnapshot(snapshot: RunResponse, posted: ReturnType<typeof postedFlows>) {
+  return (
+    posted.sums.fees_usd === exact(snapshot.state.fees) &&
+    posted.cash(snapshot.config.budget) === exact(snapshot.state.cash)
+  )
+}
+
 export async function report(
   signal: AbortSignal,
   run: string,
@@ -95,20 +126,14 @@ export async function report(
   const intents = new Map(result.intents.map((item) => [item.intent.id, item]))
   const lifetime = !("period" in result)
   if (lifetime || result.period.activity) {
-    const posted = postedFlows()
-    for (const row of result.journal) {
-      if (row.kind === "matched") {
-        const order = intents.get(row.evidence.intent_id)?.intent
-        if (!order) throw new ReadError("The matched order is missing.")
-        posted.match(order.side, row.evidence)
-        if (lifetime && posted.cash(result.config.budget) !== exact(row.evidence.settled_cash_usd))
-          throw new ReadError("The recorded cash after a match is inconsistent.")
-      } else if (row.kind === "modeled_capital_return") posted.returned(row.evidence.amount)
-    }
+    const { posted } = postings(
+      result.journal,
+      intents,
+      lifetime ? result.config.budget : undefined
+    )
     if (
       lifetime
-        ? posted.sums.fees_usd !== exact(result.state.fees) ||
-          posted.cash(result.config.budget) !== exact(result.state.cash)
+        ? !consistentSnapshot(result, posted)
         : flowFields.some((key) => posted.sums[key] !== exact(result.period.activity![key]))
     )
       throw new ReadError(
@@ -152,6 +177,20 @@ export async function report(
     const end = result.period.journal_through_seq ?? 0
     if (priorEnd === end && !identical(booked(prior), booked(snapshot)))
       throw new ReadError("The export snapshot conflicts with the verified journal.")
+    if (end < priorEnd) {
+      const prefix = postings(
+        prior.journal,
+        new Map(prior.intents.map((item) => [item.intent.id, item])),
+        prior.config.budget,
+        end
+      )
+      if (
+        prefix.last !== end ||
+        prefix.approvals !== snapshot.entry_approvals ||
+        !consistentSnapshot(snapshot, prefix.posted)
+      )
+        throw new ReadError("The export snapshot conflicts with the verified journal.")
+    }
     const through = Math.min(priorEnd, end)
     let index = 0
     for (const row of prior.journal) {

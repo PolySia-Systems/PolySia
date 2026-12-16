@@ -1,6 +1,15 @@
 import { test, expect, type Page, type Request } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
 
+async function independentDownload(page: Page, scope: "lifetime" | "period") {
+  const file = page.waitForEvent("download")
+  await page
+    .getByRole("button", { name: "Download independent-" + scope + " JSON", exact: true })
+    .click()
+  const { readFile } = await import("node:fs/promises")
+  return JSON.parse(await readFile(await (await file).path(), "utf8"))
+}
+
 async function selectMembers(page: Page, first: string, second: string) {
   const box = (n: number) => page.getByRole("combobox", { name: "Member " + n })
   await box(1).press("Enter")
@@ -174,13 +183,7 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   const button = (name: string) => page.getByRole("button", { name, exact: true })
   const cash = page.locator("p > bdi").filter({ hasText: /^2[.]000400$/ })
   await expect(cash).toBeVisible()
-  async function download(label: string) {
-    const file = page.waitForEvent("download")
-    await button("Download independent-" + label + " JSON").click()
-    const { readFile } = await import("node:fs/promises")
-    return JSON.parse(await readFile(await (await file).path(), "utf8"))
-  }
-  const lifetime = await download("lifetime")
+  const lifetime = await independentDownload(page, "lifetime")
   expect(lifetime).toEqual(
     await (await page.request.get("/api/run-export", { params: { run } })).json()
   )
@@ -217,7 +220,7 @@ test("retain verified cash and focus when evidence, dates or the connection fail
     await expect(cash).toBeVisible()
     await expect(page.getByText("Cash available for entries")).toHaveCount(0)
     if (field === "fee_usd" || field === "settled_cash_usd")
-      expect(await download("lifetime")).toEqual(lifetime)
+      expect(await independentDownload(page, "lifetime")).toEqual(lifetime)
     await expect(page.getByText(/Last verified available cash/)).toBeVisible()
     await button("Retry").click()
     await expect(page.getByText(/Showing the last verified page/)).toHaveCount(0)
@@ -245,7 +248,7 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   await button("Show period").click()
   let served = await (await actual).json()
   await expect(page.getByText(/Opening cash 6.00.*Closing cash 2.000400/)).toBeVisible()
-  expect(await download("period")).toEqual(served)
+  expect(await independentDownload(page, "period")).toEqual(served)
   expect(served.period.journal_through_seq).toBe(lifetime.journal.at(-1).seq)
   expect(served.observations[0].event.source_ms).toBe(Date.parse("2026-12-13T23:59:59.995Z"))
   await page
@@ -266,13 +269,13 @@ test("retain verified cash and focus when evidence, dates or the connection fail
     await expect(
       page.getByText(field === "fees" ? /export snapshot conflicts/ : /period totals do not match/)
     ).toBeVisible()
-    expect(await download("period")).toEqual(served)
+    expect(await independentDownload(page, "period")).toEqual(served)
   }
   const recovered = page.waitForResponse((r) => r.url().includes("from=2026-12-14"))
   await button("Retry").click()
   served = await (await recovered).json()
   await expect(page.getByText(/Showing the last verified page/)).toHaveCount(0)
-  expect(await download("period")).toEqual(served)
+  expect(await independentDownload(page, "period")).toEqual(served)
   for (const field of ["gross_usd", "settled_cash_usd"]) {
     await page.route(
       "**/api/run-export?*",
@@ -298,14 +301,14 @@ test("retain verified cash and focus when evidence, dates or the connection fail
           : /period conflicts with the verified journal/
       )
     ).toBeVisible()
-    expect(await download("period")).toEqual(served)
+    expect(await independentDownload(page, "period")).toEqual(served)
   }
   await from.fill("2026-12-13")
   await page.locator("input[name=through]").fill("2026-12-13")
   await page.route("**/api/run-export?*", (route) => route.fulfill({ json: served }), { times: 1 })
   await button("Show period").click()
   await expect(page.getByText("Showing the last verified period below.")).toBeVisible()
-  expect(await download("period")).toEqual(served)
+  expect(await independentDownload(page, "period")).toEqual(served)
   await page.route(
     "**/api/run-export?*",
     async (route) => {
@@ -321,10 +324,10 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   )
   await button("Retry").click()
   await expect(page.getByText(/period totals do not match/)).toBeVisible()
-  expect(await download("period")).toEqual(served)
+  expect(await independentDownload(page, "period")).toEqual(served)
   await button("Retry").click()
   await expect(page.getByText(/Opening cash 0.*Closing cash 6.00/)).toBeVisible()
-  const prior = await download("period")
+  const prior = await independentDownload(page, "period")
   expect(prior.period.end_exclusive_ms).toBe(served.period.start_ms)
   expect(prior.period.closing).toEqual(served.period.opening)
   expect(prior.observations).toEqual([])
@@ -1055,6 +1058,11 @@ test("competing controls distinguish a committed request from the later state", 
     await button("Confirm · " + name).click()
   }
   const initial = await snapshot()
+  const dates = { from: "2026-12-13", through: "2026-12-14" }
+  const previous = await (
+    await request.get("/api/run-export", { params: { run, ...dates }, headers })
+  ).json()
+  expect(previous.period.journal_through_seq).toBe(initial.journal.at(-1).seq)
   expect(initial.state.supervised).toBe(true)
   expect(initial.entry_approvals).toBe(initial.intents.length)
   expect((await (await peer("supervise", initial.control_version)).json()).outcome).toBe(
@@ -1222,6 +1230,47 @@ test("competing controls distinguish a committed request from the later state", 
   expect(end.state.cash).toBe(initial.state.cash)
   expect(end.state.reserved).toBe(initial.state.reserved)
   expect(sent).toEqual(["pause", "resume", "pause", "resume", "unsupervise", "supervise", "resume"])
+
+  // The earlier export is genuine. Its booked cash and fees still have to match its own cutoff.
+  const cutoff = previous.period.journal_through_seq
+  expect(end.journal.at(-1).seq).toBeGreaterThan(cutoff)
+  expect((await independentDownload(page, "lifetime")).journal).toEqual(end.journal)
+  for (const [field, value] of Object.entries(dates))
+    await page.locator("input[name=" + field + "]").fill(value)
+  const inject = (json: typeof previous) =>
+    page.route("**/api/run-export?*from=*", (r) => r.fulfill({ json }), { times: 1 })
+  await inject(previous)
+  await button("Show period").click()
+  await expect(
+    page.getByText("Through record " + cutoff + " · Exported", { exact: false })
+  ).toBeVisible()
+  expect(await independentDownload(page, "period")).toEqual(previous)
+  for (const field of ["fees", "cash"]) {
+    const bad = structuredClone(previous)
+    const current = bad.snapshot_at_export
+    if (field === "fees") current.state.fees = "0.000000"
+    else {
+      current.state.cash = current.spendable_usd = "4.000000"
+      Object.assign(current.entry_capacity, {
+        spendable_usd: "4.000000",
+        cash_allowances: 1,
+        full_allowance_entries: 1,
+      })
+    }
+    await inject(bad)
+    const response = page.waitForResponse((r) => r.url().includes("from=" + dates.from))
+    await button("Refresh").click()
+    await (await response).finished()
+    await expect(page.getByText(/export snapshot conflicts/)).toBeVisible()
+    await expect(page.getByText("Cash available for entries")).toHaveCount(0)
+    expect(await independentDownload(page, "period")).toEqual(previous)
+  }
+  const latest = page.waitForResponse((r) => r.url().includes("from=" + dates.from))
+  await button("Retry").click()
+  const restored = await (await latest).json()
+  expect(restored.period.journal_through_seq).toBe(end.journal.at(-1).seq)
+  await expect(page.getByText(/export snapshot conflicts/)).toHaveCount(0)
+  expect(await independentDownload(page, "period")).toEqual(restored)
 })
 
 test("recorded and public starts retain their source on a narrow screen after interrupted commits", async ({
@@ -1516,10 +1565,7 @@ test("partial sale, disputed cash and limited coverage stay distinct from a quie
       await expect(form).toContainText("Fees 0.127800")
       expect(period.period.closing_cash_usd).toBe(report.state.cash)
     }
-    const file = page.waitForEvent("download")
-    await button("Download independent-period JSON").click()
-    const { readFile } = await import("node:fs/promises")
-    expect(JSON.parse(await readFile(await (await file).path(), "utf8"))).toEqual(period)
+    expect(await independentDownload(page, "period")).toEqual(period)
   }
   expect(writes).toEqual([])
 })
