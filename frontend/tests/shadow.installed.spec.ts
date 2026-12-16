@@ -281,6 +281,14 @@ test("a partial purchase remains visible through resize and a canceled monitorin
   while (!(await row.count()) && (await next.isEnabled())) {
     const response = page.waitForResponse((r) => r.url().includes("/api/joint-list?"))
     await page.keyboard.press("Tab")
+    const previous = page.getByRole("button", { name: "Previous page", exact: true })
+    if (await previous.isEnabled()) {
+      await expect(previous).toBeFocused()
+    } else {
+      await expect(page.getByRole("button", { name: "Open account", exact: true })).toBeFocused()
+      await page.keyboard.press("Tab")
+      await expect(page.getByRole("button", { name: "New simulation", exact: true })).toBeFocused()
+    }
     await page.keyboard.press("Tab")
     await expect(next).toBeFocused()
     await page.keyboard.press("Enter")
@@ -958,6 +966,18 @@ test("a period needs the postings through its own cutoff before changing cash or
     )
     if (corruption !== "none") continue
 
+    const forged = structuredClone(file)
+    Object.assign(forged.period.equity.boundaries.at(-1), {
+      status: "verified flat",
+      equity_usd: "999",
+    })
+    await page.route(dated, (r) => r.fulfill({ json: forged }), { times: 1 })
+    await button("Refresh").click()
+    await expect(page.getByText(/export snapshot conflicts/)).toBeVisible()
+    expect(await independentDownload(page, "period")).toEqual(file)
+    await button("Retry").click()
+    await expect(page.getByText(/Available at export/)).toBeVisible()
+
     // A fabricated cutoff cannot be confirmed even by a successful second read.
     const ahead = structuredClone(file)
     ahead.period.journal_through_seq += 500
@@ -986,6 +1006,10 @@ test("a period needs the postings through its own cutoff before changing cash or
     // belongs to a different snapshot. The ledger now covers both cutoffs.
     const early = structuredClone(file)
     early.period.journal_through_seq = activation.seq
+    for (const point of early.period.equity.boundaries) {
+      if (point.at_ms > activation.occurred_ms)
+        Object.assign(point, { status: "not observed", equity_usd: null })
+    }
     for (const key of Object.keys(early.snapshot_at_export))
       early.snapshot_at_export[key] = initial[key]
     reads.length = 0
@@ -3176,8 +3200,10 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
     expect(BigInt(report.state.cash_usd.replace(".", "")) + BigInt(debit.replace(".", ""))).toBe(
       50000000n
     )
-    await page.reload()
-    await expect(page.getByText("Interval · " + mode, { exact: false }).first()).toBeVisible()
+    await page.goto("/?tool=shared")
+    await page.getByLabel("Shared account ID").fill(id)
+    await button("Open account").click()
+    await expect(page.locator("#shared-" + id)).toContainText("Interval · " + mode + " r1")
     expect((await read()).state).toEqual(report.state)
   }
 })

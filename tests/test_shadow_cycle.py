@@ -536,6 +536,37 @@ class ShadowCycle(unittest.TestCase):
         with self.assertRaises(ValueError):
             report(run, export=True, dates=(tomorrow.isoformat(),day.isoformat()))
 
+    def test_daily_boundaries_reuse_the_existing_journal_and_preserve_missing_marks(self):
+        from polysia.shadow_period import DAY,bounds
+        from polysia import shadow_match
+        start = bounds("2026-12-16","2026-12-16")[0]
+        with foundation.connect() as db:
+            run = create(db,leader=LEADER,budget=Decimal("50.00"),entry=Decimal("5.00"),
+                         policy="hold_to_resolution",source="replay",start_ms=start-1000)
+        first = event("first",offset=start+1000-START,price="0.50",shares="11")
+        first["book"].update(ask="0.50",ask_size="5",minimum="5")
+        replay(run,[first])
+        def dates():
+            with (patch.object(shadow_match,"match_history",side_effect=AssertionError),
+                  patch("polysia.shadow_public.fetch",side_effect=AssertionError)):
+                return report(run,export=True,dates=("2026-12-16","2026-12-18"))["period"]
+        before = dates()
+        points = before["equity"]["boundaries"]
+        self.assertEqual(points[0],dict(at_ms=start,allocation_usd="50.00",equity_usd="50.00",status="verified flat"))
+        self.assertEqual(points[1]["at_ms"],start+DAY)
+        self.assertEqual((points[1]["equity_usd"],points[1]["status"]),(None,"unmarked"))
+        self.assertEqual(Decimal(before["closing_cash_usd"]),Decimal("47.475"))
+        self.assertEqual(dates()["equity"],before["equity"])
+        replay(run,[event("resolution","RESOLVE",offset=start+DAY+1000-START,payout="1"),
+                    event("post","TICK",offset=start+DAY+62000-START),
+                    event("proof","SELL",asset="NO02",offset=start+3*DAY+1000-START)])
+        after = dates()
+        self.assertEqual(after["equity"]["boundaries"][:2],points[:2])
+        self.assertEqual([Decimal(p["equity_usd"]) for p in after["equity"]["boundaries"][2:]],
+                         [Decimal("52.475"),Decimal("52.475")])
+        self.assertGreater(after["journal_through_seq"],before["journal_through_seq"])
+        self.assertEqual(after["decision_summary"]["filled_orders"],1)
+
     def test_period_restatements_reservations_and_suppression(self):
         day = "2027-01-15"
         next_day = "2027-01-16"

@@ -206,14 +206,47 @@ def interval_decisions(db, run_id, start, stop, opening, closing, flows, checks,
                 follower_result_usd=net,result_basis=basis)
 
 
+DAY = 86400000
+
+
+def equity_boundaries(ledger, points, start, stop, activated, observed, issue, missing):
+    """Emit change points only. Each applies until the next listed UTC midnight."""
+    for at in sorted({start,stop,((activated//DAY)+1)*DAY,((observed//DAY)+1)*DAY,*points}):
+        if not start<=at<=stop:
+            continue
+        if at in points:
+            ledger = points[at]
+        if at<activated:
+            status = "before activation"
+        elif (issue is not None and at>=issue) or (missing is not None and at>missing):
+            status = "incomplete receipts"
+        elif ledger["disputed"]:
+            status = "disputed"
+        elif ledger["pending_intents"] or Decimal(ledger["receivable_usd"]):
+            status = "unsettled"
+        elif any(Decimal(asset["open_units"]) for asset in ledger["assets"].values()):
+            status = "unmarked"
+        elif at>observed:
+            status = "not observed"
+        else:
+            status = "verified flat"
+        yield dict(at_ms=at,status=status,allocation_usd=ledger["allocated_usd"],
+                   equity_usd=ledger["cash_usd"] if status=="verified flat" else None)
+
+
 def period_evidence(db, run_id, first, last, *, activated_ms):
     start, stop = bounds(first, last)
-    cutoff, exported, recorded_activation = db.execute(
-        "SELECT max(seq),transaction_timestamp(),min(occurred_ms) FILTER (WHERE kind='activated') "
+    cutoff, exported, recorded_activation, observed = db.execute(
+        "SELECT max(seq),transaction_timestamp(),min(occurred_ms) FILTER (WHERE kind='activated'), "
+        "max(occurred_ms) FILTER (WHERE kind IN ('observed','public_poll','matched','modeled_capital_return')) "
         "FROM shadow_journal WHERE run_id=%s", (run_id,)
     ).fetchone()
     ledger = Ledger()
     opening = issue = None
+    points = {}
+    missing = None
+    issue_at = None
+    next_boundary = None
     # A match dated inside the window may be booked after a later-dated return.
     # Include every earlier posting up to the last sequence relevant to the window.
     rows = db.execute(
@@ -227,11 +260,17 @@ def period_evidence(db, run_id, first, last, *, activated_ms):
         issue = dict(seq=None, kind="activated", message="The recorded activation is missing or inconsistent.")
         if start <= activated_ms and recorded_activation is None:
             opening = ledger.snapshot()
+        issue_at = start
     for seq, kind, when, details in sorted(rows, key=lambda row: (row[2], row[0])):
         if issue or when >= stop:
             break
         if when >= start and opening is None:
             opening = ledger.snapshot()
+        if next_boundary and when>=next_boundary:
+            points[next_boundary] = ledger.snapshot()
+        next_boundary = (when//DAY+1)*DAY
+        if kind=="matched" and "settled_cash_usd" not in details and missing is None:
+            missing = when
         try:
             ledger.post(kind, details)
         except (KeyError, ArithmeticError, TypeError, ValueError):
@@ -240,6 +279,10 @@ def period_evidence(db, run_id, first, last, *, activated_ms):
         if seq in receipt_errors:
             issue = dict(seq=seq, kind=kind, message=receipt_errors[seq])
             break
+    if next_boundary:
+        points[next_boundary] = ledger.snapshot()
+    if issue and issue_at is None:
+        issue_at = max(start,next_boundary or start)
     closing = None if issue else ledger.snapshot()
     if opening is None:
         opening = closing
@@ -247,8 +290,11 @@ def period_evidence(db, run_id, first, last, *, activated_ms):
         key: period_amount(Decimal(closing[key]) - Decimal(opening[key]))
         for key in ("allocated_usd", "buy_gross_usd", "sale_gross_usd", "fees_usd", "returned_usd", "cash_usd")
     }
+    daily = list(equity_boundaries(opening or Ledger().snapshot(),points,start,stop,activated_ms,
+                                   observed or activated_ms,issue_at,missing))
     decisions = interval_decisions(db,run_id,start,stop,opening,closing,flows,checks,activated_ms)
-    return dict(first_utc=first, last_utc=last, start_ms=start, end_exclusive_ms=stop,decision_summary=decisions,
+    return dict(equity=dict(version=1,currency="simulated USD",basis="UTC midnight",boundaries=daily),
+                first_utc=first, last_utc=last, start_ms=start, end_exclusive_ms=stop,decision_summary=decisions,
                 opening=opening, closing=closing, activity=flows, evidence_issue=issue, cash_receipts=checks,
                 opening_cash_usd=opening["cash_usd"] if opening else None,
                 closing_cash_usd=closing["cash_usd"] if closing else None,

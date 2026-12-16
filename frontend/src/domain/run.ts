@@ -1,5 +1,10 @@
 import rules from "@/generated/entry.json"
-import type { EntryCapacityV1Schema, Match, RunResponse } from "@/generated/api/types.gen"
+import type {
+  IndependentPeriodSchema,
+  EntryCapacityV1Schema,
+  Match,
+  RunResponse,
+} from "@/generated/api/types.gen"
 import { validFee } from "./decision"
 import { exact, unit } from "./strategy"
 import { consistentSpendable } from "./interval"
@@ -122,6 +127,27 @@ export function matchLabel(result: Match, order: Request) {
 export function cashChange(side: Request["side"], row: Execution) {
   const gross = exact(row.gross_usd)
   const amount = (side === "BUY" ? -gross : gross) - exact(row.fee_usd)
+  return signedChange(amount)
+}
+
+export function dailyEquity(points: IndependentPeriodSchema["period"]["equity"]["boundaries"]) {
+  // A sparse point covers every midnight up to (but excluding) the next point.
+  return points.map((point, index) => {
+    const open = points[index - 1]
+    const change =
+      !open || open.equity_usd === null || point.equity_usd === null
+        ? null
+        : signedChange(
+            exact(point.equity_usd) -
+              exact(open.equity_usd) -
+              exact(point.allocation_usd) +
+              exact(open.allocation_usd)
+          )
+    return { ...point, change }
+  })
+}
+
+function signedChange(amount: bigint) {
   return (amount < 0n ? "−" : amount > 0n ? "+" : "") + decimal(amount < 0n ? -amount : amount)
 }
 

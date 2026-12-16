@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button"
 import { ReadFailure, Pages, focusHeading } from "@/components/controls"
 import { Input } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
+import { dailyEquity } from "@/domain/run"
 import { policies } from "@/domain/strategy"
 import {
   usePage,
@@ -363,6 +364,30 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
               Through record {report.period.journal_through_seq ?? "unknown"} · Exported{" "}
               {utc(report.period.exported_at_utc)}
             </p>
+            <Collapsible>
+              <CollapsibleTrigger>Daily equity · UTC midnight</CollapsibleTrigger>
+              <CollapsibleContent className="grid gap-2 text-sm tabular-nums">
+                <p>
+                  Simulated USD at each change. Each row applies until the next listed midnight.
+                  Daily changes need two verified boundaries and exclude new allocations.
+                </p>
+                {!report.period.evidence_issue &&
+                  dailyEquity(report.period.equity.boundaries).map((point) => (
+                    <p key={point.at_ms}>
+                      {utc(point.at_ms).slice(0, 10)} ·{" "}
+                      {point.equity_usd === null
+                        ? "Unknown · " + point.status
+                        : formatDecimal(point.equity_usd) + " simulated USD · Verified flat"}
+                      {point.change === null
+                        ? " · Daily change unavailable"
+                        : " · Prior day " + point.change + " simulated USD"}
+                    </p>
+                  ))}
+                <p>
+                  Trader capital and comparable fills are unavailable. No performance comparison.
+                </p>
+              </CollapsibleContent>
+            </Collapsible>
             <p>{report.period.basis}</p>
             <Coverage value={report.period.observation_coverage} />
           </>
