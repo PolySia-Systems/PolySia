@@ -115,8 +115,15 @@ def verify_storage(after):
             FROM discovery_drafts d LEFT JOIN discovery_selections s USING (family, address)
             LEFT JOIN discovery_observations o ON o.id=s.evidence->>'observation_id' AND o.kind='standing'
         """).fetchall()
-        if rows != [(WALLETS[0], 3, "65.00", "7.25", "hold_to_resolution", WALLETS[0], WALLETS[0])]:
+        if sorted(rows) != [(WALLETS[0], rev, total, entry, "hold_to_resolution", WALLETS[0], WALLETS[0])
+                            for rev, total, entry in [(1, "50.00", "5.00"), (3, "65.00", "7.25")]]:
             raise RuntimeError("Unexpected durable draft or standing identity")
+        receipts = db.execute("""
+            SELECT revision, count(*), count(DISTINCT terms_id)
+            FROM draft_receipts GROUP BY revision ORDER BY revision
+        """).fetchall()
+        if receipts != [(1, 2, 1), (2, 1, 1), (3, 1, 1)]:
+            raise RuntimeError("The two layouts must commit identical initial terms exactly once each")
         saved = db.execute("""
             SELECT s.revision, s.visible, s.note='Synthetic local edit',
                    s.evidence->'first_budget_review'->>'budget_usd',

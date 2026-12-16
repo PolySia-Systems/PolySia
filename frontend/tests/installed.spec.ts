@@ -1,7 +1,7 @@
 import { runs } from "../src/generated/api/sdk.gen.ts"
 import operations from "../src/generated/operations.json" with { type: "json" }
 import type { Workspace, Shortlist, PersistedDraft } from "../src/generated/api/types.gen.ts"
-import { exerciseWorkbench } from "./substitution.ts"
+import { exerciseWorkbench, substitute } from "./substitution.ts"
 import { test, expect, type Page } from "@playwright/test"
 import * as workspace from "../src/generated/checks/workspace.validator.js"
 import * as shortlist from "../src/generated/checks/researchShortlist.validator.js"
@@ -543,6 +543,142 @@ test("ordered research survives a denied save and a committed create with a lost
   for (const peer of await Promise.all(peers)) {
     expect(peer).toEqual({ ipAddress: target.hostname, port: Number(target.port) })
   }
+})
+
+test("budget-first replacement verifies the inactive save after losing its reply", async ({
+  page,
+}, info) => {
+  const prior = await snapshot(page)
+  const name = "Weekly check"
+  const before = prior.drafts.map((d) => d.id)
+  const committed = Promise.withResolvers<PersistedDraft>()
+  const actions: string[] = []
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const sent = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>()
+  await page.route(
+    "**/api/preview",
+    async (route) => {
+      const response = await route.fetch()
+      sent.resolve()
+      await release.promise
+      await route.fulfill({ response })
+    },
+    { times: 1 }
+  )
+  await page.route(
+    "**/api/draft",
+    async (route) => {
+      const response = await route.fetch({ maxRedirects: 0, maxRetries: 0 })
+      const body: unknown = await response.json()
+      if (response.status() !== 200 || !verified<PersistedDraft>(draft.status200, body))
+        throw Error("No saved draft")
+      committed.resolve(body)
+      await route.abort("connectionreset")
+    },
+    { times: 1 }
+  )
+  page.on("request", (r) => {
+    if (r.method() === "POST") actions.push(new URL(r.url()).pathname)
+  })
+  await page.setViewportSize({ width: 375, height: 812 })
+  await substitute(page, info, "planner")
+  await button("Budget planner").click()
+  await page.getByLabel("Total budget · USD").fill("50")
+  await page.getByLabel(/Public wallet/).fill(aspen)
+  await page.getByLabel(/Comparison wallet/).fill(cedar)
+  const standing = page.waitForResponse((r) =>
+    r.url().includes(operations.exploreWallet.path + "?")
+  )
+  const result = page.waitForResponse((r) => r.url().endsWith(operations.researchShortlist.path))
+  await button("Assess wallet").click()
+  const scope = await (await standing).json()
+  expect(scope).toMatchObject({
+    address: aspen,
+    period: "week",
+    family: "predictions",
+    category: "overall",
+    stale: false,
+  })
+  expect(scope.observation_id).toBeTruthy()
+  const response = await result
+  expect(response.request().postDataJSON()).toEqual({
+    addresses: [aspen, cedar],
+    budget_usd: "50.00",
+    entry_usd: "5.00",
+    policy: "hold_to_resolution",
+  })
+  const data: unknown = await response.json()
+  if (!verified<Shortlist>(shortlist.status200, data)) throw Error("Invalid assessment")
+  expect(data.results.map((r) => [r.address, r.status])).toEqual([
+    [aspen, "observed_fit"],
+    [cedar, "no_match"],
+  ])
+  await expect(page.getByRole("article")).toContainText(data.results[0].sample!.transaction!)
+  await expect(page.getByRole("article")).toContainText(cedar)
+  const newSelection = !prior.selections.some((s) => s.address === aspen)
+  if (newSelection) await button("Save this wallet").click()
+  await expect(page.getByText("Saved wallet · " + aspen)).toBeVisible()
+  const selected = await snapshot(page)
+  const pick = selected.selections.find((s) => s.address === aspen)!
+  expect(pick.evidence.address).toBe(aspen)
+  if (newSelection) expect(pick.evidence.observation_id).toBe(scope.observation_id)
+  else expect(selected).toEqual(prior)
+  const title = page.getByLabel("Draft name")
+  await title.fill("Previous title")
+  await button("Preview terms").click()
+  await sent.promise
+  const old = page.waitForResponse("**/api/preview")
+  await title.fill(name)
+  release.resolve()
+  await old
+  const save = button("Save inactive draft")
+  await expect(save).toHaveCount(0)
+  const preview = page.waitForResponse("**/api/preview")
+  await button("Preview terms").click()
+  const reviewed = await (await preview).json()
+  await expect(page.getByText(reviewed.preview, { exact: true })).toBeVisible()
+  expect(reviewed.base).toEqual({
+    id: expect.any(String),
+    revision: 0,
+    name,
+    address: aspen,
+    budget_usd: "50.00",
+    entry_usd: "5.00",
+    policy: "hold_to_resolution",
+  })
+  expect(await snapshot(page)).toEqual(selected)
+  const request = page.waitForRequest("**/api/draft")
+  await save.click()
+  expect((await request).postDataJSON()).toEqual({ ...reviewed.base, review: reviewed.review })
+  const stored = await committed.promise
+  expect(stored).toMatchObject({
+    ...reviewed.base,
+    revision: 1,
+    terms_id: reviewed.terms_id,
+    preview: reviewed.preview,
+  })
+  await expect(page.getByRole("status")).toContainText("Inactive save verified")
+  await page.reload()
+  await button("Saved plans").click()
+  const record = page.getByRole("article").filter({ hasText: stored.id })
+  await expect(record).toContainText(stored.preview)
+  await expect(record).toContainText("Revision 1")
+  await expect(record).toContainText(aspen)
+  const after = await snapshot(page)
+  expect(after.drafts.filter((d) => !before.includes(d.id))).toEqual([stored])
+  expect({ ...after, drafts: after.drafts.filter((d) => before.includes(d.id)) }).toEqual(selected)
+  expect(actions).toEqual([
+    operations.researchShortlist.path,
+    ...(newSelection ? ["/api/selection"] : []),
+    "/api/preview",
+    "/api/preview",
+    "/api/draft",
+  ])
+  await page.unrouteAll({ behavior: "wait" })
+  await page.goto("/?tool=builder")
+  await expect(button("Budget planner")).toHaveCount(0)
+  await expect(page.getByRole("heading", { name: "Strategy Builder", exact: true })).toBeVisible()
 })
 
 test("disconnected operator fixture recovers a request and verifies a private transfer", async ({

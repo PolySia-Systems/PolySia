@@ -1,6 +1,7 @@
 import { test, expect, type Page, type Request } from "@playwright/test"
 import type { AccountBalance } from "../src/generated/api/types.gen.ts"
 import { status200 as periodSchema } from "../src/generated/checks/jointPeriod.validator.js"
+import { substitute } from "./substitution.ts"
 import { AxeBuilder } from "@axe-core/playwright"
 
 async function independentDownload(page: Page, scope: "lifetime" | "period") {
@@ -113,6 +114,41 @@ test.describe("shared draft choice", () => {
     }
     expect(writes).toEqual([])
   })
+})
+
+test("read-only alternate composition follows the shared button variant and posted quantities", async ({
+  page,
+}, info) => {
+  const id = "9a0a9c11-30ba-426f-8fd9-2424b6c50003"
+  const url = "/api/joint-report?shared_account_id=" + id
+  const initial = await (await page.request.get(url)).json()
+  const writes: string[] = []
+  page.on("request", (r) => {
+    if (r.method() !== "GET") writes.push(r.url())
+  })
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  for (const probe of [false, true]) {
+    await substitute(page, info, "statement", probe)
+    await button("Execution record").click()
+    const report = page.getByRole("article")
+    await expect(report).toContainText("Shared Forward · Shadow")
+    await expect(report).toContainText("5 of 12.69 bought · 7.69 canceled")
+    await expect(report).toContainText(
+      "Available now · " + initial.shared_spendable_usd + " simulated USD"
+    )
+    await expect(report).toContainText("−1.9695 simulated USD including 0.019500 USD fee")
+    await expect(report).toContainText("Monitoring off")
+    await expect(report.getByText(/Entries paused/)).toHaveCount(2)
+    for (const name of ["Overview", "Record identity"])
+      await expect(button(name)).toHaveCSS("text-decoration-line", probe ? "underline" : "none")
+    await expect(button("Execution record")).toHaveCSS("text-decoration-line", "none")
+    await page.unrouteAll({ behavior: "wait" })
+  }
+  expect(writes).toEqual([])
+  expect(await (await page.request.get(url)).json()).toEqual(initial)
+  await page.goto("/?tool=shared")
+  await expect(page.getByRole("heading", { name: "Forward & Replay" })).toBeVisible()
+  await expect(button("Execution record")).toHaveCount(0)
 })
 
 test("a partial purchase remains visible through resize and a canceled monitoring review", async ({
