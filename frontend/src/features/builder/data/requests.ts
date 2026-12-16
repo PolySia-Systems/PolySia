@@ -102,7 +102,7 @@ export function confirmed({ input, terms_id }: Proposal, value: Saved) {
     )
   )
     return false
-  if (!sameSize(value.sizing, input.sizing)) return false
+  if (!sameSize(value.sizing, input.sizing) || !identical(value.rules, input.rules)) return false
   if (value.terms_id !== terms_id) throw new ReadError("Inconsistent saved terms.")
   return true
 }
@@ -144,6 +144,7 @@ export async function inspectActivation(saved: Saved, id: string) {
     config.budget !== saved.budget_usd ||
     config.entry !== saved.entry_usd ||
     !sameSize(config.sizing, saved.sizing) ||
+    !identical(config.rules, saved.rules) ||
     config.policy !== saved.policy
   )
     throw new ReadError("The simulation does not match the saved terms.")

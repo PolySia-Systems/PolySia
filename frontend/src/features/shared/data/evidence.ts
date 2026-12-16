@@ -229,6 +229,7 @@ function verifiedPermissions(state: Account["state"]) {
 type PeriodAsset = import("@/generated/api/types.gen").PeriodAsset
 type Reconciled = Extract<Period["period"], { status: "reconciled" }>
 type Position = {
+  acquired: bigint
   units: bigint
   cost: bigint
   fees: bigint
@@ -331,26 +332,33 @@ function postedByMember(run: Account, interval?: { period: Reconciled; start: nu
       if (side === "BUY") {
         const gross = (exact(limit) * exact(size)) / unit
         const debit = exact(row.gross_usd) + fee
+        const prior = part.assets.get(asset)
         if (
-          part.assets.has(asset) ||
+          (prior &&
+            (!run.config.members[row.member]?.rules?.repeat ||
+              prior.settlement !== "unresolved")) ||
           !validFee(gross, exact(row.reserve_usd) - gross) ||
           debit > exact(row.reserve_usd) ||
-          exact(lot.acquired_shares) !== filled ||
-          exact(lot.cost_basis_usd) !== debit ||
-          lot.entered_ms !== row.received_ms
+          (!prior && lot.entered_ms !== row.received_ms)
         )
           return
         part.assets.set(asset, {
-          units: filled,
-          cost: debit,
-          fees: fee,
+          acquired: (prior?.acquired ?? 0n) + filled,
+          units: (prior?.units ?? 0n) + filled,
+          cost: (prior?.cost ?? 0n) + debit,
+          fees: (prior?.fees ?? 0n) + fee,
           receivable: 0n,
           returned: 0n,
           settlement: "unresolved",
         })
       } else {
         const position = part.assets.get(asset)
-        if (!position || position.settlement !== "unresolved" || position.units !== exact(size))
+        if (
+          !position ||
+          position.settlement !== "unresolved" ||
+          position.units < exact(size) ||
+          (position.units !== exact(size) && !run.config.members[row.member]?.rules?.fraction_sold)
+        )
           return
         position.units -= filled
         position.fees += fee
@@ -380,7 +388,13 @@ function postedByMember(run: Account, interval?: { period: Reconciled; start: nu
     if (!positions || positions.size !== Object.keys(record.lots).length) return
     for (const [asset, lot] of Object.entries(record.lots)) {
       const position = positions.get(asset)
-      if (!position || position.units !== exact(lot.shares)) return
+      if (
+        !position ||
+        position.units !== exact(lot.shares) ||
+        position.acquired !== exact(lot.acquired_shares) ||
+        position.cost !== exact(lot.cost_basis_usd)
+      )
+        return
       if (Object.hasOwn(run.state.terminal, asset)) {
         if (
           exact(lot.shares) ||
@@ -413,7 +427,7 @@ export function verifiedExposure(run: Account) {
       return (
         member &&
         posted.sums.fees_usd === exact(member.fees_usd) &&
-        posted.cash(terms.budget_usd) === exact(member.available_usd)
+        posted.cash(terms.allocation_usd ?? terms.budget_usd) === exact(member.available_usd)
       )
     }) &&
     source === exposure.source &&
@@ -535,7 +549,9 @@ function consistentBoundary(
       !consistentCash(
         member,
         member.available_usd,
-        active ? run.config.members[key].budget_usd : "0"
+        active
+          ? (run.config.members[key].allocation_usd ?? run.config.members[key].budget_usd)
+          : "0"
       )
     )
       return false

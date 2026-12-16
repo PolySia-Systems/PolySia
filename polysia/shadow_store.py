@@ -79,7 +79,7 @@ def read(db, run_id, *, locked=False):
     return row
 
 
-def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None, sizing=None):
+def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None, sizing=None, rules=None):
     validate_mode()
     if not re.fullmatch(r"0x[0-9a-f]{40}", leader) or policy not in EXIT_POLICIES:
         raise ValueError("A single wallet and a supported policy are required")
@@ -98,6 +98,9 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None, s
                   risk="entire allocated stake at risk", book_model="L1_MBP",
                   engine_version=required_package_version("nautilus-trader"),
                   sdk_version=required_package_version("polymarket-client"))
+    if rules is not None:
+        from polysia.research import CopyRules
+        config["rules"] = CopyRules.model_validate(rules).model_dump(exclude_unset=True)
     if sizing is not None:
         from polysia.research import CopySize
         config["sizing"] = CopySize.model_validate(sizing).model_dump(exclude_unset=True)
@@ -228,7 +231,7 @@ def activate_draft(draft_id, revision, *, review, supervised=False):
     draft_id = str(UUID(str(draft_id)))
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,7302))", (draft_id,))
-        row = db.execute("SELECT revision,address,budget_usd,entry_usd,policy,name,sizing "
+        row = db.execute("SELECT revision,address,budget_usd,entry_usd,policy,name,sizing,rules "
                          "FROM discovery_drafts WHERE id=%s FOR SHARE", (draft_id,)).fetchone()
         if not row or row[0] != revision:
             raise ValueError("Draft missing or revised; reload its preview before activation")
@@ -236,8 +239,11 @@ def activate_draft(draft_id, revision, *, review, supervised=False):
                      entry_usd=format(row[3], "f"), policy=row[4], name=row[5])
         if row[6] is not None:
             draft["sizing"] = row[6]
-        if draft.get("sizing", {}).get("mode") in ("percentage", "mirror"):
-            raise ValueError("Public activity does not prove complete leader shares. Use supplied Replay.")
+        if row[7] is not None:
+            draft["rules"] = row[7]
+        from polysia.strategy_policy import supplied_only
+        if supplied_only(draft):
+            raise ValueError("Public activity lacks the required action or market evidence. Use supplied Replay.")
         action = "activate_supervised" if supervised else "activate"
         if review != review_stamp(db, action, draft):
             raise ValueError("Review this saved revision again before activation")
@@ -247,7 +253,7 @@ def activate_draft(draft_id, revision, *, review, supervised=False):
         if existing:
             return existing[0]
         run_id = create(db, leader=row[1], budget=row[2], entry=row[3], policy=row[4], source="public",
-                        start_ms=now_ms(), sizing=row[6], draft={"id": draft_id, "revision":revision, "name":row[5]})
+                        start_ms=now_ms(), sizing=row[6], rules=row[7], draft={"id": draft_id, "revision":revision, "name":row[5]})
         if supervised:
             set_subscription(db, run_id, True)
         return run_id

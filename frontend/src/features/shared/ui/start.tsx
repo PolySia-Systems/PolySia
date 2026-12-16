@@ -25,6 +25,7 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
   const [mode, setMode] = useState<Mode>("forward")
   const [chosen, select] = useState(["", ""])
   const [cash, setCash] = useState("")
+  const [weights, setWeights] = useState(["", ""])
   const [cap, setCap] = useState("")
   const [source, setSource] = useState("")
   const [window, choose] = useState("")
@@ -78,6 +79,14 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
       return warn("Choose a recorded window and two drafts following its wallet.")
     if (mode === "tape" && (!Number.isSafeInteger(Number(start)) || Number(start) <= 0))
       return warn("Use a positive start time in Unix milliseconds.")
+    const weighted = mode === "tape" && weights.some(Boolean)
+    if (
+      weighted &&
+      (a.address === b.address ||
+        !weights.every((w) => /^[0-9]{1,2}(?:\.[0-9]{1,6})?$/.test(w) && exact(w) > 0n) ||
+        exact(weights[0]) + exact(weights[1]) !== exact("100"))
+    )
+      return warn("Choose distinct leaders and two positive weights totaling 100%.")
     const base = {
       shared_account_id: crypto.randomUUID(),
       drafts: [
@@ -90,7 +99,12 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
       ? { ...base, asset_cap_usd: cap }
       : mode === "recorded"
         ? { ...base, source, window }
-        : { ...base, start_ms: Number(start), tape }
+        : {
+            ...base,
+            start_ms: Number(start),
+            tape,
+            ...(weighted && { weights: { [a.id]: weights[0], [b.id]: weights[1] } }),
+          }
     void s.review.run({ request, pair: [a, b] as Pair })
   }
   return (
@@ -224,6 +238,26 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
         )}
         {mode === "tape" && (
           <>
+            <p>
+              Optional allocation · Two different leaders can split shared cash. Leave both blank to
+              compete for the same pool. Unused slices stay separate.
+            </p>
+            <div className="flex flex-wrap gap-3">
+              {weights.map((w, i) => (
+                <Field className="min-w-32 flex-1" key={i}>
+                  <FieldLabel stacked>
+                    Member {i + 1} weight · %
+                    <Input
+                      inputMode="decimal"
+                      value={w}
+                      onChange={(e) =>
+                        setWeights(weights.map((n, j) => (j === i ? e.target.value : n)))
+                      }
+                    />
+                  </FieldLabel>
+                </Field>
+              ))}
+            </div>
             <Field>
               <FieldLabel stacked>
                 Start · Unix milliseconds
@@ -273,6 +307,11 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
             <p key={id}>
               {m.name} · revision {m.revision} · {sizeLabel(m.sizing)} ·{" "}
               {formatDecimal(m.entry_usd)} USD per entry · {id} · {m.leader}
+              {m.allocation_usd && (
+                <strong className="block">
+                  {m.weight}% · {formatDecimal(m.allocation_usd)} USD allocated including costs
+                </strong>
+              )}
             </p>
           ))}
           <p>

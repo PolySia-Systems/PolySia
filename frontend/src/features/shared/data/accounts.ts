@@ -24,7 +24,7 @@ import type {
 import { policy, ReadError } from "@/platform/transport/client"
 import { identical } from "@/platform/transport/values"
 import { alignedPeriod, verifiedExposure, verifiedStart } from "./evidence"
-import { sameAmount } from "@/domain/strategy"
+import { sameAmount, exact, unit } from "@/domain/strategy"
 export type Input = JointReviewData["body"]
 export type Account = JointReportResponse
 export type Pair = [DraftResponse, DraftResponse]
@@ -98,7 +98,14 @@ export async function preview({ request, pair }: { request: Input; pair: Pair })
           member.leader === d.address &&
           d.entry_usd === member.entry_usd &&
           d.budget_usd === member.budget_usd &&
-          identical(d.sizing,member.sizing) &&
+          identical(d.sizing, member.sizing) &&
+          identical(d.rules, member.rules) &&
+          member.weight === ("tape" in request ? request.weights?.[d.id] : undefined) &&
+          (member.weight === undefined
+            ? member.allocation_usd === undefined
+            : !!member.allocation_usd &&
+              exact(member.allocation_usd) ===
+                (((exact(request.cash) * exact(member.weight)) / unit / unit) * unit) / 100n) &&
           d.policy === member.policy
         )
       })

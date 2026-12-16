@@ -28,6 +28,7 @@ export function edit({
   entry_usd,
   policy,
   sizing,
+  rules,
   edit_base,
 }: Saved): Draft {
   return {
@@ -40,6 +41,7 @@ export function edit({
     policy,
     edit_base,
     ...(sizing && { sizing }),
+    ...(rules && { rules }),
   }
 }
 function selectRecords(w: ResearchWorkspace) {
@@ -61,7 +63,7 @@ function selectRecords(w: ResearchWorkspace) {
       })),
   }
 }
-const fields = ["name", "sizing", "budget_usd", "entry_usd", "policy", "address"] as const
+const fields = ["name", "sizing", "rules", "budget_usd", "entry_usd", "policy", "address"] as const
 export function useBuilder(request?: Target) {
   const records = useQuery({ ...workspaceQuery, select: selectRecords })
   const { preferences, wallets, drafts, links } = records.data!
@@ -80,7 +82,7 @@ export function useBuilder(request?: Target) {
   const different = current ? !sameDraftInput(current, base) : base.revision > 0
   const dirty = !sameDraftInput(input, base)
   const sizing = input.sizing
-  const fixed = !sizing || sizing.mode === "fixed"
+  const fixed = (!sizing || sizing.mode === "fixed") && !input.rules
   const validSize =
     sizing?.mode !== "percentage" ||
     (/^[0-9]{1,2}(?:\.[0-9]{1,6})?$/.test(sizing.percent ?? "") &&
@@ -186,6 +188,7 @@ export function useBuilder(request?: Target) {
         ? {
             ...blank(value),
             ...(value.sizing && { sizing: value.sizing }),
+            ...(value.rules && { rules: value.rules }),
             name: value.name.slice(0, 74) + " copy",
             address: value.address,
           }
@@ -205,6 +208,7 @@ export function useBuilder(request?: Target) {
     clearOutput()
     if (
       "sizing" in update ||
+      "rules" in update ||
       "budget_usd" in update ||
       "entry_usd" in update ||
       "policy" in update

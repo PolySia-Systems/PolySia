@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { Field, FieldLabel, FieldDescription } from "@/components/ui/field"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -18,7 +19,9 @@ export function CopySize({ state: s }: { state: BuilderState }) {
   const sizing: Sizing = s.input.sizing ?? { mode: "fixed" }
   const { mode, percent } = sizing
   const plan = s.plan && s.validSize ? { ...s.plan, sizing } : undefined
-  const result = useExample(plan)
+  const [requested, show] = useState(false)
+  const visible = requested || !!s.input.sizing
+  const result = useExample(visible ? plan : undefined)
   return (
     <div className="grid gap-3">
       <div className="flex items-start gap-3 flex-wrap">
@@ -63,7 +66,11 @@ export function CopySize({ state: s }: { state: BuilderState }) {
         role="region"
         className="bg-muted rounded-xl p-3 grid gap-2 text-sm wrap-anywhere tabular-nums"
       >
-        {!s.validSize ? (
+        {!visible ? (
+          <Button type="button" variant="outline" onClick={() => show(true)}>
+            Compare two example buys
+          </Button>
+        ) : !s.validSize ? (
           <p className="text-warning">
             Enter a positive percentage below 100 with up to six decimal places. For 100%, choose
             1:1.

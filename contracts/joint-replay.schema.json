@@ -12,6 +12,7 @@
             "revisions": {"$ref": "#/$defs/Revisions"},
             "starting_cash_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Stake"},
             "start_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+            "weights": {"type":"object","minProperties":2,"maxProperties":2,"additionalProperties":{"type":"string","pattern":"^[0-9]{1,2}([.][0-9]{1,6})?$"}},
             "events": {"$ref": "#/$defs/Tape"},
             "recorded": {"$ref": "recorded-source.schema.json#/$defs/Window"}
           },
@@ -178,6 +179,7 @@
       "properties": {
         "shares": {"$ref": "shadow-evidence.schema.json#/$defs/Units"},
         "entered_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+        "sales": {"type":"array","maxItems":64,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"$ref":"polysia.openapi.json#/components/schemas/SourceShares"}}},
         "acquired_shares": {"$ref": "shadow-evidence.schema.json#/$defs/Units"},
         "cost_basis_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
         "source_entry_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},

@@ -3,7 +3,7 @@
 from decimal import Decimal
 from uuid import UUID
 
-from polysia.strategy_policy import EXIT_ON_LATER_SALE, HOLD_TO_RESOLUTION
+from polysia.strategy_policy import EXIT_ON_LATER_SALE, HOLD_TO_RESOLUTION, protective
 from polysia.pricing import number, timestamp
 from polysia.shadow_evidence import SaleNotice, validate_replay
 
@@ -56,11 +56,14 @@ def current_book(events, asset, when):
 
 def schedule(request, members):
     claims = []
-    sale_model = any(m["policy"] == EXIT_ON_LATER_SALE for m in members.values())
+    sale_model = any(m["policy"] == EXIT_ON_LATER_SALE or protective(m.get("rules")) for m in members.values())
     for index, event in enumerate(request["events"]):
         if event["leader"] not in {m["leader"] for m in members.values()}:
             raise ValueError("Replay observation leader is outside the saved drafts")
-        if event["side"] == "BUY" or (sale_model and event["side"] == "SELL"):
+        watchers = [k for k,m in members.items() if m["leader"] == event["leader"] and protective(m.get("rules"))]
+        if event["side"] == "TICK" and watchers:
+            recipients = watchers
+        elif event["side"] == "BUY" or (sale_model and event["side"] == "SELL"):
             recipients = [key for key, m in members.items() if m["leader"] == event["leader"]]
         else:
             recipients = [""]

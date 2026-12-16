@@ -75,6 +75,7 @@ def create_schema(db):
             budget_usd numeric(10,2) NOT NULL CHECK (budget_usd > 0 AND budget_usd <= 1000000),
             entry_usd numeric(10,2) NOT NULL CHECK (entry_usd > 0 AND entry_usd <= budget_usd),
             policy text NOT NULL CHECK (policy IN ({choices})),
+            rules jsonb CHECK (jsonb_typeof(rules)='object' AND rules ? 'version' AND rules->>'version'='1'),
             sizing jsonb CHECK (jsonb_typeof(sizing)='object' AND sizing ? 'mode' AND
                 sizing->>'mode' IN ('fixed','minimum','percentage','mirror')),
             updated_at timestamptz NOT NULL DEFAULT now()
@@ -128,15 +129,14 @@ def saved_selections(db):
 
 
 DRAFT_SELECT = """
-    SELECT id::text AS id,revision,address,name,entry_usd::text AS entry_usd,budget_usd::text AS budget_usd,policy,sizing
+    SELECT id::text AS id,revision,address,name,entry_usd::text AS entry_usd,budget_usd::text AS budget_usd,policy,sizing,rules
     FROM discovery_drafts
 """
 
 
 def persisted_draft(instance, draft):
     from polysia.shadow_store import instance_stamp
-    if draft.get('sizing') is None:
-        draft = {k:v for k,v in draft.items() if k != 'sizing'}
+    draft = {k:v for k,v in draft.items() if v is not None}
     saved = with_preview(draft)
     saved["edit_base"] = instance_stamp(instance, "edit", draft["id"], [draft["revision"], saved["terms_id"]])
     return saved
@@ -308,7 +308,7 @@ def save_draft(draft, *, review):
     from polysia.shadow_store import database_instance
     model = DraftEdit if draft["revision"] else DraftCreate
     draft = model.model_validate(draft).model_dump(exclude_unset=True)
-    params = dict(draft, sizing=Jsonb(draft['sizing']) if 'sizing' in draft else None)
+    params = dict(draft, **{k:Jsonb(draft[k]) if k in draft else None for k in ("sizing","rules")})
     with connect() as db:
         if review != review_stamp(db, "save", draft):
             raise WorkspaceError(Failure.INVALID, "Review the current preview before saving.", "preview_changed")
@@ -317,15 +317,15 @@ def save_draft(draft, *, review):
             raise WorkspaceError(Failure.INVALID, "Save this trader to your workspace before saving the draft.")
         if draft["revision"] == 0:
             result = db.execute("""
-                INSERT INTO discovery_drafts(id,revision,address,name,budget_usd,entry_usd,policy,sizing)
-                VALUES (%(id)s,1,%(address)s,%(name)s,%(budget_usd)s,%(entry_usd)s,%(policy)s,%(sizing)s)
+                INSERT INTO discovery_drafts(id,revision,address,name,budget_usd,entry_usd,policy,sizing,rules)
+                VALUES (%(id)s,1,%(address)s,%(name)s,%(budget_usd)s,%(entry_usd)s,%(policy)s,%(sizing)s,%(rules)s)
                 ON CONFLICT (id) DO NOTHING RETURNING revision
             """, params)
         else:
             result = db.execute("""
                 UPDATE discovery_drafts SET revision=revision+1, address=%(address)s,
                     name=%(name)s, budget_usd=%(budget_usd)s, entry_usd=%(entry_usd)s,
-                    policy=%(policy)s, sizing=%(sizing)s, updated_at=now()
+                    policy=%(policy)s, sizing=%(sizing)s, rules=%(rules)s, updated_at=now()
                 WHERE id=%(id)s AND revision=%(revision)s
                 RETURNING revision
             """, params)

@@ -1214,6 +1214,211 @@
         "title": "ControlReceipt",
         "type": "object"
       },
+      "CopyRules": {
+        "additionalProperties": false,
+        "properties": {
+          "account_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Account Usd",
+            "type": "string"
+          },
+          "adverse_cents": {
+            "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
+            "title": "Adverse Cents",
+            "type": "string"
+          },
+          "age_seconds": {
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Age Seconds",
+            "type": "integer"
+          },
+          "clock": {
+            "enum": [
+              "recorded",
+              "execution"
+            ],
+            "title": "Clock",
+            "type": "string"
+          },
+          "condition_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Condition Usd",
+            "type": "string"
+          },
+          "conditions": {
+            "items": {
+              "pattern": "^0x[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Conditions",
+            "type": "array"
+          },
+          "exclude_conditions": {
+            "items": {
+              "pattern": "^0x[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Exclude Conditions",
+            "type": "array"
+          },
+          "exclude_outcomes": {
+            "items": {
+              "pattern": "^[0-9]{1,78}$",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Exclude Outcomes",
+            "type": "array"
+          },
+          "exclude_tags": {
+            "items": {
+              "pattern": "^[1-9][0-9]{0,30}$",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Exclude Tags",
+            "type": "array"
+          },
+          "first_seconds": {
+            "maximum": 31536000.0,
+            "minimum": 1.0,
+            "title": "First Seconds",
+            "type": "integer"
+          },
+          "fraction_sold": {
+            "title": "Fraction Sold",
+            "type": "boolean"
+          },
+          "last_seconds": {
+            "maximum": 31536000.0,
+            "minimum": 1.0,
+            "title": "Last Seconds",
+            "type": "integer"
+          },
+          "max_entries": {
+            "maximum": 64.0,
+            "minimum": 1.0,
+            "title": "Max Entries",
+            "type": "integer"
+          },
+          "max_markets": {
+            "maximum": 64.0,
+            "minimum": 1.0,
+            "title": "Max Markets",
+            "type": "integer"
+          },
+          "order_min_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Order Min Usd",
+            "type": "string"
+          },
+          "outcome_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Outcome Usd",
+            "type": "string"
+          },
+          "outcomes": {
+            "items": {
+              "pattern": "^[0-9]{1,78}$",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Outcomes",
+            "type": "array"
+          },
+          "price_max": {
+            "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
+            "title": "Price Max",
+            "type": "string"
+          },
+          "price_min": {
+            "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
+            "title": "Price Min",
+            "type": "string"
+          },
+          "repeat": {
+            "title": "Repeat",
+            "type": "boolean"
+          },
+          "run_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Run Usd",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "all",
+              "selected"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "sell_floor": {
+            "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
+            "title": "Sell Floor",
+            "type": "string"
+          },
+          "slippage_cents": {
+            "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
+            "title": "Slippage Cents",
+            "type": "string"
+          },
+          "source_min_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Source Min Usd",
+            "type": "string"
+          },
+          "stop_loss": {
+            "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
+            "title": "Stop Loss",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "pattern": "^[1-9][0-9]{0,30}$",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Tags",
+            "type": "array"
+          },
+          "take_profit": {
+            "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
+            "title": "Take Profit",
+            "type": "string"
+          },
+          "version": {
+            "const": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "windows": {
+            "items": {
+              "$ref": "#/components/schemas/EntryRange"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Windows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "version",
+          "scope",
+          "clock"
+        ],
+        "title": "CopyRules",
+        "type": "object"
+      },
       "CopySize": {
         "additionalProperties": false,
         "properties": {
@@ -1315,6 +1520,9 @@
             "minimum": 0.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/CopyRules"
           },
           "sizing": {
             "$ref": "#/components/schemas/CopySize"
@@ -1792,6 +2000,9 @@
             "title": "Revision",
             "type": "integer"
           },
+          "rules": {
+            "$ref": "#/components/schemas/CopyRules"
+          },
           "sizing": {
             "$ref": "#/components/schemas/CopySize"
           }
@@ -1855,6 +2066,9 @@
             "exclusiveMinimum": 0.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/CopyRules"
           },
           "sizing": {
             "$ref": "#/components/schemas/CopySize"
@@ -1990,6 +2204,9 @@
             "exclusiveMinimum": 0.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/CopyRules"
           },
           "sizing": {
             "$ref": "#/components/schemas/CopySize"
@@ -2187,6 +2404,27 @@
         "title": "EntryIllustration",
         "type": "object"
       },
+      "EntryRange": {
+        "additionalProperties": false,
+        "properties": {
+          "lower": {
+            "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
+            "title": "Lower",
+            "type": "string"
+          },
+          "upper": {
+            "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
+            "title": "Upper",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lower",
+          "upper"
+        ],
+        "title": "EntryRange",
+        "type": "object"
+      },
       "EventExposure": {
         "additionalProperties": false,
         "properties": {
@@ -2321,6 +2559,31 @@
           "current"
         ],
         "title": "ForwardReceipt",
+        "type": "object"
+      },
+      "Fragment": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/SourceId"
+          },
+          "price": {
+            "$ref": "#/components/schemas/SourcePrice"
+          },
+          "shares": {
+            "$ref": "#/components/schemas/SourceShares"
+          },
+          "source_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          }
+        },
+        "required": [
+          "id",
+          "source_ms",
+          "shares",
+          "price"
+        ],
+        "title": "Fragment",
         "type": "object"
       },
       "FrozenReplay": {
@@ -2518,6 +2781,14 @@
             "title": "Book Issue",
             "type": "string"
           },
+          "clock": {
+            "enum": [
+              "recorded",
+              "execution"
+            ],
+            "title": "Clock",
+            "type": "string"
+          },
           "condition": {
             "anyOf": [
               {
@@ -2538,6 +2809,9 @@
           },
           "leader": {
             "$ref": "#/components/schemas/LeaderAddress"
+          },
+          "market": {
+            "$ref": "#/components/schemas/MarketInterval"
           },
           "outcome_index": {
             "anyOf": [
@@ -2588,6 +2862,21 @@
           },
           "source_ms": {
             "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "source_until_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Tags",
+            "type": "array"
+          },
+          "tags_complete": {
+            "title": "Tags Complete",
+            "type": "boolean"
           },
           "transaction": {
             "anyOf": [
@@ -2967,9 +3256,75 @@
         "title": "Market",
         "type": "object"
       },
+      "MarketInterval": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "enum": [
+              "fixed",
+              "variable"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "condition": {
+            "title": "Condition",
+            "type": "string"
+          },
+          "cycle": {
+            "$ref": "#/components/schemas/SourceId"
+          },
+          "end_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "known_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/SourceId"
+          },
+          "start_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "suspended",
+              "closed",
+              "cancel_only",
+              "post_only",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "verified": {
+            "title": "Verified",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "condition",
+          "revision",
+          "cycle",
+          "basis",
+          "status",
+          "start_ms",
+          "end_ms",
+          "known_ms",
+          "verified"
+        ],
+        "title": "MarketInterval",
+        "type": "object"
+      },
       "Member": {
         "additionalProperties": false,
         "properties": {
+          "allocation_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Allocation Usd",
+            "type": "string"
+          },
           "budget_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Budget Usd",
@@ -3005,8 +3360,16 @@
             "title": "Revision",
             "type": "integer"
           },
+          "rules": {
+            "$ref": "#/components/schemas/CopyRules"
+          },
           "sizing": {
             "$ref": "#/components/schemas/CopySize"
+          },
+          "weight": {
+            "pattern": "^[0-9]{1,2}(?:\\.[0-9]{1,6})?$",
+            "title": "Weight",
+            "type": "string"
           }
         },
         "required": [
@@ -3388,6 +3751,9 @@
             "maximum": 2147483647.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/CopyRules"
           },
           "sizing": {
             "$ref": "#/components/schemas/CopySize"
@@ -4521,6 +4887,17 @@
             },
             "description": "Replay observations encoded as JSON. UTF-8 limit 256 KiB.",
             "type": "string"
+          },
+          "weights": {
+            "additionalProperties": {
+              "pattern": "^[0-9]{1,2}(?:\\.[0-9]{1,6})?$",
+              "type": "string"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Weights",
+            "type": "object"
           }
         },
         "required": [
@@ -5069,6 +5446,17 @@
             },
             "description": "Replay observations encoded as JSON. UTF-8 limit 256 KiB.",
             "type": "string"
+          },
+          "weights": {
+            "additionalProperties": {
+              "pattern": "^[0-9]{1,2}(?:\\.[0-9]{1,6})?$",
+              "type": "string"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Weights",
+            "type": "object"
           }
         },
         "required": [
@@ -5185,6 +5573,14 @@
             "title": "Book Issue",
             "type": "string"
           },
+          "clock": {
+            "enum": [
+              "recorded",
+              "execution"
+            ],
+            "title": "Clock",
+            "type": "string"
+          },
           "condition": {
             "anyOf": [
               {
@@ -5205,6 +5601,9 @@
           },
           "leader": {
             "$ref": "#/components/schemas/LeaderAddress"
+          },
+          "market": {
+            "$ref": "#/components/schemas/MarketInterval"
           },
           "outcome_index": {
             "anyOf": [
@@ -5250,6 +5649,21 @@
           },
           "source_ms": {
             "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "source_until_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Tags",
+            "type": "array"
+          },
+          "tags_complete": {
+            "title": "Tags Complete",
+            "type": "boolean"
           },
           "transaction": {
             "anyOf": [
@@ -5913,6 +6327,14 @@
             "title": "Book Issue",
             "type": "string"
           },
+          "clock": {
+            "enum": [
+              "recorded",
+              "execution"
+            ],
+            "title": "Clock",
+            "type": "string"
+          },
           "condition": {
             "anyOf": [
               {
@@ -5933,6 +6355,9 @@
           },
           "leader": {
             "$ref": "#/components/schemas/LeaderAddress"
+          },
+          "market": {
+            "$ref": "#/components/schemas/MarketInterval"
           },
           "outcome_index": {
             "anyOf": [
@@ -5981,6 +6406,21 @@
           },
           "source_ms": {
             "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "source_until_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Tags",
+            "type": "array"
+          },
+          "tags_complete": {
+            "title": "Tags Complete",
+            "type": "boolean"
           },
           "transaction": {
             "anyOf": [
@@ -6058,6 +6498,14 @@
             "title": "Book Issue",
             "type": "string"
           },
+          "clock": {
+            "enum": [
+              "recorded",
+              "execution"
+            ],
+            "title": "Clock",
+            "type": "string"
+          },
           "condition": {
             "anyOf": [
               {
@@ -6082,6 +6530,9 @@
           "lifecycle": {
             "title": "Lifecycle",
             "type": "string"
+          },
+          "market": {
+            "$ref": "#/components/schemas/MarketInterval"
           },
           "outcome_index": {
             "anyOf": [
@@ -6144,6 +6595,21 @@
           "source_ms": {
             "$ref": "#/components/schemas/ReceiptTime"
           },
+          "source_until_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Tags",
+            "type": "array"
+          },
+          "tags_complete": {
+            "title": "Tags Complete",
+            "type": "boolean"
+          },
           "transaction": {
             "anyOf": [
               {
@@ -6193,6 +6659,9 @@
           "asset": {
             "$ref": "#/components/schemas/OutcomeAsset"
           },
+          "before_shares": {
+            "$ref": "#/components/schemas/SourceShares"
+          },
           "book": {
             "anyOf": [
               {
@@ -6208,6 +6677,18 @@
             "title": "Book Issue",
             "type": "string"
           },
+          "clock": {
+            "enum": [
+              "recorded",
+              "execution"
+            ],
+            "title": "Clock",
+            "type": "string"
+          },
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
           "condition": {
             "anyOf": [
               {
@@ -6219,6 +6700,10 @@
             ],
             "title": "Condition"
           },
+          "contiguous": {
+            "title": "Contiguous",
+            "type": "boolean"
+          },
           "detail": {
             "title": "Detail",
             "type": "string"
@@ -6228,11 +6713,23 @@
             "title": "Event Id",
             "type": "string"
           },
+          "fragments": {
+            "items": {
+              "$ref": "#/components/schemas/Fragment"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Fragments",
+            "type": "array"
+          },
           "id": {
             "$ref": "#/components/schemas/SourceId"
           },
           "leader": {
             "$ref": "#/components/schemas/LeaderAddress"
+          },
+          "market": {
+            "$ref": "#/components/schemas/MarketInterval"
           },
           "outcome_index": {
             "anyOf": [
@@ -6281,6 +6778,21 @@
           },
           "source_ms": {
             "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "source_until_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Tags",
+            "type": "array"
+          },
+          "tags_complete": {
+            "title": "Tags Complete",
+            "type": "boolean"
           },
           "transaction": {
             "anyOf": [
@@ -7382,6 +7894,14 @@
             "title": "Book Issue",
             "type": "string"
           },
+          "clock": {
+            "enum": [
+              "recorded",
+              "execution"
+            ],
+            "title": "Clock",
+            "type": "string"
+          },
           "condition": {
             "anyOf": [
               {
@@ -7402,6 +7922,9 @@
           },
           "leader": {
             "$ref": "#/components/schemas/LeaderAddress"
+          },
+          "market": {
+            "$ref": "#/components/schemas/MarketInterval"
           },
           "outcome_index": {
             "anyOf": [
@@ -7447,6 +7970,21 @@
           },
           "source_ms": {
             "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "source_until_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Tags",
+            "type": "array"
+          },
+          "tags_complete": {
+            "title": "Tags Complete",
+            "type": "boolean"
           },
           "transaction": {
             "anyOf": [

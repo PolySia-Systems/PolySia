@@ -7,6 +7,7 @@ import { Card } from "@/components/ui/card"
 import { Field, FieldGroup, FieldLabel, FieldDescription } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { ChoiceMenu } from "@/components/controls"
+import { StrategyRules } from "./rules"
 import { CopySize } from "./copy-size"
 import { policies } from "@/domain/strategy"
 import { MetricValue, QuoteCost } from "@/financial/values"
@@ -99,7 +100,15 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                 options={policies}
                 value={input.policy}
                 disabled={s.locked}
-                onChange={(policy) => s.change({ policy })}
+                onChange={(policy) =>
+                  s.change({
+                    policy,
+                    ...(input.rules &&
+                      policy === "hold_to_resolution" && {
+                        rules: { ...input.rules, fraction_sold: false },
+                      }),
+                  })
+                }
               />
               <FieldDescription id="plan-note">
                 {input.revision
@@ -112,6 +121,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                 Editing here leaves preferences unchanged.
               </FieldDescription>
             </Field>
+            <StrategyRules state={s} />
             {!s.plan && (
               <Alert id="budget-error">
                 Use 0.01 to 1,000,000 USD with up to two decimals. The entry allowance must fit
@@ -129,7 +139,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
               <p className="text-muted-foreground text-caption">
                 {s.fixed
                   ? "An assessment records a sample. No cash is reserved."
-                  : "Recent-buy assessment supports fixed amounts only."}
+                  : "Recent-buy assessment supports simple fixed amounts only."}
               </p>
             </div>
           </FieldGroup>

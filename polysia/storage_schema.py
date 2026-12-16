@@ -2,7 +2,7 @@
 
 from polysia.strategy_policy import EXIT_POLICIES
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 STRATEGY_CONSTRAINT = f"""
 EXISTS (SELECT FROM pg_constraint
@@ -25,7 +25,7 @@ REQUIRED_COLUMNS = {
                                    observed_at="timestamp with time zone", evidence="jsonb"),
     "discovery_drafts": dict(id="uuid", revision="integer", address="text", name="text",
                              budget_usd="numeric(10,2)", entry_usd="numeric(10,2)",
-                             policy="text", sizing="jsonb", updated_at="timestamp with time zone"),
+                             policy="text", sizing="jsonb", rules="jsonb", updated_at="timestamp with time zone"),
     "draft_receipts": dict(draft_id="uuid", revision="integer", reference="text", terms_id="text",
                            recorded_at="timestamp with time zone"),
     "discovery_settings": dict(singleton="boolean", period="text", revision="integer", preferences="jsonb"),

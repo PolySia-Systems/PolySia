@@ -105,11 +105,96 @@ class CopySize(Strict):
         return self
 
 
+DecimalInput = Annotated[str, Field(pattern=r"^[0-9]{1,3}(?:\.[0-9]{1,6})?$")]
+Tag = Annotated[str, Field(pattern="^[1-9][0-9]{0,30}$")]
+Condition = Annotated[str, Field(pattern="^0x[0-9a-f]{64}$")]
+Outcome = Annotated[str, Field(pattern="^[0-9]{1,78}$")]
+Tags = Annotated[list[Tag], Field(min_length=1, max_length=32)]
+Markets = Annotated[list[Condition], Field(min_length=1, max_length=32)]
+Outcomes = Annotated[list[Outcome], Field(min_length=1, max_length=32)]
+
+
+class EntryRange(Strict):
+    lower: DecimalInput
+    upper: DecimalInput
+
+
+class CopyRules(Strict):
+    version: Literal[1]
+    scope: Literal["all", "selected"]
+    clock: Literal["recorded", "execution"]
+    tags: Tags = None
+    exclude_tags: Tags = None
+    conditions: Markets = None
+    exclude_conditions: Markets = None
+    outcomes: Outcomes = None
+    exclude_outcomes: Outcomes = None
+    windows: Annotated[list[EntryRange], Field(min_length=1, max_length=8)] = None
+    first_seconds: Annotated[int, Field(ge=1, le=31536000)] = None
+    last_seconds: Annotated[int, Field(ge=1, le=31536000)] = None
+    age_seconds: Annotated[int, Field(ge=1, le=30)] = None
+    repeat: bool = None
+    source_min_usd: Money = None
+    order_min_usd: Money = None
+    price_min: DecimalInput = None
+    price_max: DecimalInput = None
+    adverse_cents: DecimalInput = None
+    slippage_cents: DecimalInput = None
+    max_markets: Annotated[int, Field(ge=1, le=64)] = None
+    max_entries: Annotated[int, Field(ge=1, le=64)] = None
+    outcome_usd: Money = None
+    condition_usd: Money = None
+    account_usd: Money = None
+    run_usd: Money = None
+    fraction_sold: bool = None
+    stop_loss: DecimalInput = None
+    take_profit: DecimalInput = None
+    sell_floor: DecimalInput = None
+
+    @model_validator(mode="after")
+    def consistent(self):
+        from polysia.strategy_policy import ranges
+        if self.windows:
+            ranges([v.model_dump() for v in self.windows])
+        if (self.scope == "selected") != bool(self.tags or self.conditions or self.outcomes):
+            raise ValueError("Choose all markets or include a verified tag, condition or outcome.")
+        for group in ("tags","conditions","outcomes"):
+            included, excluded = getattr(self,group) or [], getattr(self,"exclude_"+group) or []
+            if len(set(included + excluded)) != len(included + excluded):
+                raise ValueError("Remove duplicate or conflicting market IDs.")
+        if not 0 <= Decimal(self.price_min or "0") <= Decimal(self.price_max or "1") <= 1:
+            raise ValueError("Choose an ordered inclusive price interval.")
+        if Decimal(self.price_max or "1") == 0 or Decimal(self.price_min or "0") == 1:
+            raise ValueError("Entry band contains no tradable price.")
+        if any(Decimal(value or "0") > 100 for value in (self.adverse_cents,self.slippage_cents)):
+            raise ValueError("Price allowances are cents per share.")
+        if any(value is not None and not 0 < Decimal(value) < 100
+               for value in (self.stop_loss, self.take_profit)):
+            raise ValueError("Choose a positive trigger below 100 percent.")
+        if self.stop_loss or self.take_profit:
+            if self.sell_floor is None or not 0 < Decimal(self.sell_floor) < 1:
+                raise ValueError("Protective exits require a sell floor.")
+        elif self.sell_floor is not None:
+            raise ValueError("Select a protective trigger before setting its floor.")
+        return self
+
+
 class EntryExample(Allocation):
     sizing: CopySize
 
 
 class DraftInput(Allocation):
+    rules: CopyRules = None
+
+    @model_validator(mode="after")
+    def check_rules(self):
+        if self.rules:
+            if self.rules.fraction_sold and self.policy != EXIT_ON_LATER_SALE:
+                raise ValueError("Choose later sales to follow the fraction sold.")
+            if Decimal(self.rules.order_min_usd or "0") > Decimal(self.entry_usd):
+                raise ValueError("The order floor exceeds the entry ceiling.")
+        return self
+
     sizing: CopySize = None
     id: Identifier
     revision: Revision

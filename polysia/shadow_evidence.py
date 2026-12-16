@@ -119,6 +119,25 @@ class EmptyBook(NoBid, NoAsk):
 type ShadowBook = TwoSidedBook | BidOnlyBook | AskOnlyBook | EmptyBook
 
 
+class MarketInterval(BaseModel, strict=True, extra="forbid"):
+    condition: str
+    revision: SourceId
+    cycle: SourceId
+    basis: Literal["fixed","variable"]
+    status: Literal["open","suspended","closed","cancel_only","post_only","unknown"]
+    start_ms: ReceiptTime
+    end_ms: ReceiptTime
+    known_ms: ReceiptTime
+    verified: bool
+
+
+class Fragment(BaseModel, strict=True, extra="forbid"):
+    id: SourceId
+    source_ms: ReceiptTime
+    shares: SourceShares
+    price: SourcePrice
+
+
 class Delivery(BaseModel, strict=True, extra="forbid", hide_input_in_errors=True):
     id: SourceId
     asset: OutcomeAsset
@@ -126,6 +145,11 @@ class Delivery(BaseModel, strict=True, extra="forbid", hide_input_in_errors=True
     source_ms: ReceiptTime
     received_ms: ReceiptTime
     activity_arrival_ms: ReceiptTime = None
+    source_until_ms: ReceiptTime = None
+    clock: Literal["recorded","execution"] = None
+    tags: Annotated[list[str],Field(max_length=64)] = None
+    tags_complete: bool = None
+    market: MarketInterval = None
     transaction: str | None = None
     condition: str | None = None
     outcome_index: Annotated[int, Field(ge=0)] | None = None
@@ -142,6 +166,10 @@ class Delivery(BaseModel, strict=True, extra="forbid", hide_input_in_errors=True
 class SourceTrade(Delivery):
     """Complete leader trade required for a purchase or a later-sale strategy."""
 
+    complete: bool = None
+    fragments: Annotated[list[Fragment],Field(min_length=1,max_length=64)] = None
+    before_shares: SourceShares = None
+    contiguous: bool = None
     event_id: Annotated[str, Field(pattern=r"^[1-9][0-9]{0,30}$")] = None
     side: Literal["BUY", "SELL"]
     price: SourcePrice

@@ -54,7 +54,12 @@ export function ActivationReview({
   }
   if (step.kind === "live")
     return (
-      <Card as="section" onKeyDown={onKeyDown} aria-label="Live review" className="p-5 grid gap-3 text-sm wrap-anywhere">
+      <Card
+        as="section"
+        onKeyDown={onKeyDown}
+        aria-label="Live review"
+        className="p-5 grid gap-3 text-sm wrap-anywhere"
+      >
         <p className="text-warning font-medium">Live disabled · No trading account</p>
         <h2>
           {saved.name} · Revision {saved.revision}
@@ -73,7 +78,8 @@ export function ActivationReview({
         <code>{saved.id}</code>
       </Card>
     )
-  const supplied = saved.sizing?.mode === "percentage" || saved.sizing?.mode === "mirror"
+  const supplied =
+    !!saved.rules || saved.sizing?.mode === "percentage" || saved.sizing?.mode === "mirror"
   return (
     <Card as="section" aria-label="Shadow review" className="p-5 grid gap-3 text-sm wrap-anywhere">
       <p className="text-primary font-medium">Independent Shadow · Simulation only</p>
@@ -109,8 +115,8 @@ export function ActivationReview({
           <Terms draft={saved} />
           {supplied ? (
             <Alert>
-              Public activity cannot verify a complete leader purchase. Use supplied Replay with
-              complete actions. No monitoring started.
+              Public activity cannot verify all required action and market facts. Use supplied
+              Replay with complete actions. No monitoring started.
             </Alert>
           ) : (
             <p>

@@ -35,6 +35,8 @@ def rules(policy):
 def terms(draft):
     sizing = draft.get("sizing")
     extension = {"sizing": sizing, "sizing_version": 1} if sizing else {}
+    if draft.get("rules"):
+        extension["rules"] = draft["rules"]
     return dict(extension, **rules(draft["policy"]), name=draft["name"], address=draft["address"],
                 budget_usd=draft["budget_usd"], entry_usd=draft["entry_usd"])
 
@@ -76,6 +78,12 @@ def with_preview(draft):
         "percentage": f"Target {sizing.get('percent')}% of verified leader shares, rounded down.",
         "mirror": "Target exactly the leader's shares. Actual fills may differ.",
     }[sizing["mode"]]
+    options = draft.get("rules",{})
+    frequency = "eligible" if options.get("repeat") else "first eligible"
+    adverse = options.get("adverse_cents","0")
+    slip = options.get("slippage_cents","0")
+    delay = options.get("age_seconds",facts["max_delay_ms"] // 1000)
+    exit_rule = ("Request the verified fraction sold." if options.get("fraction_sold") else EXIT_RULES[policy])
     capacity = ""
     if policy == EXIT_ON_LATER_SALE:
         limits = facts["sale_limits"]
@@ -92,12 +100,12 @@ def with_preview(draft):
         terms_id=terms_id(draft),
         preview=(
             f"{draft['name']} follows {draft['address']} in Predictions. "
-            f"{size_rule} Plan up to ${draft['entry_usd']} per first eligible buy in each outcome, "
+            f"{size_rule} Plan up to ${draft['entry_usd']} per {frequency} buy in each outcome, "
             f"within a total simulated budget of ${draft['budget_usd']} including costs. "
             f"Model a {pricing.FEE_RATE * 100:g}% fee on gross value, rounded up to {facts['fee_increment']} USD. "
-            f"Allow no worse price than the trader and at most {facts['max_delay_ms'] // 1000} seconds of delay. "
-            "Skip repeats and entries that cannot fit the remaining budget or market minimum. "
-            f"{EXIT_RULES[policy]} {capacity}The entire allocated stake is at risk. "
+            f"Allow {adverse} cents per share against the trader and {slip} cents from the executable quote. "
+            f"Maximum delay {delay} seconds. Skip entries outside the remaining budget or market minimum. "
+            f"{exit_rule} {capacity}The entire allocated stake is at risk. "
             "No account is attached to this draft. Saving it cannot start or change a simulation."
         ),
     )

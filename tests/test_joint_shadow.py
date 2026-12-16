@@ -340,6 +340,74 @@ class JointReplay(unittest.TestCase):
             self.assertEqual(joint.report(run),committed)
             self.assertEqual(post(dict(posting,step_id=str(uuid4()))).status_code,409)
 
+    def test_weighted_timed_repeat_and_fraction_follow_the_reviewed_action(self):
+        from tests.test_strategy_policy import RULE, window
+        strategy = dict(RULE,windows=[window(80,100)],repeat=True,fraction_sold=True,max_entries=2)
+        members = []
+        for leader,entry in ((A,"7.00"),(B,"20.01")):
+            key = str(uuid4())
+            save_selection(dict(address=leader,name="Weighted leader"))
+            save_draft(dict(id=key,revision=0,name="Timed allocation",address=leader,entry_usd=entry,
+                            budget_usd="50.00",policy="exit_on_later_sale",
+                            **(dict(rules=strategy,sizing=dict(mode="mirror")) if leader==A else {})))
+            members.append((key,1))
+        left,right = [row[0] for row in members]
+        weights = {left:"60",right:"40"}
+        condition = "0x"+"7"*64
+        market = dict(condition=condition, cycle="12UTC", revision="fixed-1", start_ms=START,
+                      end_ms=START+300000, status="open", basis="fixed", verified=True, known_ms=START)
+        def event(ref,t, **patch):
+            row = observation(ref,received=t+5,source_ms=START+t,clock="recorded",asset="8090",
+                              condition=condition,outcome_index=1,market=market,shares="6")
+            row["book"].update(ask_size="50",bid_size="50")
+            row.update(patch)
+            return row
+        buy = event("buy",240000)
+        sale = event("sale",301000,side="SELL",shares="25",price="0.49",before_shares="100",contiguous=True)
+        tape = [event("early",239000),buy,buy,event("over",241000,leader=B),
+                event("add",242000),event("third",243000),sale]
+        run = reviewed(joint.create,uuid4(),members,"50",START,tape,weights=weights)
+        self.assertEqual(joint.report(run)["config"]["members"][left]["allocation_usd"],"30.00")
+        self.assertIn("window",joint.advance(run))
+        self.assertEqual(joint.advance(run),"approved")
+        self.assertEqual(reviewed(joint.create,run,members,"50",START,tape,weights=weights),run)
+        result = self.complete(run)
+        state = result["state"]
+        self.assertEqual(state["members"][right]["available_usd"],"20.00")
+        self.assertEqual(D(state["members"][left]["lots"]["8090"]["shares"]),D(9))
+        self.assertEqual([(r["order"]["side"],D(r["order"]["size"])) for r in state["journal"]
+                          if r["kind"]=="matched"],[("BUY",6),("BUY",6),("SELL",3)])
+        self.assertIn("run entry limit reached",[row["kind"] for row in state["journal"]])
+        self.assertEqual(joint.report(run),result)
+
+    def test_protective_sale_persists_across_pause_and_gap(self):
+        from tests.test_strategy_policy import RULE
+        members = []
+        for leader in (A,B):
+            key = str(uuid4())
+            save_selection(dict(address=leader,name="Protected leader"))
+            save_draft(dict(id=key,revision=0,name="Protect",address=leader,entry_usd="5.00",
+                            budget_usd="10.00",policy="hold_to_resolution",
+                            rules=dict(RULE,stop_loss="10",take_profit="20",sell_floor="0.35")))
+            members.append((key,1))
+        market = dict(condition="0x"+"4"*64,outcome_index=0)
+        buy = observation(**market)
+        def tick(ref,at,bid):
+            row = observation(ref,received=at,side="TICK",**market)
+            row["book"].update(bid=bid)
+            return row
+        run = reviewed(joint.create,uuid4(),members,"10",START,[buy,tick("gap",500,"0.31"),tick("stop",600,"0.44")])
+        self.assertEqual(joint.advance(run),"approved")
+        self.assertEqual(joint.advance(run),"matched")
+        key = members[0][0]
+        joint.control(run,"pause",key,expected=joint.report(run)["version"])
+        self.assertIn("guard",joint.advance(run))
+        self.assertEqual(joint.advance(run),"approved")
+        self.assertEqual(joint.report(run)["state"]["pending"]["order"]["side"],"SELL")
+        done = self.complete(run)["state"]
+        self.assertEqual(D(done["members"][key]["lots"]["YES01"]["shares"]),0)
+        self.assertTrue(done["members"][key]["paused"])
+
     def test_partial_buy_depletes_depth_and_restarted_sale_reconciles(self):
         members = self.drafts(policies=("exit_on_later_sale",) * 2, entry="5.00")
         market = dict(condition="0x" + "3" * 64, outcome_index=1)

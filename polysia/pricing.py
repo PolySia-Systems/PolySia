@@ -5,6 +5,7 @@ from decimal import Decimal, ROUND_CEILING, ROUND_DOWN
 from enum import Enum
 import re
 
+from polysia.strategy_policy import price_bound
 from polysia.public_identity import decimal_text
 
 D = Decimal
@@ -58,7 +59,7 @@ def timestamp(value):
     return value
 
 
-def executable_price(event, book, *, one_sided):
+def executable_price(event, book, *, one_sided, rules=None, protective=False):
     side, when = event["side"], event["received_ms"]
     if not book or not (
         event["source_ms"] <= book["received_ms"] <= when
@@ -89,6 +90,18 @@ def executable_price(event, book, *, one_sided):
         return None, PriceIssue.ASK if executable == "ask" else PriceIssue.BID
     if one_sided and when - book["source_ms"] > MAX_DELAY_MS:
         return None, PriceIssue.STALE
+    if rules or event.get("fragments") or "complete" in event:
+        rules = rules or {}
+        reference = prices[executable]
+        if side == "BUY" and not D(rules.get("price_min","0")) <= reference <= D(rules.get("price_max","1")):
+            return None, "follower ask outside inclusive entry band"
+        try:
+            bound = price_bound(rules, event, reference, tick, protective=protective)
+        except ValueError as exc:
+            return None, str(exc)
+        if side == "BUY" and bound < reference or side == "SELL" and bound > reference:
+            return None, "executable price outside reviewed guard"
+        return (min(bound, 1-tick) if side == "BUY" else max(tick,bound)), None
     leader_px = number(event["price"], maximum=D(1))
     limit = prices[executable]
     if (side == "BUY" and limit > leader_px) or (side == "SELL" and limit < leader_px):

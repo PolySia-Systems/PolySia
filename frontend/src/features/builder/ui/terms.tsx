@@ -1,4 +1,5 @@
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
+import { RuleSummary } from "./rules"
 import { formatDecimal } from "@/financial/decimal"
 import { reviewRules, sizeLabel } from "@/domain/strategy"
 import type { Draft } from "@/domain/strategy"
@@ -12,21 +13,27 @@ export function Terms({ draft }: { draft: Draft }) {
         {draft.name} · Predictions · <bdi>{draft.address}</bdi>
       </p>
       <p>
-        {sizeLabel(draft.sizing)} · Up to {formatDecimal(draft.entry_usd)} simulated USD per first eligible buy in each outcome,
-        within {formatDecimal(draft.budget_usd)} simulated USD including costs. The full stake is at
-        risk.
+        {sizeLabel(draft.sizing)} · Up to {formatDecimal(draft.entry_usd)} simulated USD per{" "}
+        {draft.rules?.repeat ? "eligible" : "first eligible"} buy in each outcome, within{" "}
+        {formatDecimal(draft.budget_usd)} simulated USD including costs. The full stake is at risk.
       </p>
       <p>
         Fee {Number(rule.fee_rate) * 100}% of gross value rounded up to{" "}
-        {formatDecimal(rule.fee_increment)} USD. No worse price than the trader. Maximum delay{" "}
-        {rule.max_delay_ms / 1000} seconds. Skip repeats and buys below the market minimum or above
-        available cash.
+        {formatDecimal(rule.fee_increment)} USD.{" "}
+        {draft.rules?.adverse_cents
+          ? "Adverse movement capped separately."
+          : "No worse price than the trader."}{" "}
+        Maximum delay {draft.rules?.age_seconds ?? rule.max_delay_ms / 1000} seconds. Skip buys
+        below the market minimum or above available cash.
       </p>
       <p>
-        {limits
-          ? "Request an exit on a strictly later, fresh sale by this trader in the same outcome. Ties cannot trigger a fill. Unfilled shares stay exposed."
-          : "Hold positions through resolution."}
+        {draft.rules?.fraction_sold
+          ? "Follow the verified fraction sold. Unknown prior inventory blocks a sale."
+          : limits
+            ? "Request an exit on a strictly later, fresh sale by this trader in the same outcome. Ties cannot trigger a fill. Unfilled shares stay exposed."
+            : "Hold positions through resolution."}
       </p>
+      <RuleSummary value={draft.rules} />
       <Collapsible>
         <CollapsibleTrigger>Simulation limits</CollapsibleTrigger>
         <CollapsibleContent>

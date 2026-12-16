@@ -7,6 +7,18 @@ export type Plan = Pick<
 >
 export type EntryQuote = import("@/generated/api/types.gen").Quote
 export type Draft = import("@/generated/api/types.gen").PreviewData["body"]
+export type Rules = NonNullable<Draft["rules"]>
+export function sameRules(a?: Rules, b?: Rules) {
+  if (!a || !b) return a === b
+  return (Object.keys({ ...a, ...b }) as (keyof Rules)[]).every((key) =>
+    key === "windows"
+      ? a.windows?.length === b.windows?.length &&
+        (a.windows ?? []).every(
+          (w, i) => w.lower === b.windows?.[i].lower && w.upper === b.windows?.[i].upper
+        )
+      : JSON.stringify(a[key]) === JSON.stringify(b[key])
+  )
+}
 export type Sizing = NonNullable<Draft["sizing"]>
 export const sizes = {
   fixed: "Fixed amount",
@@ -60,6 +72,7 @@ export function sameAmount(left: string, right: string) {
 export const editBase = (draft: Draft) => ("edit_base" in draft ? draft.edit_base : undefined)
 export const sameDraftInput = (a: Draft, b: Draft) =>
   sameSize(a.sizing, b.sizing) &&
+  sameRules(a.rules, b.rules) &&
   editBase(a) === editBase(b) &&
   a.id === b.id &&
   a.revision === b.revision &&
