@@ -444,17 +444,27 @@ test("restriction evidence expires and cannot travel with a changed installation
   page,
 }) => {
   await signals(page)
+  await page.clock.install()
   let mode = "blocked",
     reads = 0,
     writes = 0
   const arrived = Promise.withResolvers<void>(),
-    finish = Promise.withResolvers<void>()
+    finish = Promise.withResolvers<void>(),
+    pending = Promise.withResolvers<void>(),
+    resume = Promise.withResolvers<void>()
   page.on("request", (r) => {
     if (r.method() === "POST") writes++
   })
   await page.route("**/api/restriction*", async (route) => {
     reads++
-    if (reads > 1) expect(new URL(route.request().url()).searchParams.get("refresh")).toBe("1")
+    expect(new URL(route.request().url()).searchParams.get("refresh")).toBe(
+      reads === 1 || mode === "automatic" ? null : "1"
+    )
+    if (mode === "late") {
+      pending.resolve()
+      await resume.promise
+    }
+    if (mode === "timeout") return route.abort("timedout")
     if (mode === "held") {
       arrived.resolve()
       await finish.promise
@@ -465,9 +475,9 @@ test("restriction evidence expires and cannot travel with a changed installation
         workspace: mode === "different" ? "polysia-qa-other" : workspace,
         source: "Polymarket geoblock",
         subject: "server_egress",
-        country: "FI",
-        region: "18",
-        blocked: mode === "blocked",
+        country: mode === "automatic" ? "DE" : "FI",
+        region: mode === "automatic" ? null : "18",
+        blocked: mode === "blocked" || mode === "automatic",
         observed_at: mode === "expired" ? new Date(Date.parse(now) - 60000).toISOString() : now,
         checked_at: now,
         stale: false,
@@ -483,7 +493,7 @@ test("restriction evidence expires and cannot travel with a changed installation
   const panel = page
     .locator("section")
     .filter({ has: page.getByRole("heading", { name: "Server connection" }) })
-  for (const sample of ["expired", "different", "invalid", "offline"]) {
+  for (const sample of ["expired", "different", "invalid", "timeout", "offline"]) {
     mode = sample
     const read = page.waitForRequest("**/api/restriction?refresh=1")
     await check.click()
@@ -498,6 +508,16 @@ test("restriction evidence expires and cannot travel with a changed installation
   await expect(panel.getByText("Checking…", { exact: true }).first()).toBeVisible()
   finish.resolve()
   await expect(panel.getByText("Not blocked", { exact: true })).toBeVisible()
+  mode = "automatic"
+  await page.clock.fastForward(61000)
+  await expect(panel.getByText("Restricted", { exact: true })).toBeVisible()
+  await expect(panel).toContainText(/DE · \d+ seconds ago/)
+  await expect(panel).not.toContainText("Close only")
+  mode = "late"
+  await check.click()
+  await pending.promise
+  await expect(panel.getByRole("button", { name: "Checking…" })).toBeDisabled()
+  await expect(panel.getByText("Restricted", { exact: true })).toHaveCount(0)
   await page.route("**/health", (route) =>
     route.fulfill({
       json: { ...health, ready: true, database: "19", schema: 7, environment: "polysia-qa-other" },
@@ -506,9 +526,13 @@ test("restriction evidence expires and cannot travel with a changed installation
   )
   await button(page, "Refresh status").click()
   await expect(page.getByRole("heading", { name: "Installation changed" })).toBeVisible()
+  resume.resolve()
+  await expect(check).toBeEnabled()
   await expect(panel.getByText("Unknown", { exact: true })).toBeVisible()
+  await expect(panel).not.toContainText("Not blocked")
   await expect(panel).not.toContainText("FI · 18")
-  expect(reads).toBe(6)
+  await expect(panel).not.toContainText("DE ·")
+  expect(reads).toBe(9)
   expect(writes).toBe(0)
 })
 
