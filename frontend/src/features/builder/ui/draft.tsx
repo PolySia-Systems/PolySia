@@ -9,7 +9,7 @@ import { RuleSummary } from "./rules"
 import { Alert } from "@/components/ui/alert"
 import { Card } from "@/components/ui/card"
 import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
-import { policies, sizeLabel } from "@/domain/strategy"
+import { exitLabel, sizeLabel } from "@/domain/strategy"
 import { FileCheck2, FileText, Save } from "lucide-react"
 import type { BuilderState } from "../state/use-builder"
 
@@ -140,7 +140,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
               </p>
               <p>
                 {sizeLabel(current.sizing)} · {formatDecimal(current.budget_usd)} USD total · Max{" "}
-                {formatDecimal(current.entry_usd)} USD per entry · {policies[current.policy]}
+                {formatDecimal(current.entry_usd)} USD per entry · {exitLabel(current)}
               </p>
               <WalletReference address={current.address} wallets={s.identities} />
               <RuleSummary value={current.rules} />
@@ -194,7 +194,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
                 {" "}
                 Saved revision {current.revision} · {current.name} ·{" "}
                 {formatDecimal(current.budget_usd)} USD budget · {formatDecimal(current.entry_usd)}{" "}
-                USD per entry · {policies[current.policy]}.
+                USD per entry · {exitLabel(current)}.
               </>
             ) : (
               " The saved draft is unavailable."
@@ -228,7 +228,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
                 </p>
                 <p>
                   {formatDecimal(receipt.budget_usd)} USD · {formatDecimal(receipt.entry_usd)} USD
-                  per entry · {policies[receipt.policy]}
+                  per entry · {exitLabel(receipt)}
                 </p>
                 <p className="mt-1">
                   <code>{receipt.id}</code>
@@ -258,7 +258,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
             <p>
               {record.intent.input.name} · {formatDecimal(record.intent.input.budget_usd)} USD ·{" "}
               {formatDecimal(record.intent.input.entry_usd)} USD per entry ·{" "}
-              {policies[record.intent.input.policy]}
+              {exitLabel(record.intent.input)}
             </p>
             <WalletReference address={record.intent.input.address} wallets={s.identities} />
             <Button

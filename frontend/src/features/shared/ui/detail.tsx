@@ -20,7 +20,7 @@ import {
   PeriodForm,
   type Interval,
 } from "@/financial/report"
-import { policies } from "@/domain/strategy"
+import { exitLabel } from "@/domain/strategy"
 import { useCommands, usePeriod, type Steps, type Account } from "../state/use-accounts"
 
 const descriptions = {
@@ -363,7 +363,7 @@ export function Detail({
               </p>
               <WalletAddress address={m.leader} />
               <p>
-                {policies[m.policy]} · {formatDecimal(m.entry_usd)}&nbsp;USD per buy ·{" "}
+                {exitLabel(m)} · {formatDecimal(m.entry_usd)}&nbsp;USD per buy ·{" "}
                 {formatDecimal(m.budget_usd)}&nbsp;USD budget
                 {m.allocation_usd && (
                   <>

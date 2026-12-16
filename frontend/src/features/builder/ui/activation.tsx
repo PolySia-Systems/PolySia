@@ -8,7 +8,7 @@ import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import type { Activation } from "../state/use-activation"
 import type { BuilderState } from "../state/use-builder"
-import { reviewRules, policies, sameDraftInput } from "@/domain/strategy"
+import { reviewRules, exitLabel, sameDraftInput } from "@/domain/strategy"
 
 export function ActivationReview({
   action,
@@ -149,8 +149,7 @@ export function ActivationReview({
                 <p>
                   Unsubmitted · {editor.input.name || "Unnamed"} ·{" "}
                   {editor.input.budget_usd || "Unset"} USD budget ·{" "}
-                  {editor.input.entry_usd || "Unset"} USD per entry ·{" "}
-                  {policies[editor.input.policy]} ·{" "}
+                  {editor.input.entry_usd || "Unset"} USD per entry · {exitLabel(editor.input)} ·{" "}
                   <WalletReference address={editor.input.address} wallets={editor.identities} />
                 </p>
               )}

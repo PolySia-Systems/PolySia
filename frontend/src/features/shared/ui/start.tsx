@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button"
 import { ExactEvidence } from "@/financial/report"
 import { Input, Textarea } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
-import { sizeLabel, policies, sameAmount, exact, dollars } from "@/domain/strategy"
+import { sizeLabel, exitLabel, sameAmount, exact, dollars } from "@/domain/strategy"
 import {
   useReportOffline,
   type StartState,
@@ -157,8 +157,8 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
             />
             {pair[i] && (
               <p>
-                {pair[i].address} · {policies[pair[i].policy]} · {formatDecimal(pair[i].budget_usd)}{" "}
-                USD budget
+                {pair[i].address} · {exitLabel(pair[i])} · {formatDecimal(pair[i].budget_usd)} USD
+                budget
               </p>
             )}
           </div>
@@ -311,7 +311,7 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
           <p>Keep this ID. After an interruption, open it before starting another simulation.</p>
           {Object.entries(reviewed.review.members).map(([id, m]) => (
             <p key={id}>
-              {m.name} · revision {m.revision} · {sizeLabel(m.sizing)} ·{" "}
+              {m.name} · revision {m.revision} · {sizeLabel(m.sizing)} · {exitLabel(m)} ·{" "}
               {formatDecimal(m.entry_usd)} USD per entry · {id} · {m.leader}
               {m.allocation_usd && (
                 <strong className="block">

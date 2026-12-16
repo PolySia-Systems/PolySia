@@ -1,7 +1,7 @@
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { RuleSummary } from "./rules"
 import { formatDecimal } from "@/financial/decimal"
-import { policies, reviewRules, sizeLabel } from "@/domain/strategy"
+import { exitLabel, reviewRules, sizeLabel } from "@/domain/strategy"
 import { WalletReference } from "@/financial/identity"
 import type { WalletSet } from "@/domain/wallet"
 import type { Draft } from "@/domain/strategy"
@@ -36,7 +36,7 @@ export function DraftSummary({
           <dt>Copy size</dt>
           <dd>{sizeLabel(draft.sizing)}</dd>
           <dt>Exit</dt>
-          <dd>{draft.rules?.fraction_sold ? "Follow fraction sold" : policies[draft.policy]}</dd>
+          <dd>{exitLabel(draft)}</dd>
         </dl>
       </div>
       <RuleSummary value={draft.rules} />
@@ -81,7 +81,7 @@ export function Terms({
         {draft.rules?.fraction_sold
           ? "Follow the verified fraction sold. Unknown prior inventory blocks a sale."
           : limits
-            ? "Request an exit on a strictly later, fresh sale by this trader in the same outcome. Ties cannot trigger a fill. Unfilled shares stay exposed."
+            ? "Request an exit of all remaining shares on a strictly later, fresh sale by this trader in the same outcome. Ties cannot trigger a fill. Unfilled shares stay exposed."
             : "Hold positions through resolution."}
       </p>
       {!identified && <RuleSummary value={draft.rules} />}

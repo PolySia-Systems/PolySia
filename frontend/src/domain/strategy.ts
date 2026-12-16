@@ -44,6 +44,11 @@ export const policies = options(guidance.policy.choices, {
   hold_to_resolution: "Hold to resolution",
   exit_on_later_sale: "Exit on a later sale",
 } satisfies Record<Plan["policy"], string>)
+export const saleQuantities = { all: "Exit remaining shares", fraction: "Follow fraction sold" }
+export function exitLabel(draft: Pick<Draft, "policy" | "rules">) {
+  if (draft.policy !== "exit_on_later_sale") return policies[draft.policy]
+  return draft.rules?.fraction_sold ? saleQuantities.fraction : saleQuantities.all + " on sale"
+}
 // Keep supplied quote and retained minimum precision when checking consistency.
 export const unit = 10n ** 18n
 export function exact(text: unknown) {

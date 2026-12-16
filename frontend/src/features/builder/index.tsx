@@ -16,7 +16,7 @@ import { Card } from "@/components/ui/card"
 import { SaveHistory } from "./ui/history"
 import { ActivationReview } from "./ui/activation"
 import { useActivation } from "./state/use-activation"
-import { policies, sizeLabel } from "@/domain/strategy"
+import { exitLabel, sizeLabel } from "@/domain/strategy"
 import { useBuilder } from "./state/use-builder"
 
 export default function Builder({
@@ -228,9 +228,7 @@ export default function Builder({
                   <p>
                     {sizeLabel(d.sizing)} · Max {formatDecimal(d.entry_usd)} USD per buy
                   </p>
-                  <p className="text-caption text-muted-foreground">
-                    {d.rules?.fraction_sold ? "Follow fraction sold" : policies[d.policy]}
-                  </p>
+                  <p className="text-caption text-muted-foreground">{exitLabel(d)}</p>
                   <RuleSummary value={d.rules} />
                 </ItemContent>
                 <ItemActions className="grid grid-cols-2 @max-[19rem]:grid-cols-1">

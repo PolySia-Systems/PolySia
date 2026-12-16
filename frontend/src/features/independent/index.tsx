@@ -24,7 +24,7 @@ import { ItemGroup, Item } from "@/components/ui/item"
 import { TriangleAlert } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { dailyEquity } from "@/domain/run"
-import { policies } from "@/domain/strategy"
+import { exitLabel } from "@/domain/strategy"
 import {
   usePage,
   type Browse,
@@ -366,8 +366,8 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
         <CollapsibleTrigger>Frozen terms & coverage</CollapsibleTrigger>
         <CollapsibleContent>
           <p>
-            {policies[config.policy]} · Starting budget {formatDecimal(config.budget)} simulated USD
-            · Fees paid <MetricValue kind="amount" value={state.fees} /> USD
+            {exitLabel(config)} · Starting budget {formatDecimal(config.budget)} simulated USD ·
+            Fees paid <MetricValue kind="amount" value={state.fees} /> USD
           </p>
           <p>
             {config.fee_model} · {config.settlement_model}

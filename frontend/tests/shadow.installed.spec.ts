@@ -4144,9 +4144,35 @@ test("Live review keeps the selected wallet through a competing edit and a missi
   await other.goto("/?tool=builder")
   await draft(other, 0).getByRole("button", { name: "Reopen" }).click()
   await other.getByLabel("Draft name").fill("Revised Partner")
+  const changeSale = async (label: string, customize = false) => {
+    const rules = other.getByRole("button", { name: /^Entry rules and protection/ })
+    await rules.click()
+    if (customize) await other.getByRole("button", { name: "Customize this draft" }).click()
+    await other.getByRole("button", { name: "Reduce exposure" }).click()
+    await other.getByRole("combobox", { name: "Sale quantity" }).click()
+    await other.getByRole("option", { name: label }).click()
+    await rules.click()
+  }
+  const terms = other.locator("form").filter({ has: other.getByLabel("Draft name") })
+  const partial = "Follow fraction sold"
+  const full = "Exit remaining shares"
+  await changeSale(partial, true)
+  await expect(terms.locator("dd").last()).toHaveText(partial)
+  await expect(terms.getByText(/Fixed amount.*USD total/)).toContainText(full)
   await other.getByRole("button", { name: "Preview draft" }).click()
   await other.getByRole("button", { name: "Save inactive draft" }).click()
   await expect(draft(other, 0).getByRole("heading")).toHaveText("Revised Partner · revision 2")
+  await expect(other.locator("#draft-answer")).toContainText(partial)
+  await other.reload()
+  await expect(draft(other, 0)).toContainText(partial)
+  await draft(other, 0).getByRole("button", { name: "Reopen" }).click()
+  await expect(terms.locator("dd").last()).toHaveText(partial)
+  await changeSale(full)
+  await expect(terms.locator("dd").last()).toContainText(full)
+  await expect(terms.getByText(/Fixed amount.*USD total/)).toContainText(partial)
+  await other.getByRole("button", { name: "Preview draft" }).click()
+  await expect(other.locator("#preview-answer")).toContainText("all remaining shares")
+  await expect(terms.getByText(/Fixed amount.*USD total/)).toContainText(partial)
   await other.close()
   const refresh = async (remove: boolean) => {
     await page.route(
@@ -4157,6 +4183,7 @@ test("Live review keeps the selected wallet through a competing edit and a missi
           await response.json()
         const saved = json.drafts.find((row) => row.id === id(0))!
         expect(saved.revision).toBe(2)
+        expect(saved.rules?.fraction_sold).toBe(true)
         json.drafts = json.drafts.filter((row) => row.id !== saved.id)
         if (!remove) json.drafts.push(saved)
         await route.fulfill({ response, json })

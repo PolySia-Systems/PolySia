@@ -6,7 +6,7 @@ import { InputField, FieldSet, FieldLegend, Field, FieldDescription } from "@/co
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { useRef } from "react"
 import { ChoiceMenu } from "@/components/controls"
-import { guidance, type Rules } from "@/domain/strategy"
+import { guidance, saleQuantities, type Rules } from "@/domain/strategy"
 import type { BuilderState } from "../state/use-builder"
 
 const bounds = {
@@ -495,7 +495,7 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                   {s.input.policy === "exit_on_later_sale" && (
                     <ChoiceMenu
                       label="Sale quantity"
-                      options={{ all: "Exit remaining shares", fraction: "Follow fraction sold" }}
+                      options={saleQuantities}
                       value={r.fraction_sold ? "fraction" : "all"}
                       onChange={(v) => change({ fraction_sold: v === "fraction" })}
                     />
