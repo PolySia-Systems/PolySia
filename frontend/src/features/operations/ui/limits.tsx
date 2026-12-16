@@ -48,7 +48,13 @@ export function Limits({ control: s }: { control: ReturnType<typeof useLimits> }
           First unit returns at {utc(state.next_unit_ms)}. Waiting work checks again automatically.
         </p>
       )}
-      {!state.routes.length && <p>No public demand recorded.</p>}
+      {!state.routes.length && (
+        <p>
+          {state.held
+            ? "Verify recovery before resuming public reads."
+            : "No public demand recorded. The next eligible request checks current capacity."}
+        </p>
+      )}
       {state.deliveries.map((d) => (
         <div key={d.workload} className="grid gap-1">
           <p>
@@ -61,22 +67,45 @@ export function Limits({ control: s }: { control: ReturnType<typeof useLimits> }
           </p>
         </div>
       ))}
-      {state.routes.map((r) => (
-        <div key={r.route} className="grid gap-1">
-          <p>
-            {r.route} · up to {Math.min(r.cap, state.effective.concurrency ?? 0)} in flight ·{" "}
-            {r.attempts} attempts · {r.retries} retries · {r.errors} errors{" "}
-            {r.retry_at_ms > state.observed_ms ? "· retry after " + utc(r.retry_at_ms) : ""}
-          </p>
+      {state.routes.length > 0 && (
+        <>
           <p className="text-muted-foreground">
-            Since {utc(r.window_start_ms)} · {r.successes} HTTP successes · {r.waiting ?? 0} waiting
-            {r.waiting ? " · oldest " + r.oldest_ms + " ms" : ""} · {r.wait_ms} ms total wait
-            {r.limited ? " · " + r.limited + " rate limited" : ""}
-            {r.slow ? " · " + r.slow + " slow" : ""}
-            {r.cap !== r.previous ? " · automatic adjustment " + r.previous + " → " + r.cap : ""}
+            {state.held
+              ? "Verify recovery before resuming public reads."
+              : state.reason === "pressure"
+                ? "Affected routes slow down automatically. Check their next eligible time below."
+                : state.reason === "draining"
+                  ? "New reads wait for outstanding work to finish."
+                  : "The next eligible request checks current capacity."}
           </p>
-        </div>
-      ))}
+          <Collapsible>
+            <CollapsibleTrigger>HTTP attempts by route</CollapsibleTrigger>
+            <CollapsibleContent className="grid gap-3">
+              {state.routes.map((r) => (
+                <div key={r.route} className="grid gap-1">
+                  <p>
+                    {r.route} · up to {Math.min(r.cap, state.effective.concurrency ?? 0)} in flight
+                    · {r.attempts} {r.attempts === 1 ? "attempt" : "attempts"} · {r.retries} retries
+                    · {r.errors} errors{" "}
+                    {r.retry_at_ms > state.observed_ms ? "· retry after " + utc(r.retry_at_ms) : ""}
+                  </p>
+                  <p className="text-muted-foreground">
+                    Since {utc(r.window_start_ms)} · {r.successes} HTTP{" "}
+                    {r.successes === 1 ? "success" : "successes"} · {r.waiting ?? 0} waiting
+                    {r.waiting ? " · oldest " + r.oldest_ms + " ms" : ""} · {r.wait_ms} ms total
+                    wait
+                    {r.limited ? " · " + r.limited + " rate limited" : ""}
+                    {r.slow ? " · " + r.slow + " slow" : ""}
+                    {r.cap !== r.previous
+                      ? " · automatic adjustment " + r.previous + " → " + r.cap
+                      : ""}
+                  </p>
+                </div>
+              ))}
+            </CollapsibleContent>
+          </Collapsible>
+        </>
+      )}
       <Collapsible>
         <CollapsibleTrigger>Advanced read limits</CollapsibleTrigger>
         <CollapsibleContent className="grid gap-3 pt-2">

@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { useState, useEffect } from "react"
+import { useState, useEffect, useLayoutEffect } from "react"
+import { usePage } from "@/platform/workspace/paging"
 import { useAction } from "@/platform/workspace/action"
 import * as api from "../data/connections"
 
-export function useConnections(id: string) {
+export function useConnections(id: string | null, select: (id: string | null) => void) {
   const client = useQueryClient()
   const records = useQuery({
     queryKey: ["connections"],
@@ -33,7 +34,14 @@ export function useConnections(id: string) {
     }
   }, [client])
   const scope = !present || records.error ? undefined : records.data
-  const selected = id ? scope?.accounts.find((a) => a.wallet === id) : scope?.accounts[0]
+  // Only the very first verified directory may offer a default. Once removed,
+  // even a returning wallet needs an explicit choice before private reads.
+  const selected = id === "" ? scope?.accounts[0] : scope?.accounts.find((a) => a.wallet === id)
+  useLayoutEffect(() => {
+    if (!scope) return
+    if (id === "" && selected) select(selected.wallet)
+    else if (id && !selected) select(null)
+  }, [scope, selected, id, select])
   const row =
     selected &&
     selected.status !== "pending" &&
@@ -73,12 +81,18 @@ export function useConnections(id: string) {
     busy,
     change,
     failed: action.error,
+    clear: action.clear,
     denied: api.unsupported(records.error),
     records,
   }
 }
 
-function useSection(scope: string, row: api.Access, section: api.Query["section"]) {
+function useSection(
+  scope: string,
+  row: api.Access,
+  section: api.Query["section"],
+  enabled: boolean
+) {
   const query = {
     lifetime: scope,
     revision: row.revision,
@@ -87,32 +101,33 @@ function useSection(scope: string, row: api.Access, section: api.Query["section"
     section,
   }
   return useQuery({
-    queryKey: ["account-section", query],
+    enabled,
+    queryKey: ["account-section", query, row.signer, row.operation, row.expires],
     queryFn: ({ signal }) => api.section(query, signal),
     gcTime: 0,
     retry: false,
     refetchInterval: 15000,
   })
 }
-export function useAccount(lifetime: string, row: api.Access, clock: number) {
+export function useAccount(lifetime: string, row: api.Access, clock: number, enabled: boolean) {
   const client = useQueryClient()
-  const funds = useSection(lifetime, row, "funds")
-  const positions = useSection(lifetime, row, "positions")
-  const history = useSection(lifetime, row, "history")
+  const funds = useSection(lifetime, row, "funds", enabled)
+  const positions = useSection(lifetime, row, "positions", enabled)
+  const history = useSection(lifetime, row, "history", enabled)
   const blocked = [funds, positions, history].some((r) => api.scopeLost(r.error))
   useEffect(() => {
-    if (blocked) {
+    if (enabled && blocked) {
       void client.cancelQueries({ queryKey: ["account-section"] })
       void client.invalidateQueries({ queryKey: ["connections"] })
     }
-  }, [blocked, client])
+  }, [blocked, client, enabled])
   function latest(query: typeof funds) {
-    if (query.error || !query.data || blocked) return
+    if (!enabled || query.error || !query.data || blocked) return
     const age = Math.max(clock, query.dataUpdatedAt) - Date.parse(query.data.observed)
     if (age >= 0 && age < 30000) return query.data
   }
   return {
-    blocked,
+    blocked: enabled && blocked,
     cash: latest(funds),
     held: latest(positions),
     past: latest(history),
@@ -121,4 +136,15 @@ export function useAccount(lifetime: string, row: api.Access, clock: number) {
     checking: history.isPending,
   }
 }
+export function useAccountPage<T>(items: T[]) {
+  const size = 8
+  const paging = usePage(undefined, String(items.length))
+  const end = paging.page * size
+  return {
+    paging,
+    next: end < items.length ? String(end) : null,
+    rows: items.slice(end - size, end),
+  }
+}
+
 export type { Access } from "../data/connections"

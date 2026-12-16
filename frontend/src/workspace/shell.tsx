@@ -95,7 +95,7 @@ export function Workspace({ children, home }: { children: ReactNode; home?: () =
         <div
           className={
             frame +
-            " flex flex-wrap min-h-18 items-center gap-[clamp(2rem,4vw,4.5rem)] @max-[52rem]:gap-3 @max-[20rem]:justify-between @max-[20rem]:gap-1 @max-[20rem]:py-1 max-[960px]:gap-5 max-[760px]:gap-2.5 max-[760px]:min-h-band"
+            " flex flex-wrap min-h-18 items-center gap-[clamp(2rem,4vw,4.5rem)] @max-[88rem]:gap-4 @max-[52rem]:gap-3 @max-[20rem]:justify-between @max-[20rem]:gap-1 @max-[20rem]:py-1 max-[960px]:gap-5 max-[760px]:gap-2.5 max-[760px]:min-h-band"
           }
         >
           <Logo home={home} />

@@ -166,7 +166,7 @@ function Detail({ wallet: w, s, build }: { wallet: Wallet; s: State; build: Prop
 export default function Wallets({ active, resume, build }: Props) {
   const s = useWallets(active)
   const [connecting, connect] = useState(false)
-  const [tradingWallet, chooseWallet] = useState("")
+  const [tradingWallet, chooseWallet] = useState<string | null>("")
   const [id, select] = useState("")
   const [text, change] = useState("")
   const [label, name] = useState("")
@@ -189,17 +189,17 @@ export default function Wallets({ active, resume, build }: Props) {
       </WorkspaceNotice>
     ) : null
   return (
-    <div className="grid gap-5 wrap-anywhere">
+    <div className="grid gap-4 wrap-anywhere">
       <div className="flex flex-wrap gap-3 items-center justify-between">
         <h1>{connecting ? "Account access" : "Public wallets"}</h1>
         <Button variant="outline" aria-expanded={connecting} onClick={() => connect(!connecting)}>
-          {connecting ? "Hide account access" : "Connect account"}
+          {connecting ? "Hide details" : "Connect account"}
         </Button>
       </div>
       {connecting && (
         <>
           <Connections wallet={tradingWallet} select={chooseWallet} />
-          <h2>Public wallets</h2>
+          <h2 id="public-wallets" tabIndex={-1}>Public wallets</h2>
         </>
       )}
       {rows &&

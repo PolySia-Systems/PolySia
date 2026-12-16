@@ -60,6 +60,26 @@ async function checkDisconnect(page: Page, shared: boolean) {
   expect(traffic).toEqual(["GET"])
 }
 
+test("Wallets on a normal installation preserves public watching without a read grant", async ({
+  page,
+}) => {
+  const writes: string[] = []
+  await page.goto("/?tool=wallets")
+  page.on("request", (r) => {
+    if (r.method() !== "GET") writes.push(new URL(r.url()).pathname)
+  })
+  const denied = page.waitForResponse("**/api/connections")
+  await page.getByRole("button", { name: "Connect account" }).click()
+  expect((await denied).status()).toBe(403)
+  await expect(page.getByRole("heading", { name: "Private access unavailable" })).toBeVisible()
+  const section = page.getByRole("region", { name: "Account permission" })
+  await expect(section.getByText(/pUSD|Allow simulated/)).toHaveCount(0)
+  await section.getByRole("button", { name: /View public wallets/ }).click()
+  await expect(page.getByRole("heading", { name: "Public wallets" })).toBeFocused()
+  await expect(page.getByLabel("Public signer or profile address")).toBeEditable()
+  expect(writes).toEqual([])
+})
+
 test.describe("shared draft choice", () => {
   test.use({ hasTouch: true, viewport: { width: 375, height: 812 } })
   test("a portal cannot choose a blocked member or dispatch while the form is locked", async ({

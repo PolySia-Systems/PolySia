@@ -101,6 +101,8 @@ test("features can move views and share navigation while peer, history and hook 
   assert.match(factory.log, /forbid-elements/)
   for (const code of [
     'export const Body = <div role="button">Open</div>',
+    'export const Amounts = <div role="table">Balance</div>',
+    "export const Picker = accounts.map(account => <Action aria-pressed={account.wallet === current}/>)",
     "export const Switch = options.map(v => {const here = v.key === active; return <Pick aria-pressed={here} />})",
     "export const Choices = rows.map(r => <Action aria-pressed={selected === r.id} onClick={()=>choose(r.id)} />)",
     'import {createElement as make} from "react";export const Body=make("div",{role:"button",tabIndex:0,onClick:()=>undefined},"Open")',
@@ -275,7 +277,7 @@ test("shared CSS and product code keep control styling and financial presentatio
       )
       assert.doesNotMatch(
         code,
-        /\b(?:pnl|volume|amount)\??\.(?:toFixed|toLocaleString)\(|(?<!=)\{\s*[\w.]+\.(?:pnl|volume|budget_usd|entry_usd|minimum_cost|spendable_usd|fees_usd|gross_usd|subtotal_usdc)\s*\}/i,
+        /\b(?:pnl|volume|amount|cash|reserved|available|matched|original|shares)\??\.(?:toFixed|toLocaleString)\(|(?<!=)\{\s*[\w.]+\.(?:pnl|volume|budget_usd|entry_usd|minimum_cost|spendable_usd|fees_usd|gross_usd|subtotal_usdc)\s*\}/i,
         file
       )
     }
