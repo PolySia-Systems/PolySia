@@ -1,4 +1,5 @@
 import { Field, FieldLabel, FieldDescription } from "@/components/ui/field"
+import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ChoiceMenu } from "@/components/controls"
 import { sizes, type Sizing } from "@/domain/strategy"
@@ -9,7 +10,7 @@ import type { BuilderState } from "../state/use-builder"
 const meaning = {
   fixed: "The full allowance must be available. You could spend more than the trader.",
   minimum: "Buy the smallest allowed quantity only if the total fits your maximum.",
-  percentage: "Round down to the share step. Skip smaller buys without increasing the target.",
+  percentage: "Round down to 0.01 share. Skip smaller buys without increasing the target.",
   mirror: "Target the same number of shares. A partial fill can leave you with fewer shares.",
 }
 
@@ -31,7 +32,8 @@ export function CopySize({ state: s }: { state: BuilderState }) {
             className="w-full justify-between whitespace-normal"
             onChange={(next) =>
               s.change({
-                sizing: next === "percentage" ? { mode: next, percent: "50" } : { mode: next },
+                sizing:
+                  next === "percentage" ? { mode: next, percent: s.percentage } : { mode: next },
               })
             }
           />
@@ -69,7 +71,19 @@ export function CopySize({ state: s }: { state: BuilderState }) {
         ) : !plan ? (
           <p>Correct the budget to see the example.</p>
         ) : result.isError ? (
-          <p className="text-warning">Cannot verify this example. Your draft is unchanged.</p>
+          <div>
+            <p className="text-warning">
+              Cannot verify this example. Your unsaved edits are still here.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={result.isFetching}
+              onClick={() => result.refetch()}
+            >
+              Retry example
+            </Button>
+          </div>
         ) : !result.data ? (
           <p>Checking simulated costs…</p>
         ) : (

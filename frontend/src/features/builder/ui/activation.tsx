@@ -11,9 +11,11 @@ import { policies, sameDraftInput } from "@/domain/strategy"
 
 export function ActivationReview({
   action,
+  onKeyDown,
   editor,
   openRun,
 }: {
+  onKeyDown: React.KeyboardEventHandler
   action: Activation
   editor: BuilderState
   openRun: (id: string) => void
@@ -52,7 +54,7 @@ export function ActivationReview({
   }
   if (step.kind === "live")
     return (
-      <Card as="section" aria-label="Live review" className="p-5 grid gap-3 text-sm wrap-anywhere">
+      <Card as="section" onKeyDown={onKeyDown} aria-label="Live review" className="p-5 grid gap-3 text-sm wrap-anywhere">
         <p className="text-warning font-medium">Live disabled · No trading account</p>
         <h2>
           {saved.name} · Revision {saved.revision}

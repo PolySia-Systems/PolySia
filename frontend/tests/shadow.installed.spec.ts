@@ -338,7 +338,8 @@ test("a restored snapshot without the linked run cannot turn a review into a new
   const button = (name: string) => page.getByRole("button", { name, exact: true })
   const writes: string[] = []
   page.on("request", (r) => {
-    if (r.method() === "POST" && !r.url().endsWith("/api/entry-example")) writes.push(new URL(r.url()).pathname)
+    if (r.method() === "POST" && !r.url().endsWith("/api/entry-example"))
+      writes.push(new URL(r.url()).pathname)
   })
   await page.goto("/?tool=builder")
   await row.getByText("Reopen").click()
@@ -2873,4 +2874,152 @@ test("a reviewed proposal belongs to the first claim and a competing pause fence
   expect(writes[1]).not.toBe(command.step_id)
   expect(after.state.pending).toBeNull()
   expect(after.state.cash_usd).toBe(originalRun.state.cash_usd)
+})
+test("two same-name strategies retain unequal fills under reordered and swapped allocations", async ({
+  page,
+}) => {
+  const id = "9a0a9c11-30ba-426f-8fd9-2424b6c50006"
+  const url = "/api/joint-report?shared_account_id=" + id
+  const good = await (await page.request.get(url)).json()
+  const [a, b] = Object.keys(good.state.members).sort()
+  const fills = good.state.journal.filter((r: { kind: string }) => r.kind === "matched")
+  expect(
+    fills.map((r: { member: string; result: { fills: { size: string }[] } }) => [
+      r.member,
+      r.result.fills.map((f) => f.size),
+    ])
+  ).toEqual([
+    [a, ["9.90"]],
+    [b, ["2.10"]],
+  ])
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const writes: string[] = []
+  page.on("request", (r) => {
+    if (r.method() !== "GET") writes.push(r.url())
+  })
+  await page.goto("/?tool=shared")
+  for (const swap of [true, false]) {
+    const wire = structuredClone(good)
+    const members = wire.state.members
+    const held = wire.exposure.unlinked[0].held_by_member
+    wire.state.members = { [b]: members[swap ? a : b], [a]: members[swap ? b : a] }
+    wire.exposure.unlinked[0].held_by_member = { [b]: held[swap ? a : b], [a]: held[swap ? b : a] }
+    await page.route("**/api/joint-report?*", (route) => route.fulfill({ json: wire }), {
+      times: 1,
+    })
+    if (swap) {
+      await page.getByLabel("Shared account ID").fill(id)
+      await button("Open account").click()
+      await expect(page.getByText(/account, revision or evidence did not match/)).toBeVisible()
+      await expect(button("Download shared-lifetime JSON")).toHaveCount(0)
+    } else {
+      await button("Retry").click()
+      const file = page.waitForEvent("download")
+      await button("Download shared-lifetime JSON").click()
+      const { readFile } = await import("node:fs/promises")
+      expect(JSON.parse(await readFile(await (await file).path(), "utf8"))).toEqual(good)
+    }
+  }
+  expect(writes).toEqual([])
+  expect(await (await page.request.get(url)).json()).toEqual(good)
+  await page.goto("/?tool=builder")
+  const draft = page.locator("#saved-drafts > div").filter({ hasText: b })
+  const read = page.waitForResponse("**/api/preview")
+  await draft.getByText("Review for Live").click()
+  const proposal = await (await read).json()
+  expect(proposal.live).toEqual({
+    draft: b,
+    revision: 1,
+    terms_id: proposal.terms_id,
+    account: null,
+    mode: "live",
+    decision: "disabled",
+    authorized_debit: "0",
+  })
+  await expect(page.getByRole("region", { name: "Live review" })).toContainText(b)
+  await button("Back to saved drafts").click()
+  await page.goto("/?tool=shared")
+  await page.getByLabel("Shared account ID").fill(id)
+  await button("Open account").click()
+  await button("Pause member …" + b.slice(-6)).press("Enter")
+  await expect(
+    page.getByText(/No unsent buy to cancel for this member. Replay finished/)
+  ).toBeVisible()
+  const paused = page.waitForRequest("**/api/joint-pause")
+  await button("Confirm change").click()
+  expect((await paused).postDataJSON()).toMatchObject({
+    member: b,
+    shared_account_id: id,
+    version: good.version,
+  })
+  await expect(page.getByText(/Change committed\./)).toBeVisible()
+  const after = await (await page.request.get(url)).json()
+  expect(after.state.members[b]).toEqual({ ...good.state.members[b], paused: true })
+  expect(after.state.members[a]).toEqual(good.state.members[a])
+  expect(after.state.journal).toEqual(good.state.journal)
+  expect(writes.map((r) => new URL(r).pathname).filter((p) => p !== "/api/entry-example")).toEqual([
+    "/api/preview",
+    "/api/joint-pause",
+  ])
+})
+
+test("copy size explains two buys and Live review leaves the linked Shadow unchanged", async ({
+  page,
+}) => {
+  const primary = "550abb4a-116e-49b6-9f8b-b47e7987e921"
+  const row = page.locator("#saved-drafts > div").filter({ hasText: primary })
+  const before = await (await page.request.get("/api/workspace")).json()
+  const writes: string[] = []
+  page.on("request", (r) => {
+    if (r.method() !== "GET") writes.push(new URL(r.url()).pathname)
+  })
+  await page.goto("/")
+  await page.getByRole("button", { name: "Builder", exact: true }).click()
+  const choice = page.getByRole("combobox", { name: "Copy size" })
+  const box = page.getByRole("region", { name: "Copy size example" })
+  for (const [width, height] of [
+    [1280, 720],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await choice.click()
+    await page.getByRole("option", { name: "Percentage of trader shares" }).click()
+    await expect(box).toContainText("2.777500 USD")
+    await expect(box).toContainText("4.50 shares")
+    await expect(box).toContainText("Would skip")
+    await expect(box).toContainText("Would copy")
+    await choice.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 98))
+    await expect(box).toBeInViewport({ ratio: 1 })
+    await expect(choice).toBeInViewport({ ratio: 1 })
+    await page.getByLabel("Share %").fill("100")
+    await expect(box).toContainText("choose 1:1")
+    if (width === 1280)
+      await page.route("**/api/entry-example", (route) => route.abort(), { times: 1 })
+    await page.getByLabel("Share %").fill("60.1")
+    if (width === 1280) await box.getByRole("button", { name: "Retry example" }).click()
+    await expect(box).toContainText("6.61 shares")
+    await choice.click()
+    await page.getByRole("option", { name: "1:1 share target" }).click()
+    await expect(box).toContainText("5.555000 USD")
+    await choice.click()
+    await page.getByRole("option", { name: "Percentage of trader shares" }).click()
+    await expect(page.getByLabel("Share %")).toHaveValue("60.1")
+    await expect(box).toContainText("5.40 shares")
+    await page.getByLabel("Share %").fill("50")
+    await choice.click()
+    await page.getByRole("option", { name: "1:1 share target" }).click()
+    await row.getByText("Review for Live").click()
+    const live = page.getByRole("region", { name: "Live review" })
+    await expect(live).toContainText("0 USD authorized")
+    await expect(live).toContainText("Harbor")
+    const back = live.getByRole("button", { name: "Back to saved drafts" })
+    await expect(back).toBeInViewport({ ratio: 1 })
+    await back.click()
+    await expect(choice).toContainText("1:1 share target")
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width
+    )
+  }
+  expect(writes.filter((p) => p !== "/api/preview" && p !== "/api/entry-example")).toEqual([])
+  expect(await (await page.request.get("/api/workspace")).json()).toEqual(before)
 })

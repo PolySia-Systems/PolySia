@@ -67,6 +67,7 @@ export function useBuilder(request?: Target) {
   const { preferences, wallets, drafts, links } = records.data!
   const [base, setBase] = useState(() => blank(preferences))
   const [input, setInput] = useState<Draft>(base)
+  const [percentage, rememberPercentage] = useState("50")
   const [discard, setDiscard] = useState<Draft>()
   const [message, setMessage] = useState("")
   const [receipt, setReceipt] = useState<Saved>()
@@ -97,6 +98,7 @@ export function useBuilder(request?: Target) {
     (intent) => setPreview((current) => (current?.data === intent ? undefined : current)),
     (saved, text) => {
       const confirmed = edit(saved)
+      rememberPercentage(confirmed.sizing?.percent ?? "50")
       setBase(confirmed)
       setInput(confirmed)
       setReceipt(saved)
@@ -170,6 +172,7 @@ export function useBuilder(request?: Target) {
     clearOutput()
     assessRequest.clear()
     setInput(value)
+    rememberPercentage(value.sizing?.percent ?? "50")
     setBase(value)
     setDiscard(undefined)
     setResult(undefined)
@@ -195,6 +198,7 @@ export function useBuilder(request?: Target) {
   }
   function change(update: Partial<Pick<Draft, (typeof fields)[number]>>) {
     if (locked) return
+    if (update.sizing?.mode === "percentage") rememberPercentage(update.sizing.percent ?? "")
     const next = { ...input, ...update }
     setInput(next)
     if (sameDraftInput(input, next)) return
@@ -221,6 +225,7 @@ export function useBuilder(request?: Target) {
     plan,
     fixed,
     validSize,
+    percentage,
     selected,
     preferences,
     wallets,

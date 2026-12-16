@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
 import { Card } from "@/components/ui/card"
 import { WalletAddress } from "@/financial/identity"
-import { policies } from "@/domain/strategy"
+import { policies, sizeLabel } from "@/domain/strategy"
 import { FileCheck2, FileText, Save } from "lucide-react"
 import type { BuilderState } from "../state/use-builder"
 
@@ -87,16 +87,16 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
                 Saved revision {current.revision} · {current.name}
               </p>
               <p>
-                {formatDecimal(current.budget_usd)} USD · {formatDecimal(current.entry_usd)} USD per
-                entry · {policies[current.policy]}
+                {sizeLabel(current.sizing)} · {formatDecimal(current.budget_usd)} USD total · Max{" "}
+                {formatDecimal(current.entry_usd)} USD per entry · {policies[current.policy]}
               </p>
               <code className="text-xs">{current.address}</code>
             </div>
           )}
           {!receipt && (
             <p>
-              Requested · {input.budget_usd || "—"} USD · {input.entry_usd || "—"} USD per entry ·{" "}
-              {policies[input.policy]}
+              Requested · {sizeLabel(input.sizing)} · {input.budget_usd || "—"} USD total · Max{" "}
+              {input.entry_usd || "—"} USD per entry · {policies[input.policy]}
             </p>
           )}
           <Button

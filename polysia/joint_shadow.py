@@ -114,6 +114,8 @@ def create(run, drafts, cash, start_ms, events, *, review, recorded=None, receip
                 return view
             return {"outcome":"unchanged"} if receipt else run
         members = load_members(db, request["revisions"])
+        if recorded and any(m.get("sizing", {}).get("mode") in ("percentage", "mirror") for m in members.values()):
+            raise ValueError("Recorded activity cannot verify a complete purchase. Use supplied Replay.")
         if recorded and any(member["leader"] != origin["leader"] for member in members.values()):
             raise ValueError("Choose two drafts following the recorded wallet.")
         sale_leaders = {m["leader"] for m in members.values() if m["policy"] == EXIT_ON_LATER_SALE}

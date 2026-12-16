@@ -129,7 +129,7 @@ def entry_target(sizing, cap, price, minimum, shares, available):
         debit = size * price + fee(size * price)
     if size < minimum:
         reason = "rounded size below market minimum"
-    elif size > MAX_AMOUNT:
+    elif mode != "fixed" and size > MAX_AMOUNT:
         reason = "target exceeds supported share quantity"
     elif debit > cap:
         reason = "target exceeds all-in entry ceiling"

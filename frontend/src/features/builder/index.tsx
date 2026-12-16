@@ -134,8 +134,9 @@ export default function Builder({
           </Alert>
         )}
         <div
+          role="group"
+          aria-label="Strategy review"
           id="activation-answer"
-          onKeyDown={action.stage?.kind==="live"?focus.onKeyDown:undefined}
           ref={review}
           tabIndex={-1}
           className="empty:hidden"
@@ -147,6 +148,7 @@ export default function Builder({
           }}
         >
           <ActivationReview
+            onKeyDown={focus.onKeyDown}
             editor={state}
             action={{ ...action, close: focus.cancel }}
             openRun={openRun}

@@ -23,10 +23,7 @@ import { policies } from "@/domain/strategy"
 import { useCommands, usePeriod, type Steps, type Account } from "../state/use-accounts"
 
 const descriptions = {
-  pause: [
-    "Pause member",
-    "Pause this member’s entries and cancel their unsent buy. Monitoring and existing exposure remain.",
-  ],
+  pause: ["Pause member", "Pause new entries for this member. Existing shares remain."],
   resume: [
     "Resume member",
     "Allow new entries for this member after the new cutoff. Monitoring is separate.",
@@ -406,7 +403,25 @@ export function Detail({
               {selected.revision} · <bdi className="select-all">{review.member}</bdi>
             </p>
           )}
-          <p>{descriptions[review.action][1]}</p>
+          <p>
+            {descriptions[review.action][1]}
+            {review.action === "pause" && (
+              <>
+                {state.pending &&
+                state.pending.member === review.member &&
+                state.pending.order.side === "BUY"
+                  ? " Cancel this member’s unsent buy."
+                  : " No unsent buy to cancel for this member."}
+                {forward
+                  ? state.supervised
+                    ? " Monitoring continues."
+                    : " Monitoring remains off."
+                  : run.finished
+                    ? " Replay finished. No more steps."
+                    : " Replay advances manually."}
+              </>
+            )}
+          </p>
           {review.action === "supervise" && "reader_slots" in config && (
             <p>
               {config.reader_slots} {config.reader_slots === 1 ? "reader" : "readers"} needed.{" "}
