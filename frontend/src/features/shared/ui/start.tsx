@@ -5,6 +5,7 @@ import { formatDecimal } from "@/financial/decimal"
 import { utc } from "@/platform/format/time"
 import { Segments, ChoiceMenu } from "@/components/controls"
 import { Card } from "@/components/ui/card"
+import { allocationNote } from "../model/decision"
 import { Exposure } from "./exposure"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
@@ -302,6 +303,9 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
             {modes[mode]} · <MetricValue kind="amount" value={reviewed.review.cash} /> simulated USD
           </h3>
           <p>Account {reviewed.review.shared_account_id}</p>
+          <p className="empty:hidden">
+            {allocationNote(reviewed.review.members, reviewed.review.cash)}
+          </p>
           <p>Keep this ID. After an interruption, open it before starting another simulation.</p>
           {Object.entries(reviewed.review.members).map(([id, m]) => (
             <p key={id}>

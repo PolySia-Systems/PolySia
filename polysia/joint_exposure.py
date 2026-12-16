@@ -2,13 +2,14 @@
 
 from collections import defaultdict
 from decimal import Decimal, localcontext
+from fractions import Fraction
 import re
 
 
 def open_cost(lot):
     if not lot or Decimal(lot["shares"]) <= 0:
-        return Decimal(0)
-    return Decimal(lot["cost_basis_usd"]) * Decimal(lot["shares"]) / Decimal(lot["acquired_shares"])
+        return Fraction(0)
+    return Fraction(lot["cost_basis_usd"]) * Fraction(lot["shares"]) / Fraction(lot["acquired_shares"])
 
 
 def _sum(values):
@@ -28,7 +29,15 @@ def _positions(state, asset):
 
 
 def held(state, asset):
-    return _sum(_positions(state, asset).values())
+    return sum(_positions(state, asset).values(), Fraction(0))
+
+
+def _reported_cost(member, asset):
+    # The wire retains the existing Decimal representation. Admission uses the ratio above.
+    lot = member["lots"][asset]
+    with localcontext() as context:
+        context.prec = 28
+        return Decimal(lot["cost_basis_usd"]) * Decimal(lot["shares"]) / Decimal(lot["acquired_shares"])
 
 
 def exposure(request, config, state):
@@ -94,7 +103,7 @@ def exposure(request, config, state):
             parent = next(iter(parents[scope[0]]))
         order = pending if pending and pending["order"]["asset"] == asset else None
         proposal = next_buy if next_buy and next_buy[0] == asset else None
-        positions = _positions(state, asset)
+        positions = {key:_reported_cost(state["members"][key],asset) for key in _positions(state,asset)}
         groups[parent].append(dict(
             asset=asset, held_usd=format(_sum(positions.values()), "f"),
             held_by_member={key:format(amount, "f") for key, amount in positions.items()},

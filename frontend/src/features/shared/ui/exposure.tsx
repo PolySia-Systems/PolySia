@@ -40,7 +40,8 @@ export function Exposure({ risk }: { risk: Risk }) {
             : risk.source === "recorded"
               ? "Recorded window"
               : "Public observations"}{" "}
-          · Both strategies · Simulated USD
+          · Both strategies · Simulated USD. Partial positions show proportional cost to 28
+          significant digits. Limits use the exact fraction.
         </p>
       </div>
       {!risk.events.length && !risk.unlinked.length && (

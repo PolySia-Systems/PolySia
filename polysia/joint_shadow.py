@@ -1,6 +1,7 @@
 """Transactional shared simulated cash and finite liquidity for two saved draft revisions."""
 
 from decimal import Decimal as D
+from fractions import Fraction
 from hashlib import sha256
 import json
 from uuid import uuid5
@@ -135,13 +136,16 @@ def create(run, drafts, cash, start_ms, events, *, review, recorded=None, receip
                 if not any(e["leader"] == member["leader"] and e.get("market",{}).get("verified")
                            and e["market"]["basis"] == "fixed" and e.get("clock") == rules["clock"]
                            and e["market"]["condition"] == e.get("condition")
-                           and e["market"]["start_ms"] < e["market"]["end_ms"] for e in request["events"]):
+                           and e["market"]["start_ms"] < e["market"]["end_ms"]
+                           and any(policy_rules.intervals(rules,e["market"]["end_ms"]-e["market"]["start_ms"]))
+                           for e in request["events"]):
                     raise ValueError("No matching verified fixed interval and source clock for this leader.")
         for event in request["events"]:
             if event["leader"] in sale_leaders:
                 require_sale_terms(event)
+        depth = sale_leaders or any(m.get("rules") for m in members.values())
         config = dict(mode="joint_shadow_replay", source="replay",
-                      evidence_model=DEPTH_EVIDENCE if sale_leaders else QUOTE_EVIDENCE,
+                      evidence_model=DEPTH_EVIDENCE if depth else QUOTE_EVIDENCE,
                       sale_notices_allowed=any(m["leader"] not in sale_leaders for m in members.values()),
                       members=members, priority=SALE_PRIORITY if sale_leaders else PRIORITY,
                       schedule=schedule(request, members), engine=f"NautilusTrader {required_package_version('nautilus-trader')}",
@@ -153,7 +157,7 @@ def create(run, drafts, cash, start_ms, events, *, review, recorded=None, receip
             return view
         config["snapshot_sha256"] = snapshot_digest(request, config)
         state = initial_state(start_ms, request["starting_cash_usd"], members)
-        if sale_leaders:
+        if depth:
             state["remaining_bids"] = {}
         db.execute("INSERT INTO shadow_shared_accounts VALUES (%s,%s,%s,%s)",
                    (run, Jsonb(request), Jsonb(config), Jsonb(state)))
@@ -283,7 +287,7 @@ def _claim(run, cfg, state, member_id, event, book, request):
     asset, when = event["asset"], event["received_ms"]
     lot = member["lots"].get(asset)
     protection = policy_rules.protective(rules)
-    depth_model = policy == EXIT_ON_LATER_SALE or protection
+    depth_model = policy == EXIT_ON_LATER_SALE or bool(rules)
     triggered = None
     if protection and lot and D(lot["shares"]) and event["side"] in ("TICK","SELL"):
         if (not book or not book.get("bid") or not D(book.get("bid_size") or "0")
@@ -389,7 +393,7 @@ def _claim(run, cfg, state, member_id, event, book, request):
                     or rules.get("stop_loss") and reserve*(100-D(rules["stop_loss"])) < size*D(rules["sell_floor"])*100):
                 return "protective threshold cannot be reached within approved prices"
         if "asset_cap_usd" in request:
-            if joint_exposure.held(state, asset) + (cap if fixed else reserve) > D(request["asset_cap_usd"]):
+            if joint_exposure.held(state, asset) + Fraction(cap if fixed else reserve) > D(request["asset_cap_usd"]):
                 return "fixed entry exceeds shared outcome exposure limit" if fixed else "shared outcome exposure limit"
     if size < D(book["minimum"]):
         return "rounded IOC below market minimum"

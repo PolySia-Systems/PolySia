@@ -1,6 +1,6 @@
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { cashChange } from "@/domain/run"
-import { decisionLabel, memberLabel, pairName } from "../model/decision"
+import { decisionLabel, memberLabel, pairName, allocationNote } from "../model/decision"
 import { WalletAddress } from "@/financial/identity"
 import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
@@ -180,6 +180,9 @@ export function Detail({
                     .join(" and ")}
             </p>
           )}
+          <p className="empty:hidden">
+            {allocationNote(config.members, run.request.starting_cash_usd)}
+          </p>
           {"asset_cap_usd" in run.request && (
             <p>Per outcome · {formatDecimal(run.request.asset_cap_usd)} simulated USD</p>
           )}
@@ -357,6 +360,12 @@ export function Detail({
               <p>
                 {policies[m.policy]} · {formatDecimal(m.entry_usd)}&nbsp;USD per buy ·{" "}
                 {formatDecimal(m.budget_usd)}&nbsp;USD budget
+                {m.allocation_usd && (
+                  <>
+                    {" "}
+                    · {m.weight}% of shared cash · {formatDecimal(m.allocation_usd)} USD allocated
+                  </>
+                )}
               </p>
               <strong>
                 {formatDecimal(member.available_usd)}&nbsp;USD member allowance ·{" "}

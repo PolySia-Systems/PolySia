@@ -121,6 +121,16 @@ class Strategy(TestCase):
         self.assertEqual(bound(".39",side="SELL"),D(".38"))
         self.assertEqual(bound(".39","0.05","SELL"),D(".40"))
 
+    def test_proportional_cost_cannot_round_a_cap_down(self):
+        from fractions import Fraction
+        from polysia.joint_exposure import open_cost
+        third = open_cost(dict(cost_basis_usd="1.00",acquired_shares="3",shares="1"))
+        self.assertEqual(third,Fraction(1,3))
+        for residue in (Fraction(0),Fraction(1,10**30)):
+            held = [(CONDITION,"77",third),(CONDITION,"77",2*third+residue)]
+            issue = policy.capacity_issue(dict(condition_usd="5.00"),CONDITION,"77",D("4"),1,held,spent=D(1))
+            self.assertEqual(bool(issue),bool(residue))
+
     def test_exact_reductions_and_independent_caps(self):
         for history, expected in (([(25,100)],3),([(10,100),(15,90)],3),([(25,50)],6)):
             self.assertEqual(policy.reduction_target(D(12),history,D(1)),expected)

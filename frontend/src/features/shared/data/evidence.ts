@@ -183,7 +183,27 @@ function verifiedRows(
   return !required.size && !!expected === proposal
 }
 
+function allocations(members: StartReview["members"], cash: string) {
+  const values = Object.values(members)
+  if (values.every((m) => m.weight === undefined && m.allocation_usd === undefined)) return true
+  return (
+    values.length === 2 &&
+    new Set(values.map((m) => m.leader)).size === 2 &&
+    values.every(
+      (m) =>
+        !!m.weight &&
+        !!m.allocation_usd &&
+        exact(m.weight) > 0n &&
+        exact(m.allocation_usd) > 0n &&
+        exact(m.allocation_usd) <= exact(m.budget_usd) &&
+        exact(m.allocation_usd) === ((exact(cash) * exact(m.weight)) / unit / unit) * (unit / 100n)
+    ) &&
+    values.reduce((sum, m) => sum + exact(m.weight), 0n) === 100n * unit
+  )
+}
+
 export function verifiedStart(review: StartReview) {
+  if (!allocations(review.members, review.cash)) return false
   // Existing accounts have a separate current ledger. Inspect it before showing exposure.
   if (review.existing) return true
   const events = review.replay?.events ?? []
@@ -420,12 +440,14 @@ export function verifiedExposure(run: Account) {
   const disputed = "disputes" in state && Object.keys(state.disputes ?? {}).length > 0
   return (
     !!postings &&
+    allocations(run.config.members, request.starting_cash_usd) &&
     verifiedPermissions(state) &&
     Object.entries(run.config.members).every(([key, terms]) => {
       const member = state.members[key]
       const posted = postings.get(key)!
       return (
         member &&
+        terms.weight === ("weights" in request ? request.weights?.[key] : undefined) &&
         posted.sums.fees_usd === exact(member.fees_usd) &&
         posted.cash(terms.allocation_usd ?? terms.budget_usd) === exact(member.available_usd)
       )

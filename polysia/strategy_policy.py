@@ -147,7 +147,7 @@ def capacity_issue(rules, condition, asset, debit, entries, exposure, *, spent):
     """Exposure entries carry condition, outcome and remaining committed cost in USD."""
     if not rules:
         return None
-    held = [(key, token, value) for key,token,value in exposure if value > 0]
+    held = [(key, token, Fraction(value)) for key,token,value in exposure if value > 0]
     if "max_entries" in rules and entries >= rules["max_entries"]:
         return "run entry limit reached"
     if "max_markets" in rules or "condition_usd" in rules:
@@ -158,7 +158,7 @@ def capacity_issue(rules, condition, asset, debit, entries, exposure, *, spent):
     for name, used in (("outcome_usd",sum(v for _,a,v in held if a == asset)),
                        ("condition_usd",sum(v for c,_,v in held if c == condition)),
                        ("run_usd",spent), ("account_usd",sum(v for _,_,v in held))):
-        if name in rules and debit + used > D(rules[name]):
+        if name in rules and Fraction(debit) + Fraction(used) > D(rules[name]):
             return name.replace("_usd","") + " money limit reached"
     if debit < D(rules.get("order_min_usd", "0")):
         return "copy below personal order floor"
