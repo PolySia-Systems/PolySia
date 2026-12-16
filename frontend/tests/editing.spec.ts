@@ -1669,6 +1669,7 @@ for (const first of ["standing", "budget", "pending budget", "pending standing"]
 test("separate run visits restore their own page, filter and row across origins", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
   const { a } = await setup(page)
   const rows = Array.from({ length: 24 }, (_, i) => ({
     id: "946f1b41-e9fc-4ccb-a32d-" + String(i).padStart(12, "0"),
@@ -1716,6 +1717,7 @@ test("separate run visits restore their own page, filter and row across origins"
   await button(page, "Next page").click()
   await filter.fill("South")
   const two = page.locator("#row-" + rows[21].id)
+  await expect(two).not.toBeInViewport()
   await two.click()
   await expect(button(page, "Back to simulations")).toBeVisible()
   await page.goBack()
