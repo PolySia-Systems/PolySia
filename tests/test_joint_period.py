@@ -48,7 +48,7 @@ class JointCalendar(unittest.TestCase):
     def test_replay_boundary_pending_cancellation_resolution_and_checked_attribution(self):
         start = MIDNIGHT-30000
         buy_a = trade(1,"BUY",A,start+1000,"4")
-        buy_b = trade(2,"BUY",B,start+2000,"4","22")
+        buy_b = dict(trade(2,"BUY",B,start+2000,"4","22"),outcome_index=1)
         sale = trade(3,"SELL",A,MIDNIGHT,"2")
         settle = dict(trade(4,"SELL",A,MIDNIGHT+1000,"1"),id="final",side="RESOLVE",payout="1",book=None)
         tick = dict(settle,side="TICK",id="return",received_ms=MIDNIGHT+61000,source_ms=MIDNIGHT+61000)
