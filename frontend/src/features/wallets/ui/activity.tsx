@@ -2,7 +2,7 @@ import { useActivity } from "../state/use-activity"
 import type { useAccount } from "../state/use-connections"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
-import { Segments } from "@/components/controls"
+import { Segments, useReviewFocus } from "@/components/controls"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { formatDecimal } from "@/financial/decimal"
 import { WalletAddress } from "@/financial/identity"
@@ -25,6 +25,7 @@ const states = {
 export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
   const view = useActivity(facts.activity)
   const { data, review, pending, busy, receipt, filter } = view
+  const focus = useReviewFocus(view.prepare, view.close, "activity-title", view.expired)
   if (!data)
     return (
       <p className="p-4">
@@ -38,7 +39,9 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
     >
       <div className="flex flex-wrap gap-3 justify-between items-center">
         <div>
-          <h2>Strategy activity</h2>
+          <h2 id="activity-title" tabIndex={-1}>
+            Strategy activity
+          </h2>
           <p>Isolated exercise · No real funds or orders</p>
         </div>
         <Segments
@@ -148,16 +151,66 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                   </p>
                 )}
                 <p>
-                  Requested {order.quantity} shares at most {order.limit} pUSD each ·{" "}
-                  {order.reserve} pUSD still reserved
+                  {order.side === "SELL" ? (
+                    <>
+                      Sell {order.quantity} shares at least {order.limit} pUSD each ·{" "}
+                      {order.exit_reason}
+                    </>
+                  ) : (
+                    <>
+                      Requested {order.quantity} shares at most {order.limit} pUSD each ·{" "}
+                      {order.reserve} pUSD still reserved
+                    </>
+                  )}
                 </p>
+                {order.remaining_shares !== null && (
+                  <p>
+                    {formatDecimal(order.remaining_shares)} shares still held · Verified settlements
+                  </p>
+                )}
+                {order.ioc_cancelled && (
+                  <p>
+                    Engine cancelled the immediate order’s remainder.{" "}
+                    {order.status === "closed"
+                      ? "Terminal readback received."
+                      : "Check the account for late fills before releasing it."}
+                  </p>
+                )}
+                {order.status === "reserved" &&
+                  order.side === "BUY" &&
+                  data.can_cancel &&
+                  data.permitted && (
+                    <Button
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => view.cancelEntry(order.operation)}
+                    >
+                      Cancel queued entry
+                    </Button>
+                  )}
+                {!review && view.reducible(order) && (
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={(e) =>
+                      focus.review(
+                        e.currentTarget,
+                        { id: order.draft, revision: order.revision, terms_id: order.terms_id },
+                        order.operation
+                      )
+                    }
+                  >
+                    Review isolated reduction
+                  </Button>
+                )}
                 {order.fills.map((fill) => (
                   <div key={fill.trade}>
                     <p>
                       {fill.quantity} shares matched at {fill.price} · {states[fill.kind]}
                     </p>
                     <p>
-                      Original debit {fill.cost} pUSD including {fill.fee} fee
+                      {order.side === "SELL" ? "Net proceeds" : "Original debit"} {fill.cost} pUSD{" "}
+                      {order.side === "SELL" ? "after" : "including"} {fill.fee} fee
                     </p>
                   </div>
                 ))}
@@ -199,6 +252,7 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
               <div
                 className="grid gap-2 p-4 rounded-xl border"
                 role="region"
+                ref={focus.actions}
                 aria-label="Isolated order review"
               >
                 <strong>
@@ -206,20 +260,24 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                 </strong>
                 <WalletAddress address={review.subject.wallet} />
                 <p>
-                  Maximum {review.amount} pUSD · Fee up to {review.fee_ceiling} pUSD
+                  {review.side === "SELL" ? review.exit_reason : <>Maximum {review.amount} pUSD</>}{" "}
+                  · Fee up to {review.fee_ceiling} pUSD
                 </p>
                 <p>
-                  Buy {review.quantity} shares at up to {review.limit} · Minimum {review.minimum}{" "}
-                  shares
+                  {review.side === "SELL" ? "Sell" : "Buy"} {review.quantity} shares at{" "}
+                  {review.side === "SELL" ? "least" : "up to"} {review.limit} · Minimum{" "}
+                  {review.minimum} shares
                 </p>
                 <p>
                   Available {review.available} pUSD · Simulated cutoff {utc(review.expires_ms)}
                 </p>
                 <p>One immediate order. Partial fills are possible. Real trading stays disabled.</p>
-                <Button disabled={busy} onClick={view.submit}>
-                  Confirm one isolated buy
+                <Button onKeyDown={focus.onKeyDown} disabled={busy} onClick={view.submit}>
+                  {review.side === "SELL"
+                    ? "Confirm one isolated reduction"
+                    : "Confirm one isolated buy"}
                 </Button>
-                <Button variant="ghost" onClick={view.close}>
+                <Button onKeyDown={focus.onKeyDown} variant="ghost" onClick={focus.cancel}>
                   Cancel review
                 </Button>
               </div>
@@ -232,7 +290,7 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                   variant="outline"
                   className="whitespace-normal h-auto"
                   disabled={busy}
-                  onClick={() => view.prepare(d)}
+                  onClick={(e) => focus.review(e.currentTarget, d)}
                 >
                   Review isolated buy · {d.name} r{d.revision}
                 </Button>

@@ -57,6 +57,9 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await button("Confirm one isolated buy").click()
   expect((await lost).status()).toBe(503)
   await expect(activity).toContainText("Delivery unknown")
+  await expect(activity).toContainText("Engine cancelled the immediate order")
+  await expect(button("Cancel queued entry")).toHaveCount(0)
+  await expect(button("Review isolated reduction")).toHaveCount(0)
   await expect(activity).toContainText("2.777500 pUSD still reserved")
   for (const name of ["Shadow", "Live", "All"]) {
     await activity.getByText(name, { exact: true }).click()

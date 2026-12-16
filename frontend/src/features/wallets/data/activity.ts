@@ -34,6 +34,22 @@ function checked(query: Subject, data: Activity) {
         !ids.has(order.operation)
     )
     ids.add(order.operation)
+    const sale = order.side === "SELL"
+    verify(
+      sale === !!order.opening && (!sale || (exact(order.amount) === 0n && !!order.exit_reason))
+    )
+    if (sale)
+      verify(
+        data.orders.some(
+          (row) =>
+            row.operation === order.opening &&
+            row.side === "BUY" &&
+            row.asset === order.asset &&
+            row.draft === order.draft &&
+            row.terms_id === order.terms_id
+        )
+      )
+    if (order.cancelled_by) verify(order.status === "withheld" && !order.ioc_cancelled)
     const reserved = exact(order.reserve)
     let held = 0n,
       cost = 0n,
@@ -48,15 +64,19 @@ function checked(query: Subject, data: Activity) {
           !trades.has(key) &&
           exact(fill.quantity) > 0n &&
           exact(fill.price) > 0n &&
-          exact(fill.price) <= exact(order.limit) &&
-          value * unit === exact(fill.price) * exact(fill.quantity) + exact(fill.fee) * unit
+          fill.side === order.side &&
+          (sale
+            ? exact(fill.price) >= exact(order.limit)
+            : exact(fill.price) <= exact(order.limit)) &&
+          value * unit ===
+            exact(fill.price) * exact(fill.quantity) + (sale ? -1n : 1n) * exact(fill.fee) * unit
       )
       owners.set(fill.venue_order, order.operation)
       trades.add(key)
       matched += exact(fill.quantity)
       fees += exact(fill.fee)
-      cost += value
-      if (fill.kind !== "void") held += value
+      if (!sale) cost += value
+      if (!sale && fill.kind !== "void") held += value
     }
     const closed = order.status === "closed" || order.status === "withheld"
     verify(
@@ -88,9 +108,13 @@ export async function preview(body: Exercise) {
       data.draft === body.draft &&
       data.terms_id === body.terms_id &&
       data.revision === body.revision &&
+      (data.opening ?? null) === (body.opening ?? null) &&
+      (data.side === "SELL") === !!body.opening &&
       exact(data.amount) <= exact(data.available) &&
       exact(data.quantity) >= exact(data.minimum) &&
-      exact(data.quantity) * exact(data.limit) <= exact(data.amount) * unit
+      (body.opening
+        ? exact(data.amount) === 0n
+        : exact(data.quantity) * exact(data.limit) <= exact(data.amount) * unit)
   )
   return data
 }

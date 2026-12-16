@@ -42,7 +42,10 @@ class Receiver(Peer):
         return dict(super().balance(row,check),cash=self.cash,reserved=self.held)
 
     def section(self,row,section,check):
-        return dict(super().section(row,section,check),complete=self.coverage)
+        result = dict(super().section(row,section,check),complete=self.coverage)
+        if hasattr(self,"owned"):
+            result["holdings"].append(dict(asset="77",shares=self.owned))
+        return result
 
     def mandate(self,subject):
         return self.grant
@@ -84,7 +87,7 @@ class Receiver(Peer):
         return self.orders_seen[identity]
 
 
-def prepare(peer, drafts, *, asset="77", host=False):
+def prepare(peer, drafts, *, asset="77", host=False, rights=None, turnover="4.60"):
     account = peer.accounts[0]
     with connect() as db:
         lifetime = access.lifetime(db)
@@ -92,9 +95,9 @@ def prepare(peer, drafts, *, asset="77", host=False):
     selection = access.decide(peer,access.Decision(**subject.model_dump(),action="connect",operation=ref()))
     subject.revision = selection.revision
     peer.grant = run.Mandate(environment="isolated",wallet=account.wallet,network="Polygon",
-        session=account.session,signer=account.signer,reference=ref(),expires_ms=START+300000,
+        session=account.session,signer=account.signer,reference=ref(),expires_ms=START+360000,
         generation=1,route=ref(),host_intervention=host,entries=4,per_order="4.60",maximum="4.60",fees="0.50",
-        loss="4.60",turnover="4.60",assets=[asset]+([peer.other_asset] if hasattr(peer,"other_asset") else []),actions=["increase","reconcile"],
+        loss="4.60",turnover=turnover,assets=[asset]+([peer.other_asset] if hasattr(peer,"other_asset") else []),actions=rights or ["increase","reconcile"],
         strategies={row["id"]:row["terms_id"] for row in drafts})
     run.provision(peer,subject)
     return subject
@@ -211,6 +214,110 @@ class Execution(TestCase):
                 pending.result(10)
                 self.assertEqual((peer.admissions,peer.orders_seen),([],{}))
                 self.assertEqual(D(run.inspect(peer,subject)["committed"]),0)
+
+    def test_cancel_before_send_and_native_remainder_need_separate_proof(self):
+        p,s = self.peer,self.subject
+        key = self.reserve()
+        def request(subject,identity):
+            return run.Cancel(subject=subject,operation=ref(),intent=identity,action="cancel",control=1)
+        with self.assertRaises(run.Withheld):
+            run.exercise(p,request(s,key))
+        self.assertEqual(run.inspect(p,s)["committed"],"2.777500")
+        p = Receiver()
+        s = prepare(p,self.drafts,rights=["increase","cancel","reconcile"])
+        self.addCleanup(self.cleanup,p)
+        p.venue = observation(p,self.leader)
+        key = run.reserve(p,s,self.key,p.venue)
+        cancel = request(s,key)
+        first = run.exercise(p,cancel)
+        self.assertEqual(first,run.exercise(p,cancel))
+        self.assertEqual((first.orders[0].status,first.orders[0].cancelled_by),("withheld",cancel.operation))
+        self.assertEqual(D(first.committed),0)
+        with self.assertRaises(run.Withheld):
+            run.dispatch(p,s,key)
+        p.venue = observation(p,self.leader)
+        dispatched = run.reserve(p,s,self.key,p.venue)
+        p.lost = True
+        with self.assertRaises(TimeoutError):
+            run.dispatch(p,s,dispatched)
+        with self.assertRaises(run.Withheld):
+            run.exercise(p,request(s,dispatched))
+        activity = run.inspect(p,s,activity=True)
+        self.assertTrue(activity.orders[0].ioc_cancelled)
+        self.assertEqual(activity.committed,"2.777500")
+        run.control(p,s,ref(),1,"stop")
+        self.assertEqual(run.reconcile(p,s,dispatched)["reserved"],"1.767500")
+        p.orders_seen[dispatched]["terminal"] = True
+        run.reconcile(p,s,dispatched)
+        self.assertEqual(run.inspect(p,s)["committed"],"1.010000")
+        self.assertEqual(p.admissions,[dispatched])
+
+    def test_reduction_after_pause_reconciles_one_late_partial_and_exact_inventory(self):
+        rules = dict(RULE,windows=[window(80,100)],stop_loss="10",sell_floor="0.35",max_entries=1)
+        draft = save_draft(dict(id=ref(),revision=0,name="Exit during pause",address=self.leader,
+            budget_usd="5.00",entry_usd="4.50",policy="exit_on_later_sale",
+            sizing=dict(mode="percentage",percent="50"),rules=rules))
+        p = Receiver()
+        s = prepare(p,[draft],rights=["increase","reduce","reconcile"],turnover="10.00")
+        self.addCleanup(self.cleanup,p)
+        p.venue = observation(p,self.leader)
+        p.venue.book.minimum = "1"
+        key = run.reserve(p,s,draft["id"],p.venue)
+        run.dispatch(p,s,key)
+        reply = p.orders_seen[key]
+        reply.update(terminal=True)
+        reply["fills"][0].update(state="confirmed",balance_verified=True)
+        run.reconcile(p,s,key)
+        run.control(p,s,ref(),1,"pause")
+        def offer(bid,delay):
+            when = START+300000+delay
+            signal = dict(action(when),side="SELL",leader=self.leader,id=ref(),price=bid,outcome_index=0)
+            p.venue = observation(p,self.leader,signal=signal,earliest_ms=when+60,latest_ms=when+65,
+                expires_ms=when+4000,route_expires_ms=when+20000,cash_min="0",
+                book=dict(ask="0.50",bid=bid,bid_size="1",ask_size="20",tick="0.01",minimum="1",
+                          source_ms=when+20,received_ms=when+30))
+        def review():
+            return run.preview(p,run.Exercise(subject=s,draft=draft["id"],revision=1,
+                               terms_id=draft["terms_id"],operation=ref(),opening=key))
+        offer("0.44",100)
+        with self.assertRaises(run.Withheld):
+            review()
+        p.owned = "2"
+        offer("0.34",150)
+        with self.assertRaises(run.Withheld):
+            review()
+        offer("0.44",200)
+        quote = review()
+        self.assertEqual((quote.side,quote.quantity,quote.exit_reason),("SELL","2.00","stop loss"))
+        command = run.Approval(**quote.model_dump(include=set(run.Exercise.model_fields)),
+                               review=quote.review,action="reduce")
+        p.lost = True
+        with self.assertRaises(TimeoutError):
+            run.exercise(p,command)
+        with self.assertRaises(run.Withheld):
+            run.exercise(p,command)
+        sold = p.orders_seen[quote.operation]
+        self.assertEqual(D(sold["cumulative"]),1)
+        self.assertEqual(run.reconcile(p,s,quote.operation)["status"],"partial")
+        offer("0.49",300)
+        with self.assertRaises(run.Withheld):
+            review()
+        sold["terminal"] = True
+        sold["fills"][0].update(state="confirmed",balance_verified=True)
+        for _ in range(2):
+            run.reconcile(p,s,quote.operation)
+        account = run.inspect(p,s)
+        self.assertEqual((D(account["confirmed"]["77"]),D(account["committed"])),(1,D("1.01")))
+        p.owned = "1"
+        summary = run.inspect(p,s,activity=True)
+        self.assertEqual(D(next(o for o in summary.orders if o.operation==key).remaining_shares),1)
+        self.assertEqual(summary.orders[0].fills[0].side,"SELL")
+        next_exit = review()
+        self.assertEqual((D(next_exit.quantity),next_exit.exit_reason),(1,"stop loss"))
+        run.control(p,s,ref(),2,"stop")
+        with self.assertRaises(run.Withheld):
+            review()
+        self.assertEqual(p.admissions,[key,quote.operation])
 
     def test_operator_reads_the_original_pause_and_fences_only_its_account(self):
         from polysia.execution_operator import supervise

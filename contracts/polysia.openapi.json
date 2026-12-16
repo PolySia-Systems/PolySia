@@ -543,6 +543,14 @@
       "Activity": {
         "additionalProperties": false,
         "properties": {
+          "can_cancel": {
+            "title": "Can Cancel",
+            "type": "boolean"
+          },
+          "can_reduce": {
+            "title": "Can Reduce",
+            "type": "boolean"
+          },
           "committed": {
             "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
             "title": "Committed",
@@ -675,6 +683,8 @@
           "wallet",
           "revision",
           "session",
+          "can_cancel",
+          "can_reduce",
           "host_target",
           "progress",
           "writer",
@@ -701,7 +711,10 @@
         "additionalProperties": false,
         "properties": {
           "action": {
-            "const": "dispatch",
+            "enum": [
+              "dispatch",
+              "reduce"
+            ],
             "title": "Action",
             "type": "string"
           },
@@ -709,6 +722,18 @@
             "format": "uuid",
             "title": "Draft",
             "type": "string"
+          },
+          "opening": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opening"
           },
           "operation": {
             "format": "uuid",
@@ -1221,6 +1246,44 @@
           "entry_quote"
         ],
         "title": "BudgetEvidence",
+        "type": "object"
+      },
+      "Cancel": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "cancel",
+            "title": "Action",
+            "type": "string"
+          },
+          "control": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Control",
+            "type": "integer"
+          },
+          "intent": {
+            "format": "uuid",
+            "title": "Intent",
+            "type": "string"
+          },
+          "operation": {
+            "format": "uuid",
+            "title": "Operation",
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          }
+        },
+        "required": [
+          "subject",
+          "operation",
+          "intent",
+          "control",
+          "action"
+        ],
+        "title": "Cancel",
         "type": "object"
       },
       "ChangePeriod": {
@@ -3281,6 +3344,18 @@
             "title": "Draft",
             "type": "string"
           },
+          "opening": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opening"
+          },
           "operation": {
             "format": "uuid",
             "title": "Operation",
@@ -4247,6 +4322,14 @@
             "title": "Quantity",
             "type": "string"
           },
+          "side": {
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
           "trade": {
             "title": "Trade",
             "type": "string"
@@ -4258,6 +4341,7 @@
           }
         },
         "required": [
+          "side",
           "trade",
           "quantity",
           "price",
@@ -4508,6 +4592,18 @@
             "title": "Available",
             "type": "string"
           },
+          "cancelled_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled By"
+          },
           "conflict": {
             "anyOf": [
               {
@@ -4531,6 +4627,17 @@
             "title": "Draft",
             "type": "string"
           },
+          "exit_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Reason"
+          },
           "expires_ms": {
             "title": "Expires Ms",
             "type": "integer"
@@ -4546,6 +4653,10 @@
             },
             "title": "Fills",
             "type": "array"
+          },
+          "ioc_cancelled": {
+            "title": "Ioc Cancelled",
+            "type": "boolean"
           },
           "last_recheck": {
             "anyOf": [
@@ -4580,6 +4691,18 @@
             "title": "Name",
             "type": "string"
           },
+          "opening": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opening"
+          },
           "operation": {
             "format": "uuid",
             "title": "Operation",
@@ -4601,6 +4724,18 @@
             ],
             "title": "Reason"
           },
+          "remaining_shares": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining Shares"
+          },
           "reserve": {
             "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
             "title": "Reserve",
@@ -4616,6 +4751,14 @@
             "maximum": 2147483647.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "side": {
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side",
+            "type": "string"
           },
           "source_ms": {
             "title": "Source Ms",
@@ -4648,6 +4791,8 @@
           "revision",
           "terms_id",
           "operation",
+          "side",
+          "exit_reason",
           "name",
           "leader",
           "control",
@@ -4661,6 +4806,9 @@
           "minimum",
           "source_ms",
           "expires_ms",
+          "remaining_shares",
+          "ioc_cancelled",
+          "cancelled_by",
           "status",
           "reserve",
           "fills",
@@ -5388,6 +5536,17 @@
             "title": "Draft",
             "type": "string"
           },
+          "exit_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Reason"
+          },
           "expires_ms": {
             "title": "Expires Ms",
             "type": "integer"
@@ -5418,6 +5577,18 @@
             "title": "Name",
             "type": "string"
           },
+          "opening": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opening"
+          },
           "operation": {
             "format": "uuid",
             "title": "Operation",
@@ -5439,6 +5610,14 @@
             "title": "Revision",
             "type": "integer"
           },
+          "side": {
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
           "source_ms": {
             "title": "Source Ms",
             "type": "integer"
@@ -5458,6 +5637,8 @@
           "revision",
           "terms_id",
           "operation",
+          "side",
+          "exit_reason",
           "name",
           "leader",
           "control",
@@ -9795,6 +9976,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/Recheck"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Cancel"
                   }
                 ],
                 "title": "Body"

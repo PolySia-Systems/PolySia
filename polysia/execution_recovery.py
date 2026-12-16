@@ -88,6 +88,9 @@ def restore(db,source,final):
         rows,fills = orders.usage(db,wallet)
         for key,_,status,reserve,a in rows:
             cost = sum(D(v["cost"]) for (i,_),v in fills.items() if i==key)
+            if a["order"]["side"]=="SELL":
+                require(not reserve and a.get("opening"),"Unattributed reduction.")
+                continue
             require(status in ("closed","disputed") and not reserve or reserve+cost==D(a["reserve"]),
                     "Unexplained change in commitments.")
 

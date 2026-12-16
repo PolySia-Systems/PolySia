@@ -128,7 +128,7 @@ def match_history(intents, budget, *, final=None):
         engine.add_data(ticks)
         engine.run()
         by_id = {str(order.client_order_id): order for order in engine.cache.orders()}
-        if final is not None and final.refusal and not by_id:
+        if final is not None and final.refusal and intents[-1]["id"] not in by_id:
             return None
         if len(by_id) != len(intents):
             raise RuntimeError("Incomplete or duplicated simulated order history")

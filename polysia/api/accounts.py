@@ -71,5 +71,5 @@ def review(request: Request, body: execution.Exercise):
 
 
 @router.post("/account-command", **operation("accountCommand","save",response_model=execution.Activity))
-def command(request: Request, body: execution.Approval | execution.Intervention | execution.Recheck):
+def command(request: Request, body: execution.Approval | execution.Intervention | execution.Recheck | execution.Cancel):
     return isolated(request,execution.exercise,body)

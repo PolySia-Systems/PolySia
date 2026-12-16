@@ -361,10 +361,11 @@ def verify_execution():
         assert original["gross_usd"] and Decimal(original["gross_usd"])+Decimal(original["fee_usd"])==Decimal("2.7775")
         events = [r[0] for r in db.execute("SELECT evidence FROM execution_events WHERE wallet=%s ORDER BY seq",(wallet,))]
         assert [event["kind"] for event in events]==[
-            "provision","approved","dispatch","control","fill","order","reconcile",
+            "provision","approved","dispatch","native","control","fill","order","reconcile",
             "conflict","resolution","reconcile","reconcile","control"]
         assert len({e["operation"] for e in events if e["kind"]=="reconcile"})==3
-        fill = events[4]
+        assert events[3]["cancelled"]
+        fill = events[5]
         assert Decimal(fill["quantity"])==2 and Decimal(fill["fee"])==Decimal("0.01")
         assert Decimal(fill["cost"])+reserve==Decimal(approved["reserve"])==Decimal("2.777500")
         assert approved["source_action"]==original["source_id"] and str(identity)==approved["order"]["id"]
