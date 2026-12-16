@@ -336,63 +336,231 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   await button("Show period").click()
   await expect(page.getByText(/No journal entries/)).toBeVisible()
   await expect(from).toHaveValue("2026-12-12")
-  // The period predates activation. Later postings outside it can change current capacity.
-  for (const [amount, whole, remaining, hold, full, expected] of [
-    ["4.000000", 1, 12, null, 1, "Cash available for entries"],
-    ["4.000000", 0, 12, null, 0, null],
-    ["3.999999", 0, 12, null, 0, "Below the entry amount"],
-    ["3.999999", 1, 12, null, 1, null],
-    ["4.000000", 1, 0, null, 0, "Entry limit reached"],
-    ["4.000000", 1, 12, "paused", 1, null],
-    ["4.000000", 1, 12, "paused", 0, "Entry hold · paused"],
-    ["4.000000", 1, 12, "disputes", 0, null],
-    ["0", 0, 12, "disputes", 0, "Entry hold · disputes"],
-  ] as const) {
-    await page.route(
-      "**/api/run-export?*",
-      async (route) => {
-        const json = await (await route.fetch()).json()
-        const current = json.snapshot_at_export
-        json.period.journal_through_seq += 500
-        current.state.cash = hold === "disputes" ? "4.000000" : amount
-        current.state.paused = hold === "paused" || hold === "disputes"
-        if (hold === "disputes")
-          current.state.disputes = {
-            "8011": {
-              asset: "8011",
-              payouts: ["0", "1"],
-              received_ms: 1797206200000,
-              reason: "Conflict",
-              resolution: null,
-              restricted_return_usd: "0",
-            },
-          }
-        current.entry_approvals = current.config.capacity.max_intents - remaining
-        current.spendable_usd = amount
-        Object.assign(current.entry_capacity, {
-          spendable_usd: amount,
-          cash_allowances: whole,
-          remaining_approvals: remaining,
-          hold,
-          full_allowance_entries: full,
-        })
-        await route.fulfill({ json })
-      },
-      { times: 1 }
-    )
-    const read = page.waitForResponse(
-      (r) => r.url().includes("/api/run-export?") && r.url().includes("from=")
-    )
-    await button("Refresh").click()
-    await read
-    await expect(page.getByText(/Showing the last verified page/)).toHaveCount(expected ? 0 : 1)
-    if (expected) await expect(page.getByRole("heading", { name: expected })).toBeVisible()
-  }
+  await expect(page.getByText("Available at export", { exact: false })).toBeVisible()
+  await expect(cash).toBeVisible()
   await button("Lifetime").click()
   await button("Back to simulations").click()
   await expect(filter).toHaveValue(run)
   await expect(open).toBeFocused()
   await expect(open).toBeInViewport()
+})
+
+test("a period needs the postings through its own cutoff before changing cash or the download", async ({
+  page,
+}) => {
+  const run = "da3b2fb0-8d90-48ca-bacd-9b349a500001"
+  const day = "2026-12-13"
+  const read = async (period: boolean) =>
+    (
+      await page.request.get("/api/run-export", {
+        params: period ? { run, from: day, through: day } : { run },
+      })
+    ).json()
+  const ledger = await read(false)
+  const current = await read(true)
+  const cutoff = ledger.journal.at(-1).seq
+  expect(current.period.journal_through_seq).toBe(cutoff)
+  expect(current.period.closing_cash_usd).toBe("5.01")
+  expect(current.snapshot_at_export.state).toMatchObject({ cash: "4.000000", fees: "0.010000" })
+  expect(ledger.journal.find((r: { kind: string }) => r.kind === "matched").evidence).toMatchObject(
+    {
+      gross_usd: "1.000000",
+      fee_usd: "0.010000",
+      settled_cash_usd: "4.000000",
+    }
+  )
+
+  // Replay only the activation in the initial browser read. The purchase and subsequent
+  // full reads come from the installed producer. The purchase falls outside the UTC day.
+  const initial = structuredClone(ledger)
+  const [activation] = initial.journal
+  expect(activation.kind).toBe("activated")
+  initial.journal = [activation]
+  initial.intents = []
+  initial.observations = []
+  initial.observation_coverage.recorded_observations = 0
+  initial.last_observation = null
+  initial.latest_decision = {
+    kind: activation.kind,
+    evidence: activation.evidence,
+    occurred_ms: activation.occurred_ms,
+  }
+  initial.settlement_scenarios = {}
+  initial.entry_approvals = 0
+  initial.spendable_usd = initial.config.budget
+  Object.assign(initial.state, {
+    cash: initial.config.budget,
+    fees: "0",
+    lots: {},
+    cursor_ms: activation.occurred_ms,
+  })
+  Object.assign(initial.entry_capacity, {
+    spendable_usd: initial.config.budget,
+    remaining_approvals: initial.config.capacity.max_intents,
+  })
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const history = (url: URL) => url.pathname === "/api/run-export" && !url.searchParams.has("from")
+  const dated = (url: URL) => url.pathname === "/api/run-export" && url.searchParams.has("from")
+  const reads: string[] = []
+  page.on("request", (r) => {
+    const url = new URL(r.url())
+    if (history(url) || dated(url)) reads.push(history(url) ? "ledger" : "period")
+  })
+  await page.setViewportSize({ width: 390, height: 844 })
+  for (const corruption of ["none", "cash", "fees"]) {
+    await page.route(history, (r) => r.fulfill({ json: initial }), { times: 1 })
+    await page.goto("/?tool=independent")
+    await page.getByLabel("Filter this page").fill(run)
+    await page.locator("#row-" + run).click()
+    await expect(page.locator("p > bdi").filter({ hasText: /^5[.]01$/ })).toBeVisible()
+    for (const field of ["from", "through"])
+      await page.locator("input[name=" + field + "]").fill(day)
+    reads.length = 0
+    if (corruption !== "none") {
+      const bad = structuredClone(current)
+      const snapshot = bad.snapshot_at_export
+      if (corruption === "fees") snapshot.state.fees = "0.000000"
+      else
+        snapshot.state.cash =
+          snapshot.spendable_usd =
+          snapshot.entry_capacity.spendable_usd =
+            "5.010000"
+      await page.route(dated, (r) => r.fulfill({ json: bad }), { times: 1 })
+    }
+    const served = page.waitForResponse((r) => dated(new URL(r.url())))
+    await button("Show period").click()
+    let response = await served
+    if (corruption !== "none") {
+      await expect(page.getByText(/export snapshot conflicts/)).toBeVisible()
+      await expect(page.getByText(/Last verified available cash/)).toBeVisible()
+      await expect(button("Download independent-period JSON")).toHaveCount(0)
+      expect(await independentDownload(page, "lifetime")).toEqual(ledger)
+      expect(reads).toEqual(["period", "ledger"])
+      const retry = page.waitForResponse((r) => dated(new URL(r.url())))
+      await button("Retry").click()
+      response = await retry
+    }
+    await expect(page.getByText(/Available at export/)).toBeVisible()
+    await expect(page.locator("p > bdi").filter({ hasText: /^4[.]000000$/ })).toBeVisible()
+    await expect(page.getByRole("heading", { name: "Cash available for entries" })).toBeVisible()
+    const file = await independentDownload(page, "period")
+    expect(file).toEqual(await response.json())
+    expect(reads).toEqual(
+      corruption === "none" ? ["period", "ledger"] : ["period", "ledger", "period"]
+    )
+    if (corruption !== "none") continue
+
+    // A fabricated cutoff cannot be confirmed even by a successful second read.
+    const ahead = structuredClone(file)
+    ahead.period.journal_through_seq += 500
+    await page.route(dated, (r) => r.fulfill({ json: ahead }), { times: 1 })
+    reads.length = 0
+    await button("Refresh").click()
+    await expect(page.getByText(/journal does not cover this export/)).toBeVisible()
+    await expect(page.getByText(/Last verified available cash/)).toBeVisible()
+    expect(await independentDownload(page, "period")).toEqual(file)
+    expect(reads).toEqual(["period", "ledger"])
+    await button("Retry").click()
+    await expect(page.getByText(/Available at export/)).toBeVisible()
+    expect(reads).toEqual(["period", "ledger", "period"])
+
+    // A delayed lifetime response cannot roll the trusted ledger back either.
+    const retained = await independentDownload(page, "period")
+    await page.route(history, (r) => r.fulfill({ json: initial }), { times: 1 })
+    await page.route(dated, (r) => r.fulfill({ json: ahead }), { times: 1 })
+    reads.length = 0
+    await button("Refresh").click()
+    await expect(page.getByText(/simulation history is incomplete/)).toBeVisible()
+    expect(await independentDownload(page, "period")).toEqual(retained)
+    expect(reads).toEqual(["period", "ledger"])
+
+    // At activation the day-end cash is also the export cash. Later the same day-end
+    // belongs to a different snapshot. The ledger now covers both cutoffs.
+    const early = structuredClone(file)
+    early.period.journal_through_seq = activation.seq
+    for (const key of Object.keys(early.snapshot_at_export))
+      early.snapshot_at_export[key] = initial[key]
+    reads.length = 0
+    await page.route(dated, (r) => r.fulfill({ json: early }), { times: 1 })
+    await button("Refresh").click()
+    await expect(page.locator("p > bdi").filter({ hasText: /^5[.]01$/ })).toBeVisible()
+    expect(await independentDownload(page, "period")).toEqual(early)
+    for (const invalid of [early, file]) {
+      const bad = structuredClone(invalid)
+      bad.snapshot_at_export.state.fees = invalid === early ? "0.010000" : "0.000000"
+      await page.route(dated, (r) => r.fulfill({ json: bad }), { times: 1 })
+      const attempted = page.waitForResponse((r) => dated(new URL(r.url())))
+      await button("Refresh").click()
+      await (await attempted).finished()
+      await expect(page.getByText(/export snapshot conflicts/)).toBeVisible()
+      expect(await independentDownload(page, "period")).toEqual(early)
+    }
+    expect(reads).toEqual(["period", "period", "period"])
+  }
+})
+
+test("period capacity follows real cash, a one micro-dollar shortfall and exhausted approvals", async ({
+  page,
+}) => {
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  await page.goto("/?tool=independent")
+  for (const [suffix, amount, remaining, heading] of [
+    [1, "4.000000", 63, "Cash available for entries"],
+    [2, "3.999999", 63, "Below the entry amount"],
+    [3, "4.00", 0, "Entry limit reached"],
+  ] as const) {
+    const run = "da3b2fb0-8d90-48ca-bacd-9b349a50000" + suffix
+    await page.getByLabel("Filter this page").fill(run)
+    await page.locator("#row-" + run).click()
+    const show = async () => {
+      for (const field of ["from", "through"])
+        await page.locator("input[name=" + field + "]").fill("2026-12-12")
+      const reading = page.waitForResponse((r) => r.url().includes("from=2026-12-12"))
+      await button("Show period").click()
+      const json = await (await reading).json()
+      await expect(page.getByText(/Available at export/)).toBeVisible()
+      expect(await independentDownload(page, "period")).toEqual(json)
+      return json
+    }
+    const good = await show()
+    await expect(page.getByRole("heading", { name: heading })).toBeVisible()
+    expect(good.snapshot_at_export.entry_capacity).toMatchObject({
+      spendable_usd: amount,
+      remaining_approvals: remaining,
+      cash_allowances: suffix === 2 ? 0 : 1,
+      full_allowance_entries: suffix === 1 ? 1 : 0,
+    })
+    const reject = async (verified: typeof good) => {
+      const bad = structuredClone(verified)
+      const capacity = bad.snapshot_at_export.entry_capacity
+      capacity.full_allowance_entries = 1 - capacity.full_allowance_entries
+      if (remaining && !capacity.hold) capacity.cash_allowances = capacity.full_allowance_entries
+      await page.route("**/api/run-export?*from=*", (r) => r.fulfill({ json: bad }), { times: 1 })
+      await button("Refresh").click()
+      await expect(page.getByText(/Showing the last verified page/)).toBeVisible()
+      expect(await independentDownload(page, "period")).toEqual(verified)
+    }
+    await reject(good)
+    await button("Lifetime").click()
+    if (suffix === 1) {
+      for (const action of ["Pause entries", "Resume entries"]) {
+        await button(action).click()
+        await button("Confirm · " + action).click()
+        if (action === "Pause entries") {
+          await expect(button("Resume entries")).toBeEnabled()
+          const held = await show()
+          expect(held.snapshot_at_export.entry_capacity).toMatchObject({
+            hold: "paused",
+            full_allowance_entries: 0,
+          })
+          await expect(page.getByRole("heading", { name: "Entry hold · paused" })).toBeVisible()
+          await reject(held)
+          await button("Lifetime").click()
+        } else await expect(button("Pause entries")).toBeEnabled()
+      }
+    }
+    await button("Back to simulations").click()
+  }
 })
 
 test("one Replay decision, interrupted commit and a match later than the JSON deadline", async ({
@@ -1566,6 +1734,16 @@ test("partial sale, disputed cash and limited coverage stay distinct from a quie
       expect(period.period.closing_cash_usd).toBe(report.state.cash)
     }
     expect(await independentDownload(page, "period")).toEqual(period)
+    await expect(page.getByRole("heading", { name: "Entry hold · disputes" })).toBeVisible()
+    if (day.endsWith("14")) {
+      const bad = structuredClone(period)
+      const snapshot = bad.snapshot_at_export
+      snapshot.spendable_usd = snapshot.entry_capacity.spendable_usd = snapshot.state.cash
+      await page.route("**/api/run-export?*from=*", (r) => r.fulfill({ json: bad }), { times: 1 })
+      await button("Refresh").click()
+      await expect(page.getByText(/Showing the last verified page/)).toBeVisible()
+      expect(await independentDownload(page, "period")).toEqual(period)
+    }
   }
   expect(writes).toEqual([])
 })

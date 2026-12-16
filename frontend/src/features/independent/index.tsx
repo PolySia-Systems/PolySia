@@ -171,7 +171,7 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
   const [dates, setDates] = useState<Interval>()
   const { query: all } = useReport(id)
   const { query: result, lastVerified } = useReport(id, dates, !!dates)
-  const report = (dates && lastVerified) || all.data
+  const report = dates && lastVerified && "period" in lastVerified ? lastVerified : all.data
   const active = dates ? result : all
   const offline = useReportOffline() || active.isPaused
   const historical = offline || active.isFetching || !!active.error

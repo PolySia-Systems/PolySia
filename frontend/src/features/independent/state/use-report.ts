@@ -2,7 +2,8 @@ export { usePage, type Browse } from "@/platform/workspace/paging"
 export { useReportOffline } from "@/platform/workspace/reports"
 import { useVerifiedReport } from "@/platform/workspace/reports"
 import { workspaceQuery } from "@/platform/workspace/query"
-import { useQuery } from "@tanstack/react-query"
+import { queryOptions, useQuery } from "@tanstack/react-query"
+import type { Interval } from "@/domain/interval"
 import { directory, report } from "../data/reads"
 export type Report = Awaited<ReturnType<typeof report>>
 export type Snapshot = import("@/generated/api/types.gen").RunResponse
@@ -15,9 +16,28 @@ export function useDirectory(cursor?: string) {
     staleTime: 0,
   })
 }
-export function useReport(id: string, dates?: { from: string; through: string }, enabled = true) {
-  const query = useQuery<Report>({
-    queryKey: ["runExport", id, dates],
+function reportQuery(id: string, dates?: Interval) {
+  const lifetime = ["runExport", id, undefined] as const
+  return queryOptions({
+    queryKey: dates ? ["runExport", id, dates] : lifetime,
+    queryFn: ({ signal, client }): Promise<Report> =>
+      report(
+        signal,
+        id,
+        dates,
+        client
+          .getQueryData(workspaceQuery.queryKey)
+          ?.linked_runs.find((link) => link.run_id === id),
+        () => client.getQueryData<Report>(lifetime),
+        () => client.fetchQuery(reportQuery(id))
+      ),
+    retry: false,
+    staleTime: 0,
+  })
+}
+export function useReport(id: string, dates?: Interval, enabled = true) {
+  const query = useQuery({
+    ...reportQuery(id, dates),
     enabled,
     refetchOnWindowFocus: "always",
     refetchOnReconnect: "always",
@@ -29,18 +49,6 @@ export function useReport(id: string, dates?: { from: string; through: string },
       query.state.data.state.supervised
         ? 30000
         : false,
-    queryFn: ({ signal, client }) =>
-      report(
-        signal,
-        id,
-        dates,
-        client
-          .getQueryData(workspaceQuery.queryKey)
-          ?.linked_runs.find((link) => link.run_id === id),
-        client.getQueryData<Report>(["runExport", id, undefined])
-      ),
-    retry: false,
-    staleTime: 0,
   })
   return { query, lastVerified: useVerifiedReport(id, query.data) }
 }

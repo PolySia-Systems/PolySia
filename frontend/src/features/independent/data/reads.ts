@@ -6,11 +6,12 @@ import {
   consistentSpendable,
   consistentFlows,
   utcBounds,
+  type Interval,
 } from "@/domain/interval"
 import { verifiedRun } from "@/domain/run"
 import { exact } from "@/domain/strategy"
 import { identical } from "@/platform/transport/values"
-import { policy, ReadError } from "@/platform/transport/client"
+import { connected, policy, ReadError } from "@/platform/transport/client"
 import type { Balance, RunExportResponse, RunResponse } from "@/generated/api/types.gen"
 
 export async function directory(signal: AbortSignal, cursor?: string) {
@@ -91,10 +92,8 @@ function postings(
 ) {
   const posted = postedFlows()
   let approvals = 0
-  let last = 0
   for (const row of journal) {
     if (row.seq > through) break
-    last = row.seq
     if (row.kind === "matched") {
       const order = intents.get(row.evidence.intent_id)?.intent
       if (!order) throw new ReadError("The matched order is missing.")
@@ -104,7 +103,7 @@ function postings(
     } else if (row.kind === "modeled_capital_return") posted.returned(row.evidence.amount)
     else if (row.kind === "approved" && row.evidence.side === "BUY") approvals++
   }
-  return { posted, approvals, last }
+  return { posted, approvals }
 }
 
 function consistentSnapshot(snapshot: RunResponse, posted: ReturnType<typeof postedFlows>) {
@@ -117,11 +116,13 @@ function consistentSnapshot(snapshot: RunResponse, posted: ReturnType<typeof pos
 export async function report(
   signal: AbortSignal,
   run: string,
-  dates?: { from: string; through: string },
-  link?: import("@/generated/api/types.gen").WorkspaceResponse["linked_runs"][number],
-  prior?: RunExportResponse
+  dates: Interval | undefined,
+  link: import("@/generated/api/types.gen").WorkspaceResponse["linked_runs"][number] | undefined,
+  cached: () => RunExportResponse | undefined,
+  refresh: () => Promise<RunExportResponse>
 ): Promise<RunExportResponse> {
   const result = (await runExport({ ...policy(signal), query: { run, ...dates } })).data
+  const prior = cached()
   const snapshot = "period" in result ? result.snapshot_at_export : result
   const intents = new Map(result.intents.map((item) => [item.intent.id, item]))
   const lifetime = !("period" in result)
@@ -142,6 +143,14 @@ export async function report(
           : "The period totals do not match the recorded activity."
       )
   }
+  if (
+    lifetime &&
+    (result.journal[0]?.kind !== "activated" ||
+      prior?.journal.some((row, i) => !identical(row, result.journal[i])))
+  )
+    throw new ReadError(
+      "The simulation history is incomplete or conflicts with the verified journal."
+    )
   if ("period" in result) {
     const { opening, closing, activity, start_ms, end_exclusive_ms } = result.period
     const allocation = (boundary: number) =>
@@ -171,36 +180,6 @@ export async function report(
   const window = dates && utcBounds(dates)
   const outside = (t: number) =>
     !Number.isSafeInteger(t) || (!!window && (t < window.start || t >= window.end))
-  // The SQL journal is append-only. Compare only the intersection of both snapshots.
-  if (!lifetime && prior && !("period" in prior)) {
-    const priorEnd = prior.journal.at(-1)?.seq ?? 0
-    const end = result.period.journal_through_seq ?? 0
-    if (priorEnd === end && !identical(booked(prior), booked(snapshot)))
-      throw new ReadError("The export snapshot conflicts with the verified journal.")
-    if (end < priorEnd) {
-      const prefix = postings(
-        prior.journal,
-        new Map(prior.intents.map((item) => [item.intent.id, item])),
-        prior.config.budget,
-        end
-      )
-      if (
-        prefix.last !== end ||
-        prefix.approvals !== snapshot.entry_approvals ||
-        !consistentSnapshot(snapshot, prefix.posted)
-      )
-        throw new ReadError("The export snapshot conflicts with the verified journal.")
-    }
-    const through = Math.min(priorEnd, end)
-    let index = 0
-    for (const row of prior.journal) {
-      if (row.seq > through) break
-      if (!outside(row.occurred_ms) && !identical(row, result.journal[index++]))
-        throw new ReadError("The period conflicts with the verified journal.")
-    }
-    if ((result.journal[index]?.seq ?? Infinity) <= through)
-      throw new ReadError("The period conflicts with the verified journal.")
-  }
   const matches = (row: RunExportResponse["journal"][number] | undefined, value: unknown) =>
     identical(
       row ? { kind: row.kind, occurred_ms: row.occurred_ms, evidence: row.evidence } : null,
@@ -289,5 +268,47 @@ export async function report(
     result.observations.some(({ event }) => outside(event.received_ms))
   )
     throw new ReadError("This report does not match the requested simulation or period.")
+  if ("period" in result) {
+    // The export snapshot is cumulative through this SQL record, independent of the UTC window.
+    const end = result.period.journal_through_seq
+    if (!end || end < 1 || !Number.isSafeInteger(end))
+      throw new ReadError("The export has no verifiable journal cutoff.")
+    // Sequence numbers are shared across runs. A larger last number alone does not prove coverage.
+    const covers = (value: RunExportResponse) =>
+      value.journal.findLast((row) => row.seq <= end)?.seq === end
+    let ledger = prior
+    if (!ledger || !covers(ledger)) {
+      signal.throwIfAborted()
+      connected()
+      ledger = await refresh()
+      signal.throwIfAborted()
+      if (!covers(ledger))
+        throw new ReadError("The verified journal does not cover this export yet.")
+    }
+    if ("period" in ledger || ledger.run !== run || !identical(ledger.config, result.config))
+      throw new ReadError(
+        "The verified journal belongs to a different simulation or configuration."
+      )
+    const prefix = postings(
+      ledger.journal,
+      new Map(ledger.intents.map((item) => [item.intent.id, item])),
+      ledger.config.budget,
+      end
+    )
+    if (
+      prefix.approvals !== snapshot.entry_approvals ||
+      !consistentSnapshot(snapshot, prefix.posted) ||
+      (ledger.journal.at(-1)?.seq === end && !identical(booked(ledger), booked(snapshot)))
+    )
+      throw new ReadError("The export snapshot conflicts with the verified journal.")
+    let index = 0
+    for (const row of ledger.journal) {
+      if (row.seq > end) break
+      if (!outside(row.occurred_ms) && !identical(row, result.journal[index++]))
+        throw new ReadError("The period conflicts with the verified journal.")
+    }
+    if (index !== result.journal.length)
+      throw new ReadError("The period conflicts with the verified journal.")
+  }
   return result
 }

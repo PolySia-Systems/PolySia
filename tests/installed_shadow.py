@@ -39,6 +39,39 @@ def seed():
     assert report["spendable_usd"] == "2.000400"
     assert report["latest_decision"]["evidence"]["required_entry_usd"] == "4.00"
     save_draft(dict(draft, id=SECOND, budget_usd="25.00"))
+    capacity_evidence()
+
+
+def capacity_evidence():
+    """Keep the one-micro-dollar boundary and exhausted limit backed by actual postings."""
+    from decimal import Decimal
+    from uuid import UUID
+    from polysia.pricing import MAX_INTENTS
+
+    if not database_enabled("POLYSIA_SHADOW_TEST_DB"):
+        raise RuntimeError("Require isolated nontrading QA.")
+    for n, budget, cash in ((1, "5.01", "4.000000"), (2, "5.15", "3.999999"), (3, "4.00", "4.00")):
+        identity = UUID(f"da3b2fb0-8d90-48ca-bacd-9b349a50000{n}")
+        with foundation.connect() as db, patch.object(shadow_store, "uuid4", return_value=identity):
+            run = shadow_store.create(db, leader=LEADER, budget=Decimal(budget), entry=Decimal("4.00"),
+                                      policy="hold_to_resolution", source="public", start_ms=CLOCK)
+        # Expired reservations consume approvals without spending any of the cash.
+        expired = n == 3
+        for i in range(MAX_INTENTS if expired else 1):
+            when = CLOCK + 200005 + i * 40000
+            event = observation(f"capacity-{i}", LEADER, when - START, asset=str(8100+i),
+                                transaction=f"0x{i+1:064x}")
+            event["book"]["ask_size"] = "2"
+            if n == 2:
+                event["book"].update(ask="0.1741", bid="0.1740", tick="0.0001", ask_size="6.54")
+                event["price"] = "0.1741"
+            decision = shadow_cycle.observe(run, event, source="public")
+            assert decision == "recorded", decision
+            with patch.object(shadow_cycle, "now_ms", return_value=when + (31000 if expired else 10)):
+                shadow_cycle.recover(run)
+        report = shadow.report(run)
+        assert report["spendable_usd"] == cash, report["spendable_usd"]
+        assert report["entry_capacity"]["remaining_approvals"] == (0 if expired else MAX_INTENTS - 1)
 
 
 def verify():
