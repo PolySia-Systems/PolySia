@@ -11,10 +11,10 @@ export function Workbench({ state, children }: { state: BuilderState; children: 
         className={state.rulesOpen ? "contents" : "grid min-w-0 gap-6"}
         aria-label="Inactive drafts"
       >
-        <div
-          className={state.rulesOpen ? "min-w-0 @min-[57rem]:sticky @min-[57rem]:top-3" : "min-w-0"}
-        >
-          <DraftEditor state={state} />
+        <div className="min-w-0 self-stretch">
+          <div className={state.rulesOpen ? "@min-[57rem]:sticky @min-[57rem]:top-3" : undefined}>
+            <DraftEditor state={state} />
+          </div>
         </div>
         <div className={state.rulesOpen ? "col-span-full min-w-0 grid gap-6" : "contents"}>
           {children}
