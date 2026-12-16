@@ -67,6 +67,39 @@
 - **B05.2/4, Q02** · Isolated Helsinki aa791b8 used Quick Install and schema 12. App and worker image `sha256:0b4d0670c04f501aa34a859fb3975ecd2eb9bc18c332ae033ee4fa4845483904`, 89 matching files, Live disabled. Four timed modes passed. A server observation 225 ms ahead of the laptop hid valid private sections before the first command. Bind age to the server verification instant with no clock tolerance. Three affected server cases passed. [Account browser](../frontend/tests/installed.spec.ts) checks client lag and invalid server age on both sides. Fresh installation and final gates pending.
 - **Independent review** · aa791b8 superseded, BLOCKED. Fresh Astra xhigh reviewer verified all 89 assets, interrupted delivery, filtered original-order protection, pause readback, partial reduction and stop against isolated SQL. Seven focused reads passed. Lease sealing met a separate active-account safeguard. Recheck with the receiver inactive. No final independent, human or owner acceptance. [Earlier CI retry](https://github.com/PolySia-Systems/PolySia/actions/runs/49896303066) passed on attempt 2 after a registry rate limit. Carry prior interventions and the stopped native worker approach forward.
 
+- **2b4dc1c · qualification** · [CI 49910570489](https://github.com/PolySia-Systems/PolySia/actions/runs/49910570489) passed 21 steps at first attempt on 957e100, identical tree a5133598. Two independent restores preserved restrictions, pending work and history. App and worker matched per host. Local image 9f0967109e2f and Helsinki 01d83ed2bfb1, schema 12, Live disabled, same 89-file manifest `085337cb86378fe5c9f1544187b5f135ed5433d1aff76c983746860e2204a225` as CI. Helsinki Builder passed both layouts, named market, timing and four modes. The first cold receiver read missed the 5 s browser assertion before commands. The account remained reserved. A separate read verified 4.60 with clock skew. Recovery journey and SQL verification passed with pause, stop, zero reserve and one simulated share remaining. Retain the cold miss separately. The superseded aa791b8 exercise was paused with zero dispatch and zero reserve, services stopped.
+- **Q01/A10 independent findings** · Fresh Astra xhigh on 2b4dc1c identified the swapped and valid debit views without hints. The run ID disappeared above balances 4.000000 and 3.999999. A missing provider time implied an outage. The retained editor wallet vanished from Copy settings after return. Status panels announced details and Settings showed matching values as changes. [Comparison and conflicts](../frontend/tests/editing.spec.ts), [record effects](../frontend/tests/installed.spec.ts) and [runs and drafts](../frontend/tests/shadow.installed.spec.ts) own the checks. Three timestamp regressions failed then passed. Returning to the draft rejected the mismatched 5.00 receipt for 6.00 and assessed only the original wallet on correction. Rebase to 4.50 with a shared zone left zero writes. Controlled rendering against installed data verified all three IDs and cash, and retained Partner and 50% at both widths. Installed gates and a new verdict remain due.
+
+### Independent visual decisions
+
+At 2b4dc1c the independent engineering verdict was **CHANGES_REQUIRED**. All 33 focused backend cases, the first installed receiver run and SQL verification passed. One synthetic share at 0.505000 pUSD basis remained after stop. The reviewer used Impeccable 4.13.0 skill and CLI with source and populated viewport detection, matched studies, interaction and six scoped accessibility scans. Corrective source scan with skill 4.13.0 and CLI 4.13.16 found no flagged items across 89 affected sources. A clean scan establishes no grade. [Criteria](product-interaction-requirements.md#required-check). CI passed, human evidence outstanding and owner CHANGES REQUIRED.
+
+Counts are verified checks only, **provisional**. All rows have unverified 10B on both sizes. F identifies failed checks, U identifies additional unverified checks. Unlisted pairs passed for the observed task. No average or automatic transfer to a changed decision. Use the [current candidate receipt](https://github.com/PolySia-Systems/PolySia/pull/64) for affected rechecks.
+
+| Decision and proof | Laptop /20 | Phone /20 | Additional gap or observed consequence |
+| --- | ---: | ---: | --- |
+| [Shell and Operations interruption](../frontend/tests/destinations.ts) | 19 | 18 | Phone U6A incident return |
+| [Ranking and inspection](../frontend/tests/operations.spec.ts) | 19 | 19 | 7 and 6 full rows |
+| [Remove and return to comparison](../frontend/tests/operations.spec.ts) | 19 | 19 | Correct pair and focus, zero writes |
+| [Library note return](../frontend/tests/shadow.installed.spec.ts) | 19 | 19 | Original wallet and unsent note |
+| [Assessment evidence](../frontend/tests/editing.spec.ts) | 17 | 17 | F5B,7A missing timestamp described as outage |
+| [Draft wallet return](../frontend/tests/shadow.installed.spec.ts) | 17 | 17 | F1A,7A selected wallet contradicted |
+| [50% sizing](../frontend/tests/shadow.installed.spec.ts) | 19 | 19 | Both debits distinguished in blind control |
+| [Timing and changed terms](../frontend/tests/shadow.installed.spec.ts) | 19 | 19 | Tehran conversion retained UTC |
+| [Different saved Live review](../frontend/tests/shadow.installed.spec.ts) | 19 | 19 | Correct saved cap and zero authority |
+| [Shadow review and cancel](../frontend/tests/shadow.installed.spec.ts) | 19 | 19 | No new run |
+| [Independent directory](../frontend/tests/destinations.ts) | 19 | 19 | Gap identified |
+| [Same-name activity](../frontend/tests/shadow.installed.spec.ts) | 17 | 17 | F1A,8B run not identifiable beside cash |
+| [Forward](../frontend/tests/destinations.ts) | 19 | 19 | Two distinct bases |
+| [Recorded Replay](../frontend/tests/destinations.ts) | 19 | 19 | Source clock distinguished |
+| [Wallet permission and cash](../frontend/tests/installed.spec.ts) | 19 | 19 | Missing history independent of cash |
+| [Filtered risk and intervention](../frontend/tests/execution.installed.spec.ts) | 19 | 19 | Original subject, no implicit command |
+| [Settings proposal](../frontend/tests/installed.spec.ts) | 19 | 19 | Draft retained prior default |
+| [Settings conflict](../frontend/tests/editing.spec.ts) | U all | 16 | Phone F4B,6A,7A repeated values, raw field, misleading save |
+| [Save and review announcements](../frontend/tests/installed.spec.ts) | 18 | 18 | F7B desktop Builder and phone Library. Reverse pair unverified |
+
+The three displaced status panels now use [Alert](../frontend/src/components/ui/alert.tsx). Receipt, detail, and disclosure are separate. The [shared editor](../frontend/src/platform/workspace/use-record.ts) retains unsaved edits while reviewing differences against the latest record. Three focused conflict, interruption and recovery cases passed. No final score for other secondary tasks, complete M5, assistive technology or human comprehension.
+
 ## Account reads
 
 The owner accepted 05A engineering on protected main on 16 December. Physical phone, participant, visual and Helsinki monitoring evidence remain outstanding. [Source and grant](project-state.md#current-source-and-continuation). M3 is unverified. No private grant.
