@@ -6,6 +6,7 @@ import { amounts, sameDraftInput, type Draft, type Plan } from "@/domain/strateg
 import type { Target } from "@/domain/target"
 import { assess, describe, type Proposal, type Saved, type Assessment } from "../data/requests"
 import { useDraftSave } from "./use-draft-save"
+import { useExample } from "./use-example"
 import { useDecision } from "./use-decision"
 
 function blank({ budget_usd, entry_usd, policy }: Plan): Draft {
@@ -88,6 +89,17 @@ export function useBuilder(request?: Target) {
     (/^[0-9]{1,2}(?:\.[0-9]{1,6})?$/.test(sizing.percent ?? "") &&
       /[1-9]/.test(sizing.percent ?? ""))
   const plan = amounts(input)
+  const [requested, showExample] = useState(false)
+  const exampleVisible = requested || !!sizing || !!input.rules
+  const example = useExample(
+    exampleVisible && plan && validSize
+      ? {
+          ...plan,
+          sizing: sizing ?? { mode: "fixed" },
+          ...(input.rules && { rules: input.rules }),
+        }
+      : undefined
+  )
   const selected = wallets.find((w) => w.address === input.address)
   const [preview, setPreview] = useState<{
     target: typeof target
@@ -222,6 +234,9 @@ export function useBuilder(request?: Target) {
   return {
     input,
     base,
+    example,
+    exampleVisible,
+    showExample,
     current,
     request,
     single,

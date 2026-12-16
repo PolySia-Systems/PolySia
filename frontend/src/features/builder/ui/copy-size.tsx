@@ -1,11 +1,9 @@
-import { useState } from "react"
 import { Field, FieldLabel, FieldDescription } from "@/components/ui/field"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ChoiceMenu } from "@/components/controls"
 import { sizes, type Sizing } from "@/domain/strategy"
 import { formatDecimal } from "@/financial/decimal"
-import { useExample } from "../state/use-example"
 import type { BuilderState } from "../state/use-builder"
 
 const meaning = {
@@ -19,9 +17,7 @@ export function CopySize({ state: s }: { state: BuilderState }) {
   const sizing: Sizing = s.input.sizing ?? { mode: "fixed" }
   const { mode, percent } = sizing
   const plan = s.plan && s.validSize ? { ...s.plan, sizing } : undefined
-  const [requested, show] = useState(false)
-  const visible = requested || !!s.input.sizing
-  const result = useExample(visible ? plan : undefined)
+  const { example: result, exampleVisible: visible, showExample: show } = s
   return (
     <div className="grid gap-3">
       <div className="flex items-start gap-3 flex-wrap">
@@ -80,7 +76,7 @@ export function CopySize({ state: s }: { state: BuilderState }) {
         ) : result.isError ? (
           <div>
             <p className="text-warning">
-              Cannot verify this example. Your unsaved edits are still here.
+              Cannot verify this example. Check the rules and amounts. Your edits are still here.
             </p>
             <Button
               type="button"
@@ -100,8 +96,8 @@ export function CopySize({ state: s }: { state: BuilderState }) {
               <span>Max {formatDecimal(plan.entry_usd)} USD per buy</span>
             </div>
             <p className="text-caption text-muted-foreground">
-              Illustrative · {result.data.price} USD/share · Minimum {result.data.minimum} shares ·
-              1% fee
+              Illustrative · Sizing only · {result.data.price} USD/share · Minimum{" "}
+              {result.data.minimum} shares · 1% fee
             </p>
             {result.data.examples.map((row) => (
               <div key={row.leader_shares} className="grid gap-1 border-t pt-2">

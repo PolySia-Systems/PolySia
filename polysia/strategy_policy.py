@@ -32,6 +32,18 @@ def supplied_only(terms):
             or bool(terms.get("rules")))
 
 
+def intervals(rules, duration):
+    """Selected spans relative to verified start in hundredths of a millisecond."""
+    for lo, hi in ranges(rules.get("windows", [{"lower":"0","upper":"100"}])):
+        left, right = lo * duration, hi * duration
+        if "first_seconds" in rules:
+            right = min(right, rules["first_seconds"] * 100000)
+        if "last_seconds" in rules:
+            left = max(left, (duration - rules["last_seconds"] * 1000) * 100)
+        if left < right:
+            yield left, right
+
+
 def entry_window(rules, event, earliest, latest, *, schedule=None):
     """Bounds are closed uncertainty intervals, wholly inside one half-open window."""
     facts = event.get("market", {})
@@ -57,12 +69,7 @@ def entry_window(rules, event, earliest, latest, *, schedule=None):
     if not start or not end or start >= end or facts.get("basis") != "fixed":
         return None, "no verified fixed interval for this market"
     duration = end - start
-    for lo, hi in ranges(rules.get("windows", [{"lower":"0","upper":"100"}])):
-        left, right = lo * duration, hi * duration
-        if "first_seconds" in rules:
-            right = min(right, rules["first_seconds"] * 100000)
-        if "last_seconds" in rules:
-            left = max(left, (duration - rules["last_seconds"] * 1000) * 100)
+    for left, right in intervals(rules, duration):
         if left <= 100*(source-start) and 100*(latest-start) < right:
             return dict(clock=basis, cycle=facts["cycle"], revision=facts["revision"],
                         start_ms=start, end_ms=end, lower_ms_x100=str(left), upper_ms_x100=str(right)), None

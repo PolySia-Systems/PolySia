@@ -181,6 +181,7 @@ class CopyRules(Strict):
 
 class EntryExample(Allocation):
     sizing: CopySize
+    rules: CopyRules = None
 
 
 class DraftInput(Allocation):

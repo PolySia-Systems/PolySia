@@ -65,7 +65,16 @@ def illustrate(plan):
         rows.append(dict(leader_shares=shares, leader_gross=str(Decimal(shares) * price),
                          target=format(target, "f"), fee=format(pricing.fee(target * price), "f"),
                          debit=format(debit, "f"), skip=reason))
-    return dict(plan=plan, price=str(price), minimum=str(minimum), examples=tuple(rows))
+    from datetime import UTC, datetime, timedelta
+    from polysia.strategy_policy import intervals
+    start = datetime(2026, 12, 15, 6, 10, tzinfo=UTC)
+
+    def label(offset):
+        return (start + timedelta(microseconds=int(offset*10))).isoformat()
+
+    spans = [dict(start=label(left), end=label(right), seconds=format((right-left)/100000, "f"))
+             for left, right in intervals(plan.get("rules", {}), 300000)]
+    return dict(plan=plan, price=str(price), minimum=str(minimum), examples=tuple(rows), windows=spans)
 
 
 def with_preview(draft):

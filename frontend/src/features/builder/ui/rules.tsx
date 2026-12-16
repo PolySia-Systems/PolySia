@@ -1,3 +1,5 @@
+import { RangeSlider } from "@/components/ui/slider"
+import { observationTime } from "@/platform/format/time"
 import { Button } from "@/components/ui/button"
 import { Field, FieldLabel, FieldDescription } from "@/components/ui/field"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -6,6 +8,27 @@ import { ChoiceMenu } from "@/components/controls"
 import type { Rules } from "@/domain/strategy"
 import type { BuilderState } from "../state/use-builder"
 
+const bounds = {
+  early: { lower: "0", upper: "20" },
+  middle: { lower: "20", upper: "80" },
+  late: { lower: "80", upper: "100" },
+}
+const presets = {
+  anytime: "Anytime",
+  early: "Early · first 20%",
+  middle: "Middle · 20–80%",
+  late: "Late · last 20%",
+  custom: "Custom",
+}
+function currentPreset(r: Rules) {
+  if (!r.windows) return r.first_seconds || r.last_seconds ? "custom" : "anytime"
+  return (
+    entries(bounds).find(
+      ([, w]) =>
+        r.windows?.length === 1 && r.windows[0].lower === w.lower && r.windows[0].upper === w.upper
+    )?.[0] ?? "custom"
+  )
+}
 const clocks = {
   recorded: "Recorded buy time · block second",
   execution: "Verified execution time",
@@ -48,7 +71,7 @@ const exits = {
 const numeric = { ...prices, ...risk, ...duration, ...exits }
 const defaults: Rules = { version: 1, scope: "all", clock: "recorded" }
 const entries = <T extends object>(record: T) =>
-  Object.entries(record) as [keyof T & string, string][]
+  Object.entries(record) as [keyof T & string, T[keyof T]][]
 
 export function RuleSummary({ value: r }: { value?: Rules }) {
   if (!r) return null
@@ -132,48 +155,79 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
             </Button>
           ) : (
             <>
-              <ChoiceMenu
-                label="Market scope"
-                value={r.scope}
-                options={scope}
-                onChange={(value) =>
-                  change(
-                    value === "all"
-                      ? {
-                          scope: value,
-                          tags: undefined,
-                          conditions: undefined,
-                          outcomes: undefined,
-                        }
-                      : { scope: value }
-                  )
-                }
-              />
-              <FieldDescription>
-                Use comma-separated provider IDs. Match every included group. Any exclusion blocks a
-                buy. Choose at least one group for selected markets.
-              </FieldDescription>
-              {entries(groups).map(
-                ([key, label]) =>
-                  (r.scope === "selected" || key.startsWith("exclude_")) && (
-                    <Field key={key}>
-                      <FieldLabel stacked>
-                        {label}
-                        <Input
-                          value={r[key]?.join(",") ?? ""}
-                          onChange={(e) =>
-                            change({
-                              [key]: e.target.value
-                                ? e.target.value.split(",").map((v) => v.trim())
-                                : undefined,
-                            })
-                          }
-                        />
-                      </FieldLabel>
-                    </Field>
-                  )
-              )}
+              <Collapsible>
+                <CollapsibleTrigger>Markets and exclusions</CollapsibleTrigger>
+                <CollapsibleContent className="grid gap-3 pt-2">
+                  {" "}
+                  <ChoiceMenu
+                    label="Market scope"
+                    value={r.scope}
+                    options={scope}
+                    onChange={(value) =>
+                      change(
+                        value === "all"
+                          ? {
+                              scope: value,
+                              tags: undefined,
+                              conditions: undefined,
+                              outcomes: undefined,
+                            }
+                          : { scope: value }
+                      )
+                    }
+                  />
+                  <FieldDescription>
+                    Use comma-separated provider IDs. Match every included group. Any exclusion
+                    blocks a buy. Choose at least one group for selected markets.
+                  </FieldDescription>
+                  {entries(groups).map(
+                    ([key, label]) =>
+                      (r.scope === "selected" || key.startsWith("exclude_")) && (
+                        <Field key={key}>
+                          <FieldLabel stacked>
+                            {label}
+                            <Input
+                              value={r[key]?.join(",") ?? ""}
+                              onChange={(e) =>
+                                change({
+                                  [key]: e.target.value
+                                    ? e.target.value.split(",").map((v) => v.trim())
+                                    : undefined,
+                                })
+                              }
+                            />
+                          </FieldLabel>
+                        </Field>
+                      )
+                  )}
+                </CollapsibleContent>
+              </Collapsible>{" "}
               <h3>Entry timing</h3>
+              <ChoiceMenu
+                label="Entry timing"
+                options={presets}
+                value={currentPreset(r)}
+                onChange={(v) => {
+                  if (v === "anytime")
+                    change({
+                      windows: undefined,
+                      first_seconds: undefined,
+                      last_seconds: undefined,
+                    })
+                  else if (v === "custom")
+                    change({ windows: r.windows ?? [{ lower: "0", upper: "100" }] })
+                  else change({ windows: [bounds[v]] })
+                }}
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() =>
+                  change({ windows: undefined, first_seconds: undefined, last_seconds: undefined })
+                }
+              >
+                Reset timing to Anytime
+              </Button>
               <ChoiceMenu
                 label="Signal clock"
                 value={r.clock}
@@ -186,39 +240,58 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                 second cannot prove execution time.
               </FieldDescription>
               {r.windows?.map((row, i) => (
-                <div className="flex flex-wrap gap-2 items-end" key={i}>
-                  {(["lower", "upper"] as const).map((k) => (
-                    <Field key={k} className="flex-1 min-w-24">
-                      <FieldLabel stacked>
-                        {k === "lower" ? "From %" : "Until %"}
-                        <Input
-                          inputMode="decimal"
-                          value={row[k]}
-                          onChange={(e) =>
-                            change({
-                              windows: r.windows?.map((w, n) =>
-                                n === i ? { ...w, [k]: e.target.value } : w
-                              ),
-                            })
-                          }
-                        />
-                      </FieldLabel>
-                    </Field>
-                  ))}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={() =>
-                      change({
-                        windows:
-                          r.windows?.length === 1
-                            ? undefined
-                            : r.windows?.filter((_, n) => n !== i),
-                      })
-                    }
-                  >
-                    Remove range {i + 1}
-                  </Button>
+                <div key={i} className="grid gap-1">
+                  {Number(row.lower) >= 0 &&
+                    Number(row.upper) <= 100 &&
+                    row.lower &&
+                    Number(row.lower) < Number(row.upper) && (
+                      <RangeSlider
+                        disabled={s.locked}
+                        label={"Range " + (i + 1) + " · " + row.lower + "–" + row.upper + "%"}
+                        value={[Number(row.lower), Number(row.upper)]}
+                        onChange={([lower, upper]) =>
+                          change({
+                            windows: r.windows?.map((w, n) =>
+                              n === i ? { lower: String(lower), upper: String(upper) } : w
+                            ),
+                          })
+                        }
+                      />
+                    )}
+                  <div className="flex flex-wrap gap-2 items-end">
+                    {(["lower", "upper"] as const).map((k) => (
+                      <Field key={k} className="flex-1 min-w-24">
+                        <FieldLabel stacked>
+                          {k === "lower" ? "From %" : "Until %"}
+                          <Input
+                            inputMode="decimal"
+                            value={row[k]}
+                            onChange={(e) =>
+                              change({
+                                windows: r.windows?.map((w, n) =>
+                                  n === i ? { ...w, [k]: e.target.value } : w
+                                ),
+                              })
+                            }
+                          />
+                        </FieldLabel>
+                      </Field>
+                    ))}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() =>
+                        change({
+                          windows:
+                            r.windows?.length === 1
+                              ? undefined
+                              : r.windows?.filter((_, n) => n !== i),
+                        })
+                      }
+                    >
+                      Remove range {i + 1}
+                    </Button>
+                  </div>
                 </div>
               ))}
               <Button
@@ -231,41 +304,85 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
               >
                 Add percentage range
               </Button>
-              {fields(duration)}
-              <h3>Which buys to copy</h3>
-              <ChoiceMenu
-                label="Repeat buys"
-                options={{ first: "First eligible buy per outcome", repeat: "Allow repeat buys" }}
-                value={r.repeat ? "repeat" : "first"}
-                onChange={(v) => change({ repeat: v === "repeat" })}
-              />
-              {fields(prices)}
-              <FieldDescription>
-                Check both the trader and executable ask. A better fill can fall below the minimum.
-                Both price allowances default to zero.
-              </FieldDescription>
-              <h3>Risk limits</h3>
-              {fields(risk)}
-              <FieldDescription>
-                Open exposure and outstanding orders count together. Submitted buys use their slots
-                even if unfilled. No new buy can exceed the remaining budget.
-              </FieldDescription>
-              <h3>Reduce exposure</h3>
-              {s.input.policy === "exit_on_later_sale" && (
-                <ChoiceMenu
-                  label="Sale quantity"
-                  options={{ all: "Exit remaining shares", fraction: "Follow fraction sold" }}
-                  value={r.fraction_sold ? "fraction" : "all"}
-                  onChange={(v) => change({ fraction_sold: v === "fraction" })}
-                />
-              )}
-              {fields(exits)}
-              <FieldDescription>
-                Use a positive percentage below 100 and a sell floor for either trigger. Compare the
-                fresh bid to your cost including entry fees. A trigger requests the remaining
-                shares. Depth, fees and monitoring gaps can change or prevent a fill. Simultaneous
-                exits never add together.
-              </FieldDescription>
+              <div
+                className="bg-muted rounded-xl p-3 grid gap-1 text-sm tabular-nums"
+                aria-live="polite"
+              >
+                <strong>Example · 5-minute price interval</strong>
+                {!s.example.data
+                  ? s.example.isError
+                    ? "Check bounds, scope and amounts."
+                    : "Checking timing…"
+                  : !s.example.data.windows.length
+                    ? "Would skip · No time left after combining restrictions."
+                    : s.example.data.windows.map((w) => (
+                        <p key={w.start}>
+                          {w.seconds} seconds ·{" "}
+                          {observationTime(w.start, s.preferences.time_zone, true)} to{" "}
+                          {observationTime(w.end, s.preferences.time_zone, true)} (exclusive)
+                        </p>
+                      ))}
+                <p>
+                  At the end, even an earlier signal is too late to send. Other markets can differ.
+                  Timed entries skip unverified intervals and variable events. Exits still follow
+                  their own rules.
+                </p>
+              </div>
+              <Collapsible>
+                <CollapsibleTrigger>Duration and signal age</CollapsibleTrigger>
+                <CollapsibleContent className="grid gap-3 pt-2">
+                  {fields(duration)}
+                </CollapsibleContent>
+              </Collapsible>
+              <Collapsible>
+                <CollapsibleTrigger>Which buys to copy</CollapsibleTrigger>
+                <CollapsibleContent className="grid gap-3 pt-2">
+                  <ChoiceMenu
+                    label="Repeat buys"
+                    options={{
+                      first: "First eligible buy per outcome",
+                      repeat: "Allow repeat buys",
+                    }}
+                    value={r.repeat ? "repeat" : "first"}
+                    onChange={(v) => change({ repeat: v === "repeat" })}
+                  />
+                  {fields(prices)}
+                  <FieldDescription>
+                    Check both the trader and executable ask. A better fill can fall below the
+                    minimum. Both price allowances default to zero.
+                  </FieldDescription>
+                </CollapsibleContent>
+              </Collapsible>
+              <Collapsible>
+                <CollapsibleTrigger>Risk limits</CollapsibleTrigger>
+                <CollapsibleContent className="grid gap-3 pt-2">
+                  {fields(risk)}
+                  <FieldDescription>
+                    Open exposure and outstanding orders count together. Submitted buys use their
+                    slots even if unfilled. No new buy can exceed the remaining budget.
+                  </FieldDescription>
+                </CollapsibleContent>
+              </Collapsible>
+              <Collapsible>
+                <CollapsibleTrigger>Reduce exposure</CollapsibleTrigger>
+                <CollapsibleContent className="grid gap-3 pt-2">
+                  {s.input.policy === "exit_on_later_sale" && (
+                    <ChoiceMenu
+                      label="Sale quantity"
+                      options={{ all: "Exit remaining shares", fraction: "Follow fraction sold" }}
+                      value={r.fraction_sold ? "fraction" : "all"}
+                      onChange={(v) => change({ fraction_sold: v === "fraction" })}
+                    />
+                  )}
+                  {fields(exits)}
+                  <FieldDescription>
+                    Use a positive percentage below 100 and a sell floor for either trigger. Compare
+                    the fresh bid to your cost including entry fees. A trigger requests the
+                    remaining shares. Depth, fees and monitoring gaps can change or prevent a fill.
+                    Simultaneous exits never add together.
+                  </FieldDescription>
+                </CollapsibleContent>
+              </Collapsible>{" "}
               <Button
                 type="button"
                 variant="outline"

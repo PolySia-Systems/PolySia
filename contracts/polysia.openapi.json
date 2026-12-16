@@ -2353,6 +2353,9 @@
             "title": "Policy",
             "type": "string"
           },
+          "rules": {
+            "$ref": "#/components/schemas/CopyRules"
+          },
           "sizing": {
             "$ref": "#/components/schemas/CopySize"
           }
@@ -2393,9 +2396,17 @@
           "price": {
             "title": "Price",
             "type": "string"
+          },
+          "windows": {
+            "items": {
+              "$ref": "#/components/schemas/WorkedWindow"
+            },
+            "title": "Windows",
+            "type": "array"
           }
         },
         "required": [
+          "windows",
           "plan",
           "price",
           "minimum",
@@ -8058,6 +8069,30 @@
           "skip"
         ],
         "title": "WorkedEntry",
+        "type": "object"
+      },
+      "WorkedWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "string"
+          },
+          "seconds": {
+            "title": "Seconds",
+            "type": "string"
+          },
+          "start": {
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "seconds"
+        ],
+        "title": "WorkedWindow",
         "type": "object"
       },
       "Workspace": {

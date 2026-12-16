@@ -23,6 +23,16 @@ def window(a,b):
 
 
 class Strategy(TestCase):
+    def test_worked_interval_is_shared_and_never_rounded(self):
+        from polysia.preview import illustrate
+        plan = dict(sizing=dict(mode="minimum"), budget_usd="50", entry_usd="5")
+        def spans(*windows, **durations):
+            return illustrate(dict(plan,rules=dict(RULE,windows=windows,**durations)))["windows"]
+        self.assertEqual(spans(window(80,100)), [dict(start="2026-12-15T06:14:00+00:00",
+                                                    end="2026-12-15T06:15:00+00:00",seconds="60")])
+        self.assertEqual(spans(window(80,100), first_seconds=240), [])
+        self.assertEqual(spans(window("80.000001",100))[0]["seconds"],"59.999997")
+
     def test_exact_bounds_and_fragments(self):
         def target(mode, shares, *, cap="5", minimum="5", cash="50"):
             value = CopySize(mode=mode, **({"percent":"50"} if mode == "percentage" else {}))

@@ -427,7 +427,14 @@ class WorkedEntry(Strict):
     skip: str | None
 
 
+class WorkedWindow(Strict):
+    start: str
+    end: str
+    seconds: str
+
+
 class EntryIllustration(Strict):
+    windows: list[WorkedWindow]
     plan: EntryExample
     price: str
     minimum: str
