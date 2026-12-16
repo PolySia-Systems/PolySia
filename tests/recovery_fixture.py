@@ -26,8 +26,14 @@ def _seed(account, events):
     with connect() as db:
         if (db.execute("SELECT revision FROM discovery_settings").fetchall() != [(0,)]
                 or any(db.execute(f"SELECT EXISTS (SELECT FROM {name})").fetchone()[0]
-                       for name in TABLES if name not in ("schema_metadata", "discovery_settings"))):
+                       for name in TABLES if name not in ("schema_metadata", "discovery_settings", "read_policy"))
+                or db.execute("SELECT revision,held,caps,traffic FROM read_policy").fetchall() != [
+                    (0,False,dict(concurrency=None,budget=None),{})]):
             raise ValueError("A fresh fixture database is required.")
+    from polysia import read_limits as limits
+    state = limits.inspect(lambda _: True)
+    limits.change(limits.ReadChange(lifetime=state.lifetime, reference=str(uuid4()), revision=0,
+                  change=limits.ReadPatch(budget=8)), lambda _: True, commit=True)
     leader = events[0]["leader"]
     create_wallet(CreateBookmark(id=str(uuid4()), address=leader, label="Recovery watch"))
     update_settings(dict(period="month", revision=0))
@@ -163,6 +169,22 @@ def capture(action, marker, *, measure=False):
             "SELECT id FROM shadow_runs WHERE config->>'leader' <> %s ORDER BY id", (HISTORY_LEADER,))]
     runs = [report(run, export=True) for run in ids]
     if action == "restored":
+        from polysia import read_limits as limits
+        from polysia.errors import WorkspaceError
+        from polysia import account_access as access
+        from tests.account_peer import Peer
+        state = limits.inspect(lambda _: True)
+        if not state.held or state.requested.budget != 8 or state.recent:
+            raise AssertionError("Restored read authority or stale receipt.")
+        if limits.admit("stale", "data", False) is not None:
+            raise AssertionError("Missing later restrictions did not block public work.")
+        with connect() as db:
+            try:
+                access.directory(Peer(), db)
+            except WorkspaceError:
+                pass
+            else:
+                raise AssertionError("Restored database admitted a fresh identity.")
         public = next(r for r in runs if r["config"]["source"] == "public")
         try:
             observe(public["run"], events[0], source="public", generation=public["state"]["generation"] - 1)
@@ -307,3 +329,91 @@ def restored_reviews(snapshot, other):
             assert client.post("/api/activate", json=valid).json() == response.json()
             assert evidence() == committed
     return issued
+
+def grant():
+    from polysia import account_access as access
+    from tests.account_peer import Peer
+
+    if not database_enabled("POLYSIA_RECOVERY_TEST_DB"):
+        raise ValueError("Wrong source.")
+    peer = Peer()
+    with connect() as db:
+        directory = access.directory(peer, db)
+    row = directory.accounts[0]
+    decision = access.Decision(lifetime=directory.lifetime, session=row.session, wallet=row.wallet,
+                               revision=0, operation=str(uuid4()), action="connect")
+    return access.decide(peer, decision).status == "readable"
+
+
+def restrict():
+    from polysia import account_access as access, read_limits as limits, read_recovery
+    from tests.account_peer import Peer
+
+    if not database_enabled("POLYSIA_RECOVERY_TEST_DB"):
+        raise ValueError("Wrong source.")
+    peer = Peer()
+    with connect() as db:
+        value, = db.execute("SELECT evidence FROM account_access").fetchone()
+        peer.accounts[0] = access.Identity(**{k:value[k] for k in access.Identity.model_fields})
+        peer.results[value["operation"]] = value
+        directory = access.directory(peer, db)
+    assert limits.admit("late", "data", False, cost=5) == 0
+    limits.finish("late", 200)
+    limits.change(limits.ReadChange(lifetime=directory.lifetime, revision=1, reference=str(uuid4()),
+                  change=limits.ReadPatch(budget=6)), lambda _: True, commit=True)
+    row = directory.accounts[0]
+    for action in ("pause", "revoke"):
+        row = access.decide(peer, access.Decision(lifetime=directory.lifetime, session=row.session,
+                    wallet=row.wallet, revision=row.revision, operation=row.operation, action=action))
+    assert row.paused and row.status == "revoked"
+    record = read_recovery.seal()
+    assert limits.admit("stale-writer", "data", True) is None
+    return dict(record=record, digest=read_recovery.fingerprint(record))
+
+
+def restrictions(envelope):
+    from polysia import account_access as access, read_limits as limits, read_recovery
+    from polysia.errors import WorkspaceError
+    from tests.account_peer import Peer
+
+    project = os.environ["POLYSIA_ENVIRONMENT_NAME"]
+    if (not re.fullmatch(r"polysia-r-[a-f0-9]{30}", project) or not runtime_matches(project)
+            or project != os.environ["POLYSIA_RECOVERY_CLONE"] or os.environ["POLYSIA_RECOVERY_TEST_DB"] != "1"):
+        raise ValueError("Wrong restore target.")
+    record, digest = envelope["record"], envelope["digest"]
+    state = limits.inspect(lambda _: True)
+    target = state.lifetime
+    assert target != record["source"] and state.held
+    with connect() as db:
+        prior, = db.execute("SELECT evidence FROM account_access").fetchone()
+        assert prior["status"] == "readable" and not prior["paused"]
+
+    def owner(lifetime, checksum):
+        return lifetime == target and checksum == digest
+
+    for evidence, actor in ((None, owner), (dict(record, changes=[]), owner),
+                            (dict(record, caps={"budget":8}), owner), (record, lambda *_:False)):
+        try:
+            read_recovery.recover(evidence, target, digest, actor)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Missing or inconsistent records restored authority.")
+        assert limits.admit("stale", "data", False) is None
+    read_recovery.recover(record, target, digest, owner)
+    for _ in range(2):
+        limits.finish("late", 200)
+    restored = limits.inspect(lambda _: True)
+    assert restored.spent == 5 and restored.requested.budget == 6 and restored.revision == 2
+    assert restored.routes[0].successes == 1
+    assert limits.admit("remaining", "data", False) == 0
+    limits.finish("remaining", 200)
+    assert limits.admit("too-much", "data", False) > 0
+    with connect() as db:
+        current, = db.execute("SELECT evidence FROM account_access").fetchone()
+        assert current["paused"] and current["status"] == "revoked"
+        try:
+            access.directory(Peer(), db)
+        except WorkspaceError:
+            return True
+    raise AssertionError("Public recovery restored private access.")
