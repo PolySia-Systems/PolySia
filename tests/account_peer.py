@@ -18,6 +18,7 @@ class Peer:
     delay = 0
     fail_page = False
     fail_tail = False
+    repeated_cursor = False
     other_wallet = False
     six_places = False
     interrupted = False
@@ -60,6 +61,8 @@ class Peer:
                 return dict(data=[], next_cursor="next")
             if self.fail_page:
                 raise TimeoutError
+            if self.repeated_cursor:
+                return dict(data=[], next_cursor="next")
             order = dict(id="order", market="0x"+"1"*64, asset_id="12", maker_address=row.wallet,
                          signer_address=D, owner="nested-must-not-leak", side="BUY", price="0.40",
                          original_size="3", size_matched="2", outcome="Yes", order_type="GTC",

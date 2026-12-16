@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
+from polymarket.errors import RateLimitError, RequestRejectedError, TransportError, UnexpectedResponseError
 from psycopg.types.json import Jsonb
 from pydantic import Field
 
@@ -238,9 +239,10 @@ def read(peer, subject, section):
                 coverage="missing", balance=None, available=None, source=None, orders=None, sell_commitments=None, holdings=[], history_count=None)
     try:
         if section == "funds":
-            source = Funds.model_validate(peer.balance(row))
-            if (source.wallet, source.session) != (row.wallet, row.session):
+            raw = peer.balance(row)
+            if not isinstance(raw, dict) or (raw.get("wallet"), raw.get("session")) != (row.wallet, row.session):
                 conflict()
+            source = Funds.model_validate(raw)
             base.update(balance=source.cash, source=source, observed=source.observed, coverage="partial")
             authorized()
             result = commitments(peer.orders(row), row.wallet)
@@ -251,14 +253,20 @@ def read(peer, subject, section):
                             sell_commitments={asset:format(value, "f") for asset,value in sells.items()})
         else:
             result = peer.section(row, section)
-            if result["wallet"] != row.wallet or result["session"] != row.session:
+            if not isinstance(result, dict) or (result.get("wallet"), result.get("session")) != (row.wallet, row.session):
                 conflict()
             base.update(observed=result["observed"], coverage="complete")
             if section == "positions":
                 base["holdings"] = result["holdings"]
             else:
                 base["history_count"] = result["count"]
-    except (TimeoutError, ConnectionError):
+    except RequestRejectedError as error:
+        if error.status in (401, 403, 409):
+            conflict()
+        raise
+    except (TimeoutError, ConnectionError, TransportError, RateLimitError, UnexpectedResponseError):
+        # A failed order traversal cannot invalidate a separately identified
+        # balance. Keep that receipt partial and withhold the commitments.
         pass
     if base["coverage"] == "complete" and not 0 <= (
             datetime.now(UTC)-datetime.fromisoformat(base["observed"])).total_seconds() < 30:

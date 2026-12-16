@@ -842,6 +842,8 @@ test("scoped account sections reject swapped balances and recover without a new 
     [401, "Harbor 1"],
     [403, "Harbor 2"],
     [409, "Harbor 1"],
+    [200, "Harbor 2"],
+    [200, "Harbor 1"],
   ] as const) {
     const arrived = Promise.withResolvers<void>()
     await page.route("**/api/account-section", async (route) => {
@@ -849,6 +851,13 @@ test("scoped account sections reject swapped balances and recover without a new 
       if (section === "positions") arrived.resolve()
       if (section !== "history") return route.continue()
       await arrived.promise
+      if (status === 200) {
+        const response = await route.fetch()
+        const data = await response.json()
+        expect(data.section).toBe("history")
+        data.wallet = name === "Harbor 2" ? "unverified" : "0x" + "2".repeat(40)
+        return route.fulfill({ response, json: data })
+      }
       await route.fulfill({
         status,
         contentType: status === 409 ? "application/json" : "text/plain",

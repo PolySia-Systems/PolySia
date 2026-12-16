@@ -80,6 +80,13 @@ class Lifecycle(TestCase):
         incomplete = read().json()
         self.assertEqual([incomplete[key] for key in ("available","sell_commitments","orders")], [None]*3)
         self.peer.fail_tail = False
+        self.peer.repeated_cursor = True
+        repeated = read().json()
+        self.assertEqual((repeated["coverage"], repeated["balance"]), ("partial", "5.00"))
+        self.assertEqual([repeated[key] for key in ("available","sell_commitments","orders")], [None]*3)
+        self.peer.repeated_cursor = False
+        with patch.object(self.peer, "balance", return_value={"wallet":"unverified"}):
+            self.assertEqual(read().status_code, 409)
         result = read()
         self.assertEqual(result.json()["available"], "4.60")
         self.assertEqual(result.json()["sell_commitments"], {"12":"1.25","45":"0.25"})

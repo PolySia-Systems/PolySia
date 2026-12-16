@@ -143,6 +143,10 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
     return response
   })
   client.interceptors.error.use((error, response) => {
+    // A successful private response must prove its scope even when parsing or
+    // generated validation fails before the feature can check the identity.
+    if (privateRead && response?.ok && !cancel?.aborted && !timeout.aborted)
+      return new UnverifiedScope("Account evidence could not be verified.")
     if (error instanceof ReadError || cancel?.aborted) return error
     if (response && !response.ok && responseCheck(response.status)?.(error)) {
       if (operation === "health" && response.status === 503) {
