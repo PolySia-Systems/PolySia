@@ -255,6 +255,33 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   await expect(evidence).toContainText("Outcome 8011")
   await expect(evidence).toContainText("2026-12-14 00:00:00.005 UTC")
   await expect(evidence).not.toContainText("Outcome 8012")
+  for (const field of ["gross_usd", "settled_cash_usd"]) {
+    await page.route(
+      "**/api/run-export?*",
+      async (route) => {
+        const bad = await (
+          await route.fetch({
+            headers: { ...route.request().headers(), connection: "close" },
+            maxRetries: 0,
+          })
+        ).json()
+        bad.journal.find((r: { kind: string }) => r.kind === "matched").evidence[field] =
+          "999.000000"
+        await route.fulfill({ json: bad })
+      },
+      { times: 1 }
+    )
+    await from.fill("2026-12-13")
+    await button(field === "gross_usd" ? "Show period" : "Retry").click()
+    await expect(
+      page.getByText(
+        field === "gross_usd"
+          ? /period totals do not match/
+          : /period conflicts with the verified journal/
+      )
+    ).toBeVisible()
+    expect(await download("period")).toEqual(served)
+  }
   await from.fill("2026-12-13")
   await page.locator("input[name=through]").fill("2026-12-13")
   await page.route("**/api/run-export?*", (route) => route.fulfill({ json: served }), { times: 1 })
@@ -611,29 +638,41 @@ test("interrupted watch changes and re-add retain independent records", async ({
   for (const path of ["watch", "unwatch"])
     await page.route("**/api/" + path, async (route) => {
       const command = route.request().postDataJSON()
-      const result = await route.fetch({ maxRetries: 0 })
+      const result = await route.fetch({
+        headers: { ...route.request().headers(), connection: "close" },
+        maxRetries: 0,
+        maxRedirects: 0,
+      })
       expect(result.status()).toBe(200)
       sent.push(command.id)
       await route.abort("connectionreset")
     })
+  async function interrupt(name: string, path = "watch") {
+    const failed = page.waitForEvent(
+      "requestfailed",
+      (request) => request.method() === "POST" && new URL(request.url()).pathname === "/api/" + path
+    )
+    await button(name).click()
+    await failed
+  }
   await page.goto("/")
   await button("I know a wallet").click()
   await page.getByLabel("Public signer or profile address").fill(address)
   await button("Verify public address").click()
   await page.getByLabel("Private label").fill("Harbor")
-  await button("Watch publicly").click()
+  await interrupt("Watch publicly")
   await expect(page.getByText(/revision 1 verified/)).toBeVisible()
   const [watch] = await directory()
   await button("Open existing watch").click()
   await page.getByLabel("Watch label").fill("New label")
-  await button("Rename watch").click()
+  await interrupt("Rename watch")
   await expect(page.getByText(/revision 2 verified/)).toBeVisible()
   expect(await directory()).toEqual([{ ...watch, revision: 2, label: "New label" }])
   await button("Remove watch").click()
-  await button("Confirm removal").click()
+  await interrupt("Confirm removal", "unwatch")
   await expect(page.getByText(/is absent/)).toBeVisible()
   expect(await directory()).toHaveLength(0)
-  await button("Watch publicly").click()
+  await interrupt("Watch publicly")
   await expect(page.getByText(/revision 1 verified/)).toBeVisible()
   const [next] = await directory()
   expect(next.id).not.toBe(watch.id)

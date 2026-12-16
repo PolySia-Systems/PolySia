@@ -1,5 +1,11 @@
 import { runs, runExport } from "@/generated/api/sdk.gen"
-import { postedFlows, consistentCash, consistentFlows, utcBounds } from "@/domain/interval"
+import {
+  postedFlows,
+  flowFields,
+  consistentCash,
+  consistentFlows,
+  utcBounds,
+} from "@/domain/interval"
 import { verifiedRun } from "@/domain/run"
 import { exact } from "@/domain/strategy"
 import { identical } from "@/platform/transport/values"
@@ -57,10 +63,35 @@ export async function report(
   run: string,
   dates?: { from: string; through: string },
   link?: import("@/generated/api/types.gen").WorkspaceResponse["linked_runs"][number],
-  frozen?: RunExportResponse["config"]
+  prior?: RunExportResponse
 ): Promise<RunExportResponse> {
   const result = (await runExport({ ...policy(signal), query: { run, ...dates } })).data
   const snapshot = "period" in result ? result.snapshot_at_export : result
+  const intents = new Map(result.intents.map((item) => [item.intent.id, item]))
+  const lifetime = !("period" in result)
+  if (lifetime || result.period.activity) {
+    const posted = postedFlows()
+    for (const row of result.journal) {
+      if (row.kind === "matched") {
+        const order = intents.get(row.evidence.intent_id)?.intent
+        if (!order) throw new ReadError("The matched order is missing.")
+        posted.match(order.side, row.evidence)
+        if (lifetime && posted.cash(result.config.budget) !== exact(row.evidence.settled_cash_usd))
+          throw new ReadError("The recorded cash after a match is inconsistent.")
+      } else if (row.kind === "modeled_capital_return") posted.returned(row.evidence.amount)
+    }
+    if (
+      lifetime
+        ? posted.sums.fees_usd !== exact(result.state.fees) ||
+          posted.cash(result.config.budget) !== exact(result.state.cash)
+        : flowFields.some((key) => posted.sums[key] !== exact(result.period.activity![key]))
+    )
+      throw new ReadError(
+        lifetime
+          ? "Cash or fees do not match the recorded activity."
+          : "The period totals do not match the recorded activity."
+      )
+  }
   if ("period" in result) {
     const { opening, closing, activity } = result.period
     if (
@@ -76,11 +107,7 @@ export async function report(
           exact(closing.cash_usd) - exact(opening.cash_usd) !==
             (activity.cash_usd.startsWith("-")
               ? -exact(activity.cash_usd.slice(1))
-              : exact(activity.cash_usd)) ||
-          result.journal.reduce(
-            (sum, row) => (row.kind === "matched" ? sum + exact(row.evidence.fee_usd) : sum),
-            0n
-          ) !== exact(activity.fees_usd)))
+              : exact(activity.cash_usd))))
     )
       throw new ReadError("The period totals do not match the recorded activity.")
   }
@@ -89,27 +116,21 @@ export async function report(
   )
   const observation = result.journal.findLast((row) => row.kind === "observed")
   const events = new Map(result.observations.map(({ event }) => [event.id, event]))
-  const intents = new Map(result.intents.map((item) => [item.intent.id, item]))
-  if (!("period" in result)) {
-    const posted = postedFlows()
-    for (const row of result.journal) {
-      if (row.kind === "matched") {
-        const order = intents.get(row.evidence.intent_id)?.intent
-        if (!order) throw new ReadError("The matched order is missing.")
-        posted.match(order.side, row.evidence)
-        if (posted.cash(result.config.budget) !== exact(row.evidence.settled_cash_usd))
-          throw new ReadError("The recorded cash after a match is inconsistent.")
-      } else if (row.kind === "modeled_capital_return") posted.returned(row.evidence.amount)
-    }
-    if (
-      posted.sums.fees_usd !== exact(result.state.fees) ||
-      posted.cash(result.config.budget) !== exact(result.state.cash)
-    )
-      throw new ReadError("Cash or fees do not match the recorded activity.")
-  }
   const window = dates && utcBounds(dates)
   const outside = (t: number) =>
     !Number.isSafeInteger(t) || (!!window && (t < window.start || t >= window.end))
+  // The SQL journal is append-only. Compare only the intersection of both snapshots.
+  if (!lifetime && prior && !("period" in prior)) {
+    const through = Math.min(prior.journal.at(-1)?.seq ?? 0, result.period.journal_through_seq ?? 0)
+    let index = 0
+    for (const row of prior.journal) {
+      if (row.seq > through) break
+      if (!outside(row.occurred_ms) && !identical(row, result.journal[index++]))
+        throw new ReadError("The period conflicts with the verified journal.")
+    }
+    if ((result.journal[index]?.seq ?? Infinity) <= through)
+      throw new ReadError("The period conflicts with the verified journal.")
+  }
   const matches = (row: RunExportResponse["journal"][number] | undefined, value: unknown) =>
     identical(
       row ? { kind: row.kind, occurred_ms: row.occurred_ms, evidence: row.evidence } : null,
@@ -122,7 +143,7 @@ export async function report(
         link.address !== snapshot.config.leader ||
         link.name !== snapshot.config.draft.name ||
         link.start_ms !== snapshot.config.start_ms)) ||
-    (frozen && !identical(result.config, frozen)) ||
+    (prior && !identical(result.config, prior.config)) ||
     !covered(result) ||
     !verifiedRun(snapshot, "period" in result ? undefined : result.intents.length) ||
     !identical(result.config, snapshot.config) ||

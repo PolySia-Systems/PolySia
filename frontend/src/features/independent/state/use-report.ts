@@ -37,7 +37,7 @@ export function useReport(id: string, dates?: { from: string; through: string },
         client
           .getQueryData(workspaceQuery.queryKey)
           ?.linked_runs.find((link) => link.run_id === id),
-        client.getQueryData<Report>(["runExport", id, undefined])?.config
+        client.getQueryData<Report>(["runExport", id, undefined])
       ),
     retry: false,
     staleTime: 0,
