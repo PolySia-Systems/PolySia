@@ -13,9 +13,11 @@ import time
 import httpx
 from polymarket.errors import RateLimitError, TransportError, UnexpectedResponseError
 
+from polysia.public_transport import Metered
 from polysia.errors import WorkspaceError, unique_pairs
 
 DEADLINE = 10
+RESTRICTION_SECONDS = 60
 
 
 def retry_delay(header):
@@ -77,6 +79,8 @@ async def read_json(client, url, params, limit):
 
 async def restriction(_, *, transport=None):
     """Validate transient wire identity. Only the server egress verdict can leave this function."""
+    if transport is None:
+        transport = Metered(httpx.AsyncHTTPTransport(), "restriction", retry_delay, 4096)
     async with httpx.AsyncClient(transport=transport, timeout=5, trust_env=False, follow_redirects=False,
                                  headers={"Accept-Encoding": "identity"}) as client:
         value = await read_json(client, "https://polymarket.com/api/geoblock", {}, 4096)

@@ -45,6 +45,49 @@ export async function resolveResponses(api) {
 
 export const api = await resolveResponses(await json(entryPath))
 
+export function readSettings(document) {
+  const schemas = document.components.schemas
+  const writable = Object.values(document.paths)
+    .flatMap((path) => Object.values(path))
+    .filter((op) => op.operationId === "applyLimits" || op.operationId === "previewLimits")
+  if (writable.length !== 2) throw Error("Missing read controls")
+  function resolve(node) {
+    return schemas[node?.$ref?.split("/").at(-1)]
+  }
+  let settings
+  for (const operation of writable) {
+    const body = resolve(operation.requestBody.content["application/json"].schema)
+    if (Object.keys(body.properties).sort().join() !== "change,lifetime,reference,revision")
+      throw Error("Unclassified read command")
+    const fields = resolve(body.properties.change).properties
+    if (Object.keys(fields).sort().join() !== "budget,concurrency")
+      throw Error("Unclassified read limit")
+    const result = Object.fromEntries(
+      Object.entries(fields).map(([name, schema]) => {
+        const value = schema.anyOf.find((s) => s.type === "integer")
+        const meta = value["x-setting"]
+        if (
+          meta?.owner !== "Operations" ||
+          meta.category !== "operator" ||
+          !meta.scope ||
+          !meta.unit ||
+          !meta.timing ||
+          !meta.operation ||
+          meta.default !== "Auto" ||
+          value.minimum !== 1 ||
+          !Number.isSafeInteger(value.maximum)
+        )
+          throw Error("Unclassified read limit")
+        return [name, { ...meta, minimum: value.minimum, maximum: value.maximum }]
+      })
+    )
+    if (settings && JSON.stringify(result) !== JSON.stringify(settings))
+      throw Error("Inconsistent read controls")
+    settings = result
+  }
+  return settings
+}
+
 export async function registry() {
   const ajv = new Ajv2020({
     strict: true,
@@ -54,7 +97,7 @@ export async function registry() {
     code: { source: true, optimize: 2 },
   })
   addFormats(ajv)
-  ajv.addVocabulary(["components", "paths"])
+  ajv.addVocabulary(["components", "paths", "x-setting"])
   ajv.addSchema({ components: api.components, paths: api.paths }, uri)
   for (const name of await readdir("../contracts")) {
     if (name.endsWith(".schema.json"))

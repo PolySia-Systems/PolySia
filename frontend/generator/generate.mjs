@@ -1,5 +1,5 @@
 import { createClient } from "@hey-api/openapi-ts"
-import { api, entryPath, registry, uri, base } from "./registry.mjs"
+import { api, entryPath, readSettings, registry, uri, base } from "./registry.mjs"
 import standalone from "ajv/dist/standalone/index.js"
 import { mkdir, rm, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
@@ -122,6 +122,7 @@ for (const key of metrics) {
 }
 await writeFile(output + "/operations.json", JSON.stringify(metadata))
 await writeFile(output + "/signals.json", JSON.stringify(api["x-operator-signals"]))
+await writeFile(output + "/limits.json", JSON.stringify(readSettings(api)))
 await writeFile(output + "/metrics.json", JSON.stringify(metrics))
 await writeFile(output + "/entry.json", JSON.stringify(api["x-shadow-entry"]))
 await writeFile(output + "/observation.json", JSON.stringify(api["x-observation-text"]))

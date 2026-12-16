@@ -2589,6 +2589,39 @@
         "title": "Levels",
         "type": "object"
       },
+      "LimitReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/ReadCaps"
+          },
+          "before": {
+            "$ref": "#/components/schemas/ReadCaps"
+          },
+          "committed": {
+            "title": "Committed",
+            "type": "boolean"
+          },
+          "request": {
+            "$ref": "#/components/schemas/ReadChange"
+          },
+          "resulting_revision": {
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Resulting Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "request",
+          "before",
+          "after",
+          "resulting_revision",
+          "committed"
+        ],
+        "title": "LimitReceipt",
+        "type": "object"
+      },
       "LinkedRun": {
         "additionalProperties": false,
         "properties": {
@@ -3108,6 +3141,87 @@
         "title": "Preferences",
         "type": "object"
       },
+      "Pressure": {
+        "additionalProperties": false,
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "cap": {
+            "title": "Cap",
+            "type": "integer"
+          },
+          "elapsed_ms": {
+            "title": "Elapsed Ms",
+            "type": "integer"
+          },
+          "errors": {
+            "title": "Errors",
+            "type": "integer"
+          },
+          "healthy": {
+            "default": 0,
+            "title": "Healthy",
+            "type": "integer"
+          },
+          "limited": {
+            "title": "Limited",
+            "type": "integer"
+          },
+          "previous": {
+            "title": "Previous",
+            "type": "integer"
+          },
+          "retries": {
+            "title": "Retries",
+            "type": "integer"
+          },
+          "retry_at_ms": {
+            "title": "Retry At Ms",
+            "type": "integer"
+          },
+          "route": {
+            "enum": [
+              "data",
+              "gamma",
+              "book",
+              "perps",
+              "restriction"
+            ],
+            "title": "Route",
+            "type": "string"
+          },
+          "successes": {
+            "title": "Successes",
+            "type": "integer"
+          },
+          "wait_ms": {
+            "title": "Wait Ms",
+            "type": "integer"
+          },
+          "window_start_ms": {
+            "title": "Window Start Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "route",
+          "cap",
+          "retry_at_ms",
+          "attempts",
+          "retries",
+          "successes",
+          "errors",
+          "limited",
+          "elapsed_ms",
+          "wait_ms",
+          "previous",
+          "window_start_ms"
+        ],
+        "title": "Pressure",
+        "type": "object"
+      },
       "Preview": {
         "additionalProperties": false,
         "properties": {
@@ -3363,6 +3477,243 @@
           "volume"
         ],
         "title": "Ranking",
+        "type": "object"
+      },
+      "ReadCaps": {
+        "additionalProperties": false,
+        "properties": {
+          "budget": {
+            "anyOf": [
+              {
+                "maximum": 80.0,
+                "minimum": 1.0,
+                "type": "integer",
+                "x-setting": {
+                  "category": "operator",
+                  "default": "Auto",
+                  "operation": "apply or reset",
+                  "owner": "Operations",
+                  "scope": "installation discretionary public reads",
+                  "timing": "next admission",
+                  "unit": "request units per 10 seconds"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget"
+          },
+          "concurrency": {
+            "anyOf": [
+              {
+                "maximum": 4.0,
+                "minimum": 1.0,
+                "type": "integer",
+                "x-setting": {
+                  "category": "operator",
+                  "default": "Auto",
+                  "operation": "apply or reset",
+                  "owner": "Operations",
+                  "scope": "installation discretionary public reads",
+                  "timing": "next admission",
+                  "unit": "in flight"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Concurrency"
+          }
+        },
+        "required": [
+          "concurrency",
+          "budget"
+        ],
+        "title": "ReadCaps",
+        "type": "object"
+      },
+      "ReadChange": {
+        "additionalProperties": false,
+        "properties": {
+          "change": {
+            "$ref": "#/components/schemas/ReadPatch"
+          },
+          "lifetime": {
+            "format": "uuid",
+            "title": "Lifetime",
+            "type": "string"
+          },
+          "reference": {
+            "format": "uuid",
+            "title": "Reference",
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "lifetime",
+          "revision",
+          "reference",
+          "change"
+        ],
+        "title": "ReadChange",
+        "type": "object"
+      },
+      "ReadPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "budget": {
+            "anyOf": [
+              {
+                "maximum": 80.0,
+                "minimum": 1.0,
+                "type": "integer",
+                "x-setting": {
+                  "category": "operator",
+                  "default": "Auto",
+                  "operation": "apply or reset",
+                  "owner": "Operations",
+                  "scope": "installation discretionary public reads",
+                  "timing": "next admission",
+                  "unit": "request units per 10 seconds"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget"
+          },
+          "concurrency": {
+            "anyOf": [
+              {
+                "maximum": 4.0,
+                "minimum": 1.0,
+                "type": "integer",
+                "x-setting": {
+                  "category": "operator",
+                  "default": "Auto",
+                  "operation": "apply or reset",
+                  "owner": "Operations",
+                  "scope": "installation discretionary public reads",
+                  "timing": "next admission",
+                  "unit": "in flight"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Concurrency"
+          }
+        },
+        "title": "ReadPatch",
+        "type": "object"
+      },
+      "ReadStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "applied": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied"
+          },
+          "effective": {
+            "$ref": "#/components/schemas/ReadCaps"
+          },
+          "held": {
+            "title": "Held",
+            "type": "boolean"
+          },
+          "lifetime": {
+            "format": "uuid",
+            "title": "Lifetime",
+            "type": "string"
+          },
+          "maximum": {
+            "$ref": "#/components/schemas/ReadCaps"
+          },
+          "observed_ms": {
+            "title": "Observed Ms",
+            "type": "integer"
+          },
+          "outstanding": {
+            "title": "Outstanding",
+            "type": "integer"
+          },
+          "permitted": {
+            "title": "Permitted",
+            "type": "boolean"
+          },
+          "reason": {
+            "enum": [
+              "restore",
+              "draining",
+              "pressure",
+              "budget",
+              "operator",
+              "automatic"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "requested": {
+            "$ref": "#/components/schemas/ReadCaps"
+          },
+          "revision": {
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "routes": {
+            "items": {
+              "$ref": "#/components/schemas/Pressure"
+            },
+            "title": "Routes",
+            "type": "array"
+          },
+          "spent": {
+            "title": "Spent",
+            "type": "integer"
+          },
+          "window_ms": {
+            "title": "Window Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "lifetime",
+          "revision",
+          "applied",
+          "requested",
+          "maximum",
+          "effective",
+          "permitted",
+          "held",
+          "outstanding",
+          "spent",
+          "window_ms",
+          "observed_ms",
+          "reason",
+          "routes"
+        ],
+        "title": "ReadStatus",
         "type": "object"
       },
       "Readers": {
@@ -9092,6 +9443,257 @@
         "summary": "Preview",
         "tags": [
           "Research",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-effect": "preview"
+      }
+    },
+    "/api/read-apply": {
+      "post": {
+        "operationId": "applyLimits",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-PolySia-Tab",
+            "required": false,
+            "schema": {
+              "pattern": "^[a-f0-9-]{36}$",
+              "title": "X-Polysia-Tab",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LimitReceipt"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Apply",
+        "tags": [
+          "Operations",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-effect": "save"
+      }
+    },
+    "/api/read-limits": {
+      "get": {
+        "operationId": "readLimits",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-PolySia-Tab",
+            "required": false,
+            "schema": {
+              "pattern": "^[a-f0-9-]{36}$",
+              "title": "X-Polysia-Tab",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadStatus"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Inspect",
+        "tags": [
+          "Operations",
+          "Browser"
+        ],
+        "x-access": "loopback",
+        "x-effect": "read"
+      }
+    },
+    "/api/read-preview": {
+      "post": {
+        "operationId": "previewLimits",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-PolySia-Tab",
+            "required": false,
+            "schema": {
+              "pattern": "^[a-f0-9-]{36}$",
+              "title": "X-Polysia-Tab",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LimitReceipt"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Preview",
+        "tags": [
+          "Operations",
           "Browser"
         ],
         "x-access": "same-origin",

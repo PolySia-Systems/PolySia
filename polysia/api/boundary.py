@@ -85,6 +85,7 @@ async def guard(request, limit):
         "origin",
         "content-type",
         "content-length",
+        "x-polysia-tab",
         "x-polysia-position-identity",
         "x-polysia-entry-illustrations",
     ):

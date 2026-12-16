@@ -363,12 +363,13 @@ def main():
             command.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
     monitoring = sub.add_parser("monitoring", help="Operate the private Grafana companion.")
     monitoring.add_argument("operation", choices=("start", "stop"))
+    sub.add_parser("reads", add_help=False, help="Inspect and manage public read limits. Use reads --help.")
     shadow = sub.add_parser("shadow", add_help=False,
                             help="Manage persisted Shadow runs. Use shadow --help for commands.")
     shadow.add_argument("arguments", nargs=argparse.REMAINDER)
     # Forward subcommand help as well as options to the installed application image.
-    args = parser.parse_args(["shadow"] if sys.argv[1:2] == ["shadow"] else None)
-    if args.action == "shadow":
+    args = parser.parse_args(sys.argv[1:2] if sys.argv[1:2] in (["shadow"], ["reads"]) else None)
+    if args.action in ("shadow", "reads"):
         args.arguments = sys.argv[2:] or ["--help"]
     project = os.getenv("POLYSIA_PROJECT", "polysia-dev")
     port = os.getenv("POLYSIA_PORT", "18765")
@@ -419,6 +420,11 @@ def dispatch(args, project, port):
                     for label, value in evidence:
                         print(f"{label}  {value}")
             return int(not state["ready"])
+        case "reads":
+            from workspace import preflight
+            preflight(project, "shadow", port)
+            print(compose(project, "exec", "-T", "app", "python", "-m", "polysia.read_operator",
+                          *args.arguments, capture=True, timeout=30), end="")
         case "shadow":
             from workspace import one_off, preflight
             image = preflight(project, "shadow", port)

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
 import { nextAction } from "@/domain/signals"
 import { useOperations } from "./state/use-operations"
+import { Limits } from "./ui/limits"
 import { Maintenance } from "./ui/maintenance"
 
 export default function Operations({
@@ -270,6 +271,7 @@ export default function Operations({
               </CollapsibleContent>
             </Collapsible>
           </Card>
+          {!s.moved && <Limits control={s.limits} />}
           <Maintenance state={s} />
         </div>
       </div>

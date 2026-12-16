@@ -1,3 +1,4 @@
+import { useLimits } from "./use-limits"
 import { useEffect, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useAction, refused } from "@/platform/workspace/action"
@@ -7,6 +8,7 @@ import { readiness, release, request, locationCheck, diagnostic } from "../data/
 import { transfer } from "../data/transfer"
 
 export function useOperations() {
+  const limits = useLimits()
   const [tick, update] = useState(() => performance.now())
   useEffect(() => {
     const timer = setInterval(() => update(performance.now()), 1000)
@@ -165,6 +167,7 @@ export function useOperations() {
     }
   })
   return {
+    limits,
     health,
     notice,
     geo,
@@ -200,6 +203,18 @@ export function useOperations() {
       workspace: moved ? undefined : workspace,
       revision: moved ? undefined : revision,
       application_ready: scoped ? server?.ready : undefined,
+      public_reads:
+        scoped && !moved && limits.state
+          ? {
+              reason: limits.state.reason,
+              effective: limits.state.effective,
+              revision: limits.state.revision,
+              applied: limits.state.applied,
+              spent: limits.state.spent,
+              window_ms: limits.state.window_ms,
+              routes: limits.state.routes,
+            }
+          : undefined,
       reader_slots_in_use: holderList?.occupied,
       readers_observed_at: holderList?.observed_ms,
       worker_progress: "Verify privately on the host",

@@ -1,6 +1,7 @@
 """Supervised public observations for two strategies sharing one simulated cash ledger."""
 
 import asyncio
+from polysia.public_sdk import protected_read
 import json
 from decimal import Decimal
 from uuid import uuid4
@@ -678,7 +679,7 @@ def poll(run, generation):
             state.update(poll_token=owner.token, last_attempt_ms=started)
             ledger._save(db, run, state)
         try:
-            return asyncio.run(poll_readers(run, owner, cfg, state))
+            return protected_read(poll_readers(run, owner, cfg, state))
         finally:
             with connect() as db:
                 db.execute("UPDATE shadow_shared_accounts SET state=jsonb_set(state,'{poll_token}','null'::jsonb) "

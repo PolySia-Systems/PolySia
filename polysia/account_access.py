@@ -137,7 +137,7 @@ def decide(peer, subject):
         entry = selected(peer, db, subject, locked=True)
         if action == "connect":
             if entry.status not in ("available", "changed", "rejected", "revoked") or db.execute(
-                    "SELECT FROM account_access WHERE operation=%s", (subject.operation,)).fetchone():
+                    "SELECT 1 FROM account_access WHERE operation=%s", (subject.operation,)).fetchone():
                 conflict()
             entry.operation = subject.operation
             store(db, peer, subject, entry, "pending")

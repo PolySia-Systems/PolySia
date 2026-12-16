@@ -759,3 +759,72 @@ test("disconnected operator fixture recovers a request and verifies a private tr
   expect(writes).toEqual(["/operations/backup", "/api/release-request"])
   await reopened.close()
 })
+
+test("scoped account sections reject swapped balances and recover without a new grant", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  const before = await snapshot(page)
+  const effects: string[] = []
+  const action = (name: string) => page.getByRole("button", { name, exact: true })
+  page.on("request", (r) => {
+    if (r.method() === "POST") effects.push(new URL(r.url()).pathname)
+  })
+  await page.goto("/?tool=wallets")
+  await action("Connect account").click()
+  await action("Allow simulated reading · Harbor 1").click()
+  await expect(page.getByText("4.60 pUSD", { exact: true })).toBeVisible()
+  await expect(page.getByText(/History missing/)).toBeVisible()
+  await expect(page.getByText(/2.00 shares · asset 12/)).toBeVisible()
+  for (const width of [1920, 1440, 1024, 728, 390, 375, 320]) {
+    await page.setViewportSize({ width, height: width === 1920 ? 1080 : 812 })
+    await expect(page.getByText("4.60 pUSD", { exact: true })).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width
+    )
+  }
+  await action("Harbor 2").click()
+  await expect(page.getByText("4.60 pUSD", { exact: true })).toHaveCount(0)
+  await action("Allow simulated reading · Harbor 2").click()
+  await expect(page.getByText("1.60 pUSD", { exact: true })).toBeVisible()
+  const seen = new Set<string>()
+  await page.route("**/api/account-section?*", async (route) => {
+    const response = await route.fetch()
+    const data = await response.json()
+    if (data.section === "funds") {
+      seen.add(data.wallet)
+      data.balance = data.wallet === aspen ? "2.00" : "5.00"
+      data.available = data.wallet === aspen ? "1.60" : "4.60"
+    }
+    await route.fulfill({ response, json: data })
+  })
+  for (const id of [1, 2]) {
+    await action("Harbor " + id).click()
+    await expect(page.getByText(/Private readings unavailable/)).toBeVisible()
+    await expect(page.getByText(/^[14]\.60 pUSD$/)).toHaveCount(0)
+  }
+  expect(seen.size).toBe(2)
+  await page.unroute("**/api/account-section?*")
+  await action("Harbor 1").click()
+  await expect(page.getByText("4.60 pUSD", { exact: true })).toBeVisible()
+  await action("Pause reading").click()
+  await expect(page.getByText(/Harbor 1 · Reading paused/)).toBeVisible()
+  await page.route("**/api/connection", async (route) => {
+    const response = await route.fetch({ maxRetries: 0 })
+    expect(response.status()).toBe(200)
+    await route.abort("connectionreset")
+  })
+  await action("Revoke read access").click()
+  await expect(page.getByText(/Harbor 1 · revoked/)).toBeVisible()
+  expect(effects).toEqual(Array(4).fill("/api/connection"))
+  await page.close()
+  const other = await browser.newPage({ baseURL })
+  await other.goto("/?tool=wallets")
+  await other.getByRole("button", { name: "Connect account" }).click()
+  await expect(other.getByText(/Harbor 1 · revoked/)).toBeVisible()
+  await other.getByRole("button", { name: "Harbor 2", exact: true }).click()
+  await expect(other.getByText("1.60 pUSD", { exact: true })).toBeVisible()
+  expect(await snapshot(other)).toEqual(before)
+  await other.close()
+})

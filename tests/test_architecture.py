@@ -14,7 +14,7 @@ PACKAGE = Path(__file__).resolve().parents[1] / "polysia"
 FINANCIAL = {"shadow_worker", "shadow_match", "joint_forward", "joint_shadow", "joint_exposure", "strategy_policy", "shadow_cycle"}
 PRESENTATION = {"server", "web", "api", "graphical", "backup_web", "monitoring"}
 RESEARCH = {"explore", "discovery_data", "discovery_detail", "selection_review", "watch_accounts", "discovery_schema"}
-ADAPTERS = {"account_access", "public_http", "public_sdk", "public_books", "perps", "discovery_data", "discovery_detail", "explore", "wallet_positions",
+ADAPTERS = {"public_transport", "account_access", "public_http", "public_sdk", "public_books", "perps", "discovery_data", "discovery_detail", "explore", "wallet_positions",
             "watch_accounts", "shadow_public"}
 PROVIDER_CALLS = {"list_wallet_open_orders", "get_market", "get_order_book", "list_activity", "list_positions", "list_trader_leaderboard",
                   "get_trader_leaderboard_standing", "get_public_profile", "AsyncPublicClient",

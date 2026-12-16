@@ -7,7 +7,8 @@ import json
 from uuid import uuid4
 
 from polymarket import PolymarketError
-from polysia.public_sdk import public_client
+from polysia.public_sdk import borrowed, protected_read, public_client
+from polysia.read_limits import QUOTE_PAIRS
 from polymarket.errors import UnexpectedResponseError
 from polymarket.models.data.activity import TradeActivity
 from pydantic import ValidationError
@@ -69,7 +70,7 @@ async def activity_rows(client, cfg, floor_ms, lots):
     # Spend scarce quote requests on held-position exits first. Event order stays unchanged.
     requested = {}
     for key, event, row in sorted(waiting, key=lambda item: item[1]["side"] != "SELL"):
-        if len(requested) < 4:
+        if len(requested) < QUOTE_PAIRS:
             requested.setdefault(key, row)
     results = await asyncio.gather(*(public_books.executable_book(client, row, allow_one_sided=sale_policy)
                                      for row in requested.values()))
@@ -143,7 +144,7 @@ async def resolved_holdings(client, cfg, lots):
 
 
 async def fetch(cfg, floor_ms, lots):
-    async with public_client() as client:
+    async with borrowed(public_client) as client:
         activity, settlement = await asyncio.gather(activity_rows(client, cfg, floor_ms, lots),
                                                   resolved_holdings(client, cfg, lots), return_exceptions=True)
     if isinstance(settlement, BaseException):
@@ -240,7 +241,7 @@ def poll_owned(guard, run_id, generation, cfg, state):
     if now_ms() - max(state["last_poll_ms"] or 0, state["floor_ms"]) > MAX_DELAY_MS and not state["gap"]:
         control(run_id, "gap", generation=generation, reason="more than 30 seconds between observations")
     try:
-        rows, clipped, done, resolutions = asyncio.run(fetch(cfg, floor, state["lots"]))
+        rows, clipped, done, resolutions = protected_read(fetch(cfg, floor, state["lots"]))
     except Exception as exc:
         partial = isinstance(exc, ActivityUnavailable)
         reason = "public read failed: " + (str(exc) if partial else type(exc).__name__)

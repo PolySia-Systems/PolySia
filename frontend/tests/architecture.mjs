@@ -101,6 +101,7 @@ test("features can move views and share navigation while peer, history and hook 
   assert.match(factory.log, /forbid-elements/)
   for (const code of [
     'export const Body = <div role="button">Open</div>',
+    "export const Choices = rows.map(r => <Action aria-pressed={selected === r.id} onClick={()=>choose(r.id)} />)",
     'import {createElement as make} from "react";export const Body=make("div",{role:"button",tabIndex:0,onClick:()=>undefined},"Open")',
     'const controls={Action:"button"} as const;export const Body=<controls.Action type="button">Open</controls.Action>',
     'const Local="div"; export const Body=<Local role="button" onClick={()=>{}} tabIndex={0}>Open</Local>',
@@ -341,6 +342,16 @@ function checkControls(tree, file) {
           if (factories.has(prop.key?.value))
             aliases.set(prop.value?.value ?? prop.key.value, prop.key.value)
       }
+    }
+    if (node.type === "JSXAttribute" && node.name?.value === "aria-pressed") {
+      const expression = unwrap(node.value?.expression)
+      assert.ok(
+        !(
+          expression?.type === "BinaryExpression" &&
+          ["==", "===", "!=", "!=="].includes(expression.operator)
+        ),
+        "shared control for exclusive selection " + file
+      )
     }
     if (node.type === "JSXOpeningElement") {
       const tag = node.name.value

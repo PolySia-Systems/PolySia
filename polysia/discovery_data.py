@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from threading import BoundedSemaphore, Lock
 from time import monotonic
 
-from polysia.public_sdk import public_client
+from polysia.public_sdk import borrowed, current, public_client, run_read
 from polymarket.errors import PolymarketError, RateLimitError, RequestRejectedError, UnexpectedResponseError, UserInputError
 from pydantic import ValidationError
 
@@ -86,11 +86,11 @@ def discard_rejected_continuation(prefix, cursor, *, shared_first=None):
             del _cache[key]
 
 
-def public_read(key, operation, *, source=SOURCE, provider="data", projection=None, reusable=None):
+def public_read(key, operation, *, source=SOURCE, provider="data", projection=None, reusable=None, freshness=None):
     key = scope(key)
     with diagnostics.operation("provider", "public_read") as observation:
         try:
-            return _shared_read(key, operation, source, provider, observation, projection, reusable)
+            return _shared_read(key, operation, source, provider, observation, projection, reusable, freshness)
         except _AcquisitionUnavailable as error:
             # One failed provider request can affect callers with different usable evidence.
             with _lock:
@@ -102,12 +102,12 @@ def public_read(key, operation, *, source=SOURCE, provider="data", projection=No
             raise
 
 
-def _shared_read(key, operation, source, provider, observation, projection, reusable):
+def _shared_read(key, operation, source, provider, observation, projection, reusable, freshness):
     # Call sites own their normalization, so only matching operations may share a receipt.
     flight_key = (sdk_factory.get(), provider, source, key, operation.__code__)
     with _lock:
         cached = _cache.get(key)
-        if (cached and monotonic() - cached[0] < FRESH_SECONDS
+        if (cached and monotonic() - cached[0] < (FRESH_SECONDS if freshness is None else freshness)
                 and projection not in cached[1].get("retry_projections", ())
                 and (reusable is None or reusable(cached[1]))):
             _cache.move_to_end(key)
@@ -154,7 +154,7 @@ def _read(key, operation, source, provider, observation):
     query = key[1:] if sdk_factory.get() else key
     rate_scope = (sdk_factory.get(),provider) if sdk_factory.get() else provider
     with _lock:
-        if monotonic() < _retry_after.get(rate_scope, 0):
+        if not current.get() and monotonic() < _retry_after.get(rate_scope, 0):
             raise unavailable("rate_limited")
         if not _capacity.acquire(blocking=False):
             raise unavailable("capacity")
@@ -170,10 +170,10 @@ def _read(key, operation, source, provider, observation):
             async with asyncio.timeout(12):
                 if provider in ("perps", "restriction"):
                     return await operation(None)
-                async with (sdk_factory.get() or public_client)() as client:
+                async with borrowed(sdk_factory.get() or public_client) as client:
                     return await operation(client)
 
-        payload = asyncio.run(fetch())
+        payload = run_read(fetch())
         result = dict(payload, source=source, observed_at=datetime.now(UTC).isoformat(), stale=False)
         with _lock:
             if _latest_read.get(key) is not token:
