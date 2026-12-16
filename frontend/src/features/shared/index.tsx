@@ -1,3 +1,6 @@
+import { Field, FieldLabel } from "@/components/ui/field"
+import { memberLabel, pairName } from "./model/decision"
+import { shortAddress } from "@/domain/wallet"
 import { utc } from "@/platform/format/time"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
@@ -72,10 +75,11 @@ export default function Shared({
 }) {
   const paging = usePage({ directory, remember }, active && !id ? visit : undefined)
   const { text: reference, lookup, exactId: exact } = paging
+  const offline = useReportOffline()
   const list = useList(paging.cursor, active && !id)
   const matches = list.data?.accounts.filter((row) =>
-    [row.id, ...Object.values(row.members).map((member) => member.name)].some((value) =>
-      value.toLowerCase().includes(lookup)
+    [row.id, ...Object.values(row.members).flatMap((member) => [member.name, member.leader])].some(
+      (value) => value.toLowerCase().includes(lookup)
     )
   )
   const state = useStart(active && !id)
@@ -115,6 +119,17 @@ export default function Shared({
         <div className="grid gap-8 grid-cols-2 items-start @max-[58rem]:grid-cols-1">
           <section className="grid gap-3 content-start text-sm min-w-0">
             <h2>Shared accounts</h2>
+            {active && !id && offline && (
+              <Alert>
+                Offline. Account states may be out of date. Reconnect to verify accounts and saved
+                drafts.
+              </Alert>
+            )}
+            {!offline && list.data && (list.isFetching || list.isPaused || list.error) && (
+              <p role="status">
+                Last verified account states. Open a report to check current permissions.
+              </p>
+            )}
             <form
               className="flex items-end gap-2 flex-wrap"
               onSubmit={(e) => {
@@ -122,16 +137,18 @@ export default function Shared({
                 if (exact) open(lookup)
               }}
             >
-              <label className="grow">
-                Shared account ID or name on this page
-                <Input
-                  required
-                  autoComplete="off"
-                  placeholder="Filter by name or enter the full ID"
-                  value={reference}
-                  onChange={(e) => paging.filter(e.target.value)}
-                />
-              </label>
+              <Field className="grow">
+                <FieldLabel stacked>
+                  Shared account ID or name on this page · Wallet
+                  <Input
+                    required
+                    autoComplete="off"
+                    placeholder="Filter by name or enter the full ID"
+                    value={reference}
+                    onChange={(e) => paging.filter(e.target.value)}
+                  />
+                </FieldLabel>
+              </Field>
               <Button type="submit" variant="outline" disabled={!exact}>
                 Open account
               </Button>
@@ -146,7 +163,18 @@ export default function Shared({
             {list.error && (
               <ReadFailure error={list.error} retained={!!list.data} retry={() => list.refetch()} />
             )}
-            {list.isPending && <p role="status">Reading accounts…</p>}
+            <p
+              id="shared-results"
+              role="status"
+              tabIndex={-1}
+              className="text-muted-foreground empty:hidden"
+            >
+              {list.isPending
+                ? "Reading accounts…"
+                : list.data
+                  ? `Page ${paging.page} · ${matches?.length} matching accounts`
+                  : "Accounts unavailable"}
+            </p>
             {list.data && !list.data.accounts.length && (
               <p>No shared accounts here. Choose two saved drafts to review a simulation.</p>
             )}
@@ -157,21 +185,34 @@ export default function Shared({
               <Button
                 variant="record"
                 key={row.id}
-
                 id={"row-" + row.id}
                 onClick={() => open(row.id)}
               >
                 <strong>
                   {row.mode === "joint_shadow_forward" ? "Forward" : "Replay"} ·{" "}
-                  {Object.values(row.members)
-                    .map((m) => m.name + " r" + m.revision)
-                    .join(" + ")}
+                  {pairName(row.members)}
                 </strong>
-                <span>{row.id}</span>
-                <span>{utc(row.start_ms)}</span>
+                <span>
+                  Shadow · {utc(row.start_ms)} ·{" "}
+                  {row.restore_hold
+                    ? "Restore hold"
+                    : row.supervised === null
+                      ? "Manual steps"
+                      : row.supervised
+                        ? "Monitoring requested"
+                        : "Monitoring off"}
+                </span>
+                {Object.entries(row.members).map(([key, member]) => (
+                  <span key={key}>
+                    {memberLabel(key, row.members)} · <bdi>{shortAddress(member.leader)}</bdi> ·{" "}
+                    {row.paused[key] ? "Entries paused" : "Entries allowed"}
+                  </span>
+                ))}
+                <span className="text-caption text-muted-foreground">{row.id}</span>
               </Button>
             ))}
             <Pages
+              resultsId="shared-results"
               paging={paging}
               next={list.data?.next_cursor}
               labels={["Previous page", "Next page"]}

@@ -493,9 +493,9 @@ class Forward(unittest.TestCase):
         self.assertEqual((released["action"], released["member"], released["restore_hold"]), ("release", None, False))
         off = joint.report(run)
         self.assertEqual(released["version"], off["version"])
-        self.assertIn("Start supervised reading", off["resume_blocker"])
+        self.assertIn("Start monitoring", off["resume_blocker"])
         member = next(iter(off["state"]["members"]))
-        with self.assertRaisesRegex(ValueError, "Start supervised reading"):
+        with self.assertRaisesRegex(ValueError, "Start monitoring"):
             joint.control(run, "resume", member, expected=off["version"])
         self.assertEqual(joint.report(run), off)
         for enabled in (True, True, False):

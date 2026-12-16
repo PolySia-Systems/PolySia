@@ -1,4 +1,6 @@
-import { decisionLabel, memberLabel } from "../model/decision"
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
+import { cashChange } from "@/domain/run"
+import { decisionLabel, memberLabel, pairName } from "../model/decision"
 import { WalletAddress } from "@/financial/identity"
 import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
@@ -8,7 +10,7 @@ import { Exposure } from "./exposure"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
-import { ReadFailure } from "@/components/controls"
+import { ReadFailure, focusHeading, useReviewFocus } from "@/components/controls"
 import {
   reportCount,
   useJournalWindow,
@@ -34,11 +36,11 @@ const descriptions = {
     "Remove the inspected restore hold. Monitoring and member pauses need separate actions.",
   ],
   supervise: [
-    "Start supervised reading",
-    "Request readers for this account. Both members will be paused. Any unsent buy will be cancelled.",
+    "Start monitoring",
+    "Monitor public activity for both members. Both entries will be paused. Any unsent buy will be canceled. Resume entries separately.",
   ],
   unsupervise: [
-    "Stop supervised reading",
+    "Stop monitoring",
     "Stop automatic public reading for both members, pause both and cancel an unsent buy. Pending sales and existing obligations remain.",
   ],
 }
@@ -99,6 +101,12 @@ export function Detail({
 }) {
   const controls = useCommands(run, steps, blocked)
   const { review, slots } = controls
+  const focus = useReviewFocus(
+    controls.open,
+    controls.close,
+    "shared-" + run.shared_account_id,
+    blocked || (!!review && review.version !== run.version)
+  )
   const { config, state, shared_account_id: id } = run
   const forward = "supervised" in state
   const paused = state.restore_hold
@@ -109,23 +117,31 @@ export function Detail({
   )
   const { lookup } = controls
   const label = (key: string) => memberLabel(key, config.members)
+  const lastMatch = state.journal.findLast((row) => row.financial_effect === "match")
   const selected = review?.member ? config.members[review.member] : undefined
   return (
     <div className="grid gap-5 text-sm wrap-anywhere">
-      <div className="flex items-start justify-between gap-3 flex-wrap">
-        <div>
-          <p className="text-primary mb-1">Simulation only · One shared pool</p>
-          <h1>{forward ? "Shared Forward" : "Recorded Replay"}</h1>
-          <p className="mt-2">Account {id}</p>
+      <div className="grid gap-1">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div>
+            <p className="text-primary mb-1">Shadow · One shared pool</p>
+            <h1 id={"shared-" + id} ref={focusHeading} tabIndex={-1}>
+              {forward ? "Shared Forward" : "Recorded Replay"}{" "}
+              <span className="block text-base font-medium tracking-normal">
+                {pairName(config.members)}
+              </span>
+            </h1>
+          </div>
+          <Button variant="outline" disabled={controls.busy} onClick={refresh}>
+            Refresh
+          </Button>
         </div>
-        <Button variant="outline" disabled={controls.busy} onClick={refresh}>
-          Refresh
-        </Button>
+        <p className="text-caption text-muted-foreground">Account {id}</p>
       </div>
-      <Card as="section" className="p-5 flex-row flex-wrap gap-6 justify-between">
+      <Card as="section" className="p-5 @max-[24rem]:p-3 flex-row flex-wrap gap-6 justify-between">
         <div>
           <p>{blocked ? "Last verified available cash" : "Available"} · simulated USD</p>
-          <p className="text-4xl font-semibold tracking-tight tabular-nums">
+          <p className="text-4xl @max-[24rem]:text-xl font-semibold tracking-tight tabular-nums">
             <MetricValue kind="amount" value={run.shared_spendable_usd} />
           </p>
           <p>
@@ -156,11 +172,50 @@ export function Detail({
                 : "No poll on record"
               : "Simulated time · " + utc(state.clock_ms)}
           </p>
+          {forward && (
+            <p>
+              {Object.values(state.members).every((m) => m.paused)
+                ? "Both entries paused"
+                : "Entries enabled for " +
+                  Object.keys(state.members)
+                    .filter((key) => !state.members[key].paused)
+                    .map(label)
+                    .join(" and ")}
+            </p>
+          )}
           {"asset_cap_usd" in run.request && (
             <p>Per outcome · {formatDecimal(run.request.asset_cap_usd)} simulated USD</p>
           )}
         </div>
+        {forward && (
+          <div className="self-center">
+            <Button
+              variant="outline"
+              disabled={disabled || paused}
+              onClick={(e) =>
+                focus.review(e.currentTarget, state.supervised ? "unsupervise" : "supervise")
+              }
+            >
+              {descriptions[state.supervised ? "unsupervise" : "supervise"][0]}
+            </Button>
+          </div>
+        )}
       </Card>
+      {lastMatch?.financial_effect === "match" && (
+        <section className="border-s-2 border-primary ps-4 grid gap-1">
+          <p>
+            Last trade check · {config.members[lastMatch.member].name} · {label(lastMatch.member)} ·{" "}
+            {utc(lastMatch.booked_ms)}
+          </p>
+          <h2>{decisionLabel(lastMatch)}</h2>
+          <p>
+            Cash change {cashChange(lastMatch.order.side, lastMatch)} simulated USD ·{" "}
+            {formatDecimal(lastMatch.fee_usd)} USD fee included ·{" "}
+            {state.members[lastMatch.member].lots[lastMatch.order.asset]?.shares ?? "Unknown"}{" "}
+            shares held now
+          </p>
+        </section>
+      )}
       <Exposure risk={run.exposure} />
       {state.pending && (
         <div>
@@ -179,7 +234,11 @@ export function Detail({
       {paused && (
         <Alert>
           Inspect all commitments and controls before releasing this restore hold.
-          <Button variant="outline" disabled={disabled} onClick={() => controls.open("release")}>
+          <Button
+            variant="outline"
+            disabled={disabled}
+            onClick={(e) => focus.review(e.currentTarget, "release")}
+          >
             Release restore hold
           </Button>
         </Alert>
@@ -187,13 +246,6 @@ export function Detail({
       {forward ? (
         <div className="grid gap-2">
           <p>Check Operations for worker progress. Both members draw from the same cash.</p>
-          <Button
-            variant="outline"
-            disabled={disabled || paused}
-            onClick={() => controls.open(state.supervised ? "unsupervise" : "supervise")}
-          >
-            {state.supervised ? "Stop supervised reading" : "Start supervised reading"}
-          </Button>
           {"observation_coverage" in run && (
             <div className="grid gap-1">
               <p>
@@ -296,7 +348,7 @@ export function Detail({
         {Object.entries(config.members).map(([key, m]) => {
           const member = state.members[key]
           return (
-            <Card as="section" className="p-5 grid gap-2 min-w-0" key={key}>
+            <Card as="section" className="p-5 grid gap-2 min-w-0 content-start" key={key}>
               <h2>
                 {m.name} · <span className="text-primary">{label(key)}</span>
               </h2>
@@ -331,7 +383,9 @@ export function Detail({
                 aria-label={(member.paused ? "Resume " : "Pause ") + label(key).toLowerCase()}
                 aria-describedby={member.paused && run.resume_blocker ? "resume-" + key : undefined}
                 disabled={disabled || paused || (member.paused && !!run.resume_blocker)}
-                onClick={() => controls.open(member.paused ? "resume" : "pause", key)}
+                onClick={(e) =>
+                  focus.review(e.currentTarget, member.paused ? "resume" : "pause", key)
+                }
               >
                 {member.paused ? "Resume member" : "Pause member"}
               </Button>
@@ -340,10 +394,11 @@ export function Detail({
         })}
       </div>
       {review && (
-        <Card as="section" className="grid gap-2 p-4 ">
-          <h2>
-            {descriptions[review.action][0]} · {forward ? "Forward" : "Replay"}
+        <Card as="section" className="grid gap-2 p-4" onKeyDown={focus.onKeyDown}>
+          <h2 tabIndex={-1} ref={focusHeading}>
+            {descriptions[review.action][0]} · Shadow {forward ? "Forward" : "Replay"}
           </h2>
+          <p>{pairName(config.members)}</p>
           <p>Account {id}</p>
           {selected && (
             <p>
@@ -354,18 +409,24 @@ export function Detail({
           <p>{descriptions[review.action][1]}</p>
           {review.action === "supervise" && "reader_slots" in config && (
             <p>
-              {config.reader_slots} readers needed.{" "}
-              {slots.data && !slots.error
+              {config.reader_slots} {config.reader_slots === 1 ? "reader" : "readers"} needed.{" "}
+              {!blocked && slots.data && !slots.error && !slots.isPaused
                 ? slots.data.occupied + " of " + slots.data.limit + " in use."
                 : "Occupancy unknown."}{" "}
               Server admission decides.
             </p>
           )}
+          {blocked && (
+            <Alert>
+              Current account unverified. Confirmation is disabled until a fresh read succeeds.
+            </Alert>
+          )}
           {review.version !== run.version && (
             <Alert>Controls changed. Check the latest state before continuing.</Alert>
           )}
-          <div className="flex gap-2">
+          <div ref={focus.actions} className="flex flex-wrap gap-2 scroll-my-3">
             <Button
+              focusableWhenDisabled
               disabled={
                 blocked ||
                 review.version !== run.version ||
@@ -376,7 +437,7 @@ export function Detail({
             >
               Confirm change
             </Button>
-            <Button variant="ghost" onClick={controls.close}>
+            <Button variant="ghost" onClick={focus.cancel}>
               Cancel
             </Button>
           </div>
@@ -395,39 +456,43 @@ export function Detail({
         {rows.map((row, index) => {
           const source = lookup(row)
           return (
-            <details
+            <Collapsible
               key={end - index}
               className="py-2 border-b"
-              onToggle={(event) => {
-                if (event.currentTarget.open) inspect()
+              onOpenChange={(open) => {
+                if (open) inspect()
               }}
             >
-              <summary className="min-h-target cursor-pointer py-3">
+              <CollapsibleTrigger>
                 #{end - index} · {decisionLabel(row)} · {row.member && label(row.member) + " · "}
                 {utc(row.booked_ms)}
-              </summary>
-              {"member" in row && row.member && <p>Member {row.member}</p>}
-              {"step_id" in row && row.step_id && <p>Recorded step {row.step_id}</p>}
-              {row.financial_effect === "match" && (
-                <p>
-                  Gross {formatDecimal(row.gross_usd)} · Fee {formatDecimal(row.fee_usd)} · Cash
-                  after trade check {formatDecimal(row.cash_after_usd)}&nbsp;USD
-                </p>
-              )}
-              {row.financial_effect === "reserve" && (
-                <p>
-                  Reserved {formatDecimal(row.reserve_usd)} simulated USD at approval. A match is a
-                  separate posting.
-                </p>
-              )}
-              {source && (
-                <p>
-                  Observation {source.id} · Asset {source.asset} · Wallet <bdi>{source.leader}</bdi>
-                </p>
-              )}
-              {!source && <p>Original observation not linked in this view.</p>}
-              <ExactEvidence value={{ row, source }} />
-            </details>
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                {"member" in row && row.member && <p>Member {row.member}</p>}
+                {"step_id" in row && row.step_id && <p>Recorded step {row.step_id}</p>}
+                {row.financial_effect === "match" && (
+                  <p>
+                    Cash change {cashChange(row.order.side, row)} simulated USD · Gross{" "}
+                    {formatDecimal(row.gross_usd)} · Fee {formatDecimal(row.fee_usd)} · Cash after
+                    trade check {formatDecimal(row.cash_after_usd)}&nbsp;USD
+                  </p>
+                )}
+                {row.financial_effect === "reserve" && (
+                  <p>
+                    Reserved {formatDecimal(row.reserve_usd)} simulated USD at approval. A match is
+                    a separate posting.
+                  </p>
+                )}
+                {source && (
+                  <p>
+                    Observation {source.id} · Asset {source.asset} · Wallet{" "}
+                    <bdi>{source.leader}</bdi>
+                  </p>
+                )}
+                {!source && <p>Original observation not linked in this view.</p>}
+                <ExactEvidence value={{ row, source }} />
+              </CollapsibleContent>
+            </Collapsible>
           )
         })}
         {earlier && (

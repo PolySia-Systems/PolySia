@@ -1,3 +1,5 @@
+import { Field, FieldLabel } from "@/components/ui/field"
+import { shortAddress } from "@/domain/wallet"
 import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
 import { utc } from "@/platform/format/time"
@@ -10,7 +12,12 @@ import { ExactEvidence } from "@/financial/report"
 import { Input, Textarea } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
 import { policies, sameAmount, exact, dollars } from "@/domain/strategy"
-import type { StartState, Input as Request, Pair } from "../state/use-accounts"
+import {
+  useReportOffline,
+  type StartState,
+  type Input as Request,
+  type Pair,
+} from "../state/use-accounts"
 
 const modes = { forward: "Shared Forward", recorded: "Recorded window", tape: "Replay JSON" }
 type Mode = keyof typeof modes
@@ -30,13 +37,23 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
   const draftLabels = Object.fromEntries(
     drafts.map((d) => [
       d.id,
-      d.name + " · " + formatDecimal(d.entry_usd) + " USD · r" + d.revision + " · " + d.id,
+      d.name +
+        " · " +
+        shortAddress(d.address) +
+        " · " +
+        formatDecimal(d.entry_usd) +
+        " USD · r" +
+        d.revision +
+        " · " +
+        d.id,
     ])
   )
   const pair = chosen.map((id) => draftsById.get(id))
   const reviewed = s.proposal
   const windows = record?.run === source ? record : undefined
-  const locked = !!s.pending || s.commit.isPending || s.review.isPending || s.check.isPending
+  const offline = useReportOffline()
+  const locked =
+    offline || !!s.pending || s.commit.isPending || s.review.isPending || s.check.isPending
   const forward = mode === "forward"
   const stale =
     reviewed && pair.some((d) => !d || d.revision !== reviewed.review.members[d.id]?.revision)
@@ -79,7 +96,7 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
   return (
     <section className="grid gap-4 text-sm min-w-0">
       <h2 id="shared-start" tabIndex={-1}>
-        Start a shared simulation
+        Create a shared simulation
       </h2>
       <p>
         Two saved drafts draw from one pool of simulated USD. Separate independent runs are
@@ -131,29 +148,35 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
           <p>Forward needs two later-sale drafts. Create or duplicate drafts in Builder.</p>
         )}
         <div className="grid grid-cols-2 gap-3 @max-[32rem]:grid-cols-1">
-          <label>
-            Shared cash · USD
-            <Input inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} />
-          </label>
+          <Field>
+            <FieldLabel stacked>
+              Shared cash · USD
+              <Input inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} />
+            </FieldLabel>
+          </Field>
           {forward && (
-            <label>
-              Per outcome · USD
-              <Input inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value)} />
-            </label>
+            <Field>
+              <FieldLabel stacked>
+                Per outcome · USD
+                <Input inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value)} />
+              </FieldLabel>
+            </Field>
           )}
         </div>
         {mode === "recorded" && (
           <>
-            <label>
-              Independent run ID
-              <Input
-                value={source}
-                onChange={(e) => {
-                  setSource(e.target.value)
-                  choose("")
-                }}
-              />
-            </label>
+            <Field>
+              <FieldLabel stacked>
+                Independent run ID
+                <Input
+                  value={source}
+                  onChange={(e) => {
+                    setSource(e.target.value)
+                    choose("")
+                  }}
+                />
+              </FieldLabel>
+            </Field>
             <Button
               variant="outline"
               onClick={async () => {
@@ -201,23 +224,27 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
         )}
         {mode === "tape" && (
           <>
-            <label>
-              Start · Unix milliseconds
-              <Input inputMode="numeric" value={start} onChange={(e) => time(e.target.value)} />
-            </label>
-            <label>
-              Recorded JSON · up to 64 observations, 256 KiB
-              <Textarea
-                className="min-h-32 font-mono"
-                aria-invalid={tapeError}
-                aria-describedby={tapeError ? "shared-error" : undefined}
-                value={tape}
-                onChange={(e) => {
-                  s.review.clear()
-                  load(e.target.value)
-                }}
-              />
-            </label>
+            <Field>
+              <FieldLabel stacked>
+                Start · Unix milliseconds
+                <Input inputMode="numeric" value={start} onChange={(e) => time(e.target.value)} />
+              </FieldLabel>
+            </Field>
+            <Field>
+              <FieldLabel stacked>
+                Recorded JSON · up to 64 observations, 256 KiB
+                <Textarea
+                  className="min-h-32 font-mono"
+                  aria-invalid={tapeError}
+                  aria-describedby={tapeError ? "shared-error" : undefined}
+                  value={tape}
+                  onChange={(e) => {
+                    s.review.clear()
+                    load(e.target.value)
+                  }}
+                />
+              </FieldLabel>
+            </Field>
             <p>
               Use observations of the selected wallets. Later-sale policies require matching market
               and depth evidence. Nothing is fetched to fill gaps.
@@ -291,23 +318,24 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
             ) : (
               <Button
                 disabled={
+                  offline ||
                   s.commit.isPending ||
                   (!s.pending && (!!stale || !sameAmount(cash, reviewed.review.cash)))
                 }
                 onClick={() => s.commit.run({ intent: reviewed, dispatch: !s.pending })}
               >
-                {s.pending ? "Check account" : "Start " + (forward ? "Forward" : "Replay")}
+                {s.pending ? "Check account" : forward ? "Create simulation" : "Start Replay"}
               </Button>
             )}
             {s.pending && s.retryable && (
               <Button
-                disabled={s.commit.isPending || !!stale}
+                disabled={offline || s.commit.isPending || !!stale}
                 onClick={() => s.commit.run({ intent: reviewed, dispatch: true })}
               >
                 Retry identical start
               </Button>
             )}
-            <Button variant="ghost" disabled={locked} onClick={s.clear}>
+            <Button variant="ghost" disabled={!!s.pending || s.commit.isPending} onClick={s.clear}>
               {s.found ? "Prepare another" : "Edit terms"}
             </Button>
           </div>

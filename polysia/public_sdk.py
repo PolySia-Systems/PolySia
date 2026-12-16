@@ -18,7 +18,7 @@ def members(pairs):
 
 
 async def exact_numbers(response):
-    # SDK 0.23 calls Response.json() with no decoder options. Bind the options
+    # The pinned SDK calls Response.json() with no decoder options. Bind the options
     # to this one response before any SDK model can observe a binary float.
     if response.is_success:
         response.json = partial(

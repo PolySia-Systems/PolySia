@@ -298,8 +298,8 @@ test("one visible shell preserves a dirty private edit through both independent 
     return r.fulfill({ json: { address, family, name, revision, visible } })
   })
   await page.goto("/?tool=library")
-  const record = page.locator("details").filter({ hasText: a.name }).first()
-  await record.locator("summary").first().click()
+  const record = page.locator('[data-slot="collapsible"]').filter({ hasText: a.name }).first()
+  await record.locator('[data-slot="collapsible-trigger"]').first().click()
   const note = page.getByLabel("Private note")
   const marker = "Synthetic private edit 602"
   await note.fill(marker)
@@ -332,7 +332,7 @@ test("one visible shell preserves a dirty private edit through both independent 
       marker
     )
   ).toBe(false)
-  await record.locator("summary").first().click()
+  await record.locator('[data-slot="collapsible-trigger"]').first().click()
   await expect(note).toHaveCount(0)
   await page.screenshot({ path: info.outputPath("library.png"), fullPage: true })
   const { violations } = await new AxeBuilder({ page })
@@ -608,7 +608,11 @@ for (const first of ["defaults", "draft"])
       })
       await page.goto("/?tool=library")
       const marker = "Synthetic private input " + first
-      await page.locator("summary").filter({ hasText: a.name }).first().click()
+      await page
+        .locator('[data-slot="collapsible-trigger"]')
+        .filter({ hasText: a.name })
+        .first()
+        .click()
       const note = page.getByLabel("Private note")
       await note.fill(marker)
       if (first === "draft") {
@@ -1000,7 +1004,7 @@ for (const kind of ["standing", "budget"] as const) {
       await button(page, "Research library").click()
       if (standing) await expect(page.getByText("Saved research · 2")).toBeVisible()
       else {
-        await page.locator("summary").filter({ hasText: c.name }).click()
+        await page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: c.name }).click()
         await expect(page.getByLabel("Private note")).toBeVisible()
         await expect(page.getByText("Saved budget evidence")).toHaveCount(0)
       }
@@ -1012,7 +1016,8 @@ for (const kind of ["standing", "budget"] as const) {
         page.getByText(standing ? /Saved · revision 1/ : /Decision on file · bookmark revision 2/)
       ).toBeVisible()
       await button(page, "Research library").click()
-      if (standing) await page.locator("summary").filter({ hasText: a.name }).click()
+      if (standing)
+        await page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: a.name }).click()
       else await page.getByText("Recorded decision", { exact: true }).click()
       await expect(page.getByText(standing ? /100\.00/ : /4\.00 USD/)).toHaveCount(0)
       await expect(
@@ -1068,7 +1073,7 @@ test.describe("phone Builder", () => {
     await button(page, "Assess budget").tap()
     await expect(page.getByText(/3 insufficient evidence/)).toBeVisible()
     const first = page.getByRole("article").first()
-    await first.locator("summary").click()
+    await first.locator('[data-slot="collapsible-trigger"]').click()
     await first.getByRole("button", { name: "Use for draft" }).tap()
     const name = page.getByLabel("Draft name")
     await expect(name).toBeFocused()
@@ -1130,7 +1135,7 @@ for (const defaults of [false, true])
         return r.abort("connectionreset")
       })
       await page.goto("/?tool=library")
-      const summary = page.locator("summary").filter({ hasText: a.name })
+      const summary = page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: a.name })
       if (defaults) {
         await button(page, "Settings").click()
         await page.getByLabel("Time zone · IANA").fill("Europe/Helsinki")
@@ -1370,7 +1375,7 @@ test("a retained minimum must support the saved fit, independently for first and
   }
   const open = async () => {
     await page.goto("/?tool=library")
-    await page.locator("summary").filter({ hasText: c.name }).click()
+    await page.locator('[data-slot="collapsible-trigger"]').filter({ hasText: c.name }).click()
   }
   for (const [first, latest] of [
     [impossible, impossible],
@@ -1940,7 +1945,12 @@ test("saved research and a watch pass the same original evidence to Builder", as
   for (const tool of ["library", "wallets"]) {
     await page.goto("/?tool=" + tool)
     const library = tool === "library"
-    if (library) await page.locator("summary").filter({ hasText: a.name }).first().click()
+    if (library)
+      await page
+        .locator('[data-slot="collapsible-trigger"]')
+        .filter({ hasText: a.name })
+        .first()
+        .click()
     else await page.getByText("Public scope", { exact: true }).click()
     const handoff = button(page, library ? "Assess in Builder" : "Assess saved match in Builder")
     await expect(handoff).toBeVisible()

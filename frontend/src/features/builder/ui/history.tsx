@@ -1,4 +1,5 @@
-import { useState } from "react"
+import { Field, FieldLabel } from "@/components/ui/field"
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
@@ -14,23 +15,25 @@ function Lookup({ draft }: { draft: Saved }) {
         void check.run(Number(revision))
       }}
     >
-      <label>
-        Saved revision
-        <Input
-          type="number"
-          step={1}
-          required
-          min={1}
-          max={2147483647}
-          value={revision}
-          disabled={check.isPending}
-          onChange={(e) => {
-            choose(e.target.value)
-            show(undefined)
-            check.clear()
-          }}
-        />
-      </label>
+      <Field>
+        <FieldLabel stacked>
+          Saved revision
+          <Input
+            type="number"
+            step={1}
+            required
+            min={1}
+            max={2147483647}
+            value={revision}
+            disabled={check.isPending}
+            onChange={(e) => {
+              choose(e.target.value)
+              show(undefined)
+              check.clear()
+            }}
+          />
+        </FieldLabel>
+      </Field>
       <Button variant="outline" type="submit" disabled={check.isPending}>
         Check save receipt
       </Button>
@@ -60,13 +63,12 @@ function Lookup({ draft }: { draft: Saved }) {
 }
 
 export function SaveHistory({ draft }: { draft: Saved }) {
-  const [expanded, set] = useState(false)
   return (
-    <details onToggle={(e) => set(e.currentTarget.open)}>
-      <summary className="py-3 min-h-target cursor-pointer text-primary">
-        Check earlier saves
-      </summary>
-      {expanded && <Lookup draft={draft} key={draft.revision} />}
-    </details>
+    <Collapsible>
+      <CollapsibleTrigger>Check earlier saves</CollapsibleTrigger>
+      <CollapsibleContent>
+        <Lookup draft={draft} key={draft.revision} />
+      </CollapsibleContent>
+    </Collapsible>
   )
 }

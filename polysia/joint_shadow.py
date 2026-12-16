@@ -185,7 +185,7 @@ def resume_blocker(config, state):
         if state["capacity_reached"]:
             return "Observation capacity reached. Entries stay paused."
         if not state["supervised"]:
-            return "Start supervised reading before resuming entries."
+            return "Start monitoring before resuming entries."
     if len(state["controls"]) >= 128:
         return "Control history limit reached. Entries stay paused."
     return None

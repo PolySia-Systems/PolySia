@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button"
 import { CircleAlert, ArrowLeft, ArrowRight } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
-import type { ReactNode } from "react"
+import { useRef, useLayoutEffect, type ReactNode } from "react"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   Select,
@@ -11,6 +11,46 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+
+export function focusHeading(node: HTMLElement | null) {
+  node?.focus()
+}
+
+export function useReviewFocus<Args extends unknown[]>(
+  open: (...args: Args) => void,
+  close: () => void,
+  headingId: string,
+  unavailable: boolean
+) {
+  const origin = useRef<HTMLElement | null>(null)
+  const actions = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    // A warning inserted above an already focused action can move it off screen.
+    if (actions.current?.contains(document.activeElement))
+      actions.current.scrollIntoView({ block: "nearest" })
+  }, [unavailable])
+  function cancel() {
+    const target = origin.current
+    close()
+    requestAnimationFrame(() => {
+      const heading = document.getElementById(headingId)
+      if (!heading?.getClientRects().length) return
+      if (target?.isConnected) target.focus()
+      if (document.activeElement !== target) heading.focus()
+    })
+  }
+  return {
+    review: (target: HTMLElement, ...args: Args) => {
+      origin.current = target
+      open(...args)
+    },
+    actions,
+    cancel,
+    onKeyDown: (event: React.KeyboardEvent) => {
+      if (event.key === "Escape") cancel()
+    },
+  }
+}
 
 type Choice<K extends string> = {
   className?: string
@@ -45,7 +85,7 @@ export function ChoiceMenu<K extends string>({
       items={items}
       value={value || null}
       onValueChange={(key) => {
-        if (!disabled && key && !unavailable?.(key)) onChange(key)
+        if (!disabled && key && Object.hasOwn(options, key) && !unavailable?.(key)) onChange(key)
       }}
     >
       <SelectTrigger
@@ -63,7 +103,11 @@ export function ChoiceMenu<K extends string>({
       <SelectContent align="end" alignItemWithTrigger={false}>
         <SelectGroup>
           {items.map((item) => (
-            <SelectItem disabled={unavailable?.(item.value)} key={item.value} value={item.value}>
+            <SelectItem
+              disabled={disabled || unavailable?.(item.value)}
+              key={item.value}
+              value={item.value}
+            >
               {item.label}
             </SelectItem>
           ))}
@@ -96,7 +140,7 @@ export function Segments<K extends string>({
       value={value ? [value] : []}
       onValueChange={(keys) => {
         const key = keys[0] as K
-        if (!disabled && key && key in options) onChange(key)
+        if (!disabled && key && Object.hasOwn(options, key)) onChange(key)
       }}
     >
       {(Object.keys(options) as K[]).map((k) => (
@@ -138,7 +182,9 @@ export function Pages({
   paging,
   next,
   labels,
+  resultsId,
 }: {
+  resultsId?: string
   labels?: [string, string]
   paging: {
     page: number
@@ -149,13 +195,18 @@ export function Pages({
   next?: string | null
 }) {
   if (paging.page === 1 && !next) return null
+  function move(change: () => void) {
+    // Move before the pager disables. A delayed response must never take focus back.
+    if (resultsId) document.getElementById(resultsId)?.focus()
+    change()
+  }
   return (
     <div className="flex items-center flex-wrap gap-2">
       <Button
         variant="outline"
         aria-label={labels?.[0] ?? "Previous results"}
         disabled={paging.page === 1}
-        onClick={paging.back}
+        onClick={() => move(paging.back)}
       >
         {labels?.[0] ?? <ArrowLeft className="rtl:-scale-x-100" />}
       </Button>
@@ -164,7 +215,7 @@ export function Pages({
         variant="outline"
         aria-label={labels?.[1] ?? "More results"}
         disabled={!next || paging.cycle(next)}
-        onClick={() => next && paging.more(next)}
+        onClick={() => next && move(() => paging.more(next))}
       >
         {labels?.[1] ?? <ArrowRight className="rtl:-scale-x-100" />}
       </Button>

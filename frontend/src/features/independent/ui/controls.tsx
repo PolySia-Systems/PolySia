@@ -1,3 +1,4 @@
+import { focusHeading, useReviewFocus } from "@/components/controls"
 import { formatDecimal } from "@/financial/decimal"
 import { utc } from "@/platform/format/time"
 import { Card } from "@/components/ui/card"
@@ -8,8 +9,8 @@ import { useControls, type Run, type ControlActivity } from "../state/use-contro
 const labels = {
   pause: "Pause entries",
   resume: "Resume entries",
-  supervise: "Start supervised reading",
-  unsupervise: "Stop supervised reading",
+  supervise: "Start monitoring",
+  unsupervise: "Stop monitoring",
 }
 const effects = {
   pause:
@@ -32,11 +33,12 @@ export function Controls({
   activity: ControlActivity
 }) {
   const { review, slots, submit, current, open, close } = useControls(run, activity, blocked)
+  const stale = blocked || (!!review && review.version !== run.control_version)
+  const focus = useReviewFocus(open, close, "independent-" + run.run, stale)
   if (run.config.source !== "public") return null
   const { state, config } = run
   const held =
     !!Object.keys(state.disputes ?? {}).length || state.capacity_reached || state.intent_limit
-  const stale = blocked || (review && review.version !== run.control_version)
   const busy = (!!current && !current.result) || submit.isPending || !!review || blocked
   return (
     <section className="text-sm grid gap-2">
@@ -51,7 +53,7 @@ export function Controls({
             key={action}
             variant="outline"
             disabled={busy || (action === "resume" && !!held)}
-            onClick={() => open(action)}
+            onClick={(e) => focus.review(e.currentTarget, action)}
           >
             {labels[action]}
           </Button>
@@ -61,8 +63,8 @@ export function Controls({
         </span>
       </div>
       {review && (
-        <Card className="p-4 grid gap-3">
-          <strong>
+        <Card className="p-4 grid gap-3" onKeyDown={focus.onKeyDown}>
+          <strong tabIndex={-1} ref={focusHeading}>
             Independent Shadow · {config.draft?.name ?? config.leader}{" "}
             {config.draft && " · revision " + config.draft.revision}
           </strong>
@@ -70,7 +72,7 @@ export function Controls({
             Run {run.run} · {formatDecimal(run.spendable_usd)} simulated USD available
           </p>
           <p>{effects[review.action]}</p>
-          {slots.data && !slots.error ? (
+          {!blocked && slots.data && !slots.error && !slots.isPaused ? (
             <p>
               {slots.data.occupied} of {slots.data.limit} readers in use at{" "}
               {utc(slots.data.observed_ms)}. The server checks availability on request.
@@ -83,14 +85,15 @@ export function Controls({
               Control status changed or could not be verified. Close and review the current state.
             </Alert>
           )}
-          <div className="flex gap-2 flex-wrap">
+          <div ref={focus.actions} className="flex gap-2 flex-wrap scroll-my-3">
             <Button
+              focusableWhenDisabled
               disabled={!!stale || submit.isPending}
               onClick={() => submit.run(review.action)}
             >
               Confirm · {labels[review.action]}
             </Button>
-            <Button variant="ghost" onClick={close}>
+            <Button variant="ghost" onClick={focus.cancel}>
               Cancel
             </Button>
           </div>

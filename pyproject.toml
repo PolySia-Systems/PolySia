@@ -3,9 +3,9 @@ name = "polysia"
 version = "0.1.0"
 requires-python = "==3.14.11"
 dependencies = [
-    "nautilus-trader==2.0.0rc10",
-    "polymarket-client==0.23.0",
-    "fastapi==0.168.0",
+    "nautilus-trader==2.0.0rc11",
+    "polymarket-client==0.24.0",
+    "fastapi==0.168.1",
     "granian==2.8.10",
     "httpx==0.29.0",
     "pydantic==2.14.4",
@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-test = ["grimp==3.21", "hypothesis==6.173.2"]
+test = ["grimp==3.21", "hypothesis==6.176.1"]
 operator = ["rich==15.0.0"]
 
 [tool.uv]

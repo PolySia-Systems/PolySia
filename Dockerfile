@@ -1,5 +1,5 @@
-FROM ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 AS uv
-FROM postgres:19.0-trixie@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e AS pgclient
+FROM ghcr.io/astral-sh/uv:0.13.16@sha256:492bbd8e3e2c99944a4c1d7b27710e89394d969552b744997797029223094c09 AS uv
+FROM postgres:19.0-trixie@sha256:ffa9a6909478743bc0d0ad74a0540bba05b2986730665aa4ad8b092ec0422553 AS pgclient
 # Only pg_dump and the client libraries absent from the pinned Trixie Python runtime.
 RUN set -eu; mkdir -p /pgclient/lib /pgclient/licenses; \
     cp /usr/lib/postgresql/19/bin/pg_dump /pgclient/; \

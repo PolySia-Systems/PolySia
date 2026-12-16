@@ -11,7 +11,7 @@ const priceStep = unit / 10n ** BigInt(rule.book_price_places)
 const validSize = (n: bigint) => n <= maxShares && n % shareStep === 0n
 
 // The exact charge must fall in the supplied fee's upward rounding interval.
-function validFee(gross: bigint, fee: bigint) {
+export function validFee(gross: bigint, fee: bigint) {
   return fee % feeStep === 0n && (fee - feeStep) * unit < gross * rate && gross * rate <= fee * unit
 }
 

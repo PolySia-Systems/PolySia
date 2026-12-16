@@ -1,3 +1,4 @@
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { download } from "@/platform/format/download"
 import { utc } from "@/platform/format/time"
 import { useState } from "react"
@@ -73,73 +74,75 @@ export function Maintenance({ state: s }: { state: OperationsState }) {
       )}
       {s.submit.error && <Alert>{s.submit.error.message}</Alert>}
       {s.result && <p role="status">{s.result}</p>}
-      <details className="border-t pt-3">
-        <summary className="min-h-target cursor-pointer py-3 font-semibold">Private backup</summary>
-        <div className="grid gap-3">
-          <p>
-            Unencrypted SQL contains private notes, settings, wallets, drafts, simulation records
-            and evidence. It excludes host accounts, roles, credentials and Docker configuration.
-            Choose encrypted owner storage before starting.
-          </p>
-          <p>
-            Browser and operator limit for this installation · less than 256 MiB. The operator can
-            use tools/ops.py backup over the private connection. Verify an independent copy and test
-            recovery separately.
-          </p>
-          {s.archive.isPending ? (
-            <Button onClick={s.cancel} variant="outline">
-              Cancel transfer
-            </Button>
-          ) : (
-            !copy && (
-              <Button
-                variant="outline"
-                disabled={!s.ready}
-                onClick={() => {
-                  setOffered(false)
-                  void s.archive.run(undefined)
-                }}
-              >
-                Receive and verify backup
+      <Collapsible className="border-t pt-3">
+        <CollapsibleTrigger>Private backup</CollapsibleTrigger>
+        <CollapsibleContent>
+          <div className="grid gap-3">
+            <p>
+              Unencrypted SQL contains private notes, settings, wallets, drafts, simulation records
+              and evidence. It excludes host accounts, roles, credentials and Docker configuration.
+              Choose encrypted owner storage before starting.
+            </p>
+            <p>
+              Browser and operator limit for this installation · less than 256 MiB. The operator can
+              use tools/ops.py backup over the private connection. Verify an independent copy and
+              test recovery separately.
+            </p>
+            {s.archive.isPending ? (
+              <Button onClick={s.cancel} variant="outline">
+                Cancel transfer
               </Button>
-            )
-          )}
-          {s.archive.error && <Alert>{s.archive.error.message}</Alert>}
-          {s.message && <p role="status">{s.message}</p>}
-          {copy && (
-            <>
-              <p>
-                Verified transfer · {copy.workspace} · {copy.revision} · {utc(copy.received)} ·{" "}
-                {copy.size} bytes
-              </p>
-              <p>SHA-256 · {copy.sha}</p>
-              <p>Reference · {copy.reference}</p>
-              {copy.warning && (
-                <Alert>Near the archive limit. Review storage growth before adding runs.</Alert>
-              )}
-              <div className="flex gap-2 flex-wrap">
+            ) : (
+              !copy && (
                 <Button
+                  variant="outline"
+                  disabled={!s.ready}
                   onClick={() => {
-                    download(copy.file, copy.name)
-                    setOffered(true)
+                    setOffered(false)
+                    void s.archive.run(undefined)
                   }}
                 >
-                  Download verified file
+                  Receive and verify backup
                 </Button>
-                <Button variant="outline" onClick={s.discard}>
-                  Discard local copy
-                </Button>
-              </div>
-              {offered && (
-                <p role="status">
-                  Download requested. The browser cannot confirm the file was saved. Check the
-                  destination and digest.
+              )
+            )}
+            {s.archive.error && <Alert>{s.archive.error.message}</Alert>}
+            {s.message && <p role="status">{s.message}</p>}
+            {copy && (
+              <>
+                <p>
+                  Verified transfer · {copy.workspace} · {copy.revision} · {utc(copy.received)} ·{" "}
+                  {copy.size} bytes
                 </p>
-              )}
-            </>
-          )}
-        </div>
-      </details>
+                <p>SHA-256 · {copy.sha}</p>
+                <p>Reference · {copy.reference}</p>
+                {copy.warning && (
+                  <Alert>Near the archive limit. Review storage growth before adding runs.</Alert>
+                )}
+                <div className="flex gap-2 flex-wrap">
+                  <Button
+                    onClick={() => {
+                      download(copy.file, copy.name)
+                      setOffered(true)
+                    }}
+                  >
+                    Download verified file
+                  </Button>
+                  <Button variant="outline" onClick={s.discard}>
+                    Discard local copy
+                  </Button>
+                </div>
+                {offered && (
+                  <p role="status">
+                    Download requested. The browser cannot confirm the file was saved. Check the
+                    destination and digest.
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
     </section>
   )
 }

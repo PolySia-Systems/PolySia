@@ -1,3 +1,5 @@
+import { Label } from "@/components/ui/label"
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { Alert } from "@/components/ui/alert"
 import { formatDecimal } from "@/financial/decimal"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -55,17 +57,17 @@ export function BookmarkView({
           {e.stale ? "Stale · " : ""}
           {e.source} · observed {at(e.observed_at)} · saved {at(r.saved_at)}
         </p>
-        <details>
-          <summary className="cursor-pointer min-h-target py-3">
-            Definition &amp; original receipt
-          </summary>
-          <p>{e.definitions?.pnl.meaning ?? "Original definition unavailable."}</p>
-          <p>
-            Standing clock {e.standing_observed_at ? at(e.standing_observed_at) : "unavailable"}
-          </p>
-          <p>Provider clock {e.provider_at ? at(e.provider_at) : "unavailable"}</p>
-          <code>{e.observation_id ?? "Receipt unavailable"}</code>
-        </details>
+        <Collapsible>
+          <CollapsibleTrigger>Definition &amp; original receipt</CollapsibleTrigger>
+          <CollapsibleContent>
+            <p>{e.definitions?.pnl.meaning ?? "Original definition unavailable."}</p>
+            <p>
+              Standing clock {e.standing_observed_at ? at(e.standing_observed_at) : "unavailable"}
+            </p>
+            <p>Provider clock {e.provider_at ? at(e.provider_at) : "unavailable"}</p>
+            <code>{e.observation_id ?? "Receipt unavailable"}</code>
+          </CollapsibleContent>
+        </Collapsible>
       </div>
       {predictions && (
         <>
@@ -119,31 +121,31 @@ export function BookmarkView({
                     <p>
                       {item.market ?? "Market unavailable"} · {at(item.observed_at)}
                     </p>
-                    <details>
-                      <summary className="min-h-target cursor-pointer py-3">
-                        Recorded decision
-                      </summary>
-                      <p className="whitespace-pre-line">{item.reason}</p>
-                      <p>
-                        {item.minimum_cost === null
-                          ? "Minimum cost unavailable"
-                          : "Minimum cost · " + formatDecimal(item.minimum_cost) + " USD"}
-                      </p>
-                      {item.entry_quote ? (
-                        <>
-                          <p>
-                            Saved ask · {formatDecimal(item.entry_quote.ask_usd_per_share)}{" "}
-                            USD/share · {item.entry_quote.ask_depth_shares} shares available
-                          </p>
-                          <QuoteCost quote={item.entry_quote} zone={zone} />
-                        </>
-                      ) : (
-                        <p>No entry quote for this decision.</p>
-                      )}
-                      <p>Assessed {at(item.decision_ms)}</p>
-                      <p>{item.source}</p>
-                      <code>{item.observation_id}</code>
-                    </details>
+                    <Collapsible>
+                      <CollapsibleTrigger>Recorded decision</CollapsibleTrigger>
+                      <CollapsibleContent>
+                        <p className="whitespace-pre-line">{item.reason}</p>
+                        <p>
+                          {item.minimum_cost === null
+                            ? "Minimum cost unavailable"
+                            : "Minimum cost · " + formatDecimal(item.minimum_cost) + " USD"}
+                        </p>
+                        {item.entry_quote ? (
+                          <>
+                            <p>
+                              Saved ask · {formatDecimal(item.entry_quote.ask_usd_per_share)}{" "}
+                              USD/share · {item.entry_quote.ask_depth_shares} shares available
+                            </p>
+                            <QuoteCost quote={item.entry_quote} zone={zone} />
+                          </>
+                        ) : (
+                          <p>No entry quote for this decision.</p>
+                        )}
+                        <p>Assessed {at(item.decision_ms)}</p>
+                        <p>{item.source}</p>
+                        <code>{item.observation_id}</code>
+                      </CollapsibleContent>
+                    </Collapsible>
                   </div>
                 ) : null
               )}
@@ -181,14 +183,14 @@ export function BookmarkView({
             onChange={(event) => s.update({ note: event.target.value })}
           />
         </Field>
-        <label className="flex gap-2 items-center min-h-target">
+        <Label className="min-h-target">
           <Checkbox
             checked={s.input.visible}
             disabled={disabled}
             onCheckedChange={(visible) => s.update({ visible })}
           />
           Show in saved research
-        </label>
+        </Label>
         <p className="text-muted-foreground">
           Hidden records retain their notes, original evidence and drafts. Changes apply only after
           saving.
@@ -208,31 +210,23 @@ export function BookmarkView({
   )
 }
 export function BookmarkSummary({
-  toggle,
   record: r,
   dirty,
   pending,
 }: {
   record: Saved
-  toggle: () => void
   dirty: boolean
   pending: boolean
 }) {
   return (
-    <summary
-      onClick={(event) => {
-        event.preventDefault()
-        toggle()
-      }}
-      className="cursor-pointer min-h-target py-4 flex flex-wrap items-center justify-between gap-3"
-    >
+    <CollapsibleTrigger className="w-full flex-wrap justify-between gap-3">
       <Identity compact row={r} />
       <span className="text-caption text-muted-foreground">
         {r.label && <bdi>{r.label} · </bdi>}
         {r.family} · revision {r.revision}
         {r.visible ? "" : " · Hidden"}
-        {pending ? " · Check pending save" : dirty ? " · Unsaved" : ""} ▾
+        {pending ? " · Check pending save" : dirty ? " · Unsaved" : ""}
       </span>
-    </summary>
+    </CollapsibleTrigger>
   )
 }

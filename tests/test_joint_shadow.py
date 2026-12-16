@@ -31,6 +31,49 @@ def observation(source="entry", leader=A, received=100, **changes):
                          ask_size="5", source_ms=when - 5, received_ms=when)), **changes)
 
 
+class EngineReceipts(unittest.TestCase):
+    def test_native_ioc_history_and_depth_at_the_approved_limit(self):
+        from polysia import shadow_match as engine
+
+        top = observation()["book"]
+        top.update(ask="0.40", ask_size="2", bid="0.39")
+        buy = dict(id="entry", side="BUY", asset="ALPHA", limit="0.40", size="5", book=top)
+        for model in ("L1_MBP", "L2_MBP"):
+            order = dict(buy, book_model=model)
+            partial = engine.match_history([order], "10.00")
+            self.assertEqual(partial["events"][-3:], ["OrderAccepted", "OrderFilled", "OrderCanceled"])
+            self.assertEqual(partial["status"], "CANCELED")
+            self.assertEqual([D(f["size"]) for f in partial["fills"]], [2])
+            self.assertEqual(engine.match_history([dict(order, size="2")], "10.00")["status"], "FILLED")
+            miss = engine.match_history([dict(order, limit="0.39")], "10.00")
+            self.assertEqual((miss["fills"], miss["status"]), ([], "CANCELED"))
+            sale = dict(order, id="exit", side="SELL", size="2", limit="0.39")
+            prior = dict(order, result=partial)
+            self.assertEqual(engine.match_history([prior, sale], "10.00")["status"], "FILLED")
+            with self.assertRaisesRegex(RuntimeError, "Historical fill changed"):
+                engine.match_history([dict(prior, result=miss), sale], "10.00")
+
+        del top["bid"], top["bid_size"]
+        self.assertEqual(engine.match_history([order], "10.00"), partial)
+        deeper = dict(order, limit="0.41")
+        self.assertEqual(engine.match_history([deeper], "10.00")["fills"], partial["fills"])
+        snapshot = engine.depth_snapshot
+
+        def two_levels(instrument, book, ns, sequence):
+            levels = snapshot(instrument, book, ns, sequence).deltas
+            second = engine.BookOrder(engine.OrderSide.SELL, engine.price("0.41"), engine.quantity("3"), 0)
+            last = engine.RecordFlag.F_LAST.value
+            return engine.OrderBookDeltas(instrument, [levels[0],
+                engine.OrderBookDelta(instrument, engine.BookAction.ADD, levels[1].order, 0, sequence + 1, ns, ns),
+                engine.OrderBookDelta(instrument, engine.BookAction.ADD, second, last, sequence + 2, ns, ns)])
+
+        with patch.object(engine, "depth_snapshot", two_levels):
+            self.assertEqual(engine.match_history([order], "10.00"), partial)
+            fills = engine.match_history([deeper], "10.00")["fills"]
+            self.assertEqual([(D(f["size"]), D(f["price"])) for f in fills], [(2, D(".40")), (3, D(".41"))])
+            self.assertEqual(sum(D(f["size"]) * D(f["price"]) for f in fills), D("2.03"))
+
+
 @unittest.skipUnless(database_enabled("POLYSIA_SHADOW_TEST_DB"), "requires explicitly isolated PostgreSQL")
 class JointReplay(unittest.TestCase):
     @classmethod
@@ -38,12 +81,12 @@ class JointReplay(unittest.TestCase):
         from polysia.initialize import initialize_schema
         initialize_schema()
 
-    def drafts(self, leaders=(A, A), cap="20.00", policies=("hold_to_resolution", "hold_to_resolution")):
+    def drafts(self, leaders=(A, A), cap="20.00", policies=("hold_to_resolution", "hold_to_resolution"), entry="2.02"):
         ids = sorted([str(uuid4()), str(uuid4())])
         for key, leader, policy in zip(ids, leaders, policies, strict=True):
             save_selection(dict(address=leader, name="Joint Shadow fixture"))
             save_draft(dict(id=key, revision=0, address=leader, name="Joint fixture",
-                            budget_usd=cap, entry_usd="2.02", policy=policy))
+                            budget_usd=cap, entry_usd=entry, policy=policy))
         return [(key, 1) for key in ids]
 
     def test_ignored_sales_cannot_commit_invalid_tape_or_receipts(self):
@@ -296,6 +339,37 @@ class JointReplay(unittest.TestCase):
             self.assertEqual(post(posting).json()["outcome"],"committed")
             self.assertEqual(joint.report(run),committed)
             self.assertEqual(post(dict(posting,step_id=str(uuid4()))).status_code,409)
+
+    def test_partial_buy_depletes_depth_and_restarted_sale_reconciles(self):
+        members = self.drafts(policies=("exit_on_later_sale",) * 2, entry="5.00")
+        market = dict(condition="0x" + "3" * 64, outcome_index=1)
+        entry = observation(price="0.39", **market)
+        entry["book"].update(ask="0.39", bid="0.38")
+        sale = observation("sale", received=1000, side="SELL", price="0.42", **market)
+        sale["book"].update(ask="0.43", bid="0.42")
+        late = observation("late", received=33000, source_ms=START + 2000, asset="YES02",
+                           condition="0x" + "4" * 64, outcome_index=1)
+        account = reviewed(joint.create, uuid4(), members, "10.00", START, [entry, sale, late])
+        self.assertEqual(joint.advance(account), "approved")
+        joint.advance(account)
+        state = joint.report(account)["state"]
+        buy = state["journal"][-1]
+        self.assertEqual(buy["order"]["size"], "12.69")
+        self.assertEqual(buy["result"]["status"], "CANCELED")
+        self.assertEqual([D(fill["size"]) for fill in buy["result"]["fills"]], [5])
+        self.assertEqual(D(buy["ask_after"]), 0)
+        self.assertEqual(D(state["cash_usd"]), D("8.030500"))
+        result = self.complete(account)
+        state = result["state"]
+        matches = [r for r in state["journal"] if r["financial_effect"] == "match"]
+        self.assertEqual([r["order"]["side"] for r in matches], ["BUY", "SELL"])
+        self.assertEqual([r["member"] for r in matches], [members[0][0]] * 2)
+        self.assertEqual(D(state["cash_usd"]), D("10.109500"))
+        self.assertEqual(D(state["fees_usd"]), D("0.040500"))
+        reasons = [r["kind"] for r in state["journal"]]
+        self.assertIn("shared ask depth exhausted", reasons)
+        self.assertEqual(reasons.count("leader observation exceeded 30-second delay"), 2)
+        self.assertEqual(result, self.complete(account))
 
     def test_partial_depth_double_delivery_fault_and_concurrent_restart(self):
         revs = self.drafts()

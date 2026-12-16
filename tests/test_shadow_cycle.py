@@ -644,6 +644,61 @@ class ShadowCycle(unittest.TestCase):
         self.assertIsNone(unknown["closing_cash_usd"])
         self.assertIsNone(unknown["decision_summary"]["follower_result_usd"])
 
+    def test_period_separates_posting_prefix_economic_boundaries_and_cash_at_export(self):
+        from polysia.shadow_period import bounds, period_evidence
+        from psycopg.types.json import Jsonb
+
+        first = "2027-01-15"
+        start, stop = bounds(first, first)
+        run = uuid4()
+        with foundation.connect() as db:
+            # Local relation keeps sparse sequence numbers independent of other runs.
+            db.execute("CREATE TEMP TABLE shadow_journal (run_id uuid, seq bigint PRIMARY KEY, "
+                       "kind text, occurred_ms bigint, evidence jsonb) ON COMMIT DROP")
+
+            def post(seq, when, kind, **data):
+                db.execute("INSERT INTO shadow_journal VALUES (%s,%s,%s,%s,%s)",
+                           (run, seq, kind, when, Jsonb(data)))
+
+            def buy(seq, asset, when, qty, price, gross, fee, after):
+                post({16: 14, 18: 17, 21: 19}[seq], when, "approved", id=asset, asset=asset, side="BUY", size=qty,
+                     reserve=str(Decimal(gross)+Decimal(fee)))
+                post(seq, when, "matched", intent_id=asset, result=dict(fills=[dict(size=qty, price=price)]),
+                     gross_usd=gross, fee_usd=fee, settled_cash_usd=after)
+
+            def verify(seq, opening, closing, fees, posted):
+                period = period_evidence(db, run, first, first, activated_ms=start-100)
+                self.assertIsNone(period["evidence_issue"])
+                self.assertEqual(period["journal_through_seq"], seq)
+                amounts = [period["opening_cash_usd"], period["cash_change_usd"],
+                           period["closing_cash_usd"], period["closing"]["fees_usd"]]
+                self.assertEqual([Decimal(n)*100 for n in amounts], [opening, -202, closing, fees])
+                # Independent sum in posting order, including exclusive-end returns.
+                total, = db.execute("""
+                    SELECT sum(coalesce((evidence->>'budget')::numeric,0)
+                              -coalesce((evidence->>'gross_usd')::numeric,0)
+                              -coalesce((evidence->>'fee_usd')::numeric,0)
+                              +coalesce((evidence->>'amount')::numeric,0))
+                    FROM shadow_journal WHERE run_id=%s AND seq<=%s""", (run, seq)).fetchone()
+                self.assertEqual(total*100, posted)
+
+            post(10, start-100, "activated", budget="10")
+            buy(16, "a", start, "4", "0.50", "2", "0.02", "7.98")
+            verify(16, 1000, 798, 2, 798)
+            # Two winning lots book the late debit of 101 cents and return 210.
+            buy(18, "b", start-50, "1", "0.45", "0.45", "0.0045", "7.5255")
+            buy(21, "c", start-30, "1.1", "0.50", "0.55", "0.0055", "6.97")
+            verify(21, 899, 697, 3, 697)
+            for i, (asset, amount) in enumerate((("b", "1"), ("c", "1.10"))):
+                post(22+i, stop-1, "modeled_resolution", asset=asset, payout="1", value=amount)
+                post(27+i, stop, "modeled_capital_return", asset=asset, amount=amount)
+            verify(28, 899, 697, 3, 907)
+            db.execute("""UPDATE shadow_journal SET evidence=jsonb_set(evidence,'{settled_cash_usd}',
+                          '"9.07"') WHERE seq=21""")
+            wrong = period_evidence(db, run, first, first, activated_ms=start-100)
+            self.assertEqual(wrong["evidence_issue"]["seq"], 21)
+            self.assertIsNone(wrong["closing"])
+
     def test_period_validates_booked_cash_even_when_match_recovery_is_backdated(self):
         run = self.run_id()
         replay(run, [event("buy-a"), event("resolve-a", "RESOLVE", offset=2000, payout="1")])

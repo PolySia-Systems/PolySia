@@ -1,3 +1,4 @@
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { formatDecimal } from "@/financial/decimal"
 import { Terms } from "./terms"
 import { useLayoutEffect, useRef } from "react"
@@ -125,19 +126,21 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
             )}
             <Terms draft={proposal.input} />
             {proposal.review && (
-              <details className="wrap-anywhere">
-                <summary className="min-h-target cursor-pointer py-3">
+              <Collapsible className="wrap-anywhere">
+                <CollapsibleTrigger>
                   Save reference · revision {proposal.input.revision + 1}
-                </summary>
-                <p>
-                  Draft <bdi>{proposal.input.id}</bdi>
-                </p>
-                <code>{proposal.save_reference}</code>
-                <p>
-                  After interruption, compare this reference in Saved drafts. A reference cannot
-                  authorize a change.
-                </p>
-              </details>
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <p>
+                    Draft <bdi>{proposal.input.id}</bdi>
+                  </p>
+                  <code>{proposal.save_reference}</code>
+                  <p>
+                    After interruption, compare this reference in Saved drafts. A reference cannot
+                    authorize a change.
+                  </p>
+                </CollapsibleContent>
+              </Collapsible>
             )}
           </div>
         )}
@@ -197,12 +200,12 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
                 <p className="mt-1">
                   <code>{receipt.id}</code>
                 </p>
-                <details>
-                  <summary className="min-h-target cursor-pointer py-3">
-                    Current explanation of saved terms
-                  </summary>
-                  <Terms draft={receipt} />
-                </details>
+                <Collapsible>
+                  <CollapsibleTrigger>Current explanation of saved terms</CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <Terms draft={receipt} />
+                  </CollapsibleContent>
+                </Collapsible>
               </>
             )}
           </div>

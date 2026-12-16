@@ -8,13 +8,17 @@ Use short English verbs and concrete objects. Explain an unfamiliar term at the 
 
 Lead with one subject, consequential amount, unit, current state and safe next step. Use deliberate whitespace, expressive type, tabular figures and restrained brand color. Keep risks, scope, limitations and uncertainty visible. Reveal technical detail on demand. Explain errors with cause, what remains protected and one safe action. Show verified results as they arrive, with time and scope. Keep focus and layout stable. No simulated progress or unsupported success. Reuse typed states, product map, financial formatters, shared controls and semantic tokens. Derive words, icons and announcements together. Keep local copy separable from values. Never branch on displayed prose.
 
+Pair the selected subject with its evidence and a visible mark beyond tint. Keep Mist and Midnight, Inter, Lucide, red artwork, blue selection and focus, signed financial roles and explicit warnings. Preserve signs and units on refresh. Reserve space and remove decoration before shrinking type. Keep a wide editor next to its decision when it fits. On phones return from evidence to the exact origin without losing edits or focus.
+
 ### Shadow decision
 
 From Builder open a linked Independent Shadow simulation. Keep the saved revision, unfinished edit and frozen run distinct. Lead with available simulated USD and the limiting rule. Trace a skip or reservation to its observation, clock, evidence and cash effect. Keep the selected event stable. A return restores the change and focus. Saving leaves a draft inactive. Creating or finding a run does not start monitoring. After interruption show verified state and distinguish it from attribution. Retain the same evidence in reading order on phones.
 
+For shared Shadow creation show monitoring and both entry permissions separately. Identify the first actual observation. Lead a partial execution with the filled and requested quantities and canceled remainder. Show the simulated cash effect, fees and remaining exposure even when the order ended canceled.
+
 ### Required check
 
-For every graphical change, exercise the registered destinations and affected decisions from normal entry on desktop and phone in Repository check. Verify readable visible labels, accessible names, current location, actual requests, effects, failure, uncertainty and recovery against independent fixtures. Reject hidden phone labels and false success. Check keyboard, touch, zoom, contrast, theme, narrow layouts and assistive feedback. Record [Q01 and A10](acceptance.md#block-03) separately for browser evidence, fresh independent review, newcomer understanding and owner visual approval.
+Follow [control ownership](architecture.md#composable-ui-architecture). For every graphical change, exercise the registered destinations and affected decisions from normal entry on desktop and phone in Repository check. Verify readable visible labels, accessible names, current location, actual requests, effects, failure, uncertainty and recovery against independent fixtures. Reject hidden phone labels and false success. Check keyboard, touch, zoom, contrast, theme, narrow layouts and assistive feedback. Record [Q01 and A10](acceptance.md#block-03) separately for browser evidence, fresh independent review, newcomer understanding and owner visual approval.
 
 ## Identity, discovery and continuity
 

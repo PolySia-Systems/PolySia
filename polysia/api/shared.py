@@ -38,6 +38,9 @@ class Summary(Strict):
     mode: Mode
     members: dict[Identifier, Member]
     start_ms: int
+    paused: dict[Identifier, bool]
+    supervised: bool | None
+    restore_hold: bool
 
 
 class Accounts(Strict):

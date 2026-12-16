@@ -1,3 +1,4 @@
+import { Field, FieldLabel } from "@/components/ui/field"
 import { isWalletAddress } from "@/domain/wallet"
 import { RulesLink } from "@/financial/market"
 import { WalletAddress } from "@/financial/identity"
@@ -97,15 +98,17 @@ function Detail({ wallet: w, s, build }: { wallet: Wallet; s: State; build: Prop
       <p>
         Watch {w.id} · revision {w.revision}
       </p>
-      <label>
-        Watch label
-        <Input
-          maxLength={60}
-          disabled={busy || !!conflict}
-          value={label}
-          onChange={(event) => s.rename(w, event.target.value)}
-        />
-      </label>
+      <Field>
+        <FieldLabel stacked>
+          Watch label
+          <Input
+            maxLength={60}
+            disabled={busy || !!conflict}
+            value={label}
+            onChange={(event) => s.rename(w, event.target.value)}
+          />
+        </FieldLabel>
+      </Field>
       <div className="flex flex-wrap gap-2">
         <Button
           disabled={busy || !!conflict || !label.trim() || label.trim() === w.label}
@@ -309,12 +312,7 @@ export default function Wallets({ active, resume, build }: Props) {
               {rows.map((w) => {
                 const value = s.reading?.values.get(w.id)
                 return (
-                  <ToggleGroupItem
-                    value={w.id}
-                    key={w.id}
-                    className="grid justify-stretch items-start gap-1 text-start border bg-surface p-4 hover:border-primary data-pressed:bg-picked font-normal"
-                    onClick={() => select(w.id)}
-                  >
+                  <ToggleGroupItem value={w.id} key={w.id} variant="record">
                     <strong>{w.label}</strong>
                     {s.edits[w.id] && <span>Unsaved label</span>}
                     <span>{w.address}</span>
@@ -341,18 +339,20 @@ export default function Wallets({ active, resume, build }: Props) {
         ) : (
           <Card as="section" className="grid gap-3 p-5 text-sm">
             <h2>Find a trading wallet</h2>
-            <label>
-              Public signer or profile address
-              <Input
-                value={text}
-                autoComplete="off"
-                placeholder="0x…"
-                onChange={(e) => {
-                  change(e.target.value)
-                  show(undefined)
-                }}
-              />
-            </label>
+            <Field>
+              <FieldLabel stacked>
+                Public signer or profile address
+                <Input
+                  value={text}
+                  autoComplete="off"
+                  placeholder="0x…"
+                  onChange={(e) => {
+                    change(e.target.value)
+                    show(undefined)
+                  }}
+                />
+              </FieldLabel>
+            </Field>
             {text && !valid && (
               <p>Use a full 0x address. Profile links and names can be checked in Discovery.</p>
             )}
@@ -378,10 +378,16 @@ export default function Wallets({ active, resume, build }: Props) {
                   <Button onClick={() => select(existing.id)}>Open existing watch</Button>
                 ) : (
                   <>
-                    <label>
-                      Private label
-                      <Input maxLength={60} value={label} onChange={(e) => name(e.target.value)} />
-                    </label>
+                    <Field>
+                      <FieldLabel stacked>
+                        Private label
+                        <Input
+                          maxLength={60}
+                          value={label}
+                          onChange={(e) => name(e.target.value)}
+                        />
+                      </FieldLabel>
+                    </Field>
                     <Button
                       disabled={!label.trim() || !rows || s.blocked(lookup.trading_wallet)}
                       onClick={() =>
