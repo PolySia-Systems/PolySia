@@ -264,7 +264,7 @@ export default function Operations({
               <p>
                 {!s.fresh && "Historical · "}
                 {geo.country}
-                {geo.region && " · " + geo.region} · {Math.floor(s.age / 1000)} seconds ago
+                {geo.region && " · " + geo.region} · {Math.floor(s.age / 1000)} s ago
               </p>
             )}
             <Collapsible>

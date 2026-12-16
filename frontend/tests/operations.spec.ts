@@ -675,7 +675,7 @@ test("restriction evidence expires and cannot travel with a changed installation
   mode = "automatic"
   await page.clock.fastForward(61000)
   await expect(panel.getByText("Restricted", { exact: true })).toBeVisible()
-  await expect(panel).toContainText(/DE · \d+ seconds ago/)
+  await expect(panel).toContainText(/DE · \d+ s ago/)
   await expect(panel).not.toContainText("Close only")
   mode = "late"
   await check.click()
