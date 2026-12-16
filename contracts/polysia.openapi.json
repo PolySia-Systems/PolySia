@@ -865,6 +865,112 @@
         "title": "Compare",
         "type": "object"
       },
+      "ControlReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "pause",
+              "resume",
+              "release",
+              "supervise",
+              "unsupervise"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "joint-forward-v1.schema.json"
+              },
+              {
+                "$ref": "joint-replay.schema.json"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current"
+          },
+          "member": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member"
+          },
+          "outcome": {
+            "enum": [
+              "committed",
+              "unchanged"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "paused": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "maxProperties": 2,
+            "minProperties": 2,
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Paused",
+            "type": "object"
+          },
+          "restore_hold": {
+            "title": "Restore Hold",
+            "type": "boolean"
+          },
+          "reviewed_version": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Reviewed Version",
+            "type": "string"
+          },
+          "shared_account_id": {
+            "format": "uuid",
+            "title": "Shared Account Id",
+            "type": "string"
+          },
+          "supervised": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supervised"
+          },
+          "version": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shared_account_id",
+          "outcome",
+          "current",
+          "action",
+          "member",
+          "reviewed_version",
+          "version",
+          "paused",
+          "supervised",
+          "restore_hold"
+        ],
+        "title": "ControlReceipt",
+        "type": "object"
+      },
       "CreateBookmark": {
         "additionalProperties": false,
         "properties": {
@@ -2988,45 +3094,6 @@
           "schema"
         ],
         "title": "Ready",
-        "type": "object"
-      },
-      "Receipt": {
-        "additionalProperties": false,
-        "properties": {
-          "current": {
-            "anyOf": [
-              {
-                "$ref": "joint-forward-v1.schema.json"
-              },
-              {
-                "$ref": "joint-replay.schema.json"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Current"
-          },
-          "outcome": {
-            "enum": [
-              "committed",
-              "unchanged"
-            ],
-            "title": "Outcome",
-            "type": "string"
-          },
-          "shared_account_id": {
-            "format": "uuid",
-            "title": "Shared Account Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "shared_account_id",
-          "outcome",
-          "current"
-        ],
-        "title": "Receipt",
         "type": "object"
       },
       "ReceiptTime": {
@@ -7063,7 +7130,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Receipt"
+                  "$ref": "#/components/schemas/ControlReceipt"
                 }
               }
             },
@@ -7235,7 +7302,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Receipt"
+                  "$ref": "#/components/schemas/ControlReceipt"
                 }
               }
             },
@@ -7394,7 +7461,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Receipt"
+                  "$ref": "#/components/schemas/ControlReceipt"
                 }
               }
             },
@@ -7792,7 +7859,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ForwardReceipt"
+                  "$ref": "#/components/schemas/ControlReceipt"
                 }
               }
             },
@@ -7867,7 +7934,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ForwardReceipt"
+                  "$ref": "#/components/schemas/ControlReceipt"
                 }
               }
             },

@@ -486,8 +486,20 @@ class Forward(unittest.TestCase):
             db.execute("UPDATE shadow_shared_accounts SET state=jsonb_set(state,'{restore_hold}','true') WHERE id=%s",(run,))
         with self.assertRaisesRegex(ValueError, "restore hold"):
             forward.subscribe(run,True)
-        joint.control(run, "release")
-        self.assertTrue(all(m["paused"] for m in forward.subscribe(run,True)["members"].values()))
+        before = joint.report(run)
+        released = joint.control(run, "release", expected=before["version"])
+        self.assertEqual((released["action"], released["member"], released["restore_hold"]), ("release", None, False))
+        self.assertEqual(released["version"], joint.report(run)["version"])
+        for enabled in (True, True, False):
+            version = joint.report(run)["version"]
+            result = forward.subscribe(run, enabled, expected=version, receipt=True)
+            after = joint.report(run)
+            self.assertTrue(all(m["paused"] for m in after["state"]["members"].values()))
+            self.assertEqual(result, dict(action="supervise" if enabled else "unsupervise", member=None,
+                                          shared_account_id=str(run), reviewed_version=version, version=after["version"],
+                                          outcome="committed" if version != after["version"] else "unchanged",
+                                          paused={k: True for k in after["state"]["members"]},
+                                          supervised=enabled, restore_hold=False))
 
     def prepare_distinct_readers(self, *, shared_condition=False, shared_asset=False):
         run, gen = self.new((A,B))

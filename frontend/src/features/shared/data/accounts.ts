@@ -14,6 +14,7 @@ import {
   jointUnsupervise,
 } from "@/generated/api/sdk.gen"
 import type {
+  ControlReceipt,
   JointReviewData,
   JointReportResponse,
   StartReview,
@@ -98,6 +99,9 @@ export async function preview({ request, pair }: { request: Input; pair: Pair })
 }
 export async function account(id: string, signal?: AbortSignal, reviewed?: Start) {
   const { data } = await jointReport({ ...policy(signal), query: { shared_account_id: id } })
+  return verifiedAccount(data, id, reviewed)
+}
+function verifiedAccount(data: Account, id: string, reviewed?: Start) {
   const ids = Object.keys(data.config.members)
   assertMatch(
     data.shared_account_id === id &&
@@ -174,26 +178,70 @@ export async function start({ review, request }: Start) {
     data.shared_account_id === request.shared_account_id &&
       (!data.current || data.current.shared_account_id === data.shared_account_id)
   )
-  return data.outcome
+  return {
+    outcome: data.outcome,
+    current:
+      data.current && verifiedAccount(data.current, request.shared_account_id, { review, request }),
+  }
 }
-
+export function absent(error: unknown) {
+  return error instanceof ReadError && error.definite && error.status === 404
+}
+function effects(state: Account["state"]) {
+  return {
+    paused: Object.fromEntries(Object.entries(state.members).map(([id, m]) => [id, m.paused])),
+    supervised: "supervised" in state ? state.supervised : null,
+    restore_hold: state.restore_hold,
+  }
+}
+export function checkResult(receipt: ControlReceipt, current: Account) {
+  if (current.version !== receipt.version) return
+  const actual = effects(current.state)
+  assertMatch(
+    identical(actual.paused, receipt.paused) &&
+      actual.supervised === receipt.supervised &&
+      actual.restore_hold === receipt.restore_hold
+  )
+}
 export async function control(run: Account, action: Control, member?: string) {
   const body = { shared_account_id: run.shared_account_id, version: run.version }
+  const expected = effects(run.state)
+  let data: ControlReceipt
   if (action === "pause" || action === "resume") {
     assertMatch(member && run.config.members[member])
+    expected.paused[member] = action === "pause"
     const command = action === "pause" ? jointPause : jointResume
-    const { data } = await command({ ...policy(), body: { ...body, member } })
-    assertMatch(data.shared_account_id === body.shared_account_id)
-    return data.outcome
+    data = (await command({ ...policy(), body: { ...body, member } })).data
+  } else {
+    const command = {
+      supervise: jointSupervise,
+      unsupervise: jointUnsupervise,
+      release: jointRelease,
+    }[action]
+    if (action === "release") expected.restore_hold = false
+    else if (expected.supervised !== (action === "supervise")) {
+      expected.supervised = action === "supervise"
+      for (const id of Object.keys(expected.paused)) expected.paused[id] = true
+    }
+    data = (await command({ ...policy(), body })).data
   }
-  const command = {
-    supervise: jointSupervise,
-    unsupervise: jointUnsupervise,
-    release: jointRelease,
-  }[action]
-  const { data } = await command({ ...policy(), body })
-  assertMatch(data.shared_account_id === body.shared_account_id)
-  return data.outcome
+  const pending = run.state.pending
+  const cancelsBuy =
+    pending && pending.order.side === "BUY" && action === "pause" && member === pending.member
+  const changed = !!cancelsBuy || !identical(expected, effects(run.state))
+  assertMatch(
+    data.shared_account_id === body.shared_account_id &&
+      data.action === action &&
+      data.member === (member ?? null) &&
+      data.reviewed_version === body.version &&
+      (data.version !== body.version) === changed &&
+      (data.outcome === "committed") === changed &&
+      identical(data.paused, expected.paused) &&
+      data.restore_hold === expected.restore_hold &&
+      data.supervised === expected.supervised
+  )
+  if (data.current) checkResult(data, verifiedAccount(data.current, body.shared_account_id))
+  return data
 }
 export async function step(input: Step) {
   const { data } = await jointStep({

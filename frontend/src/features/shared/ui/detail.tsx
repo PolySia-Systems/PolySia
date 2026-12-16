@@ -222,9 +222,23 @@ export function Detail({
           {controls.pending ? (
             <>
               <p>Step {controls.pending.step_id}</p>
-              <Button disabled={controls.busy} onClick={() => controls.step.run(controls.pending)}>
+              <Button disabled={controls.busy} onClick={() => controls.step.run("check")}>
                 Check same step
               </Button>
+              {controls.pending.retryable && (
+                <Button
+                  disabled={
+                    controls.busy ||
+                    blocked ||
+                    paused ||
+                    run.finished ||
+                    run.version !== controls.pending.version
+                  }
+                  onClick={() => controls.step.run("retry")}
+                >
+                  Retry identical step
+                </Button>
+              )}
             </>
           ) : (
             <Button

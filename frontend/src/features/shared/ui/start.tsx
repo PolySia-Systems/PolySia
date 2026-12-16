@@ -277,6 +277,14 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
                 {s.pending ? "Check account" : "Start " + (forward ? "Forward" : "Replay")}
               </Button>
             )}
+            {s.pending && s.retryable && (
+              <Button
+                disabled={s.commit.isPending || !!stale}
+                onClick={() => s.commit.run({ intent: reviewed, dispatch: true })}
+              >
+                Retry identical start
+              </Button>
+            )}
             <Button variant="ghost" disabled={locked} onClick={s.clear}>
               {s.found ? "Prepare another" : "Edit terms"}
             </Button>

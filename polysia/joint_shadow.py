@@ -481,6 +481,13 @@ def control(run, action, member_id=None, *, expected=None):
                 if cfg["mode"] == "joint_shadow_forward":
                     member["gap"] = False
         _save(db, run, state)
-        version = state_version(db, run, state)
+        return control_receipt(db, run, state, before, action, member_id)
+
+
+def control_receipt(db, run, state, before, action, member_id=None):
+    """Project the locked result independently of a later report or its availability."""
+    version = state_version(db, run, state)
     return dict(action=action, shared_account_id=str(run), member=str(member_id) if member_id else None,
-                outcome="committed" if version != before else "unchanged", version=version)
+                reviewed_version=before, outcome="committed" if version != before else "unchanged",
+                version=version, paused={key: item["paused"] for key, item in state["members"].items()},
+                supervised=state.get("supervised"), restore_hold=state["restore_hold"])

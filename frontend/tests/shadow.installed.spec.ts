@@ -1406,3 +1406,152 @@ test("Forward keeps open evidence while the ledger and control version advance",
   expect(writes).toEqual([])
   expect(reads).toBe(4)
 })
+
+test("interrupted dispatch preserves one start, one decision and attributable controls", async ({
+  page,
+}) => {
+  test.setTimeout(80000)
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const primary = "550abb4a-116e-49b6-9f8b-b47e7987e921",
+    other = "1688a5f4-665b-44b5-bcdf-1e4fd5de40aa"
+  await page.goto("/")
+  const headers = { origin: new URL(page.url()).origin, connection: "close" }
+  const workspace = await (await page.request.get("/api/workspace", { headers })).json()
+  const run = workspace.linked_runs.find((r: { draft_id: string }) => r.draft_id === primary).run_id
+  const report = await (
+    await page.request.get("/api/run-export", { params: { run }, headers })
+  ).json()
+  const attempts = new Map<string, string[]>()
+  let reads = 0,
+    id = ""
+  page.on("request", (r) => {
+    if (r.url().includes("/api/joint-report?")) reads++
+  })
+  for (const name of ["start", "step"]) {
+    const path = "/api/joint-" + name
+    const sent: string[] = []
+    attempts.set(name, sent)
+    await page.route("**" + path, async (route) => {
+      const body = route.request().postDataJSON()
+      sent.push(route.request().postData()!)
+      if (name === "start") id = body.shared_account_id
+      if (sent.length === 1) return route.abort("connectionreset")
+      expect(sent).toEqual([sent[0], sent[0]])
+      // An earlier delivery wins after the last inspection but before the explicit retry.
+      const prior = await page.request.post(path, { data: body, headers })
+      expect((await prior.json()).outcome).toBe("committed")
+      const response = await route.fetch({
+        headers: { ...route.request().headers(), ...headers },
+        maxRetries: 0,
+      })
+      expect(response.status()).toBe(200)
+      await route.fulfill({ response })
+    })
+  }
+  await button("Forward & Replay").click()
+  await button("Replay JSON").click()
+  await page.getByLabel("Member 1").selectOption(primary)
+  await page.getByLabel("Member 2").selectOption(other)
+  await page.getByLabel("Shared cash").fill("10.00")
+  await page.getByLabel("Start · Unix milliseconds").fill(String(report.config.start_ms))
+  await page.locator("textarea").fill(JSON.stringify([report.observations[0].event]))
+  await button("Review shared simulation").click()
+  const snapshot = async () =>
+    (
+      await page.request.get("/api/joint-report", { params: { shared_account_id: id }, headers })
+    ).json()
+  for (const name of ["start", "step"]) {
+    await button(name === "start" ? "Start Replay" : "Advance one step").click()
+    const retry = button("Retry identical " + name)
+    await expect(retry).toBeEnabled()
+    for (let i = 0; i < 2; i++) {
+      const read = page.waitForResponse((r) => r.url().includes("/api/joint-report?"))
+      await button(name === "start" ? "Check account" : "Check same step").click()
+      expect((await read).status()).toBe(name === "start" ? 404 : 200)
+      await expect(retry).toBeEnabled()
+      expect(attempts.get(name)).toHaveLength(1)
+    }
+    const before = reads
+    await retry.click()
+    if (name === "start") {
+      await expect(page.getByText(/Existing simulation returned/)).toBeVisible()
+      await button("Open verified account").click()
+      await expect(button("Advance one step")).toBeEnabled()
+      expect(reads).toBe(before)
+    } else {
+      await expect(page.getByText(/Step .* verified ·/)).toBeVisible()
+      expect(reads).toBe(before + 1)
+    }
+    expect(attempts.get(name)).toHaveLength(2)
+  }
+  const state = (await snapshot()).state
+  expect(state.journal).toHaveLength(1)
+  expect(state.journal[0].step_id).toBe(JSON.parse(attempts.get("step")![0]).step_id)
+  const cases = [
+    "member",
+    "action",
+    "reviewed",
+    "outcome",
+    "effect",
+    "unchanged state",
+    "missing",
+    "later",
+    "valid",
+  ]
+  for (const fault of cases) {
+    const before = await snapshot()
+    const member = Object.keys(before.config.members)[0]
+    const second = Object.keys(before.config.members)[1]
+    const pause = !before.state.members[member].paused
+    const path = pause ? "pause" : "resume"
+    const prior = reads
+    await page.route(
+      "**/api/joint-" + path,
+      async (route) => {
+        const command = route.request().postDataJSON()
+        expect(command.member).toBe(member)
+        const response = await route.fetch({
+          headers: { ...route.request().headers(), ...headers },
+          maxRetries: 0,
+        })
+        const receipt = await response.json()
+        expect(receipt.current).toEqual(await snapshot())
+        expect(receipt.paused[member]).toBe(pause)
+        if (fault === "member") receipt.member = second
+        if (fault === "action") receipt.action = "release"
+        if (fault === "reviewed") receipt.reviewed_version = receipt.version
+        if (fault === "outcome") receipt.outcome = "unchanged"
+        if (fault === "effect") {
+          receipt.paused[member] = !pause
+          receipt.paused[second] = true
+        }
+        if (fault === "unchanged state") receipt.current.state.members[member].paused = !pause
+        if (fault === "missing") receipt.current = null
+        if (fault === "later") {
+          const peer = await page.request.post("/api/joint-" + (pause ? "resume" : "pause"), {
+            headers,
+            data: { ...command, version: receipt.version },
+          })
+          expect(peer.status()).toBe(200)
+          receipt.current = await snapshot()
+          expect(receipt.current.version).not.toBe(receipt.version)
+        }
+        await route.fulfill({ json: receipt })
+      },
+      { times: 1 }
+    )
+    await button(pause ? "Pause member" : "Resume member")
+      .first()
+      .click()
+    await button("Confirm change").click()
+    const valid = ["missing", "later", "valid"].includes(fault)
+    await expect(
+      page.getByText(valid ? /Change committed\./ : /Outcome unknown\. This request/)
+    ).toBeVisible()
+    if (fault === "later") await expect(page.getByText(/changed since this result/)).toBeVisible()
+    expect(reads - prior).toBe(valid && fault !== "missing" ? 0 : 1)
+  }
+  const final = await snapshot()
+  expect(final.state.journal.filter((r: { step_id?: string }) => r.step_id)).toHaveLength(1)
+  expect(final.state.pending).toBeNull()
+})

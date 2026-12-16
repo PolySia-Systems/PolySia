@@ -104,8 +104,15 @@ class JointReplay(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "changed"):
             joint.advance(right, expected=original["version"], intent_id=str(uuid4()))
         self.assertEqual(target, joint.report(right))
-        joint.control(right, "pause", member, expected=target["version"])
-        self.assertTrue(joint.report(right)["state"]["members"][member]["paused"])
+        receipt = joint.control(right, "pause", member, expected=target["version"])
+        after = joint.report(right)
+        self.assertTrue(after["state"]["members"][member]["paused"])
+        self.assertEqual(receipt, dict(action="pause", member=member, shared_account_id=str(right),
+                                       reviewed_version=target["version"], version=after["version"],
+                                       outcome="committed", supervised=None, restore_hold=False,
+                                       paused={k: v["paused"] for k, v in after["state"]["members"].items()}))
+        again = joint.control(right, "pause", member, expected=after["version"])
+        self.assertEqual(again, dict(receipt, reviewed_version=after["version"], outcome="unchanged"))
 
     def test_directory_paginates_each_mode_before_applying_the_limit(self):
         from psycopg.types.json import Jsonb

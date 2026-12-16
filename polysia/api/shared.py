@@ -119,6 +119,16 @@ class Receipt(Account):
     current: ForwardReport | ReplayReport | None
 
 
+class ControlReceipt(Receipt):
+    action: Literal["pause", "resume", "release", "supervise", "unsupervise"]
+    member: Identifier | None
+    reviewed_version: ObservationId
+    version: ObservationId
+    paused: Annotated[dict[Identifier, bool], Field(min_length=2, max_length=2)]
+    supervised: bool | None
+    restore_hold: bool
+
+
 class ForwardReceipt(Receipt):
     current: ForwardReport | None
 
@@ -145,7 +155,7 @@ def receipt(account_id, result, *, compact=False):
             view = joint_shadow.report(account_id)
     except Exception:
         view = None
-    return dict(shared_account_id=str(account_id), current=view, **result)
+    return {"shared_account_id": str(account_id), "current": view, **result}
 
 
 def commit(command, *args, **kwargs):
@@ -278,20 +288,20 @@ def step(body: Step):
 def control(body, action):
     key = UUID(body.shared_account_id)
     result = commit(joint_shadow.control, key, action, getattr(body, "member", None), expected=body.version)
-    return receipt(key, {"outcome": result["outcome"]})
+    return receipt(key, result)
 
 
-@router.post("/joint-release", **operation("jointRelease", "control", response_model=Receipt))
+@router.post("/joint-release", **operation("jointRelease", "control", response_model=ControlReceipt))
 def release(body: Observed):
     return control(body, "release")
 
 
-@router.post("/joint-pause", **operation("jointPause", "control", response_model=Receipt))
+@router.post("/joint-pause", **operation("jointPause", "control", response_model=ControlReceipt))
 def pause(body: MemberControl):
     return control(body, "pause")
 
 
-@router.post("/joint-resume", **operation("jointResume", "control", response_model=Receipt))
+@router.post("/joint-resume", **operation("jointResume", "control", response_model=ControlReceipt))
 def resume(body: MemberControl):
     return control(body, "resume")
 
@@ -301,11 +311,11 @@ def subscription(body, enabled):
     return receipt(key, commit(joint_forward.subscribe, key, enabled, expected=body.version, receipt=True))
 
 
-@router.post("/joint-supervise", **operation("jointSupervise", "control", response_model=ForwardReceipt))
+@router.post("/joint-supervise", **operation("jointSupervise", "control", response_model=ControlReceipt))
 def supervise(body: Observed):
     return subscription(body, True)
 
 
-@router.post("/joint-unsupervise", **operation("jointUnsupervise", "control", response_model=ForwardReceipt))
+@router.post("/joint-unsupervise", **operation("jointUnsupervise", "control", response_model=ControlReceipt))
 def unsupervise(body: Observed):
     return subscription(body, False)

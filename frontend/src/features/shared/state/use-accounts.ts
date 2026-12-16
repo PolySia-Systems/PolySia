@@ -24,6 +24,7 @@ export function useStart(active: boolean) {
   const drafts = useQuery({ ...workspaceQuery, select: (w) => w.drafts })
   const [proposal, set] = useState<api.Start>()
   const [pending, retain] = useState<api.Start>()
+  const [retryable, allowRetry] = useState(false)
   const [status, show] = useState("")
   const [found, remember] = useState<string>()
   useProtect(!!pending)
@@ -40,17 +41,22 @@ export function useStart(active: boolean) {
   const commit = useAction(
     async ({ intent, dispatch }: { intent: api.Start; dispatch: boolean }) => {
       const id = intent.request.shared_account_id
+      if (pending && (intent !== pending || (dispatch && !retryable))) return
+      allowRetry(false)
       show(dispatch ? "Starting this simulation…" : "Checking this account…")
       retain(intent)
       let result = "Reply unavailable."
+      let current
       if (dispatch) {
         try {
+          const receipt = await api.start(intent)
+          current = receipt.current
           result =
-            (await api.start(intent)) === "committed"
+            receipt.outcome === "committed"
               ? "Creation committed."
               : "Existing simulation returned."
         } catch (e) {
-          if (refused(e)) {
+          if (!pending && refused(e)) {
             retain(undefined)
             set(undefined)
             show(e instanceof Error ? e.message : "Request refused.")
@@ -59,7 +65,7 @@ export function useStart(active: boolean) {
         }
       }
       try {
-        const data = await api.account(id, undefined, intent)
+        const data = current ?? (await api.account(id, undefined, intent))
         client.setQueryData(["jointReport", id], data)
         void client.invalidateQueries({ queryKey: ["jointList"] })
         remember(id)
@@ -69,8 +75,13 @@ export function useStart(active: boolean) {
             " Verified the frozen account. Current controls are separate." +
             (result === "Reply unavailable." ? " The creating request is unknown." : "")
         )
-      } catch {
-        show("Current account unverified. Keep this ID and check again before another start.")
+      } catch (error) {
+        allowRetry(api.absent(error))
+        show(
+          api.absent(error)
+            ? "No account found yet. The original request could still arrive. Check again or resend only these terms."
+            : "Current account unverified. Keep this ID and check again before another start."
+        )
       }
     }
   )
@@ -78,6 +89,7 @@ export function useStart(active: boolean) {
     drafts,
     proposal,
     pending,
+    retryable,
     status,
     found,
     review,
@@ -119,12 +131,13 @@ export function usePeriod(run: api.Account, dates?: { from: string; through: str
   return { query, data: useVerifiedReport(id, query.data) }
 }
 export function useStepHistory() {
-  const [unconfirmed, set] = useState<Record<string, api.Step>>({})
+  const [unconfirmed, set] = useState<Record<string, api.Step & { retryable?: boolean }>>({})
   useProtect(Object.keys(unconfirmed).length > 0)
   return {
     activity: useControlActivity(),
     unconfirmed,
-    retain: (step: api.Step) => set((old) => ({ ...old, [step.shared_account_id]: step })),
+    retain: (step: api.Step, retryable = false) =>
+      set((old) => ({ ...old, [step.shared_account_id]: { ...step, retryable } })),
     settle: (step: api.Step) =>
       set((old) => {
         if (old[step.shared_account_id]?.step_id !== step.step_id) return old
@@ -144,10 +157,12 @@ export function useCommands(run: api.Account, steps: Steps, blocked: boolean) {
   const pending = steps.unconfirmed[id]
   const current = useControlResult(steps.activity, id, blocked)
   const slots = useQuery({ ...readers, enabled: review?.action === "supervise" })
-  async function inspect() {
-    await client.cancelQueries({ queryKey: ["jointReport", id] })
-    const data = await api.account(id)
-    client.setQueryData(["jointReport", id], data)
+  async function inspect(snapshot?: api.Account | null) {
+    const queryKey = ["jointReport", id]
+    await client.cancelQueries({ queryKey })
+    const data =
+      snapshot && client.getQueryData(queryKey) === run ? snapshot : await api.account(id)
+    client.setQueryData(queryKey, data)
     return data
   }
   const commit = useAction(async (input: Action) => {
@@ -159,11 +174,10 @@ export function useCommands(run: api.Account, steps: Steps, blocked: boolean) {
       [input.action, input.member].filter(Boolean).join(" · ")
     )
     let status = ""
+    let receipt
     try {
-      status =
-        (await api.control(run, input.action, input.member)) === "committed"
-          ? "Change committed."
-          : "No change needed."
+      receipt = await api.control(run, input.action, input.member)
+      status = receipt.outcome === "committed" ? "Change committed." : "No change needed."
     } catch (e) {
       status =
         refused(e) && e instanceof Error
@@ -172,27 +186,48 @@ export function useCommands(run: api.Account, steps: Steps, blocked: boolean) {
     }
     void client.invalidateQueries({ queryKey: readers.queryKey })
     try {
-      await inspect()
-      finish(status + " Current account checked.")
+      const data = await inspect(receipt?.current)
+      if (receipt) {
+        try {
+          api.checkResult(receipt, data)
+        } catch {
+          finish("Outcome unknown. The reported effect conflicts with this account.")
+          return
+        }
+      }
+      finish(
+        status +
+          (receipt && receipt.version !== data.version
+            ? " The current account has changed since this result."
+            : " Current account checked.")
+      )
     } catch {
       finish(status + " Readback failed. Verify the current account before continuing.")
       void client.invalidateQueries({ queryKey: ["jointReport", id] })
     }
   })
-  const step = useAction(async (input?: api.Step) => {
-    const command = input ?? {
-      shared_account_id: id,
-      version: run.version,
-      step_id: crypto.randomUUID(),
-    }
+  const step = useAction(async (mode: "check" | "retry" | undefined) => {
+    if (
+      (mode && !pending) ||
+      (!mode && pending) ||
+      (mode === "retry" && (!pending.retryable || pending.version !== run.version || blocked))
+    )
+      return
+    const command: api.Step = pending
+      ? { shared_account_id: id, version: pending.version, step_id: pending.step_id }
+      : {
+          shared_account_id: id,
+          version: run.version,
+          step_id: crypto.randomUUID(),
+        }
     steps.retain(command)
-    show(input ? "Checking journal…" : "Waiting for one decision…")
+    show(mode === "check" ? "Checking journal…" : "Waiting for one decision…")
     let receipt
-    if (!input) {
+    if (mode !== "check") {
       try {
         receipt = await api.step(command)
       } catch (e) {
-        if (refused(e)) {
+        if (!pending && refused(e)) {
           steps.settle(command)
           show(e instanceof Error ? e.message : "Step refused.")
           void client.invalidateQueries({ queryKey: ["jointReport", id] })
@@ -214,6 +249,18 @@ export function useCommands(run: api.Account, steps: Steps, blocked: boolean) {
       if (receipt?.outcome === "unchanged" && data.finished) {
         steps.settle(command)
         show("Replay finished. No additional decision.")
+        return
+      }
+      if (
+        !receipt &&
+        data.version === command.version &&
+        !data.finished &&
+        !data.state.journal.some((r) => "step_id" in r && r.step_id === command.step_id)
+      ) {
+        steps.retain(command, true)
+        show(
+          "Step not found yet. The original request could still arrive. Check again or resend this step."
+        )
         return
       }
     } catch {

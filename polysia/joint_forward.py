@@ -85,9 +85,17 @@ def subscribe(run, enabled, expected=None, *, receipt=False):
         _, cfg, state = ledger._read(db, run, lock=True)
         if cfg["mode"] != "joint_shadow_forward":
             raise ValueError("Only a public forward account can be supervised.")
-        ledger.check_view(ledger.state_version(db, run, state), expected)
+        before = ledger.state_version(db, run, state)
+        ledger.check_view(before, expected)
+
+        def result():
+            if not receipt:
+                return state
+            action = "supervise" if enabled else "unsupervise"
+            return ledger.control_receipt(db, run, state, before, action)
+
         if state["supervised"] == enabled:
-            return {"outcome": "unchanged"} if receipt else state
+            return result()
         if enabled:
             if state["restore_hold"]:
                 raise ValueError("Release the inspected restore hold before starting observation.")
@@ -100,7 +108,7 @@ def subscribe(run, enabled, expected=None, *, receipt=False):
         state.update(supervised=enabled, generation=state["generation"] + 1, poll_token=None, last_attempt_ms=None)
         state["controls"].append(dict(action="supervise" if enabled else "unsupervise", clock_ms=when))
         ledger._save(db, run, state)
-    return {"outcome": "committed"} if receipt else state
+        return result()
 
 
 def holdings(cfg, state, leader):
