@@ -20,6 +20,7 @@ def seed():
                       (FIRST, SECOND)).fetchone()[0]:
             raise RuntimeError("Use a fresh exercise.")
     shared_evidence()
+    partial_evidence()
     settlement_evidence()
     save_selection(dict(name="Atlas", address=LEADER))
     draft = dict(id=FIRST, revision=0, address=LEADER, name="Harbor",
@@ -180,3 +181,47 @@ def shared_evidence():
         rows = report["state"]["journal"]
         assert [r["financial_effect"] for r in rows] == ["reserve", "match"] * 2
         assert [r["order"]["asset"] for r in rows if "order" in r] == ["8020", "8021"]
+
+
+def partial_evidence():
+    """A public-reader fixture. Keep polling off after the single controlled observation."""
+    from decimal import Decimal
+    from uuid import UUID
+    from tests.research_fixture import reviewed
+    from tests.test_joint_forward import trade
+    from polysia import joint_forward, joint_shadow
+
+    if not database_enabled("POLYSIA_SHADOW_TEST_DB"):
+        raise RuntimeError("Require isolated nontrading QA.")
+    account = UUID("9a0a9c11-30ba-426f-8fd9-2424b6c50003")
+    leader = "0x" + "e03b" * 10
+    save_selection(dict(name="Breakwater", address=leader))
+    members = []
+    for n in range(2):
+        key = f"78f23215-80e1-4ad3-9bc5-b17b5d99461{n}"
+        save_draft(dict(id=key, revision=0, address=leader, name="Breakwater", budget_usd="10.00",
+                        entry_usd="5.00", policy="exit_on_later_sale"))
+        members.append((key, 1))
+    event = trade(42, "BUY", leader, CLOCK + 10_001, "5", "8090")
+    event["price"] = event["book"]["ask"] = "0.39"
+
+    async def read(*_):
+        return [event], False, event["received_ms"], {}
+
+    with patch.object(joint_forward, "now_ms", return_value=CLOCK) as clock, \
+            patch.object(shadow_store, "now_ms", return_value=CLOCK), \
+            patch("polysia.shadow_public.fetch", side_effect=read):
+        reviewed(joint_forward.create, account, members, "10.00", "10.00")
+        generation = joint_forward.subscribe(account, True)["generation"]
+        try:
+            for key, _ in members:
+                joint_shadow.control(account, "resume", key)
+            clock.return_value = event["received_ms"]
+            joint_forward.poll(account, generation)
+        finally:
+            joint_forward.subscribe(account, False)
+    state = joint_shadow.report(account)["state"]
+    buy, = (r for r in state["journal"] if r["financial_effect"] == "match")
+    assert buy["order"]["size"] == "12.69" and buy["result"]["status"] == "CANCELED"
+    assert Decimal(state["cash_usd"]) == Decimal("8.030500")
+    assert Decimal(state["fees_usd"]) == Decimal("0.019500")

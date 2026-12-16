@@ -77,8 +77,11 @@ def listing(fields):
         args.extend([started, started, key])
     where = " WHERE " + " AND ".join(conditions) if conditions else ""
     with connect() as db:
-        rows = db.execute("SELECT id,config->'members',(request->>'start_ms')::bigint,config->>'mode' "
-                          "FROM shadow_shared_accounts" + where + " ORDER BY (request->>'start_ms')::bigint DESC,id ASC LIMIT %s",
+        rows = db.execute("SELECT id,config->'members',(request->>'start_ms')::bigint,config->>'mode', "
+                          "(SELECT jsonb_object_agg(key, value->'paused') FROM jsonb_each(state->'members')), "
+                          "state->'supervised', state->'restore_hold' FROM shadow_shared_accounts" + where + " ORDER BY (request->>'start_ms')::bigint DESC,id ASC LIMIT %s",
                           [*args, RUN_PAGE_SIZE + 1]).fetchall()
-    page = [dict(id=str(key), members=members, start_ms=start, mode=mode) for key, members, start, mode in rows[:RUN_PAGE_SIZE]]
+    page = [dict(id=str(key), members=members, start_ms=start, mode=mode, paused=paused,
+                 supervised=supervised, restore_hold=hold)
+            for key, members, start, mode, paused, supervised, hold in rows[:RUN_PAGE_SIZE]]
     return {"accounts":page, "next_cursor":f"{page[-1]['start_ms']}:{page[-1]['id']}" if len(rows) > RUN_PAGE_SIZE else None}

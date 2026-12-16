@@ -5818,16 +5818,44 @@
             "title": "Mode",
             "type": "string"
           },
+          "paused": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Paused",
+            "type": "object"
+          },
+          "restore_hold": {
+            "title": "Restore Hold",
+            "type": "boolean"
+          },
           "start_ms": {
             "title": "Start Ms",
             "type": "integer"
+          },
+          "supervised": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supervised"
           }
         },
         "required": [
           "id",
           "mode",
           "members",
-          "start_ms"
+          "start_ms",
+          "paused",
+          "supervised",
+          "restore_hold"
         ],
         "title": "Summary",
         "type": "object"

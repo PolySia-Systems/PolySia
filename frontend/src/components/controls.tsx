@@ -45,7 +45,7 @@ export function ChoiceMenu<K extends string>({
       items={items}
       value={value || null}
       onValueChange={(key) => {
-        if (!disabled && key && !unavailable?.(key)) onChange(key)
+        if (!disabled && key && Object.hasOwn(options, key) && !unavailable?.(key)) onChange(key)
       }}
     >
       <SelectTrigger

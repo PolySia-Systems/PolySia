@@ -45,18 +45,15 @@ export function useStart(active: boolean) {
       const id = intent.request.shared_account_id
       if (pending && (intent !== pending || (dispatch && !retryable))) return
       allowRetry(false)
-      show(dispatch ? "Starting this simulation…" : "Checking this account…")
+      show(dispatch ? "Creating this simulation…" : "Checking this account…")
       retain(intent)
-      let result = "Reply unavailable."
+      let outcome: "committed" | "existing" | undefined
       let current
       if (dispatch) {
         try {
           const receipt = await api.start(intent)
           current = receipt.current
-          result =
-            receipt.outcome === "committed"
-              ? "Creation committed."
-              : "Existing simulation returned."
+          outcome = receipt.outcome === "committed" ? "committed" : "existing"
         } catch (e) {
           if (!pending && refused(e)) {
             retain(undefined)
@@ -72,10 +69,23 @@ export function useStart(active: boolean) {
         void client.invalidateQueries({ queryKey: ["jointList"] })
         remember(id)
         retain(undefined)
+        const off =
+          "supervised" in data.state &&
+          !data.state.supervised &&
+          !data.state.restore_hold &&
+          Object.values(data.state.members).every((member) => member.paused)
+        const result =
+          outcome === "committed"
+            ? "Created"
+            : outcome === "existing"
+              ? "Existing simulation returned"
+              : "Simulation found"
         show(
           result +
-            " Verified the frozen account. Current controls are separate." +
-            (result === "Reply unavailable." ? " The creating request is unknown." : "")
+            (off
+              ? " · Monitoring off · Both entries paused. Open the account to start monitoring."
+              : ". Verified the frozen account. Current controls are separate.") +
+            (!outcome ? " The creating request is unknown." : "")
         )
       } catch (error) {
         allowRetry(api.absent(error))

@@ -29,9 +29,13 @@
 | A18 | Execution continuity | M0 and every meaningful handoff | partial | Previously exercised fresh-context continuation and recovery apply to their recorded revisions. Independently exercise the new canonical path on the applicable candidate. |
 | A19 | Trusted acceptance and input boundaries | M0 harness; financial effect boundary before M4 | partial | Provider text remained outside authority in controlled checks; protected GitHub check and owner scope. Private consent and funded action remain separate gates. |
 
+## Upgrade and qualification
+
+[Current assignment](project-state.md#current-source-and-continuation). 03A.1 (A02–05, A13–16) requires Linux wheel and image qualification, scoped public reads, reconciled matching, depth and restart. 03A.2–3 (Q01, A10) require shared interaction ownership, accurate decisions, recovery, installed and human verification. B04.1–4 (G00, Q01–02, A01–19) require a removable consumer, independent continuation, operator and device exercises, held recovery and integrated proof. The Shared directory lacks permission and monitoring state for distinguishing same-name members. Extend the existing bounded jointList projection and generated response with member pauses, supervision and restore hold in one read. Keep authority in the versioned report and commands. No storage change. Check mixed modes, page boundaries and interrupted creation. The upgraded Linux core on the base sources passed 21 targeted PostgreSQL, period, SDK and wallet cases and the native depth regression. The new two-member case posted 8.030500 after five of 12.69 bought, then 10.109500 with 0.040500 fees on sale. A second member could not reuse the quote. Both 31-second late claims were skipped.
+
 ## Block 03
 
-[Current assignment and installed status](project-state.md#current-source-and-continuation). The following gates remain open until supported by exact evidence.
+[PR 60](https://github.com/PolySia-Systems/PolySia/pull/60) supersedes interim candidate statuses below. Integrated on the accepted tree. Preserve the stated limits of each observation.
 
 | Scope | Due observation and progress |
 | --- | --- |

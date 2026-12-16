@@ -8,7 +8,7 @@ import {
   utcBounds,
   type Interval,
 } from "@/domain/interval"
-import { verifiedRun } from "@/domain/run"
+import { verifiedRun, matchedSize } from "@/domain/run"
 import { exact } from "@/domain/strategy"
 import { identical } from "@/platform/transport/values"
 import { connected, policy, ReadError } from "@/platform/transport/client"
@@ -263,7 +263,8 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
         const asset = pending.asset
         const lot = state.lots[asset]
         if (!lot) throw conflict()
-        const units = evidence.result.fills.reduce((sum, fill) => sum + exact(fill.size), 0n)
+        const units = matchedSize(pending, evidence)
+        if (units === undefined) throw conflict()
         if (pending.side === "BUY") {
           if (
             holdings.has(asset) ||

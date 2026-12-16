@@ -48,7 +48,7 @@ services:
     networks: [signals]
   query:
     <<: *bounded
-    image: nginx:stable-alpine-slim@sha256:15f5fb02d6a2d69445635ec1c4caeb155bd536375b1fd23e7fd81cb472df081b
+    image: nginx:stable-alpine-slim@sha256:2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682
     user: "65534:65534"
     entrypoint: [nginx, -g, "daemon off;", -c, /etc/polysia-query.conf]
     mem_limit: 32m

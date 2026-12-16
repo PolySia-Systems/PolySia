@@ -1,4 +1,4 @@
-import { matchLabel, reservationLabel } from "@/domain/run"
+import { cashChange, matchLabel, reservationLabel } from "@/domain/run"
 import { ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Button } from "@/components/ui/button"
 import { ExactEvidence, useJournalWindow } from "@/financial/report"
@@ -10,7 +10,7 @@ import { useState } from "react"
 import { CircleSlash, ArrowDownLeft, CircleCheck, Eye, CircleDot } from "lucide-react"
 import type { Entry, Report } from "../state/use-report"
 
-function summary(row: Entry) {
+function summary(row: Entry, intents: Map<string, Report["intents"][number]["intent"]>) {
   switch (row.kind) {
     case "skipped":
       return {
@@ -24,16 +24,18 @@ function summary(row: Entry) {
         detail: formatDecimal(row.evidence.reserve) + " simulated USD",
         Icon: ArrowDownLeft,
       }
-    case "matched":
+    case "matched": {
+      const order = intents.get(row.evidence.intent_id)!
       return {
         label: "Order checked",
         detail:
-          matchLabel(row.evidence.result) +
+          matchLabel(row.evidence.result, order) +
           " · Cash after trade check " +
           formatDecimal(row.evidence.settled_cash_usd) +
           "\u00a0USD",
         Icon: CircleCheck,
       }
+    }
     case "settlement_disputed":
       return {
         label: "Payout disputed",
@@ -97,11 +99,16 @@ function summary(row: Entry) {
   }
 }
 
-function Evidence({ row, report }: { row: Entry; report: Report }) {
-  const intent =
-    row.kind === "matched"
-      ? report.intents.find((i) => i.intent.id === row.evidence.intent_id)?.intent
-      : undefined
+function Evidence({
+  row,
+  report,
+  intents,
+}: {
+  row: Entry
+  report: Report
+  intents: Map<string, Report["intents"][number]["intent"]>
+}) {
+  const intent = row.kind === "matched" ? intents.get(row.evidence.intent_id) : undefined
   const source =
     row.kind === "matched"
       ? intent?.source_id
@@ -117,7 +124,7 @@ function Evidence({ row, report }: { row: Entry; report: Report }) {
     <div className="grid gap-4 text-sm p-5 @max-[36rem]:p-4 wrap-anywhere">
       <div>
         <p className="text-caption font-medium text-primary mb-1">At decision · #{row.seq}</p>
-        <h2>{short ? "The next buy needed more cash" : summary(row).label}</h2>
+        <h2>{short ? "The next buy needed more cash" : summary(row, intents).label}</h2>
       </div>
       {short && (
         <dl className="grid gap-2 tabular-nums">
@@ -153,7 +160,12 @@ function Evidence({ row, report }: { row: Entry; report: Report }) {
       )}
       {row.kind === "matched" && (
         <div className="grid gap-1">
-          <strong>{matchLabel(row.evidence.result)}</strong>
+          {intent && (
+            <strong>
+              {matchLabel(row.evidence.result, intent)} · Cash change{" "}
+              {cashChange(intent.side, row.evidence)} simulated USD
+            </strong>
+          )}
           {intent && (
             <p>
               {intent.side} · Requested {intent.size} shares · Available at best price{" "}
@@ -222,6 +234,7 @@ function Evidence({ row, report }: { row: Entry; report: Report }) {
 }
 
 export function Journal({ report }: { report: Report }) {
+  const intents = new Map(report.intents.map(({ intent }) => [intent.id, intent]))
   const journal = report.journal
   const { rows, newest, earlier, latest } = useJournalWindow(journal, (row) => row.seq, true)
   const [selected, select] = useState<number | undefined>(
@@ -257,7 +270,7 @@ export function Journal({ report }: { report: Report }) {
       <div className="grid grid-cols-[1.4fr_1fr] @max-[49rem]:grid-cols-1 items-start gap-5">
         <Card as="ol" className="block divide-y overflow-clip min-w-0">
           {rows.map((r) => {
-            const { Icon, label, detail } = summary(r)
+            const { Icon, label, detail } = summary(r, intents)
             const active = r.seq === selected
             return (
               <li key={r.seq}>
@@ -292,7 +305,7 @@ export function Journal({ report }: { report: Report }) {
                 </ToggleGroupItem>
                 {active && (
                   <div className="@min-[49rem]:hidden">
-                    <Evidence report={report} row={r} />
+                    <Evidence intents={intents} report={report} row={r} />
                   </div>
                 )}
               </li>
@@ -308,7 +321,7 @@ export function Journal({ report }: { report: Report }) {
         </Card>
         <Card as="aside" className="min-w-0 @max-[49rem]:hidden self-start sticky top-4">
           {current ? (
-            <Evidence row={current} report={report} />
+            <Evidence intents={intents} row={current} report={report} />
           ) : (
             <p className="p-4">This record is no longer available.</p>
           )}

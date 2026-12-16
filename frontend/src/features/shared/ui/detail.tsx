@@ -1,3 +1,4 @@
+import { cashChange } from "@/domain/run"
 import { decisionLabel, memberLabel } from "../model/decision"
 import { WalletAddress } from "@/financial/identity"
 import { MetricValue } from "@/financial/values"
@@ -109,18 +110,21 @@ export function Detail({
   )
   const { lookup } = controls
   const label = (key: string) => memberLabel(key, config.members)
+  const lastMatch = state.journal.findLast((row) => row.financial_effect === "match")
   const selected = review?.member ? config.members[review.member] : undefined
   return (
     <div className="grid gap-5 text-sm wrap-anywhere">
-      <div className="flex items-start justify-between gap-3 flex-wrap">
-        <div>
-          <p className="text-primary mb-1">Simulation only · One shared pool</p>
-          <h1>{forward ? "Shared Forward" : "Recorded Replay"}</h1>
-          <p className="mt-2">Account {id}</p>
+      <div className="grid gap-1">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div>
+            <p className="text-primary mb-1">Shadow · One shared pool</p>
+            <h1>{forward ? "Shared Forward" : "Recorded Replay"}</h1>
+          </div>
+          <Button variant="outline" disabled={controls.busy} onClick={refresh}>
+            Refresh
+          </Button>
         </div>
-        <Button variant="outline" disabled={controls.busy} onClick={refresh}>
-          Refresh
-        </Button>
+        <p className="text-caption text-muted-foreground">Account {id}</p>
       </div>
       <Card as="section" className="p-5 flex-row flex-wrap gap-6 justify-between">
         <div>
@@ -156,11 +160,48 @@ export function Detail({
                 : "No poll on record"
               : "Simulated time · " + utc(state.clock_ms)}
           </p>
+          {forward && (
+            <p>
+              {Object.values(state.members).every((m) => m.paused)
+                ? "Both entries paused"
+                : "Entries enabled for " +
+                  Object.keys(state.members)
+                    .filter((key) => !state.members[key].paused)
+                    .map(label)
+                    .join(" and ")}
+            </p>
+          )}
           {"asset_cap_usd" in run.request && (
             <p>Per outcome · {formatDecimal(run.request.asset_cap_usd)} simulated USD</p>
           )}
         </div>
+        {forward && (
+          <div className="self-center">
+            <Button
+              variant="outline"
+              disabled={disabled || paused}
+              onClick={() => controls.open(state.supervised ? "unsupervise" : "supervise")}
+            >
+              {state.supervised ? "Stop supervised reading" : "Start supervised reading"}
+            </Button>
+          </div>
+        )}
       </Card>
+      {lastMatch?.financial_effect === "match" && (
+        <section className="border-s-2 border-primary ps-4 grid gap-1">
+          <p>
+            Last trade check · {config.members[lastMatch.member].name} · {label(lastMatch.member)} ·{" "}
+            {utc(lastMatch.booked_ms)}
+          </p>
+          <h2>{decisionLabel(lastMatch)}</h2>
+          <p>
+            Cash change {cashChange(lastMatch.order.side, lastMatch)} simulated USD ·{" "}
+            {formatDecimal(lastMatch.fee_usd)} USD fee included ·{" "}
+            {state.members[lastMatch.member].lots[lastMatch.order.asset]?.shares ?? "Unknown"}{" "}
+            shares held now
+          </p>
+        </section>
+      )}
       <Exposure risk={run.exposure} />
       {state.pending && (
         <div>
@@ -187,13 +228,6 @@ export function Detail({
       {forward ? (
         <div className="grid gap-2">
           <p>Check Operations for worker progress. Both members draw from the same cash.</p>
-          <Button
-            variant="outline"
-            disabled={disabled || paused}
-            onClick={() => controls.open(state.supervised ? "unsupervise" : "supervise")}
-          >
-            {state.supervised ? "Stop supervised reading" : "Start supervised reading"}
-          </Button>
           {"observation_coverage" in run && (
             <div className="grid gap-1">
               <p>
@@ -410,8 +444,9 @@ export function Detail({
               {"step_id" in row && row.step_id && <p>Recorded step {row.step_id}</p>}
               {row.financial_effect === "match" && (
                 <p>
-                  Gross {formatDecimal(row.gross_usd)} · Fee {formatDecimal(row.fee_usd)} · Cash
-                  after trade check {formatDecimal(row.cash_after_usd)}&nbsp;USD
+                  Cash change {cashChange(row.order.side, row)} simulated USD · Gross{" "}
+                  {formatDecimal(row.gross_usd)} · Fee {formatDecimal(row.fee_usd)} · Cash after
+                  trade check {formatDecimal(row.cash_after_usd)}&nbsp;USD
                 </p>
               )}
               {row.financial_effect === "reserve" && (

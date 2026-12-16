@@ -1637,7 +1637,7 @@ test("recorded and public starts retain their source on a narrow screen after in
     )
     await expect(button("Replay JSON")).toBeDisabled()
     await expect(page.getByRole("combobox", { name: "Member 1" })).toBeDisabled()
-    await button(forward ? "Start Forward" : "Start Replay").click()
+    await button(forward ? "Create simulation" : "Start Replay").click()
     await expect(page.getByText(/creating request is unknown/)).toBeVisible()
     await button("Open verified account").click()
     expect(writes).toHaveLength(1)
@@ -1792,9 +1792,9 @@ test("partial sale, disputed cash and limited coverage stay distinct from a quie
   const sold = page.getByRole("button", { name: /Order checked.*16\.732200/ })
   await sold.click()
   const record = page.getByRole("listitem").filter({ has: sold })
-  await expect(record.getByText(/Partially filled/).last()).toBeInViewport()
+  await expect(record.getByText(/2 of 10 sold · 8 canceled/).last()).toBeInViewport()
   for (const fact of [
-    "Partially filled",
+    "2 of 10 sold · 8 canceled",
     "SELL · Requested 10.00 shares",
     "Available at best price 2 shares",
     "Filled 2.00 shares at 0.3900 USD",

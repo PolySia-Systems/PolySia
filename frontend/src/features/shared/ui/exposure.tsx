@@ -64,7 +64,8 @@ export function Exposure({ risk }: { risk: Risk }) {
       {risk.unlinked.length > 0 && (
         <>
           <p>
-            Event overlap unknown for {risk.unlinked.length} outcomes. Event evidence is missing or
+            Event overlap unknown for {risk.unlinked.length}{" "}
+            {risk.unlinked.length === 1 ? "outcome" : "outcomes"}. Event evidence is missing or
             conflicting.
           </p>
           {risk.unlinked.map((row) => (

@@ -16,7 +16,7 @@ export function decisionLabel(row: Posting) {
     case "reserve":
       return reservationLabel(row.side)
     case "match":
-      return matchLabel(row.result)
+      return matchLabel(row.result, row.order)
     case "cancel":
       return "Unsent order canceled"
     case "return":

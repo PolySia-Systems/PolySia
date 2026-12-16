@@ -1,3 +1,4 @@
+import { shortAddress } from "@/domain/wallet"
 import { utc } from "@/platform/format/time"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
@@ -74,8 +75,8 @@ export default function Shared({
   const { text: reference, lookup, exactId: exact } = paging
   const list = useList(paging.cursor, active && !id)
   const matches = list.data?.accounts.filter((row) =>
-    [row.id, ...Object.values(row.members).map((member) => member.name)].some((value) =>
-      value.toLowerCase().includes(lookup)
+    [row.id, ...Object.values(row.members).flatMap((member) => [member.name, member.leader])].some(
+      (value) => value.toLowerCase().includes(lookup)
     )
   )
   const state = useStart(active && !id)
@@ -123,7 +124,7 @@ export default function Shared({
               }}
             >
               <label className="grow">
-                Shared account ID or name on this page
+                Shared account ID or name on this page · Wallet
                 <Input
                   required
                   autoComplete="off"
@@ -167,8 +168,23 @@ export default function Shared({
                     .map((m) => m.name + " r" + m.revision)
                     .join(" + ")}
                 </strong>
-                <span>{row.id}</span>
-                <span>{utc(row.start_ms)}</span>
+                <span>
+                  Shadow · {utc(row.start_ms)} ·{" "}
+                  {row.restore_hold
+                    ? "Restore hold"
+                    : row.supervised === null
+                      ? "Manual steps"
+                      : row.supervised
+                        ? "Monitoring requested"
+                        : "Monitoring off"}
+                </span>
+                {Object.entries(row.members).map(([key, member]) => (
+                  <span key={key}>
+                    <bdi>{shortAddress(member.leader)}</bdi> ·{" "}
+                    {row.paused[key] ? "Entries paused" : "Entries allowed"}
+                  </span>
+                ))}
+                <span className="text-caption text-muted-foreground">{row.id}</span>
               </Button>
             ))}
             <Pages

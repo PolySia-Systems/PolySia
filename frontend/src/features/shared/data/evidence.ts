@@ -13,6 +13,7 @@ import {
   flowFields,
   utcBounds,
 } from "@/domain/interval"
+import { matchedSize } from "@/domain/run"
 import { exact, scaled } from "@/domain/strategy"
 import { identical } from "@/platform/transport/values"
 
@@ -199,6 +200,7 @@ function postedByMember(run: Account, rows: Iterable<Posting>, lifetime = false)
     const part = members.get(row.member)
     if (!part) return
     if (row.financial_effect === "match") {
+      if (matchedSize(row.order, row) === undefined) return
       if (lifetime && cash() !== exact(row.cash_before_usd)) return
       total.match(row.order.side, row)
       part.match(row.order.side, row)

@@ -1,3 +1,4 @@
+import { shortAddress } from "@/domain/wallet"
 import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
 import { utc } from "@/platform/format/time"
@@ -30,7 +31,15 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
   const draftLabels = Object.fromEntries(
     drafts.map((d) => [
       d.id,
-      d.name + " · " + formatDecimal(d.entry_usd) + " USD · r" + d.revision + " · " + d.id,
+      d.name +
+        " · " +
+        shortAddress(d.address) +
+        " · " +
+        formatDecimal(d.entry_usd) +
+        " USD · r" +
+        d.revision +
+        " · " +
+        d.id,
     ])
   )
   const pair = chosen.map((id) => draftsById.get(id))
@@ -79,7 +88,7 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
   return (
     <section className="grid gap-4 text-sm min-w-0">
       <h2 id="shared-start" tabIndex={-1}>
-        Start a shared simulation
+        Create a shared simulation
       </h2>
       <p>
         Two saved drafts draw from one pool of simulated USD. Separate independent runs are
@@ -296,7 +305,7 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
                 }
                 onClick={() => s.commit.run({ intent: reviewed, dispatch: !s.pending })}
               >
-                {s.pending ? "Check account" : "Start " + (forward ? "Forward" : "Replay")}
+                {s.pending ? "Check account" : forward ? "Create simulation" : "Start Replay"}
               </Button>
             )}
             {s.pending && s.retryable && (

@@ -1,6 +1,7 @@
 import rules from "@/generated/entry.json"
 import type { EntryCapacityV1Schema, Match, RunResponse } from "@/generated/api/types.gen"
-import { exact } from "./strategy"
+import { validFee } from "./decision"
+import { exact, unit } from "./strategy"
 import { consistentSpendable } from "./interval"
 
 export function verifiedCapacity(
@@ -62,9 +63,66 @@ export function verifiedRun(run: RunResponse, lifetimeIntents?: number) {
   )
 }
 
-export function matchLabel(result: Match) {
-  if (result.status === "FILLED") return "Filled"
-  return result.fills.length ? "Partially filled · remainder canceled" : "Canceled without a fill"
+type Request = { side: "BUY" | "SELL"; size: string; limit: string }
+type Execution = { result: Match; fee_usd: string; gross_usd: string }
+
+export function matchedSize(order: Request, row: Execution) {
+  const ids = new Set<string>()
+  let filled = 0n
+  let value = 0n
+  const limit = exact(order.limit)
+  for (const fill of row.result.fills) {
+    const price = exact(fill.price)
+    const size = exact(fill.size)
+    if (
+      ids.has(fill.trade_id) ||
+      !size ||
+      !price ||
+      (order.side === "BUY" ? price > limit : price < limit)
+    )
+      return
+    ids.add(fill.trade_id)
+    filled += size
+    value += price * size
+  }
+  const requested = exact(order.size)
+  const gross = exact(row.gross_usd)
+  if (
+    filled > requested ||
+    (filled === requested) !== (row.result.status === "FILLED") ||
+    value !== gross * unit ||
+    !validFee(gross, exact(row.fee_usd))
+  )
+    return
+  return filled
+}
+
+function decimal(amount: bigint) {
+  const fraction = (amount % unit).toString().padStart(18, "0").replace(/0+$/, "")
+  return String(amount / unit) + (fraction ? "." + fraction : "")
+}
+
+export function matchLabel(result: Match, order: Request) {
+  const size = result.fills.reduce((sum, fill) => sum + exact(fill.size), 0n)
+  const action = order.side === "BUY" ? "bought" : "sold"
+  if (result.status === "FILLED") return "Filled · " + decimal(size) + " " + action
+  if (!size) return "Canceled without a fill · No cash moved"
+  return (
+    decimal(size) +
+    " of " +
+    decimal(exact(order.size)) +
+    " " +
+    action +
+    " · " +
+    decimal(exact(order.size) - size) +
+    " canceled"
+  )
+}
+
+export function cashChange(side: Request["side"], row: Execution) {
+  const gross = exact(row.gross_usd)
+  const amount = (side === "BUY" ? -gross : gross) - exact(row.fee_usd)
+  return (amount < 0n ? "−" : amount > 0n ? "+" : "") + decimal(amount < 0n ? -amount : amount)
 }
 
 export function reservationLabel(side: "BUY" | "SELL") {
