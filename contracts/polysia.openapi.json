@@ -8921,6 +8921,16 @@
             "title": "Id",
             "type": "string"
           },
+          "interrupted": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Interrupted",
+            "type": "object"
+          },
           "members": {
             "additionalProperties": {
               "$ref": "#/components/schemas/Member"

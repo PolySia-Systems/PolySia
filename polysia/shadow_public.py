@@ -36,6 +36,43 @@ class ActivityUnavailable(RuntimeError):
         self.resolutions = resolutions
 
 
+def continuity(holder, previous, received, issue):
+    """Advance the read cutoff only. A network fault can never change a permission."""
+    within = (0 <= received - previous <= MAX_DELAY_MS and
+              received >= holder.get("interrupted_ms", previous))
+    if within and issue in ("TimeoutError", "ConnectionError", "ConnectionLostError", "TransportError",
+                            "PublicQuotaExhausted", "RateLimitError"):
+        holder.setdefault("interrupted_ms", received)
+        return "interrupted"
+    interrupted = holder.pop("interrupted_ms", None)
+    if issue or not within:
+        return "gap"
+    if interrupted:
+        holder["recovered_ms"] = received
+        return "recovered"
+    return "continuous"
+
+
+def record_continuity(run_id, generation, previous, received, issue=None, resolutions=None):
+    """Keep transient holds distinct from completed coverage, even across a restart."""
+    with connect() as db:
+        _, current = read(db, run_id, locked=True)
+        check_generation(current, generation)
+        interrupted = current.get("interrupted_ms")
+        status = continuity(current, previous, received, issue)
+        changed = interrupted != current.get("interrupted_ms")
+        updated = resolutions is not None and resolutions != current.get("latest_resolution_evidence")
+        if changed or updated:
+            evidence = dict(status=status, previous_ms=previous)
+            if updated:
+                evidence["resolutions"] = current["latest_resolution_evidence"] = resolutions
+            if status == "interrupted":
+                cancel_unsent(db, run_id, current, "public coverage interrupted", received)
+            append(db, run_id, "public_continuity", received, evidence)
+            save(db, run_id, current)
+        return status
+
+
 async def activity_rows(client, cfg, floor_ms, lots):
     async with asyncio.timeout(16):
         page, arrival = await public_books.public_read(client, "list_activity", user=cfg["leader"], sort_direction="DESC",
@@ -257,14 +294,20 @@ def poll_owned(guard, run_id, generation, cfg, state):
         cfg, state = read(guard, run_id)
         check_generation(state, generation)
     floor = max(state["floor_ms"], (state["last_poll_ms"] or cfg["start_ms"]) - MAX_DELAY_MS)
-    if now_ms() - max(state["last_poll_ms"] or 0, state["floor_ms"]) > MAX_DELAY_MS and not state["gap"]:
-        control(run_id, "gap", generation=generation, reason="more than 30 seconds between observations")
+    previous = max(state["last_poll_ms"] or 0, state["floor_ms"])
+    if not 0 <= now_ms() - previous <= MAX_DELAY_MS and not state["gap"]:
+        control(run_id, "gap", generation=generation, reason="missing or reversed observation clock")
+        state["gap"] = True
     try:
         rows, clipped, done, resolutions = protected_read(fetch(cfg, floor, state["lots"]))
     except Exception as exc:
         partial = isinstance(exc, ActivityUnavailable)
-        reason = "public read failed: " + (str(exc) if partial else type(exc).__name__)
-        control(run_id, "gap", generation=generation, reason=reason)
+        issue = str(exc) if partial else type(exc).__name__
+        result = record_continuity(run_id, generation, previous,
+                                   exc.received if partial else now_ms(), issue,
+                                   exc.resolutions if partial else None)
+        if result == "gap" and not state["gap"]:
+            control(run_id, "gap", generation=generation, reason="public read failed: " + issue)
         if partial:
             hold_conflicting_payouts(run_id, exc.rows, generation, exc.received, exc.resolutions)
             for event in exc.rows:
@@ -274,14 +317,16 @@ def poll_owned(guard, run_id, generation, cfg, state):
             check_generation(current, generation)
             when = now_ms()
             settle_due(db, run_id, current, when)
-            if partial:
-                current["latest_resolution_evidence"] = exc.resolutions
             save(db, run_id, current)
+        if result == "interrupted":
+            raise RuntimeError("Public read interrupted. Check continuity at the next poll.") from exc
         raise RuntimeError("Public read failed. Inspect the run and resume from a fresh cutoff.") from exc
     hold_conflicting_payouts(run_id, rows, generation, done, resolutions)
-    if clipped:
+    result = record_continuity(run_id, generation, previous, done, "clipped" if clipped else None)
+    if result == "gap" and not state["gap"]:
         control(run_id, "gap", generation=generation,
-                reason=f"activity continuation remains after one page (limit {ACTIVITY_PAGE_SIZE})")
+                reason=f"activity continuation remains after one page (limit {ACTIVITY_PAGE_SIZE})"
+                if clipped else "missing or reversed observation clock")
     if state["pending"] and cfg["policy"] == EXIT_ON_LATER_SALE:
         reconcile_interrupted(run_id, generation, rows, done)
     outcomes = []

@@ -386,6 +386,59 @@ class ShadowCycle(unittest.TestCase):
                 subscribe(run, False)
         self.assertEqual(shadow_worker.subscriptions(), [])
 
+    def test_timeout_recovers_without_replaying_missed_buys_or_clearing_a_pause(self):
+        from polysia.shadow_public import poll
+        start = now_ms()
+        with foundation.connect() as db:
+            run = create(db,leader=LEADER,budget=Decimal("25"),entry=Decimal("4.04"),
+                         policy="hold_to_resolution",source="public",start_ms=start)
+        def attempt(delta, rows=(), *, error=None, clipped=False):
+            when = start+delta
+            with patch("polysia.shadow_cycle.now_ms",return_value=when), patch(
+                    "polysia.shadow_public.now_ms",return_value=when), patch(
+                    "polysia.shadow_public.fetch",side_effect=error,return_value=(rows,clipped,when,{})):
+                if error:
+                    with self.assertRaises(RuntimeError):
+                        poll(run)
+                else:
+                    return poll(run)
+        attempt(1)
+        attempt(10000,error=TimeoutError())
+        paused = report(run)["state"]
+        self.assertFalse(paused["gap"] or paused["paused"])
+        self.assertEqual(paused["interrupted_ms"],start+10000)
+        capacity = report(run)["entry_capacity"]
+        self.assertEqual((capacity["hold"], capacity["full_allowance_entries"]), ("interrupted", 0))
+        def buy(ref,delta):
+            return event(ref,offset=start+delta-START,transaction="0x"+"1"*63+ref,asset="12")
+        attempt(20000,[buy("1",20000)])
+        self.assertFalse(report(run,export=True)["intents"])
+        self.assertNotIn("interrupted_ms",report(run)["state"])
+        future = buy("3", 25000)
+        future["source_ms"] = future["received_ms"] + 33
+        self.assertIn("outside", attempt(25000, [future])["decisions"][0])
+        self.assertFalse(report(run, export=True)["intents"])
+        attempt(30000, [buy("2", 30000)])
+        recovered = report(run, export=True)
+        self.assertEqual(len(recovered["intents"]), 1)
+        self.assertEqual(recovered["state"]["recovered_ms"], start+20000)
+        self.assertEqual([r["evidence"]["status"] for r in recovered["journal"]
+                          if r["kind"] == "public_continuity"], ["interrupted", "recovered"])
+        self.assertEqual(recovered["observation_coverage"]["public_polls"]["completed"], 4)
+        attempt(40000,error=ConnectionError())
+        with patch("polysia.shadow_cycle.now_ms",return_value=start+41000):
+            control(run,"pause")
+        attempt(50000)
+        self.assertTrue(report(run)["state"]["paused"])
+        self.assertFalse(report(run)["state"]["gap"])
+        attempt(60000,error=TimeoutError())
+        attempt(70000,clipped=True)
+        attempt(80000)
+        held = report(run, export=True)
+        self.assertTrue(held["state"]["gap"])
+        self.assertNotIn("interrupted_ms", held["state"])
+        self.assertEqual(held["observation_coverage"]["gap_declarations"], 1)
+
     def test_public_poll_releases_ownership_after_success_and_provider_failure(self):
         from polysia.shadow_public import poll
         with foundation.connect() as db:

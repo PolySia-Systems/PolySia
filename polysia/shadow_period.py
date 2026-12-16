@@ -25,7 +25,7 @@ def bounds(first, last):
 # Explicit non-postings. An unfamiliar journal kind might change the account and
 # must remain visible as an unsupported reconciliation, including a future correction.
 NON_POSTINGS = (
-    "observed", "skipped", "public_poll", "pause", "resume", "gap", "conflicting_identity",
+    "observed", "skipped", "public_poll", "public_continuity", "pause", "resume", "gap", "conflicting_identity",
     "subscription_started", "subscription_stopped", "restored_paused", "observation_capacity", "copy_result_truncated",
 )
 

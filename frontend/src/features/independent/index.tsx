@@ -11,6 +11,7 @@ import { ArrowLeft, ArrowRight, RefreshCw, Radio } from "lucide-react"
 import {
   ExportReport,
   OfflineReport,
+  ReadInterruption,
   ExactEvidence,
   PeriodForm,
   Coverage,
@@ -99,8 +100,13 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
                 {r.name} · {r.source === "public" ? "Public reading" : "Recorded"}
               </strong>
               <span className="text-sm">
-                {r.paused ? "Entries paused" : "Entries enabled"} {r.gap ? " · Coverage gap" : ""} ·
-                Started {utc(r.started_ms)}
+                {r.paused
+                  ? "Entries paused"
+                  : r.gap || r.interrupted_ms !== undefined
+                    ? "Entries held"
+                    : "Entries enabled"}
+                {r.interrupted_ms !== undefined && " · Read interrupted"}{" "}
+                {r.gap ? " · Coverage gap" : ""} · Started {utc(r.started_ms)}
               </span>
               <bdi className="text-caption text-muted-foreground">Run {r.id}</bdi>
             </span>
@@ -275,8 +281,12 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
                 : "Monitoring off"}
           </p>
           <p className="mt-1 text-muted-foreground">
-            {state.paused ? "Entries paused" : "Entries enabled"} ·{" "}
-            {state.last_poll_ms ? "Last poll " + utc(state.last_poll_ms) : "No poll on record"}
+            {state.paused
+              ? "Entries paused"
+              : state.interrupted_ms || state.gap
+                ? "Entries held"
+                : "Entries enabled"}{" "}
+            · {state.last_poll_ms ? "Last poll " + utc(state.last_poll_ms) : "No poll on record"}
           </p>
         </div>
       </Card>
@@ -286,6 +296,9 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
           run={report}
           blocked={historical || !!all.error || all.isFetching || all.isPaused}
         />
+      )}
+      {state.interrupted_ms !== undefined && (
+        <ReadInterruption since={state.interrupted_ms} monitoring={state.supervised} />
       )}
       {state.gap && <Alert>Observation gap. Check the journal before relying on coverage.</Alert>}
       {"period" in report && (

@@ -24,6 +24,24 @@
                   {
                     "type": "object",
                     "properties": {
+                      "kind": {"const": "public_continuity"},
+                      "occurred_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+                      "evidence": {
+                        "type": "object",
+                        "properties": {
+                          "status": {"enum": ["interrupted", "recovered", "gap"]},
+                          "previous_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+                          "resolutions": {"$ref": "shadow-evidence.schema.json#/$defs/Resolutions"}
+                        },
+                        "required": ["status", "previous_ms"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": ["kind", "occurred_ms", "evidence"]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
                       "kind": {"const": "public_poll"},
                       "occurred_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
                       "evidence": {

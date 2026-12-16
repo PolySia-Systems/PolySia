@@ -53,6 +53,7 @@ def read_page(cursor=None):
 def summary(run_id, config, state):
     return {"id":str(run_id), "name":(config.get("draft") or {}).get("name") or "Replay",
             "source":config["source"], "leader":config["leader"], "paused":state["paused"],
+            **({"interrupted_ms":state["interrupted_ms"]} if "interrupted_ms" in state else {}),
             "gap":state["gap"], "started_ms":config["start_ms"], "last_poll_ms":state["last_poll_ms"]}
 
 

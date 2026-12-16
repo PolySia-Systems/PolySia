@@ -205,7 +205,12 @@ export default function Shared({
                 {Object.entries(row.members).map(([key, member]) => (
                   <span key={key}>
                     {memberLabel(key, row.members)} · <bdi>{shortAddress(member.leader)}</bdi> ·{" "}
-                    {row.paused[key] ? "Entries paused" : "Entries allowed"}
+                    {row.paused[key]
+                      ? "Entries paused"
+                      : row.interrupted?.[key] !== undefined
+                        ? "Entries held"
+                        : "Entries allowed"}
+                    {row.interrupted?.[key] !== undefined && " · Read interrupted"}
                   </span>
                 ))}
                 <span className="text-caption text-muted-foreground">{row.id}</span>

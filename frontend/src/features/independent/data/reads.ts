@@ -167,6 +167,8 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
     lastGap: JournalRow | undefined
   let pending: Extract<JournalRow, { kind: "approved" }>["evidence"] | undefined
   let poll: Extract<JournalRow, { kind: "public_poll" }> | undefined
+  let interrupted: number | undefined, recovered: number | undefined
+  let resolutions: typeof state.latest_resolution_evidence
   let approvals = 0,
     index = 0,
     generation = 0,
@@ -207,8 +209,26 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
     coverage.record(row)
     if (inWindow) intervalCoverage?.record(row)
     const flows = inWindow ? activity : period && when < period.start_ms ? opening : undefined
+    if (kind === "public_continuity") {
+      if (
+        config.source !== "public" ||
+        evidence.previous_ms !== Math.max(floor, poll?.occurred_ms ?? 0)
+      )
+        throw conflict()
+      if (evidence.status === "interrupted") interrupted ??= when
+      else {
+        if (evidence.status === "recovered") {
+          if (interrupted === undefined || when < interrupted) throw conflict()
+          recovered = when
+        }
+        interrupted = undefined
+      }
+      if (evidence.resolutions) resolutions = evidence.resolutions
+      continue
+    }
     if (kind === "public_poll") {
-      if (config.source !== "public") throw conflict()
+      if (config.source !== "public" || interrupted !== undefined) throw conflict()
+      resolutions = row.evidence.resolutions
       poll = row
       continue
     }
@@ -436,7 +456,9 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
     intentLimit !== !!state.intent_limit ||
     !identical(disputes, state.disputes ?? {}) ||
     (poll?.occurred_ms ?? null) !== state.last_poll_ms ||
-    !identical(poll?.evidence.resolutions, state.latest_resolution_evidence) ||
+    interrupted !== state.interrupted_ms ||
+    recovered !== state.recovered_ms ||
+    !identical(resolutions, state.latest_resolution_evidence) ||
     !matches(decision, snapshot.latest_decision) ||
     !matches(observation, snapshot.last_observation) ||
     !matches(lastGap, snapshot.last_gap)

@@ -6,6 +6,20 @@ import { useState, type ReactNode } from "react"
 import { Input } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { utc } from "@/platform/format/time"
+
+export function ReadInterruption({ since, monitoring }: { since: number; monitoring: boolean }) {
+  return (
+    <Alert>
+      Public read interrupted at {utc(since)}. New entries are held. Existing positions remain
+      exposed.
+      {monitoring
+        ? " The next monitoring poll checks coverage. Missed trades will not be copied."
+        : " Monitoring is off. Review coverage before restarting."}
+    </Alert>
+  )
+}
+
 export function OfflineReport() {
   return (
     <p role="status" className="font-medium">

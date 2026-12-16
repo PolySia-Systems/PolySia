@@ -43,6 +43,7 @@ class Summary(Strict):
     members: dict[Identifier, Member]
     start_ms: int
     paused: dict[Identifier, bool]
+    interrupted: dict[Identifier, int] = None
     supervised: bool | None
     restore_hold: bool
 

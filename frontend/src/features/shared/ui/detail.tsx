@@ -13,6 +13,7 @@ import { Alert } from "@/components/ui/alert"
 import { ReadFailure, focusHeading, useReviewFocus } from "@/components/controls"
 import {
   reportCount,
+  ReadInterruption,
   useJournalWindow,
   ExactEvidence,
   ExportReport,
@@ -171,13 +172,17 @@ export function Detail({
           </p>
           {forward && (
             <p>
-              {Object.values(state.members).every((m) => m.paused)
-                ? "Both entries paused"
-                : "Entries enabled for " +
-                  Object.keys(state.members)
-                    .filter((key) => !state.members[key].paused)
-                    .map(label)
-                    .join(" and ")}
+              {Object.values(state.members).some(
+                (m) => "interrupted_ms" in m && m.interrupted_ms !== undefined
+              )
+                ? "Reading interrupted · Check affected members"
+                : Object.values(state.members).every((m) => m.paused)
+                  ? "Both entries paused"
+                  : "Entries enabled for " +
+                    Object.keys(state.members)
+                      .filter((key) => !state.members[key].paused)
+                      .map(label)
+                      .join(" and ")}
             </p>
           )}
           <p className="empty:hidden">
@@ -369,8 +374,18 @@ export function Detail({
               </p>
               <strong>
                 {formatDecimal(member.available_usd)}&nbsp;USD member allowance ·{" "}
-                {member.paused ? "Paused" : "Entries enabled"}
+                {member.paused
+                  ? "Paused"
+                  : "interrupted_ms" in member && member.interrupted_ms !== undefined
+                    ? "Entries held"
+                    : "Entries enabled"}
               </strong>
+              {"interrupted_ms" in member && member.interrupted_ms !== undefined && (
+                <ReadInterruption
+                  since={member.interrupted_ms}
+                  monitoring={forward && state.supervised}
+                />
+              )}
               {"gap" in member && member.gap && <Alert>Coverage gap. Inspect the journal.</Alert>}
               {Object.entries(member.lots).map(([asset, lot]) => (
                 <div key={asset} className="border-t py-2">

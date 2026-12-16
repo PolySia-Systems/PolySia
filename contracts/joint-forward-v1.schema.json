@@ -256,6 +256,8 @@
           "type": "object",
           "properties": {
             "gap": {"type": "boolean"},
+            "interrupted_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+            "recovered_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
             "lots": {"type": "object", "additionalProperties": {"$ref": "#/$defs/ForwardLot"}}
           },
           "required": ["gap", "lots"]

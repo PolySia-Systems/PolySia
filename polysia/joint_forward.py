@@ -132,7 +132,7 @@ def holdings(cfg, state, leader):
 
 def last_reader_ms(state, leader):
     for receipt in reversed(state["receipts"]):
-        if leader in receipt["readers"]:
+        if leader in receipt["readers"] and leader not in receipt["issues"]:
             return receipt["readers"][leader]["received_ms"]
     return 0
 
@@ -384,7 +384,7 @@ def ingest(run, cfg, state, batches, when):
         state["latest_resolution_evidence"][leader] = resolutions
         member_floors = [state["members"][k]["floor_ms"] for k, m in cfg["members"].items() if m["leader"] == leader]
         previous = max(last_reader_ms(state, leader), min(member_floors))
-        if error or clipped or received - previous > MAX_DELAY_MS:
+        if error or clipped or not 0 <= received - previous <= MAX_DELAY_MS:
             issues.setdefault(leader, error or ("activity continuation remains" if clipped else "poll interval exceeded 30 seconds"))
     for leader, (rows, *_rest) in batches.items():
         for event in rows:
@@ -416,8 +416,12 @@ def ingest(run, cfg, state, batches, when):
                 invalid.add(index)
         state["invalid_observations"] = sorted(invalid)
     for key, member in state["members"].items():
-        if cfg["members"][key]["leader"] in issues:
-            member.update(gap=True, paused=True)
+        leader = cfg["members"][key]["leader"]
+        if leader in batches:
+            previous = max(last_reader_ms(state, leader), member["floor_ms"])
+            status = shadow_public.continuity(member, previous, batches[leader][2], issues.get(leader))
+            if status == "gap":
+                member.update(gap=True, paused=True)
         if state["capacity_reached"]:
             member["paused"] = True
     return issues
@@ -499,6 +503,8 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=Non
             decision = event.get("reason", "unsupported action")
         elif event["received_ms"] < state["clock_ms"]:
             decision = "receipt predates committed shared decisions"
+        elif event["source_ms"] <= state["members"][key].get("recovered_ms", 0):
+            decision = "observed during interruption · awaiting a fresh opportunity"
         elif terminal or leader in issues or when - event["source_ms"] > MAX_DELAY_MS:
             decision = "expired, incomplete or terminal public evidence"
         elif not revalidated(event, rows_by_wallet[leader]):

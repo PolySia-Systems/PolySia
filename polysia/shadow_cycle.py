@@ -291,6 +291,8 @@ def observe(run_id, event, *, source="replay", superseded=False, generation=None
                 return "run observation limit; entries closed, settlement monitored"
         record_observation(db, run_id, event)
         cutoff = state["floor_ms"] if side == "BUY" or cfg["policy"] == EXIT_ON_LATER_SALE else cfg["start_ms"]
+        if side in ("BUY", "SELL") and ("interrupted_ms" in state or observed <= state.get("recovered_ms", 0)):
+            return journal_skip(db, run_id, event, "observed during interruption · awaiting a fresh opportunity")
         if observed > when or (side != "RESOLVE" and (observed <= cutoff or when < state["cursor_ms"])):
             if "admission" in state:
                 save(db, run_id, state)
@@ -517,7 +519,8 @@ def recover_locked(db, run_id, cfg, state):
         oldest = intent["received_ms"]
         if cfg["policy"] == EXIT_ON_LATER_SALE:
             oldest = min(intent["source_entry_ms"], intent["book"]["source_ms"], oldest)
-        if (intent["side"] == "BUY" or cfg["policy"] == EXIT_ON_LATER_SALE) and checked - oldest > MAX_DELAY_MS:
+        if ((intent["side"] == "BUY" or cfg["policy"] == EXIT_ON_LATER_SALE)
+                and (checked < intent["received_ms"] or checked - oldest > MAX_DELAY_MS)):
             cancel_unsent(db, run_id, state, "expired follower book before matching", checked, include_sale=True)
             save(db, run_id, state)
             return "expired"

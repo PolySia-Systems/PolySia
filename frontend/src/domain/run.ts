@@ -43,7 +43,9 @@ export function verifiedRun(run: RunResponse, lifetimeIntents?: number) {
         ? "gap"
         : state.paused
           ? "paused"
-          : null
+          : state.interrupted_ms !== undefined
+            ? "interrupted"
+            : null
   const sale = config.policy === "exit_on_later_sale"
   const limit = sale ? config.capacity.entry_intents : config.capacity.max_intents
   const used = run.entry_approvals

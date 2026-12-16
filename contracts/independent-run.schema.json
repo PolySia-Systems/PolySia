@@ -202,6 +202,8 @@
         "floor_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
         "paused": {"type": "boolean"},
         "gap": {"type": "boolean"},
+        "interrupted_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+        "recovered_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
         "pending": {"anyOf": [{"type": "string", "format": "uuid"}, {"type": "null"}]},
         "last_poll_ms": {"anyOf": [{"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"}, {"type": "null"}]},
         "supervised": {"type": "boolean"},

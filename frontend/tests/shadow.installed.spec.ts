@@ -585,6 +585,7 @@ test("first read and restored controls require journal evidence before use", asy
     { generation: actual.state.generation + 1 },
     { last_poll_ms: actual.state.cursor_ms },
     { floor_ms: actual.state.floor_ms + 1 },
+    { recovered_ms: actual.state.floor_ms + 1 },
   ].entries()) {
     const bad = structuredClone(actual)
     Object.assign(bad.state, change)
