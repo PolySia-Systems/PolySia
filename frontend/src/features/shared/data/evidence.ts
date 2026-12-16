@@ -600,14 +600,23 @@ export function alignedPeriod(run: Account, data: Period) {
   if (expected.length !== p.decisions.length) return false
   const link = observationLinks(run)
   return p.decisions.every((d, i) => {
-    if (d.sequence !== expected[i] || d.occurred_ms !== d.evidence.booked_ms) return false
-    const row = run.state.journal[d.sequence - 1]
-    if (!row || row.member !== d.member || row.kind !== d.kind || !identical(row, d.evidence))
-      return false
+    const sequence = expected[i]
+    const row = run.state.journal[sequence - 1]
     const event = link(row)
-    if ("source_id" in row && (row.source_id !== d.source_id || !event)) return false
-    if ("order" in row)
-      return d.intent_id === row.order.id && d.observation === null && d.asset === event?.asset
-    return identical(d.observation, event ?? null)
+    if ("source_id" in row && !event) return false
+    const order = "order" in row ? row.order : undefined
+    // Compare the entire exported decision with its authoritative posting, including
+    // the displayed identity of non-order events such as returns and disputes.
+    return identical(d, {
+      sequence,
+      evidence: row,
+      occurred_ms: row.booked_ms,
+      kind: row.kind,
+      member: row.member,
+      asset: "asset" in row ? row.asset : (order?.asset ?? event?.asset ?? null),
+      intent_id: "intent_id" in row ? row.intent_id : (order?.id ?? null),
+      source_id: "source_id" in row ? row.source_id : null,
+      observation: order ? null : (event ?? null),
+    })
   })
 }
