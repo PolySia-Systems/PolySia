@@ -2,6 +2,8 @@ import { useState, useCallback, useEffect } from "react"
 
 // React receives one snapshot for the URL and the entry's transient state.
 function snapshot() {
+  if (!history.state?.visit)
+    history.replaceState({ ...history.state, visit: crypto.randomUUID() }, "")
   return { search: location.search, state: history.state }
 }
 export function useLocation(onTraverse?: () => void) {
@@ -11,6 +13,7 @@ export function useLocation(onTraverse?: () => void) {
       setEntry(snapshot())
       if (event.type === "popstate") onTraverse?.()
     }
+    history.scrollRestoration = "manual"
     window.addEventListener("popstate", restore)
     window.addEventListener("locationcommit", restore)
     return () => {

@@ -2,7 +2,7 @@
 
 from polysia.strategy_policy import EXIT_POLICIES
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 STRATEGY_CONSTRAINT = f"""
 EXISTS (SELECT FROM pg_constraint
@@ -23,6 +23,8 @@ REQUIRED_COLUMNS = {
     "discovery_drafts": dict(id="uuid", revision="integer", address="text", name="text",
                              budget_usd="numeric(10,2)", entry_usd="numeric(10,2)",
                              policy="text", updated_at="timestamp with time zone"),
+    "draft_receipts": dict(draft_id="uuid", revision="integer", reference="text", terms_id="text",
+                           recorded_at="timestamp with time zone"),
     "discovery_settings": dict(singleton="boolean", period="text", revision="integer", preferences="jsonb"),
     "watch_identities": dict(id="uuid"),
     "watched_wallets": dict(id="uuid", address="text", label="text", revision="integer"),
@@ -37,6 +39,8 @@ REQUIRED_COLUMNS = {
 # Keys used by workspace upserts, single-row lookups, replay ordering and deduplication.
 REQUIRED_KEYS = {
     ("schema_metadata", ("revision",)),
+    ("draft_receipts", ("draft_id", "revision")),
+    ("draft_receipts", ("reference",)),
     ("discovery_selections", ("address","family")),
     ("discovery_observations", ("id",)),
     ("discovery_drafts", ("id",)),

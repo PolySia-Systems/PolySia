@@ -168,7 +168,7 @@ def _read(key, operation, source, provider, observation):
     try:
         async def fetch():
             async with asyncio.timeout(12):
-                if provider == "perps":
+                if provider in ("perps", "restriction"):
                     return await operation(None)
                 async with (sdk_factory.get() or public_client)() as client:
                     return await operation(client)
@@ -185,7 +185,7 @@ def _read(key, operation, source, provider, observation):
         return result
     except RateLimitError as error:
         with _lock:
-            _retry_after[rate_scope] = max(_retry_after.get(rate_scope, 0), monotonic() + (error.retry_after or 30))
+            _retry_after[rate_scope] = max(_retry_after.get(rate_scope, 0), monotonic() + (30 if error.retry_after is None else error.retry_after))
             raise unavailable("rate_limited")
     except UserInputError:
         observation.result("rejected")

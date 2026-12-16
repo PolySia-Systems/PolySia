@@ -277,6 +277,11 @@
             "title": "Draft",
             "type": "string"
           },
+          "review": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Review",
+            "type": "string"
+          },
           "revision": {
             "exclusiveMinimum": 0.0,
             "maximum": 2147483647.0,
@@ -285,6 +290,7 @@
           }
         },
         "required": [
+          "review",
           "draft",
           "revision"
         ],
@@ -859,6 +865,112 @@
         "title": "Compare",
         "type": "object"
       },
+      "ControlReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "pause",
+              "resume",
+              "release",
+              "supervise",
+              "unsupervise"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "joint-forward-v1.schema.json"
+              },
+              {
+                "$ref": "joint-replay.schema.json"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current"
+          },
+          "member": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member"
+          },
+          "outcome": {
+            "enum": [
+              "committed",
+              "unchanged"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "paused": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "maxProperties": 2,
+            "minProperties": 2,
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Paused",
+            "type": "object"
+          },
+          "restore_hold": {
+            "title": "Restore Hold",
+            "type": "boolean"
+          },
+          "reviewed_version": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Reviewed Version",
+            "type": "string"
+          },
+          "shared_account_id": {
+            "format": "uuid",
+            "title": "Shared Account Id",
+            "type": "string"
+          },
+          "supervised": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supervised"
+          },
+          "version": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shared_account_id",
+          "outcome",
+          "current",
+          "action",
+          "member",
+          "reviewed_version",
+          "version",
+          "paused",
+          "supervised",
+          "restore_hold"
+        ],
+        "title": "ControlReceipt",
+        "type": "object"
+      },
       "CreateBookmark": {
         "additionalProperties": false,
         "properties": {
@@ -924,9 +1036,9 @@
             "title": "Policy",
             "type": "string"
           },
-          "preview": {
-            "minLength": 1,
-            "title": "Preview",
+          "review": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Review",
             "type": "string"
           },
           "revision": {
@@ -938,14 +1050,14 @@
           }
         },
         "required": [
-          "preview",
           "budget_usd",
           "entry_usd",
           "policy",
           "id",
           "revision",
           "address",
-          "name"
+          "name",
+          "review"
         ],
         "title": "CreateReviewedDraft",
         "type": "object"
@@ -1184,6 +1296,7 @@
               "provider_unavailable",
               "incompatible_response",
               "preview_changed",
+              "reader_limit",
               "rejected",
               "deferred",
               "capacity",
@@ -1303,6 +1416,11 @@
             "title": "Budget Usd",
             "type": "string"
           },
+          "edit_base": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Edit Base",
+            "type": "string"
+          },
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Entry Usd",
@@ -1341,9 +1459,75 @@
           "id",
           "revision",
           "address",
-          "name"
+          "name",
+          "edit_base"
         ],
         "title": "DraftEdit",
+        "type": "object"
+      },
+      "DraftReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "draft_id": {
+            "format": "uuid",
+            "title": "Draft Id",
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "reference": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Reference",
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "same_lifetime": {
+            "title": "Same Lifetime",
+            "type": "boolean"
+          },
+          "terms_id": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Terms Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draft_id",
+          "revision",
+          "reference",
+          "terms_id",
+          "recorded_at",
+          "same_lifetime"
+        ],
+        "title": "DraftReceipt",
+        "type": "object"
+      },
+      "DraftResult": {
+        "additionalProperties": false,
+        "properties": {
+          "receipt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "receipt"
+        ],
+        "title": "DraftResult",
         "type": "object"
       },
       "EditReviewedDraft": {
@@ -1359,6 +1543,11 @@
             "title": "Budget Usd",
             "type": "string"
           },
+          "edit_base": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Edit Base",
+            "type": "string"
+          },
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Entry Usd",
@@ -1383,9 +1572,9 @@
             "title": "Policy",
             "type": "string"
           },
-          "preview": {
-            "minLength": 1,
-            "title": "Preview",
+          "review": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Review",
             "type": "string"
           },
           "revision": {
@@ -1396,14 +1585,15 @@
           }
         },
         "required": [
-          "preview",
           "budget_usd",
           "entry_usd",
           "policy",
           "id",
           "revision",
           "address",
-          "name"
+          "name",
+          "edit_base",
+          "review"
         ],
         "title": "EditReviewedDraft",
         "type": "object"
@@ -1514,6 +1704,56 @@
         "title": "EmptyBook",
         "type": "object"
       },
+      "EventExposure": {
+        "additionalProperties": false,
+        "properties": {
+          "event_id": {
+            "pattern": "^[1-9][0-9]{0,30}$",
+            "title": "Event Id",
+            "type": "string"
+          },
+          "held_usd": {
+            "pattern": "^[0-9]+(?:\\.[0-9]+)?$",
+            "title": "Held Usd",
+            "type": "string"
+          },
+          "outcomes": {
+            "items": {
+              "$ref": "#/components/schemas/OutcomeExposure"
+            },
+            "minItems": 1,
+            "title": "Outcomes",
+            "type": "array"
+          },
+          "proposed_usd": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+                "type": "string"
+              },
+              {
+                "const": "0",
+                "type": "string"
+              }
+            ],
+            "title": "Proposed Usd"
+          },
+          "reserved_usd": {
+            "pattern": "^[0-9]+(?:\\.[0-9]+)?$",
+            "title": "Reserved Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id",
+          "outcomes",
+          "held_usd",
+          "reserved_usd",
+          "proposed_usd"
+        ],
+        "title": "EventExposure",
+        "type": "object"
+      },
       "Forward": {
         "additionalProperties": false,
         "properties": {
@@ -1598,6 +1838,110 @@
           "current"
         ],
         "title": "ForwardReceipt",
+        "type": "object"
+      },
+      "FrozenReplay": {
+        "additionalProperties": false,
+        "properties": {
+          "events": {
+            "$ref": "#/components/schemas/ReplayTape"
+          },
+          "first_claim": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "minimum": 0.0,
+                    "type": "integer"
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "format": "uuid",
+                        "type": "string"
+                      },
+                      {
+                        "const": "",
+                        "type": "string"
+                      }
+                    ]
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Claim"
+          },
+          "source": {
+            "enum": [
+              "recorded",
+              "supplied"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "start_ms": {
+            "title": "Start Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "first_claim",
+          "start_ms",
+          "source",
+          "events"
+        ],
+        "title": "FrozenReplay",
+        "type": "object"
+      },
+      "Holder": {
+        "additionalProperties": false,
+        "properties": {
+          "last_poll_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Poll Ms"
+          },
+          "mode": {
+            "enum": [
+              "independent",
+              "joint_shadow_forward"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "slots": {
+            "enum": [
+              1,
+              2
+            ],
+            "title": "Slots",
+            "type": "integer"
+          },
+          "target": {
+            "format": "uuid",
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "mode",
+          "slots",
+          "last_poll_ms"
+        ],
+        "title": "Holder",
         "type": "object"
       },
       "IgnoredSale": {
@@ -2142,6 +2486,79 @@
         "pattern": "^[a-zA-Z0-9_-]{1,85}$",
         "type": "string"
       },
+      "OutcomeExposure": {
+        "additionalProperties": false,
+        "properties": {
+          "asset": {
+            "maxLength": 85,
+            "minLength": 1,
+            "title": "Asset",
+            "type": "string"
+          },
+          "held_by_member": {
+            "additionalProperties": {
+              "pattern": "^[0-9]+(?:\\.[0-9]+)?$",
+              "type": "string"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Held By Member",
+            "type": "object"
+          },
+          "held_usd": {
+            "pattern": "^[0-9]+(?:\\.[0-9]+)?$",
+            "title": "Held Usd",
+            "type": "string"
+          },
+          "proposed_member": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed Member"
+          },
+          "proposed_usd": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+                "type": "string"
+              },
+              {
+                "const": "0",
+                "type": "string"
+              }
+            ],
+            "title": "Proposed Usd"
+          },
+          "reserved_usd": {
+            "pattern": "^[0-9]+(?:\\.[0-9]+)?$",
+            "title": "Reserved Usd",
+            "type": "string"
+          },
+          "sale_shares": {
+            "pattern": "^[0-9]+(?:\\.[0-9]+)?$",
+            "title": "Sale Shares",
+            "type": "string"
+          }
+        },
+        "required": [
+          "held_by_member",
+          "asset",
+          "held_usd",
+          "reserved_usd",
+          "sale_shares",
+          "proposed_usd",
+          "proposed_member"
+        ],
+        "title": "OutcomeExposure",
+        "type": "object"
+      },
       "Packages": {
         "additionalProperties": false,
         "properties": {
@@ -2194,6 +2611,11 @@
             "title": "Budget Usd",
             "type": "string"
           },
+          "edit_base": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Edit Base",
+            "type": "string"
+          },
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Entry Usd",
@@ -2228,6 +2650,11 @@
             "maximum": 2147483647.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "terms_id": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Terms Id",
+            "type": "string"
           }
         },
         "required": [
@@ -2238,6 +2665,8 @@
           "revision",
           "address",
           "name",
+          "edit_base",
+          "terms_id",
           "preview"
         ],
         "title": "PersistedDraft",
@@ -2329,13 +2758,60 @@
       "Preview": {
         "additionalProperties": false,
         "properties": {
+          "activation_review": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activation Review"
+          },
+          "base": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftCreate"
+              },
+              {
+                "$ref": "#/components/schemas/DraftEdit"
+              }
+            ],
+            "title": "Base"
+          },
           "preview": {
             "minLength": 1,
             "title": "Preview",
             "type": "string"
+          },
+          "review": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Review",
+            "type": "string"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/ReviewRules"
+          },
+          "save_reference": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Save Reference",
+            "type": "string"
+          },
+          "terms_id": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Terms Id",
+            "type": "string"
           }
         },
         "required": [
+          "base",
+          "rules",
+          "review",
+          "save_reference",
+          "activation_review",
+          "terms_id",
           "preview"
         ],
         "title": "Preview",
@@ -2536,6 +3012,47 @@
         "title": "Ranking",
         "type": "object"
       },
+      "Readers": {
+        "additionalProperties": false,
+        "properties": {
+          "holders": {
+            "items": {
+              "$ref": "#/components/schemas/Holder"
+            },
+            "maxItems": 2,
+            "title": "Holders",
+            "type": "array"
+          },
+          "limit": {
+            "const": 2,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "observed_ms": {
+            "title": "Observed Ms",
+            "type": "integer"
+          },
+          "occupied": {
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Occupied",
+            "type": "integer"
+          },
+          "workspace": {
+            "title": "Workspace",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace",
+          "observed_ms",
+          "limit",
+          "occupied",
+          "holders"
+        ],
+        "title": "Readers",
+        "type": "object"
+      },
       "Ready": {
         "additionalProperties": false,
         "properties": {
@@ -2609,45 +3126,6 @@
           "schema"
         ],
         "title": "Ready",
-        "type": "object"
-      },
-      "Receipt": {
-        "additionalProperties": false,
-        "properties": {
-          "current": {
-            "anyOf": [
-              {
-                "$ref": "joint-forward-v1.schema.json"
-              },
-              {
-                "$ref": "joint-replay.schema.json"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Current"
-          },
-          "outcome": {
-            "enum": [
-              "committed",
-              "unchanged"
-            ],
-            "title": "Outcome",
-            "type": "string"
-          },
-          "shared_account_id": {
-            "format": "uuid",
-            "title": "Shared Account Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "shared_account_id",
-          "outcome",
-          "current"
-        ],
-        "title": "Receipt",
         "type": "object"
       },
       "ReceiptTime": {
@@ -3094,6 +3572,348 @@
           "next_cursor"
         ],
         "title": "ResearchBoard",
+        "type": "object"
+      },
+      "Restriction": {
+        "additionalProperties": false,
+        "properties": {
+          "blocked": {
+            "title": "Blocked",
+            "type": "boolean"
+          },
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "country": {
+            "pattern": "^[A-Z]{2}$",
+            "title": "Country",
+            "type": "string"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9 -]{1,40}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "source": {
+            "const": "Polymarket geoblock",
+            "title": "Source",
+            "type": "string"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "subject": {
+            "const": "server_egress",
+            "title": "Subject",
+            "type": "string"
+          },
+          "valid_seconds": {
+            "const": 60,
+            "title": "Valid Seconds",
+            "type": "integer"
+          },
+          "workspace": {
+            "title": "Workspace",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace",
+          "subject",
+          "source",
+          "observed_at",
+          "checked_at",
+          "valid_seconds",
+          "stale",
+          "country",
+          "region",
+          "blocked"
+        ],
+        "title": "Restriction",
+        "type": "object"
+      },
+      "ReviewRules": {
+        "additionalProperties": false,
+        "properties": {
+          "adverse_deviation": {
+            "title": "Adverse Deviation",
+            "type": "string"
+          },
+          "allocation": {
+            "title": "Allocation",
+            "type": "string"
+          },
+          "fee_increment": {
+            "title": "Fee Increment",
+            "type": "string"
+          },
+          "fee_rate": {
+            "title": "Fee Rate",
+            "type": "string"
+          },
+          "max_delay_ms": {
+            "title": "Max Delay Ms",
+            "type": "integer"
+          },
+          "max_intents": {
+            "title": "Max Intents",
+            "type": "integer"
+          },
+          "policy": {
+            "enum": [
+              "hold_to_resolution",
+              "exit_on_later_sale"
+            ],
+            "title": "Policy",
+            "type": "string"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          },
+          "sale_limits": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sale Limits"
+          },
+          "share_increment": {
+            "title": "Share Increment",
+            "type": "string"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "unit",
+          "allocation",
+          "policy",
+          "fee_rate",
+          "fee_increment",
+          "share_increment",
+          "max_delay_ms",
+          "adverse_deviation",
+          "max_intents",
+          "sale_limits"
+        ],
+        "title": "ReviewRules",
+        "type": "object"
+      },
+      "ReviewedForward": {
+        "additionalProperties": false,
+        "properties": {
+          "asset_cap_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Asset Cap Usd",
+            "type": "string"
+          },
+          "cash": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Cash",
+            "type": "string"
+          },
+          "drafts": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "exclusiveMinimum": 0.0,
+                  "maximum": 2147483647.0,
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Drafts",
+            "type": "array"
+          },
+          "review": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Review",
+            "type": "string"
+          },
+          "shared_account_id": {
+            "format": "uuid",
+            "title": "Shared Account Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shared_account_id",
+          "drafts",
+          "cash",
+          "asset_cap_usd",
+          "review"
+        ],
+        "title": "ReviewedForward",
+        "type": "object"
+      },
+      "ReviewedRecording": {
+        "additionalProperties": false,
+        "properties": {
+          "cash": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Cash",
+            "type": "string"
+          },
+          "drafts": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "exclusiveMinimum": 0.0,
+                  "maximum": 2147483647.0,
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Drafts",
+            "type": "array"
+          },
+          "review": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Review",
+            "type": "string"
+          },
+          "shared_account_id": {
+            "format": "uuid",
+            "title": "Shared Account Id",
+            "type": "string"
+          },
+          "source": {
+            "format": "uuid",
+            "title": "Source",
+            "type": "string"
+          },
+          "window": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shared_account_id",
+          "drafts",
+          "cash",
+          "source",
+          "window",
+          "review"
+        ],
+        "title": "ReviewedRecording",
+        "type": "object"
+      },
+      "ReviewedReplay": {
+        "additionalProperties": false,
+        "properties": {
+          "cash": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Cash",
+            "type": "string"
+          },
+          "drafts": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "exclusiveMinimum": 0.0,
+                  "maximum": 2147483647.0,
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Drafts",
+            "type": "array"
+          },
+          "review": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Review",
+            "type": "string"
+          },
+          "shared_account_id": {
+            "format": "uuid",
+            "title": "Shared Account Id",
+            "type": "string"
+          },
+          "start_ms": {
+            "exclusiveMaximum": 3900000000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Start Ms",
+            "type": "integer"
+          },
+          "tape": {
+            "contentMediaType": "application/json",
+            "contentSchema": {
+              "$ref": "#/components/schemas/ReplayTape"
+            },
+            "description": "Replay observations encoded as JSON. UTF-8 limit 256 KiB.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shared_account_id",
+          "drafts",
+          "cash",
+          "start_ms",
+          "tape",
+          "review"
+        ],
+        "title": "ReviewedReplay",
         "type": "object"
       },
       "Run": {
@@ -3796,6 +4616,47 @@
           }
         ]
       },
+      "SharedExposure": {
+        "additionalProperties": false,
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/EventExposure"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "excluded": {
+            "minimum": 0.0,
+            "title": "Excluded",
+            "type": "integer"
+          },
+          "source": {
+            "enum": [
+              "public",
+              "recorded",
+              "supplied"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "unlinked": {
+            "items": {
+              "$ref": "#/components/schemas/OutcomeExposure"
+            },
+            "title": "Unlinked",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "events",
+          "unlinked",
+          "excluded"
+        ],
+        "title": "SharedExposure",
+        "type": "object"
+      },
       "Shortlist": {
         "additionalProperties": false,
         "properties": {
@@ -4194,6 +5055,11 @@
           },
           "detail": {
             "title": "Detail",
+            "type": "string"
+          },
+          "event_id": {
+            "pattern": "^[1-9][0-9]{0,30}$",
+            "title": "Event Id",
             "type": "string"
           },
           "id": {
@@ -4614,6 +5480,91 @@
         "title": "StandingEvidence",
         "type": "object"
       },
+      "StartReview": {
+        "additionalProperties": false,
+        "properties": {
+          "asset_cap_usd": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Cap Usd"
+          },
+          "cash": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Cash",
+            "type": "string"
+          },
+          "existing": {
+            "title": "Existing",
+            "type": "boolean"
+          },
+          "exposure": {
+            "$ref": "#/components/schemas/SharedExposure"
+          },
+          "leaders": {
+            "title": "Leaders",
+            "type": "integer"
+          },
+          "members": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Member"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Members",
+            "type": "object"
+          },
+          "mode": {
+            "enum": [
+              "joint_shadow_replay",
+              "joint_shadow_forward"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "replay": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FrozenReplay"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "review": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Review",
+            "type": "string"
+          },
+          "shared_account_id": {
+            "format": "uuid",
+            "title": "Shared Account Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shared_account_id",
+          "existing",
+          "exposure",
+          "mode",
+          "members",
+          "cash",
+          "asset_cap_usd",
+          "replay",
+          "leaders",
+          "review"
+        ],
+        "title": "StartReview",
+        "type": "object"
+      },
       "Statistics": {
         "additionalProperties": false,
         "properties": {
@@ -4754,6 +5705,91 @@
           "decision"
         ],
         "title": "StepReceipt",
+        "type": "object"
+      },
+      "SubscriptionReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "supervise",
+              "unsupervise"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "joint-forward-v1.schema.json"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current"
+          },
+          "member": {
+            "title": "Member",
+            "type": "null"
+          },
+          "outcome": {
+            "enum": [
+              "committed",
+              "unchanged"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "paused": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "maxProperties": 2,
+            "minProperties": 2,
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Paused",
+            "type": "object"
+          },
+          "restore_hold": {
+            "title": "Restore Hold",
+            "type": "boolean"
+          },
+          "reviewed_version": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Reviewed Version",
+            "type": "string"
+          },
+          "shared_account_id": {
+            "format": "uuid",
+            "title": "Shared Account Id",
+            "type": "string"
+          },
+          "supervised": {
+            "title": "Supervised",
+            "type": "boolean"
+          },
+          "version": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shared_account_id",
+          "outcome",
+          "current",
+          "action",
+          "member",
+          "reviewed_version",
+          "version",
+          "paused",
+          "supervised",
+          "restore_hold"
+        ],
+        "title": "SubscriptionReceipt",
         "type": "object"
       },
       "Summary": {
@@ -5377,7 +6413,8 @@
         },
         "summary": "Activate",
         "tags": [
-          "Independent"
+          "Independent",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "activate"
@@ -5464,6 +6501,93 @@
         ],
         "x-access": "same-origin",
         "x-effect": "save"
+      }
+    },
+    "/api/draft-receipt": {
+      "get": {
+        "operationId": "draftReceipt",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "draft",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Draft",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": true,
+            "schema": {
+              "pattern": "^[1-9][0-9]{0,9}$",
+              "title": "Revision",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftResult"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Saved Transition",
+        "tags": [
+          "Research",
+          "Browser"
+        ],
+        "x-access": "loopback",
+        "x-effect": "read"
       }
     },
     "/api/explore-board": {
@@ -5946,7 +7070,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Forward"
+                "$ref": "#/components/schemas/ReviewedForward"
               }
             }
           },
@@ -6007,7 +7131,8 @@
         },
         "summary": "Forward",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "activate"
@@ -6097,7 +7222,8 @@
         },
         "summary": "Accounts",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "loopback",
         "x-effect": "read"
@@ -6121,7 +7247,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Receipt"
+                  "$ref": "#/components/schemas/ControlReceipt"
                 }
               }
             },
@@ -6171,7 +7297,8 @@
         },
         "summary": "Pause",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "control"
@@ -6267,7 +7394,8 @@
         },
         "summary": "Period",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "loopback",
         "x-effect": "read"
@@ -6291,7 +7419,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Receipt"
+                  "$ref": "#/components/schemas/ControlReceipt"
                 }
               }
             },
@@ -6341,7 +7469,8 @@
         },
         "summary": "Release",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "control"
@@ -6424,7 +7553,8 @@
         },
         "summary": "Report",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "loopback",
         "x-effect": "read"
@@ -6448,7 +7578,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Receipt"
+                  "$ref": "#/components/schemas/ControlReceipt"
                 }
               }
             },
@@ -6498,10 +7628,98 @@
         },
         "summary": "Resume",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "control"
+      }
+    },
+    "/api/joint-review": {
+      "post": {
+        "operationId": "jointReview",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Forward"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Recording"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Replay"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartReview"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Review Start",
+        "tags": [
+          "Shared",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-body-limit": 790528,
+        "x-effect": "preview"
       }
     },
     "/api/joint-source": {
@@ -6574,7 +7792,8 @@
         },
         "summary": "Source",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "loopback",
         "x-effect": "read"
@@ -6589,10 +7808,10 @@
               "schema": {
                 "anyOf": [
                   {
-                    "$ref": "#/components/schemas/Recording"
+                    "$ref": "#/components/schemas/ReviewedRecording"
                   },
                   {
-                    "$ref": "#/components/schemas/Replay"
+                    "$ref": "#/components/schemas/ReviewedReplay"
                   }
                 ],
                 "title": "Body"
@@ -6656,7 +7875,8 @@
         },
         "summary": "Start",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-body-limit": 790528,
@@ -6731,7 +7951,8 @@
         },
         "summary": "Step",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "step"
@@ -6755,7 +7976,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ForwardReceipt"
+                  "$ref": "#/components/schemas/SubscriptionReceipt"
                 }
               }
             },
@@ -6805,7 +8026,8 @@
         },
         "summary": "Supervise",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "control"
@@ -6829,7 +8051,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ForwardReceipt"
+                  "$ref": "#/components/schemas/SubscriptionReceipt"
                 }
               }
             },
@@ -6879,7 +8101,8 @@
         },
         "summary": "Unsupervise",
         "tags": [
-          "Shared"
+          "Shared",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "control"
@@ -7143,7 +8366,8 @@
         },
         "summary": "Pause",
         "tags": [
-          "Independent"
+          "Independent",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "control"
@@ -7299,6 +8523,9 @@
           }
         },
         "summary": "Request Release",
+        "tags": [
+          "Browser"
+        ],
         "x-access": "same-origin",
         "x-effect": "save"
       }
@@ -7368,6 +8595,9 @@
           }
         },
         "summary": "Release Status",
+        "tags": [
+          "Browser"
+        ],
         "x-access": "loopback",
         "x-effect": "read"
       }
@@ -7529,7 +8759,84 @@
         },
         "summary": "Resolve",
         "tags": [
-          "Wallets"
+          "Wallets",
+          "Browser"
+        ],
+        "x-access": "loopback",
+        "x-effect": "read"
+      }
+    },
+    "/api/restriction": {
+      "get": {
+        "operationId": "restriction",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "const": "1",
+              "title": "Refresh",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Restriction"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Restriction",
+        "tags": [
+          "Browser"
         ],
         "x-access": "loopback",
         "x-effect": "read"
@@ -7603,7 +8910,8 @@
         },
         "summary": "Resume",
         "tags": [
-          "Independent"
+          "Independent",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "control"
@@ -7679,7 +8987,8 @@
         },
         "summary": "Status",
         "tags": [
-          "Independent"
+          "Independent",
+          "Browser"
         ],
         "x-access": "loopback",
         "x-effect": "read"
@@ -7782,7 +9091,8 @@
         },
         "summary": "Export",
         "tags": [
-          "Independent"
+          "Independent",
+          "Browser"
         ],
         "x-access": "loopback",
         "x-effect": "read"
@@ -7859,7 +9169,8 @@
         },
         "summary": "Runs",
         "tags": [
-          "Independent"
+          "Independent",
+          "Browser"
         ],
         "x-access": "loopback",
         "x-effect": "read"
@@ -8318,10 +9629,76 @@
         },
         "summary": "Supervise",
         "tags": [
-          "Independent"
+          "Independent",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "control"
+      }
+    },
+    "/api/supervision": {
+      "get": {
+        "operationId": "supervision",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Readers"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Supervision",
+        "tags": [
+          "Independent",
+          "Browser"
+        ],
+        "x-access": "loopback",
+        "x-effect": "read"
       }
     },
     "/api/trader": {
@@ -8484,7 +9861,8 @@
         },
         "summary": "Unsupervise",
         "tags": [
-          "Independent"
+          "Independent",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "control"
@@ -8558,7 +9936,8 @@
         },
         "summary": "Remove",
         "tags": [
-          "Wallets"
+          "Wallets",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "remove"
@@ -8640,7 +10019,8 @@
         },
         "summary": "Save",
         "tags": [
-          "Wallets"
+          "Wallets",
+          "Browser"
         ],
         "x-access": "same-origin",
         "x-effect": "save"
@@ -8726,7 +10106,8 @@
         },
         "summary": "Positions",
         "tags": [
-          "Wallets"
+          "Wallets",
+          "Browser"
         ],
         "x-access": "loopback",
         "x-effect": "read"
@@ -8802,7 +10183,8 @@
         },
         "summary": "View",
         "tags": [
-          "Wallets"
+          "Wallets",
+          "Browser"
         ],
         "x-access": "loopback",
         "x-effect": "read"
@@ -8895,7 +10277,8 @@
         },
         "summary": "Directory",
         "tags": [
-          "Wallets"
+          "Wallets",
+          "Browser"
         ],
         "x-access": "loopback",
         "x-effect": "read"
@@ -9035,6 +10418,9 @@
           }
         },
         "summary": "Health",
+        "tags": [
+          "Browser"
+        ],
         "x-access": "loopback",
         "x-effect": "read"
       }
@@ -9130,6 +10516,9 @@
           }
         },
         "summary": "Backup",
+        "tags": [
+          "Browser"
+        ],
         "x-access": "same-origin",
         "x-body-limit": 0,
         "x-effect": "transfer"
@@ -9150,11 +10539,77 @@
       "reason"
     ]
   },
+  "x-operator-signals": {
+    "actions": {
+      "app_unavailable": "Check the application service and its local logs.",
+      "cache_hit": "Check the observation time for this result.",
+      "capacity": "Allow in-flight work to finish before refreshing.",
+      "coalesced": "Check the observation time for this result.",
+      "database_unavailable": "Check the database service and read back durable state.",
+      "deferred": "Read the current state before continuing.",
+      "failed": "Inspect the affected service and read back its current state.",
+      "idle": "No supervised subscription was eligible at this scan.",
+      "incompatible_response": "Check the provider contract before using this evidence.",
+      "ok": "No action required.",
+      "preview_changed": "Request a fresh preview and review it before saving.",
+      "provider_unavailable": "Check the public source and refresh the affected read later.",
+      "rate_limited": "Wait for the provider retry window before refreshing.",
+      "reader_limit": "Check current reader holders before requesting supervision.",
+      "rejected": "Review the request and its scope.",
+      "runtime_package_missing": "Check the installed release and rebuild its locked image.",
+      "schema_incompatible": "Check /health and the installed host status for the schema and release.",
+      "schema_mismatch": "Check /health and the installed host status for the schema and release.",
+      "schema_missing": "Check /health and the installed host status for the schema and release.",
+      "schema_uninitialized": "Check /health and the installed host status for the schema and release.",
+      "stale": "Refresh the same scope before relying on this observation.",
+      "timeout": "Refresh the affected read after the provider responds."
+    },
+    "scan_interval_ms": 10000
+  },
   "x-shadow-entry": {
     "book_price_places": 4,
     "fee_increment_usd": "0.000001",
     "fee_rate": "0.01",
+    "independent_fee_model": "assumed 1% of gross notional in simulated USD, rounded up to 0.000001",
+    "independent_settlement_model": "modeled cash return after 60 seconds",
     "max_shares": "1000000000",
+    "reviews": {
+      "exit_on_later_sale": {
+        "adverse_deviation": "0",
+        "allocation": "independent",
+        "fee_increment": "0.000001",
+        "fee_rate": "0.01",
+        "max_delay_ms": 30000,
+        "max_intents": 64,
+        "policy": "exit_on_later_sale",
+        "rule": "predictions-shadow-v1",
+        "sale_limits": {
+          "admission": "position-exits-v1",
+          "entry_intents": 64,
+          "leaders": 1,
+          "observations_per_window": 512,
+          "ordinary_receipt_bytes": 2097152,
+          "pending_orders": 1,
+          "sales_per_outcome_per_window": 4,
+          "window_ms": 600000
+        },
+        "share_increment": "0.01",
+        "unit": "simulated USD"
+      },
+      "hold_to_resolution": {
+        "adverse_deviation": "0",
+        "allocation": "independent",
+        "fee_increment": "0.000001",
+        "fee_rate": "0.01",
+        "max_delay_ms": 30000,
+        "max_intents": 64,
+        "policy": "hold_to_resolution",
+        "rule": "predictions-shadow-v1",
+        "sale_limits": null,
+        "share_increment": "0.01",
+        "unit": "simulated USD"
+      }
+    },
     "share_increment": "0.01",
     "trade_price_places": 8
   }

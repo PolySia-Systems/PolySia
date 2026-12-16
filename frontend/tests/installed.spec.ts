@@ -108,8 +108,18 @@ test("ordered research survives a denied save and a committed create with a lost
   await expect(comparison).toContainText(/Offline/)
   await context.setOffline(false)
   await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(true)
-  expect(calls).not.toContain("/api/explore-wallet")
+  expect(calls).not.toContain(operations.exploreWallet.path)
+  // Observe the completed read before enabling interception for the interrupted write.
+  const observation = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === operations.exploreWallet.path
+  )
   await observe.click()
+  const standing = await observation
+  expect(standing.status()).toBe(200)
+  expect(new URL(standing.url()).searchParams.get("address")).toBe(aspen)
+  const source = await standing.json()
+  expect(source.address).toBe(aspen)
+  expect(source.observation_id).toBeTruthy()
   const saveResearch = comparison.getByRole("button", { name: "Save research" })
   const bookmarks = await interrupt(page, "selection", true)
   await saveResearch.click()
@@ -121,9 +131,11 @@ test("ordered research survives a denied save and a committed create with a lost
   expect(bookmarks.length).toBe(1)
   await retryBookmark.click()
   await expect(comparison).toContainText(/Saved research verified/)
-  expect(calls.filter((path) => path === "/api/explore-wallet")).toHaveLength(1)
+  expect(calls.filter((path) => path === operations.exploreWallet.path)).toHaveLength(1)
   expect(bookmarks.length).toBe(2)
+  expect(JSON.parse(bookmarks[0]).observation_id).toBe(source.observation_id)
   const bookmarked = await snapshot(page)
+  expect(bookmarked.selections[0].evidence.observation_id).toBe(source.observation_id)
   expect(bookmarked.selections.map((s) => [s.address, s.revision, s.evidence.address])).toEqual([
     [aspen, 1, aspen],
   ])
@@ -320,6 +332,7 @@ test("ordered research survives a denied save and a committed create with a lost
   expect(changed.budget_review?.budget_usd).toBe("70.00")
   await button("Discard changes").click()
   await button("Confirm discard").click()
+  await button(/Workspace menu/).click()
   await button("Research library").click()
   const summary = page.locator("summary").filter({ hasText: "Aspen" })
   await summary.click()
@@ -388,6 +401,8 @@ test("ordered research survives a denied save and a committed create with a lost
   await page.getByRole("checkbox", { name: "Show in saved research" }).click()
   await button("Save bookmark changes").click()
   await expect(page.getByText(/Saved. Confirmed revision 5/)).toBeVisible()
+  await button(/Workspace menu/).click()
+  await button("Settings").click()
   await page.getByLabel("Time zone · IANA").fill("Europe/Helsinki")
   await page.getByRole("combobox", { name: "Default appearance" }).click()
   await page.getByRole("option", { name: "Dark", exact: true }).click()
@@ -397,6 +412,8 @@ test("ordered research survives a denied save and a committed create with a lost
   expect(reads()).toBe(readsBeforeDefaults)
   await page.reload()
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark")
+  await button(/Workspace menu/).click()
+  await button("Research library").click()
   await summary.click()
   await expect(note).toHaveValue("Synthetic research note")
   await checkQuotes()
@@ -451,8 +468,26 @@ test("ordered research survives a denied save and a committed create with a lost
   await button("Open positions").click()
   expect((await detail).request().headers()["x-polysia-position-identity"]).toBe("1")
   const inspect = button("Inspect market rules")
+  const unexpected: string[] = []
+  page.on("request", (r) => {
+    const target = new URL(r.url())
+    if (
+      target.pathname === "/fixture-inert" ||
+      target.origin !== new URL(page.url()).origin ||
+      r.method() !== "GET"
+    )
+      unexpected.push(target.pathname)
+  })
   await inspect.click()
   await expect(page.getByText(/Final test clause/)).toBeVisible()
+  await expect(page.getByText(/<img src="\/fixture-inert">/)).toBeVisible()
+  await expect(page.locator('img[src="/fixture-inert"]')).toHaveCount(0)
+  expect(unexpected).toEqual([])
+  expect(
+    await page.evaluate(() =>
+      JSON.stringify([location.href, history.state, localStorage, sessionStorage])
+    )
+  ).not.toContain("Synthetic local edit")
   await page.keyboard.press("Escape")
   await expect(inspect).toBeFocused()
   await page.keyboard.press("Escape")
@@ -503,4 +538,83 @@ test("ordered research survives a denied save and a committed create with a lost
   for (const peer of await Promise.all(peers)) {
     expect(peer).toEqual({ ipAddress: target.hostname, port: Number(target.port) })
   }
+})
+
+test("disconnected operator fixture recovers a request and verifies a private transfer", async ({
+  page,
+  browser,
+  baseURL,
+  request,
+}) => {
+  const id = "c60af032".repeat(4),
+    target = "a7d44e23".repeat(5)
+  const offer = await (await request.get("/api/release-status")).json()
+  expect(offer).toEqual({ id, target, phase: "staged", detail: "Isolated QA offer." })
+  const protectedBefore = await snapshot(page)
+  const writes: string[] = []
+  page.on("request", (r) => {
+    if (r.method() === "POST") writes.push(new URL(r.url()).pathname)
+  })
+  await page.goto("/?tool=operations")
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  await expect(page.getByText("Proposed revision · " + target)).toBeVisible()
+  await page.getByText("Investigate & export diagnostics").click()
+  const preview = await page.locator("pre:visible").innerText()
+  const diagnostic = page.waitForEvent("download")
+  await button("Download this diagnostic").click()
+  const local = await diagnostic
+  const diagnosticBytes = await (
+    await import("node:fs/promises")
+  ).readFile(await local.path(), "utf8")
+  expect(JSON.parse(diagnosticBytes)).toEqual(JSON.parse(preview))
+  expect(diagnosticBytes).not.toMatch(/Synthetic local edit|0x[0-9a-f]{40}|private note/i)
+  await local.delete()
+  expect(writes).toEqual([])
+  await page.getByText("Private backup", { exact: true }).click()
+  const response = page.waitForResponse("**/operations/backup")
+  await button("Receive and verify backup").click()
+  const transfer = await response
+  expect(transfer.request().postDataBuffer()).toBeNull()
+  expect(transfer.status()).toBe(200)
+  const download = page.waitForEvent("download")
+  await button("Download verified file").click()
+  const file = await download
+  const hash = (await import("node:crypto")).createHash("sha256")
+  let count = 0
+  for await (const chunk of await file.createReadStream()) {
+    hash.update(chunk)
+    count += chunk.length
+  }
+  expect(count).toBeGreaterThan(0)
+  expect(count).toBeLessThan(268435456)
+  expect(transfer.headers()["content-length"]).toBe(String(count))
+  const digest = hash.digest("hex")
+  expect(transfer.headers()["x-backup-sha256"]).toBe(digest)
+  expect(file.suggestedFilename()).toBe("polysia-" + digest + ".sql")
+  await expect(page.getByText("SHA-256 · " + digest)).toBeVisible()
+  await expect(page.getByText(/cannot confirm the file/)).toBeVisible()
+  await file.delete()
+  await button("Discard local copy").click()
+  await button("Review staged release").click()
+  await expect(
+    page.getByText("Request " + target + " on " + process.env.POLYSIA_TEST_PROJECT + "?")
+  ).toBeVisible()
+  const accepted = page.waitForResponse("**/api/release-request")
+  await button("Request staged release").click()
+  const result = await accepted
+  expect(result.request().postDataJSON()).toEqual({ id })
+  expect(result.status()).toBe(200)
+  expect(await result.json()).toMatchObject({ id, target, phase: "requested" })
+  await page.context().close()
+  const reopened = await browser.newPage({ baseURL, viewport: { width: 375, height: 812 } })
+  reopened.on("request", (r) => {
+    if (r.method() === "POST") writes.push(new URL(r.url()).pathname)
+  })
+  await reopened.goto("/?tool=operations")
+  await expect(reopened.getByText("Release · requested")).toBeVisible()
+  await expect(reopened.getByText("Proposed revision · " + target)).toBeVisible()
+  await expect(reopened.getByText("Request staged release")).toHaveCount(0)
+  expect(await snapshot(reopened)).toEqual(protectedBefore)
+  expect(writes).toEqual(["/operations/backup", "/api/release-request"])
+  await reopened.close()
 })

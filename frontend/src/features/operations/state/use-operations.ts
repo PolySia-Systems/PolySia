@@ -1,0 +1,210 @@
+import { useEffect, useRef, useState } from "react"
+import { useQuery } from "@tanstack/react-query"
+import { useAction, refused } from "@/platform/workspace/action"
+import { nextAction, scanSeconds } from "@/domain/signals"
+import { readers } from "@/platform/workspace/readers"
+import { readiness, release, request, locationCheck, diagnostic } from "../data/status"
+import { transfer } from "../data/transfer"
+
+export function useOperations() {
+  const [tick, update] = useState(() => performance.now())
+  useEffect(() => {
+    const timer = setInterval(() => update(performance.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  const refresh = useRef(false)
+  const shared = {
+    retry: false,
+    refetchOnWindowFocus: "always" as const,
+    refetchOnReconnect: "always" as const,
+    networkMode: "always" as const,
+  }
+  const health = useQuery({
+    ...shared,
+    queryKey: ["health"],
+    queryFn: ({ signal }) => readiness(signal),
+    refetchInterval: 30000,
+  })
+  const notice = useQuery({
+    ...shared,
+    queryKey: ["releaseStatus"],
+    queryFn: ({ signal }) => release(signal),
+    refetchInterval: 30000,
+  })
+  const slots = useQuery({ ...readers, refetchInterval: 30000 })
+  const geo = useQuery({
+    ...shared,
+    queryKey: ["restriction"],
+    queryFn: ({ signal }) => {
+      const manual = refresh.current
+      refresh.current = false
+      return locationCheck(signal, manual)
+    },
+    refetchInterval: 60000,
+  })
+  const workspace = health.data?.environment
+  const revision = health.data?.release.source_revision
+  const [identity, bind] = useState<{ workspace: string; revision: string }>()
+  if (workspace && revision && !identity) bind({ workspace, revision })
+  const moved = !!identity && (workspace !== identity.workspace || revision !== identity.revision)
+  const ready = !!identity && !moved && !health.error && health.data?.ready
+  async function sameInstallation() {
+    const updated = await health.refetch({ cancelRefetch: false })
+    return (
+      !updated.error &&
+      updated.data?.ready &&
+      !!identity &&
+      updated.data.environment === identity.workspace &&
+      updated.data.release.source_revision === identity.revision
+    )
+  }
+  const age = geo.data ? Math.max(0, geo.data.age + tick - geo.data.started) : Infinity
+  const fresh =
+    !!geo.data &&
+    !geo.data.stale &&
+    !geo.isFetching &&
+    !geo.error &&
+    !moved &&
+    workspace === geo.data.workspace &&
+    age < geo.data.valid_seconds * 1000
+  const [result, setResult] = useState("")
+  const [attempt, identify] = useState<string>()
+  const submit = useAction(async (offer: Parameters<typeof request>[0]) => {
+    identify(offer.id)
+    setResult("Checking the reviewed installation…")
+    if (!(await sameInstallation())) {
+      setResult("Installation unverified. No request sent.")
+      return
+    }
+    try {
+      const data = await request(offer)
+      setResult(
+        "Host acknowledged " +
+          data.target +
+          " · " +
+          data.phase +
+          ". Check the running revision separately."
+      )
+    } catch (error) {
+      setResult(
+        refused(error)
+          ? "Request refused. Check the current offer."
+          : "Outcome unknown. Inspect the host phase before trying again."
+      )
+    } finally {
+      await notice.refetch()
+    }
+  })
+  const cancel = useRef<AbortController | null>(null)
+  const [copy, setCopy] = useState<
+    Awaited<ReturnType<typeof transfer>> & { workspace: string; revision: string }
+  >()
+  const [message, setMessage] = useState("")
+  useEffect(() => () => cancel.current?.abort(), [])
+  useEffect(() => {
+    if (moved) cancel.current?.abort()
+  }, [moved])
+  const archive = useAction(async () => {
+    const controller = new AbortController()
+    cancel.current = controller
+    setCopy(undefined)
+    setMessage("")
+    try {
+      if (!identity || !(await sameInstallation())) throw Error()
+      controller.signal.throwIfAborted()
+      const value = await transfer(controller.signal)
+      if (!(await sameInstallation())) throw Error()
+      controller.signal.throwIfAborted()
+      setCopy({ ...value, ...identity })
+    } catch {
+      setMessage(
+        controller.signal.aborted
+          ? "Transfer cancelled. No download offered."
+          : "Transfer could not be verified. No download offered. Check the operator backup path."
+      )
+    } finally {
+      cancel.current = null
+    }
+  })
+  const server = health.data
+  const scoped = !moved && !health.error && !!workspace
+  const holderList =
+    scoped && !slots.error && slots.data?.workspace === workspace ? slots.data : undefined
+  const unconfirmed = holderList?.holders.filter(
+    (holder) =>
+      holder.last_poll_ms === null ||
+      holderList.observed_ms - holder.last_poll_ms >= 3 * scanSeconds * 1000
+  )
+  const degraded = scoped && server?.diagnostic.telemetry === "degraded"
+  const evidence = [health, notice, slots, geo].map((query, i) => {
+    const candidate =
+      diagnostic(query.error) ?? (!i && !query.error ? server?.diagnostic : undefined)
+    const detail =
+      !moved && (!candidate?.release || candidate.release === revision) ? candidate : undefined
+    const checked = query.error ? query.errorUpdatedAt : query.dataUpdatedAt
+    const mismatch = (i === 2 && !holderList) || (i === 3 && !fresh)
+    return {
+      signal: ["health", "releaseStatus", "supervision", "restriction"][i],
+      status:
+        moved || query.error || (mismatch && !query.isFetching)
+          ? "unavailable"
+          : query.isFetching
+            ? "checking"
+            : query.data
+              ? "received"
+              : "unknown",
+      checked_locally_at: checked ? new Date(checked).toISOString() : undefined,
+      scope: detail?.scope,
+      next_action: detail ? nextAction(detail) : undefined,
+      telemetry: detail?.telemetry,
+      evidence: detail ? "server diagnostic" : "local observation only",
+      reference: detail?.reference,
+      reason: detail?.reason,
+      observed: detail?.observed_at,
+      revision: detail?.release,
+    }
+  })
+  return {
+    health,
+    notice,
+    geo,
+    slots,
+    holderList,
+    unconfirmed,
+    degraded,
+    scanSeconds,
+    fresh,
+    age,
+    moved,
+    ready,
+    submit,
+    result:
+      !moved && notice.data && "id" in notice.data && notice.data.id === attempt
+        ? result
+        : result && !moved
+          ? "Earlier request belongs to a different or unavailable offer. Check host status."
+          : "",
+    archive,
+    copy,
+    message,
+    discard: () => setCopy(undefined),
+    cancel: () => cancel.current?.abort(),
+    recheck: () => {
+      if (!geo.isFetching) {
+        refresh.current = true
+        void geo.refetch()
+      }
+    },
+    summary: {
+      service: "polysia-app",
+      workspace: moved ? undefined : workspace,
+      revision: moved ? undefined : revision,
+      application_ready: scoped ? server?.ready : undefined,
+      reader_slots_in_use: holderList?.occupied,
+      readers_observed_at: holderList?.observed_ms,
+      worker_progress: "Verify privately on the host",
+      evidence,
+    },
+  }
+}
+export type OperationsState = ReturnType<typeof useOperations>

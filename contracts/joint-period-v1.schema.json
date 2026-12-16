@@ -31,13 +31,15 @@
           "properties": {
             "from": {"type": "string", "format": "date"},
             "through": {"type": "string", "format": "date"},
+            "exported_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+            "journal_through_seq": {"type": "integer", "minimum": 0},
             "as_of_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
             "end_exclusive_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
             "time_basis": {"type": "string", "minLength": 1},
             "limitations": {"type": "array", "items": {"type": "string", "minLength": 1}},
             "valuation": {"type": "string", "minLength": 1}
           },
-          "required": ["from", "through", "as_of_ms", "end_exclusive_ms", "time_basis", "limitations", "valuation"]
+          "required": ["from", "through", "exported_ms", "journal_through_seq", "as_of_ms", "end_exclusive_ms", "time_basis", "limitations", "valuation"]
         },
         {
           "anyOf": [

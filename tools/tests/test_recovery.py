@@ -41,6 +41,7 @@ class RecoveryTarget(unittest.TestCase):
                                                Env=[])) for key in self.ids}
         replace("workspace.inspect", side_effect=lambda kind, key: (
             {"Config": {"Env": []}} if kind == "image" else self.services[key]))
+        self.services["restored"] = deepcopy(self.services[DB])
         self.acquired = ("restored", {CLONE + "_" + n: ("fresh", "/clone/" + n)
                                       for n in ("database", "socket")}, None)
 
@@ -88,6 +89,20 @@ class RecoveryTarget(unittest.TestCase):
             refused()
         self.docker.return_value = "1"
         refused()
+
+    def test_schedule_before_one_strict_idle_check(self):
+        from datetime import UTC, datetime, timedelta
+
+        clock = datetime.now(UTC)
+        self.services[DB]["State"]["Health"] = {"Log": [{"End": (clock - timedelta(seconds=1.8)).isoformat()}]}
+        with patch.object(drill, "sleep") as delay, patch.object(drill, "datetime", wraps=datetime) as now:
+            now.now.return_value = clock
+            self.docker.return_value = "1"
+            with self.assertRaisesRegex(drill.InstallError, "Another database client"):
+                drill.idle(DB)
+            self.assertAlmostEqual(delay.call_args.args[0], 0.4)
+            self.docker.assert_called_once()
+            self.assertIn("pid <> pg_backend_pid()", self.docker.call_args.args[-1])
 
     def test_failed_private_command_does_not_export_a_snapshot(self):
         output = StringIO()
@@ -143,9 +158,12 @@ class RecoveryTarget(unittest.TestCase):
         self.assertEqual(self.claim.call_count, len(mismatches) + 2)
 
     def test_only_the_expected_fences_may_change_the_snapshot(self):
-        before = dict(workspace=dict(period="month"), watched=["fixture"], runs=[],
+        before = dict(workspace=dict(period="month", drafts=[dict(revision=1, edit_base="a"*64)]),
+                      receipts=[["draft", 1, "a"*64, "b"*64, "2026-12-15 00:00:00+00"]],
+                      watched=["fixture"], runs=[],
                       joint=dict(version="a"*64, state=dict(pending="ioc", restore_hold=False), reserved_usd="2.02"))
         restored = deepcopy(before)
+        restored["workspace"]["drafts"][0]["edit_base"] = "b"*64
         restored["joint"]["state"].update(restore_hold=True)
         restored["joint"]["version"] = "b"*64
         for public in (True, False):
@@ -171,6 +189,8 @@ class RecoveryTarget(unittest.TestCase):
                             (restored["runs"][1]["state"], dict(reserved="0")),
                             (restored["runs"][1], dict(pending_settlement_usd="0")),
                             (restored["runs"][0]["journal"][0], dict(kind="modified")),
+                            (restored["workspace"]["drafts"][0], dict(edit_base="a"*64)),
+                            (restored, dict(receipts=[])),
                             (restored, dict(watched=[]))):
             with self.subTest(change=change), patch.dict(obj, change), self.assertRaises(drill.InstallError):
                 drill.compare(before, restored)

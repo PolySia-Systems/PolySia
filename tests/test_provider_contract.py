@@ -12,7 +12,7 @@ import httpx
 from hypothesis import given, strategies as st
 from polymarket.errors import RateLimitError, TransportError, UnexpectedResponseError
 
-from polysia import discovery_data as data, discovery_detail, explore, perps, public_books, shadow_public
+from polysia import discovery_data as data, discovery_detail, explore, perps, public_http, public_books, shadow_public
 from polysia.pricing import fixed_entry, fee, milliseconds, number
 from polysia.public_sdk import public_client
 from tests.installed_research import PublicObservations, WALLETS
@@ -70,6 +70,34 @@ class ProviderTransport(IsolatedAsyncioTestCase):
         self.assertEqual(rows[0]["source_ms"], 1797206400789)
         self.assertEqual(milliseconds(datetime.fromisoformat(instant.isoformat())), rows[0]["source_ms"])
 
+    async def test_limit_preserves_provider_delay(self):
+        for raw, seconds in (("73", 73), ("0", 0), (None, None), ("-1", 30), ("3.5", 30),
+                             ("Mon, 14 Dec 2026 00:01:30 GMT", 90),
+                             ("Sun, 13 Dec 2026 23:59:30 GMT", 0)):
+            headers = {} if raw is None else {"retry-after": raw}
+            provider = perps.PublicPerps(httpx.MockTransport(lambda _: httpx.Response(429, headers=headers)))
+            self.addAsyncCleanup(provider.client.aclose)
+            with patch("time.time", return_value=CLOCK.timestamp()), self.assertRaises(RateLimitError) as caught:
+                await provider.read("fills", {})
+            self.assertEqual(caught.exception.retry_after, seconds, raw)
+
+    async def test_server_location_discards_ip_before_publication(self):
+        for blocked in (True, False):
+            record = dict(blocked=blocked, ip="203.0.113.1", country="FI", region="18", additive="ok")
+
+            def respond(request):
+                self.assertEqual(str(request.url), "https://polymarket.com/api/geoblock")
+                self.assertFalse({"cookie", "authorization", "forwarded", "x-forwarded-for"} & request.headers.keys())
+                return httpx.Response(200, json=record)
+
+            transport = httpx.MockTransport(respond)
+            result = await public_http.restriction(None, transport=transport)
+            self.assertEqual(result, dict(blocked=blocked, country="FI", region="18"))
+            for key, invalid in (("blocked", 1), ("ip", "unverified"), ("country", "xx"), ("region", "203.0.113.1"),
+                                 ("allowed", blocked)):
+                with patch.dict(record, {key: invalid}), self.assertRaises(UnexpectedResponseError):
+                    await public_http.restriction(None, transport=transport)
+
     async def test_perps_transport_and_boundaries(self):
         responses = iter(
             [
@@ -126,7 +154,7 @@ class ProviderTransport(IsolatedAsyncioTestCase):
         self.addAsyncCleanup(provider.client.aclose)
         for cancel in (False, True):
             started, closed = asyncio.Event(), asyncio.Event()
-            with patch.object(perps, "DEADLINE", 0.25):
+            with patch.object(public_http, "DEADLINE", 0.25):
                 task = asyncio.create_task(provider.read("portfolio", {}))
                 await asyncio.wait_for(started.wait(), 1)
                 if cancel:

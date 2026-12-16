@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from polysia import foundation, joint_forward as forward, joint_shadow as joint, shadow_worker
 from tests.research_fixture import save_selection
-from polysia.discovery_schema import save_draft
+from tests.research_fixture import save_draft, reviewed
 from polysia.shadow_public import fetch as sdk_fetch
 from polysia.shadow_store import ObsoletePoll, create, now_ms, subscribe
 
@@ -32,6 +32,51 @@ def trade(i, side, wallet, when, depth, asset="11"):
             "source_ms": when-80, "received_ms": when, "price": px, "shares":"0.01",
             "book": {field: px, field+"_size": depth, "tick":"0.01", "minimum":"1",
                      "hash":f"book-{i}", "source_ms":when-20, "received_ms":when}}
+
+
+class Exposure(unittest.TestCase):
+    def test_scoped_cost_and_event_identity_do_not_turn_into_an_event_limit(self):
+        from polysia.joint_exposure import exposure
+        members = {wallet: dict(leader=wallet, entry_usd="4.00", budget_usd="10.00",
+                                policy="exit_on_later_sale") for wallet in (A, B)}
+        cfg = {"members":members}
+        state = joint.initial_state(1, "10.00", members)
+        first = dict(trade(1, "BUY", A, 500, "20"), event_id="800")
+        state["members"][A]["lots"]["11"] = dict(shares="4", acquired_shares="8",
+            cost_basis_usd="8.00", condition=first["condition"], outcome_index=0)
+        second = dict(trade(2, "BUY", B, 600, "20", "12"), event_id="800", outcome_index=1)
+        state.update(observations=[first, dict(first), second], queue=[[2, B]])
+        request = dict(asset_cap_usd="6.00")
+        def claim(event):
+            return joint._claim(uuid4(), cfg, state, B, event, event["book"],
+                                dict(request, recorded={"source":"public"}, events=state["observations"]))
+        group, = exposure(request, cfg, state)["events"]
+        self.assertEqual((group["event_id"], group["held_usd"], group["proposed_usd"]), ("800", "4.00", "4.00"))
+        self.assertEqual(len(group["outcomes"]), 2)
+        self.assertEqual(group["outcomes"][0]["held_by_member"], {A: "4.00"})
+        self.assertEqual(group["outcomes"][1]["held_by_member"], {})
+        partial = dict(shares="1", acquired_shares="3", cost_basis_usd="1.00",
+                       condition=first["condition"], outcome_index=0)
+        state["members"][B]["lots"]["11"] = partial
+        split, = exposure(request, cfg, state)["events"]
+        self.assertEqual(split["outcomes"][0]["held_by_member"][B], "0." + "3" * 28)
+        self.assertEqual(split["held_usd"], "4." + "3" * 28)
+        del state["members"][B]["lots"]["11"]
+        for change in ({"event_id":"801"}, {"outcome_index":0}):
+            state["observations"].append(dict(second, **change))
+            self.assertEqual(len(exposure(request, cfg, state)["unlinked"]), 2)
+            state["observations"].pop()
+        del second["event_id"]
+        # The condition alone cannot assign this different asset to an event.
+        self.assertEqual(len(exposure(request, cfg, state)["unlinked"]), 1)
+        second["event_id"] = "800"
+        self.assertEqual(claim(dict(second,asset="11",outcome_index=0)), "fixed entry exceeds shared outcome exposure limit")
+        self.assertIsNone(state["pending"])
+        self.assertEqual(claim(second), "approved")
+        updated, = exposure(request, cfg, state)["events"]
+        self.assertEqual(Decimal(updated["reserved_usd"]), Decimal(state["pending"]["reserve_usd"]))
+        self.assertEqual(Decimal(updated["proposed_usd"]), 0)
+        self.assertEqual(Decimal(updated["held_usd"]), 4)
 
 
 @unittest.skipUnless(database_enabled("POLYSIA_SHADOW_TEST_DB"), "requires isolated PostgreSQL")
@@ -70,8 +115,8 @@ class Forward(unittest.TestCase):
             save_draft(dict(id=key, revision=0, address=wallet, name="Forward QA", budget_usd="20",
                             entry_usd="2.02", policy='exit_on_later_sale'))
             drafts.append((key,1))
-        run = forward.create(uuid4(), drafts, "4.04", cap)
-        self.assertEqual(forward.create(run, drafts, "4.04", cap), run)
+        run = reviewed(forward.create, uuid4(), drafts, "4.04", cap)
+        self.assertEqual(reviewed(forward.create, run, drafts, "4.04", cap), run)
         self.assertFalse(joint.report(run)["state"]["supervised"])
         self.addCleanup(forward.subscribe, run, False)
         generation = forward.subscribe(run, True)["generation"]
@@ -223,6 +268,7 @@ class Forward(unittest.TestCase):
                         self.assertEqual(sum(Decimal(l["shares"]) for l in lots),8)
                     elif scenario != "after return":
                         self.assertEqual(sum(Decimal(l["receivable_usd"]) for l in lots),8)
+                    self.assertIn("settlement", snap["resume_blocker"])
                     with self.assertRaisesRegex(ValueError,"settlement"):
                         joint.control(run,"resume",next(iter(state["members"])))
                     self.round(run,gen,"BUY")
@@ -310,7 +356,12 @@ class Forward(unittest.TestCase):
                     forward.subscribe(run,False)
 
     def test_distinct_readers_scoped_failure_and_shared_workspace_capacity(self):
+        from polysia.api.runs import supervision
         run, gen = self.new((A,B))
+        state = supervision()
+        self.assertEqual(state["occupied"], 2)
+        self.assertEqual(state["holders"], [dict(mode="joint_shadow_forward", target=str(run),
+                                                slots=2, last_poll_ms=None)])
         with foundation.connect() as db:
             single = create(db, leader=A, budget=Decimal(10), entry=Decimal(1), policy='hold_to_resolution', source="public",
                             start_ms=self.clock)
@@ -337,8 +388,45 @@ class Forward(unittest.TestCase):
             forward.poll(run,gen)
         subscribe(single, True)
         self.addCleanup(subscribe, single, False)
+        self.assertEqual(supervision()["holders"], [dict(mode="independent", target=str(single),
+                                                        slots=1, last_poll_ms=None)])
         with self.assertRaisesRegex(ValueError, "Two supervised"):
             forward.subscribe(run, True)
+
+    def test_last_slot_is_atomic_across_independent_and_shared_accounts(self):
+        from polysia.api.runs import supervision
+        from polysia.shadow_store import ReaderLimit
+        from threading import Barrier
+
+        shared, _ = self.new((A,A))
+        self.assertEqual(supervision()["occupied"], 1)
+        occupants = []
+        for leader in (A,B):
+            with foundation.connect() as db:
+                target = create(db, leader=leader, budget=Decimal(10), entry=Decimal(1),
+                                policy="hold_to_resolution", source="public", start_ms=self.clock)
+            occupants.append(target)
+            self.addCleanup(subscribe, target, False)
+        start = Barrier(2, timeout=5)
+
+        def compete(run):
+            start.wait()
+            try:
+                subscribe(run, True)
+                return run
+            except ReaderLimit:
+                return None
+
+        with ThreadPoolExecutor(2) as pool:
+            winner, = filter(None, pool.map(compete, occupants))
+        mixed = supervision()
+        self.assertEqual(mixed["occupied"], mixed["limit"])
+        self.assertCountEqual([(h["target"], h["mode"], h["slots"]) for h in mixed["holders"]],
+                              [(str(shared),"joint_shadow_forward",1), (str(winner),"independent",1)])
+        self.assertEqual({row[0] for row in shadow_worker.subscriptions()}, {shared, winner})
+        for member in joint.report(shared)["config"]["members"]:
+            joint.control(shared, "pause", member)
+        self.assertEqual(supervision(), mixed)
 
     def test_scheduled_early_wakeup_reads_at_due_time_and_fences_replacement(self):
         self.start_patch("polysia.shadow_public.now_ms", side_effect=lambda: self.clock)
@@ -399,8 +487,45 @@ class Forward(unittest.TestCase):
             db.execute("UPDATE shadow_shared_accounts SET state=jsonb_set(state,'{restore_hold}','true') WHERE id=%s",(run,))
         with self.assertRaisesRegex(ValueError, "restore hold"):
             forward.subscribe(run,True)
-        joint.control(run, "release")
-        self.assertTrue(all(m["paused"] for m in forward.subscribe(run,True)["members"].values()))
+        before = joint.report(run)
+        self.assertIn("restore hold", before["resume_blocker"])
+        released = joint.control(run, "release", expected=before["version"])
+        self.assertEqual((released["action"], released["member"], released["restore_hold"]), ("release", None, False))
+        off = joint.report(run)
+        self.assertEqual(released["version"], off["version"])
+        self.assertIn("Start supervised reading", off["resume_blocker"])
+        member = next(iter(off["state"]["members"]))
+        with self.assertRaisesRegex(ValueError, "Start supervised reading"):
+            joint.control(run, "resume", member, expected=off["version"])
+        self.assertEqual(joint.report(run), off)
+        for enabled in (True, True, False):
+            version = joint.report(run)["version"]
+            result = forward.subscribe(run, enabled, expected=version, receipt=True)
+            after = joint.report(run)
+            self.assertEqual(after["resume_blocker"] is None, enabled)
+            self.assertTrue(all(m["paused"] for m in after["state"]["members"].values()))
+            self.assertEqual(result, dict(action="supervise" if enabled else "unsupervise", member=None,
+                                          shared_account_id=str(run), reviewed_version=version, version=after["version"],
+                                          outcome="committed" if version != after["version"] else "unchanged",
+                                          paused={k: True for k in after["state"]["members"]},
+                                          supervised=enabled, restore_hold=False))
+
+    def test_resume_limits_apply_to_both_review_and_commit(self):
+        run, _ = self.new()
+        member = next(iter(joint.report(run)["state"]["members"]))
+        joint.control(run, "pause", member)
+        for limit in ("capacity", "history"):
+            with foundation.connect() as db:
+                _, _, state = joint._read(db, run, lock=True)
+                state["capacity_reached"] = limit == "capacity"
+                if limit == "history":
+                    state["controls"] = state["controls"][-1:] * 128
+                joint._save(db, run, state)
+            before = joint.report(run)
+            self.assertIn(limit, before["resume_blocker"])
+            with self.assertRaisesRegex(ValueError, limit):
+                joint.control(run, "resume", member, expected=before["version"])
+            self.assertEqual(joint.report(run), before)
 
     def prepare_distinct_readers(self, *, shared_condition=False, shared_asset=False):
         run, gen = self.new((A,B))

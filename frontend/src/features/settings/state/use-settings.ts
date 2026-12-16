@@ -1,0 +1,37 @@
+import { validZone } from "@/domain/instant"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  publishPreferences,
+  workspaceQuery,
+  type ResearchWorkspace,
+} from "@/platform/workspace/query"
+import { useRecord } from "@/platform/workspace/use-record"
+import { saveOptions, type Options } from "../data/options"
+import { amounts } from "@/domain/strategy"
+function options({ period, revision, preferences }: ResearchWorkspace | Options) {
+  return { period, revision, ...preferences }
+}
+type Defaults = ReturnType<typeof options>
+function settings({ period, revision, ...preferences }: Defaults) {
+  return { period, revision, preferences }
+}
+export function useDefaults() {
+  const client = useQueryClient()
+  const records = useQuery({ ...workspaceQuery, select: options })
+  const editor = useRecord(
+    records.data!,
+    ["period", "policy", "appearance", "time_zone", "budget_usd", "entry_usd"],
+    async (value) => options(publishPreferences(client, await saveOptions(settings(value)))),
+    options
+  )
+  const normalized = amounts(editor.input)
+  const zone = validZone(editor.input.time_zone)
+  return {
+    ...editor,
+    zone,
+    valid: !!normalized && zone,
+    update: (fields: Partial<Defaults>) => editor.change({ ...editor.input, ...fields }),
+    submit: () =>
+      normalized && zone ? editor.save({ ...editor.input, ...normalized }) : undefined,
+  }
+}

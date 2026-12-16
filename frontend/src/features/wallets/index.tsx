@@ -1,0 +1,412 @@
+import { isWalletAddress } from "@/domain/wallet"
+import { RulesLink } from "@/financial/market"
+import { WalletAddress } from "@/financial/identity"
+import { MetricValue } from "@/financial/values"
+import { formatDecimal } from "@/financial/decimal"
+import { utc } from "@/platform/format/time"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { Card } from "@/components/ui/card"
+import { useState } from "react"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Alert } from "@/components/ui/alert"
+import { ReadFailure, Pages } from "@/components/controls"
+import { WorkspaceNotice } from "@/workspace/shell"
+import { savedTarget, type Target } from "@/domain/target"
+import { useView, useWallets, type Wallet } from "./state/use-wallets"
+
+type State = ReturnType<typeof useWallets>
+type Props = { active: boolean; resume: () => void; build: (p: Target) => void }
+function Holdings({ wallet }: { wallet: Wallet }) {
+  const { view, page, paging } = useView(wallet)
+  const { cursor } = paging
+  const portfolio = view.data?.portfolio
+  const data = cursor ? page.data : view.data?.positions
+  return (
+    <section className="grid gap-3">
+      <h2>Public positions</h2>
+      {view.error && <ReadFailure error={view.error} retry={() => view.refetch()} />}
+      {portfolio && (
+        <p>
+          {"unavailable" in portfolio
+            ? portfolio.temporary
+              ? "Valuation unavailable"
+              : "Valuation incompatible"
+            : formatDecimal(portfolio.usdc) +
+              " USDC · " +
+              utc(portfolio.observed_at) +
+              (portfolio.stale ? " · Stale" : "")}
+        </p>
+      )}
+      {page.error && <ReadFailure error={page.error} retry={() => page.refetch()} />}
+      {(view.isFetching || page.isFetching) && <p role="status">Reading positions…</p>}
+      {data &&
+        ("unavailable" in data ? (
+          <p>{data.temporary ? "Positions unavailable" : "Incompatible position data"}</p>
+        ) : (
+          <>
+            <p>
+              {data.source} · {utc(data.observed_at)} {data.stale && " · Stale"} · Page{" "}
+              {paging.page}
+            </p>
+            {!data.items.length && <p>No positions on this page.</p>}
+            {data.items.map((row, i) => (
+              <div key={row.asset_id + "-" + i} className="border-t py-3 grid gap-1">
+                <strong>
+                  {row.title} · {row.outcome ?? "Outcome unknown"}
+                </strong>
+                <p>
+                  {row.status} · {row.shares} shares · {formatDecimal(row.value_usdc)} USDC
+                </p>
+                <p>Token {row.asset_id}</p>
+                {row.market_identity && row.outcome ? (
+                  <RulesLink identity={row.market_identity} outcome={row.outcome} />
+                ) : (
+                  <p>Matching rules unavailable.</p>
+                )}
+              </div>
+            ))}
+            {data.limit_reached && (
+              <Alert>Provider limit reached. Later positions may be missing.</Alert>
+            )}
+          </>
+        ))}
+      <Pages
+        paging={paging}
+        next={data && !("unavailable" in data) && data.more ? data.next_cursor : null}
+        labels={["Previous positions", "Next positions"]}
+      />
+    </section>
+  )
+}
+
+function Detail({ wallet: w, s, build }: { wallet: Wallet; s: State; build: Props["build"] }) {
+  const edit = s.edits[w.id]
+  const label = edit?.label ?? w.label
+  const conflict =
+    edit && (edit.original.revision !== w.revision || edit.original.address !== w.address)
+  const [confirm, remove] = useState(false)
+  const match = s.research.data?.find(
+    (r) => r.visible && r.address === w.address && r.family === "predictions"
+  )
+  const busy = s.blocked(w.address)
+  return (
+    <section className="grid gap-4 min-w-0 content-start text-sm">
+      <h2>{w.label} · View only</h2>
+      <WalletAddress address={w.address} />
+      <p>
+        Watch {w.id} · revision {w.revision}
+      </p>
+      <label>
+        Watch label
+        <Input
+          maxLength={60}
+          disabled={busy || !!conflict}
+          value={label}
+          onChange={(event) => s.rename(w, event.target.value)}
+        />
+      </label>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          disabled={busy || !!conflict || !label.trim() || label.trim() === w.label}
+          onClick={() =>
+            s.save.run({
+              action: "send",
+              edit: { kind: "save", input: { ...w, label: label.trim() } },
+            })
+          }
+        >
+          Rename watch
+        </Button>
+        {edit && (
+          <Button variant="ghost" disabled={busy} onClick={() => s.discard(w.id)}>
+            Discard label edit
+          </Button>
+        )}
+        <Button variant="outline" disabled={busy || !!edit} onClick={() => remove(true)}>
+          Remove watch
+        </Button>
+      </div>
+      {conflict && (
+        <Alert>
+          Watch changed since revision {edit.original.revision}. Your label was kept separately.
+          Check the current watch before editing again.
+        </Alert>
+      )}
+      {confirm && !edit && (
+        <Alert>
+          Remove this watch only? Saved research and simulations stay intact.
+          <Button
+            disabled={busy}
+            onClick={() => s.save.run({ action: "send", edit: { kind: "remove", input: w } })}
+          >
+            Confirm removal
+          </Button>
+          <Button variant="outline" onClick={() => remove(false)}>
+            Cancel
+          </Button>
+        </Alert>
+      )}
+      {match ? (
+        <Button variant="outline" onClick={() => build(savedTarget(match))}>
+          Assess saved match in Builder
+        </Button>
+      ) : (
+        <p>To draft, find this trading address in Discovery and save its Predictions standing.</p>
+      )}
+      <Holdings wallet={w} />
+    </section>
+  )
+}
+
+export default function Wallets({ active, resume, build }: Props) {
+  const s = useWallets(active)
+  const [id, select] = useState("")
+  const [text, change] = useState("")
+  const [label, name] = useState("")
+  const [lookup, show] = useState<Awaited<ReturnType<typeof s.check.run>>>()
+  const address = text.trim().toLowerCase()
+  const valid = isWalletAddress(address)
+  const rows = s.records.data
+  const item = rows?.find((w) => w.id === id)
+  const existing = rows?.find((w) => w.address === lookup?.trading_wallet)
+  const totals = s.reading?.report
+  const edits = Object.values(s.edits)
+  const ids = new Set(rows?.map((row) => row.id))
+  if (!active)
+    return s.pending.length > 0 || edits.length ? (
+      <WorkspaceNotice>
+        <Alert>
+          {s.pending.length > 0 ? "Wallet watch awaiting confirmation." : "Unsaved watch label."}{" "}
+          <Button onClick={resume}>Review watch</Button>
+        </Alert>
+      </WorkspaceNotice>
+    ) : null
+  return (
+    <div className="grid gap-5 wrap-anywhere">
+      <h1>Public wallets</h1>
+      {rows &&
+        edits
+          .filter((e) => !ids.has(e.original.id))
+          .map(({ original, label }) => (
+            <Alert key={original.id}>
+              Watch {original.id} no longer listed. Unsaved label · {label}
+              <Button variant="outline" onClick={() => s.discard(original.id)}>
+                Discard label edit
+              </Button>
+            </Alert>
+          ))}
+      <p>
+        View only · Public holdings do not prove ownership or available cash. Watching a wallet
+        leaves research and simulations unchanged.
+      </p>
+      {s.records.error && <ReadFailure error={s.records.error} retry={() => s.records.refetch()} />}
+      {s.save.error && <Alert>{s.save.error.message}</Alert>}
+      {s.notice && <p role="status">{s.notice}</p>}
+      {s.pending.map((record) => (
+        <section
+          key={record.edit.input.id}
+          className="grid gap-2 text-sm"
+          aria-label={"Watch request " + record.edit.input.id}
+        >
+          <strong>
+            {record.edit.kind === "remove"
+              ? "Remove"
+              : "revision" in record.edit.input
+                ? "Rename"
+                : "Add"}{" "}
+            · {record.edit.input.label}
+          </strong>
+          <p>
+            {record.edit.input.address} · {record.edit.input.id}
+          </p>
+          <p role="status">{record.message}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              disabled={record.checking}
+              onClick={() => s.save.run({ edit: record.edit, action: "check" })}
+            >
+              Check same watch
+            </Button>
+            {s.canRetry(record) && (
+              <Button
+                variant="outline"
+                onClick={() => s.save.run({ edit: record.edit, action: "retry" })}
+              >
+                Retry identical request
+              </Button>
+            )}
+          </div>
+        </section>
+      ))}
+      <div className="grid gap-6 grid-cols-2 items-start @max-[52rem]:grid-cols-1">
+        <div className="grid gap-4 min-w-0 text-sm">
+          <h2>Watching · {rows?.length ?? "Checking"}</h2>
+          {!rows?.length && rows && (
+            <p>
+              Paste a public address to verify a trading wallet, then choose a label and watch it.
+            </p>
+          )}
+          {!!rows?.length && (
+            <Button variant="outline" onClick={() => (s.page ? s.totals.refetch() : s.setPage(1))}>
+              Check public values
+            </Button>
+          )}
+          {s.totals.error && (
+            <ReadFailure error={s.totals.error} retry={() => s.totals.refetch()} />
+          )}
+          {s.totals.isFetching && <p role="status">Checking values…</p>}
+          {s.totals.data && !totals && (
+            <Alert>The valuation covers a different watch list. Check public values again.</Alert>
+          )}
+          {totals && (
+            <div className="grid gap-2">
+              <h3>
+                {totals.subtotal_usdc === null ? (
+                  "No fresh valuation"
+                ) : (
+                  <>
+                    <MetricValue kind="amount" value={totals.subtotal_usdc} /> USDC fresh subtotal
+                  </>
+                )}
+              </h3>
+              <p>
+                {totals.fresh_count} of {totals.wallet_count} watches fresh at check across the
+                directory · Public position values only.{" "}
+                {totals.complete ? "Complete at check." : "Partial coverage."}
+              </p>
+              <p>
+                {totals.source} · Checked {utc(totals.read_at)} · Observations{" "}
+                {totals.oldest_observed_at ? utc(totals.oldest_observed_at) : "unknown"} to{" "}
+                {totals.newest_observed_at ? utc(totals.newest_observed_at) : "unknown"}
+              </p>
+              <p>
+                Valuation page {totals.page} of {totals.pages} · up to {totals.limit} refreshed per
+                page
+              </p>
+              {totals.page > 1 && (
+                <Button variant="outline" onClick={() => s.setPage(totals.page - 1)}>
+                  Previous values
+                </Button>
+              )}
+              {totals.page < totals.pages && (
+                <Button variant="outline" onClick={() => s.setPage(totals.page + 1)}>
+                  Next values
+                </Button>
+              )}
+            </div>
+          )}
+          {!!rows?.length && (
+            <ToggleGroup
+              aria-label="Watched wallets"
+              orientation="vertical"
+              className="grid gap-3 w-full items-stretch bg-transparent p-0"
+              value={id ? [id] : []}
+              onValueChange={(keys) => {
+                if (keys[0]) select(keys[0])
+              }}
+            >
+              {rows.map((w) => {
+                const value = s.reading?.values.get(w.id)
+                return (
+                  <ToggleGroupItem
+                    value={w.id}
+                    key={w.id}
+                    className="grid justify-stretch items-start gap-1 text-start border bg-surface p-4 hover:border-primary data-pressed:bg-picked font-normal"
+                    onClick={() => select(w.id)}
+                  >
+                    <strong>{w.label}</strong>
+                    {s.edits[w.id] && <span>Unsaved label</span>}
+                    <span>{w.address}</span>
+                    {value && (
+                      <span>
+                        {value.status}{" "}
+                        {"usdc" in value &&
+                          formatDecimal(value.usdc) + " USDC · " + utc(value.observed_at)}
+                      </span>
+                    )}
+                  </ToggleGroupItem>
+                )
+              })}
+            </ToggleGroup>
+          )}
+          {item && (
+            <Button variant="outline" onClick={() => select("")}>
+              Watch another wallet
+            </Button>
+          )}
+        </div>
+        {item ? (
+          <Detail key={item.id + item.revision} wallet={item} s={s} build={build} />
+        ) : (
+          <Card as="section" className="grid gap-3 p-5 text-sm">
+            <h2>Find a trading wallet</h2>
+            <label>
+              Public signer or profile address
+              <Input
+                value={text}
+                autoComplete="off"
+                placeholder="0x…"
+                onChange={(e) => {
+                  change(e.target.value)
+                  show(undefined)
+                }}
+              />
+            </label>
+            {text && !valid && (
+              <p>Use a full 0x address. Profile links and names can be checked in Discovery.</p>
+            )}
+            <Button
+              disabled={!valid || s.check.isPending}
+              onClick={async () => show(await s.check.run(address))}
+            >
+              Verify public address
+            </Button>
+            {s.check.error && <Alert>{s.check.error.message}</Alert>}
+            {lookup && lookup.requested_address === address && (
+              <>
+                <p>Requested {lookup.requested_address}</p>
+                <strong>Trading wallet</strong>
+                <WalletAddress address={lookup.trading_wallet} />
+                <p>
+                  {lookup.wallet_type?.replaceAll("_", " ") ?? "Type unknown"} · {lookup.source} ·{" "}
+                  {utc(lookup.observed_at)}
+                </p>
+                {lookup.stale ? (
+                  <Alert>Historical match. Verify again before watching.</Alert>
+                ) : existing ? (
+                  <Button onClick={() => select(existing.id)}>Open existing watch</Button>
+                ) : (
+                  <>
+                    <label>
+                      Private label
+                      <Input maxLength={60} value={label} onChange={(e) => name(e.target.value)} />
+                    </label>
+                    <Button
+                      disabled={!label.trim() || !rows || s.blocked(lookup.trading_wallet)}
+                      onClick={() =>
+                        s.save.run({
+                          action: "send",
+                          edit: {
+                            kind: "save",
+                            input: {
+                              address: lookup.trading_wallet,
+                              id: crypto.randomUUID(),
+                              label: label.trim(),
+                            },
+                          },
+                        })
+                      }
+                    >
+                      Watch publicly
+                    </Button>
+                  </>
+                )}
+              </>
+            )}
+          </Card>
+        )}
+      </div>
+    </div>
+  )
+}

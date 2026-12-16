@@ -2,7 +2,7 @@ import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { workspaceQuery, type ResearchWorkspace } from "@/platform/workspace/query"
 import { useAction, useProtect } from "@/platform/workspace/action"
-import { amounts, sameDraftInput, type Draft, type Plan } from "@/domain/strategy"
+import { amounts, editBase, sameDraftInput, type Draft, type Plan } from "@/domain/strategy"
 import { compareEdit } from "@/domain/edits"
 import type { Target } from "@/domain/target"
 import { assess, describe, type Proposal, type Saved, type Assessment } from "../data/requests"
@@ -20,13 +20,24 @@ function blank({ budget_usd, entry_usd, policy }: Plan): Draft {
     policy,
   }
 }
-function edit({ id, revision, name, address, budget_usd, entry_usd, policy }: Saved): Draft {
-  return { id, revision, name, address, budget_usd, entry_usd, policy }
+export function edit({
+  id,
+  revision,
+  name,
+  address,
+  budget_usd,
+  entry_usd,
+  policy,
+  edit_base,
+}: Saved): Draft {
+  return { id, revision, name, address, budget_usd, entry_usd, policy, edit_base }
 }
 function selectRecords(w: ResearchWorkspace) {
+  const links: Record<string, ResearchWorkspace["linked_runs"]> = {}
+  for (const link of w.linked_runs) (links[link.draft_id] ??= []).push(link)
   return {
     drafts: w.drafts,
-    links: w.linked_runs,
+    links,
     preferences: w.preferences,
     wallets: w.selections
       .filter((r) => r.family === "predictions")
@@ -54,15 +65,19 @@ export function useBuilder(request?: Target) {
   const single = target.single
   const addresses = single ? [single] : (request?.picks.map((p) => p.address) ?? [])
   const current = drafts.find((d) => d.id === input.id)
-  const different = !!current && current.revision !== base.revision
+  const different =
+    !!current && (current.revision !== base.revision || current.edit_base !== editBase(base))
   const dirty = !sameDraftInput(input, base)
   const plan = amounts(input)
   const selected = wallets.find((w) => w.address === input.address)
-  const [preview, setPreview] = useState<{ target: typeof target; data: Proposal }>()
+  const [preview, setPreview] = useState<{
+    target: typeof target
+    data: Proposal | { input: Draft; terms_id: string; review?: never }
+  }>()
   const effects = useDraftSave(
     input,
     drafts,
-    preview?.data,
+    preview && preview.data.review !== undefined ? preview.data : undefined,
     (intent) => setPreview((current) => (current?.data === intent ? undefined : current)),
     (saved, text) => {
       const confirmed = edit(saved)
@@ -88,7 +103,15 @@ export function useBuilder(request?: Target) {
       decisions.verify(received)
       return received
     }),
-    previewRequest = useAction(describe)
+    previewRequest = useAction(async (draft: Draft) => {
+      try {
+        return await describe(draft)
+      } catch (error) {
+        if (error instanceof Error && "status" in error && error.status === 409)
+          await records.refetch()
+        throw error
+      }
+    })
   const proposal =
     preview && preview.target === target && sameDraftInput(preview.data.input, input) && !different
       ? preview.data
@@ -111,6 +134,7 @@ export function useBuilder(request?: Target) {
   const uncertain = effects.affects(input)
   const canSave =
     !!proposal &&
+    proposal.review !== undefined &&
     !!selected &&
     !different &&
     !locked &&
@@ -133,9 +157,13 @@ export function useBuilder(request?: Target) {
     setResult(undefined)
     setTarget({ request, single: value.address })
   }
-  function open(value?: Saved) {
+  function open(value?: Saved, duplicate = false) {
     if (busy) return
-    const next = value ? edit(value) : blank(preferences)
+    const next = !value
+      ? blank(preferences)
+      : duplicate
+        ? { ...blank(value), name: value.name.slice(0, 74) + " copy", address: value.address }
+        : edit(value)
     if (dirty) {
       setDiscard(next)
       return
@@ -232,7 +260,7 @@ export function useBuilder(request?: Target) {
       if (proposal) return
       effects.clear()
       if (current && !dirty) {
-        setPreview({ target, data: { input: edit(current), preview: current.preview } })
+        setPreview({ target, data: { input: edit(current), terms_id: current.terms_id } })
         return
       }
       setPreview(undefined)
@@ -240,7 +268,7 @@ export function useBuilder(request?: Target) {
       const data = await previewRequest.run({ ...input, ...plan, name: input.name.trim() })
       if (data) setPreview({ target, data })
     },
-    submit: () => proposal && canSave && effects.submit(proposal),
+    submit: () => proposal && proposal.review !== undefined && canSave && effects.submit(proposal),
     keep: () => setDiscard(undefined),
     discardChanges: () => {
       if (discard) replace(discard)

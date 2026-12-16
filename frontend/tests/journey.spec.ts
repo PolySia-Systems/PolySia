@@ -1,3 +1,4 @@
+import rules from "../src/generated/entry.json" with { type: "json" }
 import { standingFacts, rejection } from "./observations.ts"
 import { test, expect } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
@@ -127,7 +128,17 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
         })
       }
       case "/api/preview":
-        return route.fulfill({ json: { preview } })
+        return route.fulfill({
+          json: {
+            preview,
+            base: req.postDataJSON(),
+            rules: rules.reviews[req.postDataJSON().policy as keyof typeof rules.reviews],
+            terms_id: "a".repeat(64),
+            review: "c".repeat(64),
+            save_reference: "d".repeat(64),
+            activation_review: null,
+          },
+        })
       case "/api/draft": {
         writes++
         if (writes === 1) {
@@ -141,7 +152,15 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
         const input: Draft["body"] = req.postDataJSON()
         expect(input.address).toBe(pages[0].rows[0].address)
         expect(input.revision).toBe(0)
-        snapshot.drafts.push({ ...input, revision: 1, preview })
+        const { review, ...fields } = input
+        expect(review).toBe("c".repeat(64))
+        snapshot.drafts.push({
+          ...fields,
+          revision: 1,
+          edit_base: "e".repeat(64),
+          preview,
+          terms_id: "a".repeat(64),
+        })
         return route.abort("connectionreset")
       }
       default:
@@ -179,7 +198,7 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
   await button("Use for draft").first().click()
   await page.getByLabel("Draft name").fill("Synthetic plan")
   await button("Preview draft").click()
-  await expect(page.getByText(preview)).toBeVisible()
+  await expect(page.locator("#preview-answer")).toContainText("Fee 1%")
   await button("Save inactive draft").click()
   await expect(page.getByRole("alert")).toContainText("Access denied")
   await expect(page.getByText(/Secret provider/)).toHaveCount(0)

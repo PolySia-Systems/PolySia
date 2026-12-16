@@ -2,7 +2,7 @@
 
 Research Polymarket traders, save drafts and simulate Predictions strategies in a self-hosted [NautilusTrader V2 workspace](docs/acceptance.md). Browse Predictions, Combos and Perps standings, monitor public wallets or run Independent Shadow, Shared Forward and Recorded Replay. Funded trading is disabled.
 
-**Current source.** [Backend and API](https://github.com/PolySia-Systems/PolySia/pull/59) uses schema 6 on PostgreSQL 19. The [last verified owner installation](docs/project-state.md#foundation-v25-release) ran Foundation v2.5 on schema 5. Check the running revision before choosing commands or recovery tools.
+**Current source.** New Block 03 workspaces use schema 7 on PostgreSQL 19 for atomic draft receipts. [PR #59](https://github.com/PolySia-Systems/PolySia/pull/59) uses schema 6. Keep existing workspaces on matching tools. This branch cannot update protected data in place. The [last verified owner installation](docs/project-state.md#foundation-v25-release) ran Foundation v2.5 on schema 5. Check the running revision before choosing commands or recovery tools.
 
 | Goal | Start here |
 | --- | --- |
@@ -24,7 +24,7 @@ For the default owner installation, run this from the laptop checkout in PowerSh
 Leave the terminal open. The launcher forwards the workspace on port 18765 and monitoring on 18766, checks for an existing workspace and retries transient disconnects. Press Ctrl+C to disconnect. For a single workspace-only session use `ssh -NT -L 127.0.0.1:18765:127.0.0.1:18765 YOUR_HELSINKI_ALIAS`.
 
 1. Open [health](http://127.0.0.1:18765/health). Check the expected project and release, readiness, Shadow mode and disabled Live. [Compare both service images](docs/project-state.md#foundation-v25-release) on the host if the identity is uncertain.
-2. On releases with Discovery, open the [workspace](http://127.0.0.1:18765/). Inspect standings or search for a public wallet. Library keeps original evidence, private notes and defaults.
+2. On releases with Discovery, open the [workspace](http://127.0.0.1:18765/). Inspect standings or search for a public wallet. Library keeps original evidence and private notes. Settings owns defaults. Wallets tracks public trading addresses. Builder opens saved drafts and linked Independent simulations. Forward & Replay keeps two members on one simulated budget. Open [Operations](http://127.0.0.1:18765/?tool=operations) for service, reader, server restriction and recovery status.
 3. Compare up to three Predictions wallets, assess a simulated budget and preview a draft in Builder. Saving an inactive draft requires a saved wallet and starts no run. If interrupted, keep the tab open and verify the exact record before retrying.
 
 Use the [private API](docs/architecture.md#workspace-api-contracts) or [operator commands](#shadow-operator-commands) for simulation. Public research requires no trading credentials. Private account access and funded trading require separate authorization.
@@ -51,7 +51,7 @@ For development, check the [authorized assignment](docs/project-state.md#current
 
 Use Linux x86_64, CPython 3.14.11, uv, Node 26.15.0 and npm 12.2.3. Run from the repository root. After changing API definitions, run `python3 -m polysia.api.export` in the locked environment before the check.
 
-The [OpenAPI 3.1.0 entry](contracts/polysia.openapi.json) and relative schemas describe all 46 operations of API version 1. The build generates the Fetch SDK and standalone browser validators offline. Shared errors use `Problem`. A 503 from `/health` uses `Unready`. [Status, evidence and readback rules](docs/architecture.md#workspace-api-contracts)
+The [OpenAPI 3.1.0 entry](contracts/polysia.openapi.json) and relative schemas describe the operations of API version 1. The build generates the Fetch SDK and standalone browser validators offline. Shared errors use `Problem`. A 503 from `/health` uses `Unready`. [Status, evidence and readback rules](docs/architecture.md#workspace-api-contracts)
 
 ```sh
 uv sync --locked --no-dev --no-build
@@ -102,7 +102,9 @@ Use the installed application image through the host CLI. These commands emit JS
 
 ```sh
 python3 tools/ops.py shadow --help
-python3 tools/ops.py shadow activate "$DRAFT" "$REVISION"
+python3 tools/ops.py shadow review "$DRAFT"
+# Inspect the terms and use revision and review from the same response.
+python3 tools/ops.py shadow activate "$DRAFT" "$REVISION" --review "$REVIEW"
 python3 tools/ops.py shadow status "$RUN"
 # Set CONTROL_VERSION to the control_version just reviewed in status.
 python3 tools/ops.py shadow pause "$RUN" --version "$CONTROL_VERSION"
@@ -121,7 +123,9 @@ python3 tools/ops.py shadow export "$RUN"
 A two-strategy shared replay uses a new account UUID and the current saved revisions. Match the leaders in the tape to those drafts.
 
 ```sh
-python3 tools/ops.py shadow joint start "$ACCOUNT" --draft "$DRAFT_A" "$REV_A" --draft "$DRAFT_B" "$REV_B" --cash 20.00 --start-ms 1800000000000 < tape.json
+python3 tools/ops.py shadow joint start "$ACCOUNT" --draft "$DRAFT_A" "$REV_A" --draft "$DRAFT_B" "$REV_B" --cash 20.00 --start-ms 1800000000000 --preview < tape.json
+# Inspect both members, cash, source and mode before using the review from that response.
+python3 tools/ops.py shadow joint start "$ACCOUNT" --draft "$DRAFT_A" "$REV_A" --draft "$DRAFT_B" "$REV_B" --cash 20.00 --start-ms 1800000000000 --review "$REVIEW" < tape.json
 python3 tools/ops.py shadow joint export "$ACCOUNT"
 # Use the version from the latest reviewed export for each command.
 python3 tools/ops.py shadow joint step "$ACCOUNT" --version "$ACCOUNT_VERSION"

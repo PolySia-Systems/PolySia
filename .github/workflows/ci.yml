@@ -161,6 +161,18 @@ jobs:
           set -o pipefail
           docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app \
             python -m tests.api_samples | (cd frontend && node tests/installed-contracts.mjs)
+      - name: Verify installed decision and interrupted activation against PostgreSQL
+        working-directory: ${{ runner.temp }}/polysia-release
+        run: |
+          test "$POLYSIA_TEST_PROJECT" = "polysia-recovery-qa-${POLYSIA_TEST_REVISION:0:12}"
+          test -z "$(docker compose ps -q --status running shadow-worker)"
+          export PATH="$RUNNER_TEMP/npm/node_modules/.bin:$PATH"
+          export POLYSIA_TEST_EFFECTS=1 POLYSIA_TEST_SHADOW=1
+          docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app \
+            python -c "from tests.installed_shadow import seed; seed()"
+          (cd frontend && npm test)
+          docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app \
+            python -c "from tests.installed_shadow import verify; verify()"
       - name: Record the tested release and shipped files
         run: |
           cd "$RUNNER_TEMP/polysia-release"

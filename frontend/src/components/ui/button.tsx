@@ -8,6 +8,9 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default: "bg-button text-primary-foreground hover:bg-button/90",
+        plain: "border-0 rounded-none bg-transparent p-0",
+        record:
+          "grid justify-stretch items-start gap-1 text-start rounded-panel border-border bg-surface hover:border-primary p-4 font-normal",
         outline:
           "border-border bg-surface text-foreground shadow-panel hover:bg-muted aria-expanded:bg-muted",
         ghost:
@@ -15,6 +18,7 @@ const buttonVariants = cva(
       },
       size: {
         default: "gap-1.5 px-3.5",
+        plain: "",
         icon: "size-target",
         responsive:
           "gap-1.5 px-3.5 max-[760px]:size-target max-[760px]:px-0 max-[760px]:[&>:not(:first-child)]:hidden",

@@ -1,17 +1,11 @@
+import { isWalletAddress } from "@/domain/wallet"
+import { usePage } from "@/platform/workspace/paging"
 import { useQuery } from "@tanstack/react-query"
 import { useState } from "react"
-import {
-  searchProfiles,
-  loadPanel,
-  loadRules,
-  options,
-  type PanelQuery,
-  type Identity,
-} from "../data/profile"
+import { searchProfiles, loadPanel, options, type PanelQuery } from "../data/profile"
 import { instant } from "@/domain/instant"
 import type { Market } from "../model/markets"
 export type Panel = PanelQuery["panel"]
-export type Position = Identity
 
 function lookup(input: string) {
   const text = input.trim()
@@ -20,7 +14,7 @@ function lookup(input: string) {
       text
     )
   const value = url?.[1] ?? url?.[2] ?? text
-  if (/^0x[a-f0-9]{40}$/i.test(value)) return { address: value.toLowerCase() }
+  if (isWalletAddress(value)) return { address: value.toLowerCase() }
   if (
     /^0x/i.test(value) ||
     !/^@?[\p{L}\p{M}\p{N}_. -]{2,80}$/u.test(value) ||
@@ -28,19 +22,6 @@ function lookup(input: string) {
   )
     return
   return { term: value.replace(/^@/, "") }
-}
-function usePage() {
-  const [trail, set] = useState<string[]>([])
-  return {
-    cursor: trail.at(-1),
-    page: trail.length + 1,
-    first: () => set([]),
-    back: () => set(trail.slice(0, -1)),
-    cycle: (next?: string | null) => !!next && trail.includes(next),
-    more: (cursor: string) => {
-      if (!trail.includes(cursor)) set([...trail, cursor])
-    },
-  }
 }
 export function useLookup() {
   const [input, setInput] = useState("")
@@ -57,7 +38,10 @@ export function useLookup() {
   })
   return {
     input,
-    setInput,
+    setInput: (text: string) => {
+      setInput(text)
+      setInvalid(false)
+    },
     results,
     term,
     paging,
@@ -108,11 +92,4 @@ export function usePanel(address: string, family: Market, panel: Panel) {
       )
     },
   }
-}
-export function useRules(identity: Identity, outcome: string) {
-  return useQuery({
-    queryKey: ["rules", identity, outcome],
-    queryFn: ({ signal }) => loadRules(identity, outcome, signal),
-    staleTime: 30000,
-  })
 }

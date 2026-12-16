@@ -1,0 +1,72 @@
+import { useState } from "react"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Alert } from "@/components/ui/alert"
+import { useSaveHistory, type Saved } from "../state/use-save-history"
+
+function Lookup({ draft }: { draft: Saved }) {
+  const { revision, choose, proof, show, check } = useSaveHistory(draft)
+  return (
+    <form
+      className="grid gap-2 my-3"
+      onSubmit={(event) => {
+        event.preventDefault()
+        void check.run(Number(revision))
+      }}
+    >
+      <label>
+        Saved revision
+        <Input
+          type="number"
+          step={1}
+          required
+          min={1}
+          max={2147483647}
+          value={revision}
+          disabled={check.isPending}
+          onChange={(e) => {
+            choose(e.target.value)
+            show(undefined)
+            check.clear()
+          }}
+        />
+      </label>
+      <Button variant="outline" type="submit" disabled={check.isPending}>
+        Check save receipt
+      </Button>
+      {check.error && <Alert>{check.error.message}</Alert>}
+      <div role="status">
+        {check.isPending && "Checking save…"}
+        {proof === null &&
+          "No receipt found. A pending request may still complete. Check again before retrying."}
+        {proof && (
+          <>
+            <p>
+              {proof.same_lifetime ? "Recorded" : "Historical · before restore"} · revision{" "}
+              {proof.revision} · {proof.recorded_at}
+            </p>
+            <p>
+              Save reference <code>{proof.reference}</code>
+            </p>
+            <p>
+              Terms <code>{proof.terms_id}</code>
+            </p>
+            <p>The save was recorded. The sender is unknown. This did not activate a run.</p>
+          </>
+        )}
+      </div>
+    </form>
+  )
+}
+
+export function SaveHistory({ draft }: { draft: Saved }) {
+  const [expanded, set] = useState(false)
+  return (
+    <details onToggle={(e) => set(e.currentTarget.open)}>
+      <summary className="py-3 min-h-target cursor-pointer text-primary">
+        Check earlier saves
+      </summary>
+      {expanded && <Lookup draft={draft} key={draft.revision} />}
+    </details>
+  )
+}

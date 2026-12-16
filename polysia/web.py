@@ -1,6 +1,7 @@
 """One local ASGI application for the installed workspace and detached core."""
 
 import asyncio
+import os
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
@@ -16,9 +17,10 @@ from polysia import (
     foundation,
     graphical,
     perps,
+    public_http,
     release_request,
 )
-from polysia.api import research, runs, shared, wallets
+from polysia.api import models, research, runs, shared, wallets
 from polysia import joint_workspace
 from polysia.api.boundary import Diagnostic, ERRORS, Operation, operation, unmatched
 from polysia.initialize import initialize_schema
@@ -83,7 +85,7 @@ class AcceptedRequest(ReleaseNotice):
     phase: Literal["requested", "applying", "verified"]
 
 
-operations = APIRouter(route_class=Operation, responses=ERRORS)
+operations = APIRouter(route_class=Operation, responses=ERRORS, tags=["Browser"])
 assets = APIRouter(route_class=Operation, include_in_schema=False)
 
 
@@ -97,6 +99,30 @@ def health(response: Response):
         response.status_code = 503
     model = Ready if state["ready"] else Unready
     return model(**details).model_dump(by_alias=True, exclude_unset=True)
+
+
+class Restriction(Strict):
+    workspace: str
+    subject: Literal["server_egress"]
+    source: Literal["Polymarket geoblock"]
+    observed_at: models.Instant
+    checked_at: models.Instant
+    valid_seconds: Literal[discovery_data.FRESH_SECONDS]
+    stale: bool
+    country: Annotated[str, Field(pattern="^[A-Z]{2}$")]
+    region: Annotated[str, Field(pattern="^[A-Za-z0-9 -]{1,40}$")] | None
+    blocked: bool
+
+
+@operations.get("/api/restriction", **operation("restriction", response_model=Restriction))
+def restriction(refresh: Literal["1"] = None):
+    from datetime import UTC, datetime
+    target = os.environ["POLYSIA_ENVIRONMENT_NAME"]
+    result = discovery_data.public_read(("restriction", target), public_http.restriction,
+                                        source="Polymarket geoblock", provider="restriction",
+                                        reusable=lambda _: not refresh)
+    return dict(result, workspace=target, subject="server_egress", valid_seconds=discovery_data.FRESH_SECONDS,
+                checked_at=datetime.now(UTC).isoformat())
 
 
 @operations.get("/api/release-status", **operation("releaseStatus", response_model=Notice | Unconfigured))

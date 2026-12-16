@@ -1,0 +1,145 @@
+import { download } from "@/platform/format/download"
+import { utc } from "@/platform/format/time"
+import { useState } from "react"
+import { Button } from "@/components/ui/button"
+import { Alert } from "@/components/ui/alert"
+import type { OperationsState } from "../state/use-operations"
+
+export function Maintenance({ state: s }: { state: OperationsState }) {
+  const [review, setReview] = useState("")
+  const [offered, setOffered] = useState(false)
+  const status = s.notice.data
+  const change = status && status.phase !== "unconfigured" ? status : null
+  const copy = s.moved ? undefined : s.copy
+  return (
+    <section className="grid gap-4 border-t pt-5">
+      <h2>Maintenance</h2>
+      <div className="flex items-center justify-between flex-wrap gap-2">
+        <strong>
+          Release ·{" "}
+          {s.notice.error || s.moved
+            ? "Unknown"
+            : (status?.phase.replaceAll("_", " ") ?? "Checking")}
+        </strong>
+        <Button variant="outline" onClick={() => s.notice.refetch()} disabled={s.notice.isFetching}>
+          Check release
+        </Button>
+      </div>
+      {change && !s.moved && (
+        <>
+          <p>
+            {s.notice.error ? "Last known target" : "Proposed revision"} ·{" "}
+            <bdi>{change.target}</bdi>
+          </p>
+          <p>{change.detail}</p>
+          {change.phase === "staged" &&
+            !s.notice.error &&
+            s.ready &&
+            (review === change.id + change.target ? (
+              <div className="border-s-2 ps-4 grid gap-2">
+                <strong>
+                  Request {change.target} on {s.health.data?.environment}?
+                </strong>
+                <p>
+                  Maintenance can interrupt readers and access. Inspect active work, finish edits
+                  and have the operator confirm recovery and compatibility first. A request does not
+                  verify installation.
+                </p>
+                <div className="flex gap-2 flex-wrap">
+                  <Button
+                    disabled={s.submit.isPending || s.notice.isFetching}
+                    onClick={() => {
+                      setReview("")
+                      void s.submit.run(change)
+                    }}
+                  >
+                    Request staged release
+                  </Button>
+                  <Button variant="ghost" onClick={() => setReview("")}>
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <Button
+                variant="outline"
+                disabled={s.submit.isPending || s.notice.isFetching}
+                onClick={() => setReview(change.id + change.target)}
+              >
+                Review staged release
+              </Button>
+            ))}
+        </>
+      )}
+      {s.submit.error && <Alert>{s.submit.error.message}</Alert>}
+      {s.result && <p role="status">{s.result}</p>}
+      <details className="border-t pt-3">
+        <summary className="min-h-target cursor-pointer py-3 font-semibold">Private backup</summary>
+        <div className="grid gap-3">
+          <p>
+            Unencrypted SQL contains private notes, settings, wallets, drafts, simulation records
+            and evidence. It excludes host accounts, roles, credentials and Docker configuration.
+            Choose encrypted owner storage before starting.
+          </p>
+          <p>
+            Browser and operator limit for this installation · less than 256 MiB. The operator can
+            use tools/ops.py backup over the private connection. Verify an independent copy and test
+            recovery separately.
+          </p>
+          {s.archive.isPending ? (
+            <Button onClick={s.cancel} variant="outline">
+              Cancel transfer
+            </Button>
+          ) : (
+            !copy && (
+              <Button
+                variant="outline"
+                disabled={!s.ready}
+                onClick={() => {
+                  setOffered(false)
+                  void s.archive.run(undefined)
+                }}
+              >
+                Receive and verify backup
+              </Button>
+            )
+          )}
+          {s.archive.error && <Alert>{s.archive.error.message}</Alert>}
+          {s.message && <p role="status">{s.message}</p>}
+          {copy && (
+            <>
+              <p>
+                Verified transfer · {copy.workspace} · {copy.revision} · {utc(copy.received)} ·{" "}
+                {copy.size} bytes
+              </p>
+              <p>SHA-256 · {copy.sha}</p>
+              <p>Reference · {copy.reference}</p>
+              {copy.warning && (
+                <Alert>Near the archive limit. Review storage growth before adding runs.</Alert>
+              )}
+              <div className="flex gap-2 flex-wrap">
+                <Button
+                  onClick={() => {
+                    download(copy.file, copy.name)
+                    setOffered(true)
+                  }}
+                >
+                  Download verified file
+                </Button>
+                <Button variant="outline" onClick={s.discard}>
+                  Discard local copy
+                </Button>
+              </div>
+              {offered && (
+                <p role="status">
+                  Download requested. The browser cannot confirm the file was saved. Check the
+                  destination and digest.
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      </details>
+    </section>
+  )
+}

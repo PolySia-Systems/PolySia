@@ -2,6 +2,20 @@
 
 Graphical qualification remains open under the [Master Plan](../POLYSIA_MASTER_PLAN.md). [Core evidence](acceptance.md) covers the server behavior tested at each revision. [API contracts and producers](architecture.md#workspace-api-contracts) own financial decisions, state, limits and authorization.
 
+## Visual language
+
+Use short English verbs and concrete objects. Explain an unfamiliar term at the decision. Keep one recognizable name across navigation, help, results and recovery. Preserve attributed text. Use visible words for destinations and consequential actions, consistent Lucide symbols and silent decorative icons. Include visible wording in accessible names. Only familiar low-risk actions may rely on a named icon with keyboard and touch access. Never depend on color, hover, position or gesture alone.
+
+Lead with one subject, consequential amount, unit, current state and safe next step. Use deliberate whitespace, expressive type, tabular figures and restrained brand color. Keep risks, scope, limitations and uncertainty visible. Reveal technical detail on demand. Explain errors with cause, what remains protected and one safe action. Show verified results as they arrive, with time and scope. Keep focus and layout stable. No simulated progress or unsupported success. Reuse typed states, product map, financial formatters, shared controls and semantic tokens. Derive words, icons and announcements together. Keep local copy separable from values. Never branch on displayed prose.
+
+### Shadow decision
+
+From Builder open a linked Independent Shadow simulation. Keep the saved revision, unfinished edit and frozen run distinct. Lead with available simulated USD and the limiting rule. Trace a skip or reservation to its observation, clock, evidence and cash effect. Keep the selected event stable. A return restores the change and focus. Saving leaves a draft inactive. Creating or finding a run does not start monitoring. After interruption show verified state and distinguish it from attribution. Retain the same evidence in reading order on phones.
+
+### Required check
+
+For every graphical change, exercise the registered destinations and affected decisions from normal entry on desktop and phone in Repository check. Verify readable visible labels, accessible names, current location, actual requests, effects, failure, uncertainty and recovery against independent fixtures. Reject hidden phone labels and false success. Check keyboard, touch, zoom, contrast, theme, narrow layouts and assistive feedback. Record [Q01 and A10](acceptance.md#block-03) separately for browser evidence, fresh independent review, newcomer understanding and owner visual approval.
+
 ## Identity, discovery and continuity
 
 | ID | Required outcome and due interaction evidence |

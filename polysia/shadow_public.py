@@ -74,8 +74,10 @@ async def activity_rows(client, cfg, floor_ms, lots):
     results = await asyncio.gather(*(public_books.executable_book(client, row, allow_one_sided=sale_policy)
                                      for row in requested.values()))
     books = dict(zip(requested, results, strict=True))
-    for key, event, _ in waiting:
-        book, issue = books.get(key, (None, None))
+    for key, event, row in waiting:
+        book, issue, event_id = books.get(key, (None, None, None))
+        if event_id and row.event_slug == requested[key].event_slug:
+            event["event_id"] = event_id
         event["book"] = book
         if issue:
             event["book_issue"] = issue

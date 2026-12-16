@@ -38,11 +38,11 @@ class Api(unittest.TestCase):
     def test_baseline_surface_distinct_registration_and_finite_scopes(self):
         paths = document()["paths"]
         methods = sorted(method.upper() + " " + path for path, group in paths.items() for method in group)
-        # Sorted method/path pairs from protected 7d7d60b including health and binary backup.
-        self.assertEqual(len(methods), 46)
+        # Reviewed method/path pairs including health and binary backup.
+        self.assertEqual(len(methods), 50)
         self.assertEqual(
             sha256("\n".join(methods).encode()).hexdigest(),
-            "692f63533d4dac8aafa820955e6c7ca4a248ae62a5cd6274546e7fb91ba1e895",
+            "cb17aeaabd7897dc8434d11c619adfe2b9f3a7ec3b1342837905c5cf1b24f87b",
         )
         route = research.router.routes[0]
         with (
@@ -116,10 +116,11 @@ class Api(unittest.TestCase):
             reply = self.client.get("/api/explore-board?family=combos&sort=" + sort)
             self.assertEqual(reply.status_code, expected, reply.text[:150])
         for revision in (-1, True, "1", 1.0, 1.1, 2147483647, 0, 1, 2147483646):
-            expected = 200 if type(revision) is int and 0 <= revision < 2147483647 else 400
-            self.assertEqual(
-                self.client.post("/api/preview", json=dict(draft(), revision=revision)).status_code, expected
-            )
+            body = dict(draft(), revision=revision)
+            expected = 200 if type(revision) is int and revision == 0 else 400
+            self.assertEqual(self.client.post("/api/preview", json=body).status_code, expected)
+            expected = 409 if type(revision) is int and 0 < revision < 2147483647 else 400
+            self.assertEqual(self.client.post("/api/preview", json=dict(body, edit_base="a"*64)).status_code, expected)
         with patch.object(
             discovery_schema,
             "update_settings",

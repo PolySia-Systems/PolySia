@@ -1,0 +1,520 @@
+import { runs, runExport } from "@/generated/api/sdk.gen"
+import {
+  postedFlows,
+  flowFields,
+  consistentCash,
+  consistentSpendable,
+  consistentFlows,
+  utcBounds,
+  type Interval,
+} from "@/domain/interval"
+import { verifiedRun } from "@/domain/run"
+import { exact } from "@/domain/strategy"
+import { identical } from "@/platform/transport/values"
+import { connected, policy, ReadError } from "@/platform/transport/client"
+import type { Balance, RunExportResponse, RunResponse } from "@/generated/api/types.gen"
+
+export async function directory(signal: AbortSignal, cursor?: string) {
+  const page = (await runs({ ...policy(signal), query: cursor ? { cursor } : {} })).data
+  if (
+    new Set(page.runs.map((r) => r.id)).size !== page.runs.length ||
+    (page.next_cursor && page.next_cursor === cursor)
+  )
+    throw new ReadError("The simulation list could not be verified.")
+  return page
+}
+
+function coverageEvidence(source: RunResponse["config"]["source"]) {
+  let observations = 0,
+    gaps = 0,
+    count = 0,
+    incomplete = 0,
+    duplicates = 0,
+    first = Infinity,
+    last = -Infinity
+  return {
+    record(row: JournalRow) {
+      if (row.kind === "observed") observations++
+      if (row.kind === "gap") gaps++
+      if (row.kind !== "public_poll") return
+      if (row.evidence.duplicates > row.evidence.count)
+        throw new ReadError("The poll receipt has more duplicates than deliveries.")
+      count++
+      incomplete += Number(row.evidence.clipped)
+      duplicates += row.evidence.duplicates
+      first = Math.min(first, row.occurred_ms)
+      last = Math.max(last, row.occurred_ms)
+    },
+    matches(coverage: RunResponse["observation_coverage"]) {
+      const { public_polls: polls } = coverage
+      if (
+        coverage.source !== source ||
+        coverage.recorded_observations !== observations ||
+        coverage.gap_declarations !== gaps
+      )
+        return false
+      if (!polls) return count === 0
+      return (
+        polls.completed === count &&
+        polls.page_receipts === count &&
+        polls.duplicate_receipts === count &&
+        polls.incomplete_pages === (count ? incomplete : null) &&
+        polls.duplicate_deliveries === (count ? duplicates : null) &&
+        polls.first_receipt_ms === (count ? first : null) &&
+        polls.last_receipt_ms === (count ? last : null)
+      )
+    },
+  }
+}
+
+function verifiedBoundary(balance: Balance, allocation: string) {
+  const assets = Object.values(balance.assets)
+  return (
+    exact(balance.allocated_usd) === exact(allocation) &&
+    consistentCash(balance, balance.cash_usd, allocation) &&
+    consistentSpendable(
+      balance.cash_usd,
+      balance.reserved_usd,
+      balance.spendable_usd,
+      balance.disputed
+    ) &&
+    (balance.pending_intents > 0 || exact(balance.reserved_usd) === 0n) &&
+    (["fees_usd", "returned_usd", "receivable_usd"] as const).every(
+      (key) => assets.reduce((sum, asset) => sum + exact(asset[key]), 0n) === exact(balance[key])
+    )
+  )
+}
+
+// Compare the facts bound by shadow_store.control_version, excluding transient poll attempts.
+function controls({ state }: RunResponse) {
+  const {
+    generation,
+    supervised,
+    paused,
+    gap,
+    floor_ms,
+    capacity_reached,
+    intent_limit,
+    disputes,
+  } = state
+  return { generation, supervised, paused, gap, floor_ms, capacity_reached, intent_limit, disputes }
+}
+
+function booked({
+  state,
+  entry_approvals,
+  latest_decision,
+  last_observation,
+  last_gap,
+}: RunResponse) {
+  const { cash, fees, reserved, pending, lots, receivables } = state
+  return {
+    cash,
+    fees,
+    reserved,
+    pending,
+    lots,
+    receivables,
+    entry_approvals,
+    latest_decision,
+    last_observation,
+    last_gap,
+  }
+}
+
+function consistentVersion(known: RunResponse, snapshot: RunResponse, sameCutoff: boolean) {
+  return (
+    (!sameCutoff || identical(booked(known), booked(snapshot))) &&
+    ((!sameCutoff && known.control_version !== snapshot.control_version) ||
+      identical(controls(known), controls(snapshot)))
+  )
+}
+
+type JournalRow = RunExportResponse["journal"][number]
+type PeriodReport = Extract<RunExportResponse, { period: unknown }>
+
+function matches(row: JournalRow | undefined, value: unknown) {
+  return identical(
+    row ? { kind: row.kind, occurred_ms: row.occurred_ms, evidence: row.evidence } : null,
+    value
+  )
+}
+
+// Only a full, ordered run journal can witness the export snapshot. Economic time
+// selects the two UTC flow sets, never the control state or a posting's cash receipt.
+function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?: PeriodReport) {
+  const { config, state } = snapshot
+  const period = dated?.period
+  const through = period?.journal_through_seq ?? Infinity
+  const coverage = coverageEvidence(config.source)
+  const intervalCoverage = period && coverageEvidence(config.source)
+  const posted = postedFlows()
+  const opening = period?.opening && postedFlows()
+  const activity = period?.activity && postedFlows()
+  const receivables = new Map<string, bigint>()
+  // A resolved lot and a sale down to zero shares have different settlement evidence.
+  const holdings = new Map<string, bigint | null>()
+  const disputes: NonNullable<typeof state.disputes> = {}
+  let decision: JournalRow | undefined,
+    observation: JournalRow | undefined,
+    lastGap: JournalRow | undefined
+  let pending: Extract<JournalRow, { kind: "approved" }>["evidence"] | undefined
+  let poll: Extract<JournalRow, { kind: "public_poll" }> | undefined
+  let approvals = 0,
+    index = 0,
+    generation = 0,
+    floor = config.start_ms
+  let supervised = false,
+    paused = false,
+    gap = false,
+    capacityReached = false,
+    intentLimit = false
+  const conflict = () => new ReadError("The export snapshot conflicts with the verified journal.")
+  const first = ledger.journal[0]
+  if (first?.kind !== "activated" || first.occurred_ms !== floor) throw conflict()
+  for (const row of ledger.journal) {
+    if (row.seq > through) break
+    const { kind, occurred_ms: when, evidence } = row
+    const inWindow = period && when >= period.start_ms && when < period.end_exclusive_ms
+    if (dated && inWindow && !identical(row, dated.journal[index++]))
+      throw new ReadError("The period conflicts with the verified journal.")
+    coverage.record(row)
+    if (inWindow) intervalCoverage?.record(row)
+    const flows = inWindow ? activity : period && when < period.start_ms ? opening : undefined
+    if (kind === "public_poll") {
+      if (config.source !== "public") throw conflict()
+      poll = row
+      continue
+    }
+    if (kind === "observed") {
+      observation = row
+      continue
+    }
+    decision = row
+    switch (kind) {
+      case "activated":
+        if (row !== first) throw conflict()
+        break
+      case "subscription_started":
+      case "subscription_stopped": {
+        const enabled = kind === "subscription_started"
+        if (config.source !== "public" || enabled === supervised) throw conflict()
+        supervised = enabled
+        if (!enabled) paused = true
+        floor = Math.max(floor, when)
+        generation++
+        if (evidence.generation !== generation || evidence.paused !== paused) throw conflict()
+        break
+      }
+      case "restored_paused":
+        supervised = false
+        gap = paused = true
+        generation++
+        if (evidence.generation !== generation || evidence.pending !== (pending?.id ?? null))
+          throw conflict()
+        break
+      case "resume":
+        if (capacityReached || intentLimit || Object.keys(disputes).length) throw conflict()
+        paused = gap = false
+        floor = when
+        if (evidence.floor_ms !== floor) throw conflict()
+        break
+      case "pause":
+        paused = true
+        if (evidence.floor_ms !== floor) throw conflict()
+        break
+      case "gap":
+        if ("floor_ms" in evidence && evidence.floor_ms !== floor) throw conflict()
+        gap = true
+        lastGap = row
+        break
+      case "conflicting_identity":
+        gap = true
+        break
+      case "settlement_disputed":
+        gap = paused = true
+        disputes[evidence.asset] = evidence
+        break
+      case "observation_capacity":
+        capacityReached = paused = true
+        break
+      case "skipped":
+        if (
+          evidence.spendable_usd !== undefined &&
+          exact(evidence.spendable_usd) !== posted.cash(config.budget)
+        )
+          throw conflict()
+        if (evidence.intent_limit) {
+          if (
+            snapshot.entry_capacity.remaining_approvals !== 0 ||
+            approvals !== snapshot.entry_approvals
+          )
+            throw conflict()
+          intentLimit = paused = true
+        }
+        break
+      case "approved":
+        if (pending) throw conflict()
+        pending = evidence
+        if (evidence.side === "BUY") approvals++
+        break
+      case "matched": {
+        if (!pending || pending.id !== evidence.intent_id) throw conflict()
+        const asset = pending.asset
+        const lot = state.lots[asset]
+        if (!lot) throw conflict()
+        const units = evidence.result.fills.reduce((sum, fill) => sum + exact(fill.size), 0n)
+        if (pending.side === "BUY") {
+          if (
+            holdings.has(asset) ||
+            exact(lot.original_size) !== units ||
+            exact(lot.cost_basis_usd) !== exact(evidence.gross_usd) + exact(evidence.fee_usd) ||
+            lot.source_entry_ms !== pending.source_entry_ms ||
+            lot.condition !== pending.condition ||
+            lot.outcome_index !== pending.outcome_index
+          )
+            throw conflict()
+          holdings.set(asset, units)
+        } else {
+          const held = holdings.get(asset)
+          if (held == null || units > held) throw conflict()
+          holdings.set(asset, held - units)
+        }
+        posted.match(pending.side, evidence)
+        flows?.match(pending.side, evidence)
+        pending = undefined
+        if (posted.cash(config.budget) !== exact(evidence.settled_cash_usd))
+          throw new ReadError("The recorded cash after a match is inconsistent.")
+        break
+      }
+      case "unsent_entry_suppressed":
+      case "unsent_sale_suppressed":
+        if (
+          !pending ||
+          pending.id !== evidence.intent_id ||
+          (pending.side === "BUY") !== (kind === "unsent_entry_suppressed")
+        )
+          throw conflict()
+        pending = undefined
+        break
+      case "modeled_resolution":
+        if (holdings.get(evidence.asset) == null) throw conflict()
+        holdings.set(evidence.asset, null)
+        receivables.set(evidence.asset, exact(evidence.value))
+        break
+      case "modeled_capital_return":
+        if (receivables.get(evidence.asset) !== exact(evidence.amount)) throw conflict()
+        receivables.delete(evidence.asset)
+        posted.returned(evidence.amount)
+        flows?.returned(evidence.amount)
+        break
+    }
+  }
+  if (dated && index !== dated.journal.length)
+    throw new ReadError("The period conflicts with the verified journal.")
+  if (
+    period?.opening &&
+    opening &&
+    flowFields.some((key) => opening.sums[key] !== exact(period.opening![key]))
+  )
+    throw new ReadError("The opening balance conflicts with the verified journal.")
+  if (
+    period?.activity &&
+    activity &&
+    flowFields.some((key) => activity.sums[key] !== exact(period.activity![key]))
+  )
+    throw new ReadError("The period totals do not match the recorded activity.")
+  for (const { asset, amount } of state.receivables) {
+    if (receivables.get(asset) !== exact(amount)) throw conflict()
+    receivables.delete(asset)
+  }
+  if (
+    receivables.size ||
+    holdings.size !== Object.keys(state.lots).length ||
+    Object.entries(state.lots).some(([asset, lot]) => {
+      const units = holdings.get(asset)
+      return (
+        units === undefined ||
+        lot.resolved !== (units === null) ||
+        (units ?? 0n) !== exact(lot.size)
+      )
+    }) ||
+    !coverage.matches(snapshot.observation_coverage) ||
+    (period && !intervalCoverage?.matches(period.observation_coverage)) ||
+    approvals !== snapshot.entry_approvals ||
+    posted.sums.fees_usd !== exact(state.fees) ||
+    posted.cash(config.budget) !== exact(state.cash) ||
+    (pending?.id ?? null) !== state.pending ||
+    exact(pending?.reserve ?? "0") !== exact(state.reserved) ||
+    generation !== state.generation ||
+    supervised !== state.supervised ||
+    paused !== state.paused ||
+    gap !== state.gap ||
+    floor !== state.floor_ms ||
+    capacityReached !== !!state.capacity_reached ||
+    intentLimit !== !!state.intent_limit ||
+    !identical(disputes, state.disputes ?? {}) ||
+    (poll?.occurred_ms ?? null) !== state.last_poll_ms ||
+    !identical(poll?.evidence.resolutions, state.latest_resolution_evidence) ||
+    !matches(decision, snapshot.latest_decision) ||
+    !matches(observation, snapshot.last_observation) ||
+    !matches(lastGap, snapshot.last_gap)
+  )
+    throw conflict()
+}
+
+export async function report(
+  signal: AbortSignal,
+  run: string,
+  dates: Interval | undefined,
+  link: import("@/generated/api/types.gen").WorkspaceResponse["linked_runs"][number] | undefined,
+  cached: () => RunExportResponse | undefined,
+  refresh: () => Promise<RunExportResponse>
+): Promise<RunExportResponse> {
+  const result = (await runExport({ ...policy(signal), query: { run, ...dates } })).data
+  const prior = cached()
+  const snapshot = "period" in result ? result.snapshot_at_export : result
+  const intents = new Map(result.intents.map((item) => [item.intent.id, item]))
+  const lifetime = !("period" in result)
+  if (
+    lifetime &&
+    (result.journal[0]?.kind !== "activated" ||
+      prior?.journal.some((row, i) => !identical(row, result.journal[i])) ||
+      (prior &&
+        !("period" in prior) &&
+        !consistentVersion(prior, result, prior.journal.length === result.journal.length)))
+  )
+    throw new ReadError(
+      "The simulation history is incomplete or conflicts with the verified journal."
+    )
+  if ("period" in result) {
+    const { opening, closing, activity, start_ms, end_exclusive_ms } = result.period
+    const allocation = (boundary: number) =>
+      result.config.start_ms < boundary ? result.config.budget : "0"
+    if (
+      !!closing !== !!activity ||
+      (opening && !verifiedBoundary(opening, allocation(start_ms))) ||
+      (activity &&
+        (!opening ||
+          !closing ||
+          !verifiedBoundary(closing, allocation(end_exclusive_ms)) ||
+          !consistentFlows(opening, closing, activity) ||
+          exact(closing.allocated_usd) - exact(opening.allocated_usd) !==
+            exact(activity.allocated_usd) ||
+          exact(closing.cash_usd) - exact(opening.cash_usd) !==
+            (activity.cash_usd.startsWith("-")
+              ? -exact(activity.cash_usd.slice(1))
+              : exact(activity.cash_usd))))
+    )
+      throw new ReadError("The period totals do not match the recorded activity.")
+  }
+  const events = new Map(result.observations.map(({ event }) => [event.id, event]))
+  const window = dates && utcBounds(dates)
+  const outside = (t: number) =>
+    !Number.isSafeInteger(t) || (!!window && (t < window.start || t >= window.end))
+  if (
+    (link &&
+      (link.draft_id !== snapshot.config.draft?.id ||
+        link.draft_revision !== snapshot.config.draft.revision ||
+        link.address !== snapshot.config.leader ||
+        link.name !== snapshot.config.draft.name ||
+        link.start_ms !== snapshot.config.start_ms)) ||
+    (prior && !identical(result.config, prior.config)) ||
+    !verifiedRun(snapshot, "period" in result ? undefined : result.intents.length) ||
+    !identical(result.config, snapshot.config) ||
+    intents.size !== result.intents.length ||
+    result.intents.some(({ intent }) => {
+      const event = events.get(intent.source_id)
+      return (
+        outside(intent.received_ms) ||
+        (!!event &&
+          (event.received_ms !== intent.received_ms ||
+            event.source_ms !== intent.source_entry_ms ||
+            event.asset !== intent.asset ||
+            event.side !== intent.side))
+      )
+    }) ||
+    result.journal.some((row) => {
+      if (outside(row.occurred_ms)) return true
+      if (row.kind === "approved" && !identical(intents.get(row.evidence.id)?.intent, row.evidence))
+        return true
+      if (row.kind === "matched") {
+        const posting = intents.get(row.evidence.intent_id)
+        return (
+          !posting ||
+          posting.intent.received_ms !== row.occurred_ms ||
+          !identical(posting.result, row.evidence.result)
+        )
+      }
+      if (row.kind === "skipped") {
+        const event = events.get(row.evidence.source_id)
+        if (event && event.received_ms !== row.occurred_ms) return true
+      }
+      if (row.kind === "activated") return !identical(row.evidence, result.config)
+      if (row.kind === "skipped" && row.evidence.required_entry_usd !== undefined)
+        return (
+          row.evidence.required_entry_usd !== result.config.entry ||
+          exact(row.evidence.spendable_usd) >= exact(result.config.entry)
+        )
+      if (row.kind === "observed") {
+        const event = events.get(row.evidence.source_id)
+        return (
+          !event ||
+          event.asset !== row.evidence.asset ||
+          event.side !== row.evidence.action ||
+          event.received_ms !== row.occurred_ms
+        )
+      }
+      return false
+    }) ||
+    result.run !== run ||
+    snapshot.run !== run ||
+    result.config.mode !== "shadow" ||
+    ("period" in result
+      ? !dates ||
+        !window ||
+        result.period.first_utc !== dates.from ||
+        result.period.last_utc !== dates.through ||
+        result.period.start_ms !== window.start ||
+        result.period.end_exclusive_ms !== window.end ||
+        (result.journal.at(-1)?.seq ?? 0) > (result.period.journal_through_seq ?? 0) ||
+        (result.period.opening?.cash_usd ?? null) !== result.period.opening_cash_usd ||
+        (result.period.closing?.cash_usd ?? null) !== result.period.closing_cash_usd ||
+        (result.period.activity?.cash_usd ?? null) !== result.period.cash_change_usd ||
+        (result.period.activity?.fees_usd ?? null) !== result.period.modeled_fees_usd
+      : !!dates) ||
+    result.journal.some(
+      (r, i, rows) => !Number.isSafeInteger(r.seq) || (i > 0 && rows[i - 1].seq >= r.seq)
+    ) ||
+    result.observations.some(({ event }) => event.leader !== result.config.leader) ||
+    events.size !== result.observations.length ||
+    result.observations.some(({ event }) => outside(event.received_ms))
+  )
+    throw new ReadError("This report does not match the requested simulation or period.")
+  if ("period" in result) {
+    // The export snapshot is cumulative through this SQL record, independent of the UTC window.
+    const end = result.period.journal_through_seq
+    if (!end || end < 1 || !Number.isSafeInteger(end))
+      throw new ReadError("The export has no verifiable journal cutoff.")
+    // Sequence numbers are shared across runs. A larger last number alone does not prove coverage.
+    const covers = (value: RunExportResponse) =>
+      value.journal.findLast((row) => row.seq <= end)?.seq === end
+    let ledger = prior
+    if (!ledger || !covers(ledger)) {
+      signal.throwIfAborted()
+      connected()
+      ledger = await refresh()
+      signal.throwIfAborted()
+      if (!covers(ledger))
+        throw new ReadError("The verified journal does not cover this export yet.")
+    }
+    if ("period" in ledger || ledger.run !== run || !identical(ledger.config, result.config))
+      throw new ReadError(
+        "The verified journal belongs to a different simulation or configuration."
+      )
+    if (!consistentVersion(ledger, snapshot, ledger.journal.at(-1)?.seq === end))
+      throw new ReadError("The export snapshot conflicts with the verified journal.")
+    verifyJournal(ledger, snapshot, result)
+  } else verifyJournal(result, snapshot)
+  return result
+}

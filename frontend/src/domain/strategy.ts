@@ -1,3 +1,5 @@
+import rules from "@/generated/entry.json"
+export const reviewRules = rules.reviews
 // The server owns acceptance and all calculations.
 export type Plan = Pick<
   import("@/generated/api/types.gen").DraftResponse,
@@ -17,7 +19,13 @@ export function exact(text: unknown) {
   const [whole, fraction = ""] = text.split(".")
   return BigInt(whole + fraction.padEnd(18, "0"))
 }
-function dollars(raw: string) {
+// Retain the source scale for public subtotals and partial shared positions.
+export function scaled(raw: string) {
+  const [whole, fraction = ""] = raw.split(".")
+  if (!/^\d{1,512}(?:\.\d{1,256})?$/.test(raw)) throw new Error("Unverified decimal.")
+  return BigInt(whole + fraction.padEnd(256, "0"))
+}
+export function dollars(raw: string) {
   if (!/^[0-9]{1,7}(?:\.[0-9]{1,2})?$/.test(raw)) return
   const [whole, fraction = ""] = raw.split(".")
   const cents = BigInt(whole + fraction.padEnd(2, "0"))
@@ -36,7 +44,9 @@ export function sameAmount(left: string, right: string) {
   const value = dollars(left)
   return left === right || (!!value && value.cents === dollars(right)?.cents)
 }
+export const editBase = (draft: Draft) => ("edit_base" in draft ? draft.edit_base : undefined)
 export const sameDraftInput = (a: Draft, b: Draft) =>
+  editBase(a) === editBase(b) &&
   a.id === b.id &&
   a.revision === b.revision &&
   a.address === b.address &&

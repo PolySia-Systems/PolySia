@@ -33,7 +33,9 @@ const draft = {
   address,
   id: "c73016db-a050-453d-8201-930b575c4224",
   revision: 1,
+  edit_base: "e".repeat(64),
   preview: "Inactive draft",
+  terms_id: "a".repeat(64),
   name: "Test",
 }
 const original = {
@@ -856,7 +858,7 @@ test("each persisted field is stable at its revision on full reads and scoped re
   const mutations: { label: string; value: Workspace; scope: "draft" | "defaults" | "bookmark" }[] =
     []
   const draftChanges = {
-    preview: "Other inactive preview",
+    terms_id: "b".repeat(64),
     name: " " + draft.name,
     nameAgain: "Different name",
     budget_usd: "51.00",

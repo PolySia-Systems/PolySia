@@ -13,9 +13,9 @@ from psycopg.types.json import Jsonb
 
 from polysia.strategy_policy import EXIT_POLICIES, HOLD_TO_RESOLUTION
 from polysia.foundation import connect
-from polysia.preview import with_preview
+from polysia.preview import review_stamp, save_reference, with_preview
 from polysia.projections import projected
-from polysia.research import DraftInput, LinkedRun, SelectionReceipt, address_value, money, period_value, revision_value
+from polysia.research import DraftCreate, DraftEdit, DraftInput, LinkedRun, SelectionReceipt, address_value, money, period_value, revision_value
 from polysia.errors import Failure, WorkspaceError
 
 
@@ -79,6 +79,16 @@ def create_schema(db):
         )
     """)
     db.execute("""
+        CREATE TABLE draft_receipts (
+            draft_id uuid REFERENCES discovery_drafts(id),
+            revision integer CHECK (revision > 0),
+            reference text NOT NULL UNIQUE CHECK (reference ~ '^[0-9a-f]{64}$'),
+            terms_id text NOT NULL CHECK (terms_id ~ '^[0-9a-f]{64}$'),
+            recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+            PRIMARY KEY (draft_id,revision)
+        )
+    """)
+    db.execute("""
         CREATE TABLE discovery_settings (
             singleton boolean PRIMARY KEY CHECK (singleton),
             period text NOT NULL CHECK (period IN ('day','week','month','all')),
@@ -92,6 +102,8 @@ def create_schema(db):
 def initial_appearance():
     try:
         with connect() as db:
+            # A locked preference must not block initial access to Operations.
+            db.execute("SET LOCAL statement_timeout = '250ms'")
             row = db.execute("SELECT preferences->>'appearance' FROM discovery_settings WHERE singleton").fetchone()
             return row[0] if row else None
     except (psycopg.Error, OSError):
@@ -113,15 +125,39 @@ def saved_selections(db):
     return result
 
 
+DRAFT_SELECT = """
+    SELECT id::text AS id,revision,address,name,entry_usd::text AS entry_usd,budget_usd::text AS budget_usd,policy
+    FROM discovery_drafts
+"""
+
+
+def persisted_draft(instance, draft):
+    from polysia.shadow_store import instance_stamp
+    saved = with_preview(draft)
+    saved["edit_base"] = instance_stamp(instance, "edit", draft["id"], [draft["revision"], saved["terms_id"]])
+    return saved
+
+
+def check_edit(db, draft, *, lock=False):
+    from polysia.shadow_store import database_instance
+    if not draft["revision"]:
+        return
+    row = projected(db, DraftInput, DRAFT_SELECT + " WHERE id=%s" + (" FOR UPDATE" if lock else ""),
+                    (draft["id"],)).fetchone()
+    if (not row or row["revision"] != draft["revision"] or
+            persisted_draft(database_instance(db), row)["edit_base"] != draft["edit_base"]):
+        raise WorkspaceError(Failure.CONFLICT, "This draft changed or was restored. Review the saved version.")
+
+
 def workspace():
+    from polysia.shadow_store import database_instance
     with connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         period, settings_revision, prefs = db.execute("SELECT period,revision,preferences FROM discovery_settings "
                                                        "WHERE singleton").fetchone()
-        drafts = [with_preview(row) for row in projected(db, DraftInput, """
-            SELECT id::text AS id,revision,address,name,entry_usd::text AS entry_usd,budget_usd::text AS budget_usd,policy
-            FROM discovery_drafts ORDER BY updated_at DESC,id
-        """)]
+        instance = database_instance(db)
+        drafts = [persisted_draft(instance, row) for row in projected(
+            db, DraftInput, DRAFT_SELECT + " ORDER BY updated_at DESC,id")]
         linked_runs = list(projected(db, LinkedRun, """
             SELECT r.id::text AS run_id, d.id::text AS draft_id,
                    (r.config->'draft'->>'revision')::integer AS draft_revision,
@@ -264,9 +300,14 @@ def edit_selection(body):
         return row
 
 
-def save_draft(draft):
-    draft = DraftInput.model_validate(draft).model_dump()
+def save_draft(draft, *, review):
+    from polysia.shadow_store import database_instance
+    model = DraftEdit if draft["revision"] else DraftCreate
+    draft = model.model_validate(draft).model_dump()
     with connect() as db:
+        if review != review_stamp(db, "save", draft):
+            raise WorkspaceError(Failure.INVALID, "Review the current preview before saving.", "preview_changed")
+        check_edit(db, draft, lock=True)
         if not db.execute("SELECT 1 FROM discovery_selections WHERE family='predictions' AND address=%s", (draft["address"],)).fetchone():
             raise WorkspaceError(Failure.INVALID, "Save this trader to your workspace before saving the draft.")
         if draft["revision"] == 0:
@@ -286,7 +327,25 @@ def save_draft(draft):
         row = result.fetchone()
         if row is None:
             raise WorkspaceError(Failure.CONFLICT, "This draft has changed. Reload your workspace before saving again.")
-        return with_preview(dict(draft, revision=row[0]))
+        saved = persisted_draft(database_instance(db), dict(draft, revision=row[0]))
+        db.execute("""INSERT INTO draft_receipts(draft_id,revision,reference,terms_id)
+                      VALUES (%s,%s,%s,%s)""",
+                   (draft["id"], row[0], save_reference(review), saved["terms_id"]))
+        return saved
+
+
+def draft_receipt(draft, revision):
+    from polysia.shadow_store import control_stamp
+    with connect() as db:
+        row = db.execute("""SELECT reference,terms_id,recorded_at
+                            FROM draft_receipts WHERE draft_id=%s AND revision=%s""",
+                         (draft, revision)).fetchone()
+        if row is None:
+            return None
+        reference, digest, recorded = row
+        current = control_stamp(db, "save", draft, [revision - 1, digest])
+        return dict(draft_id=draft, revision=revision, reference=reference, terms_id=digest,
+                    recorded_at=recorded.isoformat(), same_lifetime=reference == save_reference(current))
 
 
 def update_settings(body):

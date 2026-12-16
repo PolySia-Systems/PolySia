@@ -186,6 +186,16 @@ test("one metric and scope rule reaches table, inspector, chart and comparison",
   await expect(inspector.getByText("Rank profile")).toBeVisible()
   await expect(page.getByRole("group", { name: "Chart metric" })).toHaveCount(0)
   await expect(page.locator('[data-metric="amount"]')).toHaveCount(0)
+  const requests: string[] = []
+  page.on("request", (r) => {
+    if (r.url().includes("/api/explore-detail?")) requests.push(r.url())
+  })
+  await inspector.getByRole("button", { name: "Public profile & positions" }).click()
+  const scope = page.getByRole("group", { name: "Profile evidence" })
+  await expect(scope).toBeVisible()
+  await expect(scope.getByRole("button", { pressed: true })).toHaveCount(0)
+  await expect(scope.getByRole("button", { name: "Statistics" })).toHaveCount(0)
+  expect(requests).toEqual([])
 })
 
 test("ordinary entry serves the installed product, assets and licenses", async ({
@@ -728,9 +738,10 @@ test("ranking controls traverse pages after visiting other destinations", async 
   await button(page, "Next page").click()
   await second.check()
   const next = page.url()
-  await button(page, "Builder").click()
-  await button(page, "Research library").click()
-  await button(page, "Discovery").click()
+  for (const name of ["Builder", "Research library", "Discovery"]) {
+    await page.getByRole("button", { name: /Workspace menu/ }).click()
+    await button(page, name).click()
+  }
   await expect(second).toBeChecked()
   await button(page, "Previous page").click()
   await expect(first).toBeChecked()
@@ -750,4 +761,45 @@ test("ranking controls traverse pages after visiting other destinations", async 
   await expect(first).toBeChecked()
   await page.goForward()
   await expect(second).toBeChecked()
+})
+
+test("a long RTL reading keeps the signed amount, unit and clipboard identity", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await context.grantPermissions(["clipboard-read", "clipboard-write"])
+  const label = "محفظة للمراجعة مع معلومات تجريبية طويلة " + "Alpha 21"
+  let address = ""
+  await page.route(board, async (r) => {
+    const url = new URL(r.request().url())
+    const json = await (await page.request.get(sample + url.pathname + url.search)).json()
+    address = json.rows[0].address
+    json.rows[0].name = label
+    json.rows[0].pnl = "-19002.0100"
+    await r.fulfill({ json })
+  })
+  await page.goto("/")
+  await expect(table(page)).toContainText("−19,002.0100")
+  await page.evaluate(() => {
+    document.documentElement.dir = "rtl"
+  })
+  const trigger = button(page, "Inspect محفظة")
+  await trigger.click()
+  const sheet = page.getByRole("dialog")
+  await expect(sheet).toContainText(label)
+  await expect(sheet.locator("code")).toHaveText(address)
+  await expect(sheet.locator("code")).toHaveCSS("direction", "ltr")
+  await expect(sheet.getByText("−19,002.0100", { exact: true })).toHaveCSS("direction", "ltr")
+  await expect(sheet).toContainText("USDC")
+  await button(page, "Copy full wallet address").click()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(address)
+  await page.keyboard.press("Escape")
+  await expect(trigger).toBeFocused()
+  await reflow(page)
+  await expect(button(page, "Next page").locator("svg")).toHaveCSS("scale", "-1 1")
+  await button(page, "Workspace menu · Discovery").click()
+  await expect(page.getByRole("navigation", { name: "Workspace" })).toHaveCSS("direction", "rtl")
+  await page.keyboard.press("Escape")
+  await expect(button(page, "Workspace menu · Discovery")).toBeFocused()
 })

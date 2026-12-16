@@ -1,0 +1,45 @@
+import { formatDecimal } from "@/financial/decimal"
+import { reviewRules } from "@/domain/strategy"
+import type { Draft } from "@/domain/strategy"
+
+export function Terms({ draft }: { draft: Draft }) {
+  const rule = reviewRules[draft.policy]
+  const limits = rule.sale_limits
+  return (
+    <div className="grid gap-2 wrap-anywhere">
+      <p>
+        {draft.name} · Predictions · <bdi>{draft.address}</bdi>
+      </p>
+      <p>
+        Up to {formatDecimal(draft.entry_usd)} simulated USD per first eligible buy in each outcome,
+        within {formatDecimal(draft.budget_usd)} simulated USD including costs. The full stake is at
+        risk.
+      </p>
+      <p>
+        Fee {Number(rule.fee_rate) * 100}% of gross value rounded up to{" "}
+        {formatDecimal(rule.fee_increment)} USD. No worse price than the trader. Maximum delay{" "}
+        {rule.max_delay_ms / 1000} seconds. Skip repeats and buys below the market minimum or above
+        available cash.
+      </p>
+      <p>
+        {limits
+          ? "Request an exit on a strictly later, fresh sale by this trader in the same outcome. Ties cannot trigger a fill. Unfilled shares stay exposed."
+          : "Hold positions through resolution."}
+      </p>
+      <details>
+        <summary className="min-h-target cursor-pointer py-3">Simulation limits</summary>
+        <p>
+          {rule.max_intents} entry approvals · {rule.share_increment} share increments · {rule.rule}
+        </p>
+        {limits && (
+          <p>
+            Per {limits.window_ms / 60000} minutes, up to {limits.sales_per_outcome_per_window} sale
+            approvals per holding and {limits.observations_per_window} ordinary receipts. Total
+            ordinary storage {limits.ordinary_receipt_bytes / 1048576} MiB. The first omitted
+            ordinary receipt closes entries. Exits and settlement continue.
+          </p>
+        )}
+      </details>
+    </div>
+  )
+}

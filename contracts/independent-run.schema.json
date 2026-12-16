@@ -496,7 +496,8 @@
                 "reason": {"type": "string", "minLength": 1},
                 "source_id": {"$ref": "shadow-evidence.schema.json#/$defs/SourceId"},
                 "spendable_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
-                "required_entry_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Stake"}
+                "required_entry_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Stake"},
+                "intent_limit": {"const": true}
               },
               "required": ["reason", "source_id"],
               "dependentRequired": {"spendable_usd": ["required_entry_usd"], "required_entry_usd": ["spendable_usd"]},
@@ -517,6 +518,7 @@
         "spendable_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
         "pending_settlement_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
         "valuation": {"type": "string", "minLength": 1},
+        "entry_approvals": {"type": "integer", "minimum": 0, "description": "Lifetime count charged to the applicable entry limit at this snapshot, including reservations."},
         "entry_capacity": {
           "allOf": [
             {"$ref": "entry-capacity-v1.schema.json"},
@@ -584,6 +586,7 @@
         "spendable_usd",
         "pending_settlement_usd",
         "valuation",
+        "entry_approvals",
         "entry_capacity",
         "settlement_scenarios",
         "observation_coverage",

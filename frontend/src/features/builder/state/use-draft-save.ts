@@ -3,8 +3,8 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useWorkspaceEvidence } from "@/platform/workspace/evidence"
 import { readBack, publishDraft } from "@/platform/workspace/query"
 import { refused, useAction, useProtect } from "@/platform/workspace/action"
-import { sameDraftInput, type Draft } from "@/domain/strategy"
-import { save, confirmed, type Proposal, type Saved } from "../data/requests"
+import { editBase, sameDraftInput, type Draft } from "@/domain/strategy"
+import { save, confirmed, receipt, type Proposal, type Saved } from "../data/requests"
 
 type OpenSave = { intent: Proposal; conflict: boolean; retry: boolean; message: string }
 export function useDraftSave(
@@ -69,9 +69,15 @@ export function useDraftSave(
                     : item
                 )
               )
+              if (revision) await readBack(client).catch(() => undefined)
               throw error
             }
             if (!(error instanceof Error && "status" in error && error.status === 409)) throw error
+            if (revision && !open.some((r) => r.intent === intent)) {
+              invalidate(intent)
+              await readBack(client).catch(() => undefined)
+              throw error
+            }
             conflict = true
           }
         }
@@ -88,10 +94,33 @@ export function useDraftSave(
               "Readback found the exact inactive draft. The request that produced it cannot be identified. No retry needed."
           )
         } else if (value && value.revision > revision) {
-          resolve(
-            undefined,
-            prefix + "A different revision is saved. Review the saved version before another edit."
-          )
+          const proof = await receipt(id, revision + 1)
+          if (
+            proof &&
+            proof.reference === intent.save_reference &&
+            proof.terms_id === intent.terms_id
+          ) {
+            resolve(
+              undefined,
+              prefix +
+                "Save recorded at " +
+                proof.recorded_at +
+                " for revision " +
+                proof.revision +
+                ". " +
+                (proof.same_lifetime ? "" : "Historical before restore. ") +
+                "Revision " +
+                value.revision +
+                " is now saved. Your edit remains here. Review it before another change."
+            )
+          } else if (proof && proof.reference !== intent.save_reference) {
+            resolve(
+              undefined,
+              prefix +
+                "A different revision is saved. Review the saved version before another edit."
+            )
+          } else
+            pending(prefix + "Save evidence unavailable or inconsistent. Check this draft again.")
         } else if (conflict) {
           pending(
             "Revision conflict. No matching revision could be verified. Check the current record again."
@@ -116,10 +145,15 @@ export function useDraftSave(
           sameDraftInput({ ...value, id: intent.input.id }, intent.input))
     )
   useProtect(!!open.length || action.isPending)
-  const eligible = ({ intent, conflict, retry }: OpenSave) =>
-    !conflict &&
-    retry &&
-    (drafts.find((r) => r.id === intent.input.id)?.revision ?? 0) === intent.input.revision
+  const eligible = ({ intent, conflict, retry }: OpenSave) => {
+    const current = drafts.find((r) => r.id === intent.input.id)
+    return (
+      !conflict &&
+      retry &&
+      (current?.revision ?? 0) === intent.input.revision &&
+      current?.edit_base === editBase(intent.input)
+    )
+  }
   return {
     open,
     notice,

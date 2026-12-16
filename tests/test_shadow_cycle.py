@@ -4,6 +4,7 @@ import asyncio
 from contextlib import contextmanager, redirect_stdout
 from io import StringIO
 import json
+from multiprocessing import get_context
 from tests.qa_database import database_enabled
 from importlib.metadata import version
 from threading import Event
@@ -34,6 +35,63 @@ def event(name, side="BUY", asset="YES01", offset=1000, **changes):
                   book=dict(bid="0.39", ask="0.40", bid_size="2", ask_size="10",
                             tick="0.01", minimum="1", source_ms=when - 50, received_ms=when))
     return dict(result, **changes)
+
+
+def competing_research(channel):
+    """Use a separate foreground process, with only the external SDK delayed."""
+    from fastapi.testclient import TestClient
+    from polysia.web import application
+    from tests.installed_research import PublicObservations
+    from threading import Barrier
+
+    batch, release, calls = Barrier(5, timeout=6), Event(), []
+
+    class Blocked(PublicObservations):
+        def list_trader_leaderboard(self, **kwargs):
+            calls.append(kwargs["window"])
+            if len(calls) <= 4:
+                batch.wait()
+                assert release.wait(8)
+            return super().list_trader_leaderboard(**kwargs)
+
+    with TestClient(application(provider=Blocked), base_url="http://localhost") as client, ThreadPoolExecutor(4) as pool:
+        def board(period, category="overall"):
+            return client.get("/api/explore-board", params=dict(family="predictions", period=period, category=category))
+
+        reads = [pool.submit(board, window) for window in ("day", "week", "month", "all")]
+        try:
+            batch.wait()
+            fifth = board("week", "sports")
+            channel.send((fifth.status_code, fifth.json()["diagnostic"]["reason"], len(calls)))
+            assert channel.poll(8) and channel.recv() == "resume"
+        finally:
+            release.set()
+        pages = [read.result(timeout=3) for read in reads]
+        assert all(page.status_code == 200 and not page.json()["stale"] for page in pages)
+        assert board("week").json() == pages[1].json()
+        assert board("week", "sports").status_code == 200
+        channel.send(sorted(calls))
+
+
+@contextmanager
+def saturated_research():
+    ctx = get_context("spawn")
+    parent, child = ctx.Pipe()
+    browser = ctx.Process(target=competing_research, args=(child,))
+    browser.start()
+    child.close()
+    try:
+        assert parent.poll(15) and parent.recv() == (503, "capacity", 4)
+        yield
+        parent.send("resume")
+        assert parent.poll(6) and parent.recv() == ["all", "day", "month", "week", "week"]
+    finally:
+        parent.close()
+        browser.join(10)
+        if browser.is_alive():
+            browser.terminate()
+            browser.join(3)
+    assert browser.exitcode == 0
 
 
 @unittest.skipUnless(database_enabled("POLYSIA_SHADOW_TEST_DB"), "requires explicitly isolated PostgreSQL")
@@ -107,6 +165,7 @@ class ShadowCycle(unittest.TestCase):
                                  ("run_spendable", "3.00", 1))
                 self.assertEqual(observe(run, event("approve")), "recorded")
                 held = report(run, export=True)
+                self.assertEqual(held["entry_approvals"], len(held["intents"]))
                 self.assertEqual(held["entry_capacity"]["hold"], "pending")
                 self.assertEqual(held["entry_capacity"]["remaining_approvals"], initial["remaining_approvals"] - 1)
                 self.assertEqual(Decimal(held["state"]["reserved"]), Decimal("2.02"))
@@ -223,23 +282,23 @@ class ShadowCycle(unittest.TestCase):
 
     def test_concurrent_activation_keeps_one_run_and_respects_removed_subscription(self):
         from tests.research_fixture import save_selection
-        from polysia.discovery_schema import save_draft
+        from tests.research_fixture import save_draft, review
         save_selection(dict(address=LEADER, name="Shadow qualification"))
         draft = dict(id=str(uuid4()), revision=0, address=LEADER, name="Activation race",
                      budget_usd="20.00", entry_usd="10.00", policy='hold_to_resolution')
-        save_draft(draft)
+        saved = save_draft(draft)
         with ThreadPoolExecutor(4) as pool:
-            runs = list(pool.map(lambda _: activate_draft(draft["id"], 1), range(4)))
+            runs = list(pool.map(lambda _: activate_draft(draft["id"], 1, review=review(saved, "activate")), range(4)))
         self.assertEqual(len(set(runs)), 1)
         self.assertFalse(report(runs[0])["state"]["supervised"])
         subscribe(runs[0], True)
         subscribe(runs[0], False)
-        self.assertEqual(activate_draft(draft["id"], 1, supervised=True), runs[0])
+        self.assertEqual(activate_draft(draft["id"], 1, review=review(saved, "activate_supervised"), supervised=True), runs[0])
         self.assertFalse(report(runs[0])["state"]["supervised"])
-        save_draft(dict(draft, revision=1, entry_usd="5.00"))
+        updated = save_draft(dict(draft, revision=1, edit_base=saved["edit_base"], entry_usd="5.00"))
         with self.assertRaisesRegex(ValueError, "revised"):
-            activate_draft(draft["id"], 1)
-        newer = activate_draft(draft["id"], 2)
+            activate_draft(draft["id"], 1, review=review(saved, "activate"))
+        newer = activate_draft(draft["id"], 2, review=review(updated, "activate"))
         self.assertNotEqual(newer, runs[0])
         self.assertEqual(Decimal(report(runs[0])["config"]["entry"]), 10)
 
@@ -263,7 +322,7 @@ class ShadowCycle(unittest.TestCase):
             subscribe(fast, True)
             with self.assertRaisesRegex(ValueError, "Two supervised"):
                 subscribe(runs[2], True)
-            with (patch("polysia.shadow_public.fetch", side_effect=bounded_fetch),
+            with (saturated_research(), patch("polysia.shadow_public.fetch", side_effect=bounded_fetch) as upstream,
                   redirect_stdout(StringIO()) as output, ThreadPoolExecutor(1) as pool):
                 invocation = pool.submit(shadow_worker.run, 1)
                 self.assertTrue(slow_started.wait(3))
@@ -279,7 +338,11 @@ class ShadowCycle(unittest.TestCase):
                 self.assertIn("deferred", competing[1])
                 self.assertEqual(report(fast)["observation_coverage"]["public_polls"]["completed"], 1)
                 self.assertEqual(report(slow)["observation_coverage"]["public_polls"]["completed"], 0)
+                self.assertEqual(upstream.await_count, 2)
+                started = monotonic()
                 stopped = subscribe(slow, False)
+                self.assertLess(monotonic() - started, 2)
+                self.assertFalse(invocation.done())
                 self.assertTrue(stopped["paused"])
                 rejoined = subscribe(slow, True)
                 self.assertTrue(rejoined["paused"])
@@ -295,6 +358,7 @@ class ShadowCycle(unittest.TestCase):
                 cutoff = control(slow, "resume")["floor_ms"]
                 shadow_worker.run(1)
                 self.assertGreaterEqual(report(slow)["state"]["last_poll_ms"], cutoff)
+                self.assertEqual(upstream.await_count, 3)
         finally:
             release.set()
             for run in runs[:2]:
@@ -384,6 +448,22 @@ class ShadowCycle(unittest.TestCase):
         self.assertTrue(snapshot["state"]["gap"])
         self.assertTrue(snapshot["state"]["lots"]["YES01"]["resolved"])
         self.assertEqual(sum(r["kind"] == "modeled_capital_return" for r in snapshot["journal"]), 1)
+
+    def test_terminal_gaps_record_the_trigger_even_when_the_decision_is_skipped(self):
+        for entered in (False, True):
+            with self.subTest(entered=entered):
+                run = self.run_id()
+                if entered:
+                    replay(run, [event("buy")])
+                else:
+                    observe(run, event("first", "RESOLVE", offset=500, payout="0"))
+                terminal = event("terminal", "RESOLVE", offset=2000, source_ms=START + 800, payout="1")
+                observe(run, terminal)
+                snapshot = report(run, export=True)
+                self.assertTrue(snapshot["state"]["gap"])
+                self.assertEqual(snapshot["latest_decision"]["kind"], "skipped")
+                self.assertEqual(snapshot["last_gap"]["evidence"]["source_id"], terminal["id"])
+                self.assertEqual(snapshot["observation_coverage"]["gap_declarations"], 1)
 
     def test_resolution_hold_zero_and_deferred_cash(self):
         run = self.run_id(policy='hold_to_resolution')

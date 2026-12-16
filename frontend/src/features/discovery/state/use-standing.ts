@@ -1,3 +1,4 @@
+import { researchPick } from "@/domain/target"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { useReviewedEvidence } from "@/platform/workspace/evidence"
@@ -113,25 +114,8 @@ export function useStanding(scope: Scope, build?: (intent: Target) => void) {
       standing.family === "predictions" &&
       !standing.stale &&
       !capture.error
-        ? () => {
-            const { address, source, observed_at, category, period, sort, stale, provider_at } =
-              standing
-            build({
-              origin: "Wallet standing",
-              picks: [
-                {
-                  address,
-                  source,
-                  observed_at,
-                  category: category ?? null,
-                  period,
-                  sort,
-                  stale,
-                  provider_at,
-                },
-              ],
-            })
-          }
+        ? () =>
+            build({ origin: "Wallet standing", picks: [researchPick(standing.address, standing)] })
         : undefined,
     save: () =>
       standing &&

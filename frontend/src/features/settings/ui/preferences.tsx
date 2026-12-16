@@ -1,11 +1,12 @@
+import { formatDecimal } from "@/financial/decimal"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
 import { Card } from "@/components/ui/card"
 import { ChoiceMenu } from "@/components/controls"
 import { policies } from "@/domain/strategy"
-import type { useDefaults } from "../state/use-library"
-import { EditActions } from "./editor"
+import type { useDefaults } from "../state/use-settings"
+import { EditActions } from "@/components/edit-actions"
 import { periods, modes } from "@/domain/preferences"
 export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults> }) {
   const p = s.input,
@@ -58,10 +59,13 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
               id="zone"
               value={p.time_zone}
               aria-invalid={!s.zone}
+              aria-describedby={s.zone ? undefined : "zone-error"}
               onChange={(e) => s.update({ time_zone: e.target.value })}
             />
           </Field>
-          {!s.zone && <Alert>Use an IANA time zone such as Europe/Helsinki or UTC.</Alert>}
+          {!s.zone && (
+            <Alert id="zone-error">Use an IANA time zone such as Europe/Helsinki or UTC.</Alert>
+          )}
           <div className="grid grid-cols-2 gap-3 @max-[30rem]:grid-cols-1">
             <Field>
               <FieldLabel htmlFor="default-budget">Budget · USD</FieldLabel>
@@ -69,6 +73,8 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
                 id="default-budget"
                 disabled={disabled}
                 inputMode="decimal"
+                aria-invalid={s.zone && !s.valid}
+                aria-describedby={s.zone && !s.valid ? "defaults-error" : undefined}
                 value={p.budget_usd}
                 onChange={(e) => s.update({ budget_usd: e.target.value })}
               />
@@ -79,13 +85,15 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
                 id="default-entry"
                 disabled={disabled}
                 inputMode="decimal"
+                aria-invalid={s.zone && !s.valid}
+                aria-describedby={s.zone && !s.valid ? "defaults-error" : undefined}
                 value={p.entry_usd}
                 onChange={(e) => s.update({ entry_usd: e.target.value })}
               />
             </Field>
           </div>
           {!s.valid && s.zone && (
-            <Alert>
+            <Alert id="defaults-error">
               Enter 0.01 to 1,000,000 USD with up to two decimals. The entry must fit the budget.
             </Alert>
           )}
@@ -105,7 +113,8 @@ export function Preferences({ state: s }: { state: ReturnType<typeof useDefaults
               {periods[s.current.period]} · {modes[saved.appearance]} · {saved.time_zone}
             </p>
             <p>
-              {saved.budget_usd} USD · {saved.entry_usd} USD per entry · {policies[saved.policy]}
+              {formatDecimal(saved.budget_usd)} USD · {formatDecimal(saved.entry_usd)} USD per entry
+              · {policies[saved.policy]}
             </p>
           </div>
           <EditActions state={s} title="Save defaults" valid={s.valid} />

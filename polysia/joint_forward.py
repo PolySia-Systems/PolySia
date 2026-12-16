@@ -29,22 +29,28 @@ MAX_EXIT_EVENT_BYTES = 4096
 SOURCE_FACTS = ("side", "source_ms", "asset", "condition", "outcome_index", "price", "shares", "payout", "transaction")
 
 
-def create(run, drafts, cash, asset_cap, *, receipt=False):
+def create(run, drafts, cash, asset_cap, *, review, receipt=False):
     validate_mode()
     revisions = canonical_revisions(drafts)
     budget = number(cash, maximum=Decimal(1000000), places=2)
     cap = number(asset_cap, maximum=budget, places=2)
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,7311))", (str(run),))
-        existing = db.execute("SELECT request,config FROM shadow_shared_accounts WHERE id=%s", (run,)).fetchone()
+        existing = db.execute("SELECT request,config,state FROM shadow_shared_accounts WHERE id=%s FOR SHARE", (run,)).fetchone()
         request = dict(revisions=revisions, starting_cash_usd=f"{budget:.2f}", asset_cap_usd=f"{cap:.2f}")
         if existing:
             if existing[1]["mode"] != "joint_shadow_forward" or any(existing[0].get(k) != v for k,v in request.items()):
                 raise ValueError("This run ID already belongs to a different configuration")
+            view = ledger.check_start(db, run, "joint_shadow_forward", request, existing[1]["members"], review, existing=existing)
+            if view:
+                return view
             return {"outcome":"unchanged"} if receipt else run
         members = ledger.load_members(db, revisions)
         if any(m["policy"] != EXIT_ON_LATER_SALE or Decimal(m["entry_usd"]) > cap for m in members.values()):
             raise ValueError("Choose two later-sale drafts with fixed entries within the shared outcome limit.")
+        view = ledger.check_start(db, run, "joint_shadow_forward", request, members, review)
+        if view:
+            return view
         start = now_ms()
         request["start_ms"] = start
         config = dict(mode="joint_shadow_forward", evidence_model=ledger.DEPTH_EVIDENCE, source="public",
@@ -79,9 +85,17 @@ def subscribe(run, enabled, expected=None, *, receipt=False):
         _, cfg, state = ledger._read(db, run, lock=True)
         if cfg["mode"] != "joint_shadow_forward":
             raise ValueError("Only a public forward account can be supervised.")
-        ledger.check_view(ledger.state_version(db, run, state), expected)
+        before = ledger.state_version(db, run, state)
+        ledger.check_view(before, expected)
+
+        def result():
+            if not receipt:
+                return state
+            action = "supervise" if enabled else "unsupervise"
+            return ledger.control_receipt(db, run, state, before, action)
+
         if state["supervised"] == enabled:
-            return {"outcome": "unchanged"} if receipt else state
+            return result()
         if enabled:
             if state["restore_hold"]:
                 raise ValueError("Release the inspected restore hold before starting observation.")
@@ -94,7 +108,7 @@ def subscribe(run, enabled, expected=None, *, receipt=False):
         state.update(supervised=enabled, generation=state["generation"] + 1, poll_token=None, last_attempt_ms=None)
         state["controls"].append(dict(action="supervise" if enabled else "unsupervise", clock_ms=when))
         ledger._save(db, run, state)
-    return {"outcome": "committed"} if receipt else state
+        return result()
 
 
 def holdings(cfg, state, leader):

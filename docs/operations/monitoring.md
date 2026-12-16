@@ -1,6 +1,6 @@
 # Diagnose the Shadow workspace
 
-Open the Grafana loopback port reported by Quick Install or monitoring start. Check the workspace, select the affected revision and follow **Check PolySia health** for readiness. Host counters and collector queues describe shared infrastructure. Status, backup and the Shadow journal work independently. [Startup and recovery](../recovery.md#system-monitoring)
+Open the Grafana loopback port reported by Quick Install or monitoring start. Check the workspace, select the affected revision and follow **Check PolySia health** for readiness. Host counters and collector queues describe shared infrastructure. Operations flags a supervised account when no poll is recorded or the last poll predates three normal scan intervals at the server observation time. This is a prompt to inspect the journal. Slow acquisition, deferral, missing telemetry and a stopped worker require separate evidence. From the corresponding release directory with the correct project selected, use `docker compose ps --all shadow-worker` for the process state. The readiness command reads application health. Verify new scans and intact pauses after a restart. Status, backup and the Shadow journal work independently. [Startup and recovery](../recovery.md#system-monitoring)
 
 | Question | Read and act |
 | --- | --- |

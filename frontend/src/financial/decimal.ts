@@ -10,3 +10,8 @@ export function formatDecimal(value: string | null, positive = false) {
     (fraction ? "." + fraction : "")
   )
 }
+
+export const shortTick = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+})

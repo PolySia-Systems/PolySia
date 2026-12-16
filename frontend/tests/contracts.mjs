@@ -5,7 +5,14 @@ import { globSync, mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync
 import { join, resolve } from "node:path"
 import { test } from "node:test"
 import { createRequire } from "node:module"
-import { api as entry, entryPath, registry, resolveResponses, uri, base } from "../generator/registry.mjs"
+import {
+  api as entry,
+  entryPath,
+  registry,
+  resolveResponses,
+  uri,
+  base,
+} from "../generator/registry.mjs"
 
 const require = createRequire(import.meta.url)
 const ajv = await registry()
@@ -20,7 +27,7 @@ test("wire identities, status variants and independently owned representations s
   const documents = files.map((file) => JSON.parse(readFileSync(file, "utf8")))
   assert.equal(
     createHash("sha256").update(JSON.stringify(documents)).digest("hex"),
-    "49a1cc45859c5c2fea0349b65cd1d5a10424731fc120215d940787e0c3399ee8"
+    "b3ac0ca46ca0e22f6b914e737ec903f9e8170ae61bdb3981b45d6570fa727cb6"
   )
 })
 

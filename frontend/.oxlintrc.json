@@ -1,7 +1,10 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["unicorn", "typescript", "oxc", "react"],
-  "rules": { "react/rules-of-hooks": "error", "react/exhaustive-deps": "error" },
+  "rules": {
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "error"
+  },
   "overrides": [
     {
       "files": ["src/**/*.{ts,tsx,js,jsx,mjs,cjs}"],
@@ -58,6 +61,48 @@
               "sessionStorage",
               "localStorage"
             ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "src/features/**/*.{ts,tsx,js,jsx}",
+        "src/app/**/*.{tsx,jsx}",
+        "src/workspace/**/*.{tsx,jsx}"
+      ],
+      "rules": {
+        "react/forbid-elements": [
+          "error",
+          {
+            "forbid": [
+              {
+                "element": "select",
+                "message": "Use the shared Select or ChoiceMenu."
+              },
+              {
+                "element": "textarea",
+                "message": "Use the shared multiline input."
+              }
+            ]
+          }
+        ],
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "URL",
+            "property": "createObjectURL",
+            "message": "Use the shared download implementation."
+          },
+          {
+            "object": "Intl",
+            "property": "NumberFormat",
+            "message": "Use the financial formatters."
+          },
+          {
+            "object": "Intl",
+            "property": "DateTimeFormat",
+            "message": "Use the shared time and zone owners."
           }
         ]
       }

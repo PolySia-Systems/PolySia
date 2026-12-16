@@ -78,7 +78,7 @@ class PublicObservations:
     async def get_market(self, *, slug):
         token = slug[2:]
         return Record(version="v2", slug=slug, condition_id=f"0x{int(token):064x}",
-                      description="Synthetic rule.\nFinal test clause.", question="QA market?",
+                      description='Synthetic rule.\n<img src="/fixture-inert">\nFinal test clause.', question="QA market?",
                       state=Record(accepting_orders=True, closed=False, end_date=None),
                       outcomes=Record(yes=Record(position_id=token, label="Yes"),
                                       no=Record(position_id=token+"0", label="No")))
@@ -138,7 +138,9 @@ def controlled():
     from tests.qa_database import database_enabled
     if not database_enabled("POLYSIA_TEST_DATABASE") or not foundation.status()["ready"]:
         raise RuntimeError("Requires a verified isolated installation.")
+    from tests.installed_operations import fixture
     verify_storage(False)
+    fixture()
     return web.application(provider=PublicObservations)
 
 
@@ -150,6 +152,8 @@ if __name__ == "__main__":
         from tests.qa_database import database_enabled
         if not database_enabled("POLYSIA_TEST_DATABASE") or not foundation.status()["ready"]:
             sys.exit("Requires a verified isolated installation.")
+        from tests.installed_operations import verify
         verify_storage(True)
+        verify()
     else:
         sys.exit("Choose serve or verify.")

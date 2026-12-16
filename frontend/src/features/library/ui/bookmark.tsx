@@ -1,14 +1,16 @@
+import { Alert } from "@/components/ui/alert"
+import { formatDecimal } from "@/financial/decimal"
 import { Checkbox } from "@/components/ui/checkbox"
-import type { Target } from "@/domain/target"
+import { savedTarget, type Target } from "@/domain/target"
 import { Button } from "@/components/ui/button"
 import { Field, FieldLabel } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
+import { Input, Textarea } from "@/components/ui/input"
 import { Identity, WalletAddress } from "@/financial/identity"
 import { MetricValue, QuoteCost } from "@/financial/values"
 import { observationTime } from "@/platform/format/time"
 import { policies } from "@/domain/strategy"
 import type { Saved, useBookmark } from "../state/use-library"
-import { EditActions } from "./editor"
+import { EditActions } from "@/components/edit-actions"
 export function BookmarkView({
   record: r,
   state: s,
@@ -20,7 +22,7 @@ export function BookmarkView({
   zone: string
   build: (p: Target) => void
 }) {
-  const at = (d: string) => observationTime(d, zone, true)
+  const at = (d: string | number) => observationTime(d, zone, true)
   const { evidence: e, budget_review: latest, first_budget_review: first } = r
   const { pnl, volume } = e
   const review = s.comparison.data
@@ -71,32 +73,12 @@ export function BookmarkView({
             <Button variant="outline" disabled={s.comparison.isFetching} onClick={s.review}>
               {s.comparison.isFetching ? "Checking standing…" : "Check for change"}
             </Button>
-            <Button
-              onClick={() =>
-                build({
-                  origin: "Saved research",
-                  picks: [
-                    {
-                      address: r.address,
-                      source: e.source,
-                      period: e.period,
-                      category: e.category ?? null,
-                      sort: "pnl",
-                      observed_at: e.observed_at,
-                      provider_at: e.provider_at,
-                      stale: e.stale,
-                    },
-                  ],
-                })
-              }
-            >
-              Assess in Builder
-            </Button>
+            <Button onClick={() => build(savedTarget(r))}>Assess in Builder</Button>
           </div>
           {s.show && s.comparison.error && (
-            <p role="alert">
+            <Alert>
               {s.comparison.error.message} {review ? "Last verified review shown." : ""}
-            </p>
+            </Alert>
           )}
           {s.show && review && (
             <div role="status" className="bg-picked rounded-lg p-4">
@@ -131,8 +113,8 @@ export function BookmarkView({
                       · {item.status.replaceAll("_", " ")}
                     </strong>
                     <p>
-                      {item.budget_usd} USD · {item.entry_usd} USD per entry ·{" "}
-                      {policies[item.policy]}
+                      {formatDecimal(item.budget_usd)} USD · {formatDecimal(item.entry_usd)} USD per
+                      entry · {policies[item.policy]}
                     </p>
                     <p>
                       {item.market ?? "Market unavailable"} · {at(item.observed_at)}
@@ -145,20 +127,20 @@ export function BookmarkView({
                       <p>
                         {item.minimum_cost === null
                           ? "Minimum cost unavailable"
-                          : "Minimum cost · " + item.minimum_cost + " USD"}
+                          : "Minimum cost · " + formatDecimal(item.minimum_cost) + " USD"}
                       </p>
                       {item.entry_quote ? (
                         <>
                           <p>
-                            Saved ask · {item.entry_quote.ask_usd_per_share} USD/share ·{" "}
-                            {item.entry_quote.ask_depth_shares} shares available
+                            Saved ask · {formatDecimal(item.entry_quote.ask_usd_per_share)}{" "}
+                            USD/share · {item.entry_quote.ask_depth_shares} shares available
                           </p>
                           <QuoteCost quote={item.entry_quote} zone={zone} />
                         </>
                       ) : (
                         <p>No entry quote for this decision.</p>
                       )}
-                      <p>Assessed {at(new Date(item.decision_ms).toISOString())}</p>
+                      <p>Assessed {at(item.decision_ms)}</p>
                       <p>{item.source}</p>
                       <code>{item.observation_id}</code>
                     </details>
@@ -190,14 +172,11 @@ export function BookmarkView({
         </Field>
         <Field>
           <FieldLabel htmlFor={"note-" + r.family + r.address}>Private note</FieldLabel>
-          <textarea
+          <Textarea
             id={"note-" + r.family + r.address}
-            spellCheck={false}
-            autoComplete="off"
             rows={3}
             maxLength={1000}
             disabled={disabled}
-            className="rounded-lg border border-input bg-surface p-3 w-full min-w-0 text-base"
             value={s.input.note}
             onChange={(event) => s.update({ note: event.target.value })}
           />

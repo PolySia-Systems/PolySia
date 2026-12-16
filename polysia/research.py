@@ -103,10 +103,13 @@ class DraftCreate(DraftInput):
 
 
 class DraftEdit(DraftInput):
+    edit_base: ObservationId
     revision: ExistingRevision
 
 
 class PersistedDraft(DraftInput):
+    edit_base: ObservationId
+    terms_id: ObservationId
     revision: SavedRevision
     preview: Annotated[str, Field(min_length=1)]
 

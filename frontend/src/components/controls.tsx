@@ -1,5 +1,5 @@
 import { Button } from "@/components/ui/button"
-import { CircleAlert } from "lucide-react"
+import { CircleAlert, ArrowLeft, ArrowRight } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import type { ReactNode } from "react"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
@@ -29,16 +29,23 @@ export function ChoiceMenu<K extends string>({
   onChange,
   icon,
   prefix,
+  unavailable,
+  placeholder,
   disabled,
-}: Choice<K> & { icon?: ReactNode; prefix?: string }) {
+}: Choice<K> & {
+  icon?: ReactNode
+  prefix?: string
+  unavailable?: (key: K) => boolean
+  placeholder?: string
+}) {
   const items = (Object.keys(options) as K[]).map((key) => ({ label: options[key], value: key }))
   return (
     <Select
       disabled={disabled}
       items={items}
-      value={value}
+      value={value || null}
       onValueChange={(key) => {
-        if (key) onChange(key)
+        if (!disabled && key && !unavailable?.(key)) onChange(key)
       }}
     >
       <SelectTrigger
@@ -49,12 +56,14 @@ export function ChoiceMenu<K extends string>({
         aria-label={label}
       >
         {icon}
-        <SelectValue>{prefix ? prefix + options[value] : undefined}</SelectValue>
+        <SelectValue placeholder={placeholder}>
+          {prefix ? prefix + options[value] : undefined}
+        </SelectValue>
       </SelectTrigger>
       <SelectContent align="end" alignItemWithTrigger={false}>
         <SelectGroup>
           {items.map((item) => (
-            <SelectItem key={item.value} value={item.value}>
+            <SelectItem disabled={unavailable?.(item.value)} key={item.value} value={item.value}>
               {item.label}
             </SelectItem>
           ))}
@@ -70,17 +79,24 @@ export function Segments<K extends string>({
   value,
   options,
   onChange,
+  disabled,
   icons,
   itemClassName,
-}: Choice<K> & { icons?: Record<K, ReactNode>; itemClassName?: string }) {
+}: Omit<Choice<K>, "value" | "options"> & {
+  value?: K
+  options: Partial<Record<K, string>>
+  icons?: Record<K, ReactNode>
+  itemClassName?: string
+}) {
   return (
     <ToggleGroup
+      disabled={disabled}
       aria-label={label}
       className={className}
-      value={[value]}
+      value={value ? [value] : []}
       onValueChange={(keys) => {
         const key = keys[0] as K
-        if (key && key in options) onChange(key)
+        if (!disabled && key && key in options) onChange(key)
       }}
     >
       {(Object.keys(options) as K[]).map((k) => (
@@ -115,5 +131,44 @@ export function ReadFailure({
         Retry
       </Button>
     </Alert>
+  )
+}
+
+export function Pages({
+  paging,
+  next,
+  labels,
+}: {
+  labels?: [string, string]
+  paging: {
+    page: number
+    cycle: (next?: string | null) => boolean
+    back: () => void
+    more: (cursor: string) => void
+  }
+  next?: string | null
+}) {
+  if (paging.page === 1 && !next) return null
+  return (
+    <div className="flex items-center flex-wrap gap-2">
+      <Button
+        variant="outline"
+        aria-label={labels?.[0] ?? "Previous results"}
+        disabled={paging.page === 1}
+        onClick={paging.back}
+      >
+        {labels?.[0] ?? <ArrowLeft className="rtl:-scale-x-100" />}
+      </Button>
+      Page {paging.page}
+      <Button
+        variant="outline"
+        aria-label={labels?.[1] ?? "More results"}
+        disabled={!next || paging.cycle(next)}
+        onClick={() => next && paging.more(next)}
+      >
+        {labels?.[1] ?? <ArrowRight className="rtl:-scale-x-100" />}
+      </Button>
+      {paging.cycle(next) && <Alert>Repeated page. Return to earlier results.</Alert>}
+    </div>
   )
 }

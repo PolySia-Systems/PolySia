@@ -16,7 +16,7 @@ import psycopg
 
 from polysia import foundation, joint_cli, joint_shadow as joint
 from tests.research_fixture import save_selection
-from polysia.discovery_schema import save_draft
+from tests.research_fixture import save_draft, reviewed, post_reviewed
 
 START = 1_800_000_000_000
 A = "0x" + "1" * 40
@@ -61,11 +61,11 @@ class JointReplay(unittest.TestCase):
                            dict(side="RESOLVE", payout="0.1234567"), dict(side="RESOLVE")):
                 with self.subTest(change=change):
                     tape = json.dumps([observation(), dict(sale, **change)])
-                    response = client.post("/api/joint-start", json=dict(request, tape=tape))
+                    response = client.post("/api/joint-review", json=dict(request, tape=tape))
                     self.assertIn(response.status_code, (400, 409))
                     self.assertEqual(response.json()["outcome"], "refused")
                     self.assertEqual(client.get("/api/joint-report", params={"shared_account_id":account}).status_code, 404)
-            good = client.post("/api/joint-start", json=dict(request, tape=json.dumps([sale])))
+            good = post_reviewed(client, "/api/joint-start", json=dict(request, tape=json.dumps([sale])))
             self.assertEqual(good.status_code, 200)
             self.assertEqual(good.json()["current"]["request"]["events"], [sale])
 
@@ -76,18 +76,18 @@ class JointReplay(unittest.TestCase):
         for key in ("price", "shares"):
             del sale[key]
             account = uuid4()
-            joint.create(account, hold, "4.04", START, [sale])
+            reviewed(joint.create, account, hold, "4.04", START, [sale])
             report = joint.report(account)
             self.assertTrue(report["config"]["sale_notices_allowed"])
             frozen = report["request"]["events"][0]
             self.assertEqual(frozen, dict(sale, sale_policy="hold_to_resolution"))
-            self.assertEqual(joint.create(account, hold, "4.04", START, [sale]), account)
-            self.assertEqual(joint.create(account, hold, "4.04", START, [frozen]), account)
+            self.assertEqual(reviewed(joint.create, account, hold, "4.04", START, [sale]), account)
+            self.assertEqual(reviewed(joint.create, account, hold, "4.04", START, [frozen]), account)
             self.assertEqual(joint.report(account), report)
             for event in (sale, frozen):
                 blocked = uuid4()
                 with self.assertRaises(ValueError):
-                    joint.create(blocked, mixed, "4.04", START, [event])
+                    reviewed(joint.create, blocked, mixed, "4.04", START, [event])
                 with self.assertRaises(joint.SharedAccountMissing):
                     joint.report(blocked)
 
@@ -95,7 +95,7 @@ class JointReplay(unittest.TestCase):
         drafts = self.drafts()
         left, right = uuid4(), uuid4()
         for account in (left, right):
-            joint.create(account, drafts, "40", START, [observation()])
+            reviewed(joint.create, account, drafts, "40", START, [observation()])
         original, target = joint.report(left), joint.report(right)
         self.assertEqual(original["state"], target["state"])
         member = drafts[0][0]
@@ -104,8 +104,15 @@ class JointReplay(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "changed"):
             joint.advance(right, expected=original["version"], intent_id=str(uuid4()))
         self.assertEqual(target, joint.report(right))
-        joint.control(right, "pause", member, expected=target["version"])
-        self.assertTrue(joint.report(right)["state"]["members"][member]["paused"])
+        receipt = joint.control(right, "pause", member, expected=target["version"])
+        after = joint.report(right)
+        self.assertTrue(after["state"]["members"][member]["paused"])
+        self.assertEqual(receipt, dict(action="pause", member=member, shared_account_id=str(right),
+                                       reviewed_version=target["version"], version=after["version"],
+                                       outcome="committed", supervised=None, restore_hold=False,
+                                       paused={k: v["paused"] for k, v in after["state"]["members"].items()}))
+        again = joint.control(right, "pause", member, expected=after["version"])
+        self.assertEqual(again, dict(receipt, reviewed_version=after["version"], outcome="unchanged"))
 
     def test_directory_paginates_each_mode_before_applying_the_limit(self):
         from psycopg.types.json import Jsonb
@@ -153,7 +160,7 @@ class JointReplay(unittest.TestCase):
         second = sale("close", 2000, "5")
         resolution = dict(sale("resolve", 3000, "0"), side="RESOLVE", payout="1", book=None)
         clock = dict(sale("clock", 64000, "0"), side="TICK", book=None)
-        run = joint.create(uuid4(), drafts, "4.04", START,
+        run = reviewed(joint.create, uuid4(), drafts, "4.04", START,
                            [entry, first, unknown, stale, first, second, resolution, clock])
         for _ in range(20):
             if joint.advance(run) == "approved" and joint.report(run)["state"]["pending"]["order"]["side"] == "SELL":
@@ -187,7 +194,7 @@ class JointReplay(unittest.TestCase):
         condition = {"condition": "0x" + "3" * 64, "outcome_index": 0}
         buy = observation(**condition)
         sell = observation("simultaneous", side="SELL", price="0.49", **condition)
-        state = self.complete(joint.create(uuid4(), drafts, "4.04", START, [buy, sell]))["state"]
+        state = self.complete(reviewed(joint.create, uuid4(), drafts, "4.04", START, [buy, sell]))["state"]
         self.assertEqual(D(state["members"][drafts[0][0]]["lots"]["YES01"]["shares"]), 4)
         self.assertFalse(state["members"][drafts[1][0]]["lots"])
         self.assertIn("a later or concurrent sale supersedes this entry", [j["kind"] for j in state["journal"]])
@@ -204,35 +211,35 @@ class JointReplay(unittest.TestCase):
         self.assertEqual(origin["coverage"]["observations"], 1)
         drafts = self.drafts()
         recorded = (source, origin["digest"])
-        run = joint.create(uuid4(), drafts, "4.04", None, None, recorded=recorded)
+        run = reviewed(joint.create, uuid4(), drafts, "4.04", None, None, recorded=recorded)
         report = joint.report(run)
         self.assertEqual(report["request"]["events"], [entry])
         self.assertEqual(report["request"]["recorded"], origin)
         self.assertEqual(self.complete(run)["state"]["cash_usd"], "4.04")
         with self.assertRaisesRegex(ValueError, "recorded wallet"):
-            joint.create(uuid4(), self.drafts((A, B)), "4.04", None, None, recorded=recorded)
+            reviewed(joint.create, uuid4(), self.drafts((A, B)), "4.04", None, None, recorded=recorded)
         shadow_cycle.observe(source, dict(entry, price="0.48"), source="replay")
         summary = joint_source.preview(source)
         self.assertEqual((summary["gaps"], summary["excluded"], summary["windows"]), (1, 1, []))
-        self.assertEqual(joint.create(run, drafts, "4.04", None, None, recorded=recorded), run)
+        self.assertEqual(reviewed(joint.create, run, drafts, "4.04", None, None, recorded=recorded), run)
         with self.assertRaisesRegex(ValueError, "window changed"):
-            joint.create(uuid4(), drafts, "4.04", None, None, recorded=recorded)
+            reviewed(joint.create, uuid4(), drafts, "4.04", None, None, recorded=recorded)
         with self.assertRaisesRegex(ValueError, "different request"):
-            joint.create(run, drafts, "4.05", None, None, recorded=recorded)
+            reviewed(joint.create, run, drafts, "4.05", None, None, recorded=recorded)
 
     def test_creation_records_installed_engine_and_retry_preserves_earlier_snapshot(self):
         revisions = self.drafts()
         earlier = uuid4()
         event = observation()
         with patch("polysia.foundation.installed_release", return_value={"packages": {"nautilus-trader": "2.0.0rc9"}}):
-            joint.create(earlier, revisions, "4.04", START, [event])
+            reviewed(joint.create, earlier, revisions, "4.04", START, [event])
         snapshot = joint.report(earlier)
         self.assertEqual(snapshot["config"]["engine"], "NautilusTrader 2.0.0rc9")
 
-        current = joint.create(uuid4(), revisions, "4.04", START, [event])
+        current = reviewed(joint.create, uuid4(), revisions, "4.04", START, [event])
         current_engine = version("nautilus-trader")
         self.assertEqual(joint.report(current)["config"]["engine"], f"NautilusTrader {current_engine}")
-        self.assertEqual(joint.create(earlier, revisions, "4.04", START, [event]), earlier)
+        self.assertEqual(reviewed(joint.create, earlier, revisions, "4.04", START, [event]), earlier)
         self.assertEqual(joint.report(earlier), snapshot)
 
     def complete(self, run):
@@ -246,7 +253,7 @@ class JointReplay(unittest.TestCase):
         from polysia import joint_workspace
         from polysia.web import application
         run = uuid4()
-        joint.create(run, self.drafts(), "4.04", START, [observation()])
+        reviewed(joint.create, run, self.drafts(), "4.04", START, [observation()])
         original = joint.report(run)
         request = dict(shared_account_id=str(run), step_id=str(uuid4()), version=original["version"])
         origin = "http://localhost"
@@ -296,8 +303,11 @@ class JointReplay(unittest.TestCase):
         event = observation()
         parser = argparse.ArgumentParser()
         joint_cli.arguments(parser.add_subparsers())
-        start = parser.parse_args(["joint", "start", str(run), "--cash", "4.04", "--start-ms", str(START),
+        start = parser.parse_args(["joint", "start", str(run), "--preview", "--cash", "4.04", "--start-ms", str(START),
                                    "--draft", revs[0][0], "1", "--draft", revs[1][0], "1"])
+        with patch("sys.stdin", TextIOWrapper(BytesIO(json.dumps([event, event]).encode()))):
+            preview = joint_cli.execute(start)
+        start.preview, start.review = False, preview["review"]
         with patch("sys.stdin", TextIOWrapper(BytesIO(json.dumps([event, event]).encode()))):
             receipt = joint_cli.execute(start)
         self.assertEqual(receipt["shared_account_id"], str(run))
@@ -314,7 +324,7 @@ class JointReplay(unittest.TestCase):
         self.assertEqual(D(before["reserved_usd"]), D("2.02"))
         self.assertEqual(D(before["shared_spendable_usd"]), D("2.02"))
         self.assertEqual(before["state"]["cursor"], 0)
-        joint.create(run, revs[::-1], "4.04", START, [event])
+        reviewed(joint.create, run, revs[::-1], "4.04", START, [event])
         with ThreadPoolExecutor(4) as pool:
             list(pool.map(lambda _: self.complete(run), range(4)))
         end = joint.report(run)
@@ -327,23 +337,23 @@ class JointReplay(unittest.TestCase):
         self.assertEqual(joint.advance(run), "finished")
         self.assertEqual(end, joint.report(run))
         with self.assertRaisesRegex(ValueError, "different request"):
-            joint.create(run, revs, "4.05", START, [event])
+            reviewed(joint.create, run, revs, "4.05", START, [event])
 
     def test_receipt_priority_scarce_cash_same_timestamp_and_refresh(self):
         revs = self.drafts((B, A))
         first = observation("zzz", B)
         second = observation("aaa", A)
-        run = joint.create(uuid4(), revs, "2.02", START, [second, first])
+        run = reviewed(joint.create, uuid4(), revs, "2.02", START, [second, first])
         end = self.complete(run)["state"]
         self.assertEqual(D(end["cash_usd"]), 0)
         self.assertEqual(end["members"][revs[0][0]]["lots"]["YES01"]["acquired_shares"], "4.00")
         self.assertFalse(end["members"][revs[1][0]]["lots"])
         self.assertIn("shared cash", end["journal"][-1]["kind"])
         earlier = observation("aaa", A, received=90)
-        run = joint.create(uuid4(), revs, "2.02", START, [first, earlier])
+        run = reviewed(joint.create, uuid4(), revs, "2.02", START, [first, earlier])
         self.assertIn("YES01", self.complete(run)["state"]["members"][revs[1][0]]["lots"])
         fresh = observation("yyy", A, received=200)
-        run = joint.create(uuid4(), revs, "4.04", START, [fresh, first])
+        run = reviewed(joint.create, uuid4(), revs, "4.04", START, [fresh, first])
         st = self.complete(run)["state"]
         self.assertEqual(D(st["cash_usd"]), 0)
         self.assertEqual(len(st["remaining_asks"]), 2)
@@ -355,7 +365,7 @@ class JointReplay(unittest.TestCase):
         resolution = dict(id="resolved", leader=A, asset="YES01", side="RESOLVE",
                           source_ms=START + 200, received_ms=START + 300, payout="1")
         clock = dict(resolution, id="clock", side="TICK", received_ms=START + 60300)
-        run = joint.create(uuid4(), revs, "4.04", START, [clock, resolution, buy])
+        run = reviewed(joint.create, uuid4(), revs, "4.04", START, [clock, resolution, buy])
         self.assertEqual(joint.advance(run), "approved")
         joint.control(run, "pause", revs[0][0])
         self.assertEqual(D(joint.report(run)["reserved_usd"]), 0)
@@ -376,7 +386,7 @@ class JointReplay(unittest.TestCase):
         late = observation("new", B, 300, source_ms=START + 120)
         late["book"].update(source_ms=START + 150, received_ms=START + 160, ask_size="4")
         def result(first, second):
-            run = joint.create(uuid4(), revs, "4.04", START, [second, first])
+            run = reviewed(joint.create, uuid4(), revs, "4.04", START, [second, first])
             return self.complete(run)["state"]
         st = result(early, late)
         fills = [j for j in st["journal"] if j["kind"] == "matched"]
@@ -397,7 +407,7 @@ class JointReplay(unittest.TestCase):
         resolve = dict(id="resolved", leader=A, asset="YES01", side="RESOLVE",
                        source_ms=START + 250, received_ms=START + 300, payout="1")
         clock = dict(resolve, id="clock", side="TICK", received_ms=START + 60300, source_ms=START + 60500)
-        run = joint.create(uuid4(), revs, "4.04", START, [buy, resolve, clock])
+        run = reviewed(joint.create, uuid4(), revs, "4.04", START, [buy, resolve, clock])
         for _ in range(2):
             for action in ("pause", "resume"):
                 joint.control(run, action, revs[0][0])
@@ -410,9 +420,9 @@ class JointReplay(unittest.TestCase):
     def test_snapshot_identity_preserves_revision_and_fences_unknown_or_changed_inputs(self):
         revs = self.drafts()
         ev = observation()
-        run = joint.create(uuid4(), revs, "4.04", START, [ev])
+        run = reviewed(joint.create, uuid4(), revs, "4.04", START, [ev])
         base = joint.report(run)
-        other = joint.create(uuid4(), revs[::-1], "4.04", START, [ev, ev])
+        other = reviewed(joint.create, uuid4(), revs[::-1], "4.04", START, [ev, ev])
         self.assertEqual(base["config"]["snapshot_sha256"], joint.report(other)["config"]["snapshot_sha256"])
         with foundation.connect() as db:
             db.execute("UPDATE shadow_shared_accounts SET config=config - 'evidence_model' WHERE id=%s", (run,))
@@ -428,21 +438,21 @@ class JointReplay(unittest.TestCase):
         revs = self.drafts()
         e = observation()
         with self.assertRaisesRegex(ValueError, "book snapshot"):
-            joint.create(uuid4(), revs, "4.04", START, [e, dict(e, id="x", book=dict(e["book"], ask_size="10"))])
+            reviewed(joint.create, uuid4(), revs, "4.04", START, [e, dict(e, id="x", book=dict(e["book"], ask_size="10"))])
         with self.assertRaisesRegex(ValueError, "observation identity"):
-            joint.create(uuid4(), revs, "4.04", START, [e, dict(e, shares="99")])
+            reviewed(joint.create, uuid4(), revs, "4.04", START, [e, dict(e, shares="99")])
         with self.assertRaisesRegex(ValueError, "revised"):
-            joint.create(uuid4(), [(revs[0][0], 2), revs[1]], "4.04", START, [e])
+            reviewed(joint.create, uuid4(), [(revs[0][0], 2), revs[1]], "4.04", START, [e])
         for update, reason in (({"tick":"0.03"}, "increment"), ({"minimum":"5"}, "minimum"),
                                ({"received_ms":START + 101}, "timing")):
             with self.subTest(reason=reason):
-                run = joint.create(uuid4(), revs, "4.04", START, [dict(e, book=dict(e["book"], **update))])
+                run = reviewed(joint.create, uuid4(), revs, "4.04", START, [dict(e, book=dict(e["book"], **update))])
                 st = self.complete(run)["state"]
                 self.assertEqual(D(st["cash_usd"]), D("4.04"))
                 self.assertIn(reason, st["journal"][-1]["kind"])
         cheap = observation("cheap")
         later = observation("other", received=200, asset="NO02")
         capped = self.drafts(cap="2.02")
-        run = joint.create(uuid4(), capped, "100", START, [cheap, later])
+        run = reviewed(joint.create, uuid4(), capped, "100", START, [cheap, later])
         st = self.complete(run)["state"]
         self.assertTrue(all("NO02" not in m["lots"] for m in st["members"].values()))

@@ -38,7 +38,11 @@ class SharedJournal:
         if type(index) is not int or not 0 <= index < len(self.events):
             raise ValueError("Invalid source event index")
         event = self.events[index]
-        if event["id"] != row["source_id"]:
+        member = self.config["members"].get(row["member"])
+        if (event["id"] != row["source_id"] or event["received_ms"] != row["received_ms"]
+                or (row["member"] is not None and (not member or member["leader"] != event["leader"]))
+                or ("asset" in row and row["asset"] != event["asset"])
+                or ("side" in row and row["side"] != event["side"])):
             raise ValueError("Journal decision points to a different source event")
         return event
 
@@ -167,6 +171,7 @@ def period_report(run, request, cfg, state, first, last, captured_ms):
     as_of = captured_ms if forward else state["clock_ms"]
     notes = []
     period = {"from":first, "through":last, "end_exclusive_ms":stop, "as_of_ms":as_of,
+              "exported_ms":captured_ms, "journal_through_seq":len(state["journal"]),
               "time_basis":"Forward journal booking time in UTC" if forward else "Simulated replay clock in UTC",
               "status":"reconciled", "limitations":notes, "opening":None, "closing":None,
               "activity":None, "decisions":[], "valuation":"Shares are unmarked. Purchase cost includes buy fees."}

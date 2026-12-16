@@ -1,32 +1,84 @@
-import { useLayoutEffect, useRef } from "react"
+import { formatDecimal } from "@/financial/decimal"
+import { utc } from "@/platform/format/time"
+import { useLayoutEffect, useRef, useState } from "react"
 import { ArrowLeft, Plus } from "lucide-react"
 import type { Target } from "@/domain/target"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Identity } from "@/financial/identity"
+import { WorkspaceNotice } from "@/workspace/shell"
 import { Workbench } from "@/features/builder/ui/workbench"
+import { SaveHistory } from "./ui/history"
+import { ActivationReview } from "./ui/activation"
+import { useActivation } from "./state/use-activation"
 import { useBuilder } from "./state/use-builder"
 
 export default function Builder({
   active,
   unavailable,
+  resume,
   picks,
   returnToDiscovery,
+  openRun,
 }: {
   active: boolean
   unavailable: boolean
+  resume: () => void
   picks?: Target
   returnToDiscovery: () => void
+  openRun: (id: string) => void
 }) {
   const state = useBuilder(picks)
+  const action = useActivation()
+  const [expanded, expand] = useState("")
+  const review = useRef<HTMLDivElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => {
-    if (active) title.current?.focus()
+    if (active)
+      title.current?.focus({
+        preventScroll: true,
+      })
   }, [active])
-  if (!active)
-    return state.effects.open.length || state.decisions.pending.length || state.effects.saving ? (
-      <Alert>Builder has a pending save. Open Builder to check it before retrying.</Alert>
-    ) : null
+  useLayoutEffect(() => {
+    if (active && (action.stage || action.error)) review.current?.focus()
+  }, [active, action.stage, action.error])
+  if (!active) {
+    function inspect(id: string) {
+      resume()
+      requestAnimationFrame(() => document.getElementById(id)?.focus())
+    }
+    return (
+      <>
+        {action.stage?.kind === "unknown" && (
+          <WorkspaceNotice>
+            <Alert>
+              Shadow activation unconfirmed · {action.stage.intent.saved.id} · revision{" "}
+              {action.stage.intent.saved.revision}
+              <Button onClick={() => inspect("activation-answer")}>Review activation</Button>
+            </Alert>
+          </WorkspaceNotice>
+        )}
+        {state.effects.open.map(({ intent }) => (
+          <WorkspaceNotice key={intent.input.id}>
+            <Alert>
+              Builder has a pending save · {intent.input.id} · revision {intent.input.revision + 1}
+              <Button onClick={() => inspect("save-" + intent.input.id)}>Review draft save</Button>
+            </Alert>
+          </WorkspaceNotice>
+        ))}
+        {state.decisions.pending.map(({ value }) => (
+          <WorkspaceNotice key={value.address}>
+            <Alert>
+              Builder has a pending save · Budget evidence for {value.address}
+              <Button onClick={() => inspect("decision-" + value.address)}>
+                Review budget save
+              </Button>
+            </Alert>
+          </WorkspaceNotice>
+        ))}
+      </>
+    )
+  }
   return (
     <>
       <div className="flex items-center flex-wrap justify-between gap-3 mb-6">
@@ -38,21 +90,27 @@ export default function Builder({
             Predictions · Simulated USD · Inactive drafts
           </p>
         </div>
+        <Button variant="ghost" onClick={() => document.getElementById("saved-drafts")?.focus()}>
+          Saved drafts ({state.drafts.length})
+        </Button>
         <Button variant="outline" onClick={returnToDiscovery}>
-          <ArrowLeft data-icon="inline-start" /> Back to Discovery
+          <ArrowLeft className="rtl:-scale-x-100" data-icon="inline-start" /> Back to Discovery
         </Button>
       </div>
       {unavailable && !state.single && (
         <Alert>
-          The original selection is unavailable after this page was reopened. Choose wallets in
-          Discovery or select a saved wallet.
+          The earlier selection is unavailable. Choose wallets in Discovery or select a saved
+          wallet.
         </Alert>
       )}
       {state.readError && (
         <Alert>Workspace refresh failed. Showing the last verified records.</Alert>
       )}
       <Workbench state={state}>
-        <section className="min-w-0 text-sm wrap-anywhere">
+        <div id="activation-answer" ref={review} tabIndex={-1} className="empty:hidden">
+          <ActivationReview editor={state} action={action} openRun={openRun} />
+        </div>
+        <section id="saved-drafts" tabIndex={-1} className="min-w-0 text-sm wrap-anywhere">
           <div className="flex flex-wrap items-center gap-2 justify-between">
             <h2>Saved drafts · {state.drafts.length}</h2>
             <Button variant="ghost" disabled={state.busy} onClick={() => state.open()}>
@@ -60,9 +118,8 @@ export default function Builder({
             </Button>
           </div>
           <p className="my-2 text-caption text-muted-foreground">
-            After an interruption, check the exact ID and revision. A matching name alone cannot
-            identify a lost edit. After a reload, unsent input and unconfirmed IDs may be lost.
-            Check saved records before creating a new draft.
+            Saving never starts a simulation. After a lost reply check the ID and revision before
+            trying again. Unsent edits stay in this tab.
           </p>
           {state.drafts.map((d) => (
             <div
@@ -74,27 +131,54 @@ export default function Builder({
                   {d.name} · revision {d.revision}
                 </h3>
                 <p>
-                  {d.budget_usd} USD · {d.entry_usd} USD per entry
+                  {formatDecimal(d.budget_usd)} USD · {formatDecimal(d.entry_usd)} USD per entry
                 </p>
                 <code className="block text-xs text-muted-foreground">{d.id}</code>
-                {state.links
-                  ?.filter((r) => r.draft_id === d.id)
-                  .map((r) => (
-                    <details key={r.run_id} className="mt-1 text-caption">
-                      <summary className="cursor-pointer min-h-target py-3">
-                        Recorded Shadow run · revision {r.draft_revision} · {r.source}
-                      </summary>
-                      <p>{r.name} · Read-only link. Current run status is unknown.</p>
-                      <code>{r.address}</code>
-                      <p>
-                        Run ID · <code>{r.run_id}</code>
+                <SaveHistory draft={d} />
+                {state.links[d.id]?.slice(0, expanded === d.id ? undefined : 1).map((r) => (
+                  <div key={r.run_id} className="grid gap-1 my-1">
+                    <Button
+                      id={"linked-" + r.run_id}
+                      variant="ghost"
+                      className="justify-self-start whitespace-normal text-start"
+                      onClick={() => openRun(r.run_id)}
+                    >
+                      View Shadow · revision {r.draft_revision} · {r.source}
+                    </Button>
+                    {expanded === d.id && (
+                      <p className="text-caption text-muted-foreground">
+                        {r.name} · {utc(r.start_ms)} · <bdi>{r.address}</bdi> · Run {r.run_id}
                       </p>
-                    </details>
-                  ))}
+                    )}
+                  </div>
+                ))}
+                {state.links[d.id]?.length > 1 && (
+                  <Button
+                    variant="outline"
+                    aria-expanded={expanded === d.id}
+                    onClick={() => expand(expanded === d.id ? "" : d.id)}
+                  >
+                    {expanded === d.id
+                      ? "Show latest only"
+                      : "All linked runs (" + state.links[d.id].length + ")"}
+                  </Button>
+                )}
               </div>
-              <Button variant="outline" disabled={state.busy} onClick={() => state.open(d)}>
-                Reopen
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" disabled={state.busy} onClick={() => state.open(d)}>
+                  Reopen
+                </Button>
+                <Button variant="ghost" disabled={state.busy} onClick={() => state.open(d, true)}>
+                  Duplicate
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={state.busy || action.busy || !!action.stage}
+                  onClick={() => action.review(d)}
+                >
+                  Review Shadow
+                </Button>
+              </div>
             </div>
           ))}
         </section>

@@ -1,4 +1,5 @@
 """Exercise source binding, preserved decisions, clock boundaries and exact quote affordability."""
+from tests.research_fixture import save_draft
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -223,6 +224,16 @@ class ResearchPersistence(unittest.TestCase):
             store.create_schema(db)
             shadow_store.create_schema(db)
 
+    def test_locked_appearance_falls_back_without_holding_the_entry_page(self):
+        from time import monotonic
+        store.update_settings(dict(revision=0, preferences=dict(appearance="dark")))
+        with self.scoped() as writer:
+            writer.execute("LOCK TABLE discovery_settings IN ACCESS EXCLUSIVE MODE")
+            start = monotonic()
+            self.assertIsNone(store.initial_appearance())
+            self.assertLess(monotonic() - start, 2)
+        self.assertEqual(store.initial_appearance(), "dark")
+
     def test_projection_metadata_rejects_duplicate_missing_and_extra_names(self):
         from polysia.projections import projected
         from polysia.research import SelectionReceipt
@@ -312,7 +323,7 @@ class ResearchPersistence(unittest.TestCase):
         latest=store.capture(dict(evidence,rank=10,observed_at=now.isoformat()),"standing")
         self.assertEqual(store.save_observation(arg),attachment)
         store.save_observation(dict(arg,observation_id=latest))
-        draft=store.save_draft(dict(id=str(uuid4()),revision=0,name="My simulation",
+        draft=save_draft(dict(id=str(uuid4()),revision=0,name="My simulation",
                                 address=WALLET,budget_usd="25",entry_usd="5",policy="hold_to_resolution"))
         with scoped() as db:
             linked=shadow_store.create(db,leader=WALLET,budget=Decimal("25"),entry=Decimal("5"),policy="hold_to_resolution",

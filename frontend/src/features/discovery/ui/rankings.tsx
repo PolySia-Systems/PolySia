@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button"
 import { nameOf } from "@/domain/wallet"
 import { comparisonLimit, type Selection } from "../state/comparison"
 import { useMemo } from "react"
@@ -56,7 +57,9 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
     const heading = (metric: Metric) => {
       const current = board.sort === metric
       return (
-        <button
+        <Button
+          variant="plain"
+          size="plain"
           className="ms-auto flex min-h-target max-w-full items-center gap-1 justify-end text-end aria-disabled:text-primary hover:text-primary [&_svg]:shrink-0"
           aria-disabled={current}
           onClick={() => {
@@ -71,7 +74,7 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
             </small>
           </span>
           {current ? <ArrowDown size={15} /> : <ArrowDownUp size={14} />}
-        </button>
+        </Button>
       )
     }
     return column.columns([
@@ -109,13 +112,15 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
       column.accessor("name", {
         header: "Trader",
         cell: ({ row }) => (
-          <button
-            className="flex items-center min-h-target w-full text-start after:absolute after:inset-0"
+          <Button
+            variant="plain"
+            size="plain"
+            className="flex items-center min-h-target w-full justify-start text-start after:absolute after:inset-0"
             onClick={(event) => inspect(row.original, event.currentTarget)}
           >
             <span className="sr-only">Inspect</span>
             <Identity row={row.original} compact />
-          </button>
+          </Button>
         ),
       }),
       ...available.map((metric, index) =>
@@ -148,7 +153,7 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
       column.display({
         id: "detail",
         header: () => <span className="sr-only">Details</span>,
-        cell: () => <ChevronRight size={16} />,
+        cell: () => <ChevronRight className="rtl:-scale-x-100" size={16} />,
       }),
     ])
   }, [board, inspect, sortBy, toggle])

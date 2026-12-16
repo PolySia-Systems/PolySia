@@ -15,6 +15,8 @@ from polysia.shadow_capacity import sale_capacity
 
 
 POLL_INTERVAL_MS = 10_000
+FEE_MODEL = "assumed 1% of gross notional in simulated USD, rounded up to 0.000001"
+SETTLEMENT_MODEL = "modeled cash return after 60 seconds"
 
 
 def now_ms():
@@ -89,8 +91,7 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None):
     run_id = uuid4()
     config = dict(leader=leader, budget=format(budget, "f"), entry=format(entry, "f"), policy=policy,
                   mode="shadow", source=source, draft=draft, start_ms=start_ms,
-                  fee_model="assumed 1% of gross notional in simulated USD, rounded up to 0.000001",
-                  settlement_model="modeled cash return after 60 seconds",
+                  fee_model=FEE_MODEL, settlement_model=SETTLEMENT_MODEL,
                   capacity=dict(leaders=1, max_observations=512, max_intents=64, pending_orders=1),
                   adverse_deviation="zero versus leader fill price", slippage="IOC limit at executable top of book",
                   latency_limit_ms=30000, allocation="independent simulated USD, unleveraged",
@@ -128,20 +129,47 @@ def check_generation(state, generation):
         raise ObsoletePoll("This polling generation was stopped")
 
 
+class ReaderLimit(ValueError):
+    """The locked workspace cannot admit this subscription."""
+
+
+READER_LIMIT = 2
+
+
+def reader_snapshot(db):
+    """Same statement and slot accounting for inspection and locked admission."""
+    rows = db.execute("""
+        SELECT id,'independent',1,(state->>'last_poll_ms')::bigint
+          FROM shadow_runs WHERE state->>'supervised'='true'
+        UNION ALL
+        SELECT id,'joint_shadow_forward',(config->>'reader_slots')::int,(state->>'last_poll_ms')::bigint
+          FROM shadow_shared_accounts
+         WHERE state->>'supervised'='true' AND config->>'mode'='joint_shadow_forward'
+        ORDER BY 1 LIMIT %s
+    """, (READER_LIMIT + 1,)).fetchall()
+    if any(slots not in (1, 2) for _, _, slots, _ in rows) or sum(row[2] for row in rows) > READER_LIMIT:
+        raise ValueError("Inconsistent supervised reader state")
+    return dict(observed_ms=now_ms(), limit=READER_LIMIT, occupied=sum(row[2] for row in rows),
+                holders=[dict(target=str(key), mode=mode, slots=slots, last_poll_ms=poll)
+                         for key, mode, slots, poll in rows])
+
+
 def reserve_subscription_slots(db, requested):
     """Caller holds the workspace subscription advisory lock."""
-    used = db.execute(
-        "SELECT (SELECT count(*) FROM shadow_runs WHERE state->>'supervised'='true') + "
-        "coalesce((SELECT sum((config->>'reader_slots')::int) FROM shadow_shared_accounts "
-        "WHERE state->>'supervised'='true' AND config->>'mode'='joint_shadow_forward'), 0)"
-    ).fetchone()[0]
-    if used + requested > 2:
-        raise ValueError("Two supervised public wallet readers fit this workspace. Stop another subscription first.")
+    if reader_snapshot(db)["occupied"] + requested > READER_LIMIT:
+        raise ReaderLimit("Two supervised public wallet readers fit this workspace. Check the current holders.")
+
+
+def database_instance(db):
+    return db.execute("SELECT instance_id FROM public.schema_metadata").fetchone()[0]
 
 
 def control_stamp(db, scope, target, facts):
+    return instance_stamp(database_instance(db), scope, target, facts)
+
+
+def instance_stamp(instance, scope, target, facts):
     """Bind the observed control state to one resource in one database lifetime."""
-    instance, = db.execute("SELECT instance_id FROM public.schema_metadata").fetchone()
     payload = [scope, str(instance), str(target), facts]
     return sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
@@ -191,7 +219,8 @@ def subscribe(run_id, enabled, *, expected=None, receipt=False):
         return control_version(db, run_id, state) if receipt else state
 
 
-def activate_draft(draft_id, revision, *, supervised=False):
+def activate_draft(draft_id, revision, *, review, supervised=False):
+    from polysia.preview import review_stamp
     validate_mode()
     draft_id = str(UUID(str(draft_id)))
     with connect() as db:
@@ -200,6 +229,11 @@ def activate_draft(draft_id, revision, *, supervised=False):
                          "FROM discovery_drafts WHERE id=%s FOR SHARE", (draft_id,)).fetchone()
         if not row or row[0] != revision:
             raise ValueError("Draft missing or revised; reload its preview before activation")
+        draft = dict(id=draft_id, revision=row[0], address=row[1], budget_usd=format(row[2], "f"),
+                     entry_usd=format(row[3], "f"), policy=row[4], name=row[5])
+        action = "activate_supervised" if supervised else "activate"
+        if review != review_stamp(db, action, draft):
+            raise ValueError("Review this saved revision again before activation")
         existing = db.execute("SELECT id FROM shadow_runs WHERE config->>'source'='public' "
                               "AND config->'draft'->>'id'=%s AND config->'draft'->>'revision'=%s "
                               "ORDER BY (config->>'start_ms')::bigint,id LIMIT 1", (draft_id, str(revision))).fetchone()

@@ -1,4 +1,5 @@
 """Private in-container fixture for the host recovery drill. No standalone export command."""
+from tests.research_fixture import save_draft, reviewed, review as stamp
 
 from decimal import Decimal
 import json
@@ -8,7 +9,7 @@ import re
 from uuid import UUID, uuid4, uuid5
 
 from polysia import discovery_data, explore, joint_forward, joint_shadow
-from polysia.discovery_schema import observation_identity, save_budget_review, save_draft, update_settings, workspace
+from polysia.discovery_schema import observation_identity, save_budget_review, update_settings, workspace
 from polysia.foundation import connect, validate_mode
 from polysia.shadow import replay, report
 from polysia.shadow_cycle import control, observe
@@ -44,7 +45,8 @@ def _seed(account, events):
         save_draft(dict(id=key, revision=0, address=leader, name=f"Recovery {index}",
                         budget_usd="50.00", entry_usd="2.02" if index else "10.00",
                         policy="hold_to_resolution"))
-    activate_draft(keys[0], 1, supervised=True)
+    first = next(d for d in workspace()["drafts"] if d["id"] == keys[0])
+    activate_draft(keys[0], 1, review=stamp(first, "activate_supervised"), supervised=True)
     start = 1_800_000_000_000
     with connect() as db:
         run = create(db, leader=leader, budget=Decimal("50.00"), entry=Decimal("10.00"),
@@ -55,14 +57,14 @@ def _seed(account, events):
     if observe(run, pending) != "recorded":
         raise RuntimeError("The fixture failed to establish a durable pending intent.")
     event = dict(events[0], price="0.50", book=dict(events[0]["book"], ask="0.50", ask_size="5"))
-    joint_shadow.create(account, [(key, 1) for key in keys[1:]], "4.04", start, [event])
+    reviewed(joint_shadow.create, account, [(key, 1) for key in keys[1:]], "4.04", start, [event])
     forward = []
     for index in range(2):
         key = str(uuid4())
         save_draft(dict(id=key, revision=0, address=leader, name=f"Forward {index}",
                         budget_usd="50.00", entry_usd="2.02", policy="exit_on_later_sale"))
         forward.append((key, 1))
-    joint_forward.create(uuid5(account, "forward"), forward, "4.04", "4.04")
+    reviewed(joint_forward.create, uuid5(account, "forward"), forward, "4.04", "4.04")
     if joint_shadow.advance(account) != "approved":
         raise RuntimeError("The shared reservation was not created.")
 
@@ -87,6 +89,8 @@ def capture(action, marker):
             _seed(account, events)
     joint = joint_shadow.report(account)
     with connect() as db:
+        receipts = db.execute("SELECT draft_id::text,revision,reference,terms_id,recorded_at::text "
+                              "FROM draft_receipts ORDER BY draft_id,revision").fetchall()
         ids = [row[0] for row in db.execute("SELECT id FROM shadow_runs ORDER BY id")]
     runs = [report(run, export=True) for run in ids]
     if action == "restored":
@@ -104,7 +108,7 @@ def capture(action, marker):
         if (decision["budget_usd"] != amount or decision["status"] != "observed_fit"
                 or decision["observation_id"] != observation_identity(decision, "budget")):
             raise AssertionError("Lost retained budget facts")
-    return dict(workspace=saved, watched=list_wallets(), runs=runs, joint=joint)
+    return dict(receipts=receipts, workspace=saved, watched=list_wallets(), runs=runs, joint=joint)
 
 
 def restored_controls(marker, other):
@@ -153,4 +157,65 @@ def restored_controls(marker, other):
     if (joint_shadow.report(forward)["state"]["members"][member]["paused"]
             or report(run)["state"]["paused"] or not report(run)["state"]["supervised"]):
         raise AssertionError("Current controls did not apply.")
+    issued.update(restored_reviews(snapshot, other))
+    return issued
+
+
+def restored_reviews(snapshot, other):
+    """Reuse revision two across independent supported restores of the same revision one."""
+    from unittest.mock import patch
+    from fastapi.testclient import TestClient
+    from polysia import diagnostics, web
+    from polysia.research import DraftInput
+
+    issued = {}
+    drafts = sorted(snapshot["workspace"]["drafts"], key=lambda d: d["id"])
+    members = [d for d in drafts if d["policy"] == "exit_on_later_sale"]
+    assert len(members) == 2
+
+    def evidence():
+        with connect() as db:
+            return [db.execute("SELECT * FROM draft_receipts ORDER BY draft_id,revision").fetchall()] + [
+                    db.execute(f"SELECT * FROM {name} ORDER BY id").fetchall()
+                    for name in ("discovery_drafts", "shadow_runs", "shadow_shared_accounts", "shadow_intents")]
+
+    with patch.object(diagnostics, "_enqueue"), TestClient(web.application(), base_url="http://localhost",
+                                                 headers={"origin": "http://localhost"}) as client:
+        for index, row in enumerate(members):
+            assert row["revision"] == 1
+            fields = {k: row[k] for k in DraftInput.model_fields}
+            edit = dict(fields, edit_base=row["edit_base"], budget_usd="80.00" if other and index else "50.00")
+            saved = save_draft(edit)
+            assert saved["revision"] == 2
+            base_key = f"edit_{index}"
+            issued[base_key] = saved["edit_base"]
+            if other:
+                before = evidence()
+                form = dict(fields, revision=2, name="Renamed", budget_usd="50.00", edit_base=other[base_key])
+                assert client.post("/api/preview", json=form).status_code == 409
+                fresh = client.post("/api/preview", json=dict(form, edit_base=saved["edit_base"]))
+                assert fresh.status_code == 200
+                assert client.post("/api/draft", json=dict(form, review=fresh.json()["review"])).status_code == 409
+                assert before == evidence()
+            tag = f"activate_{index}"
+            issued[tag] = stamp(saved, "activate")
+            command = dict(draft=row["id"], revision=2)
+
+            def refuse():
+                before = evidence()
+                reply = client.post("/api/activate", json=dict(command, review=other[tag]))
+                assert reply.status_code == 409 and reply.json()["outcome"] == "refused"
+                assert evidence() == before
+
+            if other:
+                refuse()
+            valid = dict(command, review=issued[tag])
+            response = client.post("/api/activate", json=valid)
+            assert response.status_code == 200
+            assert report(UUID(response.json()["run"]))["config"]["budget"] == edit["budget_usd"]
+            if other:
+                refuse()
+            committed = evidence()
+            assert client.post("/api/activate", json=valid).json() == response.json()
+            assert evidence() == committed
     return issued

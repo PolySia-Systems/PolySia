@@ -99,6 +99,8 @@ class Archive(unittest.TestCase):
         self.assertTrue(state["ready"])
         self.assertEqual(state["schema"], foundation.SCHEMA_VERSION)
         for alter, restore, error in (
+            ("ALTER TABLE draft_receipts RENAME TO readiness_test_receipts",
+             "ALTER TABLE readiness_test_receipts RENAME TO draft_receipts", "schema_missing"),
             ("ALTER TABLE watched_wallets RENAME TO readiness_test_wallets",
              "ALTER TABLE readiness_test_wallets RENAME TO watched_wallets", "schema_missing"),
             ("ALTER TABLE watched_wallets ALTER COLUMN label TYPE varchar(60)",
@@ -113,7 +115,7 @@ class Archive(unittest.TestCase):
                     state = json.loads(raw)
                     self.assertFalse(state["ready"])
                     self.assertEqual(state["error"], error)
-                    self.assertEqual(state["components"], ["watched_wallets"])
+                    self.assertEqual(state["components"], [alter.split()[2]])
                     self.assertEqual(state["diagnostic"]["scope"], "health")
                     self.assertEqual(state["diagnostic"]["reason"], error)
                     self.assertEqual(state["diagnostic"]["next_action"],

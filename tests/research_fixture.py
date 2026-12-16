@@ -16,3 +16,27 @@ def save_selection(fields):
     with patch.object(explore,"standing",return_value=provider):
         observed = explore.wallet(**query)
     return discovery_schema.save_observation(dict(query,observation_id=observed["observation_id"]))
+
+
+def review(draft, action="save"):
+    from polysia.preview import review_stamp
+    from polysia.research import DraftInput
+    fields = DraftInput.model_validate({k: draft[k] for k in DraftInput.model_fields}).model_dump()
+    with discovery_schema.connect() as db:
+        return review_stamp(db, action, fields)
+
+
+def save_draft(draft):
+    return discovery_schema.save_draft(draft, review=review(draft))
+
+
+def reviewed(create, *args, **kwargs):
+    from polysia.joint_shadow import PREVIEW
+    view = create(*args, **kwargs, review=PREVIEW)
+    return create(*args, **kwargs, review=view["review"])
+
+
+def post_reviewed(client, path, *, json):
+    preview = client.post("/api/joint-review", json=json)
+    preview.raise_for_status()
+    return client.post(path, json=dict(json, review=preview.json()["review"]))

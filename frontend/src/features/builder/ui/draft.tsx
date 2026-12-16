@@ -1,3 +1,5 @@
+import { formatDecimal } from "@/financial/decimal"
+import { Terms } from "./terms"
 import { useLayoutEffect, useRef } from "react"
 import { Button } from "@/components/ui/button"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
@@ -75,12 +77,17 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
           </Field>
           {current && !receipt && (
             <div className="bg-muted p-3 rounded-lg">
+              {s.dirty && (
+                <p className="font-medium text-warning">
+                  Unsaved changes · Simulations stay as they were
+                </p>
+              )}
               <p className="font-medium">
                 Saved revision {current.revision} · {current.name}
               </p>
               <p>
-                {current.budget_usd} USD · {current.entry_usd} USD per entry ·{" "}
-                {policies[current.policy]}
+                {formatDecimal(current.budget_usd)} USD · {formatDecimal(current.entry_usd)} USD per
+                entry · {policies[current.policy]}
               </p>
               <code className="text-xs">{current.address}</code>
             </div>
@@ -116,13 +123,35 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
             {!s.dirty && current && (
               <p className="text-muted-foreground">From saved revision {current.revision}</p>
             )}
-            <p>{proposal.preview}</p>
+            <Terms draft={proposal.input} />
+            {proposal.review && (
+              <details className="wrap-anywhere">
+                <summary className="min-h-target cursor-pointer py-3">
+                  Save reference · revision {proposal.input.revision + 1}
+                </summary>
+                <p>
+                  Draft <bdi>{proposal.input.id}</bdi>
+                </p>
+                <code>{proposal.save_reference}</code>
+                <p>
+                  After interruption, compare this reference in Saved drafts. A reference cannot
+                  authorize a change.
+                </p>
+              </details>
+            )}
           </div>
         )}
       </div>
       {s.different && (
         <Alert>
-          Another revision is saved. Your input is still here.{" "}
+          {current?.revision === s.base.revision ? (
+            <p>
+              The draft was restored or replaced. Saved budget {formatDecimal(current.budget_usd)}{" "}
+              USD, entry {formatDecimal(current.entry_usd)} USD. Your input is still here.
+            </p>
+          ) : (
+            "Another revision is saved. Your input is still here."
+          )}{" "}
           {s.conflict && (
             <>
               <p>
@@ -162,30 +191,38 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
                   <FileCheck2 aria-hidden /> Revision {receipt.revision} · {receipt.name}
                 </p>
                 <p>
-                  {receipt.budget_usd} USD · {receipt.entry_usd} USD per entry ·{" "}
-                  {policies[receipt.policy]}
+                  {formatDecimal(receipt.budget_usd)} USD · {formatDecimal(receipt.entry_usd)} USD
+                  per entry · {policies[receipt.policy]}
                 </p>
                 <p className="mt-1">
                   <code>{receipt.id}</code>
                 </p>
                 <details>
-                  <summary className="min-h-target cursor-pointer py-3">Confirmed preview</summary>
-                  {receipt.preview}
+                  <summary className="min-h-target cursor-pointer py-3">
+                    Current explanation of saved terms
+                  </summary>
+                  <Terms draft={receipt} />
                 </details>
               </>
             )}
           </div>
         )}
         {s.effects.open.map((record) => (
-          <div key={record.intent.input.id} className="grid gap-2">
+          <div
+            id={"save-" + record.intent.input.id}
+            tabIndex={-1}
+            key={record.intent.input.id}
+            className="grid gap-2"
+          >
             <p role="status">{record.message}</p>
             <p>
               Pending ID <code>{record.intent.input.id}</code> · requested from revision{" "}
               {record.intent.input.revision}
             </p>
             <p>
-              {record.intent.input.name} · {record.intent.input.budget_usd} USD ·{" "}
-              {record.intent.input.entry_usd} USD per entry · {policies[record.intent.input.policy]}
+              {record.intent.input.name} · {formatDecimal(record.intent.input.budget_usd)} USD ·{" "}
+              {formatDecimal(record.intent.input.entry_usd)} USD per entry ·{" "}
+              {policies[record.intent.input.policy]}
             </p>
             <code>{record.intent.input.address}</code>
             <Button

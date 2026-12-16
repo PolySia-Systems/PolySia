@@ -1,3 +1,4 @@
+import { formatDecimal } from "@/financial/decimal"
 import type { BuilderState } from "../state/use-builder"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
@@ -65,7 +66,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                   inputMode="decimal"
                   disabled={s.locked}
                   aria-invalid={!s.plan}
-                  aria-describedby="plan-note"
+                  aria-describedby={s.plan ? "plan-note" : "plan-note budget-error"}
                   value={input.budget_usd}
                   onChange={(event) => s.change({ budget_usd: event.target.value })}
                 />
@@ -79,7 +80,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                   inputMode="decimal"
                   disabled={s.locked}
                   aria-invalid={!s.plan}
-                  aria-describedby="plan-note"
+                  aria-describedby={s.plan ? "plan-note" : "plan-note budget-error"}
                   value={input.entry_usd}
                   onChange={(event) => s.change({ entry_usd: event.target.value })}
                 />
@@ -99,15 +100,15 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                 {input.revision
                   ? "Opened from draft revision " + input.revision + "."
                   : "Started with workspace defaults of " +
-                    s.base.budget_usd +
+                    formatDecimal(s.base.budget_usd) +
                     " USD total and " +
-                    s.base.entry_usd +
+                    formatDecimal(s.base.entry_usd) +
                     " USD per entry."}{" "}
                 Editing here leaves preferences unchanged.
               </FieldDescription>
             </Field>
             {!s.plan && (
-              <Alert>
+              <Alert id="budget-error">
                 Use 0.01 to 1,000,000 USD with up to two decimals. The entry allowance must fit
                 inside the budget.
               </Alert>
@@ -139,7 +140,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                 <strong className="text-3xl tracking-tight tabular-nums">
                   {capacity.full_allowance_entries}
                 </strong>{" "}
-                full allowances of {capacity.entry_usd} USD before cash returns
+                full allowances of {formatDecimal(capacity.entry_usd)} USD before cash returns
               </p>
               <p className="mt-1 text-caption text-muted-foreground">
                 {capacity.cash_allowances} covered by initial cash · {capacity.remaining_approvals}{" "}
@@ -189,6 +190,14 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                 {s.request.picks[index].period} · {s.request.picks[index].sort} ·{" "}
                 {s.request.picks[index].stale ? "Stale · " : ""}
                 {observationTime(s.request.picks[index].observed_at, preferences.time_zone, true)}
+                {" · Provider "}
+                {s.request.picks[index].provider_at
+                  ? observationTime(
+                      s.request.picks[index].provider_at!,
+                      preferences.time_zone,
+                      true
+                    )
+                  : "unavailable"}
               </p>
             )}
             {row && (
@@ -234,7 +243,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                   {sample && sample.trade_at && sample.price && (
                     <p>
                       Leader buy · {sample.shares && <>{sample.shares} shares at </>}
-                      {sample.price} USD/share at{" "}
+                      {formatDecimal(sample.price)} USD/share at{" "}
                       {observationTime(sample.trade_at, preferences.time_zone, true)}
                     </p>
                   )}
@@ -251,24 +260,17 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                     </p>
                   )}
                   {received !== undefined && (
-                    <p>
-                      Book received ·{" "}
-                      {observationTime(
-                        new Date(received).toISOString(),
-                        preferences.time_zone,
-                        true
-                      )}
-                    </p>
+                    <p>Book received · {observationTime(received, preferences.time_zone, true)}</p>
                   )}
                   {book?.bid && (
                     <p>
-                      Bid · {book.bid} USD/share{" "}
+                      Bid · {formatDecimal(book.bid)} USD/share{" "}
                       {book.bid_size ? " · " + book.bid_size + " shares" : ""}
                     </p>
                   )}
                   {sample?.observed_levels?.bid && (
                     <p>
-                      Bid · {sample.observed_levels.bid} USD/share{" "}
+                      Bid · {formatDecimal(sample.observed_levels.bid)} USD/share{" "}
                       {sample.observed_levels.bid_size
                         ? " · " + sample.observed_levels.bid_size + " shares"
                         : ""}{" "}
@@ -299,7 +301,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
                 document.getElementById("draft-name")?.focus()
               }}
             >
-              {picked ? <Check /> : <ArrowRight />}
+              {picked ? <Check /> : <ArrowRight className="rtl:-scale-x-100" />}
               {picked ? "Selected for draft" : "Use for draft"}
             </Button>
             {!s.assessError &&
@@ -332,7 +334,11 @@ export function Assessment({ state: s }: { state: BuilderState }) {
           {record.conflict ? "Conflict. " : ""}Budget evidence unconfirmed for{" "}
           <code className="wrap-anywhere">{record.value.address}</code> · revision{" "}
           {record.value.revision}. The earlier request may still complete.{" "}
-          <Button disabled={s.busy} onClick={() => s.decisions.check(record)}>
+          <Button
+            id={"decision-" + record.value.address}
+            disabled={s.busy}
+            onClick={() => s.decisions.check(record)}
+          >
             Check saved decision
           </Button>
           {record.retry &&

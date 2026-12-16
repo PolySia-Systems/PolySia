@@ -13,8 +13,9 @@ from polysia.errors import Failure, WorkspaceError, decode
 from polysia.research import Address, Identifier, Money, ObservationId, Policy, SavedRevision, Strict
 from polysia.shadow_evidence import ReplayTape
 from polysia.shadow_period import bounds
+from polysia.shadow_store import ReaderLimit
 
-router = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Shared"])
+router = APIRouter(prefix="/api", route_class=Operation, responses=ERRORS, tags=["Shared","Browser"])
 REPORTS = ("joint-forward-v1.schema.json", "joint-replay.schema.json")
 Mode = Literal["joint_shadow_replay", "joint_shadow_forward"]
 
@@ -118,6 +119,23 @@ class Receipt(Account):
     current: ForwardReport | ReplayReport | None
 
 
+class ControlReceipt(Receipt):
+    action: Literal["pause", "resume", "release", "supervise", "unsupervise"]
+    member: Identifier | None
+    reviewed_version: ObservationId
+    version: ObservationId
+    paused: Annotated[dict[Identifier, bool], Field(min_length=2, max_length=2)]
+    supervised: bool | None
+    restore_hold: bool
+
+
+class SubscriptionReceipt(ControlReceipt):
+    action: Literal["supervise", "unsupervise"]
+    member: None
+    supervised: bool
+    current: ForwardReport | None
+
+
 class ForwardReceipt(Receipt):
     current: ForwardReport | None
 
@@ -144,7 +162,7 @@ def receipt(account_id, result, *, compact=False):
             view = joint_shadow.report(account_id)
     except Exception:
         view = None
-    return dict(shared_account_id=str(account_id), current=view, **result)
+    return {"shared_account_id": str(account_id), "current": view, **result}
 
 
 def commit(command, *args, **kwargs):
@@ -152,6 +170,8 @@ def commit(command, *args, **kwargs):
         return command(*args, **kwargs)
     except joint_shadow.SharedAccountMissing:
         raise
+    except ReaderLimit as exc:
+        raise WorkspaceError(Failure.CONFLICT, str(exc), 'reader_limit') from exc
     except ValueError as exc:
         raise WorkspaceError(
             Failure.CONFLICT, "Check the selected inputs, version and account holds."
@@ -181,34 +201,90 @@ def period(query: Annotated[Period, Query()]):
     return joint_period.report(UUID(query.shared_account_id), query.first, query.through)
 
 
-@router.post("/joint-start", **operation("jointStart", "activate", limit=790528, response_model=ReplayReceipt))
-def start(body: Recording | Replay):
+class ReviewedForward(Forward):
+    review: ObservationId
+
+
+class ReviewedRecording(Recording):
+    review: ObservationId
+
+
+class ReviewedReplay(Replay):
+    review: ObservationId
+
+
+class FrozenReplay(Strict):
+    first_claim: tuple[Annotated[int, Field(ge=0)], Identifier | Literal[""]] | None
+    start_ms: int
+    source: Literal["recorded", "supplied"]
+    events: ReplayTape
+
+
+ExposureAmount = Annotated[str, Field(pattern=r"^[0-9]+(?:\.[0-9]+)?$")]
+
+
+class OutcomeExposure(Strict):
+    held_by_member: dict[Identifier, ExposureAmount]
+    asset: Annotated[str, Field(min_length=1, max_length=85)]
+    held_usd: ExposureAmount
+    reserved_usd: ExposureAmount
+    sale_shares: ExposureAmount
+    proposed_usd: Money | Literal["0"]
+    proposed_member: Identifier | None
+
+
+class EventExposure(Strict):
+    event_id: Annotated[str, Field(pattern=r"^[1-9][0-9]{0,30}$")]
+    outcomes: Annotated[list[OutcomeExposure], Field(min_length=1)]
+    held_usd: ExposureAmount
+    reserved_usd: ExposureAmount
+    proposed_usd: Money | Literal["0"]
+
+
+class SharedExposure(Strict):
+    source: Literal["public", "recorded", "supplied"]
+    events: list[EventExposure]
+    unlinked: list[OutcomeExposure]
+    excluded: Annotated[int, Field(ge=0)]
+
+
+class StartReview(Account):
+    existing: bool
+    exposure: SharedExposure
+    mode: Mode
+    members: dict[Identifier, Member]
+    cash: Money
+    asset_cap_usd: Money | None
+    replay: FrozenReplay | None
+    leaders: int
+    review: ObservationId
+
+
+def prepare(body, proof):
     key = UUID(body.shared_account_id)
+    args = (key, body.drafts, body.cash)
+    if isinstance(body, Forward):
+        return commit(joint_forward.create, *args, body.asset_cap_usd, review=proof, receipt=True)
     if isinstance(body, Recording):
-        result = commit(
-            joint_shadow.create,
-            key,
-            body.drafts,
-            body.cash,
-            None,
-            None,
-            recorded=(UUID(body.source), body.window),
-            receipt=True,
-        )
-    else:
-        result = commit(
-            joint_shadow.create, key, body.drafts, body.cash, body.start_ms,
-            body.model_dump(exclude_unset=True)["tape"], receipt=True
-        )
-    return receipt(key, result)
+        return commit(joint_shadow.create, *args, None, None, recorded=(UUID(body.source), body.window),
+                      review=proof, receipt=True)
+    return commit(joint_shadow.create, *args, body.start_ms, body.model_dump(exclude_unset=True)["tape"],
+                  review=proof, receipt=True)
+
+
+@router.post("/joint-review", **operation("jointReview", "preview", limit=790528, response_model=StartReview))
+def review_start(body: Forward | Recording | Replay):
+    return prepare(body, joint_shadow.PREVIEW)
+
+
+@router.post("/joint-start", **operation("jointStart", "activate", limit=790528, response_model=ReplayReceipt))
+def start(body: ReviewedRecording | ReviewedReplay):
+    return receipt(UUID(body.shared_account_id), prepare(body, body.review))
 
 
 @router.post("/joint-forward-start", **operation("jointForwardStart", "activate", response_model=ForwardReceipt))
-def forward(body: Forward):
-    key = UUID(body.shared_account_id)
-    return receipt(
-        key, commit(joint_forward.create, key, body.drafts, body.cash, body.asset_cap_usd, receipt=True)
-    )
+def forward(body: ReviewedForward):
+    return receipt(UUID(body.shared_account_id), prepare(body, body.review))
 
 
 @router.post("/joint-step", **operation("jointStep", "step", response_model=StepReceipt))
@@ -220,20 +296,20 @@ def step(body: Step):
 def control(body, action):
     key = UUID(body.shared_account_id)
     result = commit(joint_shadow.control, key, action, getattr(body, "member", None), expected=body.version)
-    return receipt(key, {"outcome": result["outcome"]})
+    return receipt(key, result)
 
 
-@router.post("/joint-release", **operation("jointRelease", "control", response_model=Receipt))
+@router.post("/joint-release", **operation("jointRelease", "control", response_model=ControlReceipt))
 def release(body: Observed):
     return control(body, "release")
 
 
-@router.post("/joint-pause", **operation("jointPause", "control", response_model=Receipt))
+@router.post("/joint-pause", **operation("jointPause", "control", response_model=ControlReceipt))
 def pause(body: MemberControl):
     return control(body, "pause")
 
 
-@router.post("/joint-resume", **operation("jointResume", "control", response_model=Receipt))
+@router.post("/joint-resume", **operation("jointResume", "control", response_model=ControlReceipt))
 def resume(body: MemberControl):
     return control(body, "resume")
 
@@ -243,11 +319,11 @@ def subscription(body, enabled):
     return receipt(key, commit(joint_forward.subscribe, key, enabled, expected=body.version, receipt=True))
 
 
-@router.post("/joint-supervise", **operation("jointSupervise", "control", response_model=ForwardReceipt))
+@router.post("/joint-supervise", **operation("jointSupervise", "control", response_model=SubscriptionReceipt))
 def supervise(body: Observed):
     return subscription(body, True)
 
 
-@router.post("/joint-unsupervise", **operation("jointUnsupervise", "control", response_model=ForwardReceipt))
+@router.post("/joint-unsupervise", **operation("jointUnsupervise", "control", response_model=SubscriptionReceipt))
 def unsupervise(body: Observed):
     return subscription(body, False)

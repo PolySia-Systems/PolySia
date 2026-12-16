@@ -1,6 +1,23 @@
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
-import type { Editor } from "../state/use-library"
+type Editor = {
+  error: Error | null | undefined
+  message: string
+  current: { revision: number }
+  base: { revision: number }
+  busy: boolean
+  conflict: boolean
+  changed: boolean
+  discard: boolean
+  overlapping: string[]
+  pending?: { retry: boolean; value: { revision: number } }
+  rebase: (keep: boolean) => void
+  keep: () => void
+  reset: () => void
+  check: () => void
+  retry: () => void
+  ask: () => void
+}
 export function EditActions({
   state: s,
   title,

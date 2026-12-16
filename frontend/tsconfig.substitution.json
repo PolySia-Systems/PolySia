@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "paths": {
+      "@/features/*": ["./tests/preferences-only.tsx"],
+      "@/*": ["./src/*"]
+    }
+  },
+  "include": ["src/app"]
+}

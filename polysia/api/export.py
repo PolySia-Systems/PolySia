@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from polysia import discovery_schema, pricing
+from polysia import diagnostics, discovery_schema, pricing, preview, shadow_store
 from polysia.api.boundary import ERRORS, Problem
 from polysia.web import application
 
@@ -16,7 +16,14 @@ def document():
     app = application()
     schema = app.openapi()
     schema["x-observation-text"] = discovery_schema.OBSERVATION_TEXT
+    schema["x-operator-signals"] = {
+        "actions": diagnostics.ACTIONS,
+        "scan_interval_ms": shadow_store.POLL_INTERVAL_MS,
+    }
     schema["x-shadow-entry"] = {
+        "reviews": {key: preview.rules(key) for key in preview.EXIT_RULES},
+        "independent_fee_model": shadow_store.FEE_MODEL,
+        "independent_settlement_model": shadow_store.SETTLEMENT_MODEL,
         "fee_rate": str(pricing.FEE_RATE),
         "fee_increment_usd": str(pricing.MICRO),
         "share_increment": str(pricing.CENT),

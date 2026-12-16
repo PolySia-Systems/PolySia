@@ -1,3 +1,5 @@
+import { researchPick, savedTarget } from "../src/domain/target.ts"
+import rules from "../src/generated/entry.json" with { type: "json" }
 import { standingFacts, budgetFacts, rejection } from "./observations.ts"
 import { exerciseWorkbench } from "./substitution.ts"
 import { test, expect, type Page } from "@playwright/test"
@@ -42,7 +44,9 @@ async function setup(page: Page) {
     revision: 1,
     id: "baba0000-3030-4060-8000-012345678900",
     name: "Plan C",
+    edit_base: "e".repeat(64),
     preview: "Inactive draft",
+    terms_id: "a".repeat(64),
   }
   data.drafts = [saved]
   const writes: Draft["body"][] = []
@@ -55,11 +59,29 @@ async function setup(page: Page) {
       case "/api/explore-board":
         return r.fulfill({ json: board })
       case "/api/preview":
-        return r.fulfill({ json: { preview: saved.preview } })
+        return r.fulfill({
+          json: {
+            preview: saved.preview,
+            base: req.postDataJSON(),
+            rules: rules.reviews[req.postDataJSON().policy as keyof typeof rules.reviews],
+            terms_id: saved.terms_id,
+            review: "c".repeat(64),
+            save_reference: "d".repeat(64),
+            activation_review: null,
+          },
+        })
       case "/api/draft": {
         const value = req.postDataJSON()
         writes.push(value)
-        const receipt = { ...value, revision: value.revision + 1, preview: saved.preview }
+        const { review, ...fields } = value
+        expect(review).toBe("c".repeat(64))
+        const receipt = {
+          ...fields,
+          edit_base: "f".repeat(64),
+          terms_id: saved.terms_id,
+          revision: value.revision + 1,
+          preview: saved.preview,
+        }
         data.drafts = [receipt, ...data.drafts.filter((d) => d.id !== value.id)]
         return r.fulfill({ json: receipt })
       }
@@ -155,7 +177,10 @@ test("an error carrying a success diagnostic cannot disprove a committed edit", 
   await page.route("**/api/draft", async (r) => {
     writes++
     const body = r.request().postDataJSON()
-    data.drafts = [{ ...body, revision: body.revision + 1 }]
+    delete body.review
+    data.drafts = [
+      { ...body, revision: body.revision + 1, terms_id: "a".repeat(64), preview: "Reworded" },
+    ]
     const problem = rejection("draft", "Rejected")
     problem.diagnostic.reason = "ok"
     await r.fulfill({
@@ -204,10 +229,10 @@ test("a verified changed preview preserves typed inputs and requires review agai
   expect(writes).toHaveLength(0)
   saved.preview = "Current draft at $7.50"
   await button(page, "Preview draft").click()
-  await expect(page.getByText(saved.preview, { exact: true })).toBeVisible()
+  await expect(page.locator("#preview-answer")).toContainText("7.50 simulated USD")
   await save.click()
   await expect(page.getByText(/Inactive draft saved/)).toBeVisible()
-  expect(writes).toMatchObject([{ entry_usd: "7.50", preview: saved.preview }])
+  expect(writes).toMatchObject([{ entry_usd: "7.50", review: "c".repeat(64) }])
 })
 
 test("a late commit stays recoverable after negative readback, discard and navigation", async ({
@@ -239,7 +264,15 @@ test("a late commit stays recoverable after negative readback, discard and navig
   await button(page, "Confirm discard").click()
   await button(page, "Research library").click()
   await expect(page.getByText(/Builder has a pending save/)).toBeVisible()
-  data.drafts.push({ ...create!, revision: 1, preview: saved.preview })
+  const { review, ...fields } = create!
+  expect(review).toBe("c".repeat(64))
+  data.drafts.push({
+    ...fields,
+    revision: 1,
+    edit_base: saved.edit_base,
+    preview: saved.preview,
+    terms_id: saved.terms_id,
+  })
   await button(page, "Builder").click()
   await expect(page.getByText(create!.id, { exact: true })).toBeVisible()
   await button(page, "Check this draft").click()
@@ -421,10 +454,14 @@ test("public searches distinguish names and wallets and verify rules for just th
   ]) {
     await text.fill(bad)
     await find.click()
-    await expect(page.getByRole("alert")).toContainText("HTTPS")
+    await expect(page.getByRole("alert")).toHaveCount(1)
+    await expect(text).toHaveAccessibleDescription(/HTTPS/)
+    await expect(text).toHaveAttribute("aria-invalid", "true")
   }
   expect(lookups).toEqual([])
   await text.fill("https://polymarket.com/@Shared")
+  await expect(text).not.toHaveAttribute("aria-invalid", "true")
+  await expect(page.getByRole("alert")).toHaveCount(0)
   await find.click()
   await expect(button(page, "Inspect wallet")).toHaveCount(2)
   expect(lookups).toEqual(["Shared"])
@@ -444,8 +481,12 @@ test("public searches distinguish names and wallets and verify rules for just th
     "href",
     "https://polygonscan.com/address/" + b.address
   )
+  const choices = page.getByRole("group", { name: "Profile evidence" })
+  await expect(choices.getByRole("button", { pressed: true })).toHaveCount(0)
+  await expect(button(page, "Statistics")).toBeVisible()
   expect(calls).toEqual([])
-  await button(page, "Activity").click()
+  await button(page, "Activity").press("Enter")
+  await expect(choices.getByRole("button", { pressed: true })).toHaveText("Activity")
   await expect(page.getByRole("alert")).toBeVisible()
   await expect(page.getByText(/Latest dated on page/)).toHaveCount(0)
   await button(page, "Retry").click()
@@ -503,22 +544,35 @@ test("copy result follows both wallet and attempt even when an earlier promise s
     .first()
     .click()
   await page.evaluate(() => document.dispatchEvent(new Event("finish-copy")))
-  await expect(page.getByText("Address copied.")).toHaveCount(0)
+  await expect(page.getByText(/address copied/i)).toHaveCount(0)
   await button(page, "Copy full wallet address").click()
-  await expect(page.getByText("Address copied.")).toBeVisible()
+  await expect(page.getByText(/address copied/i)).toBeVisible()
+  await expect(button(page, "Copy full wallet address").locator("svg.lucide-check")).toBeVisible()
   await button(page, "Copy full wallet address").click()
   await button(page, "Copy full wallet address").click()
   await expect(page.getByText(/Copy unavailable/)).toBeVisible()
   await page.evaluate(() => document.dispatchEvent(new Event("finish-copy")))
-  await expect(page.getByText("Address copied.")).toHaveCount(0)
+  await expect(page.getByText(/address copied/i)).toHaveCount(0)
   await expect(page.getByText(/Select the full address/)).toBeVisible()
+  await expect(button(page, "Copy full wallet address").locator("svg.lucide-check")).toHaveCount(0)
+  await expect(page.locator("code").filter({ hasText: b.address }).first()).toBeVisible()
 })
 test("replacing the editor subtree keeps pending and invalid input bound to the exact draft", async ({
   page,
 }, info) => {
   const { saved, writes } = await setup(page)
   await page.route("**/api/preview", (route) =>
-    route.fulfill({ json: { preview: "Inactive draft at $7.25" } })
+    route.fulfill({
+      json: {
+        preview: "Inactive draft at $7.25",
+        base: route.request().postDataJSON(),
+        rules: rules.reviews[route.request().postDataJSON().policy as keyof typeof rules.reviews],
+        terms_id: saved.terms_id,
+        review: "c".repeat(64),
+        save_reference: "d".repeat(64),
+        activation_review: null,
+      },
+    })
   )
   await page.route("**/api/draft", (route) => {
     saved.preview = "Inactive draft at $7.25"
@@ -572,6 +626,7 @@ for (const first of ["defaults", "draft"])
         await button(page, "Research library").click()
       }
       const saveDefaults = async () => {
+        await button(page, "Settings").click()
         await page.getByLabel("Time zone · IANA").fill("Europe/Helsinki")
         await button(page, "Save defaults").click()
         await expect(page.getByText(/Saved. Confirmed revision 1/)).toBeVisible()
@@ -587,8 +642,10 @@ for (const first of ["defaults", "draft"])
       } finally {
         hold.resolve()
       }
+      await button(page, "Research library").click()
       await expect(page.getByText(/Showing the last verified records/)).toBeVisible()
       await expect(note).toHaveValue(marker)
+      await button(page, "Settings").click()
       await expect(page.getByLabel("Time zone · IANA")).toHaveValue("Europe/Helsinki")
       await button(page, "Builder").click()
       await expect(page.getByRole("heading", { name: "Plan C · revision 2" })).toBeVisible()
@@ -1025,7 +1082,19 @@ test.describe("phone Builder", () => {
     await expect(name).toBeFocused()
     await name.press("Enter")
     await expect(page.getByText("Server preview")).toBeInViewport()
-    await button(page, "Save inactive draft").press("Enter")
+    const save = button(page, "Save inactive draft")
+    await expect(save).toBeEnabled()
+    await expect(page.locator("#preview-answer")).toBeFocused()
+    for (const control of [
+      page.getByText("Simulation limits"),
+      page.getByText(/Save reference · revision/),
+      save,
+    ]) {
+      await page.keyboard.press("Tab")
+      await expect(control).toBeFocused()
+      await expect(control).toBeInViewport()
+    }
+    await page.keyboard.press("Enter")
     await expect(page.getByText(/Inactive draft saved/)).toBeInViewport()
     expect(writes.map((r) => r.address)).toEqual([a.address])
     await page.setViewportSize({ width: 320, height: 740 })
@@ -1048,7 +1117,7 @@ test.describe("phone Builder", () => {
 })
 for (const defaults of [false, true])
   test(
-    "inconclusive Library " +
+    "inconclusive workspace " +
       (defaults ? "defaults" : "private visibility") +
       " follows navigation until late confirmation",
     async ({ page }) => {
@@ -1062,8 +1131,10 @@ for (const defaults of [false, true])
       })
       await page.goto("/?tool=library")
       const summary = page.locator("summary").filter({ hasText: a.name })
-      if (defaults) await page.getByLabel("Time zone · IANA").fill("Europe/Helsinki")
-      else {
+      if (defaults) {
+        await button(page, "Settings").click()
+        await page.getByLabel("Time zone · IANA").fill("Europe/Helsinki")
+      } else {
         await summary.click()
         await page.getByLabel("Private note").fill(marker)
         await page.getByRole("checkbox", { name: "Show in saved research" }).click()
@@ -1110,9 +1181,27 @@ for (const defaults of [false, true])
 for (const concurrent of [false, true]) {
   test(
     "draft readback before publication with " +
-      (concurrent ? "concurrent inputs" : "contradictory preview"),
+      (concurrent ? "concurrent inputs" : "contradictory terms"),
     async ({ page }) => {
       const { data, saved } = await setup(page)
+      if (concurrent)
+        await page.route("**/api/draft-receipt?*", async (route) => {
+          const query = new URL(route.request().url()).searchParams
+          expect(query.get("draft")).toBe(saved.id)
+          expect(query.get("revision")).toBe("2")
+          await route.fulfill({
+            json: {
+              receipt: {
+                draft_id: saved.id,
+                revision: 2,
+                terms_id: "b".repeat(64),
+                reference: "e".repeat(64),
+                same_lifetime: true,
+                recorded_at: "2026-12-13T23:57:00.000Z",
+              },
+            },
+          })
+        })
       const sent = Promise.withResolvers<void>()
       const release = Promise.withResolvers<void>()
       let writes = 0
@@ -1121,9 +1210,11 @@ for (const concurrent of [false, true]) {
         const input = r.request().postDataJSON()
         expect(input.id).toBe(saved.id)
         expect(input.revision).toBe(1)
+        delete input.review
         data.drafts = [
           {
             ...input,
+            terms_id: "b".repeat(64),
             entry_usd: concurrent ? "7.00" : "6.00",
             revision: 2,
             preview: "A different preview",
@@ -1161,7 +1252,7 @@ for (const concurrent of [false, true]) {
         await expect(field).toHaveValue("6")
         await button(page, "Research library").click()
         await expect(page.getByText(/Builder has a pending save/)).toBeVisible()
-        data.drafts[0].preview = saved.preview
+        data.drafts[0].terms_id = saved.terms_id
         await page.goBack()
         await check.click()
         await expect(page.getByText(/Readback found the exact inactive draft/)).toBeVisible()
@@ -1169,7 +1260,7 @@ for (const concurrent of [false, true]) {
         await expect(check).toHaveCount(0)
         await button(page, "Preview draft").click()
         await expect(page.getByText("From saved revision 2")).toBeVisible()
-        await expect(page.getByText("A different preview")).toHaveCount(0)
+        await expect(page.locator("#preview-answer")).toContainText("6.00 simulated USD")
       }
       expect(writes).toBe(1)
     }
@@ -1322,7 +1413,7 @@ test("a retained minimum must support the saved fit, independently for first and
   await expect(page.getByText(/9\.90 shares.*Modeled reserve 4\.999500 USD/)).toBeVisible()
   await expect(page.getByText("No entry quote for this decision.")).toBeVisible()
   await expect(page.getByText("Minimum cost · 0.505000 USD")).toBeVisible()
-  await expect(page.getByText("Minimum cost · 99990.00 USD")).toBeVisible()
+  await expect(page.getByText("Minimum cost · 99,990.00 USD")).toBeVisible()
   record.budget_review = {
     ...different,
     status: "insufficient_evidence",
@@ -1560,3 +1651,315 @@ for (const first of ["standing", "budget", "pending budget", "pending standing"]
     expect(writes).toBe(pending ? 1 : 0)
   })
 }
+
+test("separate run visits restore their own page, filter and row across origins", async ({
+  page,
+}) => {
+  const { a } = await setup(page)
+  const rows = Array.from({ length: 24 }, (_, i) => ({
+    id: "946f1b41-e9fc-4ccb-a32d-" + String(i).padStart(12, "0"),
+    name: (i < 12 ? "North" : "South") + " route " + i,
+    source: "public",
+    leader: a.address,
+    paused: false,
+    gap: false,
+    started_ms: 1700000000000 - i,
+    last_poll_ms: null,
+  }))
+  const cursor = "1700000000000:" + rows[11].id
+  await page.route("**/api/runs*", (route) => {
+    const second = new URL(route.request().url()).searchParams.get("cursor")
+    if (second) expect(second).toBe(cursor)
+    return route.fulfill({
+      json: {
+        runs: second ? rows.slice(12) : rows.slice(0, 12),
+        next_cursor: second ? null : cursor,
+      },
+    })
+  })
+  const opened: string[] = []
+  await page.route("**/api/run-export?*", (route) => {
+    opened.push(new URL(route.request().url()).searchParams.get("run")!)
+    return route.abort()
+  })
+  await page.goto("/?tool=independent")
+  const filter = page.getByLabel("Filter this page")
+  await filter.fill(rows[21].id)
+  const lookup = button(page, "Open by exact run ID")
+  await expect(lookup).toBeVisible()
+  expect(opened).toHaveLength(0)
+  await lookup.click()
+  await expect.poll(() => opened).toEqual([rows[21].id])
+  await button(page, "Back to simulations").click()
+  await expect(lookup).toBeFocused()
+  await filter.fill("North")
+  const one = page.locator("#row-" + rows[10].id)
+  await one.click()
+  await expect(button(page, "Back to simulations")).toBeVisible()
+  await button(page, "Builder").click()
+  await page.getByLabel("Draft name").fill("Kept change")
+  await button(page, "Independent").click()
+  await button(page, "Next page").click()
+  await filter.fill("South")
+  const two = page.locator("#row-" + rows[21].id)
+  await two.click()
+  await expect(button(page, "Back to simulations")).toBeVisible()
+  await page.goBack()
+  await expect(filter).toHaveValue("South")
+  await expect(two).toBeFocused()
+  await expect(two).toBeInViewport()
+  const y = await page.evaluate(() => window.scrollY)
+  expect(y).toBeGreaterThan(0)
+  await page.goBack()
+  await expect(page.getByLabel("Draft name")).toHaveValue("Kept change")
+  await page.goBack()
+  await expect(button(page, "Back to simulations")).toBeVisible()
+  await page.goBack()
+  await expect(filter).toHaveValue("North")
+  await expect(one).toBeFocused()
+  await expect(one).toBeInViewport()
+  for (let n = 0; n < 3; n++) await page.goForward()
+  await expect(filter).toHaveValue("South")
+  await expect(two).toBeFocused()
+  expect(await page.evaluate(() => window.scrollY)).toBe(y)
+  await page.goForward()
+  await expect.poll(() => opened.at(-1)).toBe(rows[21].id)
+  expect(
+    await page.evaluate(() =>
+      JSON.stringify([history.state, location.href, sessionStorage, localStorage])
+    )
+  ).not.toMatch(/Kept change|South|946f1b41/)
+})
+
+test("Builder handoffs expire as whole visits without losing the live edit", async ({ page }) => {
+  test.setTimeout(80000)
+  const { a, b, writes } = await setup(page)
+  await page.goto("/")
+  for (let i = 0; i < 11; i++) {
+    if (i > 0) {
+      await button(page, "Settings").click()
+      await button(page, "Discovery").click()
+    }
+    if (i > 0)
+      await page
+        .getByRole("checkbox", { name: "Compare " + (i % 2 ? a : b).name, exact: true })
+        .uncheck()
+    await page
+      .getByRole("checkbox", { name: "Compare " + (i % 2 ? b : a).name, exact: true })
+      .check()
+    await button(page, "Compare 1 selected trader").click()
+    await button(page, "Check budget in Builder").click()
+    if (i === 0) await page.getByLabel("Draft name").fill("Never evict this edit")
+    await expect(page.getByRole("article")).toContainText((i % 2 ? b : a).address)
+  }
+  await button(page, "Settings").click()
+  await button(page, "Discovery").click()
+  // The first Builder is now 32 visits back. The second is still inside the bound.
+  await page.evaluate(() => history.go(-29))
+  await expect(page.getByRole("article")).toContainText(b.address)
+  await page.evaluate(() => history.go(-3))
+  await expect(page.getByText(/selection is unavailable/i)).toBeVisible()
+  await expect(page.getByRole("article")).toHaveCount(0)
+  await expect(page.getByLabel("Draft name")).toHaveValue("Never evict this edit")
+  await expect(button(page, "Assess budget")).toBeDisabled()
+  expect(writes).toHaveLength(0)
+})
+
+for (const [count, per] of [
+  [4, 2],
+  [80, 16],
+])
+  test("Builder mounts only visible links across " + count + " drafts", async ({ page }) => {
+    const { data, writes } = await setup(page)
+    const draft = data.drafts[0]
+    data.drafts = Array.from({ length: count }, (_, i) => ({
+      ...draft,
+      id: "08000000-1234-4555-8000-" + String(i).padStart(12, "0"),
+      name: "Strategy " + (i + 1),
+      revision: per,
+    }))
+    data.linked_runs = Array.from({ length: per }, (_, n) =>
+      data.drafts.map((d, i) => ({
+        draft_id: d.id,
+        draft_revision: per - n,
+        name: d.name,
+        address: d.address,
+        run_id: "50000000-1234-4555-9000-" + String(i * per + n).padStart(12, "0"),
+        source: n % 2 ? ("replay" as const) : ("public" as const),
+        start_ms: 1797206200000 - n,
+      }))
+    ).flat()
+    const reads: string[] = []
+    page.on("request", (r) => {
+      if (r.url().includes("/api/")) reads.push(new URL(r.url()).pathname)
+    })
+    await page.goto("/?tool=builder")
+    const links = page.locator("[id^='linked-']")
+    await expect(links).toHaveCount(count)
+    const row = page.locator("#saved-drafts > div").filter({ hasText: data.drafts[1].id })
+    await row.getByText("Reopen").click()
+    await page.getByLabel("Draft name").fill("Unsaved benchmark")
+    await row.getByText("All linked runs (" + per + ")").click()
+    const expected = data.linked_runs.filter((r) => r.draft_id === data.drafts[1].id)
+    const within = row.locator("[id^='linked-']")
+    expect(await within.evaluateAll((nodes) => nodes.map((el) => el.id))).toEqual(
+      expected.map((r) => "linked-" + r.run_id)
+    )
+    await expect(within).toHaveText(
+      expected.map((r) => "View Shadow · revision " + r.draft_revision + " · " + r.source)
+    )
+    await expect(links).toHaveCount(per + count - 1)
+    await button(page, "Settings").click()
+    await button(page, "Builder").click()
+    await expect(links).toHaveCount(per + count - 1)
+    await expect(page.getByLabel("Draft name")).toHaveValue("Unsaved benchmark")
+    expect(reads).toEqual(["/api/workspace"])
+    expect(writes).toEqual([])
+  })
+
+test("a missing release chunk leaves the current edit and other destinations usable", async ({
+  page,
+}) => {
+  const { writes } = await setup(page)
+  let documents = 0
+  page.on("request", (r) => {
+    if (r.resourceType() === "document") documents++
+  })
+  await page.goto("/?tool=builder")
+  await button(page, "Reopen").click()
+  await page.getByLabel("Draft name").fill("Unsaved in original tab")
+  const missing: string[] = []
+  await page.route(
+    /\/assets\/[^/]+\.js$/,
+    async (route) => {
+      missing.push(route.request().url())
+      await route.fulfill({
+        status: 404,
+        contentType: "text/plain",
+        body: "Asset is no longer available",
+      })
+    },
+    { times: 1 }
+  )
+  await button(page, "Operations").click()
+  const failure = page.getByText(/This view could not open/)
+  await expect(failure).toBeVisible()
+  expect(missing).toHaveLength(1)
+  await button(page, "Settings").click()
+  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible()
+  await expect(failure).toHaveCount(0)
+  await button(page, "Builder").click()
+  await expect(page.getByLabel("Draft name")).toHaveValue("Unsaved in original tab")
+  expect(documents).toBe(1)
+  expect(writes).toEqual([])
+})
+
+for (const budget of ["50.00", "80.00"])
+  test("old form keeps its original base after restore at " + budget, async ({ page }) => {
+    const { saved, data, writes } = await setup(page)
+    saved.revision = 2
+    const name = page.getByLabel("Draft name")
+    await page.goto("/?tool=builder")
+    await button(page, "Reopen").click()
+    await name.fill("Rename only")
+    const current = {
+      ...saved,
+      budget_usd: budget,
+      edit_base: "0".repeat(64),
+      terms_id: budget === "50.00" ? saved.terms_id : "1".repeat(64),
+    }
+    const bases: string[] = []
+    await page.route("**/api/preview", (route) => {
+      const body = route.request().postDataJSON()
+      bases.push(body.edit_base)
+      if (body.edit_base === current.edit_base) return route.fallback()
+      data.drafts = [current]
+      const json = rejection("preview", "Review the saved draft.")
+      return route.fulfill({
+        status: 409,
+        headers: { "X-PolySia-Reference": json.diagnostic.reference },
+        json,
+      })
+    })
+    await button(page, "Preview draft").click()
+    await expect(page.getByText("The draft was restored", { exact: false })).toContainText(budget)
+    await expect(name).toHaveValue("Rename only")
+    expect(writes).toEqual([])
+    await button(page, "Combine independent changes").click()
+    await expect(name).toHaveValue("Rename only")
+    await button(page, "Preview draft").click()
+    await button(page, "Save inactive draft").click()
+    await expect(page.getByText(/Inactive draft saved/)).toBeVisible()
+    expect(writes).toMatchObject([
+      { name: "Rename only", budget_usd: budget, edit_base: current.edit_base, revision: 2 },
+    ])
+    expect(bases).toEqual([saved.edit_base, current.edit_base])
+  })
+
+test("saved research and a watch pass the same original evidence to Builder", async ({ page }) => {
+  const { data, a, board, assessed } = await setup(page)
+  const record = data.selections[0]
+  const { source, period, category, sort, observed_at, provider_at, stale } = record.evidence
+  const expected = {
+    address: a.address,
+    source,
+    period,
+    category,
+    sort,
+    observed_at,
+    provider_at,
+    stale,
+  }
+  expect(savedTarget(record)).toEqual({ origin: "Saved research", picks: [expected] })
+  // Boards support volume. The current saved standing producer captures PnL ranks only.
+  const volume = {
+    ...board,
+    sort: "volume" as const,
+    provider_at: "2026-12-01T01:02:03.004Z",
+    stale: true,
+  }
+  expect(researchPick(a.address, volume)).toEqual({
+    ...expected,
+    source: board.source,
+    sort: "volume",
+    provider_at: volume.provider_at,
+    stale: true,
+  })
+  const watch = {
+    address: a.address,
+    id: "0c121d82-1341-4ccd-a1af-83444592afdd",
+    revision: 1,
+    label: "Public scope",
+  }
+  await page.route("**/api/watched", (r) => r.fulfill({ json: { wallets: [watch] } }))
+  const unavailable = { unavailable: true, temporary: true }
+  await page.route("**/api/watch-view?*", (r) =>
+    r.fulfill({ json: { ...watch, portfolio: unavailable, positions: unavailable } })
+  )
+  let evidence
+  for (const tool of ["library", "wallets"]) {
+    await page.goto("/?tool=" + tool)
+    const library = tool === "library"
+    if (library) await page.locator("summary").filter({ hasText: a.name }).first().click()
+    else await page.getByText("Public scope", { exact: true }).click()
+    const handoff = button(page, library ? "Assess in Builder" : "Assess saved match in Builder")
+    await expect(handoff).toBeVisible()
+    const baseline = await handoff.evaluate((el) => getComputedStyle(el).borderRadius)
+    const heading = page.getByRole("heading", { level: 1 })
+    const color = await heading.evaluate((el) => getComputedStyle(el).color)
+    const style = await page.addStyleTag({ content: ":root { --part-control-curve: 19px; }" })
+    expect(baseline).not.toBe("19px")
+    await expect(handoff).toHaveCSS("border-radius", "19px")
+    await expect(heading).toHaveCSS("color", color)
+    await style.evaluate((el) => el.parentNode?.removeChild(el))
+    await handoff.click()
+    await expect(page.getByRole("heading", { name: "Assessing · Saved research" })).toBeVisible()
+    const article = page.getByRole("article").filter({ hasText: a.address })
+    await expect(article).toContainText([source, category, period, sort].join(" · "))
+    const provenance = await article.getByText(source, { exact: false }).first().innerText()
+    if (library) evidence = provenance
+    else expect(provenance).toEqual(evidence)
+    expect(assessed).toEqual([])
+    expect(page.url()).not.toContain(a.address)
+  }
+})

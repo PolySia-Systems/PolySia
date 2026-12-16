@@ -9,6 +9,7 @@ Only the generated clones are removed. Keep source writers stopped until the dis
 installation is retired. The fixture includes a supervised public Shadow subscription.
 """
 
+from datetime import datetime, UTC
 from decimal import Decimal
 import errno
 import json
@@ -48,6 +49,13 @@ def target():
 
 
 def idle(db):
+    # The required pg_isready probe is also a client, sometimes still authenticating.
+    # Schedule the single zero-client gate away from its next two-second tick.
+    health = ws.inspect("container", db)["State"].get("Health", {})
+    if health.get("Log"):
+        elapsed = (datetime.now(UTC) - datetime.fromisoformat(health["Log"][-1]["End"])).total_seconds()
+        if 1.4 < elapsed <= 2.1:
+            sleep(2.2 - elapsed)
     result = ws.docker("exec", "--user", "postgres", db, "psql", "-XqAt", "-d", "polysia", "-c",
                        "SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend' "
                        "AND pid <> pg_backend_pid()")
@@ -110,7 +118,15 @@ def cleanup(project, acquired):
 
 
 def compare(before, restored):
-    require(before["workspace"] == restored["workspace"] and before["workspace"]["period"] == "month"
+    require(before["receipts"] == restored["receipts"] and len(before["receipts"]) ==
+            sum(d["revision"] for d in before["workspace"]["drafts"]), "Draft save evidence differs.")
+    old_drafts = before["workspace"]["drafts"]
+    drafts = restored["workspace"]["drafts"]
+    require(len(old_drafts) == len(drafts) and all(a["edit_base"] != b["edit_base"]
+            for a, b in zip(old_drafts, drafts)), "Restore reused a draft edit precondition.")
+    expected = dict(before["workspace"], drafts=[dict(row, edit_base=next_row["edit_base"])
+                                                 for row, next_row in zip(old_drafts, drafts)])
+    require(expected == restored["workspace"] and before["workspace"]["period"] == "month"
             and len(before["watched"]) == 1 and before["watched"] == restored["watched"]
             and len(before["runs"]) == len(restored["runs"]) == 2, "Workspace recovery differs.")
     for old, new in zip(before["runs"], restored["runs"], strict=True):
@@ -250,7 +266,7 @@ def drill():
                           clone=clone, removed=acquired[0], backup_sha256=receipt["sha256"],
                           pending_survived_restart=True, history_preserved=True, restored_interlock=True,
                           recovered_equals_source=True, cleanup_repeated=True, independent_restores=2,
-                          cross_restore_controls_rejected=True,
+                          cross_restore_controls_rejected=True, reused_draft_revision_rejected=True,
                           spendable=final["shared_spendable_usd"], spent_fees=final["state"]["fees_usd"])))
 
 

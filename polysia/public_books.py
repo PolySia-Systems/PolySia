@@ -1,6 +1,7 @@
 """Coalesce concurrent public reads without retaining quotes for execution."""
 
 import asyncio
+import re
 from concurrent.futures import Future
 from decimal import Decimal, DecimalException, ROUND_DOWN
 from threading import Lock
@@ -53,8 +54,20 @@ async def public_read(client, method, **query):
             shared.set_result(receipt)
 
 
+def market_event(market, row):
+    """Only use an explicit parent of this matched market. No slug or title inference."""
+    parents = getattr(market, "events", ())
+    if len(parents) != 1 or getattr(market, "slug", None) != row.slug:
+        return None
+    parent = parents[0]
+    if getattr(row, "event_slug", None) and row.event_slug != parent.slug:
+        return None
+    key = str(parent.id)
+    return key if re.fullmatch(r"[1-9][0-9]{0,30}", key) else None
+
+
 async def executable_book(client, row, *, allow_one_sided):
-    """Return observed liquidity and a scoped provider failure for one market."""
+    """Return matched liquidity, issue and optional event identity from the same market."""
     try:
         async with asyncio.timeout(4):
             market, _ = await public_read(client, "get_market", slug=row.slug)
@@ -65,24 +78,25 @@ async def executable_book(client, row, *, allow_one_sided):
                 or market.state.closed is not False
                 or row.outcome_index not in (0, 1)
             ):
-                return None, None
+                return None, None, None
             outcome = (market.outcomes.yes, market.outcomes.no)[row.outcome_index]
             if outcome.position_id != row.asset_id or outcome.label != row.outcome:
-                return None, None
+                return None, None, None
             book, received = await public_read(client, "get_order_book", asset_id=row.asset_id)
     except (TimeoutError, PolymarketError) as exc:
-        return None, "market evidence unavailable: " + type(exc).__name__
+        return None, "market evidence unavailable: " + type(exc).__name__, None
 
     if book.asset_id != row.asset_id or book.condition_id != row.condition_id or not book.timestamp:
-        return None, None
+        return None, None, None
     if not allow_one_sided:
         if not (book.asks or book.bids):
-            return None, "book has no executable two-sided depth"
+            return None, "book has no executable two-sided depth", None
         if not book.asks:
-            return None, "no executable ask depth"
+            return None, "no executable ask depth", None
         if not book.bids:
-            return None, "no executable bid depth"
-    return public_book_values(book, received)
+            return None, "no executable bid depth", None
+    levels, issue = public_book_values(book, received)
+    return levels, issue, market_event(market, row) if levels else None
 
 
 def public_book_values(book, received):

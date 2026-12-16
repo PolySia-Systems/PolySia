@@ -7,7 +7,7 @@ import { queryOptions, replaceEqualDeep, type QueryClient } from "@tanstack/reac
 import { policy, ReadError } from "@/platform/transport/client"
 import { validOriginal } from "@/domain/ranking"
 import { amounts, exact } from "@/domain/strategy"
-import { instant } from "@/domain/instant"
+import { instant, validZone } from "@/domain/instant"
 export type ResearchWorkspace = import("@/generated/api/types.gen").WorkspaceResponse
 type Stored = ResearchWorkspace["drafts"][number]
 export type Selection = ResearchWorkspace["selections"][number]
@@ -35,6 +35,18 @@ function follows(before: Selection, after?: Selection) {
     (!a.first_budget_review || identical(a.first_budget_review, b.first_budget_review)) &&
     (!a.budget_review || !!b.budget_review)
   )
+}
+function followsDraft(before: Stored, after?: Stored) {
+  if (!after || after.revision < before.revision) return false
+  if (after.revision > before.revision) return true
+  const regenerated = { ...before, preview: after.preview }
+  if (before.edit_base === after.edit_base) return identical(regenerated, after)
+  // Reused revision after restore. The editor keeps the former base until explicit review.
+  const sameTerms = identical(
+    { ...regenerated, edit_base: after.edit_base, terms_id: after.terms_id },
+    after
+  )
+  return sameTerms === (before.terms_id === after.terms_id)
 }
 function validLinks(
   data: ResearchWorkspace,
@@ -119,21 +131,12 @@ function checkSnapshot(client: QueryClient, data: ResearchWorkspace, previous?: 
         (previous.revision === data.revision &&
           (previous.period !== data.period ||
             !identical(previous.preferences, data.preferences))) ||
-        previous.drafts.some((d) => {
-          const next = drafts.get(d.id)
-          return (
-            !next ||
-            d.revision > next.revision ||
-            (d.revision === next.revision && !identical(d, next))
-          )
-        }) ||
+        previous.drafts.some((d) => !followsDraft(d, drafts.get(d.id))) ||
         previous.selections.some((s) => !follows(s, selections.get(key(s))))))
   ) {
     throw new ReadError("Workspace identities, evidence or revisions could not be verified.")
   }
-  try {
-    new Intl.DateTimeFormat("en", { timeZone: data.preferences.time_zone })
-  } catch {
+  if (!validZone(data.preferences.time_zone)) {
     throw new ReadError("The saved time zone is unavailable in this browser.")
   }
   checkEvidence(client, data, previous)
