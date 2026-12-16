@@ -1,5 +1,6 @@
+import { RulesLink } from "@/financial/market"
 import { useState } from "react"
-import { ArrowLeft, ArrowRight, ExternalLink } from "lucide-react"
+import { ExternalLink } from "lucide-react"
 import { Button } from "@/components/ui/button"
 
 import {
@@ -12,49 +13,21 @@ import {
 } from "@/components/ui/sheet"
 import { WalletAddress } from "@/financial/identity"
 import { MetricValue } from "@/financial/values"
-import { ReadFailure } from "@/components/controls"
+import { ReadFailure, Segments, Pages } from "@/components/controls"
 import { observationTime } from "@/platform/format/time"
-import { useLookup, usePanel, useRules, type Panel, type Position } from "../state/use-profile"
+import { usePanel, type Panel } from "../state/use-profile"
 
 import type { Market } from "../model/markets"
 import { markets } from "../model/scope"
 
-export function Pages({
-  paging,
-  next,
-}: {
-  paging: ReturnType<typeof useLookup>["paging"]
-  next?: string | null
-}) {
-  if (paging.page === 1 && !next) return null
-  return (
-    <div className="flex items-center flex-wrap gap-2">
-      <Button
-        variant="outline"
-        aria-label="Previous results"
-        disabled={paging.page === 1}
-        onClick={paging.back}
-      >
-        <ArrowLeft className="rtl:-scale-x-100" />
-      </Button>
-      Page {paging.page}
-      <Button
-        variant="outline"
-        aria-label="More results"
-        disabled={!next || paging.cycle(next)}
-        onClick={() => next && paging.more(next)}
-      >
-        <ArrowRight className="rtl:-scale-x-100" />
-      </Button>
-      {paging.cycle(next) && <p role="alert">Repeated page. Return to earlier results.</p>}
-    </div>
-  )
-}
-const panels = {
+const publicPanels = {
   activity: "Activity",
   positions: "Open positions",
   closed: "Closed positions",
   history: "PnL history",
+}
+const panels = {
+  ...publicPanels,
   statistics: "Statistics",
 }
 export function WalletPanels({
@@ -96,20 +69,12 @@ export function WalletPanels({
             External links require a current verified Predictions standing for this address.
           </p>
         )}
-        <div className="flex gap-2 flex-wrap">
-          {(Object.keys(panels) as Panel[]).map((key) =>
-            key === "statistics" && family !== "predictions" ? null : (
-              <Button
-                variant={panel === key ? "default" : "outline"}
-                aria-pressed={key === panel}
-                onClick={() => setPanel(key)}
-                key={key}
-              >
-                {panels[key]}
-              </Button>
-            )
-          )}
-        </div>
+        <Segments<Panel>
+          label="Profile evidence"
+          value={panel}
+          options={family === "predictions" ? panels : publicPanels}
+          onChange={setPanel}
+        />
         {panel ? (
           <PanelRows key={address + family + panel} {...{ address, family, zone, panel }} />
         ) : (
@@ -187,62 +152,6 @@ function PanelRows({
           <Button variant="outline" disabled={isFetching} onClick={() => result.refetch()}>
             Refresh panel
           </Button>
-        </>
-      )}
-    </>
-  )
-}
-type RulesProps = { identity: Position; outcome: string; zone: string }
-function RulesLink(props: RulesProps) {
-  return (
-    <Sheet>
-      <SheetTrigger render={<Button variant="outline" />}>Inspect market rules</SheetTrigger>
-      <SheetContent className="w-full max-w-[35rem]">
-        <SheetHeader>
-          <SheetTitle>Market rules</SheetTitle>
-          <SheetDescription>Outcome and token from the selected position.</SheetDescription>
-        </SheetHeader>
-        <Rules {...props} />
-      </SheetContent>
-    </Sheet>
-  )
-}
-function Rules({ identity, outcome, zone }: RulesProps) {
-  const result = useRules(identity, outcome)
-  const { data, error } = result
-  return (
-    <>
-      <p>
-        {identity.slug} · {outcome}
-      </p>
-      <code>Condition {identity.condition_id}</code>
-      <code>Token {identity.asset_id}</code>
-      {result.isFetching && <p role="status">Checking market…</p>}
-      {error && <ReadFailure error={error} retry={() => result.refetch()} retained={!!data} />}
-      {data && (
-        <>
-          <h3>{data.question ?? "Question unavailable"}</h3>
-          <p>
-            {data.stale ? "Stale · " : ""}
-            {data.source} · {observationTime(data.observed_at, zone, true)}
-          </p>
-          <p>
-            Scheduled end ·{" "}
-            {data.scheduled_end ? observationTime(data.scheduled_end, zone, true) : "Unavailable"}
-          </p>
-          <p>
-            Reported closure · {data.closed === null ? "Unknown" : data.closed ? "Closed" : "Open"}.
-            Settlement and redeemability require separate evidence.
-          </p>
-          <p className="whitespace-pre-wrap">{data.rules ?? "Resolution rules unavailable."}</p>
-          <a
-            className="underline min-h-target"
-            target="_blank"
-            rel="noreferrer"
-            href={data.source_url}
-          >
-            Official market record
-          </a>
         </>
       )}
     </>

@@ -7,7 +7,7 @@ import { queryOptions, replaceEqualDeep, type QueryClient } from "@tanstack/reac
 import { policy, ReadError } from "@/platform/transport/client"
 import { validOriginal } from "@/domain/ranking"
 import { amounts, exact } from "@/domain/strategy"
-import { instant } from "@/domain/instant"
+import { instant, validZone } from "@/domain/instant"
 export type ResearchWorkspace = import("@/generated/api/types.gen").WorkspaceResponse
 type Stored = ResearchWorkspace["drafts"][number]
 export type Selection = ResearchWorkspace["selections"][number]
@@ -136,9 +136,7 @@ function checkSnapshot(client: QueryClient, data: ResearchWorkspace, previous?: 
   ) {
     throw new ReadError("Workspace identities, evidence or revisions could not be verified.")
   }
-  try {
-    new Intl.DateTimeFormat("en", { timeZone: data.preferences.time_zone })
-  } catch {
+  if (!validZone(data.preferences.time_zone)) {
     throw new ReadError("The saved time zone is unavailable in this browser.")
   }
   checkEvidence(client, data, previous)

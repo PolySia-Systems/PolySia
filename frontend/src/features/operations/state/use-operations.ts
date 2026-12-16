@@ -195,20 +195,16 @@ export function useOperations() {
         void geo.refetch()
       }
     },
-    summary: JSON.stringify(
-      {
-        service: "polysia-app",
-        workspace: moved ? undefined : workspace,
-        revision: moved ? undefined : revision,
-        application_ready: scoped ? server?.ready : undefined,
-        reader_slots_in_use: holderList?.occupied,
-        readers_observed_at: holderList?.observed_ms,
-        worker_progress: "Verify privately on the host",
-        evidence,
-      },
-      null,
-      2
-    ),
+    summary: {
+      service: "polysia-app",
+      workspace: moved ? undefined : workspace,
+      revision: moved ? undefined : revision,
+      application_ready: scoped ? server?.ready : undefined,
+      reader_slots_in_use: holderList?.occupied,
+      readers_observed_at: holderList?.observed_ms,
+      worker_progress: "Verify privately on the host",
+      evidence,
+    },
   }
 }
 export type OperationsState = ReturnType<typeof useOperations>

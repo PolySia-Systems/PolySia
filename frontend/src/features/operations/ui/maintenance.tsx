@@ -1,16 +1,10 @@
+import { download } from "@/platform/format/download"
+import { utc } from "@/platform/format/time"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
 import type { OperationsState } from "../state/use-operations"
 
-export function download(blob: Blob, name: string) {
-  const href = URL.createObjectURL(blob)
-  const link = document.createElement("a")
-  link.href = href
-  link.download = name
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(href), 30000)
-}
 export function Maintenance({ state: s }: { state: OperationsState }) {
   const [review, setReview] = useState("")
   const [offered, setOffered] = useState(false)
@@ -115,7 +109,7 @@ export function Maintenance({ state: s }: { state: OperationsState }) {
           {copy && (
             <>
               <p>
-                Verified transfer · {copy.workspace} · {copy.revision} · {copy.received} ·{" "}
+                Verified transfer · {copy.workspace} · {copy.revision} · {utc(copy.received)} ·{" "}
                 {copy.size} bytes
               </p>
               <p>SHA-256 · {copy.sha}</p>

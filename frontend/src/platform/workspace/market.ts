@@ -1,7 +1,6 @@
 import { marketRules as callMarketRules } from "@/generated/api/sdk.gen"
 import { policy, ReadError } from "@/platform/transport/client"
 import { instant } from "@/domain/instant"
-import { useQuery } from "@tanstack/react-query"
 export type Identity = import("@/generated/api/types.gen").MarketRulesData["query"]
 export async function loadRules(query: Identity, outcome: string, signal: AbortSignal) {
   const data = (await callMarketRules({ ...policy(signal), query })).data
@@ -17,12 +16,4 @@ export async function loadRules(query: Identity, outcome: string, signal: AbortS
   )
     throw new ReadError("The rules do not match this position. Refresh the wallet positions.")
   return data
-}
-
-export function useRules(identity: Identity, outcome: string) {
-  return useQuery({
-    queryKey: ["rules", identity, outcome],
-    queryFn: ({ signal }) => loadRules(identity, outcome, signal),
-    staleTime: 30000,
-  })
 }

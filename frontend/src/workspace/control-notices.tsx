@@ -1,3 +1,4 @@
+import { utc } from "@/platform/format/time"
 import { WorkspaceNotice } from "./shell"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
@@ -18,7 +19,7 @@ export function ControlNotices({
       id !== visible && (
         <WorkspaceNotice key={id}>
           <Alert>
-            {mode} · {id} · {entry.request} · {entry.at}
+            {mode} · {id} · {entry.request} · {utc(entry.at)}
             <p>{entry.result ?? "Checking the result…"}</p>
             <Button onClick={() => open(id)}>Review {mode} control</Button>
           </Alert>

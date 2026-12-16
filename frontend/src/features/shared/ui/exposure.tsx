@@ -1,3 +1,4 @@
+import { formatDecimal } from "@/financial/decimal"
 import type { Account } from "../state/use-accounts"
 
 type Risk = Account["exposure"]
@@ -8,19 +9,20 @@ function OutcomeRow({ row }: { row: Outcome }) {
     <div className="grid gap-1 border-s-2 ps-3">
       <strong>Outcome {row.asset}</strong>
       <p>
-        Held cost {row.held_usd} · Reserved {row.reserved_usd} simulated USD
+        Held cost {formatDecimal(row.held_usd)} · Reserved {formatDecimal(row.reserved_usd)}{" "}
+        simulated USD
       </p>
       {Object.keys(row.held_by_member).length > 1 &&
         Object.entries(row.held_by_member).map(([id, value]) => (
           <p key={id}>
-            Member {id} · {value} simulated USD held
+            Member {id} · {formatDecimal(value)} simulated USD held
           </p>
         ))}
       {row.sale_shares !== "0" && <p>Pending sale · {row.sale_shares} shares still held</p>}
       {row.proposed_member && (
         <p>
-          Next possible entry · {row.proposed_usd} simulated USD for {row.proposed_member}. No
-          approval yet.
+          Next possible entry · {formatDecimal(row.proposed_usd)} simulated USD for{" "}
+          {row.proposed_member}. No approval yet.
         </p>
       )}
     </div>
@@ -51,7 +53,8 @@ export function Exposure({ risk }: { risk: Risk }) {
             {group.outcomes.length === 1 ? "outcome" : "outcomes with shared event risk"}
           </strong>
           <p>
-            Combined held cost {group.held_usd} · Reserved {group.reserved_usd} simulated USD
+            Combined held cost {formatDecimal(group.held_usd)} · Reserved{" "}
+            {formatDecimal(group.reserved_usd)} simulated USD
           </p>
           {group.outcomes.map((row) => (
             <OutcomeRow key={row.asset} row={row} />

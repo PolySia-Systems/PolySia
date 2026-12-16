@@ -1,3 +1,6 @@
+import { WalletAddress } from "@/financial/identity"
+import { formatDecimal } from "@/financial/decimal"
+import { Card } from "@/components/ui/card"
 import { Terms } from "./terms"
 import { ArrowRight, Play } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
@@ -23,22 +26,17 @@ export function ActivationReview({
   const exists = links.some((r) => r.draft_revision === saved.revision && r.source === "public")
   const stale = current?.revision !== saved.revision || current.terms_id !== saved.terms_id
   return (
-    <section
-      aria-label="Shadow review"
-      className="rounded-panel bg-surface border p-5 grid gap-3 text-sm wrap-anywhere"
-    >
+    <Card as="section" aria-label="Shadow review" className="p-5 grid gap-3 text-sm wrap-anywhere">
       <p className="text-primary font-medium">Independent Shadow · Simulation only</p>
       <h2>
         {saved.name} · Saved revision {saved.revision}
       </h2>
       <p>
-        {saved.budget_usd} simulated USD · {saved.entry_usd} USD per entry ·{" "}
-        {policies[saved.policy]}
+        {formatDecimal(saved.budget_usd)} simulated USD · {formatDecimal(saved.entry_usd)} USD per
+        entry · {policies[saved.policy]}
       </p>
       <div className="text-caption text-muted-foreground">
-        <p>
-          Wallet <bdi>{saved.address}</bdi>
-        </p>
+        <WalletAddress address={saved.address} />
         <p>
           Draft <bdi>{saved.id}</bdi>
         </p>
@@ -115,6 +113,6 @@ export function ActivationReview({
           </div>
         </>
       )}
-    </section>
+    </Card>
   )
 }

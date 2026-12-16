@@ -1,10 +1,14 @@
+import { ToggleGroupItem } from "@/components/ui/toggle-group"
+import { Button } from "@/components/ui/button"
+import { ExactEvidence, useJournalWindow } from "@/financial/report"
+import { MetricValue } from "@/financial/values"
+import { formatDecimal } from "@/financial/decimal"
+import { utc } from "@/platform/format/time"
+import { Card } from "@/components/ui/card"
 import { useState } from "react"
 import { CircleSlash, ArrowDownLeft, CircleCheck, Eye, CircleDot } from "lucide-react"
 import type { Entry, Report } from "../state/use-report"
 
-export function utc(ms: number) {
-  return new Date(ms).toISOString().replace("T", " ").replace("Z", " UTC")
-}
 function matchLabel(result: Extract<Entry, { kind: "matched" }>["evidence"]["result"]) {
   if (result.status === "FILLED") return "Filled"
   return result.fills.length ? "Partially filled · remainder canceled" : "Canceled without a fill"
@@ -21,14 +25,17 @@ function summary(row: Entry) {
     case "approved":
       return {
         label: row.evidence.side === "BUY" ? "Cash reserved" : "Sale approved",
-        detail: row.evidence.reserve + " simulated USD",
+        detail: formatDecimal(row.evidence.reserve) + " simulated USD",
         Icon: ArrowDownLeft,
       }
     case "matched":
       return {
         label: "Order checked",
         detail:
-          matchLabel(row.evidence.result) + " · " + row.evidence.settled_cash_usd + " USD cash",
+          matchLabel(row.evidence.result) +
+          " · " +
+          formatDecimal(row.evidence.settled_cash_usd) +
+          " USD cash",
         Icon: CircleCheck,
       }
     case "settlement_disputed":
@@ -40,11 +47,15 @@ function summary(row: Entry) {
     case "modeled_resolution":
       return {
         label: "Payout recorded",
-        detail: row.evidence.value + " USD awaiting return",
+        detail: formatDecimal(row.evidence.value) + " USD awaiting return",
         Icon: CircleDot,
       }
     case "modeled_capital_return":
-      return { label: "Cash returned", detail: row.evidence.amount + " USD", Icon: CircleCheck }
+      return {
+        label: "Cash returned",
+        detail: formatDecimal(row.evidence.amount) + " USD",
+        Icon: CircleCheck,
+      }
     case "gap":
       return {
         label: "Coverage gap",
@@ -70,7 +81,7 @@ function summary(row: Entry) {
     case "activated":
       return {
         label: "Simulation created",
-        detail: row.evidence.budget + " simulated USD",
+        detail: formatDecimal(row.evidence.budget) + " simulated USD",
         Icon: CircleDot,
       }
     case "subscription_started":
@@ -112,11 +123,15 @@ function Evidence({ row, report }: { row: Entry; report: Report }) {
         <dl className="grid gap-2 tabular-nums">
           <div className="flex flex-wrap justify-between gap-1">
             <dt>Available</dt>
-            <dd className="font-semibold">{short.spendable_usd} USD</dd>
+            <dd className="font-semibold">
+              <MetricValue kind="amount" value={short.spendable_usd ?? null} /> USD
+            </dd>
           </div>
           <div className="flex flex-wrap justify-between gap-1">
             <dt>Required per buy</dt>
-            <dd className="font-semibold">{short.required_entry_usd} USD</dd>
+            <dd className="font-semibold">
+              <MetricValue kind="amount" value={short.required_entry_usd ?? null} /> USD
+            </dd>
           </div>
         </dl>
       )}
@@ -132,8 +147,8 @@ function Evidence({ row, report }: { row: Entry; report: Report }) {
       )}
       {row.kind === "approved" && (
         <p>
-          Approved for matching. A reservation is separate from a fill. Limit {row.evidence.limit}{" "}
-          USD · {row.evidence.size} shares.
+          Approved for matching. A reservation is separate from a fill. Limit{" "}
+          {formatDecimal(row.evidence.limit)} USD · {row.evidence.size} shares.
         </p>
       )}
       {row.kind === "matched" && (
@@ -147,24 +162,26 @@ function Evidence({ row, report }: { row: Entry; report: Report }) {
           )}
           {row.evidence.result.fills.map((fill) => (
             <p key={fill.trade_id}>
-              Filled {fill.size} shares at {fill.price} USD
+              Filled {fill.size} shares at {formatDecimal(fill.price)} USD
             </p>
           ))}
           <p>
-            Gross {row.evidence.gross_usd} USD · Fee {row.evidence.fee_usd} USD · Cash after match{" "}
-            {row.evidence.settled_cash_usd} USD
+            Gross {formatDecimal(row.evidence.gross_usd)} USD · Fee{" "}
+            {formatDecimal(row.evidence.fee_usd)} USD · Cash after match{" "}
+            {formatDecimal(row.evidence.settled_cash_usd)} USD
           </p>
         </div>
       )}
       {row.kind === "settlement_disputed" && (
         <p>
-          {row.evidence.reason} · Restricted return {row.evidence.restricted_return_usd} USD
+          {row.evidence.reason} · Restricted return{" "}
+          {formatDecimal(row.evidence.restricted_return_usd)} USD
         </p>
       )}
       {row.kind === "modeled_resolution" && (
         <p>
-          Outcome {row.evidence.asset} · {row.evidence.payout} USD per share. This is a receivable
-          until the return is recorded.
+          Outcome {row.evidence.asset} · {formatDecimal(row.evidence.payout)} USD per share. This is
+          a receivable until the return is recorded.
         </p>
       )}
       {row.kind === "public_poll" && (
@@ -181,7 +198,7 @@ function Evidence({ row, report }: { row: Entry; report: Report }) {
           </p>
           {"price" in event && event.price && (
             <p>
-              {event.shares} shares at {event.price} USD
+              {event.shares} shares at {formatDecimal(event.price)} USD
             </p>
           )}
           <p className="text-caption text-muted-foreground">
@@ -198,12 +215,7 @@ function Evidence({ row, report }: { row: Entry; report: Report }) {
       ) : null}
       <div className="text-caption text-muted-foreground">
         Recorded · {utc(row.occurred_ms)}
-        <details>
-          <summary className="py-3 min-h-target cursor-pointer">Original evidence</summary>
-          <pre className="whitespace-pre-wrap wrap-anywhere">
-            {JSON.stringify({ row, event }, null, 2)}
-          </pre>
-        </details>
+        <ExactEvidence value={{ row, event }} />
       </div>
     </div>
   )
@@ -211,13 +223,7 @@ function Evidence({ row, report }: { row: Entry; report: Report }) {
 
 export function Journal({ report }: { report: Report }) {
   const journal = report.journal
-  const newest = journal.at(-1)?.seq
-  const [count, show] = useState(12)
-  const [latest, mark] = useState(newest)
-  // Pin the slice being read. New arrivals still update balances and control versions.
-  const end =
-    latest === newest ? journal.length : journal.findLastIndex((row) => row.seq === latest) + 1
-  const rows = journal.slice(Math.max(0, end - count), end).reverse()
+  const { rows, newest, earlier, latest } = useJournalWindow(journal, (row) => row.seq, true)
   const [selected, select] = useState<number | undefined>(
     () =>
       rows.find((r) => r.kind === "skipped" || r.kind === "approved" || r.kind === "matched")
@@ -234,29 +240,30 @@ export function Journal({ report }: { report: Report }) {
     <section className="grid gap-4">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <h2>Activity & decisions</h2>
-        {newest !== latest && (
-          <button
+        {latest && (
+          <Button
+            variant="ghost"
             className="text-primary min-h-target"
             onClick={() => {
-              mark(newest)
+              latest()
               select(newest)
             }}
           >
             Show latest activity
-          </button>
+          </Button>
         )}
         <span className="text-caption text-muted-foreground">Newest first · UTC</span>
       </div>
       <div className="grid grid-cols-[1.4fr_1fr] @max-[49rem]:grid-cols-1 items-start gap-5">
-        <ol className="bg-surface rounded-panel border divide-y overflow-clip min-w-0">
+        <Card as="ol" className="block divide-y overflow-clip min-w-0">
           {rows.map((r) => {
             const { Icon, label, detail } = summary(r)
             const active = r.seq === selected
             return (
               <li key={r.seq}>
-                <button
-                  className="text-start flex items-start gap-3 p-4 w-full hover:bg-muted aria-pressed:bg-picked aria-pressed:shadow-current focus-visible:-outline-offset-3 text-sm wrap-anywhere"
-                  aria-pressed={active}
+                <ToggleGroupItem
+                  className="text-start flex items-start gap-3 p-4 w-full hover:bg-muted data-pressed:bg-picked data-pressed:shadow-current data-pressed:text-foreground justify-start rounded-none font-normal focus-visible:-outline-offset-3 text-sm wrap-anywhere"
+                  pressed={active}
                   onClick={(e) => {
                     const anchor = e.currentTarget
                     const top = anchor.getBoundingClientRect().top
@@ -280,9 +287,9 @@ export function Journal({ report }: { report: Report }) {
                     <span className="text-muted-foreground">{detail}</span>
                   </span>
                   <span className="text-caption text-muted-foreground tabular-nums shrink-0 whitespace-nowrap">
-                    {utc(r.occurred_ms).slice(11, 19)}
+                    {utc(r.occurred_ms, "clock")}
                   </span>
-                </button>
+                </ToggleGroupItem>
                 {active && (
                   <div className="@min-[49rem]:hidden">
                     <Evidence report={report} row={r} />
@@ -291,21 +298,21 @@ export function Journal({ report }: { report: Report }) {
               </li>
             )
           })}
-          {end > count && (
+          {earlier && (
             <li>
-              <button className="text-primary min-h-target px-4" onClick={() => show(count + 24)}>
+              <Button variant="ghost" className="text-primary min-h-target px-4" onClick={earlier}>
                 Show earlier records
-              </button>
+              </Button>
             </li>
           )}
-        </ol>
-        <aside className="bg-surface rounded-panel border min-w-0 @max-[49rem]:hidden sticky top-4">
+        </Card>
+        <Card as="aside" className="min-w-0 @max-[49rem]:hidden self-start sticky top-4">
           {current ? (
             <Evidence row={current} report={report} />
           ) : (
             <p className="p-4">This record is no longer available.</p>
           )}
-        </aside>
+        </Card>
       </div>
     </section>
   )

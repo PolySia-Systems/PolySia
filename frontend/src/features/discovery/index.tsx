@@ -1,3 +1,4 @@
+import { researchPick } from "@/domain/target"
 import { SearchWallet } from "./ui/search"
 import { Alert } from "@/components/ui/alert"
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "@/components/ui/empty"
@@ -127,7 +128,7 @@ export function Discovery({
   const { rows, hidden, clear } = comparison
   const hasRows = !!board?.rows.length
   const missing = missingWallet && (
-    <Alert role="alert">
+    <Alert>
       <span className="min-w-0 wrap-anywhere">
         The inspected wallet is no longer on this page. <code>{missingWallet}</code>
       </span>
@@ -149,7 +150,9 @@ export function Discovery({
   return (
     <>
       <WorkspaceTools source={board?.source}>
-        <button
+        <Button
+          variant="plain"
+          size="plain"
           className={navigationItem}
           onClick={(event) => compare(event.currentTarget)}
           disabled={!hasRows}
@@ -157,7 +160,7 @@ export function Discovery({
           <GitCompareArrows /> Compare{" "}
           <span className="bg-muted min-w-5.5 rounded-full text-xs leading-5.5">{rows.length}</span>
           <span className="sr-only">selected {rows.length === 1 ? "trader" : "traders"}</span>
-        </button>
+        </Button>
       </WorkspaceTools>
       <div className="flex flex-wrap items-center justify-between gap-2 mb-6 @max-[36rem]:mb-4 @max-[26rem]:gap-1">
         <div className="min-w-0 wrap-anywhere">
@@ -170,12 +173,22 @@ export function Discovery({
           </h1>
           {startBudget && startWallet && (
             <div className="flex flex-wrap gap-x-4 text-sm text-primary">
-              <button className="min-h-target font-medium" onClick={startBudget}>
+              <Button
+                variant="plain"
+                size="plain"
+                className="min-h-target font-medium"
+                onClick={startBudget}
+              >
                 I have a budget
-              </button>
-              <button className="min-h-target font-medium" onClick={startWallet}>
+              </Button>
+              <Button
+                variant="plain"
+                size="plain"
+                className="min-h-target font-medium"
+                onClick={startWallet}
+              >
                 I know a wallet
-              </button>
+              </Button>
             </div>
           )}
           <div
@@ -363,9 +376,7 @@ export function Discovery({
                   </div>
                 </footer>
               </Card>
-              {paging.cycle && (
-                <Alert role="alert">The next page repeats. Return to the first page.</Alert>
-              )}
+              {paging.cycle && <Alert>The next page repeats. Return to the first page.</Alert>}
               <div className="mt-4 px-1 text-caption text-muted-foreground wrap-anywhere">
                 <span>{board.coverage}</span>
               </div>
@@ -425,20 +436,8 @@ export function Discovery({
                   close()
                   build({
                     origin: "Comparison",
-                    picks: comparison.picks.map(
-                      ({
-                        row: { address },
-                        board: { source, observed_at, category, sort, period, stale, provider_at },
-                      }) => ({
-                        address,
-                        source,
-                        observed_at,
-                        category: category ?? null,
-                        sort,
-                        period,
-                        stale,
-                        provider_at,
-                      })
+                    picks: comparison.picks.map(({ row, board }) =>
+                      researchPick(row.address, board)
                     ),
                   })
                 }}

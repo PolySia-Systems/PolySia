@@ -1,3 +1,4 @@
+import { validZone } from "@/domain/instant"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   publishPreferences,
@@ -24,12 +25,7 @@ export function useDefaults() {
     options
   )
   const normalized = amounts(editor.input)
-  let zone = true
-  try {
-    new Intl.DateTimeFormat("en", { timeZone: editor.input.time_zone })
-  } catch {
-    zone = false
-  }
+  const zone = validZone(editor.input.time_zone)
   return {
     ...editor,
     zone,

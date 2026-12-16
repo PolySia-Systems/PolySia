@@ -1,11 +1,29 @@
-export type Pick = {
-  address: string
-  source: string
-  observed_at: string
-  period: string
-  category: string | null
-  sort: string
-  stale: boolean
-  provider_at?: string | null
+import type { Selection, StandingEvidence } from "../generated/api/types.gen.ts"
+
+type Source = Pick<
+  StandingEvidence,
+  "source" | "observed_at" | "period" | "category" | "sort" | "stale" | "provider_at"
+>
+export type Target = {
+  origin: "Comparison" | "Saved research" | "Wallet standing"
+  picks: ReturnType<typeof researchPick>[]
 }
-export type Target = { origin: "Comparison" | "Saved research" | "Wallet standing"; picks: Pick[] }
+
+export function researchPick(
+  address: string,
+  { source, observed_at, period, category, sort, stale, provider_at }: Source
+) {
+  return {
+    address,
+    source,
+    observed_at,
+    period,
+    category: category ?? null,
+    sort,
+    stale,
+    provider_at,
+  }
+}
+export function savedTarget({ address, evidence }: Selection): Target {
+  return { origin: "Saved research", picks: [researchPick(address, evidence)] }
+}

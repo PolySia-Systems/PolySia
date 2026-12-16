@@ -1,3 +1,4 @@
+import { utc } from "@/platform/format/time"
 import { Navigation } from "./navigation"
 import { createContext, useState, useContext, type ReactNode } from "react"
 import { createPortal } from "react-dom"
@@ -41,7 +42,7 @@ function Logo({ home }: { home?: () => void }) {
 const NoticeSlot = createContext<HTMLDivElement | null>(null)
 export function WorkspaceNotice({ children }: { children: ReactNode }) {
   const slot = useContext(NoticeSlot)
-  const [shown] = useState(() => new Date().toISOString())
+  const [shown] = useState(() => utc(Date.now()))
   return (
     slot &&
     createPortal(

@@ -1,9 +1,20 @@
+import { WalletAddress } from "@/financial/identity"
+import { MetricValue } from "@/financial/values"
+import { formatDecimal } from "@/financial/decimal"
+import { utc } from "@/platform/format/time"
+import { Card } from "@/components/ui/card"
 import { Exposure } from "./exposure"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
 import { ReadFailure } from "@/components/controls"
-import { ExactEvidence, ExportReport, PeriodForm, type Interval } from "@/financial/report"
+import {
+  useJournalWindow,
+  ExactEvidence,
+  ExportReport,
+  PeriodForm,
+  type Interval,
+} from "@/financial/report"
 import { policies } from "@/domain/strategy"
 import { useCommands, usePeriod, type Steps, type Account } from "../state/use-accounts"
 
@@ -47,17 +58,17 @@ function ReportPeriod({ run }: { run: Account }) {
             {p.from} through {p.through} · {p.time_basis}
           </h3>
           <p>
-            As of {new Date(p.as_of_ms).toISOString()} · {p.status}
+            As of {utc(p.as_of_ms)} · {p.status}
           </p>
           <p>
-            Through record {p.journal_through_seq} · Exported{" "}
-            {new Date(p.exported_ms).toISOString()}
+            Through record {p.journal_through_seq} · Exported {utc(p.exported_ms)}
           </p>
           {p.status === "reconciled" ? (
             <>
               <p>
-                Opening {p.opening.cash_usd} · Closing {p.closing.cash_usd} · Fees{" "}
-                {p.activity.fees_usd} simulated USD
+                Opening {formatDecimal(p.opening.cash_usd)} · Closing{" "}
+                {formatDecimal(p.closing.cash_usd)} · Fees {formatDecimal(p.activity.fees_usd)}{" "}
+                simulated USD
               </p>
               <p>{p.decisions.length} recorded decisions in this period</p>
             </>
@@ -90,10 +101,10 @@ export function Detail({
   const forward = "supervised" in state
   const paused = state.restore_hold
   const disabled = blocked || controls.busy || !!review || !!controls.pending
-  const [limit, more] = useState(12)
-  const [pinned, pin] = useState<number>()
-  const total = state.journal.length
-  const end = Math.min(pinned ?? total, total)
+  const { rows, end, inspect, latest, earlier } = useJournalWindow(
+    state.journal,
+    (_, index) => index + 1
+  )
   const { lookup } = controls
   const selected = review?.member ? config.members[review.member] : undefined
   return (
@@ -108,14 +119,15 @@ export function Detail({
           Refresh
         </Button>
       </div>
-      <section className="bg-surface border rounded-panel p-5 flex flex-wrap gap-6 justify-between">
+      <Card as="section" className="p-5 flex-row flex-wrap gap-6 justify-between">
         <div>
           <p>{blocked ? "Last verified available cash" : "Available"} · simulated USD</p>
           <p className="text-4xl font-semibold tracking-tight tabular-nums">
-            {run.shared_spendable_usd}
+            <MetricValue kind="amount" value={run.shared_spendable_usd} />
           </p>
           <p>
-            {run.reserved_usd} reserved · {state.fees_usd} fees
+            {formatDecimal(run.reserved_usd)} reserved ·{" "}
+            <MetricValue kind="amount" value={state.fees_usd} /> fees
           </p>
         </div>
         <div>
@@ -134,15 +146,14 @@ export function Detail({
           </h2>
           <p>
             {forward
-              ? "Last poll · " +
-                (state.last_poll_ms ? new Date(state.last_poll_ms).toISOString() : "Unknown")
-              : "Simulated time · " + new Date(state.clock_ms).toISOString()}
+              ? "Last poll · " + (state.last_poll_ms ? utc(state.last_poll_ms) : "Unknown")
+              : "Simulated time · " + utc(state.clock_ms)}
           </p>
           {"asset_cap_usd" in run.request && (
-            <p>Per outcome · {run.request.asset_cap_usd} simulated USD</p>
+            <p>Per outcome · {formatDecimal(run.request.asset_cap_usd)} simulated USD</p>
           )}
         </div>
-      </section>
+      </Card>
       <Exposure risk={run.exposure} />
       {state.pending && (
         <div>
@@ -195,7 +206,7 @@ export function Detail({
                   issue && (
                     <p key={leader}>
                       Wallet <bdi>{leader}</bdi> · {issue.affected_receipts} affected reads ·{" "}
-                      {issue.last_reason} · {new Date(issue.last_ms).toISOString()}
+                      {issue.last_reason} · {utc(issue.last_ms)}
                     </p>
                   )
               )}
@@ -252,7 +263,7 @@ export function Detail({
       )}
       {controls.current && (
         <p role="status">
-          {controls.current.request} · {controls.current.at} ·{" "}
+          {controls.current.request} · {utc(controls.current.at)} ·{" "}
           {controls.current.result ?? "Checking the result…"}
         </p>
       )}
@@ -264,24 +275,26 @@ export function Detail({
         {Object.entries(config.members).map(([key, m]) => {
           const member = state.members[key]
           return (
-            <section className="rounded-panel border bg-surface p-5 grid gap-2 min-w-0" key={key}>
+            <Card as="section" className="p-5 grid gap-2 min-w-0" key={key}>
               <h2>
                 {m.name} · Frozen revision {m.revision}
               </h2>
               <p>Member {key}</p>
-              <p>Wallet {m.leader}</p>
+              <WalletAddress address={m.leader} />
               <p>
-                {policies[m.policy]} · {m.entry_usd} USD per buy · {m.budget_usd} USD budget
+                {policies[m.policy]} · {formatDecimal(m.entry_usd)} USD per buy ·{" "}
+                {formatDecimal(m.budget_usd)} USD budget
               </p>
               <strong>
-                {member.available_usd} USD member allowance ·{" "}
+                {formatDecimal(member.available_usd)} USD member allowance ·{" "}
                 {member.paused ? "Paused" : "Entries enabled"}
               </strong>
               {"gap" in member && member.gap && <Alert>Coverage gap. Inspect the journal.</Alert>}
               {Object.entries(member.lots).map(([asset, lot]) => (
                 <div key={asset} className="border-t py-2">
                   <p>
-                    Outcome {asset} · {lot.shares} shares · Cost basis {lot.cost_basis_usd} USD
+                    Outcome {asset} · {lot.shares} shares · Cost basis{" "}
+                    {formatDecimal(lot.cost_basis_usd)} USD
                   </p>
                   <p>Condition {lot.condition ?? "unknown"}</p>
                   <ExactEvidence value={lot} title="Payout and settlement evidence" />
@@ -294,12 +307,12 @@ export function Detail({
               >
                 {member.paused ? "Resume member" : "Pause member"}
               </Button>
-            </section>
+            </Card>
           )
         })}
       </div>
       {review && (
-        <section className="grid gap-2 border rounded-panel p-4 bg-surface">
+        <Card as="section" className="grid gap-2 p-4 ">
           <h2>
             {descriptions[review.action][0]} · {forward ? "Forward" : "Replay"}
           </h2>
@@ -333,61 +346,58 @@ export function Detail({
               Cancel
             </Button>
           </div>
-        </section>
+        </Card>
       )}
       <section>
         <h2>Decisions · newest first</h2>
-        {end < total && (
-          <Button variant="outline" onClick={() => pin(undefined)}>
+        {latest && (
+          <Button variant="outline" onClick={latest}>
             Show latest activity
           </Button>
         )}
         {!state.journal.length && (
           <p>No decisions recorded. This does not prove complete coverage.</p>
         )}
-        {state.journal
-          .slice(Math.max(0, end - limit), end)
-          .reverse()
-          .map((row, index) => {
-            const source = lookup(row)
-            return (
-              <details
-                key={end - index}
-                className="py-2 border-b"
-                onToggle={(event) => {
-                  if (event.currentTarget.open) pin(end)
-                }}
-              >
-                <summary className="min-h-target cursor-pointer py-3">
-                  #{end - index} · {row.kind.replaceAll("_", " ")} · {row.financial_effect} ·{" "}
-                  {new Date(row.booked_ms).toISOString()}
-                </summary>
-                {"member" in row && row.member && <p>Member {row.member}</p>}
-                {"step_id" in row && row.step_id && <p>Recorded step {row.step_id}</p>}
-                {row.financial_effect === "match" && (
-                  <p>
-                    Gross {row.gross_usd} · Fee {row.fee_usd} · Cash after {row.cash_after_usd} USD
-                  </p>
-                )}
-                {row.financial_effect === "reserve" && (
-                  <p>
-                    Reserved {row.reserve_usd} simulated USD at approval. A match is a separate
-                    posting.
-                  </p>
-                )}
-                {source && (
-                  <p>
-                    Observation {source.id} · Asset {source.asset} · Wallet{" "}
-                    <bdi>{source.leader}</bdi>
-                  </p>
-                )}
-                {!source && <p>Original observation not linked in this view.</p>}
-                <ExactEvidence value={{ row, source }} />
-              </details>
-            )
-          })}
-        {end > limit && (
-          <Button variant="ghost" onClick={() => more(limit + 20)}>
+        {rows.map((row, index) => {
+          const source = lookup(row)
+          return (
+            <details
+              key={end - index}
+              className="py-2 border-b"
+              onToggle={(event) => {
+                if (event.currentTarget.open) inspect()
+              }}
+            >
+              <summary className="min-h-target cursor-pointer py-3">
+                #{end - index} · {row.kind.replaceAll("_", " ")} · {row.financial_effect} ·{" "}
+                {utc(row.booked_ms)}
+              </summary>
+              {"member" in row && row.member && <p>Member {row.member}</p>}
+              {"step_id" in row && row.step_id && <p>Recorded step {row.step_id}</p>}
+              {row.financial_effect === "match" && (
+                <p>
+                  Gross {formatDecimal(row.gross_usd)} · Fee {formatDecimal(row.fee_usd)} · Cash
+                  after {formatDecimal(row.cash_after_usd)} USD
+                </p>
+              )}
+              {row.financial_effect === "reserve" && (
+                <p>
+                  Reserved {formatDecimal(row.reserve_usd)} simulated USD at approval. A match is a
+                  separate posting.
+                </p>
+              )}
+              {source && (
+                <p>
+                  Observation {source.id} · Asset {source.asset} · Wallet <bdi>{source.leader}</bdi>
+                </p>
+              )}
+              {!source && <p>Original observation not linked in this view.</p>}
+              <ExactEvidence value={{ row, source }} />
+            </details>
+          )
+        })}
+        {earlier && (
+          <Button variant="ghost" onClick={earlier}>
             Earlier decisions
           </Button>
         )}

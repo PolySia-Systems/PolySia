@@ -347,7 +347,7 @@ test("wallet valuation and held positions stay with the original directory", asy
   await page.route("**/api/watched*", async (route) => {
     if (!route.request().url().includes("overview"))
       return route.fulfill({ json: { wallets: rows } })
-    const amount = ["0", null, "7.50", "2.50"][reads++]
+    const amount = ["0", null, "7.50", "1234.0500"][reads++]
     const reading = values(
       rows
         .map((w, i): WalletOverviewRow =>
@@ -391,7 +391,7 @@ test("wallet valuation and held positions stay with the original directory", asy
   await page.goto("/?tool=wallets")
   const check = button(page, "Check public values")
   await check.click()
-  await expect(page.getByText("0 USDC fresh subtotal")).toBeVisible()
+  await expect(page.getByRole("heading", { name: "0 USDC fresh subtotal" })).toBeVisible()
   await expect(page.getByText(/1 of 5 watches fresh/)).toBeVisible()
   await expect(page.getByText("Watch 1", { exact: true }).locator("..")).toContainText(
     "fresh 0 USDC"
@@ -429,7 +429,7 @@ test("wallet valuation and held positions stay with the original directory", asy
   await expect(page.getByText(/different watch list/)).toBeVisible()
   await expect(page.getByText(/7.50 USDC/)).toHaveCount(0)
   await check.click()
-  await expect(page.getByText("2.50 USDC fresh subtotal")).toBeVisible()
+  await expect(page.getByRole("heading", { name: "1,234.0500 USDC fresh subtotal" })).toBeVisible()
   expect(reads).toBe(4)
   expect(views).toBe(2)
   await expect(page.getByText(/no longer listed.*Private interrupted label/)).toBeVisible()
@@ -557,7 +557,7 @@ test("staged approval is withdrawn on a different offer or running revision", as
 test("application readiness leaves old polls and diagnostic loss visible", async ({ page }) => {
   await signals(page)
   const target = "f7292976-8a8b-475b-8440-f8969ad25144"
-  const observed = Date.parse(now)
+  const observed = Date.parse("2026-12-15T00:00:00.005Z")
   let lag = 30000,
     degraded = false,
     writes = 0
@@ -594,7 +594,7 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Check worker progress")
   const holder = page.getByRole("button", { name: new RegExp(target) })
   await expect(holder).toContainText("Check the gap")
-  await expect(holder).toContainText(new Date(observed - 30000).toISOString())
+  await expect(holder).toContainText("2026-12-14 23:59:30.005 UTC")
   await page.getByText("Check worker progress privately").click()
   await expect(page.getByText("docker compose ps --all shadow-worker")).toBeVisible()
   await expect(page.getByText(/Missing telemetry leaves progress unknown/)).toBeVisible()
@@ -602,7 +602,7 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   lag = 1000
   await button(page, "Refresh status").click()
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Diagnostic collection degraded")
-  await expect(holder).toContainText(new Date(observed - 1000).toISOString())
+  await expect(holder).toContainText("2026-12-14 23:59:59.005 UTC")
   await expect(holder).not.toContainText("Check the gap")
   await page.getByText("Investigate & export diagnostics").click()
   const summary = page.locator("pre")

@@ -1,12 +1,14 @@
-import { useState } from "react"
+import { utc } from "@/platform/format/time"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
-import { ReadFailure } from "@/components/controls"
+import { ReadFailure, Pages } from "@/components/controls"
 import { ControlNotices } from "@/workspace/control-notices"
 import { WorkspaceNotice } from "@/workspace/shell"
 import { Alert } from "@/components/ui/alert"
 import { OfflineReport } from "@/financial/report"
 import {
+  usePage,
+  type Browse,
   useReportOffline,
   useStart,
   useAccount,
@@ -51,28 +53,18 @@ export default function Shared({
   directory,
   remember,
   resume,
-}: {
+}: Browse & {
   id?: string
   open: (id: string) => void
   back: () => void
   origin?: string
   active: boolean
   visit: string
-  directory?: { pages: string[]; filter: string }
-  remember: (view: { pages: string[]; filter: string }) => void
   resume: () => void
 }) {
-  const initial = { visit, pages: directory?.pages ?? [], filter: directory?.filter ?? "" }
-  const [view, save] = useState(initial)
-  if (active && !id && view.visit !== visit) save(initial)
-  const { pages, filter: reference } = view
-  const lookup = reference.trim().toLowerCase()
-  function set(next: string[], filter = reference) {
-    remember({ pages: next, filter })
-    save({ visit, pages: next, filter })
-  }
-  const list = useList(pages.at(-1), active && !id)
-  const exact = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(lookup)
+  const paging = usePage({ directory, remember }, active && !id ? visit : undefined)
+  const { text: reference, lookup, exactId: exact } = paging
+  const list = useList(paging.cursor, active && !id)
   const matches = list.data?.accounts.filter((row) =>
     [row.id, ...Object.values(row.members).map((member) => member.name)].some((value) =>
       value.toLowerCase().includes(lookup)
@@ -129,7 +121,7 @@ export default function Shared({
                   autoComplete="off"
                   placeholder="Filter by name or enter the full ID"
                   value={reference}
-                  onChange={(e) => set(pages, e.target.value)}
+                  onChange={(e) => paging.filter(e.target.value)}
                 />
               </label>
               <Button type="submit" variant="outline" disabled={!exact}>
@@ -143,7 +135,9 @@ export default function Shared({
             >
               New simulation
             </Button>
-            {list.error && <ReadFailure error={list.error} retry={() => list.refetch()} />}
+            {list.error && (
+              <ReadFailure error={list.error} retained={!!list.data} retry={() => list.refetch()} />
+            )}
             {list.isPending && <p role="status">Reading accounts…</p>}
             {list.data && !list.data.accounts.length && (
               <p>No shared accounts here. Choose two saved drafts to review a simulation.</p>
@@ -152,9 +146,10 @@ export default function Shared({
               <p>No match on this page. Open by full ID or try another page.</p>
             )}
             {matches?.map((row) => (
-              <button
+              <Button
+                variant="record"
                 key={row.id}
-                className="bg-surface text-start grid gap-1 border rounded-panel p-4 hover:border-primary"
+
                 id={"row-" + row.id}
                 onClick={() => open(row.id)}
               >
@@ -165,21 +160,14 @@ export default function Shared({
                     .join(" + ")}
                 </strong>
                 <span>{row.id}</span>
-                <span>{new Date(row.start_ms).toISOString()}</span>
-              </button>
+                <span>{utc(row.start_ms)}</span>
+              </Button>
             ))}
-            <div className="flex gap-2">
-              {pages.length > 0 && (
-                <Button variant="outline" onClick={() => set(pages.slice(0, -1))}>
-                  Previous page
-                </Button>
-              )}
-              {list.data?.next_cursor && (
-                <Button variant="outline" onClick={() => set([...pages, list.data.next_cursor!])}>
-                  Next page
-                </Button>
-              )}
-            </div>
+            <Pages
+              paging={paging}
+              next={list.data?.next_cursor}
+              labels={["Previous page", "Next page"]}
+            />
           </section>
           <Start s={state} open={open} />
         </div>

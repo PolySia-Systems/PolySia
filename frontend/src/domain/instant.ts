@@ -12,3 +12,12 @@ export function sameTime(left: unknown, right: unknown) {
   const a = instant(left)
   return a !== undefined && a === instant(right)
 }
+
+export function validZone(timeZone: string) {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone })
+    return true
+  } catch {
+    return false
+  }
+}

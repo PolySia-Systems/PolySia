@@ -1,3 +1,4 @@
+import { shortTick } from "@/financial/decimal"
 import { nameOf } from "@/domain/wallet"
 import { MetricValue } from "@/financial/values"
 import { useState } from "react"
@@ -12,7 +13,6 @@ import {
   type Metric,
   type Trader,
 } from "@/features/discovery/model/markets"
-const shortTick = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 })
 
 export default function RankChart({
   board,

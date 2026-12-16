@@ -24,6 +24,7 @@ export class UnreadyWorkspace extends Error {
 export class ReadError extends Error {
   diagnostic?: Diagnostic
   status?: number
+  field?: "tape"
   definite: boolean
   reason?: import("@/generated/api/types.gen").Diagnostic["reason"]
   constructor(
@@ -87,10 +88,12 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
         )
           throw new Error()
       } catch {
-        throw new ReadError(
+        const error = new ReadError(
           "Check the Replay JSON. Use 1 to 64 valid observations within 256 KiB. Nothing sent.",
           0
         )
+        error.field = "tape"
+        throw error
       }
     }
     if (

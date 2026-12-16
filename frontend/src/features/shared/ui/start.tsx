@@ -1,10 +1,15 @@
+import { MetricValue } from "@/financial/values"
+import { formatDecimal } from "@/financial/decimal"
+import { utc } from "@/platform/format/time"
+import { Segments, ChoiceMenu } from "@/components/controls"
+import { Card } from "@/components/ui/card"
 import { Exposure } from "./exposure"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { ExactEvidence } from "@/financial/report"
-import { Input } from "@/components/ui/input"
+import { Input, Textarea } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
-import { policies, sameAmount, exact } from "@/domain/strategy"
+import { policies, sameAmount, exact, dollars } from "@/domain/strategy"
 import type { StartState, Input as Request, Pair } from "../state/use-accounts"
 
 const modes = { forward: "Shared Forward", recorded: "Recorded window", tape: "Replay JSON" }
@@ -21,21 +26,28 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
   const [record, save] = useState<Awaited<ReturnType<typeof s.check.run>>>()
   const [issue, warn] = useState("")
   const drafts = s.drafts.data ?? []
-  const pair = chosen.map((id) => drafts.find((d) => d.id === id))
+  const draftsById = new Map(drafts.map((d) => [d.id, d]))
+  const draftLabels = Object.fromEntries(
+    drafts.map((d) => [
+      d.id,
+      d.name + " · " + formatDecimal(d.entry_usd) + " USD · r" + d.revision + " · " + d.id,
+    ])
+  )
+  const pair = chosen.map((id) => draftsById.get(id))
   const reviewed = s.proposal
   const windows = record?.run === source ? record : undefined
   const locked = !!s.pending || s.commit.isPending || s.review.isPending || s.check.isPending
   const forward = mode === "forward"
   const stale =
     reviewed && pair.some((d) => !d || d.revision !== reviewed.review.members[d.id]?.revision)
+  const tapeError = mode === "tape" && s.tapeError
   function prepare() {
     const [a, b] = pair
     if (!a || !b || a.id === b.id) return warn("Choose two different saved drafts.")
-    if (!/^\d{1,7}(\.\d{1,2})?$/.test(cash) || exact(cash) <= 0n)
-      return warn("Choose positive shared cash with up to two decimals.")
+    if (!dollars(cash)) return warn("Choose positive shared cash with up to two decimals.")
     if (
       forward &&
-      (!/^\d{1,7}(\.\d{1,2})?$/.test(cap) ||
+      (!dollars(cap) ||
         exact(cap) > exact(cash) ||
         [a, b].some((d) => exact(d.entry_usd) > exact(cap) || d.policy !== "exit_on_later_sale"))
     )
@@ -78,49 +90,39 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
         className="grid gap-4 min-w-0"
         onChange={() => warn("")}
       >
-        <div className="flex flex-wrap gap-2">
-          {(Object.keys(modes) as Mode[]).map((key) => (
-            <Button
-              variant={mode === key ? "default" : "outline"}
-              aria-pressed={mode === key}
-              key={key}
-              onClick={() => {
-                setMode(key)
-                warn("")
-              }}
-            >
-              {modes[key]}
-            </Button>
-          ))}
-        </div>
+        <Segments
+          label="Simulation source"
+          options={modes}
+          value={mode}
+          disabled={locked || !!reviewed}
+          onChange={(key) => {
+            setMode(key)
+            warn("")
+          }}
+        />
         {[0, 1].map((i) => (
           <div key={i} className="grid gap-1 min-w-0">
-            <label>
-              Member {i + 1}
-              <select
-                className="block border rounded-lg bg-surface min-h-target px-3 w-full"
-                value={chosen[i]}
-                onChange={(e) =>
-                  select(chosen.map((value, k) => (k === i ? e.target.value : value)))
-                }
-              >
-                <option value="">Choose a saved draft</option>
-                {drafts.map((d) => (
-                  <option
-                    key={d.id}
-                    value={d.id}
-                    disabled={
-                      d.id === chosen[1 - i] || (forward && d.policy !== "exit_on_later_sale")
-                    }
-                  >
-                    {d.name} · {d.entry_usd} USD · r{d.revision} · {d.id}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <span>Member {i + 1}</span>
+            <ChoiceMenu
+              className="w-full"
+              label={"Member " + (i + 1)}
+              value={chosen[i]}
+              placeholder="Choose a saved draft"
+              disabled={locked || !!reviewed}
+              options={draftLabels}
+              unavailable={(id) =>
+                id === chosen[1 - i] ||
+                (forward && draftsById.get(id)?.policy !== "exit_on_later_sale")
+              }
+              onChange={(id) => {
+                select(chosen.map((value, k) => (k === i ? id : value)))
+                warn("")
+              }}
+            />
             {pair[i] && (
               <p>
-                {pair[i].address} · {policies[pair[i].policy]} · {pair[i].budget_usd} USD budget
+                {pair[i].address} · {policies[pair[i].policy]} · {formatDecimal(pair[i].budget_usd)}{" "}
+                USD budget
               </p>
             )}
           </div>
@@ -167,18 +169,32 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
                   {windows.leader} · {windows.gaps} gaps · {windows.excluded} excluded ·{" "}
                   {windows.windows.length} windows
                 </p>
-                {windows.windows.map((w) => (
-                  <label key={w.digest} className="block py-2">
-                    <input
-                      type="radio"
-                      name="window"
-                      checked={window === w.digest}
-                      onChange={() => choose(w.digest)}
-                    />{" "}
-                    {w.count} observations · {new Date(w.first_ms).toISOString()} to{" "}
-                    {new Date(w.last_ms).toISOString()} · {w.coverage.scope} · {w.digest}
-                  </label>
-                ))}
+                {!!windows.windows.length && (
+                  <ChoiceMenu
+                    label="Recorded window"
+                    placeholder="Choose a window"
+                    value={window}
+                    disabled={locked || !!reviewed}
+                    options={Object.fromEntries(
+                      windows.windows.map((w) => [
+                        w.digest,
+                        w.count +
+                          " observations · " +
+                          utc(w.first_ms) +
+                          " to " +
+                          utc(w.last_ms) +
+                          " · " +
+                          w.coverage.scope +
+                          " · " +
+                          w.digest,
+                      ])
+                    )}
+                    onChange={(digest) => {
+                      choose(digest)
+                      warn("")
+                    }}
+                  />
+                )}
               </>
             )}
           </>
@@ -191,10 +207,15 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
             </label>
             <label>
               Recorded JSON · up to 64 observations, 256 KiB
-              <textarea
-                className="rounded-lg border min-h-32 p-3 w-full font-mono"
+              <Textarea
+                className="min-h-32 font-mono"
+                aria-invalid={tapeError}
+                aria-describedby={tapeError ? "shared-error" : undefined}
                 value={tape}
-                onChange={(e) => load(e.target.value)}
+                onChange={(e) => {
+                  s.review.clear()
+                  load(e.target.value)
+                }}
               />
             </label>
             <p>
@@ -210,20 +231,21 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
         )}
       </fieldset>
       {(issue || s.check.error || s.review.error || s.commit.error) && (
-        <Alert>
+        <Alert id="shared-error">
           {issue || s.commit.error?.message || s.review.error?.message || s.check.error?.message}
         </Alert>
       )}
       {reviewed && (
-        <div className="rounded-panel p-4 border bg-surface grid gap-2">
+        <Card className="p-4 grid gap-2">
           <h3>
-            {modes[mode]} · {reviewed.review.cash} simulated USD
+            {modes[mode]} · <MetricValue kind="amount" value={reviewed.review.cash} /> simulated USD
           </h3>
           <p>Account {reviewed.review.shared_account_id}</p>
           <p>Keep this ID. After an interruption, open it before starting another simulation.</p>
           {Object.entries(reviewed.review.members).map(([id, m]) => (
             <p key={id}>
-              {m.name} · revision {m.revision} · {m.entry_usd} USD per entry · {id} · {m.leader}
+              {m.name} · revision {m.revision} · {formatDecimal(m.entry_usd)} USD per entry · {id} ·{" "}
+              {m.leader}
             </p>
           ))}
           <p>
@@ -233,8 +255,8 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
           </p>
           {reviewed.review.asset_cap_usd && (
             <p>
-              Limit per outcome · {reviewed.review.asset_cap_usd} simulated USD. Separate outcomes
-              in one event do not share this limit.
+              Limit per outcome · {formatDecimal(reviewed.review.asset_cap_usd)} simulated USD.
+              Separate outcomes in one event do not share this limit.
             </p>
           )}
           {!reviewed.review.existing && <Exposure risk={reviewed.review.exposure} />}
@@ -289,7 +311,7 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
               {s.found ? "Prepare another" : "Edit terms"}
             </Button>
           </div>
-        </div>
+        </Card>
       )}
       {s.status && <p role="status">{s.status}</p>}
     </section>

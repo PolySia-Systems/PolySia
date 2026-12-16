@@ -1,3 +1,4 @@
+import { download } from "@/platform/format/download"
 import type { Interval } from "@/domain/interval"
 import { useState, type ReactNode } from "react"
 import { Input } from "@/components/ui/input"
@@ -11,39 +12,55 @@ export function OfflineReport() {
   )
 }
 
-export function ExportReport({ value, label }: { value: object; label: string }) {
+export function ExportReport({
+  value,
+  label,
+  title,
+}: {
+  value: object | string
+  label: string
+  title?: string
+}) {
   return (
     <Button
       variant="outline"
       type="button"
-      onClick={() => {
-        const url = URL.createObjectURL(
-          new Blob([JSON.stringify(value)], { type: "application/json" })
+      onClick={() =>
+        download(
+          new Blob([typeof value === "string" ? value : JSON.stringify(value)], {
+            type: "application/json",
+          }),
+          "polysia-" + label + ".json"
         )
-        const link = document.createElement("a")
-        link.href = url
-        link.download = "polysia-" + label + ".json"
-        link.click()
-        setTimeout(() => URL.revokeObjectURL(url), 30000)
-      }}
+      }
     >
-      Download {label} JSON
+      {title ?? "Download " + label + " JSON"}
     </Button>
   )
 }
 export function ExactEvidence({
   value,
   title = "Original evidence",
+  children,
+  exportAs,
 }: {
   value: unknown
   title?: string
+  children?: ReactNode
+  exportAs?: { label: string; title: string }
 }) {
+  const [expanded, setExpanded] = useState(false)
+  const json = expanded ? JSON.stringify(value, null, 2) : undefined
   return (
-    <details>
+    <details onToggle={(e) => setExpanded(e.currentTarget.open)}>
       <summary className="min-h-target cursor-pointer py-3 font-medium">{title}</summary>
-      <pre className="text-caption whitespace-pre-wrap wrap-anywhere">
-        {JSON.stringify(value, null, 2)}
-      </pre>
+      {children}
+      {json && (
+        <>
+          <pre className="text-caption whitespace-pre-wrap wrap-anywhere">{json}</pre>
+          {exportAs && <ExportReport value={json} {...exportAs} />}
+        </>
+      )}
     </details>
   )
 }
@@ -170,4 +187,36 @@ export function Coverage({
       )}
     </div>
   )
+}
+
+// Follow new decisions until inspection starts. A pinned boundary is a sequence, never a copy of the report.
+export function useJournalWindow<T>(
+  journal: readonly T[],
+  sequence: (row: T, index: number) => number,
+  inspectInitially = false
+) {
+  const newest = journal.length
+    ? sequence(journal[journal.length - 1], journal.length - 1)
+    : undefined
+  const [limit, extend] = useState(12)
+  const [boundary, pin] = useState(inspectInitially ? newest : undefined)
+  const end =
+    boundary === undefined || boundary === newest
+      ? journal.length
+      : journal.findLastIndex((row, index) => sequence(row, index) === boundary) + 1
+  const rows = journal.slice(Math.max(0, end - limit), end).reverse()
+  return {
+    rows,
+    end,
+    inspect: () => pin(boundary ?? newest),
+    newest,
+    latest: end < journal.length ? () => pin(inspectInitially ? newest : undefined) : undefined,
+    earlier:
+      end > limit
+        ? () => {
+            pin(boundary ?? newest)
+            extend(limit + 24)
+          }
+        : undefined,
+  }
 }

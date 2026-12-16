@@ -194,8 +194,22 @@ function effects(state: Account["state"]) {
     restore_hold: state.restore_hold,
   }
 }
-export function checkResult(receipt: ControlReceipt, current: Account) {
-  if (current.version !== receipt.version) return
+export function checkResult(receipt: ControlReceipt, current: Account, reviewed: Account) {
+  assertMatch(
+    identical(current.config, reviewed.config) && identical(current.request, reviewed.request)
+  )
+  if (current.version !== receipt.version) {
+    // A changed result cannot have the pre-command version as its successor.
+    assertMatch(current.version !== receipt.reviewed_version)
+    return
+  }
+  const pending = reviewed.state.pending
+  const suppressed =
+    pending?.order.side === "BUY" &&
+    ((receipt.action === "pause" && receipt.member === pending.member) ||
+      (receipt.outcome === "committed" &&
+        (receipt.action === "supervise" || receipt.action === "unsupervise")))
+  assertMatch(identical(current.state.pending, suppressed ? null : pending))
   const actual = effects(current.state)
   assertMatch(
     identical(actual.paused, receipt.paused) &&
@@ -240,7 +254,7 @@ export async function control(run: Account, action: Control, member?: string) {
       data.restore_hold === expected.restore_hold &&
       data.supervised === expected.supervised
   )
-  if (data.current) checkResult(data, verifiedAccount(data.current, body.shared_account_id))
+  if (data.current) checkResult(data, verifiedAccount(data.current, body.shared_account_id), run)
   return data
 }
 export async function step(input: Step) {
@@ -255,3 +269,5 @@ export async function step(input: Step) {
   )
   return data
 }
+
+export const invalidTape = (error: unknown) => error instanceof ReadError && error.field === "tape"

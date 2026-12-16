@@ -25,7 +25,7 @@ export function scaled(raw: string) {
   if (!/^\d{1,512}(?:\.\d{1,256})?$/.test(raw)) throw new Error("Unverified decimal.")
   return BigInt(whole + fraction.padEnd(256, "0"))
 }
-function dollars(raw: string) {
+export function dollars(raw: string) {
   if (!/^[0-9]{1,7}(?:\.[0-9]{1,2})?$/.test(raw)) return
   const [whole, fraction = ""] = raw.split(".")
   const cents = BigInt(whole + fraction.padEnd(2, "0"))

@@ -1,9 +1,12 @@
+import { ExactEvidence } from "@/financial/report"
+import { utc } from "@/platform/format/time"
+import { Card } from "@/components/ui/card"
 import { CircleHelp, CircleCheck, ShieldAlert, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
 import { nextAction } from "@/domain/signals"
 import { useOperations } from "./state/use-operations"
-import { Maintenance, download } from "./ui/maintenance"
+import { Maintenance } from "./ui/maintenance"
 
 export default function Operations({
   openRun,
@@ -105,7 +108,7 @@ export default function Operations({
       )}
       <div className="grid grid-cols-[1.4fr_1fr] @max-[48rem]:grid-cols-1 gap-5">
         <div className="grid gap-5 text-sm min-w-0 content-start">
-          <section className="grid gap-2 rounded-panel border bg-surface p-5">
+          <Card as="section" className="grid gap-2 p-5">
             <h2>{health ? "Shadow · Live disabled" : "Mode unverified"}</h2>
             <p>
               {s.health.error ? "Last known revision" : "Running revision"} ·{" "}
@@ -113,7 +116,7 @@ export default function Operations({
             </p>
             {health && (
               <>
-                <p>Observed {health.diagnostic.observed_at}</p>
+                <p>Observed {utc(health.diagnostic.observed_at)}</p>
                 <details>
                   <summary className="cursor-pointer py-3 min-h-target">Service details</summary>
                   <p>Revision · {health.release.source_revision ?? "Unknown"}</p>
@@ -129,7 +132,7 @@ export default function Operations({
                 </details>
               </>
             )}
-          </section>
+          </Card>
           <section className="grid gap-3">
             <h2>Supervised reading</h2>
             {verified ? (
@@ -138,14 +141,14 @@ export default function Operations({
                   {slots.occupied} of {slots.limit} reader slots in use
                 </p>
                 <p className="text-muted-foreground">
-                  {new Date(slots.observed_ms).toISOString()} · Pausing entries can leave a reader
-                  in use.
+                  {utc(slots.observed_ms)} · Pausing entries can leave a reader in use.
                 </p>
                 {slots.holders.map((h) => (
-                  <button
+                  <Button
+                    variant="record"
                     key={h.target}
                     id={"row-" + h.target}
-                    className="text-start grid gap-1 p-4 bg-surface border rounded-panel hover:border-primary"
+
                     onClick={() =>
                       h.mode === "independent" ? openRun(h.target) : openShared(h.target)
                     }
@@ -162,11 +165,8 @@ export default function Operations({
                           : "Check the gap since this poll"}
                       </strong>
                     )}
-                    <span>
-                      Last poll ·{" "}
-                      {h.last_poll_ms ? new Date(h.last_poll_ms).toISOString() : "Unknown"}
-                    </span>
-                  </button>
+                    <span>Last poll · {h.last_poll_ms ? utc(h.last_poll_ms) : "Unknown"}</span>
+                  </Button>
                 ))}
               </>
             ) : (
@@ -202,32 +202,21 @@ export default function Operations({
               </p>
             </details>
           </section>
-          <details className="border-t py-2">
-            <summary className="cursor-pointer py-3 min-h-target font-semibold">
-              Investigate & export diagnostics
-            </summary>
+          <ExactEvidence
+            title="Investigate & export diagnostics"
+            value={s.summary}
+            exportAs={{ label: "diagnostics", title: "Download this diagnostic" }}
+          >
             <p>
               Use the installation’s reported Grafana loopback port through the private SSH tunnel.
               In Viewer, select this workspace, revision and the ten minutes around the observation.
               Check PolySia health, worker scans, collection lag and the operation reference. An
               idle scan alone proves no market read.
             </p>
-            <pre className="my-4 whitespace-pre-wrap text-caption">{s.summary}</pre>
-            <Button
-              variant="outline"
-              onClick={() =>
-                download(
-                  new Blob([s.summary], { type: "application/json" }),
-                  "polysia-diagnostics.json"
-                )
-              }
-            >
-              Download this diagnostic
-            </Button>
-          </details>
+          </ExactEvidence>
         </div>
         <div className="grid gap-5 text-sm content-start min-w-0">
-          <section className="bg-surface rounded-panel border p-5 grid gap-3">
+          <Card as="section" className="p-5 grid gap-3">
             <h2>Server connection</h2>
             <p className="flex items-center gap-2 font-semibold">
               <Icon aria-hidden className="size-5 text-primary" />
@@ -255,7 +244,7 @@ export default function Operations({
               <p>
                 Polymarket geoblock ·{" "}
                 {geo && !s.moved && geo.workspace === health?.environment
-                  ? geo.checked_at
+                  ? utc(geo.checked_at)
                   : "No verified check"}
               </p>
               {s.geo.error && <p>Check unavailable. Previous readings are historical.</p>}
@@ -268,7 +257,7 @@ export default function Operations({
                 {s.geo.isFetching ? "Checking…" : "Check again"}
               </Button>
             </details>
-          </section>
+          </Card>
           <Maintenance state={s} />
         </div>
       </div>

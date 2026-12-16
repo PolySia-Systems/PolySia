@@ -1,3 +1,4 @@
+import { Alert } from "@/components/ui/alert"
 import { Component, type ReactNode, lazy, Suspense, useState, useRef, useLayoutEffect } from "react"
 import { useVisits } from "./visits"
 import { Menu } from "lucide-react"
@@ -20,10 +21,10 @@ class Surface extends Component<{ children: ReactNode; active: boolean }, { fail
   render() {
     return this.state.failed ? (
       this.props.active && (
-        <div role="alert">
+        <Alert>
           This view could not open. Other sections are available. Check the connection and protect
           unfinished edits before refreshing.
-        </div>
+        </Alert>
       )
     ) : (
       <Suspense fallback={this.props.active && <Opening />}>{this.props.children}</Suspense>
@@ -137,7 +138,9 @@ export function App() {
       </main>
     )
   const links = destinations.map(({ id, label, Icon }) => (
-    <button
+    <Button
+      variant="plain"
+      size="plain"
       key={id}
       className={navigationItem}
       aria-label={id === "library" ? "Research library" : label}
@@ -146,7 +149,7 @@ export function App() {
     >
       <Icon aria-hidden />
       <span>{label}</span>
-    </button>
+    </Button>
   ))
   return (
     <PrimaryNavigation

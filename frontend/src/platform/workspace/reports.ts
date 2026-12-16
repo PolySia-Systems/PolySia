@@ -1,19 +1,12 @@
-import { useEffect, useState } from "react"
+import { useSyncExternalStore, useState } from "react"
+import { onlineManager } from "@tanstack/react-query"
 
 // A query may pause before a request is attempted. A cached success is then historical.
 export function useReportOffline() {
-  const [offline, set] = useState(() => !navigator.onLine)
-  useEffect(() => {
-    const update = () => set(!navigator.onLine)
-    window.addEventListener("offline", update)
-    window.addEventListener("online", update)
-    update()
-    return () => {
-      window.removeEventListener("offline", update)
-      window.removeEventListener("online", update)
-    }
-  }, [])
-  return offline
+  return useSyncExternalStore(
+    onlineManager.subscribe,
+    () => !navigator.onLine || !onlineManager.isOnline()
+  )
 }
 
 // Keep the mounted report visible across a changed query key and a failed replacement.

@@ -85,7 +85,10 @@ export default {
       "^src/domain/",
       "^src/generated/api/types[.]gen[.]ts$",
     ]),
-    edge([platform + "preferences/", feature + "state/"], platform + "workspace/"),
+    edge(
+      [platform + "preferences/", feature + "state/", "^src/financial/state/"],
+      platform + "workspace/"
+    ),
     edge(clients, ["^src/generated/api/(?:sdk|types)[.]gen[.]ts$", platform + "transport/"]),
     edge(platform + "transport/", [
       "^src/generated/api/(?:client/index|types[.]gen)[.]ts$",
@@ -120,7 +123,12 @@ export default {
       modules + "react/"
     ),
     edge(
-      ["^src/app/", feature + "state/", platform + "(?:preferences|workspace)/"],
+      [
+        "^src/app/",
+        feature + "state/",
+        "^src/financial/state/",
+        platform + "(?:preferences|workspace)/",
+      ],
       modules + "@tanstack/react-query/"
     ),
     edge(feature + "ui/", modules + "@tanstack/react-table/"),

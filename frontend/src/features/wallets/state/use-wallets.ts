@@ -4,8 +4,8 @@ import { useMemo, useState } from "react"
 import { useAction, refused, useProtect } from "@/platform/workspace/action"
 import { workspaceQuery } from "@/platform/workspace/query"
 import * as api from "../data/wallets"
-export { useRules } from "@/platform/workspace/market"
-export type { Wallet, Positions } from "../data/wallets"
+import { usePage } from "@/platform/workspace/paging"
+export type { Wallet } from "../data/wallets"
 
 type OpenWatch = {
   edit: api.Edit
@@ -178,7 +178,9 @@ export function useWallets(active: boolean) {
     research,
   }
 }
-export function useView(wallet: api.Wallet, cursor?: string) {
+export function useView(wallet: api.Wallet) {
+  const paging = usePage()
+  const { cursor } = paging
   const view = useQuery({
     queryKey: ["watch", wallet.id, wallet.address, wallet.revision],
     queryFn: ({ signal }) => api.view(wallet, signal),
@@ -192,5 +194,5 @@ export function useView(wallet: api.Wallet, cursor?: string) {
     enabled: !!cursor,
     retry: false,
   })
-  return { view, page }
+  return { view, page, paging }
 }

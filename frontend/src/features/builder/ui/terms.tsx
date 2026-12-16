@@ -1,3 +1,4 @@
+import { formatDecimal } from "@/financial/decimal"
 import { reviewRules } from "@/domain/strategy"
 import type { Draft } from "@/domain/strategy"
 
@@ -10,13 +11,15 @@ export function Terms({ draft }: { draft: Draft }) {
         {draft.name} · Predictions · <bdi>{draft.address}</bdi>
       </p>
       <p>
-        Up to {draft.entry_usd} simulated USD per first eligible buy in each outcome, within{" "}
-        {draft.budget_usd} simulated USD including costs. The full stake is at risk.
+        Up to {formatDecimal(draft.entry_usd)} simulated USD per first eligible buy in each outcome,
+        within {formatDecimal(draft.budget_usd)} simulated USD including costs. The full stake is at
+        risk.
       </p>
       <p>
-        Fee {Number(rule.fee_rate) * 100}% of gross value rounded up to {rule.fee_increment} USD. No
-        worse price than the trader. Maximum delay {rule.max_delay_ms / 1000} seconds. Skip repeats
-        and buys below the market minimum or above available cash.
+        Fee {Number(rule.fee_rate) * 100}% of gross value rounded up to{" "}
+        {formatDecimal(rule.fee_increment)} USD. No worse price than the trader. Maximum delay{" "}
+        {rule.max_delay_ms / 1000} seconds. Skip repeats and buys below the market minimum or above
+        available cash.
       </p>
       <p>
         {limits

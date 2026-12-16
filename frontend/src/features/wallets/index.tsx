@@ -1,55 +1,25 @@
+import { isWalletAddress } from "@/domain/wallet"
+import { RulesLink } from "@/financial/market"
+import { WalletAddress } from "@/financial/identity"
+import { MetricValue } from "@/financial/values"
+import { formatDecimal } from "@/financial/decimal"
+import { utc } from "@/platform/format/time"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { Card } from "@/components/ui/card"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
-import { ReadFailure } from "@/components/controls"
+import { ReadFailure, Pages } from "@/components/controls"
 import { WorkspaceNotice } from "@/workspace/shell"
-import type { Target } from "@/domain/target"
-import { useView, useWallets, useRules, type Wallet, type Positions } from "./state/use-wallets"
+import { savedTarget, type Target } from "@/domain/target"
+import { useView, useWallets, type Wallet } from "./state/use-wallets"
 
 type State = ReturnType<typeof useWallets>
 type Props = { active: boolean; resume: () => void; build: (p: Target) => void }
-function Rules({
-  identity,
-  outcome,
-}: {
-  identity: NonNullable<Positions["items"][number]["market_identity"]>
-  outcome: string
-}) {
-  const result = useRules(identity, outcome)
-  const data = result.data
-  return (
-    <div className="p-3 text-sm grid gap-2">
-      {result.error && <ReadFailure error={result.error} retry={() => result.refetch()} />}
-      {result.isFetching && <p role="status">Reading rules…</p>}
-      {data && (
-        <>
-          <h3>{data.question ?? "Question unavailable"}</h3>
-          <p>
-            {data.source} · {data.observed_at} {data.stale && "· Stale"}
-          </p>
-          <p>
-            Condition {identity.condition_id} · Outcome {outcome} · Token {identity.asset_id}
-          </p>
-          <p>{data.rules ?? "Rules unavailable."}</p>
-          <a
-            className="underline min-h-target"
-            href={data.source_url}
-            target="_blank"
-            rel="noreferrer"
-          >
-            Official market record
-          </a>
-        </>
-      )}
-    </div>
-  )
-}
 function Holdings({ wallet }: { wallet: Wallet }) {
-  const [trail, set] = useState<string[]>([])
-  const [inspect, choose] = useState("")
-  const cursor = trail.at(-1)
-  const { view, page } = useView(wallet, cursor)
+  const { view, page, paging } = useView(wallet)
+  const { cursor } = paging
   const portfolio = view.data?.portfolio
   const data = cursor ? page.data : view.data?.positions
   return (
@@ -62,9 +32,9 @@ function Holdings({ wallet }: { wallet: Wallet }) {
             ? portfolio.temporary
               ? "Valuation unavailable"
               : "Valuation incompatible"
-            : portfolio.usdc +
+            : formatDecimal(portfolio.usdc) +
               " USDC · " +
-              portfolio.observed_at +
+              utc(portfolio.observed_at) +
               (portfolio.stale ? " · Stale" : "")}
         </p>
       )}
@@ -76,8 +46,8 @@ function Holdings({ wallet }: { wallet: Wallet }) {
         ) : (
           <>
             <p>
-              {data.source} · {data.observed_at} {data.stale && " · Stale"} · Page{" "}
-              {trail.length + 1}
+              {data.source} · {utc(data.observed_at)} {data.stale && " · Stale"} · Page{" "}
+              {paging.page}
             </p>
             {!data.items.length && <p>No positions on this page.</p>}
             {data.items.map((row, i) => (
@@ -86,22 +56,11 @@ function Holdings({ wallet }: { wallet: Wallet }) {
                   {row.title} · {row.outcome ?? "Outcome unknown"}
                 </strong>
                 <p>
-                  {row.status} · {row.shares} shares · {row.value_usdc} USDC
+                  {row.status} · {row.shares} shares · {formatDecimal(row.value_usdc)} USDC
                 </p>
                 <p>Token {row.asset_id}</p>
                 {row.market_identity && row.outcome ? (
-                  <>
-                    <Button
-                      variant="outline"
-                      aria-expanded={inspect === row.asset_id}
-                      onClick={() => choose(inspect === row.asset_id ? "" : row.asset_id)}
-                    >
-                      Inspect market rules
-                    </Button>
-                    {inspect === row.asset_id && (
-                      <Rules identity={row.market_identity} outcome={row.outcome} />
-                    )}
-                  </>
+                  <RulesLink identity={row.market_identity} outcome={row.outcome} />
                 ) : (
                   <p>Matching rules unavailable.</p>
                 )}
@@ -110,30 +69,13 @@ function Holdings({ wallet }: { wallet: Wallet }) {
             {data.limit_reached && (
               <Alert>Provider limit reached. Later positions may be missing.</Alert>
             )}
-            {data.more && data.next_cursor && !trail.includes(data.next_cursor) && (
-              <Button
-                variant="outline"
-                onClick={() => {
-                  choose("")
-                  set([...trail, data.next_cursor!])
-                }}
-              >
-                Next positions
-              </Button>
-            )}
           </>
         ))}
-      {cursor && (
-        <Button
-          variant="outline"
-          onClick={() => {
-            choose("")
-            set(trail.slice(0, -1))
-          }}
-        >
-          Previous positions
-        </Button>
-      )}
+      <Pages
+        paging={paging}
+        next={data && !("unavailable" in data) && data.more ? data.next_cursor : null}
+        labels={["Previous positions", "Next positions"]}
+      />
     </section>
   )
 }
@@ -147,12 +89,11 @@ function Detail({ wallet: w, s, build }: { wallet: Wallet; s: State; build: Prop
   const match = s.research.data?.find(
     (r) => r.visible && r.address === w.address && r.family === "predictions"
   )
-  const e = match?.evidence
   const busy = s.blocked(w.address)
   return (
     <section className="grid gap-4 min-w-0 content-start text-sm">
       <h2>{w.label} · View only</h2>
-      <p>{w.address}</p>
+      <WalletAddress address={w.address} />
       <p>
         Watch {w.id} · revision {w.revision}
       </p>
@@ -206,27 +147,8 @@ function Detail({ wallet: w, s, build }: { wallet: Wallet; s: State; build: Prop
           </Button>
         </Alert>
       )}
-      {match && e ? (
-        <Button
-          variant="outline"
-          onClick={() =>
-            build({
-              origin: "Saved research",
-              picks: [
-                {
-                  address: w.address,
-                  source: e.source,
-                  period: e.period,
-                  category: e.category ?? null,
-                  sort: "pnl",
-                  observed_at: e.observed_at,
-                  provider_at: e.provider_at,
-                  stale: e.stale,
-                },
-              ],
-            })
-          }
-        >
+      {match ? (
+        <Button variant="outline" onClick={() => build(savedTarget(match))}>
           Assess saved match in Builder
         </Button>
       ) : (
@@ -244,7 +166,7 @@ export default function Wallets({ active, resume, build }: Props) {
   const [label, name] = useState("")
   const [lookup, show] = useState<Awaited<ReturnType<typeof s.check.run>>>()
   const address = text.trim().toLowerCase()
-  const valid = /^0x[a-f0-9]{40}$/.test(address)
+  const valid = isWalletAddress(address)
   const rows = s.records.data
   const item = rows?.find((w) => w.id === id)
   const existing = rows?.find((w) => w.address === lookup?.trading_wallet)
@@ -340,9 +262,13 @@ export default function Wallets({ active, resume, build }: Props) {
           {totals && (
             <div className="grid gap-2">
               <h3>
-                {totals.subtotal_usdc === null
-                  ? "No fresh valuation"
-                  : totals.subtotal_usdc + " USDC fresh subtotal"}
+                {totals.subtotal_usdc === null ? (
+                  "No fresh valuation"
+                ) : (
+                  <>
+                    <MetricValue kind="amount" value={totals.subtotal_usdc} /> USDC fresh subtotal
+                  </>
+                )}
               </h3>
               <p>
                 {totals.fresh_count} of {totals.wallet_count} watches fresh at check across the
@@ -350,8 +276,9 @@ export default function Wallets({ active, resume, build }: Props) {
                 {totals.complete ? "Complete at check." : "Partial coverage."}
               </p>
               <p>
-                {totals.source} · Checked {totals.read_at} · Observations{" "}
-                {totals.oldest_observed_at ?? "unknown"} to {totals.newest_observed_at ?? "unknown"}
+                {totals.source} · Checked {utc(totals.read_at)} · Observations{" "}
+                {totals.oldest_observed_at ? utc(totals.oldest_observed_at) : "unknown"} to{" "}
+                {totals.newest_observed_at ? utc(totals.newest_observed_at) : "unknown"}
               </p>
               <p>
                 Valuation page {totals.page} of {totals.pages} · up to {totals.limit} refreshed per
@@ -369,26 +296,40 @@ export default function Wallets({ active, resume, build }: Props) {
               )}
             </div>
           )}
-          {rows?.map((w) => {
-            const value = s.reading?.values.get(w.id)
-            return (
-              <button
-                aria-pressed={id === w.id}
-                key={w.id}
-                className="grid gap-1 text-start rounded-panel border bg-surface p-4 hover:border-primary aria-pressed:bg-picked"
-                onClick={() => select(w.id)}
-              >
-                <strong>{w.label}</strong>
-                {s.edits[w.id] && <span>Unsaved label</span>}
-                <span>{w.address}</span>
-                {value && (
-                  <span>
-                    {value.status} {"usdc" in value && value.usdc + " USDC · " + value.observed_at}
-                  </span>
-                )}
-              </button>
-            )
-          })}
+          {!!rows?.length && (
+            <ToggleGroup
+              aria-label="Watched wallets"
+              orientation="vertical"
+              className="grid gap-3 w-full items-stretch bg-transparent p-0"
+              value={id ? [id] : []}
+              onValueChange={(keys) => {
+                if (keys[0]) select(keys[0])
+              }}
+            >
+              {rows.map((w) => {
+                const value = s.reading?.values.get(w.id)
+                return (
+                  <ToggleGroupItem
+                    value={w.id}
+                    key={w.id}
+                    className="grid justify-stretch items-start gap-1 text-start border bg-surface p-4 hover:border-primary data-pressed:bg-picked font-normal"
+                    onClick={() => select(w.id)}
+                  >
+                    <strong>{w.label}</strong>
+                    {s.edits[w.id] && <span>Unsaved label</span>}
+                    <span>{w.address}</span>
+                    {value && (
+                      <span>
+                        {value.status}{" "}
+                        {"usdc" in value &&
+                          formatDecimal(value.usdc) + " USDC · " + utc(value.observed_at)}
+                      </span>
+                    )}
+                  </ToggleGroupItem>
+                )
+              })}
+            </ToggleGroup>
+          )}
           {item && (
             <Button variant="outline" onClick={() => select("")}>
               Watch another wallet
@@ -398,7 +339,7 @@ export default function Wallets({ active, resume, build }: Props) {
         {item ? (
           <Detail key={item.id + item.revision} wallet={item} s={s} build={build} />
         ) : (
-          <section className="grid gap-3 border rounded-panel p-5 bg-surface text-sm">
+          <Card as="section" className="grid gap-3 p-5 text-sm">
             <h2>Find a trading wallet</h2>
             <label>
               Public signer or profile address
@@ -425,10 +366,11 @@ export default function Wallets({ active, resume, build }: Props) {
             {lookup && lookup.requested_address === address && (
               <>
                 <p>Requested {lookup.requested_address}</p>
-                <strong>Trading wallet {lookup.trading_wallet}</strong>
+                <strong>Trading wallet</strong>
+                <WalletAddress address={lookup.trading_wallet} />
                 <p>
                   {lookup.wallet_type?.replaceAll("_", " ") ?? "Type unknown"} · {lookup.source} ·{" "}
-                  {lookup.observed_at}
+                  {utc(lookup.observed_at)}
                 </p>
                 {lookup.stale ? (
                   <Alert>Historical match. Verify again before watching.</Alert>
@@ -462,7 +404,7 @@ export default function Wallets({ active, resume, build }: Props) {
                 )}
               </>
             )}
-          </section>
+          </Card>
         )}
       </div>
     </div>

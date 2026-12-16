@@ -1,3 +1,8 @@
+import { WalletAddress } from "@/financial/identity"
+import { MetricValue } from "@/financial/values"
+import { formatDecimal } from "@/financial/decimal"
+import { utc } from "@/platform/format/time"
+import { Card } from "@/components/ui/card"
 import { useControlActivity, type ControlActivity } from "./state/use-controls"
 import { ControlNotices } from "@/workspace/control-notices"
 import { useState } from "react"
@@ -11,33 +16,26 @@ import {
   type Interval,
 } from "@/financial/report"
 import { Button } from "@/components/ui/button"
-import { ReadFailure } from "@/components/controls"
+import { ReadFailure, Pages } from "@/components/controls"
 import { Input } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
 import { policies } from "@/domain/strategy"
-import { type Snapshot, useDirectory, useReport, useReportOffline } from "./state/use-report"
+import {
+  usePage,
+  type Browse,
+  type Snapshot,
+  useDirectory,
+  useReport,
+  useReportOffline,
+} from "./state/use-report"
 import { Controls } from "./ui/controls"
-import { Journal, utc } from "./ui/journal"
+import { Journal } from "./ui/journal"
 
-type Browse = {
-  directory?: { pages: string[]; filter: string }
-  remember: (view: { pages: string[]; filter: string }) => void
-}
-function Directory({ open, directory, remember }: Browse & { open: (id: string) => void }) {
-  const [pages, savePages] = useState<string[]>(directory?.pages ?? [])
-  const [text, saveText] = useState(directory?.filter ?? "")
-  function filter(value: string) {
-    saveText(value)
-    remember({ pages, filter: value })
-  }
-  function setPages(value: string[]) {
-    savePages(value)
-    remember({ pages: value, filter: text })
-  }
-  const list = useDirectory(pages.at(-1))
+function Directory({ open, ...restore }: Browse & { open: (id: string) => void }) {
+  const paging = usePage(restore)
+  const { text, filter, lookup, exactId } = paging
+  const list = useDirectory(paging.cursor)
   const data = list.data
-  const lookup = text.trim().toLowerCase()
-  const exactId = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(lookup)
   const matches = data?.runs.filter((r) =>
     [r.leader, r.name, r.id].some((value) => value.toLowerCase().includes(lookup))
   )
@@ -53,8 +51,16 @@ function Directory({ open, directory, remember }: Browse & { open: (id: string) 
         value={text}
         onChange={(e) => filter(e.target.value)}
       />
-      {list.error && <ReadFailure error={list.error} retry={() => list.refetch()} />}
-      {list.isPending && <p role="status">Reading simulations…</p>}
+      {list.error && (
+        <ReadFailure error={list.error} retained={!!list.data} retry={() => list.refetch()} />
+      )}
+      <p role="status" className="text-sm text-muted-foreground empty:hidden">
+        {list.isPending
+          ? "Reading simulations…"
+          : data && !list.error
+            ? matches?.length + " matching simulations on this page"
+            : null}
+      </p>
       {data && !matches?.length && (
         <p>
           {text
@@ -74,11 +80,12 @@ function Directory({ open, directory, remember }: Browse & { open: (id: string) 
       )}
       <div className="grid gap-3">
         {matches?.map((r) => (
-          <button
+          <Button
+            variant="record"
             key={r.id}
             id={"row-" + r.id}
             onClick={() => open(r.id)}
-            className="flex items-center justify-between gap-3 text-start rounded-panel border bg-surface p-5 hover:border-primary wrap-anywhere"
+            className="flex items-center justify-between gap-3 p-5"
           >
             <span className="grid gap-1">
               <strong>
@@ -91,21 +98,10 @@ function Directory({ open, directory, remember }: Browse & { open: (id: string) 
               <bdi className="text-caption text-muted-foreground">Run {r.id}</bdi>
             </span>
             <ArrowRight aria-hidden className="rtl:-scale-x-100 shrink-0 size-5" />
-          </button>
+          </Button>
         ))}
       </div>
-      <div className="flex gap-2">
-        {pages.length > 0 && (
-          <Button variant="outline" onClick={() => setPages(pages.slice(0, -1))}>
-            Previous page
-          </Button>
-        )}
-        {data?.next_cursor && (
-          <Button variant="outline" onClick={() => setPages([...pages, data.next_cursor!])}>
-            Next page
-          </Button>
-        )}
-      </div>
+      <Pages paging={paging} next={data?.next_cursor} labels={["Previous page", "Next page"]} />
     </div>
   )
 }
@@ -117,8 +113,9 @@ function Positions({ snapshot }: { snapshot: Snapshot }) {
     <>
       {Object.values(state.disputes ?? {}).map((issue) => (
         <Alert key={issue.asset}>
-          Payout disputed for outcome {issue.asset}. {issue.reason}. {state.cash} simulated USD in
-          the ledger. Entries and disputed returns are held. Check the original resolution evidence.
+          Payout disputed for outcome {issue.asset}. {issue.reason}. {formatDecimal(state.cash)}{" "}
+          simulated USD in the ledger. Entries and disputed returns are held. Check the original
+          resolution evidence.
         </Alert>
       ))}
       {positions.length > 0 && (
@@ -138,8 +135,8 @@ function Positions({ snapshot }: { snapshot: Snapshot }) {
                   Outcome {asset} · {lot.size} shares remaining
                 </h3>
                 <p>
-                  Original purchase · {lot.original_size} shares for {lot.cost_basis_usd} simulated
-                  USD
+                  Original purchase · {lot.original_size} shares for{" "}
+                  {formatDecimal(lot.cost_basis_usd)} simulated USD
                 </p>
                 {state.disputes?.[asset] ? (
                   <p>Disputed. No payout estimate.</p>
@@ -148,12 +145,12 @@ function Positions({ snapshot }: { snapshot: Snapshot }) {
                 ) : example?.status === "illustrated" ? (
                   <>
                     <p>
-                      Win · Gross {example.win_gross_usd} USD · Net{" "}
-                      <bdi>{example.win_net_usd} USD</bdi>
+                      Win · Gross {formatDecimal(example.win_gross_usd)} USD · Net{" "}
+                      <bdi>{formatDecimal(example.win_net_usd)} USD</bdi>
                     </p>
                     <p>
-                      Loss · Gross {example.loss_gross_usd} USD · Net{" "}
-                      <bdi>{example.loss_net_usd} USD</bdi>
+                      Loss · Gross {formatDecimal(example.loss_gross_usd)} USD · Net{" "}
+                      <bdi>{formatDecimal(example.loss_net_usd)} USD</bdi>
                     </p>
                   </>
                 ) : example?.status === "previous_sale" ? (
@@ -220,7 +217,10 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
           Refresh
         </Button>
       </div>
-      <section className="rounded-panel border bg-surface p-6 @max-[36rem]:p-4 grid grid-cols-[1fr_1.2fr_1fr] @max-[49rem]:grid-cols-1 gap-5 @max-[36rem]:gap-3 items-center">
+      <Card
+        as="section"
+        className="p-6 @max-[36rem]:p-4 grid grid-cols-[1fr_1.2fr_1fr] @max-[49rem]:grid-cols-1 gap-5 @max-[36rem]:gap-3 items-center"
+      >
         <div>
           <p className="text-sm font-medium text-muted-foreground">
             {historical
@@ -231,10 +231,11 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
             · Simulated USD
           </p>
           <p className="text-4xl font-semibold tracking-tight tabular-nums mt-1">
-            <bdi>{cash}</bdi>
+            <MetricValue value={cash} kind="amount" />
           </p>
           <p className="text-caption text-muted-foreground mt-1">
-            {state.reserved} reserved · {now.pending_settlement_usd} awaiting settlement
+            {formatDecimal(state.reserved)} reserved · {formatDecimal(now.pending_settlement_usd)}{" "}
+            awaiting settlement
           </p>
         </div>
         <div className="text-sm">
@@ -248,7 +249,7 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
                   : "Cash available for entries"}
           </h2>
           <p>
-            Each buy needs {config.entry} simulated USD.
+            Each buy needs {formatDecimal(config.entry)} simulated USD.
             {short ? " A smaller buy is not allowed." : " Other rules still apply."}
           </p>
         </div>
@@ -266,7 +267,7 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
             {state.last_poll_ms ? "Last poll " + utc(state.last_poll_ms) : "No poll recorded"}
           </p>
         </div>
-      </section>
+      </Card>
       {!("period" in report) && (
         <Controls
           activity={activity}
@@ -291,16 +292,14 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
           Frozen terms & coverage
         </summary>
         <p>
-          {policies[config.policy]} · Starting budget {config.budget} simulated USD · Fees paid{" "}
-          {state.fees} USD
+          {policies[config.policy]} · Starting budget {formatDecimal(config.budget)} simulated USD ·
+          Fees paid <MetricValue kind="amount" value={state.fees} /> USD
         </p>
         <p>
           {config.fee_model} · {config.settlement_model}
         </p>
         <p>{now.valuation}</p>
-        <p>
-          Wallet <bdi>{config.leader}</bdi>
-        </p>
+        <WalletAddress address={config.leader} />
         <p>Run {report.run}</p>
         {draft && (
           <p>
@@ -332,20 +331,26 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
           <>
             <p>
               From {report.period.first_utc} through {report.period.last_utc} UTC · Opening cash{" "}
-              {report.period.opening?.cash_usd ?? "unknown"} · Closing cash{" "}
-              {report.period.closing?.cash_usd ?? "unknown"} simulated USD
+              {report.period.opening?.cash_usd == null
+                ? "unknown"
+                : formatDecimal(report.period.opening?.cash_usd)}{" "}
+              · Closing cash{" "}
+              {report.period.closing?.cash_usd == null
+                ? "unknown"
+                : formatDecimal(report.period.closing?.cash_usd)}{" "}
+              simulated USD
             </p>
             {report.period.evidence_issue ? (
               <Alert>Balances unavailable. {report.period.evidence_issue.message}</Alert>
             ) : (
               <p>
-                Cash change {report.period.cash_change_usd} · Fees {report.period.modeled_fees_usd}{" "}
-                simulated USD
+                Cash change {formatDecimal(report.period.cash_change_usd)} · Fees{" "}
+                {formatDecimal(report.period.modeled_fees_usd)} simulated USD
               </p>
             )}
             <p>
               Through record {report.period.journal_through_seq ?? "unknown"} · Exported{" "}
-              {report.period.exported_at_utc}
+              {utc(report.period.exported_at_utc)}
             </p>
             <p>{report.period.basis}</p>
             <Coverage value={report.period.observation_coverage} />

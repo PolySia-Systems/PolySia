@@ -1,3 +1,4 @@
+export { usePage, type Browse } from "@/platform/workspace/paging"
 export { useReportOffline } from "@/platform/workspace/reports"
 import { useVerifiedReport } from "@/platform/workspace/reports"
 import { useControlActivity, useControlResult } from "@/platform/workspace/control-activity"
@@ -88,6 +89,7 @@ export function useStart(active: boolean) {
   return {
     drafts,
     proposal,
+    tapeError: api.invalidTape(review.error),
     pending,
     retryable,
     status,
@@ -189,7 +191,7 @@ export function useCommands(run: api.Account, steps: Steps, blocked: boolean) {
       const data = await inspect(receipt?.current)
       if (receipt) {
         try {
-          api.checkResult(receipt, data)
+          if (data !== receipt.current) api.checkResult(receipt, data, run)
         } catch {
           finish("Outcome unknown. The reported effect conflicts with this account.")
           return

@@ -1,3 +1,4 @@
+export { usePage, type Browse } from "@/platform/workspace/paging"
 export { useReportOffline } from "@/platform/workspace/reports"
 import { useVerifiedReport } from "@/platform/workspace/reports"
 import { workspaceQuery } from "@/platform/workspace/query"

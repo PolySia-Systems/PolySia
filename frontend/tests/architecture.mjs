@@ -54,6 +54,17 @@ test("features can move views and share navigation while peer, history and hook 
     check("dependency-cruiser/bin/dependency-cruiser.mjs", "--config", ".dependency-cruiser.mjs")
   const lint = () => check("oxlint/bin/oxlint", "--deny-warnings")
   for (const result of [graph(), lint()]) assert.equal(result.code, 0, result.log)
+  put(
+    "src/features/ledger/ui/total.tsx",
+    `export const illegal = <select><option>One</option></select>
+    export const copy = URL.createObjectURL(new Blob())
+    export const format = new Intl.NumberFormat("en-US")`
+  )
+  const reinvented = lint()
+  assert.notEqual(reinvented.code, 0)
+  assert.match(reinvented.log, /forbid-elements/)
+  assert.match(reinvented.log, /no-restricted-properties/)
+  put("src/features/ledger/ui/total.tsx", 'import "@/financial/currency"')
   const views = join(dir.path, "src/features/ledger/ui")
   mkdirSync(join(views, "compact"))
   renameSync(join(views, "total.tsx"), join(views, "compact", "total.tsx"))
@@ -194,12 +205,18 @@ test("shared CSS and product code keep control styling and financial presentatio
         /\bfetch\s*\(|\bnew (?:XMLHttpRequest|EventSource|WebSocket)\b/,
         file
       )
-    if (/^src\/features\/[^/]+\/.*\.tsx$/.test(file))
+    if (/^src\/features\/[^/]+\/.*\.tsx$/.test(file)) {
       assert.doesNotMatch(
         code,
-        /\b(?:pnl|volume|amount)\??\.(?:toFixed|toLocaleString)\(|\{\s*[\w.]+\.(?:pnl|volume)\s*\}/i,
+        /\brounded-panel\b|\bnew Date\(|\.toISOString\(|\borigin:\s*["']Saved research["']/,
         file
       )
+      assert.doesNotMatch(
+        code,
+        /\b(?:pnl|volume|amount)\??\.(?:toFixed|toLocaleString)\(|(?<!=)\{\s*[\w.]+\.(?:pnl|volume|budget_usd|entry_usd|minimum_cost|spendable_usd|fees_usd|gross_usd|subtotal_usdc)\s*\}/i,
+        file
+      )
+    }
   }
   assert.doesNotMatch(source("index.html"), /<style\b|<script(?![^>]*\bsrc=)/i)
 })

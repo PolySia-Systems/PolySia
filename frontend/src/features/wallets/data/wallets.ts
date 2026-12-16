@@ -16,7 +16,7 @@ import { scaled } from "@/domain/strategy"
 import { instant } from "@/domain/instant"
 
 export type Wallet = SavedBookmark
-export type Positions = WalletPositionPageV1Schema
+type Positions = WalletPositionPageV1Schema
 export type Edit =
   { kind: "save"; input: Wallet | CreateBookmark } | { kind: "remove"; input: Wallet }
 

@@ -186,6 +186,16 @@ test("one metric and scope rule reaches table, inspector, chart and comparison",
   await expect(inspector.getByText("Rank profile")).toBeVisible()
   await expect(page.getByRole("group", { name: "Chart metric" })).toHaveCount(0)
   await expect(page.locator('[data-metric="amount"]')).toHaveCount(0)
+  const requests: string[] = []
+  page.on("request", (r) => {
+    if (r.url().includes("/api/explore-detail?")) requests.push(r.url())
+  })
+  await inspector.getByRole("button", { name: "Public profile & positions" }).click()
+  const scope = page.getByRole("group", { name: "Profile evidence" })
+  await expect(scope).toBeVisible()
+  await expect(scope.getByRole("button", { pressed: true })).toHaveCount(0)
+  await expect(scope.getByRole("button", { name: "Statistics" })).toHaveCount(0)
+  expect(requests).toEqual([])
 })
 
 test("ordinary entry serves the installed product, assets and licenses", async ({

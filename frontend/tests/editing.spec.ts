@@ -1,3 +1,4 @@
+import { researchPick, savedTarget } from "../src/domain/target.ts"
 import rules from "../src/generated/entry.json" with { type: "json" }
 import { standingFacts, budgetFacts, rejection } from "./observations.ts"
 import { exerciseWorkbench } from "./substitution.ts"
@@ -453,10 +454,14 @@ test("public searches distinguish names and wallets and verify rules for just th
   ]) {
     await text.fill(bad)
     await find.click()
-    await expect(page.getByRole("alert")).toContainText("HTTPS")
+    await expect(page.getByRole("alert")).toHaveCount(1)
+    await expect(text).toHaveAccessibleDescription(/HTTPS/)
+    await expect(text).toHaveAttribute("aria-invalid", "true")
   }
   expect(lookups).toEqual([])
   await text.fill("https://polymarket.com/@Shared")
+  await expect(text).not.toHaveAttribute("aria-invalid", "true")
+  await expect(page.getByRole("alert")).toHaveCount(0)
   await find.click()
   await expect(button(page, "Inspect wallet")).toHaveCount(2)
   expect(lookups).toEqual(["Shared"])
@@ -476,8 +481,12 @@ test("public searches distinguish names and wallets and verify rules for just th
     "href",
     "https://polygonscan.com/address/" + b.address
   )
+  const choices = page.getByRole("group", { name: "Profile evidence" })
+  await expect(choices.getByRole("button", { pressed: true })).toHaveCount(0)
+  await expect(button(page, "Statistics")).toBeVisible()
   expect(calls).toEqual([])
-  await button(page, "Activity").click()
+  await button(page, "Activity").press("Enter")
+  await expect(choices.getByRole("button", { pressed: true })).toHaveText("Activity")
   await expect(page.getByRole("alert")).toBeVisible()
   await expect(page.getByText(/Latest dated on page/)).toHaveCount(0)
   await button(page, "Retry").click()
@@ -1404,7 +1413,7 @@ test("a retained minimum must support the saved fit, independently for first and
   await expect(page.getByText(/9\.90 shares.*Modeled reserve 4\.999500 USD/)).toBeVisible()
   await expect(page.getByText("No entry quote for this decision.")).toBeVisible()
   await expect(page.getByText("Minimum cost · 0.505000 USD")).toBeVisible()
-  await expect(page.getByText("Minimum cost · 99990.00 USD")).toBeVisible()
+  await expect(page.getByText("Minimum cost · 99,990.00 USD")).toBeVisible()
   record.budget_review = {
     ...different,
     status: "insufficient_evidence",
@@ -1886,3 +1895,71 @@ for (const budget of ["50.00", "80.00"])
     ])
     expect(bases).toEqual([saved.edit_base, current.edit_base])
   })
+
+test("saved research and a watch pass the same original evidence to Builder", async ({ page }) => {
+  const { data, a, board, assessed } = await setup(page)
+  const record = data.selections[0]
+  const { source, period, category, sort, observed_at, provider_at, stale } = record.evidence
+  const expected = {
+    address: a.address,
+    source,
+    period,
+    category,
+    sort,
+    observed_at,
+    provider_at,
+    stale,
+  }
+  expect(savedTarget(record)).toEqual({ origin: "Saved research", picks: [expected] })
+  // Boards support volume. The current saved standing producer captures PnL ranks only.
+  const volume = {
+    ...board,
+    sort: "volume" as const,
+    provider_at: "2026-12-01T01:02:03.004Z",
+    stale: true,
+  }
+  expect(researchPick(a.address, volume)).toEqual({
+    ...expected,
+    source: board.source,
+    sort: "volume",
+    provider_at: volume.provider_at,
+    stale: true,
+  })
+  const watch = {
+    address: a.address,
+    id: "0c121d82-1341-4ccd-a1af-83444592afdd",
+    revision: 1,
+    label: "Public scope",
+  }
+  await page.route("**/api/watched", (r) => r.fulfill({ json: { wallets: [watch] } }))
+  const unavailable = { unavailable: true, temporary: true }
+  await page.route("**/api/watch-view?*", (r) =>
+    r.fulfill({ json: { ...watch, portfolio: unavailable, positions: unavailable } })
+  )
+  let evidence
+  for (const tool of ["library", "wallets"]) {
+    await page.goto("/?tool=" + tool)
+    const library = tool === "library"
+    if (library) await page.locator("summary").filter({ hasText: a.name }).first().click()
+    else await page.getByText("Public scope", { exact: true }).click()
+    const handoff = button(page, library ? "Assess in Builder" : "Assess saved match in Builder")
+    await expect(handoff).toBeVisible()
+    const baseline = await handoff.evaluate((el) => getComputedStyle(el).borderRadius)
+    const heading = page.getByRole("heading", { level: 1 })
+    const color = await heading.evaluate((el) => getComputedStyle(el).color)
+    const style = await page.addStyleTag({ content: ":root { --part-control-curve: 19px; }" })
+    expect(baseline).not.toBe("19px")
+    await expect(handoff).toHaveCSS("border-radius", "19px")
+    await expect(heading).toHaveCSS("color", color)
+    await style.evaluate((el) => el.parentNode?.removeChild(el))
+    await handoff.click()
+    await expect(page.getByRole("heading", { name: "Assessing · Saved research" })).toBeVisible()
+    const article = page.getByRole("article").filter({ hasText: a.address })
+    await expect(article).toContainText([source, category, period, sort].join(" · "))
+    const provenance = await article.getByText(source, { exact: false }).first().innerText()
+    if (library) evidence = provenance
+    else expect(provenance).toEqual(evidence)
+    expect(assessed).toEqual([])
+    expect(page.url()).not.toContain(a.address)
+  }
+})

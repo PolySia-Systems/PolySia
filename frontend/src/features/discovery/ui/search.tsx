@@ -1,3 +1,4 @@
+import { Alert } from "@/components/ui/alert"
 import { Search, ArrowLeft } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -11,13 +12,12 @@ import {
   SheetHeader,
 } from "@/components/ui/sheet"
 import { Identity, WalletAddress } from "@/financial/identity"
-import { ReadFailure } from "@/components/controls"
+import { ReadFailure, Pages } from "@/components/controls"
 import { observationTime } from "@/platform/format/time"
 import { useLookup } from "../state/use-profile"
 import type { Standing } from "../state/use-standing"
 import { markets, periods } from "../model/scope"
 import { Profile } from "./standing"
-import { Pages } from "./profile"
 export function SearchWallet({ research, zone }: { research: Standing; zone: string }) {
   const s = useLookup()
   const { family, period, category } = research.scope
@@ -61,6 +61,7 @@ export function SearchWallet({ research, zone }: { research: Standing; zone: str
                 required
                 value={s.input}
                 aria-invalid={s.invalid}
+                aria-describedby={s.invalid ? "find-error" : undefined}
                 onChange={(e) => s.setInput(e.target.value)}
               />
               <Button type="submit" disabled={isFetching}>
@@ -69,9 +70,9 @@ export function SearchWallet({ research, zone }: { research: Standing; zone: str
             </div>
           </Field>
           {s.invalid && (
-            <p role="alert">
+            <Alert id="find-error">
               Enter 2–80 characters, a complete 0x address or an HTTPS polymarket.com profile link.
-            </p>
+            </Alert>
           )}
         </form>
         {s.selected ? (

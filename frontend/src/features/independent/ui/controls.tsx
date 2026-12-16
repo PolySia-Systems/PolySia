@@ -1,3 +1,6 @@
+import { formatDecimal } from "@/financial/decimal"
+import { utc } from "@/platform/format/time"
+import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
 import { useControls, type Run, type ControlActivity } from "../state/use-controls"
@@ -58,20 +61,19 @@ export function Controls({
         </span>
       </div>
       {review && (
-        <div className="rounded-panel border bg-surface p-4 grid gap-3">
+        <Card className="p-4 grid gap-3">
           <strong>
             Independent Shadow · {config.draft?.name ?? config.leader}{" "}
             {config.draft && " · revision " + config.draft.revision}
           </strong>
           <p>
-            Run {run.run} · {run.spendable_usd} simulated USD available
+            Run {run.run} · {formatDecimal(run.spendable_usd)} simulated USD available
           </p>
           <p>{effects[review.action]}</p>
           {slots.data && !slots.error ? (
             <p>
               {slots.data.occupied} of {slots.data.limit} readers in use at{" "}
-              {new Date(slots.data.observed_ms).toISOString()}. The server checks availability on
-              request.
+              {utc(slots.data.observed_ms)}. The server checks availability on request.
             </p>
           ) : (
             <p>Reader occupancy unknown. Inspect Operations.</p>
@@ -92,12 +94,12 @@ export function Controls({
               Cancel
             </Button>
           </div>
-        </div>
+        </Card>
       )}
       {submit.error && <Alert>{submit.error.message}</Alert>}
       {current && (
         <p role="status">
-          {current.request} · {current.at} · {current.result ?? "Checking the result…"}
+          {current.request} · {utc(current.at)} · {current.result ?? "Checking the result…"}
         </p>
       )}
     </section>

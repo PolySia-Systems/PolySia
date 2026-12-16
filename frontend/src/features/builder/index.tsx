@@ -1,3 +1,5 @@
+import { formatDecimal } from "@/financial/decimal"
+import { utc } from "@/platform/format/time"
 import { useLayoutEffect, useRef, useState } from "react"
 import { ArrowLeft, Plus } from "lucide-react"
 import type { Target } from "@/domain/target"
@@ -129,7 +131,7 @@ export default function Builder({
                   {d.name} · revision {d.revision}
                 </h3>
                 <p>
-                  {d.budget_usd} USD · {d.entry_usd} USD per entry
+                  {formatDecimal(d.budget_usd)} USD · {formatDecimal(d.entry_usd)} USD per entry
                 </p>
                 <code className="block text-xs text-muted-foreground">{d.id}</code>
                 <SaveHistory draft={d} />
@@ -145,8 +147,7 @@ export default function Builder({
                     </Button>
                     {expanded === d.id && (
                       <p className="text-caption text-muted-foreground">
-                        {r.name} · {new Date(r.start_ms).toISOString()} · <bdi>{r.address}</bdi> ·
-                        Run {r.run_id}
+                        {r.name} · {utc(r.start_ms)} · <bdi>{r.address}</bdi> · Run {r.run_id}
                       </p>
                     )}
                   </div>
