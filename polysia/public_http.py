@@ -78,7 +78,7 @@ async def read_json(client, url, params, limit):
 
 
 async def restriction(_, *, transport=None):
-    """Validate transient wire identity. Only the server egress verdict can leave this function."""
+    """Validate transient wire identity. Never retain the address supplied by the provider."""
     if transport is None:
         transport = Metered(httpx.AsyncHTTPTransport(), "restriction", retry_delay, 4096)
     async with httpx.AsyncClient(transport=transport, timeout=5, trust_env=False, follow_redirects=False,
@@ -99,3 +99,11 @@ async def restriction(_, *, transport=None):
             or any(key in value for key in ("restricted", "close_only", "allowed"))):
         raise UnexpectedResponseError("Unverified restriction evidence")
     return dict(blocked=blocked, country=country, region=region or None)
+
+
+async def executor_restriction(route, observed_ms, *, transport):
+    """Use only the executor's transport and earliest observation time, never a UI location."""
+    if transport is None or not route:
+        raise UnexpectedResponseError("Unverified executor route")
+    observation = await restriction(None,transport=transport)
+    return dict(subject="executor_egress",route=route,observed_ms=observed_ms,blocked=observation["blocked"])

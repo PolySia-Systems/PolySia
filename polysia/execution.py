@@ -19,6 +19,7 @@ from polysia.foundation import connect, validate_mode
 from polysia.execution_report import ShadowReference, DecisionTrace, PriceBasis, price_basis, traces
 from polysia.joint_exposure import open_cost
 from polysia.public_identity import outcome_key, condition_key, compatible_outcome, market_facts, same_condition, token_id
+from polysia.public_http import RESTRICTION_SECONDS
 from polysia.preview import terms_id
 from polysia.research import Address, DraftInput, Identifier, Name, ObservationId, SavedRevision, Strict
 from polysia.shadow_store import control_stamp
@@ -56,12 +57,19 @@ class Mandate(Strict):
     actions: list[Literal["increase","cancel","reduce","reconcile"]]
 
 
+class RouteCheck(Strict):
+    subject: Literal["executor_egress"]
+    route: Identifier
+    observed_ms: int
+    blocked: bool
+
+
 class Venue(Strict):
     shadow: ShadowReference | None = None
     environment: Literal["isolated"]
     route: Identifier
     generation: int
-    eligible: bool
+    restriction: RouteCheck
     route_expires_ms: int
     status: Literal["open","closed","cancel_only","post_only","unknown","suspended"]
     book: TwoSidedBook
@@ -433,10 +441,14 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
     require(peer.owns(grant) and grant.session==owner.session and grant.signer==owner.signer
             and grant.generation==generation==venue.generation, "Expired permission or writer")
     require(grant.wallet==owner.wallet==subject.wallet and peer.permitted(), "Wallet or grant changed")
-    require(venue.route==grant.route and venue.eligible and venue.status=="open", "Route or market unavailable")
+    check = venue.restriction
+    require(venue.route==grant.route==check.route and check.subject=="executor_egress" and not check.blocked
+            and 0<check.observed_ms<=venue.earliest_ms and venue.status=="open",
+            "Executor route unverified or market unavailable")
     require(venue.quantity_bound, "Venue does not enforce the quantity bound")
     require(venue.fee_rate is not None and D(venue.fee_rate)<=1,"Verified taker fee required")
-    require(0 < venue.earliest_ms <= venue.latest_ms < min(venue.expires_ms,venue.route_expires_ms,grant.expires_ms),
+    require(0 < venue.earliest_ms <= venue.latest_ms < min(venue.expires_ms,venue.route_expires_ms,grant.expires_ms,
+                                                       check.observed_ms+1000*RESTRICTION_SECONDS),
             "Evidence expired or dispatch time uncertain")
     event = venue.signal.model_dump(exclude_unset=True)
     book = venue.book.model_dump(exclude_unset=True)
@@ -586,10 +598,14 @@ class FinalAdmission:
                     and market_facts(fresh["venue"]["signal"])==market_facts(expected["signal"])
                     and all(fresh["venue"][k]==expected[k] for k in
                             ("fee_rate","cash_min","route","expires_ms")), "Approved economics changed")
+            require(fresh["venue"]["restriction"]["observed_ms"]>=expected["restriction"]["observed_ms"]
+                    and fresh["venue"]["latest_ms"]<min(expected["expires_ms"],expected["route_expires_ms"],
+                                                       expected["restriction"]["observed_ms"]+1000*RESTRICTION_SECONDS),
+                    "Approved route evidence expired or moved backwards")
             check_private(peer,subject,private)
             db.execute("UPDATE execution_intents SET status='uncertain' WHERE id=%s",(client_id,))
             record(db,subject.wallet,"dispatch:"+client_id,dict(kind="dispatch",at=fresh["venue"]["latest_ms"],
-                   earliest=fresh["venue"]["earliest_ms"],generation=fresh["generation"],quantity=size,price=price),client_id)
+                   route_check=fresh["venue"]["restriction"],earliest=fresh["venue"]["earliest_ms"],generation=fresh["generation"],quantity=size,price=price),client_id)
         self.accepted = True
 
 
@@ -1020,7 +1036,8 @@ def proposal(db,a):
                 asset=a["order"]["asset"],amount=a["reserve"],quantity=a["order"]["size"],
                 limit=a["order"]["limit"],fee_ceiling=a["max_fee"],available=a["available"],
                 minimum=venue["book"]["minimum"],source_ms=venue["signal"]["source_ms"],
-                control=a["control"],expires_ms=min(venue["route_expires_ms"],venue["expires_ms"]),
+                control=a["control"],expires_ms=min(venue["route_expires_ms"],venue["expires_ms"],
+                                                     venue["restriction"]["observed_ms"]+1000*RESTRICTION_SECONDS),
                 review=review_id(db,a))
 
 

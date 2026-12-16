@@ -103,10 +103,24 @@ def prepare(peer, drafts, *, asset="77", host=False, rights=None, turnover="4.60
     return subject
 
 
+def route_check(peer,at,blocked=False):
+    import asyncio
+    import httpx
+    from polysia.public_http import executor_restriction
+
+    def resource(request):
+        assert str(request.url)=="https://polymarket.com/api/geoblock"
+        return httpx.Response(200,json=dict(country="FI",blocked=blocked,ip="203.0.113.1"))
+
+    return run.RouteCheck.model_validate(asyncio.run(executor_restriction(
+        peer.grant.route,at,transport=httpx.MockTransport(resource))))
+
+
 def observation(peer,leader,**changes):
     now = START+240000
     signal = dict(action(now),id=ref(),leader=leader,price="0.50",shares="11",outcome_index=0)
-    fields = dict(environment="isolated",route=peer.grant.route,generation=1,eligible=True,
+    fields = dict(environment="isolated",route=peer.grant.route,generation=1,
+                  restriction=route_check(peer,changes.get("earliest_ms",now+100)-1),
                   status="open",fee_rate="0.02",cash_min="1",signal=signal,
                   earliest_ms=now+100,latest_ms=now+105,expires_ms=now+5000,route_expires_ms=now+60000,
                   quantity_bound=True, book=dict(ask="0.50",ask_size="2",bid="0.49",bid_size="20",
@@ -912,15 +926,27 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
 
     def test_final_scope_economics_and_receiver_fences(self):
         p,s = self.peer,self.subject
+        from pydantic import ValidationError
+        with self.assertRaises(ValidationError):
+            run.RouteCheck.model_validate(dict(subject="server_egress",observed_ms=START,
+                                                route=p.grant.route,blocked=False))
         for key,value in (("status","suspended"),("status","closed"),("status","cancel_only"),
                           ("status","post_only"),("status","unknown"),("fee_rate",None),("fee_rate","0.03"),
-                          ("eligible",False),("route",ref()),("latest_ms",START+245000),("quantity_bound",False),
+                          ("blocked",True),("route",ref()),("executor",ref()),("old",True),("future",True),("latest_ms",START+245000),("quantity_bound",False),
                           ("tick","0.02"),("minimum","6"),("coverage",False),("allowed",False),("generation",2)):
             with self.subTest(key=key):
                 identity = self.reserve()
                 def change():
                     if key in ("allowed","coverage","generation"):
                         setattr(p,key,value)
+                    elif key=="executor":
+                        p.venue.restriction.route=value
+                    elif key=="blocked":
+                        p.venue.restriction=route_check(p,p.venue.earliest_ms,blocked=value)
+                    elif key=="old":
+                        p.venue.restriction.observed_ms=p.venue.latest_ms-60000
+                    elif key=="future":
+                        p.venue.restriction.observed_ms=p.venue.earliest_ms+1
                     elif key in ("tick","minimum"):
                         setattr(p.venue.book,key,value)
                     else:
