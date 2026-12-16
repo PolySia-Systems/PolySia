@@ -1,0 +1,160 @@
+import { expect, test, type Page } from "@playwright/test"
+import { destinations, type Destination } from "../src/app/destinations.js"
+
+type Exercise = (page: Page) => Promise<void>
+type Task = { title: string; exercise: Exercise }
+
+// Navigation and the two installed fixtures must all cover the same production registry.
+export function checkDestinations<T extends Partial<Record<Destination, Task>>>(
+  tasks: T,
+  fixture: "sample" | "shadow"
+) {
+  for (const { id, label } of destinations) {
+    const task = tasks[id]
+    if (!task) continue
+    for (const [width, height] of [
+      [1280, 720],
+      [390, 844],
+    ]) {
+      test(label + " · populated decision and recovery at " + width, async ({ page }) => {
+        await page.setViewportSize({ width, height })
+        await page.emulateMedia({ colorScheme: width === 390 ? "dark" : "light" })
+        const effects: string[] = []
+        page.on("request", (r) => {
+          if (r.method() !== "GET") effects.push(new URL(r.url()).pathname)
+        })
+        if (fixture === "sample") {
+          await page.route("**/api/explore-board?*", async (r) => {
+            const u = new URL(r.request().url())
+            return r.fulfill({
+              response: await page.request.get("http://127.0.0.1:18791" + u.pathname + u.search),
+            })
+          })
+        }
+        const service =
+          id === "independent" ? "runs*" : id === "operations" ? "supervision" : "workspace"
+        await page.route("**/api/" + service, (r) => r.fulfill({ status: 403 }), { times: 1 })
+        await page.goto("/?tool=" + id)
+        if (id === "operations") {
+          await expect(
+            page.getByRole("heading", { name: "Monitoring status unknown" })
+          ).toBeVisible()
+        } else {
+          await expect(page.getByRole("alert").filter({ hasText: "Access denied" })).toBeVisible()
+          await page.getByRole("button", { name: "Retry", exact: true }).click()
+        }
+        await expect(page).toHaveTitle(label + " · PolySia")
+        await task.exercise(page)
+        expect(effects).toEqual(id === "builder" ? ["/api/preview"] : [])
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+          width
+        )
+      })
+    }
+  }
+}
+export const shadowTasks = {
+  library: {
+    title: "Research library",
+    async exercise(page) {
+      const atlas = page.locator('[data-slot="collapsible"]').filter({ hasText: "Atlas" }).first()
+      await atlas.getByRole("button", { name: /Atlas/ }).click()
+      await expect(
+        atlas.locator("code").filter({ hasText: "0x" + "e03a".repeat(10) })
+      ).toBeVisible()
+      const note = atlas.getByLabel("Private note")
+      await note.fill("Local research")
+      await atlas.getByRole("button", { name: /Atlas/ }).click()
+      await atlas.getByRole("button", { name: /Atlas/ }).click()
+      await expect(note).toHaveValue("Local research")
+      await expect(atlas.getByRole("button", { name: "Assess in Builder" })).toBeVisible()
+    },
+  },
+  builder: {
+    title: "Strategy Builder",
+    async exercise(page) {
+      const id = "550abb4a-116e-49b6-9f8b-b47e7987e921"
+      const saved = page.getByRole("group", { name: new RegExp(id) })
+      const live = saved.getByRole("button", { name: "Review for Live" })
+      await expect(live).toBeVisible()
+      const usable = async () =>
+        (await live.isVisible()) &&
+        (await live.isEnabled()) &&
+        (await saved.innerText()).includes("Harbor")
+      await saved.evaluate((el) => el.setAttribute("hidden", ""))
+      await expect(page.getByRole("heading", { level: 1, name: "Strategy Builder" })).toBeVisible()
+      expect(await usable()).toBe(false)
+      await page
+        .locator("#saved-drafts [hidden]")
+        .filter({ hasText: id })
+        .evaluate((el) => el.removeAttribute("hidden"))
+      expect(await usable()).toBe(true)
+      await live.press("Enter")
+      const proposal = page.getByRole("region", { name: "Live review" })
+      await expect(proposal).toContainText(id)
+      await expect(proposal).toContainText("0 USD authorized")
+      await expect(proposal).toContainText("4.00 USD per entry, 6.00 USD total")
+      await proposal.getByRole("button", { name: "Back to saved drafts" }).press("Enter")
+      await expect(live).toBeFocused()
+    },
+  },
+  independent: {
+    title: "Independent Shadow",
+    async exercise(page) {
+      const row = page.getByRole("button", { name: /Harbor.*Public reading/ }).first()
+      await row.click()
+      await expect(page.getByRole("heading", { name: /Harbor.*Frozen revision 1/ })).toBeVisible()
+      await expect(page.locator("p > bdi").filter({ hasText: /^2[.]000400$/ })).toBeVisible()
+      await expect(
+        page.getByText(/No order or cash movement/).filter({ visible: true })
+      ).toBeVisible()
+    },
+  },
+  shared: {
+    title: "Forward & Replay",
+    async exercise(page) {
+      for (const suffix of [1, 2]) {
+        if (suffix === 2)
+          await page.getByRole("button", { name: "Back to shared accounts" }).click()
+        const id = "9a0a9c11-30ba-426f-8fd9-2424b6c5000" + suffix
+        await page.getByLabel("Shared account ID").fill(id)
+        await page.getByRole("button", { name: "Open account", exact: true }).click()
+        const risk = page.getByRole("region", { name: "Shared exposure" })
+        await expect(risk).toContainText("Event 47008 · 2 outcomes with shared event risk")
+        await expect(risk).toContainText(
+          suffix === 1 ? "Public observations" : "Supplied tape only"
+        )
+        await expect(page.getByText("Account " + id, { exact: true })).toBeVisible()
+      }
+    },
+  },
+  operations: {
+    title: "Application ready",
+    async exercise(page) {
+      await expect(page.getByText(/Shadow · Live disabled/).first()).toBeVisible()
+      await expect(page.getByText(/Running revision/)).toContainText(
+        process.env.POLYSIA_TEST_REVISION!.slice(0, 12)
+      )
+      await page.getByRole("button", { name: "Refresh status", exact: true }).click()
+      await expect(page.getByText(/Pausing entries can leave a reader in use/)).toBeVisible()
+      await expect(page.getByText(/Awaiting first recorded poll/).first()).toBeVisible()
+    },
+  },
+  settings: {
+    title: "Settings",
+    async exercise(page) {
+      const entry = page.getByLabel("Per entry · USD", { exact: true })
+      const saved = page.getByRole("heading", { name: /Confirmed · revision/ }).locator("..")
+      const budget = page.getByLabel("Budget · USD", { exact: true })
+      const current = await budget.inputValue()
+      expect(current).not.toBe("")
+      await entry.fill("1000001")
+      await expect(page.getByText(/entry must fit the budget/)).toBeVisible()
+      await expect(page.getByRole("button", { name: "Save defaults" })).toBeDisabled()
+      await entry.fill("1.00")
+      await expect(page.getByText(/entry must fit the budget/)).toHaveCount(0)
+      await expect(saved).toContainText(current + " USD")
+      await expect(entry).toHaveValue("1.00")
+    },
+  },
+} satisfies Partial<Record<Destination, Task>>

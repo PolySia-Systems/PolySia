@@ -144,7 +144,10 @@ export function CopySize({ state: s }: { state: BuilderState }) {
                       </strong>
                       {row.skip && (
                         <span className="block text-caption text-muted-foreground">
-                          Would cost <MetricValue kind="amount" value={row.target_cost} /> USD
+                          Would cost{" "}
+                          <span className="inline-block">
+                            <MetricValue kind="amount" value={row.target_cost} /> USD
+                          </span>
                         </span>
                       )}
                     </TableCell>

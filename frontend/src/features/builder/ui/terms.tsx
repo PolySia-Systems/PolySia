@@ -4,14 +4,16 @@ import { formatDecimal } from "@/financial/decimal"
 import { reviewRules, sizeLabel } from "@/domain/strategy"
 import type { Draft } from "@/domain/strategy"
 
-export function Terms({ draft }: { draft: Draft }) {
+export function Terms({ draft, identified = false }: { draft: Draft; identified?: boolean }) {
   const rule = reviewRules[draft.policy]
   const limits = rule.sale_limits
   return (
     <div className="grid gap-2 wrap-anywhere">
-      <p>
-        {draft.name} · Predictions · <bdi>{draft.address}</bdi>
-      </p>
+      {!identified && (
+        <p>
+          {draft.name} · Predictions · <bdi>{draft.address}</bdi>
+        </p>
+      )}
       <p>
         {sizeLabel(draft.sizing)} · Up to {formatDecimal(draft.entry_usd)} simulated USD per{" "}
         {draft.rules?.repeat ? "eligible" : "first eligible"} buy in each outcome, within{" "}

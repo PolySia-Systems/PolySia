@@ -131,6 +131,11 @@ def settlement_evidence():
     assert actual["observation_coverage"]["public_polls"]["incomplete_pages"] == 1
 
 
+def partner(index):
+    """Two public identities that share the usual abbreviated address."""
+    return "0x" + "e030"*4 + ("e03" + str(index))*2 + "e030"*4
+
+
 def shared_evidence():
     """Distinct wallets deliver the same source ID in two independent accounts."""
     from uuid import UUID
@@ -145,7 +150,7 @@ def shared_evidence():
     members = []
     feed = {}
     for n in range(2):
-        leader = "0x" + ("e03" + str(n)) * 10
+        leader = partner(n)
         key = f"78f23215-80e1-4ad3-9bc5-b17b5d99460{n}"
         save_selection(dict(name="Partner", address=leader))
         save_draft(dict(id=key, revision=0, address=leader, name="Partner", budget_usd="10.00",
@@ -251,7 +256,7 @@ def fractional_exposure():
         raise RuntimeError("Require isolated nontrading QA.")
     account = UUID("9a0a9c11-30ba-426f-8fd9-2424b6c50004")
     members = [(f"78f23215-80e1-4ad3-9bc5-b17b5d99460{n}", 1) for n in range(2)]
-    leader = "0x" + "e030" * 10
+    leader = partner(0)
     buy = trade(10, "BUY", leader, CLOCK + 1000, "3.01", "8080")
     buy.update(price="0.3333", event_id="47010")
     buy["book"].update(ask="0.3333", tick="0.0001")
@@ -273,7 +278,7 @@ def terminal_history(members):
     if not database_enabled("POLYSIA_SHADOW_TEST_DB"):
         raise RuntimeError("Require isolated nontrading QA.")
     account = UUID("9a0a9c11-30ba-426f-8fd9-2424b6c50005")
-    first, second = ("0x" + ("e03" + str(n)) * 10 for n in range(2))
+    first, second = (partner(n) for n in range(2))
     feed = {}
 
     async def read(cfg, *_):

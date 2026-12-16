@@ -159,15 +159,21 @@ export async function example(
   const price = exact(data.price)
   if (
     !identical(data.plan, plan) ||
-    price !== unit / 2n ||
-    exact(data.minimum) !== 5n * unit ||
-    data.examples.some((row, i) => {
+    price <= 0n ||
+    price >= unit ||
+    exact(data.minimum) <= 0n ||
+    exact(data.examples[0].leader_shares) >= exact(data.examples[1].leader_shares) ||
+    exact(data.examples[0].target) > exact(data.examples[1].target) ||
+    data.examples.some((row) => {
+      const leader = exact(row.leader_shares)
       const size = exact(row.target)
       const gross = (size * price) / unit
       const charge = exact(row.fee)
       return (
-        row.leader_shares !== ["9", "11"][i] ||
-        exact(row.leader_gross) !== price * BigInt(row.leader_shares) ||
+        leader <= 0n ||
+        exact(row.leader_gross) * unit !== price * leader ||
+        (plan.sizing.mode === "mirror" && size !== leader) ||
+        gross * unit !== size * price ||
         size % (unit / 100n) !== 0n ||
         !validFee(gross, charge) ||
         gross + charge !== exact(row.target_cost) ||

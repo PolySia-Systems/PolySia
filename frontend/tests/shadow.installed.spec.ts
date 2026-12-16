@@ -4,6 +4,9 @@ import { status200 as periodSchema } from "../src/generated/checks/jointPeriod.v
 import { substitute } from "./substitution.ts"
 import { AxeBuilder } from "@axe-core/playwright"
 
+import { checkDestinations, shadowTasks } from "./destinations.ts"
+checkDestinations(shadowTasks, "shadow")
+
 async function independentDownload(page: Page, scope: "lifetime" | "period") {
   const file = page.waitForEvent("download")
   await page
@@ -1642,6 +1645,9 @@ test("a fractional cost must agree with the recorded partial sale down to its la
   expect(JSON.parse(await readFile(await (await file).path(), "utf8"))).toEqual(partial)
 })
 
+const partner = (index: number) =>
+  "0x" + "e030".repeat(4) + ("e03" + index).repeat(2) + "e030".repeat(4)
+
 test("each leader retains ref-8 in Forward and Replay decisions, matches and exports", async ({
   page,
 }) => {
@@ -1691,9 +1697,7 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
           report.state.journal[n - 1].member.slice(-6)
       )
       await expect(
-        row.getByText(
-          "Observation ref-8 · Asset 802" + index + " · Wallet 0x" + ("e03" + index).repeat(10)
-        )
+        row.getByText("Observation ref-8 · Asset 802" + index + " · Wallet " + partner(index))
       ).toBeVisible()
     }
     expect(await exported("lifetime")).toEqual(report)
@@ -3274,4 +3278,115 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
     await expect(page.locator("#shared-" + id)).toContainText("Interval · " + mode + " r1")
     expect((await read()).state).toEqual(report.state)
   }
+})
+
+test("Live review keeps the selected wallet through a competing edit and a missing draft", async ({
+  page,
+  context,
+}) => {
+  const id = (n: number) => "78f23215-80e1-4ad3-9bc5-b17b5d99460" + n
+  const draft = (p: Page, n: number) => p.getByRole("group", { name: new RegExp(id(n)) })
+  const writes: string[] = []
+  context.on("request", (r) => {
+    if (r.method() !== "GET") writes.push(new URL(r.url()).pathname)
+  })
+  await page.goto("/?tool=builder")
+  for (const [width, height] of [
+    [1280, 720],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height })
+    for (const n of [0, 1]) {
+      const row = draft(page, n)
+      await expect(row.getByRole("heading")).toHaveText("Partner · revision 1")
+      await expect(row).toContainText("10.00 USD · 2.02 USD per entry")
+      await expect(row.locator("code").filter({ hasText: partner(n) })).toBeVisible()
+      await expect(row).not.toContainText(partner(1 - n))
+      await expect(row).toHaveAccessibleName(new RegExp("Partner.*" + partner(n) + ".*" + id(n)))
+    }
+  }
+  const subject = draft(page, 0)
+  const open = subject.getByRole("button", { name: "Review for Live" })
+  const inspect = page.getByRole("region", { name: "Live review", exact: true })
+  const edit = page.getByLabel("Draft name")
+  await draft(page, 1).getByRole("button", { name: "Reopen" }).click()
+  await edit.fill("Unsent edits for the other wallet")
+  await open.press("Enter")
+  await expect(inspect).toContainText("0 USD authorized")
+  await expect(inspect).toContainText(partner(0))
+  await expect(inspect).not.toContainText(partner(1))
+  await inspect.getByRole("button", { name: "Back to saved drafts" }).press("Escape")
+  await expect(open).toBeFocused()
+  const entered = Promise.withResolvers<void>(),
+    finish = Promise.withResolvers<void>()
+  await page.route(
+    "**/api/preview",
+    async (r) => {
+      const response = await r.fetch()
+      expect(response.status()).toBe(200)
+      entered.resolve()
+      await finish.promise
+      await r.fulfill({ response })
+    },
+    { times: 1 }
+  )
+  await open.press("Enter")
+  await entered.promise
+  const other = await context.newPage()
+  await other.goto("/?tool=builder")
+  await draft(other, 0).getByRole("button", { name: "Reopen" }).click()
+  await other.getByLabel("Draft name").fill("Revised Partner")
+  await other.getByRole("button", { name: "Preview draft" }).click()
+  await other.getByRole("button", { name: "Save inactive draft" }).click()
+  await expect(draft(other, 0).getByRole("heading")).toHaveText("Revised Partner · revision 2")
+  await other.close()
+  const refresh = async (remove: boolean) => {
+    await page.route(
+      "**/api/workspace",
+      async (route) => {
+        const response = await route.fetch()
+        const json: import("../src/generated/api/types.gen.ts").WorkspaceResponse =
+          await response.json()
+        const saved = json.drafts.find((row) => row.id === id(0))!
+        expect(saved.revision).toBe(2)
+        json.drafts = json.drafts.filter((row) => row.id !== saved.id)
+        if (!remove) json.drafts.push(saved)
+        await route.fulfill({ response, json })
+      },
+      { times: 1 }
+    )
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")))
+  }
+  await refresh(false)
+  await expect(subject.getByRole("heading")).toHaveText("Revised Partner · revision 2")
+  finish.resolve()
+  const stale = async () => {
+    await expect(inspect.getByRole("heading")).toContainText("Live review")
+    await expect(inspect).toContainText("Review no longer verified")
+    await expect(inspect).toContainText(partner(0))
+    await expect(inspect).toContainText(id(0))
+    await expect(inspect.getByRole("button")).toHaveText(["Cancel"])
+    await expect(edit).toHaveValue("Unsent edits for the other wallet")
+  }
+  await stale()
+  await inspect.getByRole("button", { name: "Cancel" }).press("Enter")
+  await expect(open).toBeFocused()
+  await subject.getByText("Check earlier saves").click()
+  await subject.getByLabel("Saved revision").fill("1")
+  await subject.getByRole("button", { name: "Check save receipt" }).click()
+  await expect(subject).toContainText("Recorded · revision 1")
+  await open.press("Enter")
+  await expect(inspect.getByRole("heading")).toContainText("Revised Partner · Revision 2")
+  await inspect.getByRole("button", { name: "Back to saved drafts" }).focus()
+  await refresh(true)
+  await stale()
+  const recovery = page.getByRole("link", { name: "open Builder in a fresh tab" })
+  await expect(recovery).toBeFocused()
+  await inspect.getByRole("button", { name: "Cancel" }).press("Escape")
+  await expect(recovery).toBeFocused()
+  await expect(open).toBeDisabled()
+  await expect(edit).toHaveValue("Unsent edits for the other wallet")
+  expect(writes.filter((p) => p !== "/api/preview" && p !== "/api/entry-example")).toEqual([
+    "/api/draft",
+  ])
 })

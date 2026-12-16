@@ -22,7 +22,8 @@ COPY contracts/ ../contracts/
 COPY docs/api/selection-review-v1.schema.json ../docs/api/
 COPY brand/ ../brand/
 COPY frontend/ ./
-RUN --network=none npm run build
+RUN --network=none npm run build && \
+    find dist -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > /build/assets.sha256
 
 FROM python:3.14.11-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS core
 WORKDIR /app
@@ -37,3 +38,4 @@ CMD ["python", "-m", "polysia.server"]
 
 FROM core
 COPY --from=graphical /build/frontend/dist/ ./polysia/ui/
+COPY --from=graphical /build/assets.sha256 ./assets.sha256

@@ -85,13 +85,18 @@ export function ActivationReview({
         <Button onClick={action.close}>Back to saved drafts</Button>
         <code>{saved.id}</code>
         <p>Saved simulation assumptions</p>
-        <Terms draft={saved} />
+        <Terms draft={saved} identified />
       </Card>
     )
   const supplied =
     !!saved.rules || saved.sizing?.mode === "percentage" || saved.sizing?.mode === "mirror"
   return (
-    <Card as="section" aria-label={title} className="p-5 grid gap-3 text-sm wrap-anywhere">
+    <Card
+      as="section"
+      onKeyDown={step.kind === "review" ? onKeyDown : undefined}
+      aria-label={title}
+      className="p-5 grid gap-3 text-sm wrap-anywhere"
+    >
       <p className="text-primary font-medium">Independent {mode} · Simulation only</p>
       <h2>
         {saved.name} · Saved revision {saved.revision}
@@ -122,7 +127,7 @@ export function ActivationReview({
               )}
             </Alert>
           )}
-          <Terms draft={saved} />
+          <Terms draft={saved} identified />
           {supplied ? (
             <Alert>
               Public activity cannot verify all required action and market facts. Use supplied

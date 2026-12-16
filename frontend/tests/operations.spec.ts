@@ -1,3 +1,4 @@
+import { checkDestinations, shadowTasks } from "./destinations.ts"
 import { test, expect, type Page } from "@playwright/test"
 import { coverage, inScope } from "../src/features/wallets/data/coverage.js"
 import type { WalletOverview, WalletOverviewRow } from "../src/generated/api/types.gen.ts"
@@ -178,16 +179,53 @@ test("empty backup request verifies actual bytes before offering a file", async 
   expect(count).toBe(6)
 })
 
-const pages = {
-  discovery: "Trader discovery",
-  library: "Research library",
-  wallets: "Public wallets",
-  builder: "Strategy Builder",
-  independent: "Independent Shadow",
-  shared: "Forward & Replay",
-  operations: "Application ready",
-  settings: "Settings",
+const sampleTasks = {
+  discovery: {
+    title: "Trader discovery",
+    async exercise(page: Page) {
+      const compare = page.getByRole("checkbox", { name: "Compare Northstar" })
+      await compare.click()
+      await button(page, "Compare 1 selected trader").click()
+      const comparison = page.getByRole("dialog")
+      await expect(comparison).toContainText("Northstar")
+      await expect(comparison.locator("code")).toHaveCount(1)
+      await page.keyboard.press("Escape")
+      await expect(compare).toBeChecked()
+    },
+  },
+  wallets: {
+    title: "Public wallets",
+    async exercise(page: Page) {
+      const wallets = watches(1)
+      let reads = 0
+      await page.route("**/api/watched*", (route) => {
+        if (!route.request().url().includes("overview")) return route.fulfill({ json: { wallets } })
+        const amount = ++reads === 1 ? null : "1234.0500"
+        return route.fulfill({
+          json: values(
+            wallets.map((w) =>
+              amount
+                ? { ...w, status: "fresh", observed_at: now, usdc: amount }
+                : { ...w, status: "unavailable" }
+            ),
+            amount
+          ),
+        })
+      })
+      await page.reload()
+      const refresh = button(page, "Check public values")
+      await refresh.click()
+      await expect(page.getByText("No fresh valuation")).toBeVisible()
+      await refresh.click()
+      await expect(page.getByText("Watch 1", { exact: true }).locator("..")).toContainText(
+        "fresh 1,234.0500 USDC"
+      )
+      expect(reads).toBe(2)
+    },
+  },
 }
+const pages = { ...sampleTasks, ...shadowTasks }
+checkDestinations(sampleTasks, "sample")
 for (const width of [1440, 375])
   test("all workspace destinations remain readable and usable at " + width, async ({ page }) => {
     test.setTimeout(80000)
@@ -241,7 +279,7 @@ for (const width of [1440, 375])
       await link.click()
       if (phone) await expect(page.getByRole("dialog")).toHaveCount(0)
       await expect(
-        page.getByRole("heading", { level: 1, name: pages[id], exact: true })
+        page.getByRole("heading", { level: 1, name: pages[id].title, exact: true })
       ).toBeVisible()
       await expect(page).toHaveTitle(label + " · PolySia")
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(

@@ -15,6 +15,16 @@ import type { BuilderState } from "../state/use-builder"
 export function DraftEditor({ state: s }: { state: BuilderState }) {
   const { input, current, proposal, receipt } = s
   const { base, discard } = s
+  const canPreview = !!(
+    input.address &&
+    s.plan &&
+    s.validSize &&
+    input.name.trim() &&
+    !s.locked &&
+    !s.different &&
+    !proposal &&
+    !s.previewing
+  )
   const previous = useRef({ base, discard })
   const keep = useRef<HTMLButtonElement>(null)
   const name = useRef<HTMLInputElement>(null)
@@ -99,19 +109,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
               {input.entry_usd || "—"} USD per entry · {policies[input.policy]}
             </p>
           )}
-          <Button
-            variant={proposal || s.previewing ? "outline" : "default"}
-            type="submit"
-            disabled={
-              !input.address ||
-              !s.plan ||
-              !s.validSize ||
-              !input.name.trim() ||
-              s.locked ||
-              !!s.different ||
-              !!proposal
-            }
-          >
+          <Button variant={canPreview ? "default" : "outline"} type="submit" disabled={!canPreview}>
             {s.previewing ? "Preparing preview…" : "Preview draft"}
           </Button>
         </FieldGroup>

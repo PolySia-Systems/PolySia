@@ -76,6 +76,17 @@ jobs:
           npm run verify-contracts
           mkdir dist
           docker compose -f ../compose.yaml cp app:/app/polysia/ui/. "$PWD/dist/"
+          docker run --rm --network none "$image" cat /app/assets.sha256 > "$RUNNER_TEMP/build-assets.txt"
+          check_assets() {
+            find dist -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/assets.txt"
+            cmp "$RUNNER_TEMP/build-assets.txt" "$RUNNER_TEMP/assets.txt"
+          }
+          # A renamed leftover in the installed copy must invalidate the build receipt.
+          test ! -e dist/unreferenced.svg
+          printf '<svg/>' > dist/unreferenced.svg
+          if check_assets 2>/dev/null; then exit 1; fi
+          rm dist/unreferenced.svg
+          check_assets
           curl --noproxy '*' -fsS --max-time 10 "$POLYSIA_TEST_URL/" | cmp - dist/index.html
           node node_modules/@playwright/test/cli.js install --with-deps chromium --only-shell
           preview=$(docker run --rm --detach --publish 127.0.0.1:18791:18791 \
@@ -84,7 +95,6 @@ jobs:
           trap 'docker stop "$preview"' EXIT
           curl --noproxy '*' -fsS --retry 12 --retry-all-errors --retry-delay 1 --max-time 5 http://127.0.0.1:18791/ >/dev/null
           POLYSIA_SAMPLE_CONTAINER=1 npm test
-          find dist -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/assets.txt"
           # Retain hashes of the controlled Discovery views. No raw browser outputs in public artifacts.
           printf 'PRIVATE-TEST-MARKER' > test-results/private-note.png
           for view in desktop-{light,dark} phone-{light,dark}{,-chart} type-200-{375,720,1440,chart} \

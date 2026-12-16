@@ -227,7 +227,7 @@ export default function Builder({
                   </Button>
                 )}
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="grid grid-cols-2 gap-2 @min-[34rem]:grid-cols-4 [&>button]:whitespace-normal">
                 <Button variant="outline" disabled={state.busy} onClick={() => state.open(d)}>
                   Reopen
                 </Button>
