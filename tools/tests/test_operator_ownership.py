@@ -154,6 +154,17 @@ class OperatorOwnership(unittest.TestCase):
 
 
 class OperatorRecovery(unittest.TestCase):
+    def test_capacity_guidance_reaches_the_operator_backup_parser(self):
+        from polysia.backup_capacity import OPERATOR_BACKUP
+
+        python, tool, action = OPERATOR_BACKUP.split()
+        self.assertEqual((python, tool, action), ("python3", "tools/maintenance.py", "backup"))
+        help_text = subprocess.run([sys.executable, "-B", tool, action, "--help"], cwd=ops.ROOT,
+                                   check=True, capture_output=True, text=True, timeout=10)
+        self.assertIn("--project", help_text.stdout)
+        self.assertIn("archive", help_text.stdout)
+        self.assertEqual(help_text.stderr, "")
+
     def test_backup_and_restore_commands_require_the_receipt_and_keep_identity_private(self):
         path, digest = Path("archive.sql"), "b" * 64
         receipt = dict(sha256=digest, bytes=123, backup=str(path), source=PROJECT)

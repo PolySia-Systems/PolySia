@@ -192,7 +192,7 @@ def web_refusal():
     try:
         transfer = backup_web.download()
     except WorkspaceError as error:
-        if error.kind != Failure.UNAVAILABLE or "tools/ops.py backup" not in str(error):
+        if error.kind != Failure.UNAVAILABLE or "python3 tools/maintenance.py backup" not in str(error):
             raise
         return True
     transfer.resources.close()

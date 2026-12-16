@@ -10,7 +10,7 @@ from fastapi.responses import StreamingResponse
 import psycopg
 
 from polysia.backup import BackupBusy, archive
-from polysia.backup_capacity import capacity_warning
+from polysia.backup_capacity import OPERATOR_BACKUP, capacity_warning
 from polysia.errors import Failure, WorkspaceError
 
 
@@ -60,5 +60,5 @@ def download():
             raise WorkspaceError(Failure.CONFLICT, str(error)) from None
         except OSError, psycopg.Error, RuntimeError, ValueError, subprocess.SubprocessError:
             raise WorkspaceError(
-                Failure.UNAVAILABLE, "Backup unavailable. Check storage and readiness. For larger archives use tools/ops.py backup."
+                Failure.UNAVAILABLE, f"Backup unavailable. Check storage and readiness. For larger archives use {OPERATOR_BACKUP}."
             ) from None

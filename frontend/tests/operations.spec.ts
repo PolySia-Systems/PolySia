@@ -136,7 +136,9 @@ test("empty backup request verifies actual bytes before offering a file", async 
   })
   await page.goto("/?tool=operations")
   await page.getByText("Private backup", { exact: true }).click()
-  await expect(page.getByText(/under 256 MiB.*under 320 MiB.*tools\/ops.py backup/)).toBeVisible()
+  await expect(
+    page.getByText(/under 256 MiB.*under 320 MiB.*python3 tools\/maintenance\.py backup --help/)
+  ).toBeVisible()
   const save = button(page, "Download verified file")
   for (const sample of ["short", "large", "corrupt", "json"]) {
     kind = sample

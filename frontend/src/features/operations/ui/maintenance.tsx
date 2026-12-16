@@ -84,8 +84,10 @@ export function Maintenance({ state: s }: { state: OperationsState }) {
               Choose encrypted owner storage before starting.
             </p>
             <p>
-              Browser downloads must be under 256 MiB. For larger archives under 320 MiB, use
-              tools/ops.py backup over the private connection. Verify an independent copy and test
+              Browser downloads must be under 256 MiB. For larger archives under 320 MiB, open the
+              trusted release over the private connection. Run{" "}
+              <code className="wrap-anywhere">python3 tools/maintenance.py backup --help</code> to
+              choose a new private file and the source project. Verify an independent copy and test
               recovery separately.
             </p>
             {s.archive.isPending ? (

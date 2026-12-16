@@ -49,7 +49,7 @@ class BackupHeadroom(unittest.TestCase):
         self.assertIsNone(capacity_warning(224 * 1024**2 - 1))
         self.assertIn("33,554,432 bytes", capacity_warning(224 * 1024**2))
         self.assertIn("26,926,949 bytes", capacity_warning(241_508_507))
-        self.assertIn("tools/ops.py backup", capacity_warning(224 * 1024**2))
+        self.assertIn("python3 tools/maintenance.py backup", capacity_warning(224 * 1024**2))
         self.assertIsNone(capacity_warning(288 * 1024**2 - 1, operator=True))
         self.assertIn("320 MiB", capacity_warning(288 * 1024**2, operator=True))
 
@@ -67,7 +67,7 @@ class BackupHeadroom(unittest.TestCase):
                     create.assert_not_called()
             with self.assertRaises(backup_web.WorkspaceError) as rejected:
                 backup_web.download()
-            self.assertIn("tools/ops.py backup", str(rejected.exception))
+            self.assertIn("python3 tools/maintenance.py backup", str(rejected.exception))
             create.assert_called_with()
 
 
