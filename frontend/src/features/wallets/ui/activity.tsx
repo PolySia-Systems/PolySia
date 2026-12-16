@@ -1,12 +1,12 @@
 import { useLayoutEffect } from "react"
 import { useActivity } from "../state/use-activity"
 import type { useAccount } from "../state/use-connections"
+import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
 import { Segments, useReviewFocus } from "@/components/controls"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { exact, unit } from "@/domain/strategy"
-import { formatDecimal } from "@/financial/decimal"
+import { formatDecimal, formatProportion } from "@/financial/decimal"
 import { WalletAddress } from "@/financial/identity"
 import { ExportReport } from "@/financial/report"
 import type { useActivityRead } from "../state/use-activity"
@@ -34,23 +34,10 @@ function PositionCost({
   basis: NonNullable<AccountActivity["orders"][number]["holding"]>
 }) {
   const { acquired, cost, remaining } = basis
-  const share = exact(remaining) * exact(cost)
-  const total = exact(acquired)
-  const scaled = share / total
-  const value =
-    scaled * total === share
-      ? formatDecimal(
-          (scaled / unit).toString() +
-            "." +
-            (scaled % unit)
-              .toString()
-              .padStart(18, "0")
-              .replace(/0{1,12}$/, "")
-        ) + " pUSD"
-      : formatDecimal(cost) + " pUSD × " + remaining + " / " + acquired
   return (
     <p>
-      Remaining cost basis {value} · Bought {acquired} shares for {cost} pUSD including fees
+      Remaining cost basis {formatProportion(cost, remaining, acquired, "pUSD")} · Bought {acquired}{" "}
+      shares for {cost} pUSD including fees
     </p>
   )
 }
@@ -242,71 +229,75 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
             {view.error && <Alert>{view.error.message}</Alert>}
             {review ? (
               <div
-                className="grid gap-2 p-3 scroll-mt-24 rounded-panel border border-primary text-sm"
+                className="scroll-mt-24"
                 role="region"
                 tabIndex={-1}
                 ref={focus.actions}
                 aria-label="Isolated order review"
               >
-                <div className="grid gap-1">
-                  <h3>
-                    Live exercise · {review.name} r{review.revision}
-                  </h3>
-                  <WalletAddress address={review.subject.wallet} />
-                  <p>
-                    Asset <bdi>{review.asset}</bdi>
-                  </p>
-                </div>
-                <div className="grid gap-1 rounded-control bg-muted p-3 tabular-nums">
-                  <strong className="text-xl">
-                    {review.side === "SELL" ? (
-                      "Sell " + review.quantity + " shares"
-                    ) : (
-                      <>Maximum {review.amount} pUSD</>
-                    )}
-                  </strong>
-                  {review.side === "SELL" && <p>{review.exit_reason}</p>}
-                  <p>
-                    {review.side === "SELL" ? (
-                      "At least"
-                    ) : (
-                      <>Buy {review.quantity} shares at up to</>
-                    )}{" "}
-                    {review.limit} pUSD/share · Minimum {review.minimum} shares
-                  </p>
-                  <p>
-                    <span className="inline-block">Fee up to {review.fee_ceiling} pUSD</span>
-                    {" · "}
-                    <span className="inline-block">Available {review.available} pUSD</span>
-                  </p>
-                </div>
-                {review.position_before && (
-                  <div>
+                <Card className="grid gap-2 p-3 border-primary">
+                  <div className="grid gap-1">
+                    <h3>
+                      Live exercise · {review.name} r{review.revision}
+                    </h3>
+                    <WalletAddress address={review.subject.wallet} />
                     <p>
-                      {review.position_before.remaining} shares held before this{" "}
-                      {review.side === "BUY" ? "addition" : "sale"}
+                      Asset <bdi>{review.asset}</bdi>
                     </p>
-                    <PositionCost basis={review.position_before} />
                   </div>
-                )}
-                <p>Simulated cutoff {utc(review.expires_ms)}</p>
-                <Collapsible>
-                  <CollapsibleTrigger>Price and fee basis</CollapsibleTrigger>
-                  <CollapsibleContent>
-                    <PriceEvidence order={review} />
-                  </CollapsibleContent>
-                </Collapsible>
-                <p>One immediate order. Partial fills are possible. Real trading stays disabled.</p>
-                <div className="grid gap-1 @min-[48rem]:grid-cols-[1fr_auto]">
-                  <Button onKeyDown={focus.onKeyDown} disabled={busy} onClick={view.submit}>
-                    {review.side === "SELL"
-                      ? "Confirm one isolated reduction"
-                      : "Confirm one isolated buy"}
-                  </Button>
-                  <Button onKeyDown={focus.onKeyDown} variant="ghost" onClick={focus.cancel}>
-                    Cancel review
-                  </Button>
-                </div>
+                  <div className="grid gap-1 rounded-control bg-muted p-3 tabular-nums">
+                    <strong className="text-xl">
+                      {review.side === "SELL" ? (
+                        "Sell " + review.quantity + " shares"
+                      ) : (
+                        <>Maximum {review.amount} pUSD</>
+                      )}
+                    </strong>
+                    {review.side === "SELL" && <p>{review.exit_reason}</p>}
+                    <p>
+                      {review.side === "SELL" ? (
+                        "At least"
+                      ) : (
+                        <>Buy {review.quantity} shares at up to</>
+                      )}{" "}
+                      {review.limit} pUSD/share · Minimum {review.minimum} shares
+                    </p>
+                    <p>
+                      <span className="inline-block">Fee up to {review.fee_ceiling} pUSD</span>
+                      {" · "}
+                      <span className="inline-block">Available {review.available} pUSD</span>
+                    </p>
+                  </div>
+                  {review.position_before && (
+                    <div>
+                      <p>
+                        {review.position_before.remaining} shares held before this{" "}
+                        {review.side === "BUY" ? "addition" : "sale"}
+                      </p>
+                      <PositionCost basis={review.position_before} />
+                    </div>
+                  )}
+                  <p>Simulated cutoff {utc(review.expires_ms)}</p>
+                  <Collapsible>
+                    <CollapsibleTrigger>Price and fee basis</CollapsibleTrigger>
+                    <CollapsibleContent>
+                      <PriceEvidence order={review} />
+                    </CollapsibleContent>
+                  </Collapsible>
+                  <p>
+                    One immediate order. Partial fills are possible. Real trading stays disabled.
+                  </p>
+                  <div className="grid gap-1 @min-[48rem]:grid-cols-[1fr_auto]">
+                    <Button onKeyDown={focus.onKeyDown} disabled={busy} onClick={view.submit}>
+                      {review.side === "SELL"
+                        ? "Confirm one isolated reduction"
+                        : "Confirm one isolated buy"}
+                    </Button>
+                    <Button onKeyDown={focus.onKeyDown} variant="ghost" onClick={focus.cancel}>
+                      Cancel review
+                    </Button>
+                  </div>
+                </Card>
               </div>
             ) : (
               !view.blocker &&

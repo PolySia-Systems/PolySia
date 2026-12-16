@@ -52,6 +52,15 @@ export function exact(text: unknown) {
   const [whole, fraction = ""] = text.split(".")
   return BigInt(whole + fraction.padEnd(18, "0"))
 }
+export function decimal(amount: bigint, places = 0) {
+  const fraction = (amount % unit)
+    .toString()
+    .padStart(18, "0")
+    .replace(/0+$/, "")
+    .padEnd(places, "0")
+  return String(amount / unit) + (fraction ? "." + fraction : "")
+}
+
 // Retain the source scale for public subtotals and partial shared positions.
 export function scaled(raw: string) {
   const [whole, fraction = ""] = raw.split(".")

@@ -1,4 +1,3 @@
-import { identical } from "@/platform/transport/values"
 import { exact } from "@/domain/strategy"
 import { useList } from "@/platform/workspace/shared-directory"
 import { useState } from "react"
@@ -73,26 +72,13 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
   const current =
     review &&
     quoted.failure === records.errorUpdatedAt &&
-    data?.control === review.control &&
-    identical(review.subject, subject) &&
+    data &&
+    api.matchesQuote(review, data) &&
     filter !== "shadow" &&
     !safety.isPending &&
     (review.opening
-      ? data.orders.some(
-          (o) =>
-            o.operation === review.opening &&
-            o.terms_id === review.terms_id &&
-            reducible(o) &&
-            identical(o.holding, review.position_before)
-        )
+      ? data.orders.some((o) => o.operation === review.opening && reducible(o))
       : !blocker &&
-        (!review.position_before ||
-          data.orders.some(
-            (o) =>
-              o.operation === review.position_id &&
-              o.terms_id === review.terms_id &&
-              identical(o.holding, review.position_before)
-          )) &&
         drafts.some(
           (d) =>
             d.id === review.draft &&

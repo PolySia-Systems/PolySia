@@ -6,7 +6,7 @@ import type {
   RunResponse,
 } from "@/generated/api/types.gen"
 import { validFee } from "./decision"
-import { exact, unit } from "./strategy"
+import { decimal, exact, unit } from "./strategy"
 import { consistentSpendable } from "./interval"
 
 export function verifiedCapacity(
@@ -102,11 +102,6 @@ export function matchedSize(order: Request, row: Execution) {
   )
     return
   return filled
-}
-
-function decimal(amount: bigint) {
-  const fraction = (amount % unit).toString().padStart(18, "0").replace(/0+$/, "")
-  return String(amount / unit) + (fraction ? "." + fraction : "")
 }
 
 export function matchLabel(result: Match, order: Request) {

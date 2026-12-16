@@ -213,6 +213,24 @@ function checked(query: Subject, data: Activity) {
 export async function activity(body: Subject, signal: AbortSignal) {
   return checked(body, (await accountActivity({ ...policy(signal), body })).data)
 }
+export function matchesQuote(quote: ProposedOrder, data: Activity) {
+  const { wallet, session, revision, lifetime } = data
+  if (
+    data.control !== quote.control ||
+    !identical(quote.subject, { wallet, session, revision, lifetime })
+  )
+    return false
+  if (!quote.position_before) return !quote.opening
+  return data.orders.some(
+    (o) =>
+      o.operation === quote.position_id &&
+      o.terms_id === quote.terms_id &&
+      o.asset === quote.asset &&
+      o.draft === quote.draft &&
+      o.revision === quote.revision &&
+      identical(o.holding, quote.position_before)
+  )
+}
 export async function preview(body: Exercise) {
   const { data } = await accountProposal({ ...policy(), body })
   verify(
