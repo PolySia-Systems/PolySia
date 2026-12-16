@@ -422,6 +422,15 @@ def turnover(entries,fills):
     return total
 
 
+def matcher():
+    """Only the isolated order path needs the native engine. Recovery remains independent."""
+    try:
+        from polysia.shadow_match import match_history
+    except (ImportError, OSError):
+        return None
+    return match_history
+
+
 def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identity=None, opening=None):
     funds,positions,_,snapshot = private
     owner = authority(db,peer,subject,lock=True)
@@ -430,7 +439,9 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
     opening = prior.get("opening") if prior else opening
     require(not stopped and ("reduce" in grant.actions if opening else not paused and "increase" in grant.actions),
             "Action paused or not authorized")
+    require("reconcile" in grant.actions, "Reconciliation permission required before dispatch")
     if not opening:
+        require(peer.controls(subject), "Intervention permission required before new exposure")
         draft, digest = draft_terms(db,draft_id)
     if prior:
         # Nonblocking receiver-local evidence only. Sample after both the receiver
@@ -536,6 +547,7 @@ def review_id(db, approval):
 
 def reserve(peer,subject,draft_id,venue,*,review=None):
     validate_mode()
+    require(matcher() is not None, "Execution engine unavailable")
     private = facts(peer,subject)
     with connect() as db:
         approval = calculate(db,peer,subject,draft_id,venue,private,identity=review.operation if review else None,
@@ -610,8 +622,9 @@ class FinalAdmission:
 
 
 def dispatch(peer,subject,identity):
-    from polysia.shadow_match import match_history
     validate_mode()
+    match_history = matcher()
+    require(match_history is not None, "Execution engine unavailable")
     with connect() as db:
         position(db,peer,subject)
         status, approved = original(db,subject,identity)
@@ -1017,7 +1030,10 @@ class Activity(access.Subject):
     generation: int
     paused: bool
     stopped: bool
-    permitted: bool
+    engine_loaded: bool
+    can_control: bool
+    can_increase: bool
+    can_reconcile: bool
     maximum: access.Money
     committed: access.Money
     remaining: access.Money
@@ -1068,19 +1084,25 @@ def activity_report(db,peer,subject,revision,config,paused,generation,stopped,en
                        conflict=held and held["reference"],reason=held["reason"] if held else reason,
                        last_recheck=receipts.get(identity),fills=[v for (k,_),v in fills.items() if k==identity]))
     require(len(entries)==sum(r["status"]!="withheld" for r in results), "Missing intent receipt")
+    control = peer.controls(subject)
+    reconcile = "reconcile" in grant.actions
+    trading = reconcile and peer.owns(grant)
     return Activity(**subject.model_dump(),report_version=1,environment="isolated",mode="live",currency="pUSD",
-                    can_cancel="cancel" in grant.actions,can_reduce="reduce" in grant.actions,
+                    engine_loaded=matcher() is not None,can_control=control,can_reconcile=reconcile,
+                    can_increase=trading and control and "increase" in grant.actions,
+                    can_cancel=control and "cancel" in grant.actions,can_reduce=trading and "reduce" in grant.actions,
                     host_target=grant.reference if grant.host_intervention else None,
                     progress=progress(db,subject.wallet,entries,fills),
                     writer=not stopped and generation==grant.generation==peer.generation,
                     control=revision,generation=generation,paused=paused,stopped=stopped,maximum=grant.maximum,
                     committed=stamp(used),remaining=stamp(max(D(0),D(grant.maximum)-used)),
-                    permitted=peer.controls(subject) and peer.owns(grant),strategies=grant.strategies,
+                    strategies=grant.strategies,
                     orders=results,last_control=controls[0] if controls else None,through=through)
 
 
 def preview(peer,request):
     validate_mode()
+    require(matcher() is not None, "Execution engine unavailable")
     subject = request.subject
     private = facts(peer,subject)
     venue = Venue.model_validate(peer.opportunity(subject,request.draft))

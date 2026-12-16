@@ -114,6 +114,9 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(risk).toContainText("Live")
   await expect(risk).toContainText("2.777500 pUSD committed")
   await expect(risk).toContainText("1 unresolved")
+  await expect(risk).toContainText("Isolated engine loaded")
+  await expect(risk).toContainText("Writer verified")
+  await expect(risk).toContainText("Oldest unresolved request")
   for (const phone of [true, false]) {
     if (!phone) await page.setViewportSize({ width: 1280, height: 720 })
     await expect(original).toHaveCount(0)

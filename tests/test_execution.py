@@ -152,6 +152,45 @@ class Execution(TestCase):
         self.peer.venue = observation(self.peer,self.leader)
         return run.reserve(self.peer,self.subject,self.key,self.peer.venue)
 
+    def test_intervention_and_readback_must_be_available_before_exposure(self):
+        from unittest.mock import patch
+        p = Receiver()
+        self.addCleanup(self.cleanup,p)
+        s = prepare(p,self.drafts,rights=["increase"])
+        p.venue = observation(p,self.leader)
+        with self.assertRaisesRegex(run.Withheld,"[Rr]econciliation"):
+            identity = run.reserve(p,s,self.key,p.venue)
+            run.dispatch(p,s,identity)
+        self.assertEqual(p.admissions,[])
+        report = run.inspect(p,s,activity=True)
+        self.assertEqual((report.orders,report.can_reconcile,report.can_increase),([],False,False))
+
+        p,s = self.peer,self.subject
+        with patch.object(p,"controls",return_value=False):
+            with self.assertRaisesRegex(run.Withheld,"[Ii]ntervention"):
+                self.reserve()
+            self.assertFalse(run.inspect(p,s,activity=True).can_increase)
+        with patch.dict("sys.modules",{"polysia.shadow_match":None}):
+            with self.assertRaisesRegex(run.Withheld,"[Ee]ngine"):
+                self.reserve()
+            report = run.inspect(p,s,activity=True)
+            self.assertFalse(report.engine_loaded)
+            self.assertTrue(report.can_reconcile)
+            self.assertEqual(report.orders,[])
+        report = run.inspect(p,s,activity=True)
+        self.assertTrue(report.engine_loaded and report.can_increase)
+        identity = self.reserve()
+        # Receiver acquired the queue slot. Permission goes away before final admission.
+        with patch.object(p,"controls",side_effect=[True,False]) as controls:
+            with self.assertRaisesRegex(run.Withheld,"[Ii]ntervention"):
+                run.dispatch(p,s,identity)
+            self.assertEqual(controls.call_count,2)
+        self.assertEqual(p.admissions,[])
+        self.assertEqual(D(run.inspect(p,s)["committed"]),D(0))
+        identity = self.reserve()
+        self.assertEqual(run.dispatch(p,s,identity)["status"],"partial")
+        self.assertEqual(p.admissions,[identity])
+
     def test_same_revision_rehearsal_requires_separate_authority_and_original_costs(self):
         from fastapi.testclient import TestClient
         from polysia.web import application

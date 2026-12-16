@@ -148,11 +148,17 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
         <div className="grid min-w-0 gap-1">
           <h3>
             Live exercise ·{" "}
-            {data.stopped ? "Stopped" : data.paused ? "Paused" : "Separate test permission"}
+            {data.stopped
+              ? "Stopped"
+              : data.paused
+                ? "Paused"
+                : data.can_increase
+                  ? "Separate test permission"
+                  : "No new entry permission"}
           </h3>
           {!review && <WalletAddress address={data.wallet} />}
         </div>
-        {data.permitted && !data.stopped && (
+        {data.can_control && !data.stopped && (
           <div className="flex gap-2 flex-wrap">
             {!data.paused && (
               <Button
@@ -220,24 +226,25 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
             </Button>
           )}
         </div>
+        <div className="flex flex-wrap gap-x-4 text-caption text-muted-foreground">
+          <p>{data.engine_loaded ? "Isolated engine loaded" : "Engine unavailable"}</p>
+          <p>
+            {data.writer ? "Writer verified" : "Writer withheld"} · Generation {data.generation}
+          </p>
+          {data.progress.oldest && <p>Oldest unresolved request {utc(data.progress.oldest)}</p>}
+          <p>
+            {data.progress.latest
+              ? "Last verified order check " + utc(data.progress.latest)
+              : "No verified order check yet"}
+          </p>
+          {!data.can_reconcile && <p>Reconciliation requires separate permission.</p>}
+        </div>
         <div className="flex items-center flex-wrap gap-x-4 gap-y-1">
           <strong>{view.blocker ?? "Review each new entry separately"}</strong>
           {data.host_target && (
             <Collapsible>
               <CollapsibleTrigger>Operator recovery</CollapsibleTrigger>
               <CollapsibleContent className="grid gap-1">
-                <p>
-                  {data.writer ? "Writer verified" : "Writer withheld"} · Generation{" "}
-                  {data.generation}
-                </p>
-                {data.progress.oldest && (
-                  <p>Oldest unresolved request {utc(data.progress.oldest)}</p>
-                )}
-                <p>
-                  {data.progress.latest
-                    ? "Last verified order check " + utc(data.progress.latest)
-                    : "No verified order check yet"}
-                </p>
                 <p>The authorized host operator can check a lost reply and pause new entries.</p>
                 <p>
                   Exercise <bdi>{data.host_target}</bdi> · Control {data.control}
@@ -436,18 +443,15 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                       : "Check the account for late fills before releasing it."}
                   </p>
                 )}
-                {order.status === "reserved" &&
-                  order.side === "BUY" &&
-                  data.can_cancel &&
-                  data.permitted && (
-                    <Button
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => view.cancelEntry(order.operation)}
-                    >
-                      Cancel queued entry
-                    </Button>
-                  )}
+                {order.status === "reserved" && order.side === "BUY" && data.can_cancel && (
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => view.cancelEntry(order.operation)}
+                  >
+                    Cancel queued entry
+                  </Button>
+                )}
                 {!review && view.reducible(order) && (
                   <Button
                     variant="outline"
@@ -528,15 +532,17 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                     ))}
                   </CollapsibleContent>
                 </Collapsible>
-                {order.status !== "withheld" && order.status !== "reserved" && (
-                  <Button
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() => view.reconcile(order.operation)}
-                  >
-                    Reconcile original order
-                  </Button>
-                )}
+                {data.can_reconcile &&
+                  order.status !== "withheld" &&
+                  order.status !== "reserved" && (
+                    <Button
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => view.reconcile(order.operation)}
+                    >
+                      Reconcile original order
+                    </Button>
+                  )}
               </article>
             ))}
             <ExportReport

@@ -54,17 +54,23 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
       ? "Exercise stopped"
       : data.paused
         ? "New entries paused"
-        : !data.permitted
-          ? "Separate test permission required"
-          : !data.writer
-            ? "Current writer unavailable"
-            : data.orders.some((o) => o.status === "disputed" || o.status === "uncertain")
-              ? "Reconcile the original order before another buy"
-              : undefined
+        : !data.engine_loaded
+          ? "Engine unavailable. New orders blocked"
+          : !data.can_reconcile
+            ? "Reconciliation unavailable. Contact the host operator"
+            : !data.can_control
+              ? "Intervention unavailable. Contact the host operator"
+              : !data.can_increase
+                ? "New entry permission required"
+                : !data.writer
+                  ? "Current writer unavailable"
+                  : data.orders.some((o) => o.status === "disputed" || o.status === "uncertain")
+                    ? "Reconcile the original order before another buy"
+                    : undefined
   const reducible = (order: api.Activity["orders"][number]) =>
     data?.can_reduce &&
     data.writer &&
-    data.permitted &&
+    data.engine_loaded &&
     !data.stopped &&
     order.side === "BUY" &&
     order.status === "closed" &&

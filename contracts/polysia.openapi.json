@@ -547,6 +547,18 @@
             "title": "Can Cancel",
             "type": "boolean"
           },
+          "can_control": {
+            "title": "Can Control",
+            "type": "boolean"
+          },
+          "can_increase": {
+            "title": "Can Increase",
+            "type": "boolean"
+          },
+          "can_reconcile": {
+            "title": "Can Reconcile",
+            "type": "boolean"
+          },
           "can_reduce": {
             "title": "Can Reduce",
             "type": "boolean"
@@ -566,6 +578,10 @@
             "const": "pUSD",
             "title": "Currency",
             "type": "string"
+          },
+          "engine_loaded": {
+            "title": "Engine Loaded",
+            "type": "boolean"
           },
           "environment": {
             "const": "isolated",
@@ -624,10 +640,6 @@
           },
           "paused": {
             "title": "Paused",
-            "type": "boolean"
-          },
-          "permitted": {
-            "title": "Permitted",
             "type": "boolean"
           },
           "progress": {
@@ -701,7 +713,10 @@
           "generation",
           "paused",
           "stopped",
-          "permitted",
+          "engine_loaded",
+          "can_control",
+          "can_increase",
+          "can_reconcile",
           "maximum",
           "committed",
           "remaining",
