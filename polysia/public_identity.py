@@ -26,6 +26,8 @@ def market_facts(event):
 
 def outcome_key(item):
     key = condition_key(item.get("condition"))
+    if item.get("market") is not None and not same_condition(key,item["market"].get("condition")):
+        return None
     index = item.get("outcome_index")
     return (key,index) if key and type(index) is int and index in (0,1) else None
 
@@ -37,7 +39,7 @@ def compatible_outcome(event, holdings):
         return False
     for asset, prior in holdings:
         other = outcome_key(prior)
-        if (event["asset"]==asset) != (key==other):
+        if not other or (event["asset"]==asset) != (key==other):
             return False
     return True
 

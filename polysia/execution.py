@@ -391,7 +391,7 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
     entries, fills = usage(db,subject.wallet)
     others = [r for r in entries if prior is None or r[0]!=prior["order"]["id"]]
     require(compatible_outcome(event,((a["order"]["asset"],a["venue"]["signal"])
-            for *_,a in others)), "Ambiguous outcome identity")
+            for *_,a in others)), "Ambiguous outcome identity or conflicting market identity")
     for _,key,_,_,approval in others:
         if key==draft_id:
             require(not policy.same_action(approval["venue"]["signal"],event), "Source fill already claimed")

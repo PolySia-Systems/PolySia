@@ -500,6 +500,11 @@ class Execution(TestCase):
                 with self.assertRaises(run.Withheld):
                     run.reserve(p,s,draft["id"],offer("77",condition,index))
                 self.assertEqual(len(run.inspect(p,s)["orders"]),1)
+            conflicting = offer("77",market if same else different,1)
+            conflicting.signal.market.condition = different if same else market
+            with self.assertRaisesRegex(run.Withheld,"market identity"):
+                run.reserve(p,s,draft["id"],conflicting)
+            self.assertEqual(len(run.inspect(p,s)["orders"]),1)
             p.venue = offer("77",market if same else different,1)
             second = run.reserve(p,s,draft["id"],p.venue)
             if same:
