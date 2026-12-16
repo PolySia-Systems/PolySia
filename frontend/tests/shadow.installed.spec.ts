@@ -368,9 +368,13 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   await expect(page.getByText(/Available at export/)).toBeVisible()
   expect(await independentDownload(page, "period")).toEqual(attempting)
   served = attempting
+  const twoDays = (url: URL) =>
+    url.pathname === "/api/run-export" &&
+    url.searchParams.get("from") === "2026-12-13" &&
+    url.searchParams.get("through") === "2026-12-14"
   for (const field of ["gross_usd", "settled_cash_usd"]) {
     await page.route(
-      "**/api/run-export?*",
+      twoDays,
       async (route) => {
         const bad = await (
           await route.fetch({
@@ -385,7 +389,14 @@ test("retain verified cash and focus when evidence, dates or the connection fail
       { times: 1 }
     )
     await from.fill("2026-12-13")
+    // Both corruptions have the same diagnostic. Wait for this read before inspecting it.
+    const attempted = page.waitForResponse((response) => twoDays(new URL(response.url())))
     await button(field === "gross_usd" ? "Show period" : "Retry").click()
+    const delivered = await (await attempted).json()
+    expect(
+      delivered.journal.find((r: { kind: string }) => r.kind === "matched").evidence[field]
+    ).toBe("999.000000")
+    await expect(button("Refresh")).toBeEnabled()
     await expect(page.getByText(/period conflicts with the verified journal/)).toBeVisible()
     expect(await independentDownload(page, "period")).toEqual(served)
   }
