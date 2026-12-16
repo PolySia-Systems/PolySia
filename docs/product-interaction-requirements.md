@@ -16,6 +16,10 @@ From Builder open a linked Independent Shadow simulation. Keep the saved revisio
 
 For shared Shadow creation show monitoring and both entry permissions separately. Identify the first actual observation. Lead a partial execution with the filled and requested quantities and canceled remainder. Show the simulated cash effect, fees and remaining exposure even when the order ended canceled.
 
+### Account decision
+
+From Wallets distinguish the public watch from permission to read. Show simulated mode, trading wallet, available pUSD, remaining BUY cash, SELL units per asset and unresolved coverage together. An unavailable history leaves verified balances and positions visible. An identity conflict or lost access hides private facts. Offer the exact next action for a pending, paused, rejected or revoked connection. Inspect the same record on phone and desktop and return to it after an interrupted request. Keep open obligations visible as a risk after revocation.
+
 ### Required check
 
 Follow [control ownership](architecture.md#composable-ui-architecture). For every graphical change, exercise the registered destinations and affected decisions from normal entry on desktop and phone in Repository check. Verify readable visible labels, accessible names, current location, actual requests, effects, failure, uncertainty and recovery against independent fixtures. Reject hidden phone labels and false success. Check keyboard, touch, zoom, contrast, theme, narrow layouts and assistive feedback. Record [Q01 and A10](acceptance.md#block-03) separately for browser evidence, fresh independent review, newcomer understanding and owner visual approval.
