@@ -1,3 +1,4 @@
+import { useLayoutEffect } from "react"
 import { useActivity } from "../state/use-activity"
 import type { useAccount } from "../state/use-connections"
 import { Button } from "@/components/ui/button"
@@ -96,6 +97,13 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
   const view = useActivity(facts.activity)
   const { data, review, pending, busy, receipt, filter } = view
   const focus = useReviewFocus(view.prepare, view.close, "activity-title", view.expired)
+  const { actions } = focus
+  useLayoutEffect(() => {
+    if (review && actions.current) {
+      actions.current.focus({ preventScroll: true })
+      actions.current.scrollIntoView({ block: "center" })
+    }
+  }, [review, actions])
   if (!data)
     return (
       <p className="p-4">
@@ -121,14 +129,163 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
           onChange={view.choose}
         />
       </div>
+      <div className="grid gap-x-6 gap-y-1 border-y py-3 @min-[48rem]:grid-cols-[minmax(0,1fr)_auto] items-center">
+        <div className="grid min-w-0 gap-1">
+          <h3>
+            Live exercise ·{" "}
+            {data.stopped ? "Stopped" : data.paused ? "Paused" : "Separate test permission"}
+          </h3>
+          {!review && <WalletAddress address={data.wallet} />}
+        </div>
+        {data.permitted && !data.stopped && (
+          <div className="flex gap-2 flex-wrap">
+            {!data.paused && (
+              <Button
+                variant="outline"
+                disabled={view.protecting}
+                onClick={() => view.control("pause")}
+              >
+                Pause new entries
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              disabled={view.protecting}
+              onClick={() => view.control("stop")}
+            >
+              Stop this exercise
+            </Button>
+          </div>
+        )}
+        <p className="text-caption text-muted-foreground col-span-full">
+          Pause blocks new entries. Stop also ends this worker’s trading rights. Neither closes
+          positions. Check open orders.
+        </p>
+        {view.intervention &&
+          (view.protectedReceipt ? (
+            <p className="col-span-full" role="status">
+              Verified by account readback · {view.intervention.action}
+            </p>
+          ) : view.protecting ? (
+            <p className="col-span-full" role="status">
+              Checking {view.intervention.action}…
+            </p>
+          ) : (
+            <Alert>
+              {view.protectionRefused
+                ? "Control refused. Check current permission."
+                : "Control unconfirmed. Verify with the host operator."}{" "}
+              <bdi>{view.intervention.operation}</bdi>
+            </Alert>
+          ))}
+      </div>
       <div className="grid gap-5 @min-[56rem]:grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))]">
         {filter !== "shadow" && (
           <div className="grid content-start gap-3">
-            <h3>
-              Live exercise ·{" "}
-              {data.stopped ? "Stopped" : data.paused ? "Paused" : "Separate test permission"}
-            </h3>
-            <WalletAddress address={data.wallet} />
+            {pending &&
+              !receipt &&
+              (busy ? (
+                <p role="status">Checking {pending.action}…</p>
+              ) : (
+                <Alert>
+                  {view.rejected
+                    ? pending.action === "reconcile"
+                      ? "Reconciliation refused. The last verified amounts remain below. Check the original order again."
+                      : "Request refused. Check the current account and permission."
+                    : "Reply unconfirmed. Check the original request before acting again."}{" "}
+                  <bdi>{pending.operation}</bdi>
+                </Alert>
+              ))}
+            {pending && receipt && (
+              <p role="status">
+                {view.outcome
+                  ? (view.outcome.trace.admitted
+                      ? "Dispatch recorded · "
+                      : "No dispatch recorded · ") +
+                    (view.outcome.status === "uncertain"
+                      ? "Check the original order"
+                      : labels[view.outcome.status])
+                  : "Verified by account readback · " + pending.action}
+              </p>
+            )}
+            {view.expired && (
+              <Alert>Review expired. Check the saved revision and current permission.</Alert>
+            )}
+            {view.error && <Alert>{view.error.message}</Alert>}
+            {review ? (
+              <div
+                className="grid gap-2 p-3 scroll-mt-24 rounded-panel border border-primary text-sm"
+                role="region"
+                tabIndex={-1}
+                ref={focus.actions}
+                aria-label="Isolated order review"
+              >
+                <div className="grid gap-1">
+                  <h3>
+                    Live exercise · {review.name} r{review.revision}
+                  </h3>
+                  <WalletAddress address={review.subject.wallet} />
+                  <p>
+                    Asset <bdi>{review.asset}</bdi>
+                  </p>
+                </div>
+                <div className="grid gap-1 rounded-control bg-muted p-3 tabular-nums">
+                  <strong className="text-xl">
+                    {review.side === "SELL" ? (
+                      "Sell " + review.quantity + " shares"
+                    ) : (
+                      <>Maximum {review.amount} pUSD</>
+                    )}
+                  </strong>
+                  {review.side === "SELL" && <p>{review.exit_reason}</p>}
+                  <p>
+                    {review.side === "SELL" ? (
+                      "At least"
+                    ) : (
+                      <>Buy {review.quantity} shares at up to</>
+                    )}{" "}
+                    {review.limit} pUSD/share · Minimum {review.minimum} shares
+                  </p>
+                  <p>
+                    <span className="inline-block">Fee up to {review.fee_ceiling} pUSD</span>
+                    {" · "}
+                    <span className="inline-block">Available {review.available} pUSD</span>
+                  </p>
+                </div>
+                <p>Simulated cutoff {utc(review.expires_ms)}</p>
+                <Collapsible>
+                  <CollapsibleTrigger>Price and fee basis</CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <PriceEvidence order={review} />
+                  </CollapsibleContent>
+                </Collapsible>
+                <p>One immediate order. Partial fills are possible. Real trading stays disabled.</p>
+                <div className="grid gap-1 @min-[48rem]:grid-cols-[1fr_auto]">
+                  <Button onKeyDown={focus.onKeyDown} disabled={busy} onClick={view.submit}>
+                    {review.side === "SELL"
+                      ? "Confirm one isolated reduction"
+                      : "Confirm one isolated buy"}
+                  </Button>
+                  <Button onKeyDown={focus.onKeyDown} variant="ghost" onClick={focus.cancel}>
+                    Cancel review
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              !view.blocker &&
+              (!pending || receipt) &&
+              view.drafts.map((d) => (
+                <Button
+                  key={d.id}
+                  variant="outline"
+                  className="whitespace-normal h-auto"
+                  disabled={busy}
+                  onClick={(e) => focus.review(e.currentTarget, d)}
+                >
+                  Review isolated buy · {d.name} r{d.revision}
+                </Button>
+              ))
+            )}
             <div className="bg-muted p-4 rounded-xl grid gap-1 tabular-nums">
               <strong className="text-xl">{formatDecimal(data.committed)} pUSD committed</strong>
               <p>
@@ -159,9 +316,12 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                     <p>
                       Exercise <bdi>{data.host_target}</bdi> · Control {data.control}
                     </p>
-                    {(pending || data.last_control) && (
+                    {(view.intervention || pending || data.last_control) && (
                       <p>
-                        Request <bdi>{pending?.operation ?? data.last_control}</bdi>
+                        Request{" "}
+                        <bdi>
+                          {view.intervention?.operation ?? pending?.operation ?? data.last_control}
+                        </bdi>
                       </p>
                     )}
                     <p>
@@ -172,48 +332,6 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                 </Collapsible>
               )}
             </div>
-            {pending &&
-              !receipt &&
-              (busy ? (
-                <p role="status">Checking {pending.action}…</p>
-              ) : (
-                <Alert>
-                  {view.rejected
-                    ? pending.action === "reconcile"
-                      ? "Reconciliation refused. The last verified amounts remain below. Check the original order again."
-                      : "Request refused. Check the current account and permission."
-                    : "Reply unconfirmed. Check the original request before acting again."}{" "}
-                  <bdi>{pending.operation}</bdi>
-                </Alert>
-              ))}
-            {pending && receipt && (
-              <p role="status">
-                {view.outcome
-                  ? (view.outcome.trace.admitted
-                      ? "Dispatch recorded · "
-                      : "No dispatch recorded · ") +
-                    (view.outcome.status === "uncertain"
-                      ? "Check the original order"
-                      : labels[view.outcome.status])
-                  : "Verified by account readback · " + pending.action}
-              </p>
-            )}
-            {data.permitted && !data.stopped && (
-              <div className="flex gap-2 flex-wrap">
-                {!data.paused && (
-                  <Button variant="outline" disabled={busy} onClick={() => view.control("pause")}>
-                    Pause new entries
-                  </Button>
-                )}
-                <Button variant="outline" disabled={busy} onClick={() => view.control("stop")}>
-                  Stop this exercise
-                </Button>
-              </div>
-            )}
-            <p className="text-caption">
-              Pause blocks new entries for this wallet. Stop also prevents this worker from trading
-              again. Neither closes positions. Check outstanding orders while access is available.
-            </p>
             {data.orders.map((order) => (
               <article key={order.operation} className="grid gap-2 pt-3 border-t tabular-nums">
                 <h4 className="font-semibold">
@@ -356,64 +474,6 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                 )}
               </article>
             ))}
-            {view.expired && (
-              <Alert>Review expired. Check the saved revision and current permission.</Alert>
-            )}
-            {view.error && <Alert>{view.error.message}</Alert>}
-            {review ? (
-              <div
-                className="grid gap-2 p-4 rounded-control border"
-                role="region"
-                ref={focus.actions}
-                aria-label="Isolated order review"
-              >
-                <strong>
-                  Live exercise · {review.name} r{review.revision}
-                </strong>
-                <WalletAddress address={review.subject.wallet} />
-                <p>
-                  {review.side === "SELL" ? review.exit_reason : <>Maximum {review.amount} pUSD</>}{" "}
-                  · Fee up to {review.fee_ceiling} pUSD
-                </p>
-                <p>
-                  {review.side === "SELL" ? "Sell" : "Buy"} {review.quantity} shares at{" "}
-                  {review.side === "SELL" ? "least" : "up to"} {review.limit} · Minimum{" "}
-                  {review.minimum} shares
-                </p>
-                <p>
-                  Available {review.available} pUSD · Simulated cutoff {utc(review.expires_ms)}
-                </p>
-                <Collapsible>
-                  <CollapsibleTrigger>Price and fee basis</CollapsibleTrigger>
-                  <CollapsibleContent>
-                    <PriceEvidence order={review} />
-                  </CollapsibleContent>
-                </Collapsible>
-                <p>One immediate order. Partial fills are possible. Real trading stays disabled.</p>
-                <Button onKeyDown={focus.onKeyDown} disabled={busy} onClick={view.submit}>
-                  {review.side === "SELL"
-                    ? "Confirm one isolated reduction"
-                    : "Confirm one isolated buy"}
-                </Button>
-                <Button onKeyDown={focus.onKeyDown} variant="ghost" onClick={focus.cancel}>
-                  Cancel review
-                </Button>
-              </div>
-            ) : (
-              !view.blocker &&
-              (!pending || receipt) &&
-              view.drafts.map((d) => (
-                <Button
-                  key={d.id}
-                  variant="outline"
-                  className="whitespace-normal h-auto"
-                  disabled={busy}
-                  onClick={(e) => focus.review(e.currentTarget, d)}
-                >
-                  Review isolated buy · {d.name} r{d.revision}
-                </Button>
-              ))
-            )}
             <ExportReport
               label="isolated-decisions"
               title="Download isolated decisions"

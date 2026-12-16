@@ -31,6 +31,19 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   const activity = page.getByRole("region", { name: "Strategy activity" })
   const start = activity.getByRole("button", { name: /^Review isolated buy/ })
   const review = activity.getByRole("region", { name: "Isolated order review" })
+  const checkReview = async () => {
+    await expect(review).toBeFocused()
+    for (const target of [review, button("Pause new entries"), button("Stop this exercise")]) {
+      await expect(target).toBeInViewport({ ratio: 1 })
+      await expect(target).toBeEnabled()
+    }
+    await expect(review).toContainText("Asset 8090")
+    await expect(review).toContainText("Maximum 2.777500 pUSD")
+    await expect(review.getByRole("button", { name: "Confirm one isolated buy" })).toBeInViewport({
+      ratio: 1,
+    })
+    await expect(button("Cancel review")).toBeInViewport({ ratio: 1 })
+  }
   page.on("request", (r) => {
     if (r.url().endsWith("/api/account-command")) {
       const body = r.postDataJSON()
@@ -51,7 +64,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(activity).toContainText("0 pUSD committed")
   await expect(start).toContainText("Interval · Percentage of trader shares r1")
   await start.click()
-  await expect(review).toContainText("Maximum 2.777500 pUSD")
+  await checkReview()
   await button("Price and fee basis").click()
   await expect(review).toContainText("Executable ask 0.50 pUSD/share")
   await expect(review).toContainText("Taker rate 0.02")
@@ -61,7 +74,19 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(review).toHaveCount(0)
   expect(actions).toEqual(["cancel"])
   await start.click()
+  await checkReview()
+  // An unverifiable read cancels this quote. Recovery must not reopen it or send a command.
+  await page.route("**/api/account-activity", (route) => route.abort("connectionreset"), {
+    times: 1,
+  })
+  await button("Check activity").click()
+  await expect(page.getByText(/Isolated activity unverified/)).toBeVisible()
+  await expect(activity).toContainText("Review expired", { timeout: 10000 })
+  await expect(review).toHaveCount(0)
+  expect(actions).toEqual(["cancel"])
+  await start.click()
   await expect(review).toContainText("Buy 5.50 shares")
+  await checkReview()
   const lost = page.waitForResponse((r) => r.url().endsWith("/api/account-command"))
   await button("Confirm one isolated buy").click()
   expect((await lost).status()).toBe(503)
@@ -76,6 +101,8 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(comparison).toContainText("No profit comparison")
   for (const name of ["Shadow", "Live", "All"]) {
     await activity.getByRole("button", { name, exact: true }).click()
+    await expect(button("Pause new entries")).toBeEnabled()
+    await expect(button("Stop this exercise")).toBeEnabled()
     await expect(activity.getByText(/Delivery unknown/)).toHaveCount(name === "Shadow" ? 0 : 1)
   }
   expect(actions).toEqual(["cancel", "dispatch"])

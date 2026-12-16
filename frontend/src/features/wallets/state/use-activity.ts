@@ -1,3 +1,4 @@
+import { identical } from "@/platform/transport/values"
 import { exact } from "@/domain/strategy"
 import { useList } from "@/platform/workspace/shared-directory"
 import { useState } from "react"
@@ -21,12 +22,23 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
   const workspace = useQuery(workspaceQuery)
   const shared = useList()
   const data = records.error ? undefined : records.data
-  const [pending, setPending] = useState<api.Command>()
-  const [review, setReview] = useState<api.ProposedOrder>()
+  type Intervention = Extract<api.Command, { action: "pause" | "stop" }>
+  type OrderCommand = Exclude<api.Command, Intervention>
+  const [pending, setPending] = useState<OrderCommand>()
+  const [intervention, setIntervention] = useState<Intervention>()
+  const safety = useAction(api.command)
+  const [quoted, setQuote] = useState<{ order: api.ProposedOrder; failure: number }>()
+  const review = quoted?.order
+  const [expired, setExpired] = useState(false)
   const [filter, choose] = useState<"all" | "live" | "shadow">("all")
   const preview = useAction(api.preview)
   const effect = useAction(api.command)
-  const busy = effect.isPending || preview.isPending
+  const busy = effect.isPending || preview.isPending || safety.isPending
+  const protectedReceipt =
+    intervention &&
+    data &&
+    data.last_control === intervention.operation &&
+    data.control === intervention.control + 1
   const drafts = workspace.error
     ? []
     : (workspace.data?.drafts.filter((d) => data?.strategies[d.id] === d.terms_id) ?? [])
@@ -60,7 +72,11 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
     exact(order.remaining_shares) > 0n
   const current =
     review &&
+    quoted.failure === records.errorUpdatedAt &&
     data?.control === review.control &&
+    identical(review.subject, subject) &&
+    filter !== "shadow" &&
+    !safety.isPending &&
     (review.opening
       ? data.orders.some(
           (o) => o.operation === review.opening && o.terms_id === review.terms_id && reducible(o)
@@ -74,6 +90,10 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
             d.address === review.leader &&
             d.name === review.name
         ))
+  if (review && !current) {
+    setQuote(undefined)
+    setExpired(true)
+  }
   const outcome =
     pending && "review" in pending
       ? data?.orders.find(
@@ -93,14 +113,12 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
         ? data.orders.some(
             (o) => o.operation === pending.intent && o.cancelled_by === pending.operation
           )
-        : pending.action === "reconcile"
-          ? data.orders.some(
-              (o) => o.operation === pending.intent && o.last_recheck === pending.operation
-            )
-          : data.last_control === pending.operation && data.control === pending.control + 1)
-  async function send(command: api.Command) {
+        : data.orders.some(
+            (o) => o.operation === pending.intent && o.last_recheck === pending.operation
+          ))
+  async function send(command: OrderCommand) {
     if (busy) return
-    setReview(undefined)
+    setQuote(undefined)
     setPending(command)
     await effect.run(command)
     await records.refetch()
@@ -113,7 +131,11 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
     choose,
     busy,
     review: current ? review : undefined,
-    expired: !!review && !current,
+    expired,
+    intervention,
+    protectedReceipt,
+    protecting: safety.isPending,
+    protectionRefused: refused(safety.error),
     receipt,
     outcome,
     rejected: refused(effect.error),
@@ -121,7 +143,7 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
     drafts,
     shared: shared.error ? undefined : shared.data,
     shadow: workspace.error ? undefined : workspace.data?.linked_runs,
-    close: () => setReview(undefined),
+    close: () => setQuote(undefined),
     refresh: () => records.refetch(),
     error: preview.error,
     prepare: async (
@@ -129,7 +151,8 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
       opening?: string
     ) => {
       if (!subject || busy) return
-      setReview(undefined)
+      setQuote(undefined)
+      setExpired(false)
       preview.clear()
       const quote = await preview.run({
         subject,
@@ -139,7 +162,7 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
         revision: draft.revision,
         operation: crypto.randomUUID(),
       })
-      if (quote) setReview(quote)
+      if (quote) setQuote({ order: quote, failure: records.errorUpdatedAt })
     },
     submit: () => {
       if (!current || !review || !subject || (pending && !receipt)) return
@@ -156,9 +179,13 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
           : { action: "dispatch" as const }),
       })
     },
-    control: (action: "pause" | "stop") => {
-      if (subject && data)
-        void send({ subject, operation: crypto.randomUUID(), control: data.control, action })
+    control: async (action: "pause" | "stop") => {
+      if (!subject || !data || safety.isPending) return
+      const request = { subject, operation: crypto.randomUUID(), control: data.control, action }
+      setQuote(undefined)
+      setIntervention(request)
+      await safety.run(request)
+      await records.refetch()
     },
     cancelEntry: (intent: string) => {
       if (subject && data && !busy)
