@@ -974,6 +974,8 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
         fill = reply["fills"][0]
         fill.update(state="confirmed",balance_verified=True)
         run.reconcile(p,s,identity)
+        # Match the confirmed inventory, isolating the dispute as the only denial.
+        p.owned = fill["size"]
         for change in (dict(fills=[dict(fill,price="0.4900")]),dict(cumulative="0",fills=[])):
             p.orders_seen[identity] = reply | change
             with self.assertRaises(run.Withheld):
