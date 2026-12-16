@@ -1,5 +1,5 @@
 import { cashChange } from "@/domain/run"
-import { decisionLabel, memberLabel } from "../model/decision"
+import { decisionLabel, memberLabel, pairName } from "../model/decision"
 import { WalletAddress } from "@/financial/identity"
 import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
@@ -9,7 +9,7 @@ import { Exposure } from "./exposure"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
-import { ReadFailure } from "@/components/controls"
+import { ReadFailure, focusHeading, useReviewFocus } from "@/components/controls"
 import {
   reportCount,
   useJournalWindow,
@@ -35,11 +35,11 @@ const descriptions = {
     "Remove the inspected restore hold. Monitoring and member pauses need separate actions.",
   ],
   supervise: [
-    "Start supervised reading",
+    "Start monitoring",
     "Request readers for this account. Both members will be paused. Any unsent buy will be cancelled.",
   ],
   unsupervise: [
-    "Stop supervised reading",
+    "Stop monitoring",
     "Stop automatic public reading for both members, pause both and cancel an unsent buy. Pending sales and existing obligations remain.",
   ],
 }
@@ -100,6 +100,7 @@ export function Detail({
 }) {
   const controls = useCommands(run, steps, blocked)
   const { review, slots } = controls
+  const focus = useReviewFocus(controls.open, controls.close)
   const { config, state, shared_account_id: id } = run
   const forward = "supervised" in state
   const paused = state.restore_hold
@@ -118,7 +119,12 @@ export function Detail({
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div>
             <p className="text-primary mb-1">Shadow · One shared pool</p>
-            <h1>{forward ? "Shared Forward" : "Recorded Replay"}</h1>
+            <h1 ref={focusHeading} tabIndex={-1}>
+              {forward ? "Shared Forward" : "Recorded Replay"}{" "}
+              <span className="block text-base font-medium tracking-normal">
+                {pairName(config.members)}
+              </span>
+            </h1>
           </div>
           <Button variant="outline" disabled={controls.busy} onClick={refresh}>
             Refresh
@@ -180,9 +186,11 @@ export function Detail({
             <Button
               variant="outline"
               disabled={disabled || paused}
-              onClick={() => controls.open(state.supervised ? "unsupervise" : "supervise")}
+              onClick={(e) =>
+                focus.review(e.currentTarget, state.supervised ? "unsupervise" : "supervise")
+              }
             >
-              {state.supervised ? "Stop supervised reading" : "Start supervised reading"}
+              {descriptions[state.supervised ? "unsupervise" : "supervise"][0]}
             </Button>
           </div>
         )}
@@ -220,7 +228,11 @@ export function Detail({
       {paused && (
         <Alert>
           Inspect all commitments and controls before releasing this restore hold.
-          <Button variant="outline" disabled={disabled} onClick={() => controls.open("release")}>
+          <Button
+            variant="outline"
+            disabled={disabled}
+            onClick={(e) => focus.review(e.currentTarget, "release")}
+          >
             Release restore hold
           </Button>
         </Alert>
@@ -330,7 +342,7 @@ export function Detail({
         {Object.entries(config.members).map(([key, m]) => {
           const member = state.members[key]
           return (
-            <Card as="section" className="p-5 grid gap-2 min-w-0" key={key}>
+            <Card as="section" className="p-5 grid gap-2 min-w-0 content-start" key={key}>
               <h2>
                 {m.name} · <span className="text-primary">{label(key)}</span>
               </h2>
@@ -365,7 +377,9 @@ export function Detail({
                 aria-label={(member.paused ? "Resume " : "Pause ") + label(key).toLowerCase()}
                 aria-describedby={member.paused && run.resume_blocker ? "resume-" + key : undefined}
                 disabled={disabled || paused || (member.paused && !!run.resume_blocker)}
-                onClick={() => controls.open(member.paused ? "resume" : "pause", key)}
+                onClick={(e) =>
+                  focus.review(e.currentTarget, member.paused ? "resume" : "pause", key)
+                }
               >
                 {member.paused ? "Resume member" : "Pause member"}
               </Button>
@@ -374,8 +388,8 @@ export function Detail({
         })}
       </div>
       {review && (
-        <Card as="section" className="grid gap-2 p-4 ">
-          <h2>
+        <Card as="section" className="grid gap-2 p-4" onKeyDown={focus.onKeyDown}>
+          <h2 tabIndex={-1} ref={focusHeading}>
             {descriptions[review.action][0]} · {forward ? "Forward" : "Replay"}
           </h2>
           <p>Account {id}</p>
@@ -410,7 +424,7 @@ export function Detail({
             >
               Confirm change
             </Button>
-            <Button variant="ghost" onClick={controls.close}>
+            <Button variant="ghost" onClick={focus.cancel}>
               Cancel
             </Button>
           </div>

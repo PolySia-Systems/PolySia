@@ -16,7 +16,7 @@ import {
   type Interval,
 } from "@/financial/report"
 import { Button } from "@/components/ui/button"
-import { ReadFailure, Pages } from "@/components/controls"
+import { ReadFailure, Pages, focusHeading } from "@/components/controls"
 import { Input } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
 import { policies } from "@/domain/strategy"
@@ -203,7 +203,7 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
           <p className="text-sm text-muted-foreground mb-1">Independent Shadow · Simulation only</p>
-          <h1>
+          <h1 tabIndex={-1} ref={focusHeading}>
             {draft?.name ?? "Independent simulation"}{" "}
             {draft && (
               <span className="text-muted-foreground text-lg tracking-normal font-medium">

@@ -1,3 +1,4 @@
+import { focusHeading, useReviewFocus } from "@/components/controls"
 import { formatDecimal } from "@/financial/decimal"
 import { utc } from "@/platform/format/time"
 import { Card } from "@/components/ui/card"
@@ -8,8 +9,8 @@ import { useControls, type Run, type ControlActivity } from "../state/use-contro
 const labels = {
   pause: "Pause entries",
   resume: "Resume entries",
-  supervise: "Start supervised reading",
-  unsupervise: "Stop supervised reading",
+  supervise: "Start monitoring",
+  unsupervise: "Stop monitoring",
 }
 const effects = {
   pause:
@@ -32,6 +33,7 @@ export function Controls({
   activity: ControlActivity
 }) {
   const { review, slots, submit, current, open, close } = useControls(run, activity, blocked)
+  const focus = useReviewFocus(open, close)
   if (run.config.source !== "public") return null
   const { state, config } = run
   const held =
@@ -51,7 +53,7 @@ export function Controls({
             key={action}
             variant="outline"
             disabled={busy || (action === "resume" && !!held)}
-            onClick={() => open(action)}
+            onClick={(e) => focus.review(e.currentTarget, action)}
           >
             {labels[action]}
           </Button>
@@ -61,8 +63,8 @@ export function Controls({
         </span>
       </div>
       {review && (
-        <Card className="p-4 grid gap-3">
-          <strong>
+        <Card className="p-4 grid gap-3" onKeyDown={focus.onKeyDown}>
+          <strong tabIndex={-1} ref={focusHeading}>
             Independent Shadow · {config.draft?.name ?? config.leader}{" "}
             {config.draft && " · revision " + config.draft.revision}
           </strong>
@@ -90,7 +92,7 @@ export function Controls({
             >
               Confirm · {labels[review.action]}
             </Button>
-            <Button variant="ghost" onClick={close}>
+            <Button variant="ghost" onClick={focus.cancel}>
               Cancel
             </Button>
           </div>

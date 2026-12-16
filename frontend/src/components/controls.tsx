@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button"
 import { CircleAlert, ArrowLeft, ArrowRight } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
-import type { ReactNode } from "react"
+import { useRef, type ReactNode } from "react"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   Select,
@@ -11,6 +11,34 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+
+export function focusHeading(node: HTMLElement | null) {
+  node?.focus()
+}
+
+export function useReviewFocus<Args extends unknown[]>(
+  open: (...args: Args) => void,
+  close: () => void
+) {
+  const origin = useRef<HTMLElement | null>(null)
+  function cancel() {
+    const target = origin.current
+    close()
+    requestAnimationFrame(() => {
+      if (target?.isConnected) target.focus()
+    })
+  }
+  return {
+    review: (target: HTMLElement, ...args: Args) => {
+      origin.current = target
+      open(...args)
+    },
+    cancel,
+    onKeyDown: (event: React.KeyboardEvent) => {
+      if (event.key === "Escape") cancel()
+    },
+  }
+}
 
 type Choice<K extends string> = {
   className?: string

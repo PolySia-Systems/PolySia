@@ -1,3 +1,4 @@
+import { memberLabel, pairName } from "./model/decision"
 import { shortAddress } from "@/domain/wallet"
 import { utc } from "@/platform/format/time"
 import { Input } from "@/components/ui/input"
@@ -164,9 +165,7 @@ export default function Shared({
               >
                 <strong>
                   {row.mode === "joint_shadow_forward" ? "Forward" : "Replay"} ·{" "}
-                  {Object.values(row.members)
-                    .map((m) => m.name + " r" + m.revision)
-                    .join(" + ")}
+                  {pairName(row.members)}
                 </strong>
                 <span>
                   Shadow · {utc(row.start_ms)} ·{" "}
@@ -180,7 +179,7 @@ export default function Shared({
                 </span>
                 {Object.entries(row.members).map(([key, member]) => (
                   <span key={key}>
-                    <bdi>{shortAddress(member.leader)}</bdi> ·{" "}
+                    {memberLabel(key, row.members)} · <bdi>{shortAddress(member.leader)}</bdi> ·{" "}
                     {row.paused[key] ? "Entries paused" : "Entries allowed"}
                   </span>
                 ))}

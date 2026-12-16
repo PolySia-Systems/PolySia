@@ -29,7 +29,7 @@ async function checkDisconnect(page: Page, shared: boolean) {
   const endpoint = shared ? "/api/joint-report?" : "/api/run-export?"
   const control = page
     .getByRole("button", {
-      name: shared ? /^(Start supervised reading|Pause member .*)$/ : /^Pause entries$/,
+      name: shared ? /^(Start monitoring|Pause member .*)$/ : /^Pause entries$/,
     })
     .first()
   await expect(control).toBeEnabled()
@@ -56,6 +56,50 @@ async function checkDisconnect(page: Page, shared: boolean) {
   page.off("request", track)
   expect(traffic).toEqual(["GET"])
 }
+
+test("a partial purchase remains visible through resize and a canceled monitoring review", async ({
+  page,
+}) => {
+  const writes: string[] = []
+  page.on("request", (r) => {
+    if (r.method() === "POST") writes.push(r.url())
+  })
+  await page.goto("/?tool=shared")
+  const filter = page.getByLabel("Shared account ID")
+  await filter.fill("Breakwater")
+  const row = page.getByRole("button").filter({ hasText: "Breakwater" })
+  await expect(row).toContainText("Monitoring off")
+  await row.press("Enter")
+  await expect(page.getByRole("heading", { name: /Shared Forward.*Breakwater r1/ })).toBeFocused()
+  const fill = page.getByRole("heading", { name: "5 of 12.69 bought · 7.69 canceled" })
+  const trigger = page.getByRole("button", { name: "Start monitoring", exact: true })
+  for (const width of [1920, 1440, 1024, 390, 375, 320]) {
+    await page.setViewportSize({
+      width,
+      height: width === 1920 ? 1080 : width === 1024 ? 768 : 900,
+    })
+    await expect(fill).toBeVisible()
+    await expect(page.getByText("8.030500", { exact: true })).toBeVisible()
+    await expect(page.getByText("Both entries paused", { exact: true })).toBeVisible()
+    await expect(fill.locator("..")).toContainText("Cash change −1.9695 simulated USD")
+    await expect(fill.locator("..")).toContainText("5.00 shares held now")
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width
+    )
+  }
+  await trigger.press("Enter")
+  const review = page.getByRole("heading", { name: /Start monitoring/ })
+  await expect(review).toBeFocused()
+  await expect(review).toBeInViewport()
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await expect(review).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(trigger).toBeFocused()
+  await page.getByRole("button", { name: "Back to shared accounts" }).click()
+  await expect(filter).toHaveValue("Breakwater")
+  await expect(row).toBeFocused()
+  expect(writes).toEqual([])
+})
 
 test("saved work, frozen cash decision and both interrupted activations", async ({ page }) => {
   expect(process.env.POLYSIA_TEST_EFFECTS).toBe("1")
@@ -226,7 +270,7 @@ test("first read and restored controls require journal evidence before use", asy
   await button("Refresh").click()
   await expect(failure).toBeVisible()
   await expect(button("Resume entries")).toBeDisabled()
-  await expect(button("Start supervised reading")).toBeDisabled()
+  await expect(button("Start monitoring")).toBeDisabled()
   expect(await independentDownload(page, "lifetime")).toEqual(restored)
 })
 
@@ -1430,8 +1474,8 @@ test("competing controls distinguish a committed request from the later state", 
   await button("Open account").click()
   const resume = page.getByRole("button", { name: /^Resume member / }).first()
   await expect(resume).toBeDisabled()
-  await expect(resume).toHaveAccessibleDescription(/Start supervised reading/)
-  await button("Start supervised reading").click()
+  await expect(resume).toHaveAccessibleDescription(/Start monitoring/)
+  await button("Start monitoring").click()
   await expect(page.getByText(/2 readers needed.*1 of 2 in use/)).toBeVisible()
   await button("Confirm change").click()
   await refused.promise
@@ -1445,7 +1489,7 @@ test("competing controls distinguish a committed request from the later state", 
   await button("Review Shared control").click()
   await expect(button("Back to Operations")).toBeVisible()
   await expect(page.getByText(/Not enough reader slots/)).toBeVisible()
-  await expect(button("Start supervised reading")).toBeEnabled()
+  await expect(button("Start monitoring")).toBeEnabled()
   expect(await jointReport()).toEqual(before)
   expect(subscriptions).toBe(1)
   await button("Review Independent control").click()
@@ -1468,7 +1512,7 @@ test("competing controls distinguish a committed request from the later state", 
   await expect(page.getByText(/A later control is visible/)).toBeVisible()
   await expect(button("Resume entries")).toBeEnabled()
   variant = "missing"
-  await press("Stop supervised reading")
+  await press("Stop monitoring")
   await expect(page.getByText(/No snapshot in receipt/)).toBeVisible()
   const stopped = await snapshot()
   expect(stopped.state.supervised).toBe(false)
@@ -1490,7 +1534,7 @@ test("competing controls distinguish a committed request from the later state", 
   await tab.goto("/?tool=shared")
   await tab.getByLabel("Shared account ID").fill(joint)
   await sharedButton("Open account").click()
-  await expect(resumePeer).toHaveAccessibleDescription(/Start supervised reading/)
+  await expect(resumePeer).toHaveAccessibleDescription(/Start monitoring/)
   await monitor(true)
   await sharedButton("Refresh").click()
   await expect(resumePeer).toBeEnabled()
@@ -1502,11 +1546,11 @@ test("competing controls distinguish a committed request from the later state", 
   await expect(sharedButton("Confirm change")).toBeDisabled()
   await sharedButton("Cancel").click()
   await expect(resumePeer).toBeDisabled()
-  await expect(resumePeer).toHaveAccessibleDescription(/Start supervised reading/)
+  await expect(resumePeer).toHaveAccessibleDescription(/Start monitoring/)
   await tab.close()
   variant = "ok"
-  await press("Start supervised reading")
-  await expect(button("Stop supervised reading")).toBeEnabled()
+  await press("Start monitoring")
+  await expect(button("Stop monitoring")).toBeEnabled()
   await expect(button("Resume entries")).toBeEnabled()
   await press("Resume entries")
   await expect(button("Pause entries")).toBeEnabled()
@@ -1935,7 +1979,7 @@ test("Forward keeps open evidence while the ledger and control version advance",
   }
   await open(id)
   await expect(page.locator("main pre")).toHaveCount(0)
-  await button("Stop supervised reading").click()
+  await button("Stop monitoring").click()
   const confirm = button("Confirm change")
   await expect(confirm).toBeEnabled()
   const inspect = async () => {
