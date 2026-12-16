@@ -52,6 +52,8 @@ class Strategy(TestCase):
         self.assertEqual(target("mirror","11")[1],D("5.555000"))
         self.assertTrue(target("mirror","11")[2])
         self.assertTrue(target("mirror","9.005")[2])
+        for equivalent in ("9","9.0","9.000000"):
+            self.assertEqual(str(target("mirror",equivalent)[0]),"9.00")
         for invalid in ("0","100","-5","0.0000001","NaN",""):
             with self.assertRaises(ValueError):
                 CopySize(mode="percentage",percent=invalid)

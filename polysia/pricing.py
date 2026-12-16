@@ -140,6 +140,8 @@ def entry_target(sizing, cap, price, minimum, shares, available, *, rate=FEE_RAT
                 size = (size * fraction / 100).quantize(CENT, rounding=ROUND_DOWN)
             elif size % CENT:
                 return None, None, "leader quantity cannot be represented exactly"
+            else:
+                size = size.quantize(CENT)
         else:
             raise ValueError("Unknown copy size")
         debit = size * price + (size * price * rate).quantize(MICRO,rounding=ROUND_CEILING)

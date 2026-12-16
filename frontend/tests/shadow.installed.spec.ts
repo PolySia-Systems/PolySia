@@ -3053,3 +3053,128 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
   expect(writes.filter((p) => p !== "/api/preview" && p !== "/api/entry-example")).toEqual([])
   expect(await (await page.request.get("/api/workspace")).json()).toEqual(before)
 })
+
+test("installed copy rules follow the reviewed revision through a timed Replay", async ({
+  page,
+}) => {
+  test.setTimeout(120000)
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const choose = async (label: string, name: string) => {
+    await page.getByRole("combobox", { name: label, exact: true }).click()
+    await page.getByRole("option", { name, exact: true }).click()
+  }
+  const row = (id: string) => page.locator("#saved-drafts > div").filter({ hasText: id })
+  const cases = [
+    ["Percentage of trader shares", "11", "5.50", "2.777500", "0.027500"],
+    ["1:1 share target", "9", "9.00", "4.545000", "0.045000"],
+    ["Market minimum", "11", "5.00", "2.525000", "0.025000"],
+    ["Fixed amount", "9", "9.90", "4.999500", "0.049500"],
+  ]
+  const start = Date.UTC(2026, 11, 15, 6, 10)
+  const condition = "0x0164c30e431c93fd34dc10cf7879d25103000000000000000000000000000000"
+  for (const [mode, shares, size, debit, cost] of cases) {
+    await page.goto("/")
+    await button("Builder").click()
+    await row("550abb4a-116e-49b6-9f8b-b47e7987e921").getByText("Duplicate").click()
+    await page.getByLabel("Draft name").fill("Interval · " + mode)
+    await page.locator("#budget").fill("50")
+    await page.locator("#entry").fill("5")
+    await choose("Copy size", mode)
+    await button("Entry rules and protection").click()
+    await button("Customize this draft").click()
+    await choose("Entry timing", "Late · last 20%")
+    await expect(page.getByText(/^60 seconds · /)).toBeVisible()
+    if (mode === cases[0][0]) {
+      await page.getByRole("slider").first().press("ArrowLeft")
+      await expect(page.getByLabel("From %")).toHaveValue("79")
+      await page.getByLabel("From %").fill("80")
+    }
+    await button("Preview draft").click()
+    const saved = page.waitForResponse((r) => r.url().endsWith("/api/draft"))
+    await button("Save inactive draft").click()
+    const response = await saved
+    expect(response.ok()).toBe(true)
+    const key = response.request().postDataJSON().id
+    await expect(page.getByText(/Inactive draft saved/)).toBeVisible()
+    await page.reload()
+    await row(key).getByText("Reopen").click()
+    await expect(page.getByRole("combobox", { name: "Copy size" })).toContainText(mode)
+    await page.getByRole("button", { name: /^Entry rules and protection/ }).click()
+    await expect(page.getByLabel("From %")).toHaveValue("80")
+    await button("Preview draft").click()
+    await expect(page.getByText("From saved revision 1")).toBeVisible()
+    await row(key).getByText("Review for Live").click()
+    await expect(page.getByRole("region", { name: "Live review" })).toContainText(
+      "0 USD authorized"
+    )
+    await button("Back to saved drafts").click()
+    await button("Forward & Replay").click()
+    await button("Replay JSON").click()
+    await selectMembers(page, key, "78f23215-80e1-4ad3-9bc5-b17b5d994610")
+    await page.getByLabel("Shared cash").fill("50.00")
+    await page.getByLabel("Start · Unix milliseconds").fill(String(start))
+    const at = start + 240000
+    // Actual interval. Synthetic instrument, availability, execution and depth.
+    const buy = {
+      id: "buy",
+      leader: "0x" + "e03a".repeat(10),
+      asset: "8090",
+      condition,
+      side: "BUY",
+      outcome_index: 1,
+      source_ms: at,
+      received_ms: at + 5,
+      clock: "recorded",
+      price: "0.50",
+      shares,
+      market: {
+        condition,
+        cycle: "0610UTC",
+        revision: "7810021",
+        start_ms: start,
+        end_ms: start + 300000,
+        basis: "fixed",
+        verified: true,
+        status: "open",
+        known_ms: start,
+      },
+      book: {
+        ask: "0.50",
+        bid: "0.49",
+        tick: "0.001",
+        minimum: "5",
+        bid_size: "11",
+        ask_size: "11",
+        source_ms: at,
+        received_ms: at + 5,
+      },
+    }
+    await page.locator("textarea").fill(JSON.stringify([buy]))
+    await button("Review shared simulation").click()
+    const started = page.waitForResponse((r) => r.url().endsWith("/api/joint-start"))
+    await button("Start Replay").click()
+    const { shared_account_id: id } = await (await started).json()
+    await button("Open verified account").click()
+    for (let step = 0; step < 2; step++) {
+      const changed = page.waitForResponse((r) => r.url().endsWith("/api/joint-step"))
+      await button("Advance one step").click()
+      expect((await changed).ok()).toBe(true)
+      await expect(page.getByText(/Step .* verified ·/)).toBeVisible()
+    }
+    const read = async () =>
+      (await page.request.get("/api/joint-report?shared_account_id=" + id)).json()
+    const report = await read()
+    expect(report.config.members[key].revision).toBe(1)
+    expect(report.state.journal).toHaveLength(2)
+    const last = report.state.journal[1]
+    expect(last).toMatchObject({ kind: "matched", member: key })
+    expect(last.order.size).toBe(size)
+    expect(last.fee_usd).toBe(cost)
+    expect(BigInt(report.state.cash_usd.replace(".", "")) + BigInt(debit.replace(".", ""))).toBe(
+      50000000n
+    )
+    await page.reload()
+    await expect(page.getByText("Interval · " + mode, { exact: false }).first()).toBeVisible()
+    expect((await read()).state).toEqual(report.state)
+  }
+})
