@@ -129,6 +129,13 @@ class ControlReceipt(Receipt):
     restore_hold: bool
 
 
+class SubscriptionReceipt(ControlReceipt):
+    action: Literal["supervise", "unsupervise"]
+    member: None
+    supervised: bool
+    current: ForwardReport | None
+
+
 class ForwardReceipt(Receipt):
     current: ForwardReport | None
 
@@ -207,6 +214,7 @@ class ReviewedReplay(Replay):
 
 
 class FrozenReplay(Strict):
+    first_claim: tuple[Annotated[int, Field(ge=0)], Identifier | Literal[""]] | None
     start_ms: int
     source: Literal["recorded", "supplied"]
     events: ReplayTape
@@ -311,11 +319,11 @@ def subscription(body, enabled):
     return receipt(key, commit(joint_forward.subscribe, key, enabled, expected=body.version, receipt=True))
 
 
-@router.post("/joint-supervise", **operation("jointSupervise", "control", response_model=ControlReceipt))
+@router.post("/joint-supervise", **operation("jointSupervise", "control", response_model=SubscriptionReceipt))
 def supervise(body: Observed):
     return subscription(body, True)
 
 
-@router.post("/joint-unsupervise", **operation("jointUnsupervise", "control", response_model=ControlReceipt))
+@router.post("/joint-unsupervise", **operation("jointUnsupervise", "control", response_model=SubscriptionReceipt))
 def unsupervise(body: Observed):
     return subscription(body, False)

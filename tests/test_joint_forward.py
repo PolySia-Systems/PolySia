@@ -268,6 +268,7 @@ class Forward(unittest.TestCase):
                         self.assertEqual(sum(Decimal(l["shares"]) for l in lots),8)
                     elif scenario != "after return":
                         self.assertEqual(sum(Decimal(l["receivable_usd"]) for l in lots),8)
+                    self.assertIn("settlement", snap["resume_blocker"])
                     with self.assertRaisesRegex(ValueError,"settlement"):
                         joint.control(run,"resume",next(iter(state["members"])))
                     self.round(run,gen,"BUY")
@@ -487,19 +488,44 @@ class Forward(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "restore hold"):
             forward.subscribe(run,True)
         before = joint.report(run)
+        self.assertIn("restore hold", before["resume_blocker"])
         released = joint.control(run, "release", expected=before["version"])
         self.assertEqual((released["action"], released["member"], released["restore_hold"]), ("release", None, False))
-        self.assertEqual(released["version"], joint.report(run)["version"])
+        off = joint.report(run)
+        self.assertEqual(released["version"], off["version"])
+        self.assertIn("Start supervised reading", off["resume_blocker"])
+        member = next(iter(off["state"]["members"]))
+        with self.assertRaisesRegex(ValueError, "Start supervised reading"):
+            joint.control(run, "resume", member, expected=off["version"])
+        self.assertEqual(joint.report(run), off)
         for enabled in (True, True, False):
             version = joint.report(run)["version"]
             result = forward.subscribe(run, enabled, expected=version, receipt=True)
             after = joint.report(run)
+            self.assertEqual(after["resume_blocker"] is None, enabled)
             self.assertTrue(all(m["paused"] for m in after["state"]["members"].values()))
             self.assertEqual(result, dict(action="supervise" if enabled else "unsupervise", member=None,
                                           shared_account_id=str(run), reviewed_version=version, version=after["version"],
                                           outcome="committed" if version != after["version"] else "unchanged",
                                           paused={k: True for k in after["state"]["members"]},
                                           supervised=enabled, restore_hold=False))
+
+    def test_resume_limits_apply_to_both_review_and_commit(self):
+        run, _ = self.new()
+        member = next(iter(joint.report(run)["state"]["members"]))
+        joint.control(run, "pause", member)
+        for limit in ("capacity", "history"):
+            with foundation.connect() as db:
+                _, _, state = joint._read(db, run, lock=True)
+                state["capacity_reached"] = limit == "capacity"
+                if limit == "history":
+                    state["controls"] = state["controls"][-1:] * 128
+                joint._save(db, run, state)
+            before = joint.report(run)
+            self.assertIn(limit, before["resume_blocker"])
+            with self.assertRaisesRegex(ValueError, limit):
+                joint.control(run, "resume", member, expected=before["version"])
+            self.assertEqual(joint.report(run), before)
 
     def prepare_distinct_readers(self, *, shared_condition=False, shared_asset=False):
         run, gen = self.new((A,B))

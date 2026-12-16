@@ -623,10 +623,11 @@
         "shared_account_id": {"type": "string", "format": "uuid"},
         "version": {"$ref": "shadow-evidence.schema.json#/$defs/Digest"},
         "exposure": {"$ref": "polysia.openapi.json#/components/schemas/SharedExposure"},
+        "resume_blocker": {"type": ["string", "null"], "minLength": 1},
         "shared_spendable_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
         "reserved_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"}
       },
-      "required": ["shared_account_id", "version", "shared_spendable_usd", "reserved_usd", "exposure"]
+      "required": ["shared_account_id", "version", "shared_spendable_usd", "reserved_usd", "exposure", "resume_blocker"]
     }
   }
 }

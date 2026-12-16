@@ -19,7 +19,9 @@ async function selectMembers(page: Page, first: string, second: string) {
 async function checkDisconnect(page: Page, shared: boolean) {
   const endpoint = shared ? "/api/joint-report?" : "/api/run-export?"
   const control = page
-    .getByRole("button", { name: shared ? /^(Pause|Resume) member$/ : /^Pause entries$/ })
+    .getByRole("button", {
+      name: shared ? /^(Start supervised reading|Pause member)$/ : /^Pause entries$/,
+    })
     .first()
   await expect(control).toBeEnabled()
   const traffic: string[] = []
@@ -243,6 +245,22 @@ test("retain verified cash and focus when evidence, dates or the connection fail
   await page.route("**/api/run-export?*", (route) => route.fulfill({ json: served }), { times: 1 })
   await button("Show period").click()
   await expect(page.getByText("Showing the last verified period below.")).toBeVisible()
+  expect(await download("period")).toEqual(served)
+  await page.route(
+    "**/api/run-export?*",
+    async (route) => {
+      const response = await route.fetch({
+        headers: { ...route.request().headers(), connection: "close" },
+        maxRetries: 0,
+      })
+      const bad = await response.json()
+      bad.period.activity.fees_usd = bad.period.modeled_fees_usd = "1.00"
+      await route.fulfill({ json: bad })
+    },
+    { times: 1 }
+  )
+  await button("Retry").click()
+  await expect(page.getByText(/period totals do not match/)).toBeVisible()
   expect(await download("period")).toEqual(served)
   await button("Retry").click()
   await expect(page.getByText(/Opening cash 0.*Closing cash 6.00/)).toBeVisible()
@@ -617,6 +635,7 @@ test("interrupted watch changes and re-add retain independent records", async ({
 test("each leader retains ref-8 in Forward and Replay decisions, matches and exports", async ({
   page,
 }) => {
+  test.setTimeout(80000)
   const button = (name: string) => page.getByRole("button", { name, exact: true })
   const exported = async (label: string) => {
     const download = page.waitForEvent("download")
@@ -754,6 +773,32 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
     await button("Show period").click()
     await expect(page.getByText(/Showing the last verified period below/)).toBeVisible()
     expect(await exported("period")).toEqual(saved)
+    const extended = await (
+      await page.request.get("/api/joint-period", {
+        params: { ...params, ...dates, from: "2026-12-12" },
+      })
+    ).json()
+    expect(extended.period.activity.fees_usd).toBe("0.040000")
+    for (const change of ["fees", "member", "closing", "spendable"]) {
+      const bad = structuredClone(extended)
+      if (change === "fees") bad.period.activity.fees_usd = "0.000000"
+      if (change === "member")
+        bad.period.activity.members[Object.keys(report.config.members)[0]].fees_usd = "0.000000"
+      if (change === "closing") bad.period.closing.cash_usd = "0"
+      if (change === "spendable") bad.period.closing.spendable_usd = "0"
+      await page.route("**/api/joint-period?*", (route) => route.fulfill({ json: bad }), {
+        times: 1,
+      })
+      const read = page.waitForResponse((r) => r.url().includes("joint-period?"))
+      await button("Retry").click()
+      await read
+      await expect(page.getByText(/Showing the last verified period below/)).toBeVisible()
+      await expect(page.getByText(/Fees 0.040000 simulated USD/)).toBeVisible()
+      expect(await exported("period")).toEqual(saved)
+    }
+    await button("Retry").click()
+    await expect(page.getByText(/Showing the last verified period below/)).toHaveCount(0)
+    await expect(page.getByRole("heading", { name: /2026-12-12 through 2026-12-13/ })).toBeVisible()
     expect(saved.period.decisions.map((d: { asset: string }) => d.asset)).toEqual([
       "8020",
       "8020",
@@ -992,6 +1037,9 @@ test("competing controls distinguish a committed request from the later state", 
   await button("Forward & Replay").click()
   await page.getByLabel("Shared account ID").fill(joint)
   await button("Open account").click()
+  const resume = button("Resume member").first()
+  await expect(resume).toBeDisabled()
+  await expect(resume).toHaveAccessibleDescription(/Start supervised reading/)
   await button("Start supervised reading").click()
   await expect(page.getByText(/2 readers needed.*1 of 2 in use/)).toBeVisible()
   await button("Confirm change").click()
@@ -1034,6 +1082,37 @@ test("competing controls distinguish a committed request from the later state", 
   const stopped = await snapshot()
   expect(stopped.state.supervised).toBe(false)
   expect(stopped.state.paused).toBe(true)
+  const monitor = async (enable: boolean) => {
+    const current = await jointReport()
+    const result = await request.post("/api/joint-" + (enable ? "supervise" : "unsupervise"), {
+      headers,
+      data: { shared_account_id: joint, version: current.version },
+    })
+    expect(result.status()).toBe(200)
+    const receipt = await result.json()
+    expect(receipt.supervised).toBe(enable)
+    expect(receipt.current).toEqual(await jointReport())
+  }
+  const tab = await page.context().newPage()
+  const sharedButton = (name: string) => tab.getByRole("button", { name, exact: true })
+  const resumePeer = sharedButton("Resume member").first()
+  await tab.goto("/?tool=shared")
+  await tab.getByLabel("Shared account ID").fill(joint)
+  await sharedButton("Open account").click()
+  await expect(resumePeer).toHaveAccessibleDescription(/Start supervised reading/)
+  await monitor(true)
+  await sharedButton("Refresh").click()
+  await expect(resumePeer).toBeEnabled()
+  await resumePeer.click()
+  await expect(sharedButton("Confirm change")).toBeEnabled()
+  await monitor(false)
+  await sharedButton("Refresh").click()
+  await expect(tab.getByText(/Controls changed/)).toBeVisible()
+  await expect(sharedButton("Confirm change")).toBeDisabled()
+  await sharedButton("Cancel").click()
+  await expect(resumePeer).toBeDisabled()
+  await expect(resumePeer).toHaveAccessibleDescription(/Start supervised reading/)
+  await tab.close()
   variant = "ok"
   await press("Start supervised reading")
   await expect(button("Stop supervised reading")).toBeEnabled()
@@ -1372,6 +1451,7 @@ test("Forward keeps open evidence while the ledger and control version advance",
     const data = structuredClone(base)
     data.version = String(count).padStart(64, "0")
     data.state.supervised = true
+    data.resume_blocker = null
     const rows = data.state.journal
     const { member, booked_ms } = rows[0]
     for (let i = 5; i <= count; i++)
@@ -1592,4 +1672,107 @@ test("interrupted dispatch preserves one start, one decision and attributable co
   const final = await snapshot()
   expect(final.state.journal.filter((r: { step_id?: string }) => r.step_id)).toHaveLength(1)
   expect(final.state.pending).toBeNull()
+})
+
+test("a reviewed proposal belongs to the first claim and a competing pause fences a lost step", async ({
+  page,
+}) => {
+  test.setTimeout(80000)
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  await page.goto("/?tool=shared")
+  const headers = { origin: new URL(page.url()).origin, connection: "close" }
+  const read = async (id: string) =>
+    (
+      await page.request.get("/api/joint-report", {
+        params: { shared_account_id: id },
+        headers,
+      })
+    ).json()
+  const original = await read("9a0a9c11-30ba-426f-8fd9-2424b6c50002")
+  const [[index, first], [, second]] = original.config.schedule
+  await button("Replay JSON").click()
+  await selectMembers(page, first, second)
+  await page.getByLabel("Shared cash").fill("10.00")
+  await page.getByLabel("Start · Unix milliseconds").fill(String(original.request.start_ms))
+  await page.locator("textarea").fill(JSON.stringify(original.request.events))
+  for (const change of ["later", "missing"]) {
+    await page.route(
+      "**/api/joint-review",
+      async (route) => {
+        const result = await route.fetch({
+          headers: { ...route.request().headers(), ...headers },
+          maxRetries: 0,
+        })
+        expect(result.status()).toBe(200)
+        const json = await result.json()
+        expect(json.replay.first_claim).toEqual([index, first])
+        const [group] = json.exposure.events
+        const [a, b] = group.outcomes
+        expect([a.asset, a.proposed_member, b.asset]).toEqual(["8020", first, "8021"])
+        if (change === "later") {
+          b.proposed_member = second
+          b.proposed_usd = a.proposed_usd
+        } else group.proposed_usd = "0"
+        a.proposed_member = null
+        a.proposed_usd = "0"
+        await route.fulfill({ json })
+      },
+      { times: 1 }
+    )
+    const response = page.waitForResponse((r) => r.url().endsWith("/api/joint-review"))
+    await button("Review shared simulation").click()
+    await response
+    await expect(page.getByText(/account, revision or evidence did not match/)).toBeVisible()
+    await expect(button("Start Replay")).toHaveCount(0)
+  }
+  await button("Review shared simulation").click()
+  await expect(page.getByText(/Next possible entry/)).toContainText("2.02")
+  const started = page.waitForResponse((r) => r.url().endsWith("/api/joint-start"))
+  await button("Start Replay").click()
+  const { shared_account_id: id } = await (await started).json()
+  await button("Open verified account").click()
+  const originalRun = await read(id)
+  expect(originalRun.config.schedule).toEqual(original.config.schedule)
+  const writes: string[] = []
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/joint-step")) writes.push(r.postDataJSON().step_id)
+  })
+  await page.route("**/api/joint-step", (route) => route.abort("connectionreset"), { times: 1 })
+  const lost = page.waitForRequest((r) => r.url().endsWith("/api/joint-step"))
+  await button("Advance one step").click()
+  const command = (await lost).postDataJSON()
+  await expect(button("Retry identical step")).toBeEnabled()
+  const peer = await page.context().newPage()
+  const pause = await peer.request.post("/api/joint-pause", {
+    headers,
+    data: { shared_account_id: id, member: first, version: command.version },
+  })
+  expect(pause.status()).toBe(200)
+  await peer.close()
+  for (let n = 0; n < 2; n++) {
+    await button("Check same step").click()
+    await expect(button("Use current Replay")).toBeEnabled()
+    await expect(page.getByText("Step " + command.step_id, { exact: true })).toBeVisible()
+    await expect(button("Retry identical step")).toHaveCount(0)
+    if (!n) {
+      await button("Back to shared accounts").click()
+      await page.getByLabel("Shared account ID").fill(id)
+      await button("Open account").click()
+    }
+  }
+  expect(writes).toEqual([command.step_id])
+  const delayed = await page.request.post("/api/joint-step", { headers, data: command })
+  expect((await delayed.json()).outcome).toBe("refused")
+  expect((await read(id)).state.journal).toEqual([])
+  await button("Use current Replay").click()
+  await expect(page.getByText(/remains unattributed/)).toBeVisible()
+  expect(writes).toHaveLength(1)
+  await button("Advance one step").click()
+  await expect(page.getByText(/Step .* verified ·/)).toBeVisible()
+  const after = await read(id)
+  expect(after.state.journal).toHaveLength(1)
+  expect(after.state.journal[0].step_id).toBe(writes[1])
+  expect(writes[1]).not.toBe(command.step_id)
+  expect(after.state.pending).toBeNull()
+  expect(after.state.cash_usd).toBe(originalRun.state.cash_usd)
 })

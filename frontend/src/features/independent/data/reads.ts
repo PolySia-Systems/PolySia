@@ -1,5 +1,5 @@
 import { runs, runExport } from "@/generated/api/sdk.gen"
-import { utcBounds } from "@/domain/interval"
+import { consistentCash, consistentFlows, utcBounds } from "@/domain/interval"
 import { verifiedRun } from "@/domain/run"
 import { exact } from "@/domain/strategy"
 import { identical } from "@/platform/transport/values"
@@ -61,6 +61,29 @@ export async function report(
 ): Promise<RunExportResponse> {
   const result = (await runExport({ ...policy(signal), query: { run, ...dates } })).data
   const snapshot = "period" in result ? result.snapshot_at_export : result
+  if ("period" in result) {
+    const { opening, closing, activity } = result.period
+    if (
+      !!closing !== !!activity ||
+      (activity &&
+        (!opening ||
+          !closing ||
+          !consistentFlows(opening, closing, activity) ||
+          exact(closing.allocated_usd) - exact(opening.allocated_usd) !==
+            exact(activity.allocated_usd) ||
+          !consistentCash(opening, opening.cash_usd, opening.allocated_usd) ||
+          !consistentCash(closing, closing.cash_usd, closing.allocated_usd) ||
+          exact(closing.cash_usd) - exact(opening.cash_usd) !==
+            (activity.cash_usd.startsWith("-")
+              ? -exact(activity.cash_usd.slice(1))
+              : exact(activity.cash_usd)) ||
+          result.journal.reduce(
+            (sum, row) => (row.kind === "matched" ? sum + exact(row.evidence.fee_usd) : sum),
+            0n
+          ) !== exact(activity.fees_usd)))
+    )
+      throw new ReadError("The period totals do not match the recorded activity.")
+  }
   const last = result.journal.findLast(
     (row) => row.kind !== "observed" && row.kind !== "public_poll"
   )

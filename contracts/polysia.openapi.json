@@ -1846,6 +1846,37 @@
           "events": {
             "$ref": "#/components/schemas/ReplayTape"
           },
+          "first_claim": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "minimum": 0.0,
+                    "type": "integer"
+                  },
+                  {
+                    "anyOf": [
+                      {
+                        "format": "uuid",
+                        "type": "string"
+                      },
+                      {
+                        "const": "",
+                        "type": "string"
+                      }
+                    ]
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Claim"
+          },
           "source": {
             "enum": [
               "recorded",
@@ -1860,6 +1891,7 @@
           }
         },
         "required": [
+          "first_claim",
           "start_ms",
           "source",
           "events"
@@ -5675,6 +5707,91 @@
         "title": "StepReceipt",
         "type": "object"
       },
+      "SubscriptionReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "supervise",
+              "unsupervise"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "joint-forward-v1.schema.json"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current"
+          },
+          "member": {
+            "title": "Member",
+            "type": "null"
+          },
+          "outcome": {
+            "enum": [
+              "committed",
+              "unchanged"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "paused": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "maxProperties": 2,
+            "minProperties": 2,
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Paused",
+            "type": "object"
+          },
+          "restore_hold": {
+            "title": "Restore Hold",
+            "type": "boolean"
+          },
+          "reviewed_version": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Reviewed Version",
+            "type": "string"
+          },
+          "shared_account_id": {
+            "format": "uuid",
+            "title": "Shared Account Id",
+            "type": "string"
+          },
+          "supervised": {
+            "title": "Supervised",
+            "type": "boolean"
+          },
+          "version": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shared_account_id",
+          "outcome",
+          "current",
+          "action",
+          "member",
+          "reviewed_version",
+          "version",
+          "paused",
+          "supervised",
+          "restore_hold"
+        ],
+        "title": "SubscriptionReceipt",
+        "type": "object"
+      },
       "Summary": {
         "additionalProperties": false,
         "properties": {
@@ -7859,7 +7976,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ControlReceipt"
+                  "$ref": "#/components/schemas/SubscriptionReceipt"
                 }
               }
             },
@@ -7934,7 +8051,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ControlReceipt"
+                  "$ref": "#/components/schemas/SubscriptionReceipt"
                 }
               }
             },

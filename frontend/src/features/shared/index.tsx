@@ -19,8 +19,16 @@ import {
 import { Start } from "./ui/start"
 import { Detail } from "./ui/detail"
 
-function Account({ id, steps }: { id: string; steps: Steps }) {
-  const query = useAccount(id)
+function Account({
+  id,
+  steps,
+  verifiedStart,
+}: {
+  id: string
+  steps: Steps
+  verifiedStart: boolean
+}) {
+  const query = useAccount(id, verifiedStart)
   const offline = useReportOffline() || query.isPaused
   return (
     <>
@@ -99,7 +107,7 @@ export default function Shared({
           <Button variant="ghost" className="mb-4" onClick={back}>
             Back to {origin ?? "shared accounts"}
           </Button>
-          <Account key={id} id={id} steps={steps} />
+          <Account key={id} id={id} steps={steps} verifiedStart={state.found === id} />
         </>
       )}
       <div hidden={!!id}>

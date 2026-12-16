@@ -108,10 +108,11 @@ export function useStart(active: boolean) {
   }
 }
 export type StartState = ReturnType<typeof useStart>
-export function useAccount(id: string) {
+export function useAccount(id: string, verifiedStart: boolean) {
   return useQuery<api.Account>({
     queryKey: ["jointReport", id],
-    staleTime: 3000,
+    // Only the just-verified start supplies the first read. Reopening other accounts revalidates controls.
+    staleTime: verifiedStart ? 3000 : 0,
     queryFn: ({ signal }) => api.account(id, signal),
     retry: false,
     refetchOnWindowFocus: "always",
@@ -133,13 +134,17 @@ export function usePeriod(run: api.Account, dates?: { from: string; through: str
   return { query, data: useVerifiedReport(id, query.data) }
 }
 export function useStepHistory() {
-  const [unconfirmed, set] = useState<Record<string, api.Step & { retryable?: boolean }>>({})
+  type Pending = api.Step & { snapshot: string; retryable: boolean; supersededAt?: string }
+  const [unconfirmed, set] = useState<Record<string, Pending>>({})
   useProtect(Object.keys(unconfirmed).length > 0)
   return {
     activity: useControlActivity(),
     unconfirmed,
-    retain: (step: api.Step, retryable = false) =>
-      set((old) => ({ ...old, [step.shared_account_id]: { ...step, retryable } })),
+    retain: (step: api.Step, snapshot: string, retryable = false, supersededAt?: string) =>
+      set((old) => ({
+        ...old,
+        [step.shared_account_id]: { ...step, snapshot, retryable, supersededAt },
+      })),
     settle: (step: api.Step) =>
       set((old) => {
         if (old[step.shared_account_id]?.step_id !== step.step_id) return old
@@ -168,7 +173,12 @@ export function useCommands(run: api.Account, steps: Steps, blocked: boolean) {
     return data
   }
   const commit = useAction(async (input: Action) => {
-    if (run.version !== input.version) return
+    if (
+      blocked ||
+      run.version !== input.version ||
+      (input.action === "resume" && run.resume_blocker)
+    )
+      return
     set(undefined)
     show("")
     const finish = steps.activity.begin(
@@ -222,7 +232,8 @@ export function useCommands(run: api.Account, steps: Steps, blocked: boolean) {
           version: run.version,
           step_id: crypto.randomUUID(),
         }
-    steps.retain(command)
+    const snapshot = pending?.snapshot ?? run.config.snapshot_sha256
+    steps.retain(command, snapshot)
     show(mode === "check" ? "Checking journal…" : "Waiting for one decision…")
     let receipt
     if (mode !== "check") {
@@ -239,27 +250,32 @@ export function useCommands(run: api.Account, steps: Steps, blocked: boolean) {
     }
     try {
       const data = await inspect()
-      const rows = data.state.journal.filter(
-        (r) =>
-          "step_id" in r && r.step_id === command.step_id && r.expected_version === command.version
-      )
-      if (rows.length === 1 && (!receipt || receipt.decision === rows[0].kind)) {
+      if (!("schedule" in data.config) || data.config.snapshot_sha256 !== snapshot)
+        return show("The frozen Replay changed. Check the original account and step.")
+      const rows = data.state.journal.filter((r) => "step_id" in r && r.step_id === command.step_id)
+      if (
+        rows.length === 1 &&
+        "expected_version" in rows[0] &&
+        rows[0].expected_version === command.version &&
+        (!receipt || receipt.decision === rows[0].kind)
+      ) {
         steps.settle(command)
         show("Step " + command.step_id + " verified · " + rows[0].kind.replaceAll("_", " "))
         return
       }
-      if (receipt?.outcome === "unchanged" && data.finished) {
+      if (!rows.length && receipt?.outcome === "unchanged" && data.finished) {
         steps.settle(command)
         show("Replay finished. No additional decision.")
         return
       }
-      if (
-        !receipt &&
-        data.version === command.version &&
-        !data.finished &&
-        !data.state.journal.some((r) => "step_id" in r && r.step_id === command.step_id)
-      ) {
-        steps.retain(command, true)
+      if (!receipt && !rows.length && data.version !== command.version) {
+        // Replay checks the prior step ID and version under lock before posting.
+        steps.retain(command, snapshot, false, data.version)
+        show("")
+        return
+      }
+      if (!receipt && !rows.length && !data.finished) {
+        steps.retain(command, snapshot, true)
         show(
           "Step not found yet. The original request could still arrive. Check again or resend this step."
         )
@@ -279,6 +295,13 @@ export function useCommands(run: api.Account, steps: Steps, blocked: boolean) {
     message,
     current,
     pending,
+    acknowledge:
+      pending?.supersededAt === run.version && pending.snapshot === run.config.snapshot_sha256
+        ? () => {
+            steps.settle(pending)
+            show("Step " + pending.step_id + " remains unattributed. No new step was sent.")
+          }
+        : undefined,
     busy: (!!current && !current.result) || commit.isPending || step.isPending,
     open: (action: api.Control, member?: string) => set({ action, member, version: run.version }),
     close: () => set(undefined),

@@ -138,11 +138,13 @@ export function Detail({
                 ? state.supervised
                   ? "Monitoring enabled"
                   : "Monitoring off"
-                : run.finished
-                  ? "Replay finished"
-                  : state.pending
-                    ? "Match pending"
-                    : "Ready for one step"}
+                : controls.pending
+                  ? "Check interrupted step"
+                  : run.finished
+                    ? "Replay finished"
+                    : state.pending
+                      ? "Match pending"
+                      : "Ready for one step"}
           </h2>
           <p>
             {forward
@@ -236,7 +238,21 @@ export function Detail({
               <Button disabled={controls.busy} onClick={() => controls.step.run("check")}>
                 Check same step
               </Button>
-              {controls.pending.retryable && (
+              {controls.acknowledge && (
+                <Alert>
+                  This Replay changed. The step is absent from the current journal and its old
+                  version cannot advance this account. Its original outcome is unknown. Review the
+                  current decisions before continuing.
+                  <Button
+                    disabled={blocked || controls.busy}
+                    variant="outline"
+                    onClick={controls.acknowledge}
+                  >
+                    Use current Replay
+                  </Button>
+                </Alert>
+              )}
+              {controls.pending.retryable && controls.pending.version === run.version && (
                 <Button
                   disabled={
                     controls.busy ||
@@ -300,9 +316,13 @@ export function Detail({
                   <ExactEvidence value={lot} title="Payout and settlement evidence" />
                 </div>
               ))}
+              {member.paused && run.resume_blocker && (
+                <p id={"resume-" + key}>{run.resume_blocker}</p>
+              )}
               <Button
                 variant="outline"
-                disabled={disabled || paused}
+                aria-describedby={member.paused && run.resume_blocker ? "resume-" + key : undefined}
+                disabled={disabled || paused || (member.paused && !!run.resume_blocker)}
                 onClick={() => controls.open(member.paused ? "resume" : "pause", key)}
               >
                 {member.paused ? "Resume member" : "Pause member"}
@@ -337,7 +357,12 @@ export function Detail({
           )}
           <div className="flex gap-2">
             <Button
-              disabled={blocked || review.version !== run.version || controls.busy}
+              disabled={
+                blocked ||
+                review.version !== run.version ||
+                controls.busy ||
+                (review.action === "resume" && !!run.resume_blocker)
+              }
               onClick={() => controls.commit.run(review)}
             >
               Confirm change

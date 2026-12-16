@@ -70,6 +70,7 @@ def check_start(db, run, mode, request, members, review, *, existing=None):
                     existing=bool(existing), exposure=joint_exposure.exposure(request, config, state),
                     cash=request["starting_cash_usd"], asset_cap_usd=request.get("asset_cap_usd"),
                     replay=(dict(start_ms=request["start_ms"], events=request["events"],
+                                 first_claim=tuple(config["schedule"][0]) if config["schedule"] else None,
                                  source="recorded" if "recorded" in request else "supplied")
                             if "events" in request else None),
                     leaders=len({m["leader"] for m in members.values()}))
@@ -174,6 +175,22 @@ def _save(db, run, state):
     db.execute("UPDATE shadow_shared_accounts SET state=%s WHERE id=%s", (Jsonb(state), run))
 
 
+def resume_blocker(config, state):
+    """Use the same prerequisite in the report and under the control lock."""
+    if state.get("disputes"):
+        return "Shared entries are held by unresolved settlement evidence."
+    if config["mode"] == "joint_shadow_forward":
+        if state["restore_hold"]:
+            return "Inspect and release the restore hold before resuming entries."
+        if state["capacity_reached"]:
+            return "Observation capacity reached. Entries stay paused."
+        if not state["supervised"]:
+            return "Start supervised reading before resuming entries."
+    if len(state["controls"]) >= 128:
+        return "Control history limit reached. Entries stay paused."
+    return None
+
+
 def report(run):
     validate_mode()
     with connect() as db:
@@ -183,7 +200,8 @@ def report(run):
     finished = config["mode"] == "joint_shadow_replay" and state["cursor"] == len(config["schedule"]) and not state["pending"]
     result = dict(shared_account_id=str(run), version=version, request=request, config=config, state=state,
                 reserved_usd=str(reserve), shared_spendable_usd="0" if state.get("disputes") else format(D(state["cash_usd"]) - reserve, "f"),
-                finished=finished, exposure=joint_exposure.exposure(request, config, state))
+                finished=finished, resume_blocker=resume_blocker(config, state),
+                exposure=joint_exposure.exposure(request, config, state))
     if config["mode"] == "joint_shadow_forward":
         result["observation_coverage"] = joint_coverage.report(state)
     return result
@@ -464,13 +482,8 @@ def control(run, action, member_id=None, *, expected=None):
                     state["journal"].append(dict(pending, kind="unsent_entry_suppressed", financial_effect="cancel", booked_ms=booked_ms))
                     state.update(pending=None, cursor=state["cursor"] + 1)
             elif member["paused"]:
-                if state.get("disputes"):
-                    raise ValueError("Shared entries are held by unresolved settlement evidence.")
-                if cfg["mode"] == "joint_shadow_forward" and (state["restore_hold"] or not state["supervised"]
-                                                              or state["capacity_reached"]):
-                    raise ValueError("Inspect restored state, enable observation and verify capacity before resuming entries.")
-                if len(state["controls"]) >= 128:
-                    raise ValueError("Joint replay control history limit reached. Entries stay paused.")
+                if reason := resume_blocker(cfg, state):
+                    raise ValueError(reason)
                 state["controls"].append(dict(action=action, member=key, cursor=state["cursor"],
                                               clock_ms=state["clock_ms"]))
                 floor = state["clock_ms"]

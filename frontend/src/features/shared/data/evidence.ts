@@ -5,7 +5,7 @@ import type {
   StartReview,
   SourceEvent,
 } from "@/generated/api/types.gen"
-import { utcBounds } from "@/domain/interval"
+import { consistentCash, consistentFlows, flowFields, utcBounds } from "@/domain/interval"
 import { exact, scaled } from "@/domain/strategy"
 import { identical } from "@/platform/transport/values"
 
@@ -52,7 +52,8 @@ function verifiedRows(
   risk: Risk,
   members: StartReview["members"],
   observations: SourceEvent[],
-  run?: Account
+  run?: Account,
+  first?: [number, string] | null
 ) {
   const state = run?.state
   const pending = state?.pending
@@ -140,7 +141,13 @@ function verifiedRows(
       : "queue" in run.state
         ? run.state.queue
         : undefined)
-  const next = !pending && state && queue ? queue[state.cursor] : undefined
+  const next = !pending && state && queue ? queue[state.cursor] : first
+  if (
+    next &&
+    (!observations[next[0]] ||
+      (next[1] && members[next[1]]?.leader !== observations[next[0]].leader))
+  )
+    return false
   const proposed = next && !invalid.has(next[0]) ? observations[next[0]] : undefined
   const expected =
     proposed?.side === "BUY" && next && members[next[1]]?.leader === proposed.leader
@@ -159,25 +166,21 @@ function verifiedRows(
       const member = members[row.proposed_member]
       if (proposal || pending || !member || scaled(member.entry_usd) !== scaled(row.proposed_usd))
         return false
-      if (
-        run
-          ? row.proposed_member !== expected || row.asset !== proposed?.asset
-          : !observations.some(
-              (e) => e.side === "BUY" && e.asset === row.asset && e.leader === member.leader
-            )
-      )
-        return false
+      if (row.proposed_member !== expected || row.asset !== proposed?.asset) return false
       proposal = true
     } else if (scaled(row.proposed_usd) !== 0n) return false
   }
-  return !required.size && (!run || !!expected === proposal)
+  return !required.size && !!expected === proposal
 }
 
 export function verifiedStart(review: StartReview) {
   // Existing accounts have a separate current ledger. Inspect it before showing exposure.
-  return (
-    review.existing || verifiedRows(review.exposure, review.members, review.replay?.events ?? [])
-  )
+  if (review.existing) return true
+  const events = review.replay?.events ?? []
+  const first = review.replay?.first_claim
+  if (!!events.length !== !!first || (first && events[first[0]]?.side === "BUY" && !first[1]))
+    return false
+  return verifiedRows(review.exposure, review.members, events, undefined, first)
 }
 
 export function verifiedExposure(run: Account) {
@@ -263,6 +266,80 @@ export function observationLinks(run: Account) {
   }
 }
 
+function consistentPeriod(
+  run: Account,
+  period: Extract<Period["period"], { status: "reconciled" }>,
+  start: number
+) {
+  const { opening, closing, activity, decisions } = period
+  const members = Object.keys(run.config.members)
+  if (
+    !consistentFlows(opening, closing, activity) ||
+    Object.keys(activity.members).length !== members.length
+  )
+    return false
+  const dispute = run.state.journal.findIndex((row) => row.financial_effect === "dispute")
+  for (const [balance, boundary] of [
+    [opening, start],
+    [closing, period.end_exclusive_ms],
+  ] as const) {
+    const active = run.request.start_ms < boundary
+    const entries = Object.values(balance.members)
+    const held =
+      dispute >= 0 &&
+      dispute < period.journal_through_seq &&
+      run.state.journal[dispute].booked_ms < boundary
+    if (
+      exact(balance.spendable_usd) !==
+        (held ? 0n : exact(balance.cash_usd) - exact(balance.reserved_usd)) ||
+      entries.length !== members.length ||
+      !consistentCash(balance, balance.cash_usd, active ? run.request.starting_cash_usd : "0") ||
+      entries.reduce((sum, member) => sum + member.pending_intents, 0) !==
+        balance.pending_intents ||
+      !([...flowFields, "reserved_usd", "receivable_usd"] as const).every(
+        (key) =>
+          entries.reduce((sum, member) => sum + exact(member[key]), 0n) === exact(balance[key])
+      )
+    )
+      return false
+    for (const key of members) {
+      const member = balance.members[key]
+      if (
+        !member ||
+        !consistentCash(
+          member,
+          member.available_usd,
+          active ? run.config.members[key].budget_usd : "0"
+        )
+      )
+        return false
+      const orders = Object.values(member.commitments)
+      if (
+        orders.length !== member.pending_intents ||
+        orders.reduce((sum, order) => sum + exact(order.reserved_usd), 0n) !==
+          exact(member.reserved_usd)
+      )
+        return false
+    }
+  }
+  // Check the published deltas against the dated postings, without pricing orders.
+  return members.every((key) => {
+    const part = activity.members[key]
+    if (!part || !consistentFlows(opening.members[key], closing.members[key], part)) return false
+    const totals = { fees_usd: 0n, buy_gross_usd: 0n, sale_gross_usd: 0n, returned_usd: 0n }
+    for (const { evidence: row } of decisions) {
+      if (row.member !== key) continue
+      if (row.financial_effect === "match") {
+        totals.fees_usd += exact(row.fee_usd)
+        totals[row.order.side === "BUY" ? "buy_gross_usd" : "sale_gross_usd"] += exact(
+          row.gross_usd
+        )
+      } else if (row.financial_effect === "return") totals.returned_usd += exact(row.returned_usd)
+    }
+    return flowFields.every((field) => totals[field] === exact(part[field]))
+  })
+}
+
 export function alignedPeriod(run: Account, data: Period) {
   const { start, end } = utcBounds(data.period)
   const p = data.period
@@ -271,13 +348,15 @@ export function alignedPeriod(run: Account, data: Period) {
     p.journal_through_seq > run.state.journal.length ||
     (data.version === run.version && p.journal_through_seq !== run.state.journal.length) ||
     data.mode !== run.config.mode ||
+    data.policy.snapshot_sha256 !== run.config.snapshot_sha256 ||
     data.shared_account_id !== run.shared_account_id ||
     !Object.entries(run.config.members).every(
       ([id, m]) => data.revisions[id] === m.revision && data.member_names[id] === m.name
     )
   )
     return false
-  if (data.period.status !== "reconciled") return true
+  if (p.status !== "reconciled") return true
+  if (!consistentPeriod(run, p, start)) return false
   const expected = run.state.journal
     .slice(0, p.journal_through_seq)
     .flatMap((row, i) => (row.booked_ms >= start && row.booked_ms < end ? [i + 1] : []))

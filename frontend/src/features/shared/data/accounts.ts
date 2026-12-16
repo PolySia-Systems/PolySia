@@ -131,6 +131,8 @@ function verifiedAccount(data: Account, id: string, reviewed?: Start) {
         "events" in data.request &&
           data.request.start_ms === review.replay.start_ms &&
           identical(data.request.events, review.replay.events) &&
+          "schedule" in data.config &&
+          identical(data.config.schedule[0] ?? null, review.replay.first_claim) &&
           (review.replay.source === "recorded") === "recorded" in data.request
       )
     if ("source" in request)
