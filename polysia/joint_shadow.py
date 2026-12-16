@@ -187,7 +187,8 @@ def state_version(db, run, state):
         # A routine poll cannot invalidate a control. Changes to entry holds and pending orders can.
         state = {key:state.get(key) for key in ("generation", "supervised", "restore_hold", "controls",
                                                 "disputes", "capacity_reached", "pending")} | {
-            "members": {key:[member["paused"], member["gap"], member["floor_ms"]]
+            "members": {key:[member["paused"], member["gap"], member["floor_ms"],
+                             member.get("interrupted_ms"), member.get("recovered_ms")]
                         for key,member in state["members"].items()}}
     return control_stamp(db, "shared", run, state)
 

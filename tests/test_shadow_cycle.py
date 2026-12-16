@@ -402,11 +402,19 @@ class ShadowCycle(unittest.TestCase):
                         poll(run)
                 else:
                     return poll(run)
+        from polysia.shadow_directory import run_page
+        def listed():
+            return next(row for row in run_page({})["runs"] if row["id"] == str(run))
         attempt(1)
+        prior = report(run)["control_version"]
+        self.assertNotIn("interrupted_ms", listed())
         attempt(10000,error=TimeoutError())
         paused = report(run)["state"]
         self.assertFalse(paused["gap"] or paused["paused"])
         self.assertEqual(paused["interrupted_ms"],start+10000)
+        self.assertEqual(listed()["interrupted_ms"], start+10000)
+        held = report(run)["control_version"]
+        self.assertNotEqual(prior, held)
         capacity = report(run)["entry_capacity"]
         self.assertEqual((capacity["hold"], capacity["full_allowance_entries"]), ("interrupted", 0))
         def buy(ref,delta):
@@ -414,6 +422,8 @@ class ShadowCycle(unittest.TestCase):
         attempt(20000,[buy("1",20000)])
         self.assertFalse(report(run,export=True)["intents"])
         self.assertNotIn("interrupted_ms",report(run)["state"])
+        self.assertNotIn("interrupted_ms", listed())
+        self.assertNotIn(report(run)["control_version"], (prior, held))
         future = buy("3", 25000)
         future["source_ms"] = future["received_ms"] + 33
         self.assertIn("outside", attempt(25000, [future])["decisions"][0])

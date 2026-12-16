@@ -39,7 +39,7 @@ def read_page(cursor=None):
             CROSS JOIN LATERAL jsonb_to_record(page.config)
                 AS cfg(source text, leader text, policy text, start_ms bigint, draft jsonb)
             CROSS JOIN LATERAL jsonb_to_record(page.state)
-                AS status(paused boolean, gap boolean, last_poll_ms bigint, pending jsonb, supervised boolean)
+                AS status(paused boolean, gap boolean, last_poll_ms bigint, interrupted_ms bigint)
             ORDER BY page.started DESC, page.id
         """, [*args, RUN_PAGE_SIZE + 1]).fetchall()
     page = rows[:RUN_PAGE_SIZE]
@@ -53,7 +53,7 @@ def read_page(cursor=None):
 def summary(run_id, config, state):
     return {"id":str(run_id), "name":(config.get("draft") or {}).get("name") or "Replay",
             "source":config["source"], "leader":config["leader"], "paused":state["paused"],
-            **({"interrupted_ms":state["interrupted_ms"]} if "interrupted_ms" in state else {}),
+            **({"interrupted_ms":state["interrupted_ms"]} if state.get("interrupted_ms") is not None else {}),
             "gap":state["gap"], "started_ms":config["start_ms"], "last_poll_ms":state["last_poll_ms"]}
 
 

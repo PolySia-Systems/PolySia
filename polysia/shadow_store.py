@@ -186,7 +186,8 @@ def control_version(db, run_id, state):
         ('activated','pause','resume','gap','subscription_started','subscription_stopped','restored_paused')
     """, (run_id,)).fetchone()[0]
     facts = {key: state.get(key) for key in ("generation", "supervised", "paused", "gap", "floor_ms",
-                                            "capacity_reached", "intent_limit", "disputes")}
+                                            "capacity_reached", "intent_limit", "disputes",
+                                            "interrupted_ms", "recovered_ms")}
     return control_stamp(db, "independent", run_id, [sequence, facts])
 
 

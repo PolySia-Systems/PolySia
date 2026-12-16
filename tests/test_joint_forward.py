@@ -147,13 +147,22 @@ class Forward(unittest.TestCase):
                 self.assertEqual(issue is not None, partial or rows != [valid])
 
     def test_recovery_proves_continuity_for_only_the_affected_reader(self):
+        from polysia.joint_workspace import listing
         run,gen = self.new()
+        def listed():
+            return next(row for row in listing({})["accounts"] if row["id"] == str(run))
+        prior = joint.report(run)["version"]
         self.feed[A] = TimeoutError()
         self.round(run,gen)
+        held = joint.report(run)["version"]
         members = joint.report(run)["state"]["members"]
+        self.assertEqual(listed()["interrupted"], {key:self.clock for key in members})
+        self.assertNotEqual(prior, held)
         self.assertTrue(all(not m["paused"] and not m["gap"] and m["interrupted_ms"]==self.clock
                             for m in members.values()))
         self.round(run,gen,"BUY")
+        self.assertNotIn("interrupted", listed())
+        self.assertNotIn(joint.report(run)["version"], (prior, held))
         self.assertFalse(any(m["lots"] for m in joint.report(run)["state"]["members"].values()))
         self.round(run,gen,"BUY")
         self.assertTrue(any(m["lots"] for m in joint.report(run)["state"]["members"].values()))
