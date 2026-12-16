@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { operationIndex } from "../src/platform/transport/operations.ts"
 import { createHash } from "node:crypto"
 import { execFileSync } from "node:child_process"
 import { globSync, mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs"
@@ -15,6 +16,22 @@ import {
   uri,
   base,
 } from "../generator/registry.mjs"
+
+test("methods on a common path preserve their own validators and permissions", () => {
+  const existing = JSON.parse(readFileSync("src/generated/operations.json", "utf8"))
+  const first = Object.entries(existing).find(
+    ([, op]) =>
+      op.method === "GET" &&
+      !Object.values(existing).some((other) => other.path === op.path && other.method === "POST")
+  )
+  const [id, read] = first
+  const alternate = { ...read, method: "POST", effect: "save" }
+  const resolve = operationIndex({ ...existing, alternate })
+  assert.deepEqual(resolve("GET", read.path), { ...read, id })
+  assert.deepEqual(resolve("POST", read.path), { ...alternate, id: "alternate" })
+  assert.equal(resolve("UNKNOWN", read.path), undefined)
+  assert.throws(() => operationIndex({ ...existing, duplicate: read }), /Duplicate operation/)
+})
 
 test("operator settings have complete metadata across consumers", () => {
   const valid = structuredClone(entry)
@@ -78,7 +95,7 @@ test("wire identities, status variants and independently owned representations s
   const documents = files.map((file) => JSON.parse(readFileSync(file, "utf8")))
   assert.equal(
     createHash("sha256").update(JSON.stringify(documents)).digest("hex"),
-    "c9909d10d8adf3cebc2e80aeb9d8862225ec7c7231053bdded9dab19ae645315"
+    "50b554a49865c669debceddeee83d7fa634bc14c287297751d0ab534934a9eab"
   )
 })
 

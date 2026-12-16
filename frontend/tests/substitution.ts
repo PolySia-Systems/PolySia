@@ -40,7 +40,26 @@ export async function substitute(
             },
           },
         ]
-      : [],
+      : mode === "inspection"
+        ? [
+            {
+              name: "reorder-destinations",
+              enforce: "pre",
+              transform(source, id) {
+                if (!normalizePath(id).endsWith("/src/app/destinations.ts")) return
+                const lines = source.split("\n")
+                const i = lines.findIndex((l) => l.includes('id: "discovery"'))
+                const j = lines.findIndex((l) => l.includes('id: "library"'))
+                expect(i).toBeGreaterThan(0)
+                expect(j).toBeGreaterThan(i)
+                const item = lines[i]
+                lines[i] = lines[j]
+                lines[j] = item
+                return lines.join("\n")
+              },
+            },
+          ]
+        : [],
     resolve: {
       alias: alternate
         ? [{ find: /^\.\/App$/, replacement: resolve("tests/alternate.tsx") }]
