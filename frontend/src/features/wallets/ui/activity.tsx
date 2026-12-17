@@ -9,7 +9,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { formatDecimal, formatProportion } from "@/financial/decimal"
 import { WalletAddress } from "@/financial/identity"
 import { ExportReport } from "@/financial/report"
-import type { useActivityRead } from "../state/use-activity"
+import type { ComparisonCode, useActivityRead } from "../state/use-activity"
 import { utc } from "@/platform/format/time"
 
 const labels = {
@@ -73,6 +73,18 @@ function PriceEvidence({
     </div>
   )
 }
+const comparisonLabels: Record<ComparisonCode, string> = {
+  capital: "Separate capital",
+  currency: "Different units",
+  fees: "Different fee models",
+  timing: "Different timing",
+  reference_identity: "Reference identity not distinct",
+  unverified_result: "Settlement unverified",
+  depth_differs: "Executable depth differs",
+  book_differs: "Other order book terms differ",
+  target_differs: "Requested sizes differ",
+}
+
 function Comparison({ order }: { order: AccountActivity["orders"][number] }) {
   const { comparison: shadow, reference_missing, depth } = order.trace
   if (reference_missing)
@@ -99,7 +111,12 @@ function Comparison({ order }: { order: AccountActivity["orders"][number] }) {
       <p>
         Shadow gross {shadow.gross} simulated USD · Fee {shadow.fee} · {utc(shadow.at_ms)}
       </p>
-      <p className="text-warning">{shadow.differences.join(" · ")}. No profit comparison.</p>
+      <p className="text-warning">
+        {shadow.difference_codes
+          .map((code) => comparisonLabels[code as ComparisonCode])
+          .join(" · ")}
+        . No profit comparison.
+      </p>
       <p className="text-muted-foreground">
         One simulated decision under its recorded assumptions. Unmatched opportunities and future
         error are unknown.

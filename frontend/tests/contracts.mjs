@@ -95,8 +95,17 @@ test("wire identities, status variants and independently owned representations s
   const documents = files.map((file) => JSON.parse(readFileSync(file, "utf8")))
   assert.equal(
     createHash("sha256").update(JSON.stringify(documents)).digest("hex"),
-    "90da4c3bfc0aa69509f1353910b238beea88f33defe3ee36ffa471b905245c3a"
+    "7397cee53218232147c598eb577d7b7ab5f1064bb6d8aa8988c8a5143877ef0d"
   )
+})
+
+test("comparison reasons permit future tokens but never prose", () => {
+  const valid = ajv.getSchema(
+    uri + "#/components/schemas/FillComparison/properties/difference_codes"
+  )
+  assert.ok(valid(["depth_differs", "future_reason_2"]))
+  for (const bad of ["", "Depth changed", "x".repeat(49), "_unknown", null])
+    assert.equal(valid([bad]), false)
 })
 
 test("common responses preserve exceptional statuses and reject broken references", async () => {

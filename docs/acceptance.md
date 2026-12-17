@@ -4,7 +4,10 @@
 
 ## Strategy and execution
 
-05B engineering is open. [Assignment and identities](project-state.md#current-source-and-continuation). Reuse 05A read admission, account isolation and redaction evidence where unchanged. Preserve Watch, account permission and the existing release gate.
+[Assignment and identities](project-state.md#current-source-and-continuation). Reuse unaffected 05A and 05B evidence. Preserve Watch, account permission and the existing release gate. [Draft #64](https://github.com/PolySia-Systems/PolySia/pull/64) records candidate-specific results, installed checks, CI and independent verdict for these corrections.
+
+- **A1–A4** · [PostgreSQL and counting transport](../tests/test_read_limits.py) reproduced abandoned admissions and failed settlement. Exercise rollback and lost acknowledgement on both sides, cancellation during commit, distinct refusals, cooldown, protected capacity, unresolved expiry, duplicate completion and [stopped recovery](../tests/recovery_fixture.py). Require zero sends before admission is confirmed and one charge and outcome per successful GET.
+- **B1–B4** · On `7c7a849` a label change alone hid Pause and Stop at depths 2 and 11. [Trace tests](../tests/test_execution.py), [generated validation](../frontend/tests/contracts.mjs), [installed Wallets](../frontend/tests/execution.installed.spec.ts) and [journal readback](../tests/installed_shadow.py) cover both sides, book changes, absent and broken links, unsupported and inconsistent evidence, scope, permission and accounting conflicts. Require 5.50 requested, 2.777500 pUSD committed and one unresolved order through comparison loss and recovery. Confirm a lost control reply only against its original receipt.
 
 | Due scope | Responsible boundary and check |
 | --- | --- |

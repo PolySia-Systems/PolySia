@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query"
 import { workspaceQuery } from "@/platform/workspace/query"
 import { refused, useAction } from "@/platform/workspace/action"
 import * as api from "../data/activity"
+export type { ComparisonCode } from "../data/activity"
 
 export function useActivityRead(subject: api.Subject, enabled: boolean) {
   return useQuery({

@@ -176,7 +176,7 @@ def capture(action, marker, *, measure=False):
         state = limits.inspect(lambda _: True)
         if not state.held or state.requested.budget != 8 or state.recent:
             raise AssertionError("Restored read authority or stale receipt.")
-        if limits.admit("stale", "data", False) is not None:
+        if limits.admit("stale", "data", False) is not limits.Refusal.RESTORE:
             raise AssertionError("Missing later restrictions did not block public work.")
         with connect() as db:
             try:
@@ -380,7 +380,7 @@ def restrict():
                     wallet=row.wallet, revision=row.revision, operation=row.operation, action=action))
     assert row.paused and row.status == "revoked"
     record = read_recovery.seal()
-    assert limits.admit("stale-writer", "data", True) is None
+    assert limits.admit("stale-writer", "data", True) is limits.Refusal.RESTORE
     try:
         execution.control(peer,subject,ref(),4,"pause")
     except execution.Withheld:
@@ -418,7 +418,7 @@ def restrictions(envelope):
             pass
         else:
             raise AssertionError("Missing or inconsistent records restored authority.")
-        assert limits.admit("stale", "data", False) is None
+        assert limits.admit("stale", "data", False) is limits.Refusal.RESTORE
     from copy import deepcopy
     for field in ("control","amount"):
         changed = deepcopy(record)

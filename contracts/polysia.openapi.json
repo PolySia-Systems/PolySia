@@ -2634,6 +2634,11 @@
               "rejected",
               "deferred",
               "capacity",
+              "read_wait_expired",
+              "read_clock",
+              "read_restore",
+              "read_unresolved",
+              "read_duplicate",
               "cache_hit",
               "coalesced",
               "stale",
@@ -3664,11 +3669,12 @@
             "title": "Depth",
             "type": "string"
           },
-          "differences": {
+          "difference_codes": {
             "items": {
+              "pattern": "^[a-z][a-z0-9_]{0,47}$",
               "type": "string"
             },
-            "title": "Differences",
+            "title": "Difference Codes",
             "type": "array"
           },
           "engine": {
@@ -3722,7 +3728,7 @@
           "fee",
           "depth",
           "at_ms",
-          "differences"
+          "difference_codes"
         ],
         "title": "FillComparison",
         "type": "object"
@@ -15463,6 +15469,11 @@
       "preview_changed": "Request a fresh preview and review it before saving.",
       "provider_unavailable": "Check the public source and refresh the affected read later.",
       "rate_limited": "Wait for the provider retry window before refreshing.",
+      "read_clock": "Check the installation clock before resuming public reads.",
+      "read_duplicate": "Inspect the existing public request. Do not send a duplicate.",
+      "read_restore": "Keep reads held until the operator verifies the restored workspace.",
+      "read_unresolved": "Check outstanding reads in Operations. Verify shutdown before reconciling lost work.",
+      "read_wait_expired": "The public read expired in the queue. Refresh when capacity is available.",
       "reader_limit": "Check current reader holders before requesting supervision.",
       "rejected": "Review the request and its scope.",
       "runtime_package_missing": "Check the installed release and rebuild its locked image.",

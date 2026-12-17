@@ -1131,6 +1131,47 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
         self.assertEqual(len(run.inspect(p,s,activity=True).orders[0].fills),2)
         self.assertEqual(run.reconcile(p,s,identity)["reserved"],"1.767500")
 
+    def test_comparison_codes_preserve_side_depth_and_book_identity(self):
+        from polysia.execution_report import reference
+        from polysia.joint_shadow import snapshot_digest
+        self.reserve()
+        approved = run.inspect(self.peer,self.subject)["orders"][0]["approved"]
+        venue = approved["venue"]
+        signal = venue["signal"]
+        request = dict(events=[signal])
+        config = dict(members={self.key:dict(approved["terms"],leader=self.leader)},
+                      engine="simulated",fee_model="modeled")
+        link = dict(account=ref(),intent=ref())
+        first = dict(kind="approved",intent_id=link["intent"],member=self.key,
+                     event_index=0,source_id=signal["id"],size="5.50")
+        book = dict(venue["book"])
+        order = dict(approved["order"],id=link["intent"],size="5.50",book=book)
+        fill = dict(kind="matched",order=order,source_id=signal["id"],member=self.key,
+                    source_ms=signal["source_ms"],received_ms=signal["received_ms"],
+                    condition=approved["condition"],outcome_index=signal["outcome_index"],
+                    booked_ms=signal["received_ms"],result=dict(fills=[]),gross_usd="0",fee_usd="0")
+        def paired():
+            link["snapshot"] = config["snapshot_sha256"] = snapshot_digest(request,config)
+            return reference(approved,(request,config,dict(journal=[first,fill])),link,None,None)
+
+        base = {"capital","currency","fees","timing","unverified_result"}
+        for side, depth, other in (("BUY","ask_size","bid_size"),("SELL","bid_size","ask_size")):
+            signal["side"] = order["side"] = approved["order"]["side"] = side
+            book.update(venue["book"])
+            self.assertEqual(set(paired().difference_codes),base)
+            book[other] = "11"
+            self.assertEqual(set(paired().difference_codes),base|{"book_differs"})
+            book[depth] = "11"
+            self.assertEqual(set(paired().difference_codes),base|{"depth_differs"})
+            self.assertEqual(paired().depth,"11")
+        first["size"] = order["size"] = "1"
+        self.assertIn("target_differs",paired().difference_codes)
+        link["intent"] = first["intent_id"] = order["id"] = approved["order"]["id"]
+        self.assertIn("reference_identity",paired().difference_codes)
+        comparison = paired()
+        with self.assertRaises(ValueError):
+            type(comparison).model_validate(comparison.model_dump() | {"difference_codes":["future_reason"]})
+
     def test_observed_difference_requires_compatible_complete_evidence(self):
         from polysia.execution_report import observed_difference
         first = dict(subject="one-account",period=(0,60000),clock="recorded",policy="v4",

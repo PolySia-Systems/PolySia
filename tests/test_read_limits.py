@@ -2,7 +2,7 @@
 import asyncio
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from time import monotonic, sleep
 from hashlib import sha256
 from pathlib import Path
@@ -12,6 +12,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
+import psycopg
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
@@ -129,34 +130,164 @@ class Limits(TestCase):
                 self.assertEqual((state.spent,state.protected_spent,state.outstanding), (count+2,1,0))
                 self.assertEqual((len(calls["data"]),len(calls["perps"])),(count+int(retry),1))
 
+    @contextmanager
+    def transaction_faults(self, failures):
+        locked = limits.locked
+        writes = []
+
+        @contextmanager
+        def faulty(*, write=False):
+            with locked(write=write) as state:
+                yield state
+                if write:
+                    writes.append(len(writes)+1)
+                    if failures.get(len(writes)) == "rollback":
+                        raise psycopg.OperationalError("before commit")
+            if write and failures.get(len(writes)) == "lost":
+                raise psycopg.OperationalError("after commit")
+
+        with patch.object(limits, "locked", faulty):
+            yield writes
+
+    def test_physical_admission_and_known_result_survive_transaction_faults(self):
+        calls = []
+        async def receive(request):
+            calls.append(request)
+            return httpx.Response(200, content=b"one")
+        meter = Metered(httpx.MockTransport(receive), "data", None)
+        request = httpx.Request("GET","https://example.invalid")
+        for boundary, failure in ((1,"rollback"),(1,"lost"),(2,"rollback"),(2,"lost"),(0,None)):
+            with self.subTest(boundary=boundary, failure=failure):
+                with connect() as db:
+                    db.execute("UPDATE read_policy SET traffic='{}'")
+                calls.clear()
+                with self.transaction_faults({boundary:failure}) as writes:
+                    if boundary == 1:
+                        with self.assertRaises(httpx.TransportError):
+                            asyncio.run(meter.handle_async_request(request))
+                    else:
+                        self.assertEqual(asyncio.run(meter.handle_async_request(request)).content,b"one")
+                sent = int(boundary != 1)
+                self.assertEqual(len(calls),sent)
+                self.assertEqual(len(writes), 3 if boundary == 2 else 2)
+                with limits.locked() as (_,_,_,_,traffic,_,_):
+                    self.assertFalse(traffic.get("active") or traffic.get("waiting"))
+                    self.assertEqual(len(traffic.get("charges",[])),int(sent or failure=="lost"))
+                    data = traffic.get("routes",{}).get("data",{})
+                    self.assertEqual([data.get(k,0) for k in ("successes","total_outcomes","bytes_received",
+                                                              "timeouts","errors")], [sent,sent,3*sent,0,0])
+                for route,protected in (("perps",False),("book",True)):
+                    self.assertEqual(limits.admit(route,route,protected),0)
+                    limits.finish(route,200)
+
+    def test_failed_local_repair_holds_every_group_until_verified_completion(self):
+        requests = []
+        def receive(request):
+            requests.append(request)
+            return httpx.Response(200,content=b"one")
+        meter = Metered(httpx.MockTransport(receive), "data", None)
+        request = httpx.Request("GET","https://example.invalid")
+        for lost in (False,True):
+            with self.subTest(admission_reply_lost=lost), patch.object(limits,"LEASE_MS",0):
+                with connect() as db:
+                    db.execute("UPDATE read_policy SET traffic='{}'")
+                requests.clear()
+                faults = {2:"rollback",3:"rollback"}
+                if lost:
+                    faults[1] = "lost"
+                with self.transaction_faults(faults) as writes, self.assertRaisesRegex(httpx.TransportError,"database"):
+                    asyncio.run(meter.handle_async_request(request))
+                self.assertEqual((len(writes),len(requests)),(3,int(not lost)))
+                with limits.locked() as (_,_,_,_,traffic,_,_):
+                    [(token,entry)] = traffic["active"].items()
+                    owner = entry[4]
+                limits.unsent(token,"wrong-owner")
+                for route in limits.GROUPS:
+                    for protected in (True,False):
+                        self.assertIs(limits.admit("next",route,protected),limits.Refusal.UNRESOLVED)
+                self.assertEqual(self.state()["unresolved"],1)
+                for _ in range(2):
+                    if lost:
+                        limits.unsent(token,owner)
+                    else:
+                        limits.finish(token,200,size=3,owner=owner)
+                state = self.state()
+                row = state["routes"][0]
+                self.assertEqual((state["held"],state["spent"],row["total_outcomes"],row["successes"],
+                                  row.get("bytes_received",0)),(False,1,int(not lost),int(not lost),0 if lost else 3))
+        self.assertEqual(limits.admit("ready","gamma",True),0)
+        limits.finish("ready",200)
+
+    def test_refusals_are_not_provider_failures_or_recovery_permissions(self):
+        from polysia.errors import WorkspaceError
+        reason = limits.Refusal
+        self.assertEqual(limits.admit("cool","book",False),0)
+        self.assertIs(limits.admit("cool","book",False),reason.DUPLICATE)
+        limits.finish("cool",429,60000)
+        self.assertIs(limits.admit("timeout","data",False,wait_ms=limits.SEND_MS),reason.EXPIRED)
+        self.assertGreater(limits.admit("holder","book",False,owner="first"),0)
+        self.assertIs(limits.admit("holder","book",False,owner="other"),reason.DUPLICATE)
+        async def read(client):
+            client._ctx.clob._client._transport.transport = httpx.MockTransport(
+                lambda _:self.fail("unexpected send"))
+            await client.get_order_book(asset_id="77")
+        with patch.object(limits,"MAX_WAITERS",1), self.assertRaises(WorkspaceError) as failure:
+            discovery_data.public_read((str(uuid4()),),read)
+        self.assertEqual(failure.exception.reason,"capacity")
+        self.assertFalse(self.state()["held"])
+        self.assertEqual(self.state()["routes"][0]["waiting"],1)
+        limits.unsent("holder","first")
+        self.assertEqual(limits.admit("healthy","perps",False),0)
+        limits.finish("healthy",200)
+        with limits.locked(write=True) as (db,_,_,_,traffic,_,now):
+            traffic["last"] = now+60000
+            limits.update(db,traffic)
+        self.assertIs(limits.admit("clock","gamma",True),reason.CLOCK)
+        with connect() as db:
+            db.execute("UPDATE read_policy SET held=true")
+        self.assertIs(limits.admit("clone","gamma",True),reason.RESTORE)
+        self.assertEqual(len({r.value for r in reason}),6)
+
     def test_cancel_during_admission_and_deadline_while_waiting(self):
         from threading import Event
         entered, release = Event(), Event()
-        original = limits.admit
-        def delayed(*args, **kwargs):
-            result = original(*args, **kwargs)
-            entered.set()
-            release.wait(2)
-            return result
+        original = limits.locked
+        @contextmanager
+        def delayed(*,write=False):
+            with original(write=write) as state:
+                yield state
+                if not entered.is_set():
+                    entered.set()
+                    release.wait(2)
+                    lost = True
+                else:
+                    lost = False
+            if lost:
+                raise psycopg.OperationalError("lost admission acknowledgement")
         async def run():
             meter = Metered(httpx.MockTransport(lambda _: self.fail("unexpected send")), "data", None)
             request = httpx.Request("GET","https://example.invalid")
-            with patch.object(limits, "admit", delayed):
+            with patch.object(limits, "locked", delayed):
                 task = asyncio.create_task(meter.handle_async_request(request))
                 self.assertTrue(await asyncio.to_thread(entered.wait, 2))
                 task.cancel()
+                await asyncio.sleep(0)
+                task.cancel()
+                await asyncio.sleep(0)
+                self.assertFalse(task.done(), "cleanup must outlive a second cancellation")
                 release.set()
                 with self.assertRaises(asyncio.CancelledError):
                     await task
-            self.assertEqual(original("hold","data",False),0)
+            self.assertEqual(limits.admit("hold","data",False),0)
             limits.finish("hold",429,1600)
-            with patch.object(limits,"SEND_MS",150), self.assertRaises(httpx.TransportError):
+            with patch.object(limits,"SEND_MS",150), self.assertRaisesRegex(httpx.TransportError,"queue"):
                 await meter.handle_async_request(request)
         asyncio.run(run())
         with limits.locked() as (_, _, _, _, traffic, _, _):
             self.assertFalse(traffic["active"] or traffic["waiting"])
             self.assertEqual(len(traffic["charges"]),2)
-            self.assertEqual(traffic["routes"]["data"]["timeouts"],1)
+            route = traffic["routes"]["data"]
+            self.assertEqual((route["total_starts"],route["total_outcomes"],route.get("timeouts",0)),(2,1,0))
 
     def test_expired_unresolved_survives_traffic_and_requires_shutdown(self):
         from polysia import read_recovery
@@ -167,7 +298,7 @@ class Limits(TestCase):
         for intervening in (False, True):
             with self.subTest(intervening=intervening):
                 if intervening:
-                    self.assertIsNone(limits.admit("other","gamma",False))
+                    self.assertIs(limits.admit("other","gamma",False),limits.Refusal.UNRESOLVED)
                 with self.assertRaises(ValueError):
                     read_recovery.seal()
                 state = self.state()
@@ -271,7 +402,7 @@ class Limits(TestCase):
         self.assertEqual(self.state()["spent"],8)
         with connect() as db:
             db.execute("UPDATE read_policy SET held=true")
-        self.assertIsNone(limits.admit("after-restore","data",False))
+        self.assertIs(limits.admit("after-restore","data",False),limits.Refusal.RESTORE)
         self.send(self.request(budget=None),409)
 
     def test_delivery_is_validated_once_after_retry_and_join_with_an_independent_window(self):
@@ -397,7 +528,8 @@ class Limits(TestCase):
                 with urgent.set(True), self.assertRaises(PublicQuotaExhausted):
                     await client.list_activity(user="0x"+"1"*40, sort_direction="DESC",
                                                page_size=64, start=1).first_page()
-        asyncio.run(read())
+        with self.transaction_faults({2:"lost"}):
+            asyncio.run(read())
         self.assertEqual(len(calls), 2)
         state = self.state()
         data = state["routes"][0]

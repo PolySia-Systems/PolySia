@@ -16,17 +16,62 @@ export type Command = AccountCommandData["body"]
 function verify(ok: unknown): asserts ok {
   if (!ok) throw new ReadError("The execution evidence changed. Check this account again.")
 }
+const reasons = [
+  "capital",
+  "currency",
+  "fees",
+  "timing",
+  "reference_identity",
+  "unverified_result",
+  "depth_differs",
+  "book_differs",
+  "target_differs",
+] as const
+export type ComparisonCode = (typeof reasons)[number]
+
+function withVerifiedComparison(order: Activity["orders"][number]) {
+  const { trace } = order
+  const pair = trace.comparison
+  if (!pair) return order
+  const codes = new Set(pair.difference_codes)
+  if (
+    !trace.reference_missing &&
+    codes.size === pair.difference_codes.length &&
+    pair.difference_codes.every((code) => reasons.some((known) => known === code)) &&
+    codes.has("capital") &&
+    codes.has("currency") &&
+    codes.has("fees") &&
+    Number.isSafeInteger(pair.at_ms) &&
+    pair.at_ms >= order.source_ms &&
+    pair.at_ms <= 8640000000000000 &&
+    exact(pair.matched) <= exact(pair.quantity) &&
+    codes.has("target_differs") === (exact(order.quantity) !== exact(pair.quantity)) &&
+    codes.has("depth_differs") === (exact(trace.depth) !== exact(pair.depth)) &&
+    !(codes.has("depth_differs") && codes.has("book_differs"))
+  )
+    return order
+  return { ...order, trace: { ...trace, comparison: null, reference_missing: true } }
+}
+
 function checked(query: Subject, data: Activity) {
   const { wallet, session, revision, lifetime } = data
   if (
     !identical(query, { wallet, session, revision, lifetime }) ||
     data.orders.some(
       ({ subject }) =>
-        subject.wallet !== wallet || subject.lifetime !== lifetime || subject.session !== session
+        subject.wallet !== wallet ||
+        subject.lifetime !== lifetime ||
+        subject.session !== session ||
+        subject.revision > revision
     )
   )
     throw new UnverifiedScope("Check the original account before using these readings.")
-  verify(!data.stopped || data.paused)
+  verify(
+    (!data.stopped || data.paused) &&
+      (!data.can_increase || (data.can_control && data.can_reconcile)) &&
+      (!data.can_cancel || data.can_control) &&
+      (!data.can_reduce || data.can_reconcile)
+  )
   const ids = new Set<string>()
   const trades = new Set<string>()
   const owners = new Map<string, string>()
@@ -43,7 +88,6 @@ function checked(query: Subject, data: Activity) {
     )
     const trace = order.trace
     const stamp = trace.admitted
-    const paired = trace.comparison
     verify(
       /^0x[0-9a-f]{64}$/.test(trace.condition) &&
         [0, 1].includes(trace.outcome_index) &&
@@ -66,15 +110,6 @@ function checked(query: Subject, data: Activity) {
             stamp.latest_ms < order.expires_ms)) &&
         (trace.checked_at === null || instant(trace.checked_at) !== undefined)
     )
-    if (paired)
-      verify(
-        !trace.reference_missing &&
-          paired.differences.length > 0 &&
-          exact(paired.matched) <= exact(paired.quantity) &&
-          paired.at_ms >= order.source_ms &&
-          paired.differences.includes("Available depth differs") ===
-            (exact(trace.depth) !== exact(paired.depth))
-      )
     for (const change of trace.corrections) {
       verify(
         Number.isSafeInteger(change.posting) &&
@@ -211,7 +246,7 @@ function checked(query: Subject, data: Activity) {
   const original =
     unsettled.values().next().value ??
     data.orders.find((o) => o.holding && exact(o.holding.remaining) > 0n)?.operation
-  return { ...data, original }
+  return { ...data, original, orders: data.orders.map(withVerifiedComparison) }
 }
 export async function activity(body: Subject, signal: AbortSignal) {
   return checked(body, (await accountActivity({ ...policy(signal), body })).data)

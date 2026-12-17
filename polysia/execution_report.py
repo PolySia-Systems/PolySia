@@ -1,7 +1,9 @@
 """One read-only view over the account journal and explicitly linked simulation receipts."""
 from collections import defaultdict
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
+
+from pydantic import WithJsonSchema
 
 from polysia.account_access import Money, Time
 from polysia.public_identity import market_facts, same_condition
@@ -14,6 +16,15 @@ class ShadowReference(Strict):
     intent: Identifier
 
 
+# Producers are closed over known causes. Older clients must still be able to
+# verify the account envelope when a newer producer adds a comparison reason.
+DifferenceCode = Annotated[
+    Literal["capital", "currency", "fees", "timing", "reference_identity", "unverified_result",
+            "depth_differs", "book_differs", "target_differs"],
+    WithJsonSchema({"type":"string", "pattern":"^[a-z][a-z0-9_]{0,47}$"}),
+]
+
+
 class FillComparison(ShadowReference):
     engine: str
     fee_model: str
@@ -23,7 +34,7 @@ class FillComparison(ShadowReference):
     fee: Money
     depth: Money
     at_ms: int
-    differences: list[str]
+    difference_codes: list[DifferenceCode]
 
 
 class DispatchWindow(Strict):
@@ -102,9 +113,9 @@ def observed_difference(left, right):
              "liquidity", "timing", "coverage")
     differences = [key for key in basis if left.get(key) is None or left[key]!=right.get(key)]
     if not left.get("revision") or not right.get("revision") or left["revision"]==right["revision"]:
-        differences.append("reference identity")
+        differences.append("reference_identity")
     if not all(item.get("complete") is True and item.get("value") is not None for item in (left,right)):
-        differences.append("unverified result")
+        differences.append("unverified_result")
     if differences:
         return None, differences
     return Decimal(right["value"]) - Decimal(left["value"]), []
@@ -145,7 +156,8 @@ def reference(approved, run, link, dispatch, settled):
     fills = result["result"]["fills"]
     matched = sum((Decimal(f["size"]) for f in fills),Decimal(0))
     gross = sum((Decimal(f["size"])*Decimal(f["price"]) for f in fills),Decimal(0))
-    if (matched>Decimal(order["size"]) or gross!=Decimal(result["gross_usd"])
+    if (result["booked_ms"] < signal["source_ms"]
+            or matched>Decimal(order["size"]) or gross!=Decimal(result["gross_usd"])
             or Decimal(result["fee_usd"])<0):
         return None
     side = "ask" if order["side"]=="BUY" else "bid"
@@ -163,17 +175,13 @@ def reference(approved, run, link, dispatch, settled):
                 currency=approved["currency"],capital=approved["wallet"],fees=venue["fee_rate"],
                 complete=settled is not None,value=settled)
     _, blocked = observed_difference(shadow,live)
-    labels = {"capital":"Separate cash and allocation","currency":"Different currency",
-              "fees":"Different fee basis","timing":"Dispatch timing differs or is uncertain",
-              "liquidity":"Order books differ","unverified result":"Final fill result unverified"}
-    differences = [labels.get(k,k) for k in blocked]
-    if Decimal(depth)!=Decimal(venue["book"][side+"_size"]):
-        differences[differences.index("Order books differ")] = "Available depth differs"
+    book_code = "depth_differs" if Decimal(depth)!=Decimal(venue["book"][side+"_size"]) else "book_differs"
+    codes = [book_code if key=="liquidity" else key for key in blocked]
     if Decimal(order["size"])!=Decimal(approved["order"]["size"]):
-        differences.append("Target quantities differ")
+        codes.append("target_differs")
     return FillComparison(**link,engine=config["engine"],fee_model=config["fee_model"],
         quantity=order["size"],matched=format(matched,"f"),gross=result["gross_usd"],
-        fee=result["fee_usd"],depth=depth,at_ms=result["booked_ms"],differences=differences)
+        fee=result["fee_usd"],depth=depth,at_ms=result["booked_ms"],difference_codes=codes)
 
 
 def traces(db,wallet,rows,fills):
@@ -183,7 +191,15 @@ def traces(db,wallet,rows,fills):
            FROM execution_events WHERE wallet=%s AND intent IS NOT NULL AND evidence->>'kind' IN
            ('dispatch','reconcile','resolution','void','order','leader_sale') ORDER BY seq""",(wallet,)):
         history[identity].append((seq,at,event))
-    keys = {a["venue"]["shadow"]["account"] for _,a,*_ in rows if a["venue"].get("shadow")}
+    links = {}
+    for identity, approved, *_ in rows:
+        raw = approved["venue"].get("shadow")
+        if raw is not None:
+            try:
+                links[identity] = ShadowReference.model_validate(raw).model_dump()
+            except ValueError:
+                continue
+    keys = {link["account"] for link in links.values()}
     runs = {key:run for key,*run in db.execute("""SELECT id::text,request,config,state
         FROM shadow_shared_accounts WHERE id=ANY(%s::uuid[])""",(sorted(keys),))} if keys else {}
     output = {}
@@ -193,7 +209,7 @@ def traces(db,wallet,rows,fills):
     for identity,approved,status,*_ in rows:
         venue = approved["venue"]
         signal = venue["signal"]
-        link = venue.get("shadow")
+        link = links.get(identity)
         checks, sends, changes, skipped = [], [], [], []
         for seq,at,event in history[identity]:
             kind = event["kind"]
@@ -218,7 +234,7 @@ def traces(db,wallet,rows,fills):
                                for row in receipts if row["kind"]=="settled"),Decimal(0))
             try:
                 pair = reference(approved,runs.get(link["account"]),link,sends[0] if sends else None,settled)
-            except (KeyError,ValueError,TypeError,ArithmeticError):
+            except (KeyError,ValueError,TypeError,ArithmeticError,AttributeError):
                 # A damaged optional simulation cannot conceal the account or its stop controls.
                 pair = None
         output[identity] = DecisionTrace(condition=approved["condition"],outcome_index=signal["outcome_index"],
@@ -226,5 +242,6 @@ def traces(db,wallet,rows,fills):
             earliest_ms=venue["earliest_ms"],latest_ms=venue["latest_ms"],
             depth=venue["book"]["ask_size" if signal["side"]=="BUY" else "bid_size"],
             attempts=len(sends),admitted=sends[0] if sends else None,checked_at=checks[-1] if checks else None,
-            corrections=changes,skipped_sales=skipped,comparison=pair,reference_missing=bool(link and not pair))
+            corrections=changes,skipped_sales=skipped,comparison=pair,
+            reference_missing=venue.get("shadow") is not None and pair is None)
     return output

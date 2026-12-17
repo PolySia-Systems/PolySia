@@ -409,8 +409,15 @@ def verify_execution():
         original_trace = traces_for(approved)
         assert original_trace.comparison.matched=="5.50" and original_trace.depth=="2"
         assert original_trace.comparison.depth=="11" and original_trace.attempts==1
+        codes = set(original_trace.comparison.difference_codes)
+        assert {"capital","currency","fees","depth_differs"} <= codes
+        assert not codes.intersection({"book_differs","target_differs","unverified_result"})
         assert [link.change for link in original_trace.corrections]==["resolution"]
-        for field in ("revision","source","intent"):
+        unlinked = deepcopy(approved)
+        del unlinked["venue"]["shadow"]
+        absent = traces_for(unlinked)
+        assert absent.comparison is None and not absent.reference_missing
+        for field in ("revision","source","intent","account"):
             bad = deepcopy(approved)
             if field=="revision":
                 bad["revision"] += 1
@@ -418,7 +425,10 @@ def verify_execution():
                 bad["venue"]["signal"]["id"]="other"
             if field=="intent":
                 bad["venue"]["shadow"]["intent"]=str(identity)
-            assert traces_for(bad).reference_missing
+            if field=="account":
+                bad["venue"]["shadow"]["account"]="invalid"
+            broken = traces_for(bad)
+            assert broken.reference_missing and broken.comparison is None
         assert traces_for(approved)==original_trace
         assert db.execute("SELECT count(*),sum(reserve) FROM execution_intents WHERE wallet=%s",(wallet,)).fetchone()==(3,0)
 

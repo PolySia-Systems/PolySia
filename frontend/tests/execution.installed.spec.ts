@@ -6,6 +6,7 @@ test.use({ hasTouch: true })
 test("one reviewed revision survives a lost reply, pause, independent readback and partial fill", async ({
   page,
 }) => {
+  test.setTimeout(120000)
   const id = process.env.POLYSIA_TEST_FIXTURE!
   const inspect = (target: string, operation: string) =>
     JSON.parse(
@@ -89,6 +90,63 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await start.click()
   await expect(review).toContainText("Buy 5.50 shares")
   await checkReview()
+  const comparison = activity.getByRole("region", { name: "Same observed action" })
+  const unavailable = activity.getByText(/Shadow reference unavailable/)
+  const risk = activity.getByRole("region", { name: "Live account risk" })
+  let fault = "unknown"
+  await page.route("**/api/account-activity", async (route) => {
+    const response = await route.fetch({ maxRetries: 0 })
+    const data = await response.json()
+    const order = data.orders.find((o: { status: string }) => o.status === "uncertain")
+    if (order && fault) {
+      const { trace } = order
+      const pair = trace.comparison
+      expect([
+        order.quantity,
+        trace.depth,
+        pair.depth,
+        data.committed,
+        data.progress.outstanding,
+      ]).toEqual(["5.50", "2", "11", "2.777500", 1])
+      const codes = pair.difference_codes
+      expect(codes).toContain("depth_differs")
+      if (fault === "book") {
+        pair.depth = "2.000000"
+        codes[codes.indexOf("depth_differs")] = "book_differs"
+      } else if (fault === "depth") pair.depth = trace.depth
+      else if (fault === "quantity") pair.matched = "5.500001"
+      else if (fault === "time") pair.at_ms = order.source_ms - 1
+      else if (fault === "link") {
+        trace.comparison = null
+        trace.reference_missing = true
+      } else {
+        codes.push("future_reason_2")
+        if (fault === "unmatched") data.last_control = crypto.randomUUID()
+        if (fault === "session") data.session = crypto.randomUUID()
+        if (fault === "wallet") data.wallet = "0x" + "2".repeat(40)
+        if (fault === "revision") data.revision++
+        if (fault === "committed") data.committed = "2.777499"
+        if (fault === "permission") data.can_control = false
+      }
+    }
+    await route.fulfill({ response, json: data })
+  })
+  async function checkProtection() {
+    await expect(unavailable).toHaveCount(1)
+    await expect(comparison).toHaveCount(0)
+    await expect(activity).not.toContainText("future_reason_2")
+    await expect(activity).toContainText("Delivery unknown")
+    await expect(risk).toContainText("2.777500 pUSD committed")
+    await expect(risk).toContainText("1 unresolved")
+    await expect(button("Pause new entries")).toBeEnabled()
+    await expect(button("Stop this exercise")).toBeEnabled()
+    await expect(review).toHaveCount(0)
+    expect(actions).toEqual(["cancel", "dispatch"])
+  }
+  async function refresh(next: string) {
+    fault = next
+    await button("Check activity").click()
+  }
   const lost = page.waitForResponse((r) => r.url().endsWith("/api/account-command"))
   await button("Confirm one isolated buy").click()
   expect((await lost).status()).toBe(503)
@@ -97,11 +155,15 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(button("Cancel queued entry")).toHaveCount(0)
   await expect(button("Review isolated reduction")).toHaveCount(0)
   await expect(activity).toContainText("2.777500 pUSD still reserved")
-  const comparison = activity.getByRole("region", { name: "Same observed action" })
+  await checkProtection()
+  await refresh("")
+  await expect(comparison).toContainText("Executable depth differs")
   await expect(comparison).toContainText("5.50 of 5.50 shares · Depth 11")
   await expect(comparison).toContainText("5.50 requested · Depth 2 · 1 sent")
   await expect(comparison).toContainText("No profit comparison")
-  const risk = activity.getByRole("region", { name: "Live account risk" })
+  await refresh("book")
+  await expect(comparison).toContainText("Other order book terms differ")
+  await expect(comparison).not.toContainText("Executable depth differs")
   const original = activity.getByRole("article").filter({ hasText: "Delivery unknown" })
   const jump = risk.getByRole("button", { name: "Go to original order" })
   const liveIntent = (await lost).request().postDataJSON().operation
@@ -127,6 +189,13 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
     await expect(original).toBeFocused()
     await expect(original).toHaveAttribute("id", "order-" + liveIntent)
     await expect(review).toHaveCount(0)
+    for (const reason of phone ? ["depth", "quantity"] : ["unknown", "time", "link"]) {
+      await refresh(reason)
+      await checkProtection()
+      await refresh("")
+      await expect(comparison).toContainText("Executable depth differs")
+      await expect(unavailable).toHaveCount(0)
+    }
     await activity.getByRole("button", { name: "Shadow", exact: true }).click()
   }
   expect(actions).toEqual(["cancel", "dispatch"])
@@ -140,8 +209,13 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
     { times: 1 }
   )
   const pause = page.waitForRequest((r) => r.url().endsWith("/api/account-command"))
+  fault = "unmatched"
   await button("Pause new entries").press("Enter")
+  await expect(activity).toContainText("Control unconfirmed")
+  await expect(activity).not.toContainText("Verified by account readback · pause")
+  await refresh("unknown")
   await expect(activity).toContainText("Verified by account readback · pause")
+  await expect(risk).toContainText("1 unresolved")
   await expect(start).toHaveCount(0)
   await expect(original).toHaveCount(0)
   expect(actions).toEqual(["cancel", "dispatch", "pause"])
@@ -152,18 +226,24 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   const operation = (await pause).postDataJSON().operation
   const recovery = activity.getByText(/^Exercise [0-9a-f-]{36} · Control 2/)
   const target = (await recovery.innerText()).split(" ")[1]
-  await page.route("**/api/account-activity", async (route) => {
-    const response = await route.fetch()
-    const changed = await response.json()
-    changed.session = crypto.randomUUID()
-    await route.fulfill({ response, json: changed })
-  })
-  await button("Check activity").click()
-  await expect(page.getByText(/Private readings unavailable/)).toBeVisible()
-  await expect(risk).toHaveCount(0)
-  await expect(activity.getByText(/Verified by account readback/)).toHaveCount(0)
-  await expect(button("Stop this exercise")).toHaveCount(0)
-  expect(actions).toEqual(["cancel", "dispatch", "pause"])
+  for (const reason of ["session", "wallet", "revision", "committed", "permission"]) {
+    if (reason !== "session") {
+      fault = ""
+      await page.reload()
+      await button("Connect account").click()
+      await expect(comparison).toContainText("Executable depth differs")
+    }
+    await refresh(reason)
+    const message = ["committed", "permission"].includes(reason)
+      ? /Isolated activity unverified/
+      : /Private readings unavailable/
+    await expect(page.getByText(message)).toBeVisible()
+    await expect(risk).toHaveCount(0)
+    await expect(activity.getByText(/Verified by account readback/)).toHaveCount(0)
+    await expect(button("Stop this exercise")).toHaveCount(0)
+    await expect(button("Reconcile original order")).toHaveCount(0)
+    expect(actions).toEqual(["cancel", "dispatch", "pause"])
+  }
   await page.unroute("**/api/account-activity")
   await page.context().setOffline(true)
   try {
@@ -186,6 +266,16 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await page.reload()
   await button("Connect account").click()
   await expect(activity).toContainText("Live exercise · Paused")
+  await page.route(
+    "**/api/account-command",
+    async (route) => {
+      const response = await route.fetch({ maxRetries: 0 })
+      const data = await response.json()
+      data.orders[0].trace.comparison.difference_codes.push("future_reason_2")
+      await route.fulfill({ response, json: data })
+    },
+    { times: 1 }
+  )
   await button("Reconcile original order").click()
   await expect(activity).toContainText("Partially matched")
   await expect(activity).toContainText("1.767500 pUSD still reserved")

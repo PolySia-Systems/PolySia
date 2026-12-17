@@ -155,6 +155,9 @@ class _AcquisitionUnavailable(WorkspaceError):
 
 def _read(key, operation, source, provider, observation):
     def unavailable(reason="provider_unavailable"):
+        producer = read_limits.acquisition.get()
+        if producer and producer.failure:
+            reason = producer.failure
         observation.result(reason)
         return _AcquisitionUnavailable(reason)
 
