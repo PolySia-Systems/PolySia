@@ -39,7 +39,9 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
     intervention &&
     data &&
     data.last_control === intervention.operation &&
-    data.control === intervention.control + 1
+    data.control === intervention.control + 1 &&
+    data.paused &&
+    data.stopped === (intervention.action === "stop")
   const drafts = workspace.error
     ? []
     : (workspace.data?.drafts.filter((d) => data?.strategies[d.id] === d.terms_id) ?? [])

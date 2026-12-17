@@ -114,7 +114,11 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
         pair.depth = "2.000000"
         codes[codes.indexOf("depth_differs")] = "book_differs"
       } else if (fault === "depth") pair.depth = trace.depth
-      else if (fault === "quantity") pair.matched = "5.500001"
+      else if (fault === "identity") pair.intent = order.operation
+      else if (fault === "timing" || fault === "unverified_result") {
+        expect(codes).toContain(fault)
+        codes.splice(codes.indexOf(fault), 1)
+      } else if (fault === "quantity") pair.matched = "5.500001"
       else if (fault === "time") pair.at_ms = order.source_ms - 1
       else if (fault === "link") {
         trace.comparison = null
@@ -122,6 +126,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
       } else {
         codes.push("future_reason_2")
         if (fault === "unmatched") data.last_control = crypto.randomUUID()
+        if (fault === "no_effect") data.paused = false
         if (fault === "session") data.session = crypto.randomUUID()
         if (fault === "wallet") data.wallet = "0x" + "2".repeat(40)
         if (fault === "revision") data.revision++
@@ -189,7 +194,9 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
     await expect(original).toBeFocused()
     await expect(original).toHaveAttribute("id", "order-" + liveIntent)
     await expect(review).toHaveCount(0)
-    for (const reason of phone ? ["depth", "quantity"] : ["unknown", "time", "link"]) {
+    for (const reason of phone
+      ? ["depth", "quantity", "timing", "identity"]
+      : ["unknown", "time", "link", "unverified_result"]) {
       await refresh(reason)
       await checkProtection()
       await refresh("")
@@ -211,6 +218,11 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   const pause = page.waitForRequest((r) => r.url().endsWith("/api/account-command"))
   fault = "unmatched"
   await button("Pause new entries").press("Enter")
+  await expect(activity).toContainText("Control unconfirmed")
+  await expect(activity).not.toContainText("Verified by account readback · pause")
+  await expect(activity).toContainText("Live exercise · Paused")
+  await refresh("no_effect")
+  await expect(button("Pause new entries")).toBeEnabled()
   await expect(activity).toContainText("Control unconfirmed")
   await expect(activity).not.toContainText("Verified by account readback · pause")
   await refresh("unknown")
@@ -329,8 +341,23 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(exit).toContainText("Net proceeds 0.485010 pUSD after 0.004990 fee")
   await expect(exit).toContainText("Partially matched")
   await expect(button("Review isolated reduction")).toHaveCount(0)
+  let contradictStop = true
+  await page.route("**/api/account-activity", async (route) => {
+    if (!contradictStop) return route.continue()
+    const response = await route.fetch({ maxRetries: 0 })
+    const data = await response.json()
+    data.stopped = false
+    await route.fulfill({ response, json: data })
+  })
   await button("Stop this exercise").click()
+  await button("Operator recovery").click()
+  await expect(activity.getByText(/^Exercise [0-9a-f-]{36} · Control 3/)).toBeVisible()
+  await expect(activity).toContainText("Control unconfirmed")
+  await expect(activity).not.toContainText("Verified by account readback · stop")
+  contradictStop = false
+  await button("Check activity").click()
   await expect(activity).toContainText("Live exercise · Stopped")
+  await expect(activity).toContainText("Verified by account readback · stop")
   await expect(exit).toContainText("Partially matched")
   await page.reload()
   await button("Connect account").click()

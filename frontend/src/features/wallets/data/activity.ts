@@ -34,6 +34,7 @@ function withVerifiedComparison(order: Activity["orders"][number]) {
   const pair = trace.comparison
   if (!pair) return order
   const codes = new Set(pair.difference_codes)
+  const dispatch = trace.admitted
   if (
     !trace.reference_missing &&
     codes.size === pair.difference_codes.length &&
@@ -45,6 +46,10 @@ function withVerifiedComparison(order: Activity["orders"][number]) {
     pair.at_ms >= order.source_ms &&
     pair.at_ms <= 8640000000000000 &&
     exact(pair.matched) <= exact(pair.quantity) &&
+    codes.has("reference_identity") === (pair.intent === order.operation) &&
+    codes.has("unverified_result") === (order.status !== "closed") &&
+    codes.has("timing") ===
+      (dispatch?.earliest_ms !== pair.at_ms || dispatch?.latest_ms !== pair.at_ms) &&
     codes.has("target_differs") === (exact(order.quantity) !== exact(pair.quantity)) &&
     codes.has("depth_differs") === (exact(trace.depth) !== exact(pair.depth)) &&
     !(codes.has("depth_differs") && codes.has("book_differs"))
