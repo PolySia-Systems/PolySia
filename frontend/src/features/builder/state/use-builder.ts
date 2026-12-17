@@ -1,11 +1,23 @@
+import { walletSet } from "@/domain/wallet"
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { workspaceQuery, type ResearchWorkspace } from "@/platform/workspace/query"
 import { useAction, useProtect } from "@/platform/workspace/action"
-import { amounts, sameDraftInput, type Draft, type Plan } from "@/domain/strategy"
+import {
+  initialExample,
+  samePlan,
+  assessAmounts,
+  rangeIssue,
+  ruleIssues,
+  guidance,
+  sameDraftInput,
+  type Draft,
+  type Plan,
+} from "@/domain/strategy"
 import type { Target } from "@/domain/target"
 import { assess, describe, type Proposal, type Saved, type Assessment } from "../data/requests"
 import { useDraftSave } from "./use-draft-save"
+import { useExample } from "./use-example"
 import { useDecision } from "./use-decision"
 
 function blank({ budget_usd, entry_usd, policy }: Plan): Draft {
@@ -27,14 +39,41 @@ export function edit({
   budget_usd,
   entry_usd,
   policy,
+  sizing,
+  rules,
   edit_base,
 }: Saved): Draft {
-  return { id, revision, name, address, budget_usd, entry_usd, policy, edit_base }
+  return {
+    id,
+    revision,
+    name,
+    address,
+    budget_usd,
+    entry_usd,
+    policy,
+    edit_base,
+    ...(sizing && { sizing }),
+    ...(rules && { rules }),
+  }
 }
 function selectRecords(w: ResearchWorkspace) {
   const links: Record<string, ResearchWorkspace["linked_runs"]> = {}
   for (const link of w.linked_runs) (links[link.draft_id] ??= []).push(link)
+  const byAddress = new Map(
+    w.selections.filter((s) => s.family === "predictions").map((w) => [w.address, w])
+  )
+  // A unique wallet can still refer to several independently saved strategies.
+  const seen = new Set<string>()
+  const repeated = new Set<string>()
+  for (const { address } of w.drafts) {
+    const wallet = address.toLowerCase()
+    if (seen.has(wallet)) repeated.add(wallet)
+    seen.add(wallet)
+  }
   return {
+    byAddress,
+    repeated,
+    identities: walletSet([...byAddress.keys(), ...w.drafts.map((d) => d.address)]),
     drafts: w.drafts,
     links,
     preferences: w.preferences,
@@ -50,24 +89,53 @@ function selectRecords(w: ResearchWorkspace) {
       })),
   }
 }
-const fields = ["name", "budget_usd", "entry_usd", "policy", "address"] as const
-export function useBuilder(request?: Target) {
+const fields = ["name", "sizing", "rules", "budget_usd", "entry_usd", "policy", "address"] as const
+export function useBuilder(zone: string, request: Target | undefined, reviewing: boolean) {
   const records = useQuery({ ...workspaceQuery, select: selectRecords })
-  const { preferences, wallets, drafts, links } = records.data!
+  const { preferences, wallets, drafts, links, byAddress, identities, repeated } = records.data!
   const [base, setBase] = useState(() => blank(preferences))
   const [input, setInput] = useState<Draft>(base)
+  const [percentage, rememberPercentage] = useState("50")
   const [discard, setDiscard] = useState<Draft>()
   const [message, setMessage] = useState("")
   const [receipt, setReceipt] = useState<Saved>()
   const [target, setTarget] = useState({ request, single: "" })
-  if (request !== target.request) setTarget({ request, single: "" })
+  if (request !== target.request) setTarget({ request, single: request ? "" : input.address })
   const single = target.single
   const addresses = single ? [single] : (request?.picks.map((p) => p.address) ?? [])
   const current = drafts.find((d) => d.id === input.id)
   // A revision number alone cannot establish continuity across a restore.
   const different = current ? !sameDraftInput(current, base) : base.revision > 0
   const dirty = !sameDraftInput(input, base)
-  const plan = amounts(input)
+  const sizing = input.sizing
+  const fixed = (!sizing || sizing.mode === "fixed") && !input.rules
+  const validSize =
+    sizing?.mode !== "percentage" ||
+    (new RegExp(guidance["sizing.percent"].pattern).test(sizing.percent ?? "") &&
+      /[1-9]/.test(sizing.percent ?? ""))
+  const amounts = assessAmounts(input)
+  const plan = amounts.plan
+  const ranges = input.rules?.windows?.map(rangeIssue)
+  const issues = ruleIssues(input.rules)
+  const validRules = !Object.keys(issues).length && !ranges?.some((row) => row.lower || row.upper)
+  const [rulesOpen, setRulesOpen] = useState(false)
+  const [returnToTiming, setReturn] = useState<() => void>()
+  function editRules(open: boolean) {
+    setRulesOpen(open)
+    if (!open) setReturn(undefined)
+  }
+  const [requested, showExample] = useState(false)
+  const exampleVisible =
+    requested || !!sizing || !!input.rules || (!!plan && samePlan(plan, initialExample.plan))
+  const example = useExample(
+    exampleVisible && plan && validSize && validRules
+      ? {
+          ...plan,
+          sizing: sizing ?? { mode: "fixed" },
+          ...(input.rules && { rules: input.rules }),
+        }
+      : undefined
+  )
   const selected = wallets.find((w) => w.address === input.address)
   const [preview, setPreview] = useState<{
     target: typeof target
@@ -80,6 +148,7 @@ export function useBuilder(request?: Target) {
     (intent) => setPreview((current) => (current?.data === intent ? undefined : current)),
     (saved, text) => {
       const confirmed = edit(saved)
+      rememberPercentage(confirmed.sizing?.percent ?? "50")
       setBase(confirmed)
       setInput(confirmed)
       setReceipt(saved)
@@ -116,6 +185,7 @@ export function useBuilder(request?: Target) {
       ? preview.data
       : undefined
   const assessment =
+    fixed &&
     result &&
     result.target === target &&
     result.revision === input.revision &&
@@ -149,9 +219,11 @@ export function useBuilder(request?: Target) {
     effects.clear()
   }
   function replace(value: Draft) {
+    editRules(false)
     clearOutput()
     assessRequest.clear()
     setInput(value)
+    rememberPercentage(value.sizing?.percent ?? "50")
     setBase(value)
     setDiscard(undefined)
     setResult(undefined)
@@ -162,7 +234,13 @@ export function useBuilder(request?: Target) {
     const next = !value
       ? blank(preferences)
       : duplicate
-        ? { ...blank(value), name: value.name.slice(0, 74) + " copy", address: value.address }
+        ? {
+            ...blank(value),
+            ...(value.sizing && { sizing: value.sizing }),
+            ...(value.rules && { rules: value.rules }),
+            name: value.name.slice(0, 74) + " copy",
+            address: value.address,
+          }
         : edit(value)
     if (dirty) {
       setDiscard(next)
@@ -172,11 +250,18 @@ export function useBuilder(request?: Target) {
   }
   function change(update: Partial<Pick<Draft, (typeof fields)[number]>>) {
     if (locked) return
+    if (update.sizing?.mode === "percentage") rememberPercentage(update.sizing.percent ?? "")
     const next = { ...input, ...update }
     setInput(next)
     if (sameDraftInput(input, next)) return
     clearOutput()
-    if ("budget_usd" in update || "entry_usd" in update || "policy" in update) {
+    if (
+      "sizing" in update ||
+      "rules" in update ||
+      "budget_usd" in update ||
+      "entry_usd" in update ||
+      "policy" in update
+    ) {
       assessRequest.clear()
       setResult(undefined)
     }
@@ -186,13 +271,30 @@ export function useBuilder(request?: Target) {
   return {
     input,
     base,
+    reviewing,
+    example,
+    exampleVisible,
+    showExample,
+    rulesOpen,
+    returnToTiming,
+    inspectTiming: (restore: () => void) => setReturn(() => restore),
+    editRules,
     current,
     request,
     single,
     addresses,
     plan,
+    fixed,
+    validSize,
+    ranges,
+    validRules,
+    issues,
+    amounts,
+    percentage,
     selected,
-    preferences,
+    preferences: { ...preferences, time_zone: zone },
+    byAddress,
+    identities,
     wallets,
     drafts,
     links,
@@ -213,6 +315,11 @@ export function useBuilder(request?: Target) {
     decisions,
     effects,
     uncertain,
+    needsReference: (draft: Saved) =>
+      repeated.has(draft.address.toLowerCase()) ||
+      !!identities.marks(draft.address) ||
+      !!records.error ||
+      effects.open.some((r) => r.intent.input.id === draft.id),
     readError: records.error,
     assessError: assessed === target ? assessRequest.error : null,
     previewError: described === target ? previewRequest.error : null,
@@ -235,13 +342,22 @@ export function useBuilder(request?: Target) {
       return decisions.save({ address, revision: wallet.revision, observation_id, assessment })
     },
     async assess() {
-      if (!plan || !addresses.length || locked || different) return
+      if (!fixed || !plan || !addresses.length || locked || different) return
       setAssessed(target)
       const data = await assessRequest.run({ addresses, plan })
       if (data) setResult({ target, data, revision: input.revision })
     },
     async preview() {
-      if (!plan || !input.address || !input.name.trim() || locked || different) return
+      if (
+        !validSize ||
+        !validRules ||
+        !plan ||
+        !input.address ||
+        !input.name.trim() ||
+        locked ||
+        different
+      )
+        return
       if (proposal) return
       effects.clear()
       if (current && !dirty) {

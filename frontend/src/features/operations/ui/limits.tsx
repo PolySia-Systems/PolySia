@@ -14,6 +14,7 @@ const reasons = {
   budget: "Budget used · waiting for units",
   draining: "Waiting for in-flight requests",
   pressure: "Temporary provider slowdown",
+  unresolved: "Reader lost · public reads held",
   restore: "Recovery hold · reads stopped",
 }
 export function Limits({ control: s }: { control: ReturnType<typeof useLimits> }) {
@@ -31,6 +32,12 @@ export function Limits({ control: s }: { control: ReturnType<typeof useLimits> }
     <Card as="section" className="p-5 grid gap-3">
       <h2>Public reads</h2>
       <p className="font-medium">{reasons[state.reason]}</p>
+      {state.unresolved > 0 && (
+        <Alert>
+          {state.unresolved} expired with no result. The host operator must verify shutdown and
+          reconcile outstanding work.
+        </Alert>
+      )}
       <p>
         {state.outstanding} of {state.effective.concurrency} in flight · {state.spent} of{" "}
         {state.effective.budget} units used in the last {state.window_ms / 1000} seconds
@@ -85,20 +92,24 @@ export function Limits({ control: s }: { control: ReturnType<typeof useLimits> }
                 <div key={r.route} className="grid gap-1">
                   <p>
                     {r.route} · up to {Math.min(r.cap, state.effective.concurrency ?? 0)} in flight
-                    · {r.attempts} {r.attempts === 1 ? "attempt" : "attempts"} · {r.retries} retries
-                    · {r.errors} errors{" "}
+                    · {state.window_ms / 1000} s from {utc(r.window_start_ms)} · {r.attempts}{" "}
+                    started · {r.retries} retries{" "}
                     {r.retry_at_ms > state.observed_ms ? "· retry after " + utc(r.retry_at_ms) : ""}
                   </p>
                   <p className="text-muted-foreground">
-                    Since {utc(r.window_start_ms)} · {r.successes} HTTP{" "}
+                    Completed in this window · {r.errors} errors · {r.successes} HTTP{" "}
                     {r.successes === 1 ? "success" : "successes"} · {r.waiting ?? 0} waiting
                     {r.waiting ? " · oldest " + r.oldest_ms + " ms" : ""} · {r.wait_ms} ms total
-                    wait
+                    wait for starts
                     {r.limited ? " · " + r.limited + " rate limited" : ""}
                     {r.slow ? " · " + r.slow + " slow" : ""}
                     {r.cap !== r.previous
                       ? " · automatic adjustment " + r.previous + " → " + r.cap
                       : ""}
+                  </p>
+                  <p className="text-muted-foreground">
+                    Cumulative · {r.total_starts} started · {r.total_outcomes} HTTP outcomes.
+                    Completions can include earlier starts.
                   </p>
                 </div>
               ))}
@@ -222,6 +233,13 @@ export function Limits({ control: s }: { control: ReturnType<typeof useLimits> }
                   <p key={r.request.reference}>
                     Revision {r.resulting_revision} · {r.after.concurrency ?? "Auto"} in flight ·{" "}
                     {r.after.budget ?? "Auto"} units · {r.request.reference}
+                    <span className="block wrap-anywhere">
+                      {r.authority === "host"
+                        ? "Host operator"
+                        : r.authority
+                          ? "Delegated session " + r.authority
+                          : "Authority unknown"}
+                    </span>
                   </p>
                 ))}
               </CollapsibleContent>

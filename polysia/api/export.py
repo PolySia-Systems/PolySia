@@ -15,12 +15,15 @@ ENTRY = Path(__file__).resolve().parents[2] / "contracts" / "polysia.openapi.jso
 def document():
     app = application()
     schema = app.openapi()
+    schema["x-workspace-defaults"] = dict(discovery_schema.DEFAULT_PREFERENCES,period=discovery_schema.DEFAULT_PERIOD)
     schema["x-observation-text"] = discovery_schema.OBSERVATION_TEXT
     schema["x-operator-signals"] = {
         "actions": diagnostics.ACTIONS,
         "scan_interval_ms": shadow_store.POLL_INTERVAL_MS,
     }
+    initial = {key: discovery_schema.DEFAULT_PREFERENCES[key] for key in ("budget_usd", "entry_usd", "policy")}
     schema["x-shadow-entry"] = {
+        "initial_example": preview.illustrate(dict(initial, sizing={"mode": "fixed"})),
         "reviews": {key: preview.rules(key) for key in preview.EXIT_RULES},
         "independent_fee_model": shadow_store.FEE_MODEL,
         "independent_settlement_model": shadow_store.SETTLEMENT_MODEL,

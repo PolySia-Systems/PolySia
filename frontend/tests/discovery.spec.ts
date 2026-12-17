@@ -120,20 +120,42 @@ test("recompose inspection first, swap the avatar and brand, retain the same rea
   await option(page, "Appearance for this tab", "Dark")
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark")
   await expect(inspector.locator("[data-metric=change]")).toHaveText("+172,951.03")
+  let writes = 0
+  page.on("request", (r) => {
+    if (r.method() !== "GET") writes++
+  })
+  const nav = page.getByRole("navigation", { name: "Workspace" })
+  await expect(nav.getByRole("button").first()).toHaveAccessibleName("Research library")
+  await nav.getByRole("button", { name: "Builder" }).click()
+  const draft = page.getByLabel("Draft name")
+  await draft.fill("Keep these terms")
+  await page.getByRole("link", { name: "PolySia home" }).press("Enter")
+  await expect(page.getByRole("heading", { name: "Wallet inspection" })).toBeVisible()
+  await expect(page.locator("#workspace")).toBeFocused()
+  await expect(page.getByRole("checkbox", { name: "Compare Quasar" })).toBeChecked()
+  await page.goBack()
+  await expect(page.getByRole("heading", { name: "Strategy Builder" })).toBeFocused()
+  await expect(draft).toHaveValue("Keep these terms")
+  expect(writes).toBe(0)
 })
 
 test("workspace settings recover before ranking reads and a tab override survives the page", async ({
   page,
 }) => {
   let boards = 0
-  let settings = 0
+  let settings = 0,
+    writes = 0
+  let mode = "dark"
+  page.on("request", (r) => {
+    if (r.method() !== "GET") writes++
+  })
   page.on("request", (r) => {
     if (board.test(r.url())) boards++
   })
   await page.route("**/api/workspace", async (route) => {
     if (++settings === 1) return route.fulfill({ status: 403 })
     const json = await (await page.request.get(sample + "/api/workspace")).json()
-    json.preferences.appearance = "dark"
+    json.preferences.appearance = mode
     json.period = "month"
     return route.fulfill({ json })
   })
@@ -150,6 +172,63 @@ test("workspace settings recover before ranking reads and a tab override survive
   await expect(table(page)).toBeVisible()
   await expect(page.locator("html")).toHaveCSS("color-scheme", "light")
   expect(settings).toBe(3)
+  await page.emulateMedia({ colorScheme: "light" })
+  const appearance = "Appearance for this tab"
+  await option(page, appearance, "System")
+  await page.reload()
+  await expect(table(page)).toBeVisible()
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "light")
+  await expect(page.getByRole("combobox", { name: appearance })).toContainText("System")
+  await option(page, appearance, "Default · Dark")
+  await expect(page.getByRole("combobox", { name: appearance })).toContainText("Default · Dark")
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark")
+  await page.reload()
+  await expect(table(page)).toBeVisible()
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark")
+  expect(await page.evaluate(() => sessionStorage.getItem("polysia.appearance"))).toBeNull()
+  mode = "light"
+  await page.reload()
+  await expect(table(page)).toBeVisible()
+  await expect(page.getByRole("combobox", { name: appearance })).toContainText("Default · Light")
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "light")
+  expect(writes).toBe(0)
+})
+
+test("a missing browser zone keeps public reads and saved settings accessible", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Intl.DateTimeFormat = new Proxy(Intl.DateTimeFormat, {
+      construct(target, args) {
+        if (args[1]?.timeZone === "Asia/Tehran") throw new RangeError("Unavailable zone")
+        return Reflect.construct(target, args)
+      },
+    })
+  })
+  let reads = 0,
+    writes = 0
+  page.on("request", (r) => {
+    if (r.method() !== "GET") writes++
+  })
+  await page.route("**/api/workspace", async (route) => {
+    const json = await (await route.fetch()).json()
+    json.preferences.time_zone = "Asia/Tehran"
+    await route.fulfill({ json })
+  })
+  await page.route("**/api/watched", (r) => {
+    reads++
+    return r.fulfill({ json: { wallets: [] } })
+  })
+  await page.goto("/?tool=wallets")
+  await expect(page.getByText(/Showing times in UTC.*Asia/)).toBeVisible()
+  await expect(page.getByRole("heading", { name: "Watching · 0" })).toBeVisible()
+  await button(page, "Settings").click()
+  const zone = page.getByLabel("Time zone · IANA")
+  await expect(zone).toHaveValue("Asia/Tehran")
+  await zone.fill("Europe/Helsinki")
+  await expect(zone).not.toHaveAttribute("aria-invalid", "true")
+  expect(reads).toBe(1)
+  expect(writes).toBe(0)
 })
 
 test("one metric and scope rule reaches table, inspector, chart and comparison", async ({
@@ -323,7 +402,7 @@ for (const [saved, system] of [
         requestAnimationFrame(record)
       })
       const seen = () => page.evaluate(() => Reflect.get(window, "paints") as string[])
-      const pixel = () => page.screenshot({ clip: { x: 2, y: 600, width: 1, height: 1 } })
+      const pixel = () => page.screenshot({ clip: { x: 230, y: 600, width: 1, height: 1 } })
       const request = page.waitForRequest("**/api/workspace")
       await page.goto("/", { waitUntil: "commit" })
       let initial: Buffer

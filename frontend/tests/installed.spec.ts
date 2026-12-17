@@ -290,7 +290,10 @@ test("ordered research survives a denied save and a committed create with a lost
   await button("Preview draft").click()
   const afterReload = reads()
   await save.click()
-  await expect(page.getByText(/Inactive draft saved/)).toBeVisible()
+  const announcement = page.getByRole("status").filter({ hasText: /Inactive draft saved/ })
+  await expect(announcement).toBeVisible()
+  await expect(announcement).toHaveAttribute("data-slot", "alert")
+  await expect(announcement.locator("code,button")).toHaveCount(0)
   expect(reads()).toBe(afterReload)
   const final = await snapshot(page)
   expect(final.drafts).toHaveLength(1)
@@ -359,7 +362,13 @@ test("ordered research survives a denied save and a committed create with a lost
   }
   await checkQuotes()
   await button("Check for change").click()
-  await expect(page.getByText(/no new standing observation|same numerical PnL rank/)).toBeVisible()
+  const reason = page.getByText(/no new standing observation|same numerical PnL rank/)
+  await expect(reason).toBeVisible()
+  const standingStatus = page.getByRole("status").filter({ has: page.getByRole("heading") })
+  await expect(standingStatus).toHaveAttribute("data-slot", "alert")
+  await expect(standingStatus).not.toContainText(
+    /Current rank|no new standing observation|same numerical PnL rank/
+  )
   const note = page.getByLabel("Private note")
   await note.fill("Synthetic research note")
   await page.getByRole("checkbox", { name: "Show in saved research" }).click()
@@ -408,6 +417,13 @@ test("ordered research survives a denied save and a committed create with a lost
   await page.getByLabel("Time zone · IANA").fill("Europe/Helsinki")
   await page.getByRole("combobox", { name: "Default appearance" }).click()
   await page.getByRole("option", { name: "Dark", exact: true }).click()
+  await page.locator("#default-entry").fill("51")
+  await expect(button("Save defaults")).toBeDisabled()
+  await button("Reset one default").click()
+  await button("Entry · 5.00 USD").click()
+  await expect(page.locator("#default-entry")).toHaveValue("5.00")
+  await expect(page.getByLabel("Time zone · IANA")).toHaveValue("Europe/Helsinki")
+  await expect(page.getByRole("combobox", { name: "Default appearance" })).toContainText("Dark")
   const readsBeforeDefaults = reads()
   await button("Save defaults").click()
   await expect(page.getByText(/Saved. Confirmed revision 1\./)).toBeVisible()
@@ -689,10 +705,15 @@ test("disconnected operator fixture recovers a request and verifies a private tr
   baseURL,
   request,
 }) => {
+  const initial = await request.get("/api/read-limits")
+  expect(initial.status()).toBe(200)
+  const totals = (await initial.json()).routes.find(
+    (row: { route: string }) => row.route === "restriction"
+  )
   const id = "c60af032".repeat(4),
     target = "a7d44e23".repeat(5)
   const offer = await (await request.get("/api/release-status")).json()
-  expect(offer).toEqual({ id, target, phase: "staged", detail: "Isolated QA offer." })
+  expect(offer).toEqual({ id, target, phase: "staged", holds: [], detail: "Isolated QA offer." })
   const protectedBefore = await snapshot(page)
   const writes: string[] = []
   page.on("request", (r) => {
@@ -725,7 +746,13 @@ test("disconnected operator fixture recovers a request and verifies a private tr
     expect.objectContaining({ workload: "restriction", valid_on_time: 1, late: 0, unverified: 0 })
   )
   expect(reads.routes).toContainEqual(
-    expect.objectContaining({ route: "restriction", successes: 1, attempts: 1 })
+    expect.objectContaining({
+      route: "restriction",
+      successes: 1,
+      attempts: 1,
+      total_starts: (totals?.total_starts ?? 0) + 1,
+      total_outcomes: (totals?.total_outcomes ?? 0) + 1,
+    })
   )
   expect(diagnosticBytes).not.toMatch(
     /Synthetic local edit|0x[0-9a-f]{40}|private note|192\.0\.2\.1/i
@@ -855,6 +882,13 @@ test("scoped account sections reject swapped balances and recover without a new 
   let reads = 0
   await page.route("**/api/account-section", async (route) => {
     reads++
+    if (route.request().postDataJSON().section === "positions") {
+      const response = await route.fetch()
+      const data = await response.json()
+      // The browser is behind both server timestamps.
+      data.observed = data.verified_at = new Date(Date.now() + 2000).toISOString()
+      return route.fulfill({ response, json: data })
+    }
     if (route.request().postDataJSON().section !== "history") return route.continue()
     lostHistory++
     await route.abort("timedout")
@@ -924,19 +958,16 @@ test("scoped account sections reject swapped balances and recover without a new 
     if (width === 1280 || width === 1366) {
       const links = page.getByRole("navigation", { name: "Workspace" }).getByRole("button")
       await expect(links).toHaveCount(8)
-      const band = [
+      const rail = page.getByRole("navigation", { name: "Workspace" })
+      await expect(rail).toBeInViewport({ ratio: 1 })
+      const main = await page.getByRole("main").boundingBox()
+      const left = await rail.boundingBox()
+      expect(left!.x + left!.width).toBeLessThanOrEqual(main!.x)
+      for (const control of [
         ...(await links.all()),
         page.getByRole("combobox", { name: "Appearance for this tab" }),
-      ]
-      const rects = await Promise.all(
-        band.map((el) =>
-          el.evaluate((n) => {
-            const b = n.getBoundingClientRect()
-            return [b.top, b.bottom]
-          })
-        )
-      )
-      expect(Math.max(...rects.map((r) => r[0]))).toBeLessThan(Math.min(...rects.map((r) => r[1])))
+      ])
+        await expect(control).toBeInViewport({ ratio: 1 })
       for (const row of await orders.getByRole("row").all())
         await expect(row).toBeInViewport({ ratio: 1 })
     }
@@ -1017,12 +1048,14 @@ test("scoped account sections reject swapped balances and recover without a new 
   }
   expect(seen.size).toBe(2)
   await page.unroute("**/api/account-section")
-  for (const [status, name] of [
+  for (const [status, name, age] of [
     [401, "Harbor 1"],
     [403, "Harbor 2"],
     [409, "Harbor 1"],
     [200, "Harbor 2"],
     [200, "Harbor 1"],
+    [200, "Harbor 2", -1],
+    [200, "Harbor 1", 30000],
   ] as const) {
     const arrived = Promise.withResolvers<void>()
     await page.route("**/api/account-section", async (route) => {
@@ -1034,7 +1067,13 @@ test("scoped account sections reject swapped balances and recover without a new 
         const response = await route.fetch()
         const data = await response.json()
         expect(data.section).toBe("history")
-        data.wallet = name === "Harbor 2" ? "unverified" : "0x" + "2".repeat(40)
+        if (age === undefined)
+          data.wallet = name === "Harbor 2" ? "unverified" : "0x" + "2".repeat(40)
+        else {
+          data.coverage = "complete"
+          data.history_count = 0
+          data.observed = new Date(Date.parse(data.verified_at) - age).toISOString()
+        }
         return route.fulfill({ response, json: data })
       }
       await route.fulfill({
@@ -1377,12 +1416,18 @@ test("operator preview, navigation and lost limit reply preserve one revision", 
     })
     await button("Apply read limits").click()
     await expect(button("Check original change")).toBeVisible()
+    const attribution = host("inspect").recent[0].authority
+    expect(attribution).toMatch(/^[a-f0-9-]{36}$/)
+    host("authorize", "--fingerprint", key)
     await button("Check original change").click()
     await expect(page.getByText(/Confirmed original change/)).toBeVisible()
     const current = host("inspect")
     expect(current.requested.budget).toBe(8)
     expect(current.revision).toBe(before.revision + 1)
     expect(writes).toEqual([current.recent[0].request.reference])
+    expect(current.recent[0].authority).toBe(attribution)
+    await button("Recent confirmed changes").click()
+    await expect(page.getByText("Delegated session " + attribution)).toBeVisible()
     await page.unroute("**/api/read-apply")
     await button("Reset Request budget to Auto").click()
     await button("Preview limits").click()

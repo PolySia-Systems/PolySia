@@ -107,3 +107,89 @@ export async function registry() {
   ajv.addSchema({ $id: new URL(review, base).href, ...(await json(review)) })
   return ajv
 }
+
+// Follow operation inputs, including nested rule objects and each union variant.
+// Transport fields are not editable settings and cannot become settings by annotation.
+export function reviewedSettings(document) {
+  const groups = [
+    [
+      "Builder",
+      ["draft", "preview", "entryExample"],
+      ["address", "edit_base", "id", "name", "review", "revision"],
+    ],
+    [
+      "Shared",
+      ["jointReview", "jointStart", "jointForwardStart"],
+      ["shared_account_id", "review", "source", "window", "tape"],
+    ],
+    ["Settings", ["settings"], ["revision", "preferences"]],
+  ]
+  const result = {}
+  const operations = Object.values(document.paths).flatMap((path) => Object.values(path))
+  function resolve(node) {
+    if (!node.$ref) return node
+    return document.components.schemas[node.$ref.split("/").at(-1)]
+  }
+  for (const [owner, ids, transport] of groups) {
+    const settings = (result[owner] = {})
+    function check(node, prefix = "") {
+      const schema = resolve(node)
+      if (!schema?.properties || schema.additionalProperties !== false)
+        throw Error("Open setting object")
+      for (const [name, field] of Object.entries(schema.properties)) {
+        const key = prefix + name
+        if (!prefix && transport.includes(name)) {
+          if (field["x-setting"]) throw Error("Control field cannot be edited")
+          if (name === "preferences") check(field, "preferences.")
+          continue
+        }
+        if (key === "rules.version" && field.const === 1) continue
+        const meta = field["x-setting"]
+        if (
+          meta?.category !== (owner === "Settings" ? "preference" : "financial") ||
+          meta.owner !== owner ||
+          !meta.scope ||
+          !meta.unit ||
+          !meta.operation ||
+          !meta.timing ||
+          !meta.default ||
+          /secret|credential|signer|private_key|token_key|live_enabled/i.test(name)
+        )
+          throw Error("Unclassified or protected setting " + key)
+        const { enum: choices, minimum, maximum, pattern } = field
+        // The worked example requires an explicit size. Old drafts can omit it.
+        const guidance = {
+          ...meta,
+          choices,
+          minimum,
+          maximum,
+          pattern,
+          ...(field.items && {
+            minItems: field.minItems,
+            maxItems: field.maxItems,
+            itemPattern: field.items.pattern,
+          }),
+        }
+        if (
+          key === "sizing" &&
+          schema.required.includes(name) &&
+          meta.default === "Required" &&
+          settings[key]
+        )
+          guidance.default = settings[key].default
+        if (settings[key] && JSON.stringify(settings[key]) !== JSON.stringify(guidance))
+          throw Error("Inconsistent setting " + key)
+        settings[key] = guidance
+        if (field.$ref) check(field, key + ".")
+        if (field.items?.$ref) check(field.items, key + ".")
+      }
+    }
+    for (const id of ids) {
+      const op = operations.find((o) => o.operationId === id)
+      const input = op?.requestBody?.content?.["application/json"]?.schema
+      if (!input) throw Error("Missing editor " + id)
+      for (const variant of input.anyOf ?? input.oneOf ?? [input]) check(variant)
+    }
+  }
+  return result
+}

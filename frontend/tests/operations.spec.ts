@@ -1,3 +1,4 @@
+import { checkDestinations, shadowTasks } from "./destinations.ts"
 import { test, expect, type Page } from "@playwright/test"
 import { coverage, inScope } from "../src/features/wallets/data/coverage.js"
 import type { WalletOverview, WalletOverviewRow } from "../src/generated/api/types.gen.ts"
@@ -178,16 +179,173 @@ test("empty backup request verifies actual bytes before offering a file", async 
   expect(count).toBe(6)
 })
 
-const pages = {
-  discovery: "Trader discovery",
-  library: "Research library",
-  wallets: "Public wallets",
-  builder: "Strategy Builder",
-  independent: "Independent Shadow",
-  shared: "Forward & Replay",
-  operations: "Application ready",
-  settings: "Settings",
+const sampleTasks = {
+  discovery: {
+    title: "Trader discovery",
+    async exercise(page: Page) {
+      const compare = page.getByRole("checkbox", { name: "Compare Northstar" })
+      await compare.click()
+      await button(page, "Compare 1 selected trader").click()
+      const comparison = page.getByRole("dialog")
+      await expect(comparison).toContainText("Northstar")
+      await expect(comparison.locator("code")).toHaveCount(1)
+      await page.keyboard.press("Escape")
+      await expect(compare).toBeChecked()
+      const width = page.viewportSize()!.width
+      await page.evaluate(() => document.fonts.ready)
+      const rows = page.getByRole("table").locator("tbody tr")
+      const fit = async () =>
+        rows.evaluateAll(
+          (nodes) =>
+            nodes.filter((el) => {
+              const r = el.getBoundingClientRect()
+              return (
+                r.top >= 0 &&
+                r.bottom <= innerHeight &&
+                el.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 2))
+              )
+            }).length
+        )
+      for (const [w, h, min] of width === 1280
+        ? [
+            [1440, 900, 10],
+            [1024, 768, 8],
+            [1280, 720, 7],
+          ]
+        : [[390, 844, 6]]) {
+        await page.setViewportSize({ width: w, height: h })
+        await expect.poll(fit).toBeGreaterThanOrEqual(min)
+        if (w >= 1024) {
+          const details = page.getByRole("complementary")
+          await expect(details.getByText(/Rank reflects PnL/)).toBeInViewport({ ratio: 1 })
+          for (const name of [
+            "Remove from comparison",
+            "Review wallet standing",
+            "Public profile & positions",
+          ])
+            await expect(details.getByRole("button", { name })).toBeInViewport({ ratio: 1 })
+        }
+      }
+      const second = page.getByRole("button", { name: /Inspect meridian.eth/ })
+      await second.click()
+      const details = width === 390 ? comparison : page.getByRole("complementary")
+      await expect(details.getByText(/Rank reflects PnL/)).toBeInViewport({ ratio: 1 })
+      if (width !== 390) await expect(compare).toBeChecked()
+      await details.getByRole("button", { name: "Add to comparison" }).press("Enter")
+      if (width === 390) await page.keyboard.press("Escape")
+      await page.getByRole("checkbox", { name: "Compare Quasar" }).click()
+      await button(page, "Compare 3 selected traders").click()
+      const go = button(page, "Check budget in Builder")
+      const peers = comparison.getByRole("listitem")
+      await expect(peers).toHaveCount(3)
+      await expect(comparison.getByText("Each measure scaled to the largest shown")).toBeVisible()
+      const exact = [
+        ["Northstar", "0x0675cd822278152d8d416ab6506fa22b4468de56", "+284,730.58", "3,452,061.79"],
+        [
+          "meridian.eth",
+          "0x9790e4401c4fdf8bb9dfde6e639230ecb03affde",
+          "+219,405.20",
+          "12,859,917.34",
+        ],
+        ["Quasar", "0x0aee1baad0e187ae1f05ca35ee62b80941a03a97", "+172,951.03", "1,640,232.00"],
+      ]
+      const aligned = async () =>
+        peers.evaluateAll(
+          (items, expected) =>
+            items.every((item, i) => {
+              const [name, address, pnl, volume] = expected[i]
+              const facts = [...item.querySelectorAll("dt")].map((dt) => [
+                dt.textContent,
+                dt.nextElementSibling?.textContent,
+              ])
+              return (
+                item.textContent?.includes(name) &&
+                item.querySelector("code")?.textContent === address &&
+                facts.some(([label, value]) => label === "PnL · USDC" && value === pnl) &&
+                facts.some(([label, value]) => label === "Volume · shares" && value === volume)
+              )
+            }),
+          exact
+        )
+      await expect.poll(aligned).toBe(true)
+      const swap = () =>
+        peers.evaluateAll((items) => {
+          const [a, b] = items.map((el) => el.querySelector('[data-metric="change"]')!)
+          const original = a.innerHTML
+          a.innerHTML = b.innerHTML
+          b.innerHTML = original
+        })
+      await swap()
+      expect(await aligned()).toBe(false)
+      await swap()
+      expect(await aligned()).toBe(true)
+      for (const w of width === 390 ? [360, 390] : [1440, 1280]) {
+        await page.setViewportSize({
+          width: w,
+          height: w === 360 ? 800 : w === 390 ? 844 : w === 1440 ? 900 : 720,
+        })
+        await expect(go).toBeInViewport({ ratio: 1 })
+        await expect(comparison.getByText(/No order is placed/)).toBeInViewport({ ratio: 1 })
+        expect(
+          await comparison.evaluate(
+            (el) => el.scrollTop === 0 && el.scrollHeight <= el.clientHeight + 1
+          )
+        ).toBe(true)
+        await expect(comparison.getByText("Each measure scaled to the largest shown")).toBeVisible({
+          visible: w !== 360,
+        })
+      }
+      await button(page, "Remove meridian.eth").press("Enter")
+      await expect(comparison.getByRole("listitem", { name: "Quasar" })).toBeFocused()
+      await page.keyboard.press("Tab")
+      await expect(button(page, "Remove Quasar")).toBeFocused()
+      await go.press("Enter")
+      const pair = [exact[0], exact[2]]
+      for (const [i, [name, address]] of pair.entries()) {
+        const group = page.getByRole("group", { name: "Assessment " + (i + 1), exact: true })
+        await expect(group).toContainText(name)
+        await expect(group.locator("code")).toHaveText(address)
+      }
+      await button(page, "Back to comparison").click()
+      await expect(go).toBeFocused()
+      await expect(comparison.locator("code")).toHaveText(pair.map((x) => x[1]))
+      await page.keyboard.press("Escape")
+      await expect(button(page, "Compare 2 selected traders")).toBeFocused()
+    },
+  },
+  wallets: {
+    title: "Public wallets",
+    async exercise(page: Page) {
+      const wallets = watches(1)
+      let reads = 0
+      await page.route("**/api/watched*", (route) => {
+        if (!route.request().url().includes("overview")) return route.fulfill({ json: { wallets } })
+        const amount = ++reads === 1 ? null : "1234.0500"
+        return route.fulfill({
+          json: values(
+            wallets.map((w) =>
+              amount
+                ? { ...w, status: "fresh", observed_at: now, usdc: amount }
+                : { ...w, status: "unavailable" }
+            ),
+            amount
+          ),
+        })
+      })
+      await page.reload()
+      const refresh = button(page, "Check public values")
+      await refresh.click()
+      await expect(page.getByText("No fresh valuation")).toBeVisible()
+      await refresh.click()
+      await expect(page.getByText("Watch 1", { exact: true }).locator("..")).toContainText(
+        "fresh 1,234.0500 USDC"
+      )
+      expect(reads).toBe(2)
+    },
+  },
 }
+const pages = { ...sampleTasks, ...shadowTasks }
+checkDestinations(sampleTasks, "sample")
 for (const width of [1440, 375])
   test("all workspace destinations remain readable and usable at " + width, async ({ page }) => {
     test.setTimeout(80000)
@@ -241,7 +399,7 @@ for (const width of [1440, 375])
       await link.click()
       if (phone) await expect(page.getByRole("dialog")).toHaveCount(0)
       await expect(
-        page.getByRole("heading", { level: 1, name: pages[id], exact: true })
+        page.getByRole("heading", { level: 1, name: pages[id].title, exact: true })
       ).toBeVisible()
       await expect(page).toHaveTitle(label + " · PolySia")
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
@@ -422,12 +580,16 @@ test("wallet valuation and held positions stay with the original directory", asy
   await expect(page.getByLabel("Watch label")).toHaveValue("Watch 2")
   await check.click()
   await pending.promise
-  rows = [replacement, ...rows.slice(1)]
+  rows = [replacement, ...rows.slice(1).reverse()]
   await page.evaluate(() => {
     window.dispatchEvent(new Event("offline"))
     window.dispatchEvent(new Event("online"))
   })
   await expect(page.getByText("Replacement", { exact: true })).toBeVisible()
+  await expect(page.getByLabel("Watch label")).toHaveValue("Watch 2")
+  await expect(
+    page.getByRole("group", { name: "Watched wallets" }).getByRole("button").last()
+  ).toContainText("Watch 2")
   finish.resolve()
   await expect(page.getByText(/different watch list/)).toBeVisible()
   await expect(page.getByText(/7.50 USDC/)).toHaveCount(0)
@@ -513,7 +675,7 @@ test("restriction evidence expires and cannot travel with a changed installation
   mode = "automatic"
   await page.clock.fastForward(61000)
   await expect(panel.getByText("Restricted", { exact: true })).toBeVisible()
-  await expect(panel).toContainText(/DE · \d+ seconds ago/)
+  await expect(panel).toContainText(/DE · \d+ s ago/)
   await expect(panel).not.toContainText("Close only")
   mode = "late"
   await check.click()
@@ -541,20 +703,32 @@ test("restriction evidence expires and cannot travel with a changed installation
 test("staged approval is withdrawn on a different offer or running revision", async ({ page }) => {
   await signals(page)
   let target = "d".repeat(40)
+  let holds = ["execution"]
   const writes: string[] = []
   page.on("request", (r) => {
     if (r.method() === "POST") writes.push(r.url())
   })
   await page.route("**/api/release-status", (route) =>
     route.fulfill({
-      json: { id: "a".repeat(32), phase: "staged", target, detail: "Isolated offer" },
+      json: { id: "a".repeat(32), phase: "staged", target, holds, detail: "Isolated offer" },
     })
   )
   await page.goto("/?tool=operations")
   const review = button(page, "Review staged release"),
     confirm = button(page, "Request staged release")
+  await expect(page.getByText(/Maintenance held.*settlements/)).toBeVisible()
+  await expect(review).toHaveCount(0)
+  holds = []
+  await button(page, "Check release").click()
   await review.click()
   await expect(confirm).toBeVisible()
+  holds = ["shadow"]
+  await button(page, "Check release").click()
+  await expect(page.getByText(/Maintenance held.*Shadow/)).toBeVisible()
+  await expect(confirm).toHaveCount(0)
+  holds = []
+  await button(page, "Check release").click()
+  await review.click()
   target = "1".repeat(40)
   await confirm.click()
   await expect(page.getByText(/Request refused/)).toBeVisible()
@@ -583,6 +757,7 @@ test("staged approval is withdrawn on a different offer or running revision", as
 
 test("application readiness leaves old polls and diagnostic loss visible", async ({ page }) => {
   await signals(page)
+  await page.clock.install()
   const target = "f7292976-8a8b-475b-8440-f8969ad25144"
   const observed = Date.parse("2026-12-15T00:00:00.005Z")
   let lag = 30000,
@@ -638,5 +813,21 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   await expect(summary).toContainText('"telemetry": "degraded"')
   await expect(summary).not.toContainText("PRIVATE-MARKER")
   await expect(summary).not.toContainText(target)
+  // The last poll crosses the three-scan boundary before the next refresh.
+  lag = 25000
+  await button(page, "Refresh status").click()
+  await expect(holder).toContainText("23:59:35.005 UTC")
+  await page.clock.fastForward(6000)
+  await expect(holder).toContainText("Check the gap")
+  degraded = false
+  lag = 1000
+  await button(page, "Refresh status").click()
+  await expect(holder).not.toContainText("Check the gap")
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Application ready")
+  const controls = button(page, "Review controls in Wallets")
+  await controls.click()
+  await expect(button(page, "Connect account")).toBeVisible()
+  await page.goBack()
+  await expect(controls).toBeFocused()
   expect(writes).toBe(0)
 })

@@ -29,6 +29,10 @@ BEGIN
            WHERE c.relkind IN ('r','p','f','m') AND n.nspname !~ '^pg_'
              AND n.nspname <> 'information_schema')
            IS DISTINCT FROM ARRAY[{", ".join("'public." + name + "'" for name in TABLES)}]::text[]
+       OR EXISTS (SELECT FROM public.execution_accounts
+            WHERE policy->>'environment' IS DISTINCT FROM 'isolated')
+       OR EXISTS (SELECT FROM public.execution_events e JOIN public.execution_intents i ON i.id=e.intent
+            WHERE e.wallet IS DISTINCT FROM i.wallet)
        OR EXISTS (SELECT FROM public.account_access
             WHERE evidence->>'operation' IS DISTINCT FROM operation::text
                OR evidence->>'wallet' IS DISTINCT FROM wallet

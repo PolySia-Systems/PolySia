@@ -146,6 +146,33 @@ class Forward(unittest.TestCase):
                 self.assertEqual(observed, rows if rows == [valid] else [])
                 self.assertEqual(issue is not None, partial or rows != [valid])
 
+    def test_recovery_proves_continuity_for_only_the_affected_reader(self):
+        from polysia.joint_workspace import listing
+        run,gen = self.new()
+        def listed():
+            return next(row for row in listing({})["accounts"] if row["id"] == str(run))
+        prior = joint.report(run)["version"]
+        self.feed[A] = TimeoutError()
+        self.round(run,gen)
+        held = joint.report(run)["version"]
+        members = joint.report(run)["state"]["members"]
+        self.assertEqual(listed()["interrupted"], {key:self.clock for key in members})
+        self.assertNotEqual(prior, held)
+        self.assertTrue(all(not m["paused"] and not m["gap"] and m["interrupted_ms"]==self.clock
+                            for m in members.values()))
+        self.round(run,gen,"BUY")
+        self.assertNotIn("interrupted", listed())
+        self.assertNotIn(joint.report(run)["version"], (prior, held))
+        self.assertFalse(any(m["lots"] for m in joint.report(run)["state"]["members"].values()))
+        self.round(run,gen,"BUY")
+        self.assertTrue(any(m["lots"] for m in joint.report(run)["state"]["members"].values()))
+        self.feed[A] = ConnectionError()
+        for _ in range(3):
+            self.round(run,gen)
+        self.feed[A] = []
+        self.round(run,gen)
+        self.assertTrue(all(m["gap"] and m["paused"] for m in joint.report(run)["state"]["members"].values()))
+
     def test_one_reader_two_claims_restart_partial_sale_and_settlement(self):
         run, gen = self.new()
         self.assertEqual(self.round(run,gen,"BUY")["readers"], 1)
@@ -202,8 +229,7 @@ class Forward(unittest.TestCase):
         first = joint.report(run)
         first_time = first["state"]["receipts"][0]["readers"][A]["received_ms"]
         self.feed[A] = []
-        for key in first["state"]["members"]:
-            joint.control(run,"resume",key)
+        self.assertTrue(all(m["interrupted_ms"]==first_time for m in first["state"]["members"].values()))
         for _ in range(34):
             self.round(run,gen)
         final = joint.report(run)
@@ -379,7 +405,8 @@ class Forward(unittest.TestCase):
         snap = joint.report(run)
         for key, cfg in snap["config"]["members"].items():
             member = snap["state"]["members"][key]
-            self.assertEqual(member["paused"], cfg["leader"] == A)
+            self.assertFalse(member["paused"] or member["gap"])
+            self.assertEqual("interrupted_ms" in member,cfg["leader"]==A)
             self.assertEqual("11" in member["lots"], cfg["leader"] == B)
         self.assertEqual(sorted(wallet for wallet,_,_ in self.reads),[A,B])
         stopped = forward.subscribe(run, False)

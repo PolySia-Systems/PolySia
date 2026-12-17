@@ -16,6 +16,30 @@
             "end_exclusive_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
             "exported_at_utc": {"type": "string", "format": "date-time"},
             "journal_through_seq": {"anyOf": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}, {"type": "null"}]},
+            "equity": {
+              "type": "object",
+              "properties": {
+                "version": {"const": 1},
+                "currency": {"const": "simulated USD"},
+                "basis": {"const": "UTC midnight"},
+                "boundaries": {
+                  "type": "array", "minItems": 2,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "at_ms": {"type": "integer", "minimum": 0, "maximum": 4102444800000},
+                      "allocation_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
+                      "equity_usd": {"anyOf": [{"$ref": "shadow-evidence.schema.json#/$defs/Amount"},{"type": "null"}]},
+                      "status": {"enum": ["before activation","incomplete receipts","disputed","unsettled","unmarked","not observed","verified flat"]}
+                    },
+                    "required": ["at_ms","allocation_usd","equity_usd","status"],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": ["version","currency","basis","boundaries"],
+              "additionalProperties": false
+            },
             "decision_summary": {
               "type": "object",
               "properties": {
@@ -95,6 +119,7 @@
             "end_exclusive_ms",
             "exported_at_utc",
             "journal_through_seq",
+            "equity",
             "decision_summary",
             "opening",
             "closing",

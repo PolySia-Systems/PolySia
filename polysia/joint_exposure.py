@@ -2,13 +2,14 @@
 
 from collections import defaultdict
 from decimal import Decimal, localcontext
-import re
+from fractions import Fraction
+from polysia.public_identity import outcome_key
 
 
 def open_cost(lot):
     if not lot or Decimal(lot["shares"]) <= 0:
-        return Decimal(0)
-    return Decimal(lot["cost_basis_usd"]) * Decimal(lot["shares"]) / Decimal(lot["acquired_shares"])
+        return Fraction(0)
+    return Fraction(lot["cost_basis_usd"]) * Fraction(lot["shares"]) / Fraction(lot["acquired_shares"])
 
 
 def _sum(values):
@@ -28,7 +29,15 @@ def _positions(state, asset):
 
 
 def held(state, asset):
-    return _sum(_positions(state, asset).values())
+    return sum(_positions(state, asset).values(), Fraction(0))
+
+
+def _reported_cost(member, asset):
+    # The wire retains the existing Decimal representation. Admission uses the ratio above.
+    lot = member["lots"][asset]
+    with localcontext() as context:
+        context.prec = 28
+        return Decimal(lot["cost_basis_usd"]) * Decimal(lot["shares"]) / Decimal(lot["acquired_shares"])
 
 
 def exposure(request, config, state):
@@ -53,12 +62,9 @@ def exposure(request, config, state):
             next_buy = event["asset"], member, terms["entry_usd"]
 
     def bind(asset, item, event_id=None):
-        condition = item.get("condition")
-        index = item.get("outcome_index")
-        if not (isinstance(condition, str) and re.fullmatch("0x[0-9a-fA-F]{64}", condition)
-                and type(index) is int and index in (0, 1)):
+        scope = outcome_key(item)
+        if not scope:
             return
-        scope = condition.lower(), index
         tokens[scope].add(asset)
         scopes[asset].add(scope)
         if event_id:
@@ -94,7 +100,7 @@ def exposure(request, config, state):
             parent = next(iter(parents[scope[0]]))
         order = pending if pending and pending["order"]["asset"] == asset else None
         proposal = next_buy if next_buy and next_buy[0] == asset else None
-        positions = _positions(state, asset)
+        positions = {key:_reported_cost(state["members"][key],asset) for key in _positions(state,asset)}
         groups[parent].append(dict(
             asset=asset, held_usd=format(_sum(positions.values()), "f"),
             held_by_member={key:format(amount, "f") for key, amount in positions.items()},

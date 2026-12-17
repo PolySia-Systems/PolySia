@@ -3,7 +3,8 @@
 from decimal import Decimal
 from uuid import UUID
 
-from polysia.strategy_policy import EXIT_ON_LATER_SALE, HOLD_TO_RESOLUTION
+from polysia.strategy_policy import EXIT_ON_LATER_SALE, HOLD_TO_RESOLUTION, protective, fragment_ids, source_terms
+from polysia.public_identity import market_facts
 from polysia.pricing import number, timestamp
 from polysia.shadow_evidence import SaleNotice, validate_replay
 
@@ -40,10 +41,27 @@ def canonical_request(drafts, cash, start_ms, events):
             if snapshots.setdefault(identity, facts) != facts:
                 raise ValueError("Conflicting depth or market rules for the same book snapshot")
         identity = (event["leader"], event["id"])
-        if unique.setdefault(identity, event) != event:
+        if market_facts(unique.setdefault(identity, event)) != market_facts(event):
             raise ValueError("Conflicting source observation identity")
     ordered = sorted(unique.values(), key=lambda e: (e["received_ms"], e["leader"], e["id"]))
-    return dict(revisions=revisions, starting_cash_usd=f"{capital:.2f}", start_ms=timestamp(start_ms), events=ordered)
+    # A transport redelivery cannot grant new liquidity or choose a more convenient clock.
+    actions, fragments = [], {}
+    for event in ordered:
+        ids = fragment_ids(event)
+        if ids:
+            source_terms(event)
+            terms = {key:value for key,value in market_facts(event).items()
+                     if key not in ("id","received_ms","activity_arrival_ms","book","fragments")}
+            terms["fragments"] = {f["id"]:(f["source_ms"], Decimal(f["price"]), Decimal(f["shares"]))
+                                  for f in event["fragments"]}
+            keys = [(event["leader"], key) for key in ids]
+            if any(key in fragments for key in keys):
+                if not all(fragments.get(key)==terms for key in keys):
+                    raise ValueError("Overlapping or conflicting source fragments")
+                continue
+            fragments.update(dict.fromkeys(keys,terms))
+        actions.append(event)
+    return dict(revisions=revisions, starting_cash_usd=f"{capital:.2f}", start_ms=timestamp(start_ms), events=actions)
 
 
 def current_book(events, asset, when):
@@ -56,11 +74,14 @@ def current_book(events, asset, when):
 
 def schedule(request, members):
     claims = []
-    sale_model = any(m["policy"] == EXIT_ON_LATER_SALE for m in members.values())
+    sale_model = any(m["policy"] == EXIT_ON_LATER_SALE or protective(m.get("rules")) for m in members.values())
     for index, event in enumerate(request["events"]):
         if event["leader"] not in {m["leader"] for m in members.values()}:
             raise ValueError("Replay observation leader is outside the saved drafts")
-        if event["side"] == "BUY" or (sale_model and event["side"] == "SELL"):
+        watchers = [k for k,m in members.items() if m["leader"] == event["leader"] and protective(m.get("rules"))]
+        if event["side"] == "TICK" and watchers:
+            recipients = watchers
+        elif event["side"] == "BUY" or (sale_model and event["side"] == "SELL"):
             recipients = [key for key, m in members.items() if m["leader"] == event["leader"]]
         else:
             recipients = [""]

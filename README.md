@@ -2,7 +2,7 @@
 
 Research Polymarket traders, save drafts and simulate Predictions strategies in a self-hosted [NautilusTrader V2 workspace](docs/acceptance.md). Browse Predictions, Combos and Perps standings, monitor public wallets or run Independent Shadow, Shared Forward and Recorded Replay. Funded trading is disabled.
 
-**Current source.** Fresh workspaces use schema 8 on PostgreSQL 19 for account evidence and read limits. Block 04 uses schema 7. [PR #59](https://github.com/PolySia-Systems/PolySia/pull/59) uses schema 6. Keep existing workspaces on matching tools. This branch cannot update protected data in place. The [last verified owner installation](docs/project-state.md#foundation-v25-release) ran Foundation v2.5 on schema 5. Check the running revision before choosing commands or recovery tools.
+**Current source.** Fresh development workspaces use schema 12 on PostgreSQL 19 for reviewed strategies and isolated execution records. Account reads shipped on schema 8. Block 04 uses schema 7. [PR #59](https://github.com/PolySia-Systems/PolySia/pull/59) uses schema 6. Keep existing workspaces on matching tools. This branch cannot update protected data in place. [Helsinki](docs/project-state.md#current-source-and-continuation) retains the accepted read-only increment with Live disabled. Check the running revision before choosing commands or recovery tools.
 
 | Goal | Start here |
 | --- | --- |
@@ -64,6 +64,8 @@ Quick Install builds the locked runtime, initializes PostgreSQL, provisions Graf
 [Connect from the laptop](#connect-and-verify). After interruption, repeat Quick Install with the same directory, project and port. For an existing release follow [staged update and recovery](docs/recovery.md).
 
 ## Preview Discovery
+
+During an explicitly delegated **isolated exercise** use Wallets → Operator recovery for the nonsecret target. On the verified host run `python3 tools/ops.py execution inspect --target TARGET --operation ORIGINAL --json`. A missing receipt leaves the outcome unknown. Check the original control before intervening. With host intervention rights, use `python3 tools/ops.py execution pause --target TARGET --lifetime INSTALLATION --revision CONTROL --operation NEW_UUID` with the inspected values and a fresh UUID. Inspect that same UUID if the reply is lost. No command grants account access or trading rights. A pause prevents new entries and preserves unresolved requests. Use authorized Wallets readback to reconcile. If the authority is unreachable escalate to the designated host operator.
 
 For development, check the [authorized assignment](docs/project-state.md#current-source-and-continuation) and [execution rules](AGENTS.md). Develop on the laptop. Qualify an immutable release in isolated Helsinki QA.
 

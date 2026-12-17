@@ -1,6 +1,5 @@
 import {
   jointForwardStart,
-  jointList,
   jointPause,
   jointPeriod,
   jointRelease,
@@ -19,7 +18,6 @@ import type {
   JointReportResponse,
   StartReview,
   DraftResponse,
-  JointListData,
 } from "@/generated/api/types.gen"
 import { policy, ReadError } from "@/platform/transport/client"
 import { identical } from "@/platform/transport/values"
@@ -38,24 +36,6 @@ function assertMatch(condition: unknown): asserts condition {
     )
 }
 
-export async function list(query: JointListData["query"], signal: AbortSignal) {
-  const data = (await jointList({ ...policy(signal), query })).data
-  assertMatch(
-    new Set(data.accounts.map((r) => r.id)).size === data.accounts.length &&
-      (!data.next_cursor || query?.cursor !== data.next_cursor) &&
-      data.accounts.every(
-        (r) =>
-          (!query?.mode || r.mode === query.mode) &&
-          (r.mode === "joint_shadow_forward") === (r.supervised !== null) &&
-          Object.keys(r.members).length === 2 &&
-          Object.keys(r.paused).length === 2 &&
-          (r.supervised !== false || Object.values(r.paused).every(Boolean)) &&
-          (!r.restore_hold || !r.supervised) &&
-          Object.keys(r.members).every((key) => Object.hasOwn(r.paused, key))
-      )
-  )
-  return data
-}
 export async function source(run: string) {
   const data = (await jointSource({ ...policy(), query: { run } })).data
   assertMatch(
@@ -98,6 +78,9 @@ export async function preview({ request, pair }: { request: Input; pair: Pair })
           member.leader === d.address &&
           d.entry_usd === member.entry_usd &&
           d.budget_usd === member.budget_usd &&
+          identical(d.sizing, member.sizing) &&
+          identical(d.rules, member.rules) &&
+          member.weight === ("tape" in request ? request.weights?.[d.id] : undefined) &&
           d.policy === member.policy
         )
       })

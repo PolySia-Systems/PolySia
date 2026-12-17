@@ -171,7 +171,8 @@ class ColdBurst(unittest.TestCase):
         self.assertEqual(second["decisions"], ["duplicate", "duplicate"])
         self.assertNotIn("duplicate", first["decisions"])
         known = report(run)["observation_coverage"]
-        self.assertEqual((known["recorded_observations"], known["gap_declarations"]), (2, 2))
+        # One continuing coverage gap, two incomplete poll receipts.
+        self.assertEqual((known["recorded_observations"], known["gap_declarations"]), (2, 1))
         self.assertEqual(known["public_polls"], dict(provider="Polymarket", time_basis="public_batch_received_utc", completed=2, first_receipt_ms=first["observed_ms"],
                          last_receipt_ms=second["observed_ms"], page_receipts=2, incomplete_pages=2,
                          duplicate_receipts=2, duplicate_deliveries=2, deferred_attempts=None))
@@ -269,7 +270,8 @@ class ColdBurst(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 shadow_public.poll(run)
             gap = report(run, export=True)
-            self.assertTrue(gap["state"]["gap"])
+            self.assertFalse(gap["state"]["gap"])
+            self.assertIn("interrupted_ms",gap["state"])
             self.assertTrue(gap["state"]["lots"]["120"]["resolved"])
             self.assertEqual(Decimal(gap["state"]["cash"]), cash)
             due = gap["state"]["receivables"][0]["due_ms"]
@@ -278,6 +280,8 @@ class ColdBurst(unittest.TestCase):
             with patch.object(shadow_public, "now_ms", return_value=due+1), self.assertRaises(RuntimeError):
                 shadow_public.poll(run)
         after = report(run, export=True)
+        self.assertTrue(after["state"]["gap"])
+        self.assertNotIn("interrupted_ms",after["state"])
         self.assertEqual(Decimal(after["state"]["cash"]), cash + held)
         self.assertEqual(after["state"]["receivables"], [])
         self.assertEqual(after["observation_coverage"]["public_polls"]["completed"], 1)
@@ -459,13 +463,17 @@ class ColdBurst(unittest.TestCase):
             duration = monotonic()-started
             snap = report(run,export=True)
             self.assertEqual(snap["observation_coverage"]["public_polls"]["completed"],0)
-            self.assertGreaterEqual(snap["observation_coverage"]["gap_declarations"],1)
-            self.assertTrue(snap["state"]["gap"])
+            self.assertEqual(snap["observation_coverage"]["gap_declarations"],int(not slow))
+            self.assertEqual(snap["state"]["gap"],not slow)
+            self.assertEqual("interrupted_ms" in snap["state"],slow)
             self.assertIsNone(snap["state"]["poll_token"])
             self.assertEqual(snap["intents"],[])
             client.get_market.assert_not_awaited()
             expected = "TimeoutError" if slow else "ValueError"
-            self.assertIn("public read failed: "+expected,[row["evidence"].get("reason") for row in snap["journal"]])
             if slow:
+                self.assertEqual([row["evidence"]["status"] for row in snap["journal"]
+                                  if row["kind"]=="public_continuity"],["interrupted"])
                 self.assertLess(duration,30)
+            else:
+                self.assertIn("public read failed: "+expected,[row["evidence"].get("reason") for row in snap["journal"]])
             print(f"failed read={expected} elapsed_s={duration:.3f}")

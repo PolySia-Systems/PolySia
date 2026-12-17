@@ -15,6 +15,8 @@ function SheetTrigger({ ...props }: SheetPrimitive.Trigger.Props) {
   return <SheetPrimitive.Trigger data-slot="sheet-trigger" {...props} />
 }
 
+const SheetClose = SheetPrimitive.Close
+
 function SheetPortal({ ...props }: SheetPrimitive.Portal.Props) {
   return <SheetPrimitive.Portal data-slot="sheet-portal" {...props} />
 }
@@ -62,13 +64,13 @@ function SheetContent({
         {children}
 
         {showCloseButton && (
-          <SheetPrimitive.Close
+          <SheetClose
             data-slot="sheet-close"
             render={<Button variant="ghost" className="absolute top-3 end-3.5" size="icon" />}
           >
             <XIcon />
             <span className="sr-only">Close</span>
-          </SheetPrimitive.Close>
+          </SheetClose>
         )}
       </SheetPrimitive.Popup>
     </SheetPortal>
@@ -105,4 +107,4 @@ function SheetDescription({ className, ...props }: SheetPrimitive.Description.Pr
   )
 }
 
-export { Sheet, SheetTrigger, SheetContent, SheetHeader, SheetTitle, SheetDescription }
+export { Sheet, SheetClose, SheetTrigger, SheetContent, SheetHeader, SheetTitle, SheetDescription }

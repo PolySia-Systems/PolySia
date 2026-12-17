@@ -17,9 +17,10 @@ export function useRecord<T extends { revision: number }>(
   const [discard, setDiscard] = useState(false)
   const input = edit?.typed ?? current,
     base = edit?.base ?? current
-  const { merged, overlapping } = compareEdit(base, input, current, fields)
-  const changed = compareEdit(base, input, base, fields).changed.length > 0
+  const { merged, overlapping, changed: changedFields } = compareEdit(base, input, current, fields)
   const conflict = !!edit && current.revision !== base.revision
+  const changed =
+    (conflict ? compareEdit(base, input, base, fields).changed : changedFields).length > 0
   const action = useAction(async ({ value, check }: { value: T; check: boolean }) => {
     let interrupted = check,
       denied = pending?.conflict ?? false
@@ -95,6 +96,7 @@ export function useRecord<T extends { revision: number }>(
     conflict,
     dirty,
     changed,
+    changedFields,
     busy,
     pending,
     discard,
@@ -131,8 +133,13 @@ export function useRecord<T extends { revision: number }>(
       const typed = { ...merged }
       if (!useMine)
         for (const key of fields) if (overlapping.includes(String(key))) typed[key] = current[key]
-      setEdit({ typed, base: current })
-      setMessage("Review the combined values before saving.")
+      const remaining = compareEdit(current, typed, current, fields).changed.length > 0
+      setEdit(remaining ? { typed, base: current } : undefined)
+      setMessage(
+        remaining
+          ? "Review the combined values before saving."
+          : "Using saved values. No changes to save."
+      )
       action.clear()
     },
   }

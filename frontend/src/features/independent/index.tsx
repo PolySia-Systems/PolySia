@@ -11,6 +11,7 @@ import { ArrowLeft, ArrowRight, RefreshCw, Radio } from "lucide-react"
 import {
   ExportReport,
   OfflineReport,
+  ReadInterruption,
   ExactEvidence,
   PeriodForm,
   Coverage,
@@ -18,9 +19,12 @@ import {
 } from "@/financial/report"
 import { Button } from "@/components/ui/button"
 import { ReadFailure, Pages, focusHeading } from "@/components/controls"
-import { Input } from "@/components/ui/input"
+import { InputField } from "@/components/ui/field"
+import { ItemGroup, Item } from "@/components/ui/item"
+import { TriangleAlert } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
-import { policies } from "@/domain/strategy"
+import { dailyEquity } from "@/domain/run"
+import { exitLabel } from "@/domain/strategy"
 import {
   usePage,
   type Browse,
@@ -41,17 +45,23 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
     [r.leader, r.name, r.id].some((value) => value.toLowerCase().includes(lookup))
   )
   return (
-    <div className="grid gap-5">
-      <h1>Independent Shadow</h1>
-      <p>Each simulation has its own cash. Open one to check decisions and monitoring.</p>
-      <Input
-        className="max-w-md"
-        type="search"
-        aria-label="Filter this page"
-        placeholder="Find by name, run ID or wallet on this page"
-        value={text}
-        onChange={(e) => filter(e.target.value)}
-      />
+    <div className="grid gap-3 @container">
+      <div className="flex flex-wrap gap-3 justify-between items-end">
+        <div className="grid gap-1">
+          <h1>Independent Shadow</h1>
+          <p className="text-sm text-muted-foreground">
+            Separate cash per simulation · Open a run to review activity and controls.
+          </p>
+        </div>
+        <InputField
+          label="Filter this page"
+          containerClass="max-w-sm text-sm gap-1"
+          type="search"
+          placeholder="Name, run ID or wallet"
+          value={text}
+          onChange={(e) => filter(e.target.value)}
+        />
+      </div>
       {list.error && (
         <ReadFailure error={list.error} retained={!!list.data} retry={() => list.refetch()} />
       )}
@@ -84,29 +94,68 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
           Open by exact run ID
         </Button>
       )}
-      <div className="grid gap-3">
-        {matches?.map((r) => (
-          <Button
-            variant="record"
-            key={r.id}
-            id={"row-" + r.id}
-            onClick={() => open(r.id)}
-            className="flex items-center justify-between gap-3 p-5"
+      {!!matches?.length && (
+        <Card className="overflow-clip gap-0 [--columns:minmax(0,2.1fr)_minmax(0,0.9fr)_minmax(0,1.1fr)_9rem_1.25rem]">
+          <div
+            aria-hidden
+            className="hidden @min-[55rem]:grid grid-cols-(--columns) gap-3 bg-muted px-4 py-3 text-caption font-medium text-muted-foreground border-b"
           >
-            <span className="grid gap-1">
-              <strong>
-                {r.name} · {r.source === "public" ? "Public reading" : "Recorded"}
-              </strong>
-              <span className="text-sm">
-                {r.paused ? "Entries paused" : "Entries enabled"} {r.gap ? " · Coverage gap" : ""} ·
-                Started {utc(r.started_ms)}
-              </span>
-              <bdi className="text-caption text-muted-foreground">Run {r.id}</bdi>
-            </span>
-            <ArrowRight aria-hidden className="rtl:-scale-x-100 shrink-0 size-5" />
-          </Button>
-        ))}
-      </div>
+            <span>Simulation and run ID</span>
+            <span>Source</span>
+            <span>Entry status</span>
+            <span>Started · UTC</span>
+          </div>
+          <ItemGroup className="gap-0 divide-y">
+            {matches.map((r) => {
+              const interrupted = r.interrupted_ms !== undefined
+              const warning = r.gap || interrupted
+              return (
+                <Item key={r.id}>
+                  <Button
+                    variant="plain"
+                    id={"row-" + r.id}
+                    onClick={() => open(r.id)}
+                    className="w-full grid text-start grid-cols-[1fr_auto] @min-[55rem]:grid-cols-(--columns) gap-x-3 gap-y-1 px-4 py-3 text-sm font-normal hover:bg-muted focus-visible:-outline-offset-2 whitespace-normal tabular-nums"
+                  >
+                    <span className="grid gap-1 min-w-0">
+                      <strong className="text-base font-semibold">{r.name}</strong>
+                      <bdi className="text-caption text-muted-foreground">Run {r.id}</bdi>
+                    </span>
+                    <span className="col-start-1 @min-[55rem]:col-auto">
+                      <span className="sr-only">Source · </span>
+                      {r.source === "public" ? "Public reading" : "Recorded Replay"}
+                    </span>
+                    <span className="grid gap-1 col-start-1 @min-[55rem]:col-auto">
+                      <strong className="font-medium">
+                        {r.paused ? "Entries paused" : warning ? "Entries held" : "Entries enabled"}
+                      </strong>
+                      {warning && (
+                        <span className="inline-flex items-center gap-1.5 text-warning font-medium">
+                          <TriangleAlert aria-hidden className="shrink-0" />
+                          {interrupted && "Read interrupted"}
+                          {interrupted && r.gap && " · "}
+                          {r.gap && "Coverage gap"}
+                        </span>
+                      )}
+                    </span>
+                    <span className="flex flex-wrap gap-x-1 @min-[55rem]:grid col-start-1 @min-[55rem]:col-auto text-caption text-muted-foreground">
+                      <span className="@min-[55rem]:sr-only">Started</span>
+                      <span className="text-foreground text-sm">
+                        {utc(r.started_ms).slice(0, 10)}
+                      </span>
+                      <span>{utc(r.started_ms).slice(11)}</span>
+                    </span>
+                    <ArrowRight
+                      aria-hidden
+                      className="row-start-1 row-span-4 col-start-2 @min-[55rem]:row-auto @min-[55rem]:col-auto rtl:-scale-x-100 text-primary size-5"
+                    />
+                  </Button>
+                </Item>
+              )
+            })}
+          </ItemGroup>
+        </Card>
+      )}
       <Pages
         resultsId="independent-results"
         paging={paging}
@@ -211,22 +260,30 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
             : "Showing lifetime evidence."}
         </p>
       )}
-      <div className="flex items-start justify-between gap-3 flex-wrap">
-        <div>
-          <p className="text-sm text-muted-foreground mb-1">Independent Shadow · Simulation only</p>
-          <h1 id={"independent-" + id} tabIndex={-1} ref={focusHeading}>
-            {draft?.name ?? "Independent simulation"}{" "}
-            {draft && (
-              <span className="text-muted-foreground text-lg tracking-normal font-medium">
-                · Frozen revision {draft.revision}
-              </span>
-            )}
-          </h1>
-        </div>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1">
+        <p className="col-span-full text-sm text-muted-foreground">
+          Independent Shadow · Simulation only
+        </p>
+        <h1
+          id={"independent-" + id}
+          tabIndex={-1}
+          ref={focusHeading}
+          aria-describedby={"run-id-" + report.run}
+        >
+          {draft?.name ?? "Replay"}{" "}
+          {draft && (
+            <span className="text-muted-foreground text-lg tracking-normal font-medium">
+              · Frozen revision {draft.revision}
+            </span>
+          )}
+        </h1>
         <Button variant="outline" disabled={active.isFetching} onClick={() => active.refetch()}>
           <RefreshCw aria-hidden />
           Refresh
         </Button>
+        <p id={"run-id-" + report.run} className="col-span-full text-caption text-muted-foreground">
+          Run <bdi className="select-all font-mono">{report.run}</bdi>
+        </p>
       </div>
       <Card
         as="section"
@@ -274,8 +331,12 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
                 : "Monitoring off"}
           </p>
           <p className="mt-1 text-muted-foreground">
-            {state.paused ? "Entries paused" : "Entries enabled"} ·{" "}
-            {state.last_poll_ms ? "Last poll " + utc(state.last_poll_ms) : "No poll on record"}
+            {state.paused
+              ? "Entries paused"
+              : state.interrupted_ms || state.gap
+                ? "Entries held"
+                : "Entries enabled"}{" "}
+            · {state.last_poll_ms ? "Last poll " + utc(state.last_poll_ms) : "No poll on record"}
           </p>
         </div>
       </Card>
@@ -285,6 +346,9 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
           run={report}
           blocked={historical || !!all.error || all.isFetching || all.isPaused}
         />
+      )}
+      {state.interrupted_ms !== undefined && (
+        <ReadInterruption since={state.interrupted_ms} monitoring={state.supervised} />
       )}
       {state.gap && <Alert>Observation gap. Check the journal before relying on coverage.</Alert>}
       {"period" in report && (
@@ -302,15 +366,14 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
         <CollapsibleTrigger>Frozen terms & coverage</CollapsibleTrigger>
         <CollapsibleContent>
           <p>
-            {policies[config.policy]} · Starting budget {formatDecimal(config.budget)} simulated USD
-            · Fees paid <MetricValue kind="amount" value={state.fees} /> USD
+            {exitLabel(config)} · Starting budget {formatDecimal(config.budget)} simulated USD ·
+            Fees paid <MetricValue kind="amount" value={state.fees} /> USD
           </p>
           <p>
             {config.fee_model} · {config.settlement_model}
           </p>
           <p>{now.valuation}</p>
           <WalletAddress address={config.leader} />
-          <p>Run {report.run}</p>
           {draft && (
             <p>
               Draft {draft.id} · revision {draft.revision}
@@ -363,6 +426,30 @@ function Detail({ id, activity }: { id: string; activity: ControlActivity }) {
               Through record {report.period.journal_through_seq ?? "unknown"} · Exported{" "}
               {utc(report.period.exported_at_utc)}
             </p>
+            <Collapsible>
+              <CollapsibleTrigger>Daily equity · UTC midnight</CollapsibleTrigger>
+              <CollapsibleContent className="grid gap-2 text-sm tabular-nums">
+                <p>
+                  Simulated USD at each change. Each row applies until the next listed midnight.
+                  Daily changes need two verified boundaries and exclude new allocations.
+                </p>
+                {!report.period.evidence_issue &&
+                  dailyEquity(report.period.equity.boundaries).map((point) => (
+                    <p key={point.at_ms}>
+                      {utc(point.at_ms).slice(0, 10)} ·{" "}
+                      {point.equity_usd === null
+                        ? "Unknown · " + point.status
+                        : formatDecimal(point.equity_usd) + " simulated USD · Verified flat"}
+                      {point.change === null
+                        ? " · Daily change unavailable"
+                        : " · Prior day " + point.change + " simulated USD"}
+                    </p>
+                  ))}
+                <p>
+                  Trader capital and comparable fills are unavailable. No performance comparison.
+                </p>
+              </CollapsibleContent>
+            </Collapsible>
             <p>{report.period.basis}</p>
             <Coverage value={report.period.observation_coverage} />
           </>

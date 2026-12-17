@@ -71,14 +71,16 @@ async def read_json(client, url, params, limit):
                 parse_constant=nonfinite,
                 object_pairs_hook=unique_pairs,
             )
-    except TimeoutError, httpx.HTTPError:
+    except TimeoutError as error:
+        raise TransportError("Public read failed") from error
+    except httpx.HTTPError:
         raise TransportError("Public read failed") from None
     except ValueError, RecursionError, WorkspaceError:
         raise UnexpectedResponseError("Invalid public document") from None
 
 
 async def restriction(_, *, transport=None):
-    """Validate transient wire identity. Only the server egress verdict can leave this function."""
+    """Validate transient wire identity. Never retain the address supplied by the provider."""
     if transport is None:
         transport = Metered(httpx.AsyncHTTPTransport(), "restriction", retry_delay, 4096)
     async with httpx.AsyncClient(transport=transport, timeout=5, trust_env=False, follow_redirects=False,
@@ -99,3 +101,11 @@ async def restriction(_, *, transport=None):
             or any(key in value for key in ("restricted", "close_only", "allowed"))):
         raise UnexpectedResponseError("Unverified restriction evidence")
     return dict(blocked=blocked, country=country, region=region or None)
+
+
+async def executor_restriction(route, observed_ms, *, transport):
+    """Use only the executor's transport and earliest observation time, never a UI location."""
+    if transport is None or not route:
+        raise UnexpectedResponseError("Unverified executor route")
+    observation = await restriction(None,transport=transport)
+    return dict(subject="executor_egress",route=route,observed_ms=observed_ms,blocked=observation["blocked"])

@@ -456,6 +456,11 @@
               }
             ]
           },
+          "verified_at": {
+            "format": "date-time",
+            "title": "Verified At",
+            "type": "string"
+          },
           "wallet": {
             "pattern": "^0x[0-9a-fA-F]{40}$",
             "title": "Wallet",
@@ -467,6 +472,7 @@
           "wallet",
           "revision",
           "session",
+          "verified_at",
           "section",
           "observed",
           "coverage",
@@ -538,6 +544,272 @@
           "revision"
         ],
         "title": "Activation",
+        "type": "object"
+      },
+      "Activity": {
+        "additionalProperties": false,
+        "properties": {
+          "account_usd": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Usd"
+          },
+          "can_cancel": {
+            "title": "Can Cancel",
+            "type": "boolean"
+          },
+          "can_control": {
+            "title": "Can Control",
+            "type": "boolean"
+          },
+          "can_increase": {
+            "title": "Can Increase",
+            "type": "boolean"
+          },
+          "can_reconcile": {
+            "title": "Can Reconcile",
+            "type": "boolean"
+          },
+          "can_reduce": {
+            "title": "Can Reduce",
+            "type": "boolean"
+          },
+          "committed": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Committed",
+            "type": "string"
+          },
+          "control": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Control",
+            "type": "integer"
+          },
+          "currency": {
+            "const": "pUSD",
+            "title": "Currency",
+            "type": "string"
+          },
+          "engine_loaded": {
+            "title": "Engine Loaded",
+            "type": "boolean"
+          },
+          "environment": {
+            "const": "isolated",
+            "title": "Environment",
+            "type": "string"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "host_target": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Target"
+          },
+          "last_control": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Control"
+          },
+          "lifetime": {
+            "format": "uuid",
+            "title": "Lifetime",
+            "type": "string"
+          },
+          "maximum": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Maximum",
+            "type": "string"
+          },
+          "mode": {
+            "const": "live",
+            "title": "Mode",
+            "type": "string"
+          },
+          "orders": {
+            "items": {
+              "$ref": "#/components/schemas/Outcome"
+            },
+            "title": "Orders",
+            "type": "array"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/ExecutionProgress"
+          },
+          "remaining": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Remaining",
+            "type": "string"
+          },
+          "report_version": {
+            "const": 1,
+            "title": "Report Version",
+            "type": "integer"
+          },
+          "revision": {
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "session": {
+            "format": "uuid",
+            "title": "Session",
+            "type": "string"
+          },
+          "stopped": {
+            "title": "Stopped",
+            "type": "boolean"
+          },
+          "strategies": {
+            "additionalProperties": {
+              "pattern": "^[a-f0-9]{64}$",
+              "type": "string"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Strategies",
+            "type": "object"
+          },
+          "through": {
+            "title": "Through",
+            "type": "integer"
+          },
+          "wallet": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Wallet",
+            "type": "string"
+          },
+          "writer": {
+            "title": "Writer",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "lifetime",
+          "wallet",
+          "revision",
+          "session",
+          "report_version",
+          "can_cancel",
+          "can_reduce",
+          "host_target",
+          "progress",
+          "writer",
+          "mode",
+          "environment",
+          "currency",
+          "control",
+          "generation",
+          "paused",
+          "stopped",
+          "engine_loaded",
+          "can_control",
+          "can_increase",
+          "can_reconcile",
+          "maximum",
+          "account_usd",
+          "committed",
+          "remaining",
+          "strategies",
+          "orders",
+          "last_control",
+          "through"
+        ],
+        "title": "Activity",
+        "type": "object"
+      },
+      "Approval": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "dispatch",
+              "reduce"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "draft": {
+            "format": "uuid",
+            "title": "Draft",
+            "type": "string"
+          },
+          "opening": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opening"
+          },
+          "operation": {
+            "format": "uuid",
+            "title": "Operation",
+            "type": "string"
+          },
+          "review": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Review",
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          },
+          "terms_id": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Terms Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "draft",
+          "revision",
+          "terms_id",
+          "operation",
+          "action",
+          "review"
+        ],
+        "title": "Approval",
         "type": "object"
       },
       "AskOnlyBook": {
@@ -1016,6 +1288,44 @@
         "title": "BudgetEvidence",
         "type": "object"
       },
+      "Cancel": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "cancel",
+            "title": "Action",
+            "type": "string"
+          },
+          "control": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Control",
+            "type": "integer"
+          },
+          "intent": {
+            "format": "uuid",
+            "title": "Intent",
+            "type": "string"
+          },
+          "operation": {
+            "format": "uuid",
+            "title": "Operation",
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          }
+        },
+        "required": [
+          "subject",
+          "operation",
+          "intent",
+          "control",
+          "action"
+        ],
+        "title": "Cancel",
+        "type": "object"
+      },
       "ChangePeriod": {
         "additionalProperties": false,
         "properties": {
@@ -1027,7 +1337,16 @@
               "all"
             ],
             "title": "Period",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "preference",
+              "default": "Required",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "ranking window"
+            }
           },
           "preferences": {
             "$ref": "#/components/schemas/PreferenceChanges"
@@ -1214,6 +1533,515 @@
         "title": "ControlReceipt",
         "type": "object"
       },
+      "CopyRules": {
+        "additionalProperties": false,
+        "properties": {
+          "account_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Account Usd",
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per account"
+            }
+          },
+          "adverse_cents": {
+            "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
+            "title": "Adverse Cents",
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "0",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "cents per share"
+            }
+          },
+          "age_seconds": {
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Age Seconds",
+            "type": "integer",
+            "x-setting": {
+              "category": "financial",
+              "default": "30",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "seconds"
+            }
+          },
+          "clock": {
+            "enum": [
+              "recorded",
+              "execution"
+            ],
+            "title": "Clock",
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "source timestamp"
+            }
+          },
+          "condition_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Condition Usd",
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per condition"
+            }
+          },
+          "conditions": {
+            "items": {
+              "pattern": "^0x[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Conditions",
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "condition IDs"
+            }
+          },
+          "exclude_conditions": {
+            "items": {
+              "pattern": "^0x[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Exclude Conditions",
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "condition IDs"
+            }
+          },
+          "exclude_outcomes": {
+            "items": {
+              "pattern": "^(0|[1-9][0-9]{0,77})$",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Exclude Outcomes",
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "outcome token IDs"
+            }
+          },
+          "exclude_tags": {
+            "items": {
+              "pattern": "^[1-9][0-9]{0,30}$",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Exclude Tags",
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "provider tag IDs"
+            }
+          },
+          "first_seconds": {
+            "maximum": 31536000.0,
+            "minimum": 1.0,
+            "title": "First Seconds",
+            "type": "integer",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "seconds"
+            }
+          },
+          "fraction_sold": {
+            "title": "Fraction Sold",
+            "type": "boolean",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "sale fraction"
+            }
+          },
+          "last_seconds": {
+            "maximum": 31536000.0,
+            "minimum": 1.0,
+            "title": "Last Seconds",
+            "type": "integer",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "seconds"
+            }
+          },
+          "max_entries": {
+            "maximum": 64.0,
+            "minimum": 1.0,
+            "title": "Max Entries",
+            "type": "integer",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "admissions"
+            }
+          },
+          "max_markets": {
+            "maximum": 64.0,
+            "minimum": 1.0,
+            "title": "Max Markets",
+            "type": "integer",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "open conditions"
+            }
+          },
+          "order_min_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Order Min Usd",
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD including costs"
+            }
+          },
+          "outcome_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Outcome Usd",
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per outcome"
+            }
+          },
+          "outcomes": {
+            "items": {
+              "pattern": "^(0|[1-9][0-9]{0,77})$",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Outcomes",
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "outcome token IDs"
+            }
+          },
+          "price_max": {
+            "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
+            "title": "Price Max",
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "1",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per share"
+            }
+          },
+          "price_min": {
+            "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
+            "title": "Price Min",
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "0",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per share"
+            }
+          },
+          "repeat": {
+            "title": "Repeat",
+            "type": "boolean",
+            "x-setting": {
+              "category": "financial",
+              "default": "First eligible buy",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "buys per outcome"
+            }
+          },
+          "run_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Run Usd",
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per run"
+            }
+          },
+          "scope": {
+            "enum": [
+              "all",
+              "selected"
+            ],
+            "title": "Scope",
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "market coverage"
+            }
+          },
+          "sell_floor": {
+            "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
+            "title": "Sell Floor",
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per share"
+            }
+          },
+          "slippage_cents": {
+            "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
+            "title": "Slippage Cents",
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "0",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "cents per share"
+            }
+          },
+          "source_min_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Source Min Usd",
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD before costs"
+            }
+          },
+          "stop_loss": {
+            "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
+            "title": "Stop Loss",
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "percent below cost"
+            }
+          },
+          "tags": {
+            "items": {
+              "pattern": "^[1-9][0-9]{0,30}$",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "Tags",
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "provider tag IDs"
+            }
+          },
+          "take_profit": {
+            "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
+            "title": "Take Profit",
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "percent above cost"
+            }
+          },
+          "version": {
+            "const": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "windows": {
+            "items": {
+              "$ref": "#/components/schemas/EntryRange"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Windows",
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Anytime",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "percent of fixed interval"
+            }
+          }
+        },
+        "required": [
+          "version",
+          "scope",
+          "clock"
+        ],
+        "title": "CopyRules",
+        "type": "object"
+      },
+      "CopySize": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "enum": [
+              "fixed",
+              "minimum",
+              "percentage",
+              "mirror"
+            ],
+            "title": "Mode",
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "target basis"
+            }
+          },
+          "percent": {
+            "pattern": "^[0-9]{1,2}(?:\\.[0-9]{1,6})?$",
+            "title": "Percent",
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "percent of executed shares"
+            }
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "CopySize",
+        "type": "object"
+      },
       "CreateBookmark": {
         "additionalProperties": false,
         "properties": {
@@ -1253,12 +2081,30 @@
           "budget_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Budget Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per strategy"
+            }
           },
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Entry Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per entry including costs"
+            }
           },
           "id": {
             "format": "uuid",
@@ -1277,7 +2123,16 @@
               "exit_on_later_sale"
             ],
             "title": "Policy",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "base exit"
+            }
           },
           "review": {
             "pattern": "^[a-f0-9]{64}$",
@@ -1290,6 +2145,30 @@
             "minimum": 0.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/CopyRules",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "entry and exit rules"
+            }
+          },
+          "sizing": {
+            "$ref": "#/components/schemas/CopySize",
+            "x-setting": {
+              "category": "financial",
+              "default": "Fixed amount",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "copy size"
+            }
           }
         },
         "required": [
@@ -1355,6 +2234,117 @@
           "action"
         ],
         "title": "Decision",
+        "type": "object"
+      },
+      "DecisionTrace": {
+        "additionalProperties": false,
+        "properties": {
+          "admitted": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DispatchWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "clock": {
+            "title": "Clock",
+            "type": "string"
+          },
+          "comparison": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FillComparison"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "condition": {
+            "title": "Condition",
+            "type": "string"
+          },
+          "corrections": {
+            "items": {
+              "$ref": "#/components/schemas/RevisionLink"
+            },
+            "title": "Corrections",
+            "type": "array"
+          },
+          "depth": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Depth",
+            "type": "string"
+          },
+          "earliest_ms": {
+            "title": "Earliest Ms",
+            "type": "integer"
+          },
+          "latest_ms": {
+            "title": "Latest Ms",
+            "type": "integer"
+          },
+          "outcome_index": {
+            "title": "Outcome Index",
+            "type": "integer"
+          },
+          "received_ms": {
+            "title": "Received Ms",
+            "type": "integer"
+          },
+          "reference_missing": {
+            "title": "Reference Missing",
+            "type": "boolean"
+          },
+          "skipped_sales": {
+            "items": {
+              "$ref": "#/components/schemas/SkippedSale"
+            },
+            "title": "Skipped Sales",
+            "type": "array"
+          },
+          "source_action": {
+            "title": "Source Action",
+            "type": "string"
+          }
+        },
+        "required": [
+          "skipped_sales",
+          "condition",
+          "outcome_index",
+          "source_action",
+          "clock",
+          "received_ms",
+          "earliest_ms",
+          "latest_ms",
+          "depth",
+          "attempts",
+          "admitted",
+          "checked_at",
+          "corrections",
+          "comparison",
+          "reference_missing"
+        ],
+        "title": "DecisionTrace",
         "type": "object"
       },
       "Definitions": {
@@ -1638,11 +2628,17 @@
               "timeout",
               "provider_unavailable",
               "incompatible_response",
+              "account_unsupported",
               "preview_changed",
               "reader_limit",
               "rejected",
               "deferred",
               "capacity",
+              "read_wait_expired",
+              "read_clock",
+              "read_restore",
+              "read_unresolved",
+              "read_duplicate",
               "cache_hit",
               "coalesced",
               "stale",
@@ -1700,6 +2696,15 @@
             "title": "Accounts",
             "type": "array"
           },
+          "exercises": {
+            "items": {
+              "pattern": "^0x[0-9a-fA-F]{40}$",
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Exercises",
+            "type": "array"
+          },
           "lifetime": {
             "format": "uuid",
             "title": "Lifetime",
@@ -1719,6 +2724,30 @@
         "title": "Directory",
         "type": "object"
       },
+      "DispatchWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "earliest_ms": {
+            "title": "Earliest Ms",
+            "type": "integer"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "latest_ms": {
+            "title": "Latest Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "earliest_ms",
+          "latest_ms",
+          "generation"
+        ],
+        "title": "DispatchWindow",
+        "type": "object"
+      },
       "DraftCreate": {
         "additionalProperties": false,
         "properties": {
@@ -1730,12 +2759,30 @@
           "budget_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Budget Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per strategy"
+            }
           },
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Entry Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per entry including costs"
+            }
           },
           "id": {
             "format": "uuid",
@@ -1754,7 +2801,16 @@
               "exit_on_later_sale"
             ],
             "title": "Policy",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "base exit"
+            }
           },
           "revision": {
             "const": 0,
@@ -1762,6 +2818,30 @@
             "minimum": 0.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/CopyRules",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "entry and exit rules"
+            }
+          },
+          "sizing": {
+            "$ref": "#/components/schemas/CopySize",
+            "x-setting": {
+              "category": "financial",
+              "default": "Fixed amount",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "copy size"
+            }
           }
         },
         "required": [
@@ -1787,7 +2867,16 @@
           "budget_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Budget Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per strategy"
+            }
           },
           "edit_base": {
             "pattern": "^[a-f0-9]{64}$",
@@ -1797,7 +2886,16 @@
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Entry Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per entry including costs"
+            }
           },
           "id": {
             "format": "uuid",
@@ -1816,13 +2914,46 @@
               "exit_on_later_sale"
             ],
             "title": "Policy",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "base exit"
+            }
           },
           "revision": {
             "exclusiveMaximum": 2147483647.0,
             "exclusiveMinimum": 0.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/CopyRules",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "entry and exit rules"
+            }
+          },
+          "sizing": {
+            "$ref": "#/components/schemas/CopySize",
+            "x-setting": {
+              "category": "financial",
+              "default": "Fixed amount",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "copy size"
+            }
           }
         },
         "required": [
@@ -1914,7 +3045,16 @@
           "budget_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Budget Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per strategy"
+            }
           },
           "edit_base": {
             "pattern": "^[a-f0-9]{64}$",
@@ -1924,7 +3064,16 @@
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Entry Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per entry including costs"
+            }
           },
           "id": {
             "format": "uuid",
@@ -1943,7 +3092,16 @@
               "exit_on_later_sale"
             ],
             "title": "Policy",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "base exit"
+            }
           },
           "review": {
             "pattern": "^[a-f0-9]{64}$",
@@ -1955,6 +3113,30 @@
             "exclusiveMinimum": 0.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/CopyRules",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "entry and exit rules"
+            }
+          },
+          "sizing": {
+            "$ref": "#/components/schemas/CopySize",
+            "x-setting": {
+              "category": "financial",
+              "default": "Fixed amount",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "copy size"
+            }
           }
         },
         "required": [
@@ -2077,6 +3259,189 @@
         "title": "EmptyBook",
         "type": "object"
       },
+      "EntryExample": {
+        "additionalProperties": false,
+        "properties": {
+          "budget_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Budget Usd",
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per strategy"
+            }
+          },
+          "entry_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Entry Usd",
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per entry including costs"
+            }
+          },
+          "policy": {
+            "enum": [
+              "hold_to_resolution",
+              "exit_on_later_sale"
+            ],
+            "title": "Policy",
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "base exit"
+            }
+          },
+          "rules": {
+            "$ref": "#/components/schemas/CopyRules",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "entry and exit rules"
+            }
+          },
+          "sizing": {
+            "$ref": "#/components/schemas/CopySize",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "copy size"
+            }
+          }
+        },
+        "required": [
+          "budget_usd",
+          "entry_usd",
+          "policy",
+          "sizing"
+        ],
+        "title": "EntryExample",
+        "type": "object"
+      },
+      "EntryIllustration": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/ExampleDecision"
+          },
+          "examples": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "$ref": "#/components/schemas/WorkedEntry"
+              },
+              {
+                "$ref": "#/components/schemas/WorkedEntry"
+              }
+            ],
+            "title": "Examples",
+            "type": "array"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "minimum": {
+            "title": "Minimum",
+            "type": "string"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/EntryExample"
+          },
+          "price": {
+            "title": "Price",
+            "type": "string"
+          },
+          "windows": {
+            "items": {
+              "$ref": "#/components/schemas/WorkedWindow"
+            },
+            "title": "Windows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "decision",
+          "windows",
+          "plan",
+          "price",
+          "limit",
+          "minimum",
+          "examples"
+        ],
+        "title": "EntryIllustration",
+        "type": "object"
+      },
+      "EntryRange": {
+        "additionalProperties": false,
+        "properties": {
+          "lower": {
+            "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
+            "title": "Lower",
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "percent inclusive"
+            }
+          },
+          "upper": {
+            "pattern": "^[0-9]{1,3}(?:\\.[0-9]{1,6})?$",
+            "title": "Upper",
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "percent exclusive"
+            }
+          }
+        },
+        "required": [
+          "lower",
+          "upper"
+        ],
+        "title": "EntryRange",
+        "type": "object"
+      },
       "EventExposure": {
         "additionalProperties": false,
         "properties": {
@@ -2127,18 +3492,277 @@
         "title": "EventExposure",
         "type": "object"
       },
+      "ExampleDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "debit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Debit"
+          },
+          "dispatch_ms": {
+            "title": "Dispatch Ms",
+            "type": "integer"
+          },
+          "profit_bid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit Bid"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "source_ms": {
+            "title": "Source Ms",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "copy",
+              "skip",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stop_bid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Bid"
+          }
+        },
+        "required": [
+          "stop_bid",
+          "profit_bid",
+          "status",
+          "debit",
+          "reason",
+          "source_ms",
+          "dispatch_ms"
+        ],
+        "title": "ExampleDecision",
+        "type": "object"
+      },
+      "ExecutionProgress": {
+        "additionalProperties": false,
+        "properties": {
+          "latest": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest"
+          },
+          "oldest": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest"
+          },
+          "outstanding": {
+            "title": "Outstanding",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "outstanding",
+          "oldest",
+          "latest"
+        ],
+        "title": "ExecutionProgress",
+        "type": "object"
+      },
+      "Exercise": {
+        "additionalProperties": false,
+        "properties": {
+          "draft": {
+            "format": "uuid",
+            "title": "Draft",
+            "type": "string"
+          },
+          "opening": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opening"
+          },
+          "operation": {
+            "format": "uuid",
+            "title": "Operation",
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          },
+          "terms_id": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Terms Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "draft",
+          "revision",
+          "terms_id",
+          "operation"
+        ],
+        "title": "Exercise",
+        "type": "object"
+      },
+      "FillComparison": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "format": "uuid",
+            "title": "Account",
+            "type": "string"
+          },
+          "at_ms": {
+            "title": "At Ms",
+            "type": "integer"
+          },
+          "depth": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Depth",
+            "type": "string"
+          },
+          "difference_codes": {
+            "items": {
+              "pattern": "^[a-z][a-z0-9_]{0,47}$",
+              "type": "string"
+            },
+            "title": "Difference Codes",
+            "type": "array"
+          },
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "fee": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Fee",
+            "type": "string"
+          },
+          "fee_model": {
+            "title": "Fee Model",
+            "type": "string"
+          },
+          "gross": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Gross",
+            "type": "string"
+          },
+          "intent": {
+            "format": "uuid",
+            "title": "Intent",
+            "type": "string"
+          },
+          "matched": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Matched",
+            "type": "string"
+          },
+          "quantity": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Quantity",
+            "type": "string"
+          },
+          "snapshot": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Snapshot",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "snapshot",
+          "intent",
+          "engine",
+          "fee_model",
+          "quantity",
+          "matched",
+          "gross",
+          "fee",
+          "depth",
+          "at_ms",
+          "difference_codes"
+        ],
+        "title": "FillComparison",
+        "type": "object"
+      },
       "Forward": {
         "additionalProperties": false,
         "properties": {
           "asset_cap_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Asset Cap Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "simulated USD per outcome"
+            }
           },
           "cash": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Cash",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "simulated USD"
+            }
           },
           "drafts": {
             "items": {
@@ -2160,7 +3784,16 @@
             "maxItems": 2,
             "minItems": 2,
             "title": "Drafts",
-            "type": "array"
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "reviewed strategy pair"
+            }
           },
           "shared_account_id": {
             "format": "uuid",
@@ -2211,6 +3844,31 @@
           "current"
         ],
         "title": "ForwardReceipt",
+        "type": "object"
+      },
+      "Fragment": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/SourceId"
+          },
+          "price": {
+            "$ref": "#/components/schemas/SourcePrice"
+          },
+          "shares": {
+            "$ref": "#/components/schemas/SourceShares"
+          },
+          "source_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          }
+        },
+        "required": [
+          "id",
+          "source_ms",
+          "shares",
+          "price"
+        ],
+        "title": "Fragment",
         "type": "object"
       },
       "FrozenReplay": {
@@ -2408,6 +4066,14 @@
             "title": "Book Issue",
             "type": "string"
           },
+          "clock": {
+            "enum": [
+              "recorded",
+              "execution"
+            ],
+            "title": "Clock",
+            "type": "string"
+          },
           "condition": {
             "anyOf": [
               {
@@ -2428,6 +4094,9 @@
           },
           "leader": {
             "$ref": "#/components/schemas/LeaderAddress"
+          },
+          "market": {
+            "$ref": "#/components/schemas/MarketInterval"
           },
           "outcome_index": {
             "anyOf": [
@@ -2479,6 +4148,21 @@
           "source_ms": {
             "$ref": "#/components/schemas/ReceiptTime"
           },
+          "source_until_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Tags",
+            "type": "array"
+          },
+          "tags_complete": {
+            "title": "Tags Complete",
+            "type": "boolean"
+          },
           "transaction": {
             "anyOf": [
               {
@@ -2506,6 +4190,57 @@
           "sale_policy"
         ],
         "title": "IgnoredSale",
+        "type": "object"
+      },
+      "InactiveProposal": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "title": "Account",
+            "type": "null"
+          },
+          "authorized_debit": {
+            "const": "0",
+            "title": "Authorized Debit",
+            "type": "string"
+          },
+          "decision": {
+            "const": "disabled",
+            "title": "Decision",
+            "type": "string"
+          },
+          "draft": {
+            "format": "uuid",
+            "title": "Draft",
+            "type": "string"
+          },
+          "mode": {
+            "const": "live",
+            "title": "Mode",
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "terms_id": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Terms Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "draft",
+          "revision",
+          "terms_id",
+          "mode",
+          "decision",
+          "authorized_debit",
+          "account"
+        ],
+        "title": "InactiveProposal",
         "type": "object"
       },
       "InitialCapacity": {
@@ -2556,6 +4291,41 @@
           "full_allowance_entries"
         ],
         "title": "InitialCapacity",
+        "type": "object"
+      },
+      "Intervention": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "pause",
+              "stop"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "control": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Control",
+            "type": "integer"
+          },
+          "operation": {
+            "format": "uuid",
+            "title": "Operation",
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          }
+        },
+        "required": [
+          "subject",
+          "operation",
+          "control",
+          "action"
+        ],
+        "title": "Intervention",
         "type": "object"
       },
       "LeaderAddress": {
@@ -2681,6 +4451,22 @@
           "after": {
             "$ref": "#/components/schemas/ReadCaps"
           },
+          "authority": {
+            "anyOf": [
+              {
+                "const": "host",
+                "type": "string"
+              },
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authority"
+          },
           "before": {
             "$ref": "#/components/schemas/ReadCaps"
           },
@@ -2790,9 +4576,138 @@
         "title": "Market",
         "type": "object"
       },
+      "MarketInterval": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "enum": [
+              "fixed",
+              "variable"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "condition": {
+            "title": "Condition",
+            "type": "string"
+          },
+          "cycle": {
+            "$ref": "#/components/schemas/SourceId"
+          },
+          "end_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "known_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/SourceId"
+          },
+          "start_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "suspended",
+              "closed",
+              "cancel_only",
+              "post_only",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "verified": {
+            "title": "Verified",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "condition",
+          "revision",
+          "cycle",
+          "basis",
+          "status",
+          "start_ms",
+          "end_ms",
+          "known_ms",
+          "verified"
+        ],
+        "title": "MarketInterval",
+        "type": "object"
+      },
+      "MatchedTrade": {
+        "additionalProperties": false,
+        "properties": {
+          "cost": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Cost",
+            "type": "string"
+          },
+          "fee": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Fee",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "fill",
+              "settled",
+              "void"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "price": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Price",
+            "type": "string"
+          },
+          "quantity": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Quantity",
+            "type": "string"
+          },
+          "side": {
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "trade": {
+            "title": "Trade",
+            "type": "string"
+          },
+          "venue_order": {
+            "format": "uuid",
+            "title": "Venue Order",
+            "type": "string"
+          }
+        },
+        "required": [
+          "side",
+          "trade",
+          "quantity",
+          "price",
+          "fee",
+          "cost",
+          "kind",
+          "venue_order"
+        ],
+        "title": "MatchedTrade",
+        "type": "object"
+      },
       "Member": {
         "additionalProperties": false,
         "properties": {
+          "allocation_usd": {
+            "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
+            "title": "Allocation Usd",
+            "type": "string"
+          },
           "budget_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Budget Usd",
@@ -2827,6 +4742,17 @@
             "maximum": 2147483647.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/CopyRules"
+          },
+          "sizing": {
+            "$ref": "#/components/schemas/CopySize"
+          },
+          "weight": {
+            "pattern": "^[0-9]{1,2}(?:\\.[0-9]{1,6})?$",
+            "title": "Weight",
+            "type": "string"
           }
         },
         "required": [
@@ -2898,6 +4824,17 @@
             "title": "Detail",
             "type": "string"
           },
+          "holds": {
+            "items": {
+              "enum": [
+                "shadow",
+                "execution"
+              ],
+              "type": "string"
+            },
+            "title": "Holds",
+            "type": "array"
+          },
           "id": {
             "pattern": "^[a-f0-9]{32}$",
             "title": "Id",
@@ -2928,6 +4865,7 @@
           "id",
           "target",
           "detail",
+          "holds",
           "phase"
         ],
         "title": "Notice",
@@ -2994,6 +4932,274 @@
           "matched"
         ],
         "title": "OpenOrder",
+        "type": "object"
+      },
+      "Outcome": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Amount",
+            "type": "string"
+          },
+          "asset": {
+            "title": "Asset",
+            "type": "string"
+          },
+          "available": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Available",
+            "type": "string"
+          },
+          "basis": {
+            "$ref": "#/components/schemas/PriceBasis"
+          },
+          "cancelled_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled By"
+          },
+          "conflict": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conflict"
+          },
+          "control": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Control",
+            "type": "integer"
+          },
+          "draft": {
+            "format": "uuid",
+            "title": "Draft",
+            "type": "string"
+          },
+          "exit_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Reason"
+          },
+          "expires_ms": {
+            "title": "Expires Ms",
+            "type": "integer"
+          },
+          "fee_ceiling": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Fee Ceiling",
+            "type": "string"
+          },
+          "fills": {
+            "items": {
+              "$ref": "#/components/schemas/MatchedTrade"
+            },
+            "title": "Fills",
+            "type": "array"
+          },
+          "holding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PositionBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ioc_cancelled": {
+            "title": "Ioc Cancelled",
+            "type": "boolean"
+          },
+          "last_recheck": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Recheck"
+          },
+          "leader": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Leader",
+            "type": "string"
+          },
+          "limit": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Limit",
+            "type": "string"
+          },
+          "minimum": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Minimum",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "opening": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opening"
+          },
+          "operation": {
+            "format": "uuid",
+            "title": "Operation",
+            "type": "string"
+          },
+          "position_before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PositionBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "position_id": {
+            "format": "uuid",
+            "title": "Position Id",
+            "type": "string"
+          },
+          "quantity": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Quantity",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "reserve": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Reserve",
+            "type": "string"
+          },
+          "review": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Review",
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "side": {
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "source_ms": {
+            "title": "Source Ms",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "reserved",
+              "uncertain",
+              "partial",
+              "settling",
+              "closed",
+              "disputed",
+              "withheld"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          },
+          "terms_id": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Terms Id",
+            "type": "string"
+          },
+          "trace": {
+            "$ref": "#/components/schemas/DecisionTrace"
+          }
+        },
+        "required": [
+          "subject",
+          "draft",
+          "revision",
+          "terms_id",
+          "operation",
+          "position_id",
+          "position_before",
+          "basis",
+          "side",
+          "exit_reason",
+          "name",
+          "leader",
+          "control",
+          "review",
+          "asset",
+          "amount",
+          "quantity",
+          "limit",
+          "fee_ceiling",
+          "available",
+          "minimum",
+          "source_ms",
+          "expires_ms",
+          "trace",
+          "holding",
+          "ioc_cancelled",
+          "cancelled_by",
+          "status",
+          "reserve",
+          "fills",
+          "reason",
+          "conflict",
+          "last_recheck"
+        ],
+        "title": "Outcome",
         "type": "object"
       },
       "OutcomeAsset": {
@@ -3167,7 +5373,16 @@
           "budget_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Budget Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per strategy"
+            }
           },
           "edit_base": {
             "pattern": "^[a-f0-9]{64}$",
@@ -3177,7 +5392,16 @@
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Entry Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "USD per entry including costs"
+            }
           },
           "id": {
             "format": "uuid",
@@ -3196,7 +5420,16 @@
               "exit_on_later_sale"
             ],
             "title": "Policy",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "base exit"
+            }
           },
           "preview": {
             "minLength": 1,
@@ -3208,6 +5441,30 @@
             "maximum": 2147483647.0,
             "title": "Revision",
             "type": "integer"
+          },
+          "rules": {
+            "$ref": "#/components/schemas/CopyRules",
+            "x-setting": {
+              "category": "financial",
+              "default": "Off",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "entry and exit rules"
+            }
+          },
+          "sizing": {
+            "$ref": "#/components/schemas/CopySize",
+            "x-setting": {
+              "category": "financial",
+              "default": "Fixed amount",
+              "operation": "preview and save",
+              "owner": "Builder",
+              "scope": "strategy revision",
+              "timing": "New runs only. Existing runs keep their reviewed terms.",
+              "unit": "copy size"
+            }
           },
           "terms_id": {
             "pattern": "^[a-f0-9]{64}$",
@@ -3230,6 +5487,33 @@
         "title": "PersistedDraft",
         "type": "object"
       },
+      "PositionBasis": {
+        "additionalProperties": false,
+        "properties": {
+          "acquired": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Acquired",
+            "type": "string"
+          },
+          "cost": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Cost",
+            "type": "string"
+          },
+          "remaining": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Remaining",
+            "type": "string"
+          }
+        },
+        "required": [
+          "acquired",
+          "cost",
+          "remaining"
+        ],
+        "title": "PositionBasis",
+        "type": "object"
+      },
       "PreferenceChanges": {
         "additionalProperties": false,
         "properties": {
@@ -3240,17 +5524,44 @@
               "light"
             ],
             "title": "Appearance",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "preference",
+              "default": "Unchanged",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "theme"
+            }
           },
           "budget_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Budget Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "preference",
+              "default": "Unchanged",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "New draft defaults after save",
+              "unit": "USD per strategy"
+            }
           },
           "entry_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Entry Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "preference",
+              "default": "Unchanged",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "New draft defaults after save",
+              "unit": "USD per entry including costs"
+            }
           },
           "policy": {
             "enum": [
@@ -3258,11 +5569,29 @@
               "exit_on_later_sale"
             ],
             "title": "Policy",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "preference",
+              "default": "Unchanged",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "New draft defaults after save",
+              "unit": "base exit"
+            }
           },
           "time_zone": {
             "title": "Time Zone",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "preference",
+              "default": "Unchanged",
+              "operation": "apply preference",
+              "owner": "Settings",
+              "scope": "workspace",
+              "timing": "After save",
+              "unit": "display time zone"
+            }
           }
         },
         "title": "PreferenceChanges",
@@ -3403,6 +5732,14 @@
             "title": "Timeouts",
             "type": "integer"
           },
+          "total_outcomes": {
+            "title": "Total Outcomes",
+            "type": "integer"
+          },
+          "total_starts": {
+            "title": "Total Starts",
+            "type": "integer"
+          },
           "unavailable": {
             "default": 0,
             "title": "Unavailable",
@@ -3426,6 +5763,8 @@
           "route",
           "cap",
           "retry_at_ms",
+          "total_starts",
+          "total_outcomes",
           "attempts",
           "retries",
           "successes",
@@ -3465,6 +5804,9 @@
             ],
             "title": "Base"
           },
+          "live": {
+            "$ref": "#/components/schemas/InactiveProposal"
+          },
           "preview": {
             "minLength": 1,
             "title": "Preview",
@@ -3499,6 +5841,102 @@
           "preview"
         ],
         "title": "Preview",
+        "type": "object"
+      },
+      "PriceBasis": {
+        "additionalProperties": false,
+        "properties": {
+          "adverse_cents": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adverse Cents"
+          },
+          "book_ms": {
+            "title": "Book Ms",
+            "type": "integer"
+          },
+          "reference": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Reference",
+            "type": "string"
+          },
+          "slippage_cents": {
+            "title": "Slippage Cents",
+            "type": "string"
+          },
+          "source_gross": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Gross"
+          },
+          "source_kind": {
+            "enum": [
+              "BUY",
+              "SELL",
+              "TICK"
+            ],
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "source_shares": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Shares"
+          },
+          "taker_rate": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Taker Rate",
+            "type": "string"
+          },
+          "tick": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Tick",
+            "type": "string"
+          },
+          "trigger_bid": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger Bid"
+          }
+        },
+        "required": [
+          "source_kind",
+          "source_gross",
+          "source_shares",
+          "reference",
+          "book_ms",
+          "tick",
+          "adverse_cents",
+          "slippage_cents",
+          "taker_rate",
+          "trigger_bid"
+        ],
+        "title": "PriceBasis",
         "type": "object"
       },
       "Problem": {
@@ -3574,6 +6012,175 @@
           "finished"
         ],
         "title": "Progress",
+        "type": "object"
+      },
+      "ProposedOrder": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Amount",
+            "type": "string"
+          },
+          "asset": {
+            "title": "Asset",
+            "type": "string"
+          },
+          "available": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Available",
+            "type": "string"
+          },
+          "basis": {
+            "$ref": "#/components/schemas/PriceBasis"
+          },
+          "control": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Control",
+            "type": "integer"
+          },
+          "draft": {
+            "format": "uuid",
+            "title": "Draft",
+            "type": "string"
+          },
+          "exit_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Reason"
+          },
+          "expires_ms": {
+            "title": "Expires Ms",
+            "type": "integer"
+          },
+          "fee_ceiling": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Fee Ceiling",
+            "type": "string"
+          },
+          "leader": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Leader",
+            "type": "string"
+          },
+          "limit": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Limit",
+            "type": "string"
+          },
+          "minimum": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Minimum",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "opening": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opening"
+          },
+          "operation": {
+            "format": "uuid",
+            "title": "Operation",
+            "type": "string"
+          },
+          "position_before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PositionBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "position_id": {
+            "format": "uuid",
+            "title": "Position Id",
+            "type": "string"
+          },
+          "quantity": {
+            "pattern": "^[0-9]{1,14}(?:\\.[0-9]{1,6})?$",
+            "title": "Quantity",
+            "type": "string"
+          },
+          "review": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Review",
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "side": {
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "source_ms": {
+            "title": "Source Ms",
+            "type": "integer"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          },
+          "terms_id": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Terms Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "draft",
+          "revision",
+          "terms_id",
+          "operation",
+          "position_id",
+          "position_before",
+          "basis",
+          "side",
+          "exit_reason",
+          "name",
+          "leader",
+          "control",
+          "review",
+          "asset",
+          "amount",
+          "quantity",
+          "limit",
+          "fee_ceiling",
+          "available",
+          "minimum",
+          "source_ms",
+          "expires_ms"
+        ],
+        "title": "ProposedOrder",
         "type": "object"
       },
       "ProviderTime": {
@@ -3905,6 +6512,7 @@
           },
           "reason": {
             "enum": [
+              "unresolved",
               "restore",
               "draining",
               "pressure",
@@ -3946,6 +6554,10 @@
             "title": "Spent",
             "type": "integer"
           },
+          "unresolved": {
+            "title": "Unresolved",
+            "type": "integer"
+          },
           "window_ms": {
             "title": "Window Ms",
             "type": "integer"
@@ -3962,6 +6574,7 @@
           "effective",
           "permitted",
           "held",
+          "unresolved",
           "outstanding",
           "spent",
           "reserved_units",
@@ -4098,13 +6711,53 @@
         "exclusiveMinimum": 0.0,
         "type": "integer"
       },
+      "Recheck": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "reconcile",
+            "title": "Action",
+            "type": "string"
+          },
+          "intent": {
+            "format": "uuid",
+            "title": "Intent",
+            "type": "string"
+          },
+          "operation": {
+            "format": "uuid",
+            "title": "Operation",
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Subject"
+          }
+        },
+        "required": [
+          "operation",
+          "subject",
+          "intent",
+          "action"
+        ],
+        "title": "Recheck",
+        "type": "object"
+      },
       "Recording": {
         "additionalProperties": false,
         "properties": {
           "cash": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Cash",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "simulated USD"
+            }
           },
           "drafts": {
             "items": {
@@ -4126,7 +6779,16 @@
             "maxItems": 2,
             "minItems": 2,
             "title": "Drafts",
-            "type": "array"
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "reviewed strategy pair"
+            }
           },
           "shared_account_id": {
             "format": "uuid",
@@ -4277,7 +6939,16 @@
           "cash": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Cash",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "simulated USD"
+            }
           },
           "drafts": {
             "items": {
@@ -4299,7 +6970,16 @@
             "maxItems": 2,
             "minItems": 2,
             "title": "Drafts",
-            "type": "array"
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "reviewed strategy pair"
+            }
           },
           "shared_account_id": {
             "format": "uuid",
@@ -4310,7 +6990,16 @@
             "exclusiveMaximum": 3900000000000.0,
             "exclusiveMinimum": 0.0,
             "title": "Start Ms",
-            "type": "integer"
+            "type": "integer",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "Unix milliseconds"
+            }
           },
           "tape": {
             "contentMediaType": "application/json",
@@ -4319,6 +7008,26 @@
             },
             "description": "Replay observations encoded as JSON. UTF-8 limit 256 KiB.",
             "type": "string"
+          },
+          "weights": {
+            "additionalProperties": {
+              "pattern": "^[0-9]{1,2}(?:\\.[0-9]{1,6})?$",
+              "type": "string"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Weights",
+            "type": "object",
+            "x-setting": {
+              "category": "financial",
+              "default": "Shared pool",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "percent of shared cash"
+            }
           }
         },
         "required": [
@@ -4702,12 +7411,30 @@
           "asset_cap_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Asset Cap Usd",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "simulated USD per outcome"
+            }
           },
           "cash": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Cash",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "simulated USD"
+            }
           },
           "drafts": {
             "items": {
@@ -4729,7 +7456,16 @@
             "maxItems": 2,
             "minItems": 2,
             "title": "Drafts",
-            "type": "array"
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "reviewed strategy pair"
+            }
           },
           "review": {
             "pattern": "^[a-f0-9]{64}$",
@@ -4758,7 +7494,16 @@
           "cash": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Cash",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "simulated USD"
+            }
           },
           "drafts": {
             "items": {
@@ -4780,7 +7525,16 @@
             "maxItems": 2,
             "minItems": 2,
             "title": "Drafts",
-            "type": "array"
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "reviewed strategy pair"
+            }
           },
           "review": {
             "pattern": "^[a-f0-9]{64}$",
@@ -4820,7 +7574,16 @@
           "cash": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Cash",
-            "type": "string"
+            "type": "string",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "simulated USD"
+            }
           },
           "drafts": {
             "items": {
@@ -4842,7 +7605,16 @@
             "maxItems": 2,
             "minItems": 2,
             "title": "Drafts",
-            "type": "array"
+            "type": "array",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "reviewed strategy pair"
+            }
           },
           "review": {
             "pattern": "^[a-f0-9]{64}$",
@@ -4858,7 +7630,16 @@
             "exclusiveMaximum": 3900000000000.0,
             "exclusiveMinimum": 0.0,
             "title": "Start Ms",
-            "type": "integer"
+            "type": "integer",
+            "x-setting": {
+              "category": "financial",
+              "default": "Required",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "Unix milliseconds"
+            }
           },
           "tape": {
             "contentMediaType": "application/json",
@@ -4867,6 +7648,26 @@
             },
             "description": "Replay observations encoded as JSON. UTF-8 limit 256 KiB.",
             "type": "string"
+          },
+          "weights": {
+            "additionalProperties": {
+              "pattern": "^[0-9]{1,2}(?:\\.[0-9]{1,6})?$",
+              "type": "string"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Weights",
+            "type": "object",
+            "x-setting": {
+              "category": "financial",
+              "default": "Shared pool",
+              "operation": "review and confirm",
+              "owner": "Shared",
+              "scope": "shared simulation",
+              "timing": "At shared start",
+              "unit": "percent of shared cash"
+            }
           }
         },
         "required": [
@@ -4878,6 +7679,34 @@
           "review"
         ],
         "title": "ReviewedReplay",
+        "type": "object"
+      },
+      "RevisionLink": {
+        "additionalProperties": false,
+        "properties": {
+          "change": {
+            "enum": [
+              "resolution",
+              "void"
+            ],
+            "title": "Change",
+            "type": "string"
+          },
+          "posting": {
+            "title": "Posting",
+            "type": "integer"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "posting",
+          "reference",
+          "change"
+        ],
+        "title": "RevisionLink",
         "type": "object"
       },
       "Run": {
@@ -4983,6 +7812,14 @@
             "title": "Book Issue",
             "type": "string"
           },
+          "clock": {
+            "enum": [
+              "recorded",
+              "execution"
+            ],
+            "title": "Clock",
+            "type": "string"
+          },
           "condition": {
             "anyOf": [
               {
@@ -5003,6 +7840,9 @@
           },
           "leader": {
             "$ref": "#/components/schemas/LeaderAddress"
+          },
+          "market": {
+            "$ref": "#/components/schemas/MarketInterval"
           },
           "outcome_index": {
             "anyOf": [
@@ -5048,6 +7888,21 @@
           },
           "source_ms": {
             "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "source_until_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Tags",
+            "type": "array"
+          },
+          "tags_complete": {
+            "title": "Tags Complete",
+            "type": "boolean"
           },
           "transaction": {
             "anyOf": [
@@ -5687,6 +8542,45 @@
         "title": "Shortlist",
         "type": "object"
       },
+      "SkippedSale": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "before": {
+            "title": "Before",
+            "type": "string"
+          },
+          "posting": {
+            "title": "Posting",
+            "type": "integer"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "sold": {
+            "title": "Sold",
+            "type": "string"
+          },
+          "source_ms": {
+            "title": "Source Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "posting",
+          "source_ms",
+          "action",
+          "sold",
+          "before",
+          "reason"
+        ],
+        "title": "SkippedSale",
+        "type": "object"
+      },
       "SourceClock": {
         "additionalProperties": false,
         "properties": {
@@ -5711,6 +8605,14 @@
             "title": "Book Issue",
             "type": "string"
           },
+          "clock": {
+            "enum": [
+              "recorded",
+              "execution"
+            ],
+            "title": "Clock",
+            "type": "string"
+          },
           "condition": {
             "anyOf": [
               {
@@ -5731,6 +8633,9 @@
           },
           "leader": {
             "$ref": "#/components/schemas/LeaderAddress"
+          },
+          "market": {
+            "$ref": "#/components/schemas/MarketInterval"
           },
           "outcome_index": {
             "anyOf": [
@@ -5779,6 +8684,21 @@
           },
           "source_ms": {
             "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "source_until_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Tags",
+            "type": "array"
+          },
+          "tags_complete": {
+            "title": "Tags Complete",
+            "type": "boolean"
           },
           "transaction": {
             "anyOf": [
@@ -5856,6 +8776,14 @@
             "title": "Book Issue",
             "type": "string"
           },
+          "clock": {
+            "enum": [
+              "recorded",
+              "execution"
+            ],
+            "title": "Clock",
+            "type": "string"
+          },
           "condition": {
             "anyOf": [
               {
@@ -5880,6 +8808,9 @@
           "lifecycle": {
             "title": "Lifecycle",
             "type": "string"
+          },
+          "market": {
+            "$ref": "#/components/schemas/MarketInterval"
           },
           "outcome_index": {
             "anyOf": [
@@ -5942,6 +8873,21 @@
           "source_ms": {
             "$ref": "#/components/schemas/ReceiptTime"
           },
+          "source_until_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Tags",
+            "type": "array"
+          },
+          "tags_complete": {
+            "title": "Tags Complete",
+            "type": "boolean"
+          },
           "transaction": {
             "anyOf": [
               {
@@ -5991,6 +8937,9 @@
           "asset": {
             "$ref": "#/components/schemas/OutcomeAsset"
           },
+          "before_shares": {
+            "$ref": "#/components/schemas/SourceShares"
+          },
           "book": {
             "anyOf": [
               {
@@ -6006,6 +8955,18 @@
             "title": "Book Issue",
             "type": "string"
           },
+          "clock": {
+            "enum": [
+              "recorded",
+              "execution"
+            ],
+            "title": "Clock",
+            "type": "string"
+          },
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
           "condition": {
             "anyOf": [
               {
@@ -6017,6 +8978,10 @@
             ],
             "title": "Condition"
           },
+          "contiguous": {
+            "title": "Contiguous",
+            "type": "boolean"
+          },
           "detail": {
             "title": "Detail",
             "type": "string"
@@ -6026,11 +8991,23 @@
             "title": "Event Id",
             "type": "string"
           },
+          "fragments": {
+            "items": {
+              "$ref": "#/components/schemas/Fragment"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Fragments",
+            "type": "array"
+          },
           "id": {
             "$ref": "#/components/schemas/SourceId"
           },
           "leader": {
             "$ref": "#/components/schemas/LeaderAddress"
+          },
+          "market": {
+            "$ref": "#/components/schemas/MarketInterval"
           },
           "outcome_index": {
             "anyOf": [
@@ -6079,6 +9056,21 @@
           },
           "source_ms": {
             "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "source_until_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Tags",
+            "type": "array"
+          },
+          "tags_complete": {
+            "title": "Tags Complete",
+            "type": "boolean"
           },
           "transaction": {
             "anyOf": [
@@ -6671,6 +9663,40 @@
         "title": "StepReceipt",
         "type": "object"
       },
+      "Subject": {
+        "additionalProperties": false,
+        "properties": {
+          "lifetime": {
+            "format": "uuid",
+            "title": "Lifetime",
+            "type": "string"
+          },
+          "revision": {
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "session": {
+            "format": "uuid",
+            "title": "Session",
+            "type": "string"
+          },
+          "wallet": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Wallet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lifetime",
+          "wallet",
+          "revision",
+          "session"
+        ],
+        "title": "Subject",
+        "type": "object"
+      },
       "SubscriptionReceipt": {
         "additionalProperties": false,
         "properties": {
@@ -6763,6 +9789,16 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "interrupted": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Interrupted",
+            "type": "object"
           },
           "members": {
             "additionalProperties": {
@@ -7180,6 +10216,14 @@
             "title": "Book Issue",
             "type": "string"
           },
+          "clock": {
+            "enum": [
+              "recorded",
+              "execution"
+            ],
+            "title": "Clock",
+            "type": "string"
+          },
           "condition": {
             "anyOf": [
               {
@@ -7200,6 +10244,9 @@
           },
           "leader": {
             "$ref": "#/components/schemas/LeaderAddress"
+          },
+          "market": {
+            "$ref": "#/components/schemas/MarketInterval"
           },
           "outcome_index": {
             "anyOf": [
@@ -7246,6 +10293,21 @@
           "source_ms": {
             "$ref": "#/components/schemas/ReceiptTime"
           },
+          "source_until_ms": {
+            "$ref": "#/components/schemas/ReceiptTime"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Tags",
+            "type": "array"
+          },
+          "tags_complete": {
+            "title": "Tags Complete",
+            "type": "boolean"
+          },
           "transaction": {
             "anyOf": [
               {
@@ -7272,6 +10334,86 @@
           "side"
         ],
         "title": "UnsupportedActivity",
+        "type": "object"
+      },
+      "WorkedEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "debit": {
+            "title": "Debit",
+            "type": "string"
+          },
+          "fee": {
+            "title": "Fee",
+            "type": "string"
+          },
+          "leader_gross": {
+            "title": "Leader Gross",
+            "type": "string"
+          },
+          "leader_shares": {
+            "title": "Leader Shares",
+            "type": "string"
+          },
+          "skip": {
+            "anyOf": [
+              {
+                "enum": [
+                  "rounded size below market minimum",
+                  "target exceeds all-in entry ceiling",
+                  "target exceeds remaining spendable cash"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skip"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "target_cost": {
+            "title": "Target Cost",
+            "type": "string"
+          }
+        },
+        "required": [
+          "leader_shares",
+          "leader_gross",
+          "target",
+          "fee",
+          "target_cost",
+          "debit",
+          "skip"
+        ],
+        "title": "WorkedEntry",
+        "type": "object"
+      },
+      "WorkedWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "title": "End",
+            "type": "string"
+          },
+          "seconds": {
+            "title": "Seconds",
+            "type": "string"
+          },
+          "start": {
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "seconds"
+        ],
+        "title": "WorkedWindow",
         "type": "object"
       },
       "Workspace": {
@@ -7337,6 +10479,245 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/account-activity": {
+      "post": {
+        "operationId": "accountActivity",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Subject"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Activity"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Activity",
+        "tags": [
+          "Accounts",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-effect": "private-read"
+      }
+    },
+    "/api/account-command": {
+      "post": {
+        "operationId": "accountCommand",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Approval"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Intervention"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Recheck"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Cancel"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Activity"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Command",
+        "tags": [
+          "Accounts",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-effect": "save"
+      }
+    },
+    "/api/account-proposal": {
+      "post": {
+        "operationId": "accountProposal",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Exercise"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposedOrder"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Review",
+        "tags": [
+          "Accounts",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-effect": "private-read"
+      }
+    },
     "/api/account-section": {
       "post": {
         "operationId": "accountSection",
@@ -7795,6 +11176,81 @@
         ],
         "x-access": "loopback",
         "x-effect": "read"
+      }
+    },
+    "/api/entry-example": {
+      "post": {
+        "operationId": "entryExample",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntryExample"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntryIllustration"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "X-PolySia-Reference": {
+                "$ref": "#/components/headers/Reference"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "414": {
+            "$ref": "#/components/responses/Problem414"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "summary": "Entry Example",
+        "tags": [
+          "Research",
+          "Browser"
+        ],
+        "x-access": "same-origin",
+        "x-effect": "preview"
       }
     },
     "/api/explore-board": {
@@ -11999,6 +15455,7 @@
   },
   "x-operator-signals": {
     "actions": {
+      "account_unsupported": "Public watching remains available. Check again after installation changes.",
       "app_unavailable": "Check the application service and its local logs.",
       "cache_hit": "Check the observation time for this result.",
       "capacity": "Allow in-flight work to finish before refreshing.",
@@ -12012,6 +15469,11 @@
       "preview_changed": "Request a fresh preview and review it before saving.",
       "provider_unavailable": "Check the public source and refresh the affected read later.",
       "rate_limited": "Wait for the provider retry window before refreshing.",
+      "read_clock": "Check the installation clock before resuming public reads.",
+      "read_duplicate": "Inspect the existing public request. Do not send a duplicate.",
+      "read_restore": "Keep reads held until the operator verifies the restored workspace.",
+      "read_unresolved": "Check outstanding reads in Operations. Verify shutdown before reconciling lost work.",
+      "read_wait_expired": "The public read expired in the queue. Refresh when capacity is available.",
       "reader_limit": "Check current reader holders before requesting supervision.",
       "rejected": "Review the request and its scope.",
       "runtime_package_missing": "Check the installed release and rebuild its locked image.",
@@ -12030,6 +15492,55 @@
     "fee_rate": "0.01",
     "independent_fee_model": "assumed 1% of gross notional in simulated USD, rounded up to 0.000001",
     "independent_settlement_model": "modeled cash return after 60 seconds",
+    "initial_example": {
+      "decision": {
+        "debit": "4.999500",
+        "dispatch_ms": 1797315240000,
+        "profit_bid": null,
+        "reason": "First eligible buy in an empty account",
+        "source_ms": 1797315240000,
+        "status": "copy",
+        "stop_bid": null
+      },
+      "examples": [
+        {
+          "debit": "4.999500",
+          "fee": "0.049500",
+          "leader_gross": "4.50",
+          "leader_shares": "9",
+          "skip": null,
+          "target": "9.90",
+          "target_cost": "4.999500"
+        },
+        {
+          "debit": "4.999500",
+          "fee": "0.049500",
+          "leader_gross": "5.50",
+          "leader_shares": "11",
+          "skip": null,
+          "target": "9.90",
+          "target_cost": "4.999500"
+        }
+      ],
+      "limit": "0.50",
+      "minimum": "5",
+      "plan": {
+        "budget_usd": "50.00",
+        "entry_usd": "5.00",
+        "policy": "hold_to_resolution",
+        "sizing": {
+          "mode": "fixed"
+        }
+      },
+      "price": "0.50",
+      "windows": [
+        {
+          "end": "2026-12-15T06:15:00+00:00",
+          "seconds": "300",
+          "start": "2026-12-15T06:10:00+00:00"
+        }
+      ]
+    },
     "max_shares": "1000000000",
     "reviews": {
       "exit_on_later_sale": {
@@ -12070,5 +15581,13 @@
     },
     "share_increment": "0.01",
     "trade_price_places": 8
+  },
+  "x-workspace-defaults": {
+    "appearance": "system",
+    "budget_usd": "50.00",
+    "entry_usd": "5.00",
+    "period": "week",
+    "policy": "hold_to_resolution",
+    "time_zone": "UTC"
   }
 }

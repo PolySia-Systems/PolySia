@@ -35,7 +35,9 @@ export function WalletPanels({
   family,
   zone,
   attributed,
+  compact = false,
 }: {
+  compact?: boolean
   address: string
   family: Market
   zone: string
@@ -44,8 +46,8 @@ export function WalletPanels({
   const [panel, setPanel] = useState<Panel>()
   return (
     <Sheet>
-      <SheetTrigger render={<Button variant="ghost" className="w-full" />}>
-        Public profile &amp; positions
+      <SheetTrigger render={<Button variant="ghost" className="w-full px-1 text-caption" />}>
+        {compact ? "Profile & positions" : "Public profile & positions"}
       </SheetTrigger>
       <SheetContent className="w-full max-w-[35rem]">
         <SheetHeader>

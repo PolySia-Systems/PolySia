@@ -1,32 +1,37 @@
 import { applyAppearance } from "./appearance"
 import { useLayoutEffect, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { workspaceQuery, type ResearchWorkspace } from "@/platform/workspace/query"
+import {
+  displayPreferences,
+  workspaceQuery,
+  type ResearchWorkspace,
+} from "@/platform/workspace/query"
 
 type Appearance = ResearchWorkspace["preferences"]["appearance"]
-function preferences({ period, preferences }: ResearchWorkspace) {
-  return { period, appearance: preferences.appearance, zone: preferences.time_zone }
-}
-
 export function usePreferences() {
-  return useQuery({ ...workspaceQuery, select: preferences })
+  return useQuery({ ...workspaceQuery, select: displayPreferences })
 }
 
-export function tabAppearance() {
+export function tabAppearance(): Appearance | undefined {
   return (document.documentElement.dataset.appearance as Appearance) || undefined
 }
 
-export function useAppearance() {
-  const { data } = usePreferences()
+export function useTabAppearance(data: ReturnType<typeof usePreferences>["data"]) {
+  const [shown, show] = useState(
+    document.documentElement.classList.contains("dark") ? ("dark" as const) : ("light" as const)
+  )
   const [override, setOverride] = useState(tabAppearance)
-  const value =
-    override ??
+  const workspace =
     data?.appearance ??
     (document.documentElement.dataset.workspaceAppearance as Appearance | undefined) ??
     "system"
+  const value = override ?? workspace
   useLayoutEffect(() => {
     const media = matchMedia("(prefers-color-scheme: dark)")
-    const update = () => applyAppearance(value)
+    const update = () => {
+      applyAppearance(value)
+      show(document.documentElement.classList.contains("dark") ? "dark" : "light")
+    }
     update()
     if (value === "system") {
       media.addEventListener("change", update)
@@ -35,9 +40,16 @@ export function useAppearance() {
   }, [value])
   return {
     value,
-    change: (mode: Appearance) => {
+    workspace,
+    override,
+    shown,
+    change: (mode: Appearance | "workspace") => {
       applyAppearance(mode, true)
-      setOverride(mode)
+      if (mode === "workspace")
+        applyAppearance(
+          data?.appearance ?? document.documentElement.dataset.workspaceAppearance ?? "system"
+        )
+      setOverride(mode === "workspace" ? undefined : mode)
     },
   }
 }

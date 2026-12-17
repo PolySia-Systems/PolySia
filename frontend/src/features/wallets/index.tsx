@@ -14,12 +14,12 @@ import { Input } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
 import { ReadFailure, Pages } from "@/components/controls"
 import { WorkspaceNotice } from "@/workspace/shell"
-import { savedTarget, type Target } from "@/domain/target"
+import { savedTarget, type Target, type NamedMarket } from "@/domain/target"
 import { useView, useWallets, type Wallet } from "./state/use-wallets"
 
 type State = ReturnType<typeof useWallets>
 type Props = { active: boolean; resume: () => void; build: (p: Target) => void }
-function Holdings({ wallet }: { wallet: Wallet }) {
+function Holdings({ wallet, choose }: { wallet: Wallet; choose: (market: NamedMarket) => void }) {
   const { view, page, paging } = useView(wallet)
   const { cursor } = paging
   const portfolio = view.data?.portfolio
@@ -62,7 +62,19 @@ function Holdings({ wallet }: { wallet: Wallet }) {
                 </p>
                 <p>Token {row.asset_id}</p>
                 {row.market_identity && row.outcome ? (
-                  <RulesLink identity={row.market_identity} outcome={row.outcome} />
+                  <RulesLink
+                    identity={row.market_identity}
+                    outcome={row.outcome}
+                    anchor={"position-" + wallet.id + "-" + row.asset_id}
+                    choose={
+                      data.stale ||
+                      view.error ||
+                      page.error ||
+                      data.items.filter((item) => item.asset_id === row.asset_id).length !== 1
+                        ? undefined
+                        : choose
+                    }
+                  />
                 ) : (
                   <p>Matching rules unavailable.</p>
                 )}
@@ -152,13 +164,26 @@ function Detail({ wallet: w, s, build }: { wallet: Wallet; s: State; build: Prop
         </Alert>
       )}
       {match ? (
-        <Button variant="outline" onClick={() => build(savedTarget(match))}>
+        <Button
+          id={"assess-wallet-" + w.id}
+          variant="outline"
+          onClick={() => build(savedTarget(match))}
+        >
           Assess saved match in Builder
         </Button>
       ) : (
         <p>To draft, find this trading address in Discovery and save its Predictions standing.</p>
       )}
-      <Holdings wallet={w} />
+      <Holdings
+        wallet={w}
+        choose={(market) =>
+          build({
+            origin: "Public position",
+            picks: match ? savedTarget(match).picks : [],
+            market,
+          })
+        }
+      />
     </section>
   )
 }
@@ -199,7 +224,9 @@ export default function Wallets({ active, resume, build }: Props) {
       {connecting && (
         <>
           <Connections wallet={tradingWallet} select={chooseWallet} />
-          <h2 id="public-wallets" tabIndex={-1}>Public wallets</h2>
+          <h2 id="public-wallets" tabIndex={-1}>
+            Public wallets
+          </h2>
         </>
       )}
       {rows &&

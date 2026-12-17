@@ -60,6 +60,16 @@ function summary(row: Entry, intents: Map<string, Report["intents"][number]["int
         detail: row.evidence.reason ?? "Check coverage",
         Icon: CircleSlash,
       }
+    case "public_continuity":
+      return {
+        label: {
+          interrupted: "Reading interrupted",
+          recovered: "Coverage restored",
+          gap: "Continuity lost",
+        }[row.evidence.status],
+        detail: "Previous cutoff · " + utc(row.evidence.previous_ms),
+        Icon: Eye,
+      }
     case "public_poll":
       return {
         label: "Public read",

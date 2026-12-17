@@ -9,7 +9,7 @@ from threading import Lock
 from polymarket import PolymarketError
 
 from polysia.pricing import BOOK_PLACES, CENT, MAX_AMOUNT, SIZE_PLACES, milliseconds, number
-from polysia.public_identity import decimal_text
+from polysia.public_identity import decimal_text, same_condition
 from polysia.shadow_store import now_ms
 
 
@@ -73,7 +73,7 @@ async def executable_book(client, row, *, allow_one_sided):
             market, _ = await public_read(client, "get_market", slug=row.slug)
             if (
                 str(market.version) != "v2"
-                or market.condition_id != row.condition_id
+                or not same_condition(market.condition_id,row.condition_id)
                 or market.state.accepting_orders is not True
                 or market.state.closed is not False
                 or row.outcome_index not in (0, 1)
@@ -86,7 +86,7 @@ async def executable_book(client, row, *, allow_one_sided):
     except (TimeoutError, PolymarketError) as exc:
         return None, "market evidence unavailable: " + type(exc).__name__, None
 
-    if book.asset_id != row.asset_id or book.condition_id != row.condition_id or not book.timestamp:
+    if book.asset_id != row.asset_id or not same_condition(book.condition_id,row.condition_id) or not book.timestamp:
         return None, None, None
     if not allow_one_sided:
         if not (book.asks or book.bids):

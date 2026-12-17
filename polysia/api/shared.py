@@ -10,7 +10,7 @@ from polysia import joint_forward, joint_period, joint_shadow, joint_source, joi
 from polysia.api.boundary import ERRORS, Operation, external, operation
 from polysia.api.runs import Cursor, Day, Page, Run
 from polysia.errors import Failure, WorkspaceError, decode
-from polysia.research import Address, Identifier, Money, ObservationId, Policy, SavedRevision, Strict
+from polysia.research import choice, CopySize, CopyRules, Address, Identifier, Money, ObservationId, Policy, SavedRevision, Strict
 from polysia.shadow_evidence import ReplayTape
 from polysia.shadow_period import bounds
 from polysia.shadow_store import ReaderLimit
@@ -25,6 +25,10 @@ class Directory(Page):
 
 
 class Member(Strict):
+    weight: Annotated[str, Field(pattern=r"^[0-9]{1,2}(?:\.[0-9]{1,6})?$")] = None
+    allocation_usd: Money = None
+    sizing: CopySize = None
+    rules: CopyRules = None
     revision: SavedRevision
     leader: Address
     name: Annotated[str, Field(min_length=1, max_length=80)]
@@ -39,6 +43,7 @@ class Summary(Strict):
     members: dict[Identifier, Member]
     start_ms: int
     paused: dict[Identifier, bool]
+    interrupted: dict[Identifier, int] = None
     supervised: bool | None
     restore_hold: bool
 
@@ -68,12 +73,12 @@ Draft = Annotated[
 
 
 class Start(Account):
-    drafts: Annotated[list[Draft], Field(min_length=2, max_length=2)]
-    cash: Money
+    drafts: Annotated[list[Draft], Field(min_length=2, max_length=2)] = choice("reviewed strategy pair", owner="Shared")
+    cash: Money = choice("simulated USD", owner="Shared")
 
 
 class Forward(Start):
-    asset_cap_usd: Money
+    asset_cap_usd: Money = choice("simulated USD per outcome", owner="Shared")
 
 
 class Recording(Start):
@@ -88,7 +93,8 @@ def read_tape(value):
 
 
 class Replay(Start):
-    start_ms: Annotated[int, Field(gt=0, lt=3_900_000_000_000)]
+    weights: dict[Identifier, Annotated[str, Field(pattern=r"^[0-9]{1,2}(?:\.[0-9]{1,6})?$")]] = choice("percent of shared cash", "Shared pool", owner="Shared")
+    start_ms: Annotated[int, Field(gt=0, lt=3_900_000_000_000)] = choice("Unix milliseconds", owner="Shared")
     tape: Annotated[
         ReplayTape,
         BeforeValidator(read_tape, json_schema_input_type=Json[ReplayTape]),
@@ -272,7 +278,7 @@ def prepare(body, proof):
         return commit(joint_shadow.create, *args, None, None, recorded=(UUID(body.source), body.window),
                       review=proof, receipt=True)
     return commit(joint_shadow.create, *args, body.start_ms, body.model_dump(exclude_unset=True)["tape"],
-                  review=proof, receipt=True)
+                  review=proof, receipt=True, weights=body.weights)
 
 
 @router.post("/joint-review", **operation("jointReview", "preview", limit=790528, response_model=StartReview))

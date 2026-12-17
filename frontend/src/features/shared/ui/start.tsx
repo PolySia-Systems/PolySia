@@ -1,17 +1,27 @@
+import { FieldSet, FieldLegend } from "@/components/ui/field"
 import { Field, FieldLabel } from "@/components/ui/field"
-import { shortAddress } from "@/domain/wallet"
+import { walletSet } from "@/domain/wallet"
 import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
 import { utc } from "@/platform/format/time"
-import { Segments, ChoiceMenu } from "@/components/controls"
+import { Segments, ChoiceMenu, focusHeading, useReviewFocus } from "@/components/controls"
 import { Card } from "@/components/ui/card"
+import { allocationNote } from "../model/decision"
 import { Exposure } from "./exposure"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { ExactEvidence } from "@/financial/report"
 import { Input, Textarea } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
-import { policies, sameAmount, exact, dollars } from "@/domain/strategy"
+import {
+  sizeLabel,
+  exitLabel,
+  sameAmount,
+  exact,
+  dollars,
+  needsSuppliedReplay,
+  suppliedReplayReason,
+} from "@/domain/strategy"
 import {
   useReportOffline,
   type StartState,
@@ -25,6 +35,7 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
   const [mode, setMode] = useState<Mode>("forward")
   const [chosen, select] = useState(["", ""])
   const [cash, setCash] = useState("")
+  const [weights, setWeights] = useState(["", ""])
   const [cap, setCap] = useState("")
   const [source, setSource] = useState("")
   const [window, choose] = useState("")
@@ -34,12 +45,18 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
   const [issue, warn] = useState("")
   const drafts = s.drafts.data ?? []
   const draftsById = new Map(drafts.map((d) => [d.id, d]))
+  const wallets = walletSet(drafts.map((d) => d.address))
+  const unsupported = new Set(
+    mode === "tape" ? [] : drafts.filter(needsSuppliedReplay).map((d) => d.id)
+  )
+  const incompatible = chosen.some((id) => unsupported.has(id))
   const draftLabels = Object.fromEntries(
     drafts.map((d) => [
       d.id,
-      d.name +
+      (unsupported.has(d.id) ? "Replay JSON only · " : "") +
+        d.name +
         " · " +
-        shortAddress(d.address) +
+        wallets.short(d.address) +
         " · " +
         formatDecimal(d.entry_usd) +
         " USD · r" +
@@ -58,9 +75,11 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
   const stale =
     reviewed && pair.some((d) => !d || d.revision !== reviewed.review.members[d.id]?.revision)
   const tapeError = mode === "tape" && s.tapeError
+  const focus = useReviewFocus(prepare, s.clear, "shared-start", !!stale)
   function prepare() {
     const [a, b] = pair
     if (!a || !b || a.id === b.id) return warn("Choose two different saved drafts.")
+    if (incompatible) return warn(suppliedReplayReason)
     if (!dollars(cash)) return warn("Choose positive shared cash with up to two decimals.")
     if (
       forward &&
@@ -78,6 +97,14 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
       return warn("Choose a recorded window and two drafts following its wallet.")
     if (mode === "tape" && (!Number.isSafeInteger(Number(start)) || Number(start) <= 0))
       return warn("Use a positive start time in Unix milliseconds.")
+    const weighted = mode === "tape" && weights.some(Boolean)
+    if (
+      weighted &&
+      (a.address === b.address ||
+        !weights.every((w) => /^[0-9]{1,2}(?:\.[0-9]{1,6})?$/.test(w) && exact(w) > 0n) ||
+        exact(weights[0]) + exact(weights[1]) !== exact("100"))
+    )
+      return warn("Choose distinct leaders and two positive weights totaling 100%.")
     const base = {
       shared_account_id: crypto.randomUUID(),
       drafts: [
@@ -90,7 +117,12 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
       ? { ...base, asset_cap_usd: cap }
       : mode === "recorded"
         ? { ...base, source, window }
-        : { ...base, start_ms: Number(start), tape }
+        : {
+            ...base,
+            start_ms: Number(start),
+            tape,
+            ...(weighted && { weights: { [a.id]: weights[0], [b.id]: weights[1] } }),
+          }
     void s.review.run({ request, pair: [a, b] as Pair })
   }
   return (
@@ -102,11 +134,12 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
         Two saved drafts draw from one pool of simulated USD. Separate independent runs are
         excluded.
       </p>
-      <fieldset
+      <FieldSet
         disabled={locked || !!reviewed}
         className="grid gap-4 min-w-0"
         onChange={() => warn("")}
       >
+        <FieldLegend className="sr-only">Simulation and funding assumptions</FieldLegend>
         <Segments
           label="Simulation source"
           options={modes}
@@ -128,6 +161,7 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
               disabled={locked || !!reviewed}
               options={draftLabels}
               unavailable={(id) =>
+                unsupported.has(id) ||
                 id === chosen[1 - i] ||
                 (forward && draftsById.get(id)?.policy !== "exit_on_later_sale")
               }
@@ -138,12 +172,13 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
             />
             {pair[i] && (
               <p>
-                {pair[i].address} · {policies[pair[i].policy]} · {formatDecimal(pair[i].budget_usd)}{" "}
-                USD budget
+                {pair[i].address} · {exitLabel(pair[i])} · {formatDecimal(pair[i].budget_usd)} USD
+                budget
               </p>
             )}
           </div>
         ))}
+        {incompatible && !reviewed && <Alert>{suppliedReplayReason}</Alert>}
         {forward && (
           <p>Forward needs two later-sale drafts. Create or duplicate drafts in Builder.</p>
         )}
@@ -224,6 +259,26 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
         )}
         {mode === "tape" && (
           <>
+            <p>
+              Optional allocation · Two different leaders can split shared cash. Leave both blank to
+              compete for the same pool. Unused slices stay separate.
+            </p>
+            <div className="flex flex-wrap gap-3">
+              {weights.map((w, i) => (
+                <Field className="min-w-32 flex-1" key={i}>
+                  <FieldLabel stacked>
+                    Member {i + 1} weight · %
+                    <Input
+                      inputMode="decimal"
+                      value={w}
+                      onChange={(e) =>
+                        setWeights(weights.map((n, j) => (j === i ? e.target.value : n)))
+                      }
+                    />
+                  </FieldLabel>
+                </Field>
+              ))}
+            </div>
             <Field>
               <FieldLabel stacked>
                 Start · Unix milliseconds
@@ -251,12 +306,14 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
             </p>
           </>
         )}
-        {!reviewed && (
-          <Button onClick={prepare}>
-            {s.review.isPending ? "Checking terms…" : "Review shared simulation"}
-          </Button>
-        )}
-      </fieldset>
+        <Button
+          hidden={!!reviewed}
+          disabled={incompatible}
+          onClick={(event) => focus.review(event.currentTarget)}
+        >
+          {s.review.isPending ? "Checking terms…" : "Review shared simulation"}
+        </Button>
+      </FieldSet>
       {(issue || s.check.error || s.review.error || s.commit.error) && (
         <Alert id="shared-error">
           {issue || s.commit.error?.message || s.review.error?.message || s.check.error?.message}
@@ -264,15 +321,23 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
       )}
       {reviewed && (
         <Card className="p-4 grid gap-2">
-          <h3>
+          <h3 ref={focusHeading} tabIndex={-1}>
             {modes[mode]} · <MetricValue kind="amount" value={reviewed.review.cash} /> simulated USD
           </h3>
           <p>Account {reviewed.review.shared_account_id}</p>
+          <p className="empty:hidden">
+            {allocationNote(reviewed.review.members, reviewed.review.cash)}
+          </p>
           <p>Keep this ID. After an interruption, open it before starting another simulation.</p>
           {Object.entries(reviewed.review.members).map(([id, m]) => (
             <p key={id}>
-              {m.name} · revision {m.revision} · {formatDecimal(m.entry_usd)} USD per entry · {id} ·{" "}
-              {m.leader}
+              {m.name} · revision {m.revision} · {sizeLabel(m.sizing)} · {exitLabel(m)} ·{" "}
+              {formatDecimal(m.entry_usd)} USD per entry · {id} · {m.leader}
+              {m.allocation_usd && (
+                <strong className="block">
+                  {m.weight}% · {formatDecimal(m.allocation_usd)} USD allocated including costs
+                </strong>
+              )}
             </p>
           ))}
           <p>
@@ -286,7 +351,9 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
               Separate outcomes in one event do not share this limit.
             </p>
           )}
-          {!reviewed.review.existing && <Exposure risk={reviewed.review.exposure} />}
+          {!reviewed.review.existing && (
+            <Exposure risk={reviewed.review.exposure} members={reviewed.review.members} />
+          )}
           {reviewed.review.existing ? (
             <p>This ID already exists. Inspect the current account and its commitments.</p>
           ) : forward ? (
@@ -335,7 +402,11 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
                 Retry identical start
               </Button>
             )}
-            <Button variant="ghost" disabled={!!s.pending || s.commit.isPending} onClick={s.clear}>
+            <Button
+              variant="ghost"
+              disabled={!!s.pending || s.commit.isPending}
+              onClick={focus.cancel}
+            >
               {s.found ? "Prepare another" : "Edit terms"}
             </Button>
           </div>

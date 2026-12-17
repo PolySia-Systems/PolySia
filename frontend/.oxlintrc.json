@@ -107,6 +107,8 @@
               "optgroup",
               "option",
               "label",
+              "fieldset",
+              "legend",
               "table",
               "thead",
               "tbody",

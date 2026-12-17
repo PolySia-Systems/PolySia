@@ -5,6 +5,7 @@ from decimal import Decimal, ROUND_CEILING, ROUND_DOWN
 from enum import Enum
 import re
 
+from polysia.strategy_policy import price_bound
 from polysia.public_identity import decimal_text
 
 D = Decimal
@@ -58,7 +59,7 @@ def timestamp(value):
     return value
 
 
-def executable_price(event, book, *, one_sided):
+def executable_price(event, book, *, one_sided, rules=None, trigger_bid=None, copied=True):
     side, when = event["side"], event["received_ms"]
     if not book or not (
         event["source_ms"] <= book["received_ms"] <= when
@@ -89,6 +90,18 @@ def executable_price(event, book, *, one_sided):
         return None, PriceIssue.ASK if executable == "ask" else PriceIssue.BID
     if one_sided and when - book["source_ms"] > MAX_DELAY_MS:
         return None, PriceIssue.STALE
+    if rules or event.get("fragments") or "complete" in event:
+        rules = rules or {}
+        reference = prices[executable]
+        if side == "BUY" and not D(rules.get("price_min","0")) <= reference <= D(rules.get("price_max","1")):
+            return None, "follower ask outside inclusive entry band"
+        try:
+            bound = price_bound(rules, event, reference, tick, trigger_bid=trigger_bid, copied=copied)
+        except ValueError as exc:
+            return None, str(exc)
+        if side == "BUY" and bound < reference or side == "SELL" and bound > reference:
+            return None, "executable price outside reviewed guard"
+        return (min(bound, 1-tick) if side == "BUY" else max(tick,bound)), None
     leader_px = number(event["price"], maximum=D(1))
     limit = prices[executable]
     if (side == "BUY" and limit > leader_px) or (side == "SELL" and limit < leader_px):
@@ -96,10 +109,52 @@ def executable_price(event, book, *, one_sided):
     return limit, None
 
 
-def fixed_entry(cap, limit):
-    size = (cap / (limit * (1 + FEE_RATE))).quantize(CENT, rounding=ROUND_DOWN)
-    reserve = size * limit + fee(size * limit)
+def fixed_entry(cap, limit, *, rate=FEE_RATE):
+    def cost(size):
+        gross = size * limit
+        return gross + (gross*rate).quantize(MICRO,rounding=ROUND_CEILING)
+    size = (cap / (limit * (1 + rate))).quantize(CENT, rounding=ROUND_DOWN)
+    reserve = cost(size)
     if reserve > cap:
         size -= CENT
-        reserve = size * limit + fee(size * limit)
+        reserve = cost(size)
     return size, reserve
+
+
+def entry_target(sizing, cap, price, minimum, shares, available, *, rate=FEE_RATE, cash_min=D(0)):
+    """Shadow IOC. The modeled venue has a share minimum and no cash minimum."""
+    mode = sizing["mode"] if sizing is not None else "fixed"
+    if mode == "fixed":
+        size, debit = fixed_entry(cap, price, rate=rate)
+    else:
+        if mode == "minimum":
+            size = max(minimum, cash_min/price).quantize(CENT, rounding=ROUND_CEILING)
+        elif mode in ("percentage", "mirror"):
+            if shares is None:
+                return None, None, "missing verified leader quantity"
+            size = number(shares)
+            if mode == "percentage":
+                fraction = number(sizing["percent"], maximum=D(100), places=6)
+                if fraction == 100:
+                    raise ValueError("Confirm the 1:1 rule explicitly")
+                size = (size * fraction / 100).quantize(CENT, rounding=ROUND_DOWN)
+            elif size % CENT:
+                return None, None, "leader quantity cannot be represented exactly"
+            else:
+                size = size.quantize(CENT)
+        else:
+            raise ValueError("Unknown copy size")
+        debit = size * price + (size * price * rate).quantize(MICRO,rounding=ROUND_CEILING)
+    if size < minimum:
+        reason = "rounded size below market minimum"
+    elif size * price < cash_min:
+        reason = "below venue principal minimum"
+    elif mode != "fixed" and size > MAX_AMOUNT:
+        reason = "target exceeds supported share quantity"
+    elif debit > cap:
+        reason = "target exceeds all-in entry ceiling"
+    elif (cap if mode == "fixed" else debit) > available:
+        reason = "target exceeds remaining spendable cash"
+    else:
+        reason = None
+    return size, debit, reason

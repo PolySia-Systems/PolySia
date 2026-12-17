@@ -93,11 +93,24 @@ function controls({ state }: RunResponse) {
     paused,
     gap,
     floor_ms,
+    interrupted_ms,
+    recovered_ms,
     capacity_reached,
     intent_limit,
     disputes,
   } = state
-  return { generation, supervised, paused, gap, floor_ms, capacity_reached, intent_limit, disputes }
+  return {
+    generation,
+    supervised,
+    paused,
+    gap,
+    floor_ms,
+    interrupted_ms,
+    recovered_ms,
+    capacity_reached,
+    intent_limit,
+    disputes,
+  }
 }
 
 function booked({
@@ -146,6 +159,13 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
   const { config, state } = snapshot
   const period = dated?.period
   const through = period?.journal_through_seq ?? Infinity
+  // Verify sparse midnight witnesses against the same immutable prefix as the download.
+  const day = 86400000
+  const checkpoints = new Map<
+    number,
+    { cash: bigint; units: bigint; pending: number; due: bigint; dispute: boolean }
+  >()
+  let lastEvidence = config.start_ms
   const coverage = coverageEvidence(config.source)
   const intervalCoverage = period && coverageEvidence(config.source)
   const posted = postedFlows()
@@ -160,6 +180,8 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
     lastGap: JournalRow | undefined
   let pending: Extract<JournalRow, { kind: "approved" }>["evidence"] | undefined
   let poll: Extract<JournalRow, { kind: "public_poll" }> | undefined
+  let interrupted: number | undefined, recovered: number | undefined
+  let resolutions: typeof state.latest_resolution_evidence
   let approvals = 0,
     index = 0,
     generation = 0,
@@ -178,11 +200,48 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
     const inWindow = period && when >= period.start_ms && when < period.end_exclusive_ms
     if (dated && inWindow && !identical(row, dated.journal[index++]))
       throw new ReadError("The period conflicts with the verified journal.")
+    const at = (Math.floor(when / day) + 1) * day
+    const mark = checkpoints.get(at) ?? { cash: 0n, units: 0n, pending: 0, due: 0n, dispute: false }
+    if (
+      period &&
+      when < period.end_exclusive_ms &&
+      [
+        "activated",
+        "approved",
+        "matched",
+        "modeled_resolution",
+        "settlement_disputed",
+        "modeled_capital_return",
+        "unsent_entry_suppressed",
+        "unsent_sale_suppressed",
+      ].includes(kind)
+    )
+      checkpoints.set(at, mark)
+    if (["observed", "public_poll", "matched", "modeled_capital_return"].includes(kind))
+      lastEvidence = Math.max(lastEvidence, when)
     coverage.record(row)
     if (inWindow) intervalCoverage?.record(row)
     const flows = inWindow ? activity : period && when < period.start_ms ? opening : undefined
+    if (kind === "public_continuity") {
+      if (
+        config.source !== "public" ||
+        evidence.previous_ms !== Math.max(floor, poll?.occurred_ms ?? 0)
+      )
+        throw conflict()
+      if (evidence.status === "interrupted") interrupted ??= when
+      else {
+        if (evidence.status === "recovered") {
+          if (interrupted === undefined || when < interrupted) throw conflict()
+          recovered = when
+        }
+        interrupted = undefined
+      }
+      if (evidence.resolutions) resolutions = evidence.resolutions
+      continue
+    }
     if (kind === "public_poll") {
-      if (config.source !== "public") throw conflict()
+      if (config.source !== "public" || interrupted !== undefined) throw conflict()
+      resolutions = row.evidence.resolutions
       poll = row
       continue
     }
@@ -194,6 +253,7 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
     switch (kind) {
       case "activated":
         if (row !== first) throw conflict()
+        mark.cash += exact(config.budget)
         break
       case "subscription_started":
       case "subscription_stopped": {
@@ -232,6 +292,7 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
         gap = true
         break
       case "settlement_disputed":
+        mark.dispute = true
         gap = paused = true
         disputes[evidence.asset] = evidence
         break
@@ -255,6 +316,7 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
         break
       case "approved":
         if (pending) throw conflict()
+        mark.pending++
         pending = evidence
         if (evidence.side === "BUY") approvals++
         break
@@ -281,6 +343,10 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
           if (held == null || units > held) throw conflict()
           holdings.set(asset, held - units)
         }
+        mark.pending--
+        const sign = pending.side === "BUY" ? 1n : -1n
+        mark.units += units * sign
+        mark.cash -= exact(evidence.gross_usd) * sign + exact(evidence.fee_usd)
         posted.match(pending.side, evidence)
         flows?.match(pending.side, evidence)
         pending = undefined
@@ -290,6 +356,7 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
       }
       case "unsent_entry_suppressed":
       case "unsent_sale_suppressed":
+        mark.pending--
         if (
           !pending ||
           pending.id !== evidence.intent_id ||
@@ -300,12 +367,16 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
         break
       case "modeled_resolution":
         if (holdings.get(evidence.asset) == null) throw conflict()
+        mark.units -= holdings.get(evidence.asset)!
+        mark.due += exact(evidence.value)
         holdings.set(evidence.asset, null)
         receivables.set(evidence.asset, exact(evidence.value))
         break
       case "modeled_capital_return":
         if (receivables.get(evidence.asset) !== exact(evidence.amount)) throw conflict()
         receivables.delete(evidence.asset)
+        mark.due -= exact(evidence.amount)
+        mark.cash += exact(evidence.amount)
         posted.returned(evidence.amount)
         flows?.returned(evidence.amount)
         break
@@ -325,6 +396,48 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
     flowFields.some((key) => activity.sums[key] !== exact(period.activity![key]))
   )
     throw new ReadError("The period totals do not match the recorded activity.")
+  if (period && !period.evidence_issue) {
+    const points = period.equity.boundaries
+    const times = new Set(points.map((p) => p.at_ms))
+    const after = (Math.floor(lastEvidence / day) + 1) * day
+    const changes = [...checkpoints.keys()].sort((a, b) => a - b)
+    const needed = [period.start_ms, period.end_exclusive_ms, ...changes, after]
+    if (
+      times.size !== points.length ||
+      needed.some((t) => t >= period.start_ms && t <= period.end_exclusive_ms && !times.has(t))
+    )
+      throw conflict()
+    let cash = 0n,
+      units = 0n,
+      due = 0n,
+      unresolved = 0,
+      disputed = false,
+      i = 0,
+      previous = -1
+    for (const point of points) {
+      const t = point.at_ms
+      if (t <= previous || t % day || t < period.start_ms || t > period.end_exclusive_ms)
+        throw conflict()
+      previous = t
+      while (i < changes.length && changes[i] <= t) {
+        const delta = checkpoints.get(changes[i++])!
+        cash += delta.cash
+        units += delta.units
+        due += delta.due
+        unresolved += delta.pending
+        disputed ||= delta.dispute
+      }
+      const clear =
+        t >= config.start_ms && t <= lastEvidence && !disputed && !units && !due && !unresolved
+      if (
+        exact(point.allocation_usd) !== (t > config.start_ms ? exact(config.budget) : 0n) ||
+        (point.equity_usd !== null) !== (point.status === "verified flat") ||
+        (point.equity_usd !== null && (!clear || exact(point.equity_usd) !== cash)) ||
+        (clear && period.cash_receipts.missing === 0 && point.equity_usd === null)
+      )
+        throw conflict()
+    }
+  }
   for (const { asset, amount } of state.receivables) {
     if (receivables.get(asset) !== exact(amount)) throw conflict()
     receivables.delete(asset)
@@ -356,7 +469,9 @@ function verifyJournal(ledger: RunExportResponse, snapshot: RunResponse, dated?:
     intentLimit !== !!state.intent_limit ||
     !identical(disputes, state.disputes ?? {}) ||
     (poll?.occurred_ms ?? null) !== state.last_poll_ms ||
-    !identical(poll?.evidence.resolutions, state.latest_resolution_evidence) ||
+    interrupted !== state.interrupted_ms ||
+    recovered !== state.recovered_ms ||
+    !identical(resolutions, state.latest_resolution_evidence) ||
     !matches(decision, snapshot.latest_decision) ||
     !matches(observation, snapshot.last_observation) ||
     !matches(lastGap, snapshot.last_gap)

@@ -33,7 +33,7 @@ def _seed(account, events):
     from polysia import read_limits as limits
     state = limits.inspect(lambda _: True)
     limits.change(limits.ReadChange(lifetime=state.lifetime, reference=str(uuid4()), revision=0,
-                  change=limits.ReadPatch(budget=8)), lambda _: True, commit=True)
+                  change=limits.ReadPatch(budget=8)), lambda _: "host", commit=True)
     leader = events[0]["leader"]
     create_wallet(CreateBookmark(id=str(uuid4()), address=leader, label="Recovery watch"))
     update_settings(dict(period="month", revision=0))
@@ -176,7 +176,7 @@ def capture(action, marker, *, measure=False):
         state = limits.inspect(lambda _: True)
         if not state.held or state.requested.budget != 8 or state.recent:
             raise AssertionError("Restored read authority or stale receipt.")
-        if limits.admit("stale", "data", False) is not None:
+        if limits.admit("stale", "data", False) is not limits.Refusal.RESTORE:
             raise AssertionError("Missing later restrictions did not block public work.")
         with connect() as db:
             try:
@@ -293,7 +293,7 @@ def restored_reviews(snapshot, other):
                                                  headers={"origin": "http://localhost"}) as client:
         for index, row in enumerate(members):
             assert row["revision"] == 1
-            fields = {k: row[k] for k in DraftInput.model_fields}
+            fields = {k: row[k] for k in DraftInput.model_fields if k in row}
             edit = dict(fields, edit_base=row["edit_base"], budget_usd="80.00" if other and index else "50.00")
             saved = save_draft(edit)
             assert saved["revision"] == 2
@@ -331,44 +331,63 @@ def restored_reviews(snapshot, other):
     return issued
 
 def grant():
-    from polysia import account_access as access
-    from tests.account_peer import Peer
-
+    from tests.test_execution import Receiver,prepare
     if not database_enabled("POLYSIA_RECOVERY_TEST_DB"):
         raise ValueError("Wrong source.")
-    peer = Peer()
-    with connect() as db:
-        directory = access.directory(peer, db)
-    row = directory.accounts[0]
-    decision = access.Decision(lifetime=directory.lifetime, session=row.session, wallet=row.wallet,
-                               revision=0, operation=str(uuid4()), action="connect")
-    return access.decide(peer, decision).status == "readable"
+    draft = next(d for d in workspace()["drafts"] if d["name"]=="Recovery 1")
+    return prepare(Receiver(),[draft]).revision>0
 
 
 def restrict():
-    from polysia import account_access as access, read_limits as limits, read_recovery
-    from tests.account_peer import Peer
-
+    from polysia import account_access as access, execution, read_limits as limits, read_recovery
+    from tests.test_execution import Receiver,observation,ref
     if not database_enabled("POLYSIA_RECOVERY_TEST_DB"):
         raise ValueError("Wrong source.")
-    peer = Peer()
+    peer = Receiver()
     with connect() as db:
-        value, = db.execute("SELECT evidence FROM account_access").fetchone()
+        peer.actor,value = db.execute("SELECT actor,evidence FROM account_access").fetchone()
         peer.accounts[0] = access.Identity(**{k:value[k] for k in access.Identity.model_fields})
         peer.results[value["operation"]] = value
         directory = access.directory(peer, db)
+        policy, = db.execute("SELECT policy FROM execution_accounts").fetchone()
+        peer.grant = execution.Mandate.model_validate(policy)
+        key, = peer.grant.strategies
+        draft,_ = execution.draft_terms(db,key)
+    row = directory.accounts[0]
+    subject = access.Subject(wallet=row.wallet,revision=row.revision,session=row.session,lifetime=directory.lifetime)
+    peer.venue = observation(peer,draft["address"])
+    peer.venue.book.minimum = "1"
+    identity = execution.reserve(peer,subject,key,peer.venue)
+    peer.lost = True
+    try:
+        execution.dispatch(peer,subject,identity)
+    except TimeoutError:
+        pass
+    assert peer.admissions==[identity] and execution.inspect(peer,subject)["committed"]=="2.020000"
+    execution.control(peer,subject,ref(),1,"tighten",maximum="3.00")
+    execution.control(peer,subject,ref(),2,"pause")
+    execution.control(peer,subject,ref(),3,"handover")
+    late = peer.orders_seen[identity]
+    late["terminal"] = True
+    late["fills"][0].update(state="confirmed",balance_verified=True)
     assert limits.admit("late", "data", False, cost=5) == 0
     limits.finish("late", 200)
     limits.change(limits.ReadChange(lifetime=directory.lifetime, revision=1, reference=str(uuid4()),
-                  change=limits.ReadPatch(budget=6)), lambda _: True, commit=True)
+                  change=limits.ReadPatch(budget=6)), lambda _: "host", commit=True)
     row = directory.accounts[0]
     for action in ("pause", "revoke"):
         row = access.decide(peer, access.Decision(lifetime=directory.lifetime, session=row.session,
                     wallet=row.wallet, revision=row.revision, operation=row.operation, action=action))
     assert row.paused and row.status == "revoked"
     record = read_recovery.seal()
-    assert limits.admit("stale-writer", "data", True) is None
-    return dict(record=record, digest=read_recovery.fingerprint(record))
+    assert limits.admit("stale-writer", "data", True) is limits.Refusal.RESTORE
+    try:
+        execution.control(peer,subject,ref(),4,"pause")
+    except execution.Withheld:
+        pass
+    else:
+        raise AssertionError("A sealed writer changed execution controls.")
+    return dict(record=record, digest=read_recovery.fingerprint(record),late=late)
 
 
 def restrictions(envelope):
@@ -399,7 +418,20 @@ def restrictions(envelope):
             pass
         else:
             raise AssertionError("Missing or inconsistent records restored authority.")
-        assert limits.admit("stale", "data", False) is None
+        assert limits.admit("stale", "data", False) is limits.Refusal.RESTORE
+    from copy import deepcopy
+    for field in ("control","amount"):
+        changed = deepcopy(record)
+        if field=="control":
+            del changed["execution"]["events"][-2]
+        else:
+            changed["execution"]["intents"][0]["reserve"]="0"
+        try:
+            read_recovery.recover(changed,target,read_recovery.fingerprint(changed),lambda *_:True)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Inconsistent history survived handoff.")
     read_recovery.recover(record, target, digest, owner)
     for _ in range(2):
         limits.finish("late", 200)
@@ -409,6 +441,7 @@ def restrictions(envelope):
     assert limits.admit("remaining", "data", False) == 0
     limits.finish("remaining", 200)
     assert limits.admit("too-much", "data", False) > 0
+    verify_late(envelope,target)
     with connect() as db:
         current, = db.execute("SELECT evidence FROM account_access").fetchone()
         assert current["paused"] and current["status"] == "revoked"
@@ -417,3 +450,27 @@ def restrictions(envelope):
         except WorkspaceError:
             return True
     raise AssertionError("Public recovery restored private access.")
+
+
+def verify_late(envelope,target):
+    from polysia import execution_recovery,execution
+    digest,late = envelope["digest"],envelope["late"]
+
+    def reconcile(lifetime,checksum,wallet,identity):
+        return (lifetime,checksum,wallet,identity)==(target,digest,late["wallet"],late["identity"])
+
+    try:
+        execution_recovery.late(target,digest,late,lambda *_:False)
+    except execution.Withheld:
+        pass
+    else:
+        raise AssertionError("No reconciliation grant.")
+    for _ in range(2):
+        result = execution_recovery.late(target,digest,late,reconcile)
+        assert result["status"]=="closed" and Decimal(result["reserved"])==0
+        assert Decimal(result["committed"])==Decimal("1.01") and Decimal(result["remaining"])==Decimal("1.99")
+    with connect() as db:
+        assert db.execute("""SELECT revision,paused,stopped,generation,policy->>'maximum'
+                             FROM execution_accounts""").fetchall()==[(4,True,True,3,"3.00")]
+        kinds = [r[0] for r in db.execute("SELECT evidence->>'kind' FROM execution_events")]
+        assert kinds.count("dispatch")==kinds.count("fill")==kinds.count("settled")==1

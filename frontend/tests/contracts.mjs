@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { operationIndex } from "../src/platform/transport/operations.ts"
 import { createHash } from "node:crypto"
 import { execFileSync } from "node:child_process"
 import { globSync, mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs"
@@ -8,12 +9,29 @@ import { createRequire } from "node:module"
 import {
   api as entry,
   readSettings,
+  reviewedSettings,
   entryPath,
   registry,
   resolveResponses,
   uri,
   base,
 } from "../generator/registry.mjs"
+
+test("methods on a common path preserve their own validators and permissions", () => {
+  const existing = JSON.parse(readFileSync("src/generated/operations.json", "utf8"))
+  const first = Object.entries(existing).find(
+    ([, op]) =>
+      op.method === "GET" &&
+      !Object.values(existing).some((other) => other.path === op.path && other.method === "POST")
+  )
+  const [id, read] = first
+  const alternate = { ...read, method: "POST", effect: "save" }
+  const resolve = operationIndex({ ...existing, alternate })
+  assert.deepEqual(resolve("GET", read.path), { ...read, id })
+  assert.deepEqual(resolve("POST", read.path), { ...alternate, id: "alternate" })
+  assert.equal(resolve("UNKNOWN", read.path), undefined)
+  assert.throws(() => operationIndex({ ...existing, duplicate: read }), /Duplicate operation/)
+})
 
 test("operator settings have complete metadata across consumers", () => {
   const valid = structuredClone(entry)
@@ -32,6 +50,38 @@ test("operator settings have complete metadata across consumers", () => {
   assert.throws(() => readSettings(valid))
 })
 
+test("reviewed fields retain their owner across module moves and reject unclassified writes", () => {
+  const valid = structuredClone(entry)
+  const schemas = valid.components.schemas
+  schemas.MovedRules = schemas.CopyRules
+  for (const schema of Object.values(schemas)) {
+    if (schema.properties?.rules?.$ref === "#/components/schemas/CopyRules")
+      schema.properties.rules.$ref = "#/components/schemas/MovedRules"
+  }
+  delete schemas.CopyRules
+  const actual = reviewedSettings(valid)
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(actual)),
+    JSON.parse(readFileSync("src/generated/choices.json", "utf8"))
+  )
+  for (const name of ["scope", "unit", "owner", "timing", "operation", "default"]) {
+    const changed = structuredClone(valid)
+    delete changed.components.schemas.MovedRules.properties.age_seconds["x-setting"][name]
+    assert.throws(() => reviewedSettings(changed))
+  }
+  for (const [type, field] of [
+    ["MovedRules", "unknown"],
+    ["ReviewedReplay", "new_cap"],
+    ["PreferenceChanges", "unowned"],
+  ]) {
+    const changed = structuredClone(valid)
+    changed.components.schemas[type].properties[field] = { type: "integer" }
+    assert.throws(() => reviewedSettings(changed))
+  }
+  schemas.MovedRules.properties.signer = schemas.MovedRules.properties.max_entries
+  assert.throws(() => reviewedSettings(valid))
+})
+
 const require = createRequire(import.meta.url)
 const ajv = await registry()
 const validator = (id) => require("../src/generated/checks/" + id + ".validator.js")
@@ -45,8 +95,17 @@ test("wire identities, status variants and independently owned representations s
   const documents = files.map((file) => JSON.parse(readFileSync(file, "utf8")))
   assert.equal(
     createHash("sha256").update(JSON.stringify(documents)).digest("hex"),
-    "357df92b86d76c2437473c26fe13d53a342c4ea58f6b5d4293839dfc4a09b836"
+    "7397cee53218232147c598eb577d7b7ab5f1064bb6d8aa8988c8a5143877ef0d"
   )
+})
+
+test("comparison reasons permit future tokens but never prose", () => {
+  const valid = ajv.getSchema(
+    uri + "#/components/schemas/FillComparison/properties/difference_codes"
+  )
+  assert.ok(valid(["depth_differs", "future_reason_2"]))
+  for (const bad of ["", "Depth changed", "x".repeat(49), "_unknown", null])
+    assert.equal(valid([bad]), false)
 })
 
 test("common responses preserve exceptional statuses and reject broken references", async () => {

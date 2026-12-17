@@ -19,6 +19,7 @@ class Peer:
     fail_page = False
     fail_tail = False
     repeated_cursor = False
+    retry_first = False
     other_wallet = False
     six_places = False
     interrupted = False
@@ -49,14 +50,19 @@ class Peer:
     def active(self, row):
         return self.results.get(row.operation, {}).get("status") == "readable"
 
-    def balance(self, row):
+    def balance(self, row, check):
+        check()
         return dict(wallet=row.wallet, session=row.session, cash="5.00" if row.wallet == A else "2.00", reserved="0.40",
                     currency="pUSD", observed=datetime.now(UTC).isoformat())
 
-    def orders(self, row):
+    def orders(self, row, check):
         def receive(path, *, params):
+            check()
             assert path == "/data/wallet-open-orders"
             self.pages.append(params)
+            if self.retry_first:
+                self.retry_first = False
+                return receive(path, params=params)
             if "cursor" not in params:
                 return dict(data=[], next_cursor="next")
             if self.fail_page:
@@ -75,7 +81,7 @@ class Peer:
                 return dict(data=[], next_cursor="")
             if params["cursor"] == "next":
                 sell = dict(order, id="sell", side="SELL", original_size="1.50", size_matched="0.50")
-                return dict(data=[sell, order], next_cursor="last")
+                return dict(data=[sell, dict(order,**getattr(self,"open_buy",{}))], next_cursor="last")
             if self.fail_tail:
                 raise TimeoutError
             return dict(data=[dict(order, id="sell2", side="SELL", original_size="1.25", size_matched="1"),
@@ -86,9 +92,11 @@ class Peer:
             list_wallet_open_orders=SecureClient.list_wallet_open_orders.__get__(SimpleNamespace(
                 _ctx=SimpleNamespace(wallet_type="DEPOSIT_WALLET", secure_clob=SimpleNamespace(get_json=receive)))))
 
-    def section(self, row, section):
+    def section(self, row, section, check):
+        check()
         if section == "history":
             raise TimeoutError
         sleep(self.delay)
         return dict(wallet=row.wallet, session=row.session, observed=datetime.now(UTC).isoformat(),
+                    section=section, complete=True, continuation=None,
                     holdings=[dict(asset="12", shares="2.00"), dict(asset="45", shares="0.75")])

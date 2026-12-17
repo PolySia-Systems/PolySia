@@ -110,6 +110,8 @@
 :root,
 .dark {
   --part-nav-current: var(--primary);
+  --part-sidebar: var(--surface);
+  --part-sidebar-active: var(--picked);
   --part-button-fill: var(--primary);
   --part-control-curve: var(--radius);
   --part-control-pressed: var(--lift), 0 0 0 1px var(--border);
@@ -127,8 +129,11 @@
   --color-avatar: oklch(var(--tint) var(--hue));
   --color-avatar-foreground: oklch(var(--tint-ink) var(--hue));
   --color-nav-current: var(--part-nav-current);
+  --color-sidebar: var(--part-sidebar);
+  --color-sidebar-active: var(--part-sidebar-active);
   --color-button: var(--part-button-fill);
-  --color-input: var(--part-check-border);
+  --color-input: var(--input);
+  --color-check: var(--part-check-border);
   --spacing-band: var(--row-height);
   --spacing-row: var(--part-row-size);
   --spacing-target: var(--target);

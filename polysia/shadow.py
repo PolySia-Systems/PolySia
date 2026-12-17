@@ -45,6 +45,8 @@ def run_entry_capacity(db, run_id, cfg, state, spendable):
         used = db.execute("SELECT count(*) FROM shadow_intents WHERE run_id=%s", (run_id,)).fetchone()[0]
         remaining = MAX_INTENTS - used
     hold = next((key for key in ("disputes", "pending", "gap", "paused") if state.get(key)), None)
+    if not hold and "interrupted_ms" in state:
+        hold = "interrupted"
     return used, entry_capacity("run_spendable", spendable, cfg["entry"], max(0, remaining), hold)
 
 
@@ -65,7 +67,7 @@ def report(run_id, *, export=False, dates=None):
         out["settlement_scenarios"] = settlement_scenarios(state)
         out["observation_coverage"] = observation_coverage(db, run_id, cfg["source"])
         for key, predicate in (("last_observation", "kind='observed'"),
-                               ("latest_decision", "kind NOT IN ('observed', 'public_poll')"),
+                               ("latest_decision", "kind NOT IN ('observed', 'public_poll', 'public_continuity')"),
                                ("last_gap", "kind='gap'")):
             row = projected(db, Decision,
                 "SELECT kind,occurred_ms,evidence FROM shadow_journal WHERE run_id=%s AND " +

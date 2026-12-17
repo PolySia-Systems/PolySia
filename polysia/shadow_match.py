@@ -2,6 +2,7 @@
 
 from decimal import Decimal
 
+from nautilus_trader.adapters.polymarket import PolymarketFeeModel
 from nautilus_trader.backtest import BacktestEngine, BacktestEngineConfig
 from nautilus_trader.execution import MakerTakerFeeModel
 from nautilus_trader.model import (
@@ -21,13 +22,14 @@ def quantity(value):
 
 
 class QuoteOrders(Strategy):
-    def __new__(cls, instrument, orders):
+    def __new__(cls, instrument, orders, final=None):
         return super().__new__(cls)
 
-    def __init__(self, instrument, orders):
+    def __init__(self, instrument, orders, final=None):
         super().__init__()
         self.instrument = instrument
         self.orders = iter(orders)
+        self.final = final
 
     def on_start(self):
         self.subscribe_quotes(self.instrument.id)
@@ -49,6 +51,9 @@ class QuoteOrders(Strategy):
             Decimal(intent["limit"]), Decimal(intent["size"]), TimeInForce.IOC
         ):
             raise RuntimeError("Normalized IOC differs from approved intent")
+        if self.final is not None and "result" not in intent:
+            if not self.final.authorize(intent, str(order.client_order_id), str(order.quantity), str(order.price)):
+                return
         self.submit_order(order)
 
 
@@ -71,7 +76,7 @@ def depth_snapshot(instrument_id, book, ns, sequence):
     return OrderBookDeltas(instrument_id, deltas)
 
 
-def match_history(intents, budget):
+def match_history(intents, budget, *, final=None):
     """Match one outcome. Historical fills must still agree before accounting for new ones."""
     if not intents or len({i["asset"] for i in intents}) != 1:
         raise ValueError("Match one native outcome at a time")
@@ -81,27 +86,31 @@ def match_history(intents, budget):
     depth = models == {"L2_MBP"}
     symbol = Symbol(intents[0]["asset"])
     venue = Venue("SHADOW")
-    usd = Currency.from_str("USD")
+    # Isolated execution qualification uses the adapter's own taker model.
+    # Historical Shadow runs retain their independently journaled assumption.
+    usd = Currency.from_str("USD" if final is None else "pUSD")
+    info = None if final is None else {"fee_schedule": final.fee_schedule}
     instrument = BinaryOption(
         instrument_id=InstrumentId(symbol, venue), raw_symbol=symbol,
         asset_class=AssetClass.ALTERNATIVE, currency=usd,
         price_precision=4, price_increment=price("0.0001"),
         size_precision=2, size_increment=quantity("0.01"),
         activation_ns=1, expiration_ns=4_000_000_000_000_000_000,
-        outcome="Selected outcome", ts_event=0, ts_init=0,
+        outcome="Selected outcome", ts_event=0, ts_init=0, info=info,
     )
     engine = BacktestEngine(BacktestEngineConfig(bypass_logging=True, run_analysis=False))
     try:
         # Fees are modeled once in the product journal. The matching venue uses a cash
         # account so a sale above its reconstructed long inventory cannot succeed.
         engine.add_venue(venue=venue, oms_type=OmsType.NETTING, account_type=AccountType.CASH,
-                         base_currency=usd, starting_balances=[Money.from_str(f"{budget} USD")],
-                         fee_model=MakerTakerFeeModel(maker_rate=Decimal(0), taker_rate=Decimal(0)),
+                         base_currency=usd, starting_balances=[Money.from_str(f"{budget} {usd}")],
+                         fee_model=(MakerTakerFeeModel(maker_rate=Decimal(0), taker_rate=Decimal(0))
+                                    if final is None else PolymarketFeeModel()),
                          book_type=BookType.L2_MBP if depth else BookType.L1_MBP,
                          liquidity_consumption=True)
         engine.add_instrument(instrument)
         strategy = DepthOrders if depth else QuoteOrders
-        engine.add_strategy(strategy(instrument, intents))
+        engine.add_strategy(strategy(instrument, intents, final))
         ticks = []
         previous_ns = 0
         for index, intent in enumerate(intents):
@@ -119,6 +128,8 @@ def match_history(intents, budget):
         engine.add_data(ticks)
         engine.run()
         by_id = {str(order.client_order_id): order for order in engine.cache.orders()}
+        if final is not None and final.refusal and intents[-1]["id"] not in by_id:
+            return None
         if len(by_id) != len(intents):
             raise RuntimeError("Incomplete or duplicated simulated order history")
         for intent in intents:
@@ -140,6 +151,11 @@ def match_history(intents, budget):
                            "trade_id": str(f.trade_id)} for f in fills],
                 "events": [type(event).__name__ for event in events],
             }
+            if final is not None:
+                for evidence, fill in zip(result["fills"], fills, strict=True):
+                    if str(fill.liquidity_side) != "TAKER" or fill.commission.currency != usd:
+                        raise RuntimeError("Unverified taker or fee currency")
+                    evidence["fee"] = format(fill.commission.as_decimal(), "f")
             if "result" in intent and intent["result"] != result:
                 raise RuntimeError("Historical fill changed on replay; reconciliation required")
         return result

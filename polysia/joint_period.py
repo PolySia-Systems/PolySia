@@ -59,7 +59,7 @@ class SharedJournal:
         if kind == "activation":
             self.starting_cash = number(self.request["starting_cash_usd"])
             for key, definition in self.config["members"].items():
-                self.members[key].post("activated", {"budget":definition["budget_usd"]})
+                self.members[key].post("activated", {"budget":definition.get("allocation_usd",definition["budget_usd"])})
         elif kind == "approved":
             if any(m.pending for m in self.members.values()) or member is None or not event:
                 raise ValueError("Reservation overlaps another intent or lacks attribution")

@@ -1,7 +1,12 @@
 import rules from "@/generated/entry.json"
-import type { EntryCapacityV1Schema, Match, RunResponse } from "@/generated/api/types.gen"
+import type {
+  IndependentPeriodSchema,
+  EntryCapacityV1Schema,
+  Match,
+  RunResponse,
+} from "@/generated/api/types.gen"
 import { validFee } from "./decision"
-import { exact, unit } from "./strategy"
+import { decimal, exact, unit } from "./strategy"
 import { consistentSpendable } from "./interval"
 
 export function verifiedCapacity(
@@ -38,7 +43,9 @@ export function verifiedRun(run: RunResponse, lifetimeIntents?: number) {
         ? "gap"
         : state.paused
           ? "paused"
-          : null
+          : state.interrupted_ms !== undefined
+            ? "interrupted"
+            : null
   const sale = config.policy === "exit_on_later_sale"
   const limit = sale ? config.capacity.entry_intents : config.capacity.max_intents
   const used = run.entry_approvals
@@ -97,11 +104,6 @@ export function matchedSize(order: Request, row: Execution) {
   return filled
 }
 
-function decimal(amount: bigint) {
-  const fraction = (amount % unit).toString().padStart(18, "0").replace(/0+$/, "")
-  return String(amount / unit) + (fraction ? "." + fraction : "")
-}
-
 export function matchLabel(result: Match, order: Request) {
   const size = result.fills.reduce((sum, fill) => sum + exact(fill.size), 0n)
   const action = order.side === "BUY" ? "bought" : "sold"
@@ -122,6 +124,27 @@ export function matchLabel(result: Match, order: Request) {
 export function cashChange(side: Request["side"], row: Execution) {
   const gross = exact(row.gross_usd)
   const amount = (side === "BUY" ? -gross : gross) - exact(row.fee_usd)
+  return signedChange(amount)
+}
+
+export function dailyEquity(points: IndependentPeriodSchema["period"]["equity"]["boundaries"]) {
+  // A sparse point covers every midnight up to (but excluding) the next point.
+  return points.map((point, index) => {
+    const open = points[index - 1]
+    const change =
+      !open || open.equity_usd === null || point.equity_usd === null
+        ? null
+        : signedChange(
+            exact(point.equity_usd) -
+              exact(open.equity_usd) -
+              exact(point.allocation_usd) +
+              exact(open.allocation_usd)
+          )
+    return { ...point, change }
+  })
+}
+
+function signedChange(amount: bigint) {
   return (amount < 0n ? "−" : amount > 0n ? "+" : "") + decimal(amount < 0n ? -amount : amount)
 }
 

@@ -9,6 +9,7 @@ export const readers = queryOptions({
   refetchOnWindowFocus: "always",
   refetchOnReconnect: "always",
   queryFn: async ({ signal }) => {
+    const requested = performance.now()
     const value = (await supervision(policy(signal))).data
     if (
       !value.workspace ||
@@ -23,6 +24,6 @@ export const readers = queryOptions({
       )
     )
       throw new ReadError("Reader occupancy is unknown. Check the workspace again.")
-    return value
+    return { ...value, requested }
   },
 })

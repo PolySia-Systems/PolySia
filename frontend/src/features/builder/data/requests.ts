@@ -1,18 +1,19 @@
 import {
   researchShortlist as callResearchShortlist,
   preview as callPreview,
+  entryExample,
   draft as callDraft,
   draftReceipt,
   activate as callActivate,
   run as callRun,
 } from "@/generated/api/sdk.gen"
-import { reviewRules } from "@/domain/strategy"
+import { initialExample, reviewRules } from "@/domain/strategy"
 import { verifiedCapacity, verifiedRun } from "@/domain/run"
 import { identical } from "@/platform/transport/values"
-import { validDecision } from "@/domain/decision"
+import { validDecision, validFee } from "@/domain/decision"
 import { sampleFacts } from "@/domain/observation"
 import { policy, ReadError } from "@/platform/transport/client"
-import { samePlan, type Draft, type Plan } from "@/domain/strategy"
+import { exact, unit, sameSize, samePlan, type Draft, type Plan } from "@/domain/strategy"
 export type Assessment = import("@/generated/api/types.gen").ResearchShortlistResponse
 export type Saved = import("@/generated/api/types.gen").DraftResponse
 export type Proposal = { input: Draft } & import("@/generated/api/types.gen").PreviewResponse
@@ -97,10 +98,11 @@ export function confirmed({ input, terms_id }: Proposal, value: Saved) {
   const expected = { ...input, revision: input.revision + 1 }
   if (
     !Object.entries(expected).every(
-      ([key, field]) => key === "edit_base" || value[key as keyof Saved] === field
+      ([key, field]) => key === "edit_base" || identical(value[key as keyof Saved], field)
     )
   )
     return false
+  if (!sameSize(value.sizing, input.sizing) || !identical(value.rules, input.rules)) return false
   if (value.terms_id !== terms_id) throw new ReadError("Inconsistent saved terms.")
   return true
 }
@@ -141,8 +143,65 @@ export async function inspectActivation(saved: Saved, id: string) {
     config.leader !== saved.address ||
     config.budget !== saved.budget_usd ||
     config.entry !== saved.entry_usd ||
+    !sameSize(config.sizing, saved.sizing) ||
+    !identical(config.rules, saved.rules) ||
     config.policy !== saved.policy
   )
     throw new ReadError("The simulation does not match the saved terms.")
   return result
+}
+
+export function initialFor(plan?: import("@/generated/api/types.gen").EntryExample) {
+  return plan && identical(plan, initialExample.plan) ? initialExample : undefined
+}
+
+export async function example(
+  plan: import("@/generated/api/types.gen").EntryExample,
+  signal: AbortSignal
+) {
+  const { data } = await entryExample({ ...policy(signal), body: plan })
+  const price = exact(data.price)
+  const basis = exact(data.limit ?? data.price)
+  if (
+    !identical(data.plan, plan) ||
+    !data.decision.reason.trim() ||
+    !Number.isSafeInteger(data.decision.source_ms) ||
+    !Number.isSafeInteger(data.decision.dispatch_ms) ||
+    data.decision.source_ms > data.decision.dispatch_ms ||
+    (data.decision.status === "copy"
+      ? data.examples[1].skip !== null || data.decision.debit !== data.examples[1].debit
+      : data.decision.status === "skip"
+        ? data.decision.debit !== "0"
+        : data.decision.debit !== null) ||
+    price <= 0n ||
+    price >= unit ||
+    basis < price ||
+    basis >= unit ||
+    (data.limit === null && data.decision.status !== "skip") ||
+    exact(data.minimum) <= 0n ||
+    exact(data.examples[0].leader_shares) >= exact(data.examples[1].leader_shares) ||
+    exact(data.examples[0].target) > exact(data.examples[1].target) ||
+    data.examples.some((row) => {
+      const leader = exact(row.leader_shares)
+      const size = exact(row.target)
+      const gross = (size * basis) / unit
+      const charge = exact(row.fee)
+      return (
+        leader <= 0n ||
+        exact(row.leader_gross) * unit !== price * leader ||
+        (plan.sizing.mode === "mirror" && size !== leader) ||
+        gross * unit !== size * basis ||
+        size % (unit / 100n) !== 0n ||
+        !validFee(gross, charge) ||
+        gross + charge !== exact(row.target_cost) ||
+        exact(row.debit) !== (row.skip === null ? exact(row.target_cost) : 0n) ||
+        (row.skip === "rounded size below market minimum") !== size < exact(data.minimum) ||
+        (row.skip === "target exceeds all-in entry ceiling") !==
+          (size >= exact(data.minimum) && exact(row.target_cost) > exact(plan.entry_usd)) ||
+        row.skip === "target exceeds remaining spendable cash"
+      )
+    })
+  )
+    throw new ReadError("Unverified sizing example. Review your inputs.")
+  return data
 }

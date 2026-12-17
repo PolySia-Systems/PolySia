@@ -22,18 +22,20 @@ export function EditActions({
   state: s,
   title,
   valid = true,
+  labels,
 }: {
   state: Editor
   title: string
   valid?: boolean
+  labels?: Record<string, string>
 }) {
   return (
     <div className="grid gap-3 text-sm">
       {s.error && <Alert>{s.error.message} Your input is retained.</Alert>}
       {s.message && (
-        <p role="status" className="p-3 bg-picked rounded-lg">
+        <Alert tone="status" className="mb-0">
           {s.message}
-        </p>
+        </Alert>
       )}
       {s.conflict && !s.pending && (
         <Alert>
@@ -41,7 +43,9 @@ export function EditActions({
           Unrelated saved changes will be preserved.
           {s.overlapping.length ? (
             <>
-              <p>Both edits changed {s.overlapping.join(", ")}.</p>
+              <p>
+                Both edits changed {s.overlapping.map((key) => labels?.[key] ?? key).join(", ")}.
+              </p>
               <Button
                 type="button"
                 disabled={s.busy}

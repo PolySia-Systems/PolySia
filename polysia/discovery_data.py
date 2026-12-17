@@ -5,7 +5,7 @@ from collections import OrderedDict
 from contextvars import ContextVar
 from concurrent.futures import Future
 from datetime import UTC, datetime
-from threading import BoundedSemaphore, Lock
+from threading import Lock
 from time import monotonic
 
 from polysia.public_sdk import PublicQuotaExhausted, borrowed, public_client, run_read
@@ -22,7 +22,6 @@ FRESH_SECONDS = 60
 MAX_STALE_SECONDS = 3600
 _cache = OrderedDict()
 _lock = Lock()
-_capacity = BoundedSemaphore(4)
 _latest_read = {}
 _flights = {}
 SOURCE = "Polymarket Predictions Data API v2"
@@ -114,6 +113,10 @@ def _shared_read(key, operation, source, provider, observation, projection, reus
             return cached[1]
         deferred = _flights.get(flight_key)
         if deferred is None:
+            # Bound retained producers. Only physical attempts consume read slots.
+            if len(_flights) >= read_limits.MAX_WAITERS:
+                observation.result("capacity")
+                raise _AcquisitionUnavailable("capacity")
             current = _flights[flight_key] = Future()
     if deferred is not None:
         observation.result("coalesced")
@@ -152,14 +155,15 @@ class _AcquisitionUnavailable(WorkspaceError):
 
 def _read(key, operation, source, provider, observation):
     def unavailable(reason="provider_unavailable"):
+        producer = read_limits.acquisition.get()
+        if producer and producer.failure:
+            reason = producer.failure
         observation.result(reason)
         return _AcquisitionUnavailable(reason)
 
     token = object()
     query = key[1:] if sdk_factory.get() else key
     with _lock:
-        if not _capacity.acquire(blocking=False):
-            raise unavailable("capacity")
         _latest_read[key] = token
 
     def invalidate():
@@ -211,13 +215,16 @@ def _read(key, operation, source, provider, observation):
         invalidate()
         raise WorkspaceError(Failure.INCOMPATIBLE, "The provider response is incompatible with the expected public data contract.") from error
     except (TimeoutError, PolymarketError) as error:
+        timed_out = isinstance(error,TimeoutError) or isinstance(error.__cause__,TimeoutError)
+        producer = read_limits.acquisition.get()
         with _lock:
-            raise unavailable("timeout" if isinstance(error,TimeoutError) else "provider_unavailable")
+            if timed_out and producer and producer.wait_cancelled:
+                raise unavailable("read_wait_expired")
+            raise unavailable("timeout" if timed_out else "provider_unavailable")
     finally:
         with _lock:
             if _latest_read.get(key) is token:
                 del _latest_read[key]
-        _capacity.release()
 
 
 def continuation(prefix, cursor):

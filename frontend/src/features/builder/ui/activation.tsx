@@ -1,19 +1,28 @@
-import { WalletAddress } from "@/financial/identity"
+import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
+import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
 import { formatDecimal } from "@/financial/decimal"
 import { Card } from "@/components/ui/card"
-import { Terms } from "./terms"
-import { ArrowRight, Play } from "lucide-react"
+import { DraftReference, DraftSummary, Terms } from "./terms"
+import { ArrowRight, Play, LockKeyhole, FlaskConical } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import type { Activation } from "../state/use-activation"
 import type { BuilderState } from "../state/use-builder"
-import { policies, sameDraftInput } from "@/domain/strategy"
+import {
+  reviewRules,
+  exitLabel,
+  sameDraftInput,
+  needsSuppliedReplay,
+  suppliedReplayReason,
+} from "@/domain/strategy"
 
 export function ActivationReview({
   action,
+  onKeyDown,
   editor,
   openRun,
 }: {
+  onKeyDown: React.KeyboardEventHandler
   action: Activation
   editor: BuilderState
   openRun: (id: string) => void
@@ -21,6 +30,8 @@ export function ActivationReview({
   const step = action.stage
   if (!step) return action.error ? <Alert>{action.error.message}</Alert> : null
   const { saved } = step.intent
+  const mode = step.kind === "live" ? "Live" : "Shadow"
+  const title = mode + " review"
   const current = editor.drafts.find((d) => d.id === saved.id)
   const links = editor.links[saved.id] ?? []
   const exists = links.some((r) => r.draft_revision === saved.revision && r.source === "public")
@@ -30,42 +41,109 @@ export function ActivationReview({
     !sameDraftInput(current, saved) ||
     current.terms_id !== saved.terms_id
   if (
-    (step.kind === "review" && stale) ||
+    ((step.kind === "review" || step.kind === "live") && stale) ||
     (step.kind === "found" &&
       (editor.readError || !links.some((link) => link.run_id === step.report.run)))
   ) {
     return (
       <Card
         as="section"
-        aria-label="Shadow review"
+        aria-label={title}
+        onKeyDown={onKeyDown}
         className="p-5 grid gap-3 text-sm wrap-anywhere"
       >
+        <h2>
+          {title} · {saved.name} · Revision {saved.revision}
+        </h2>
+        <WalletAddress compact wallets={editor.identities} address={saved.address} />
+        <DraftReference id={saved.id} />
         <Alert>
           Review no longer verified. Check the current saved draft and linked simulations before
           starting a new review. Your edits are still here.
         </Alert>
-        <Button variant="ghost" disabled={action.busy} onClick={action.close}>
+        <Button variant="default" disabled={action.busy} onClick={action.close}>
           Cancel
         </Button>
       </Card>
     )
   }
+  const supplied = needsSuppliedReplay(saved)
+  const live = step.kind === "live"
+  const Badge = live ? LockKeyhole : FlaskConical
+  const heading = (
+    <>
+      <div className="flex items-center justify-between gap-2 flex-wrap border-b pb-3">
+        <h2 className="flex items-center gap-2">
+          <Badge aria-hidden className={live ? "text-warning" : "text-primary"} />
+          {title}
+        </h2>
+        <span className={live ? "text-warning font-semibold" : "text-primary font-semibold"}>
+          {live ? "Live disabled" : "Simulation only"}
+        </span>
+      </div>
+      <h3>
+        {saved.name} · Revision {saved.revision}
+      </h3>
+      <div>
+        <Identity
+          nameOnly
+          compact
+          row={
+            editor.byAddress.get(saved.address) ?? { name: saved.address, address: saved.address }
+          }
+        />
+        <WalletAddress compact wallets={editor.identities} address={saved.address} />
+        <DraftReference id={saved.id} />
+      </div>
+    </>
+  )
+  if (live)
+    return (
+      <Card
+        as="section"
+        onKeyDown={onKeyDown}
+        aria-label={title}
+        className="p-5 grid gap-3 text-sm wrap-anywhere"
+      >
+        {heading}
+        <div>
+          <p className="text-2xl tabular-nums font-semibold tracking-tight">0 USD authorized</p>
+          <p>No trading authorization. Saved terms only. Shadow stays unchanged.</p>
+        </div>
+        <DraftSummary draft={saved} mode="live" />
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={action.close}>Back to saved drafts</Button>
+          <Button variant="outline" onClick={action.tryShadow}>
+            <FlaskConical aria-hidden />
+            Try in Shadow
+          </Button>
+        </div>
+        <Collapsible>
+          <CollapsibleTrigger>Saved simulation assumptions</CollapsibleTrigger>
+          <CollapsibleContent>
+            <Terms draft={saved} identified />
+          </CollapsibleContent>
+        </Collapsible>
+      </Card>
+    )
   return (
-    <Card as="section" aria-label="Shadow review" className="p-5 grid gap-3 text-sm wrap-anywhere">
-      <p className="text-primary font-medium">Independent Shadow · Simulation only</p>
-      <h2>
-        {saved.name} · Saved revision {saved.revision}
-      </h2>
-      <p>
-        {formatDecimal(saved.budget_usd)} simulated USD · {formatDecimal(saved.entry_usd)} USD per
-        entry · {policies[saved.policy]}
-      </p>
-      <div className="text-caption text-muted-foreground">
-        <WalletAddress address={saved.address} />
+    <Card
+      as="section"
+      onKeyDown={step.kind === "review" ? onKeyDown : undefined}
+      aria-label={title}
+      className="p-5 grid gap-3 text-sm wrap-anywhere"
+    >
+      {heading}
+      <div>
+        <p className="text-2xl tabular-nums font-semibold tracking-tight">
+          {formatDecimal(saved.budget_usd)} simulated USD
+        </p>
         <p>
-          Draft <bdi>{saved.id}</bdi>
+          Independent Shadow · No real funds. Fee {Number(reviewRules[saved.policy].fee_rate) * 100}
+          % of gross.
         </p>
       </div>
+      <DraftSummary draft={saved} mode="shadow" />
       {action.error && <Alert>{action.error.message}</Alert>}
       {step.kind === "review" && (
         <>
@@ -76,27 +154,44 @@ export function ActivationReview({
                 <p>
                   Unsubmitted · {editor.input.name || "Unnamed"} ·{" "}
                   {editor.input.budget_usd || "Unset"} USD budget ·{" "}
-                  {editor.input.entry_usd || "Unset"} USD per entry ·{" "}
-                  {policies[editor.input.policy]} · <bdi>{editor.input.address}</bdi>
+                  {editor.input.entry_usd || "Unset"} USD per entry · {exitLabel(editor.input)} ·{" "}
+                  <WalletReference address={editor.input.address} wallets={editor.identities} />
                 </p>
               )}
             </Alert>
           )}
-          <Terms draft={saved} />
-          <p>
-            {exists
-              ? "A simulation is already linked. Check it without changing its monitoring."
-              : "Create a separate simulation or find the existing one. A new simulation starts with monitoring off."}
-          </p>
+          {supplied ? (
+            <Alert>{suppliedReplayReason} No monitoring started.</Alert>
+          ) : (
+            <p>
+              {exists
+                ? "A simulation is already linked. Check it without changing its monitoring."
+                : "Create a separate simulation or find the existing one. A new simulation starts with monitoring off."}
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
-            <Button disabled={action.busy} onClick={action.proceed}>
+            <Button
+              variant={supplied ? "outline" : "default"}
+              disabled={action.busy || supplied}
+              onClick={action.proceed}
+            >
               <Play aria-hidden />
               {exists ? "Find existing simulation" : "Create Shadow simulation"}
             </Button>
-            <Button variant="ghost" disabled={action.busy} onClick={action.close}>
+            <Button
+              variant={supplied ? "default" : "ghost"}
+              disabled={action.busy}
+              onClick={action.close}
+            >
               Cancel
             </Button>
           </div>
+          <Collapsible>
+            <CollapsibleTrigger>Simulation terms and risks</CollapsibleTrigger>
+            <CollapsibleContent>
+              <Terms draft={saved} identified />
+            </CollapsibleContent>
+          </Collapsible>
         </>
       )}
       {step.kind === "checking" && <p role="status">Checking the linked simulation…</p>}

@@ -19,6 +19,7 @@ import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
 import { utc, observationTime } from "@/platform/format/time"
 import { useConnections, useAccount, type Access } from "../state/use-connections"
+import { Activity } from "./activity"
 import { Exposure } from "./exposure"
 
 type Connection = ReturnType<typeof useConnections>
@@ -246,7 +247,8 @@ function Account({
   const { busy, clock, change } = connection
   const [expanded, toggle] = useState(true)
   const active = !busy && !row.paused
-  const facts = useAccount(lifetime, row, clock, active)
+  const exercise = !!connection.scope?.exercises?.includes(row.wallet)
+  const facts = useAccount(lifetime, row, clock, active, exercise)
   const show = active && !facts.blocked
   return (
     <div className="grid @min-[56rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
@@ -305,6 +307,7 @@ function Account({
         </div>
       </div>
       {show && <Exposure facts={facts} open={expanded} toggle={toggle} />}
+      {show && exercise && <Activity key={row.revision} facts={facts} />}
     </div>
   )
 }
@@ -349,7 +352,17 @@ export function Connections({
           <LockKeyhole className="size-5 shrink-0 text-muted-foreground" aria-hidden />
           <div className="grid gap-2 justify-items-start">
             <h2>Private access unavailable</h2>
-            <p>We couldn’t verify read-only access. Polymarket session keys allow trading.</p>
+            <p>
+              This installation has no private read connection. Polymarket session keys allow
+              trading.
+            </p>
+            <Button
+              variant="outline"
+              disabled={records.isFetching}
+              onClick={() => records.refetch()}
+            >
+              Check availability
+            </Button>
             <p className="text-muted-foreground">
               You can still watch public wallets without granting access. Live is off.
             </p>

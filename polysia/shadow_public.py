@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from polysia.strategy_policy import EXIT_ON_LATER_SALE
 from polysia.foundation import connect
-from polysia.public_identity import decimal_text, public_trade_key, same_source_facts
+from polysia.public_identity import condition_key, same_condition, decimal_text, public_trade_key, same_source_facts
 from polysia import public_books, read_limits
 from polysia.pricing import MAX_DELAY_MS, milliseconds
 from polysia.shadow_evidence import validate_observation
@@ -34,6 +34,43 @@ class ActivityUnavailable(RuntimeError):
         self.rows = rows
         self.received = received
         self.resolutions = resolutions
+
+
+def continuity(holder, previous, received, issue):
+    """Advance the read cutoff only. A network fault can never change a permission."""
+    within = (0 <= received - previous <= MAX_DELAY_MS and
+              received >= holder.get("interrupted_ms", previous))
+    if within and issue in ("TimeoutError", "ConnectionError", "ConnectionLostError", "TransportError",
+                            "PublicQuotaExhausted", "RateLimitError"):
+        holder.setdefault("interrupted_ms", received)
+        return "interrupted"
+    interrupted = holder.pop("interrupted_ms", None)
+    if issue or not within:
+        return "gap"
+    if interrupted:
+        holder["recovered_ms"] = received
+        return "recovered"
+    return "continuous"
+
+
+def record_continuity(run_id, generation, previous, received, issue=None, resolutions=None):
+    """Keep transient holds distinct from completed coverage, even across a restart."""
+    with connect() as db:
+        _, current = read(db, run_id, locked=True)
+        check_generation(current, generation)
+        interrupted = current.get("interrupted_ms")
+        status = continuity(current, previous, received, issue)
+        changed = interrupted != current.get("interrupted_ms")
+        updated = resolutions is not None and resolutions != current.get("latest_resolution_evidence")
+        if changed or updated:
+            evidence = dict(status=status, previous_ms=previous)
+            if updated:
+                evidence["resolutions"] = current["latest_resolution_evidence"] = resolutions
+            if status == "interrupted":
+                cancel_unsent(db, run_id, current, "public coverage interrupted", received)
+            append(db, run_id, "public_continuity", received, evidence)
+            save(db, run_id, current)
+        return status
 
 
 async def activity_rows(client, cfg, floor_ms, lots):
@@ -60,7 +97,7 @@ async def activity_rows(client, cfg, floor_ms, lots):
                          slug=row.slug, condition=str(row.condition_id), outcome_index=row.outcome_index)
             lot = lots.get(event["asset"])
             open_sale = (sale_policy and event["side"] == "SELL" and lot and not lot["resolved"]
-                         and Decimal(lot["size"]) > 0 and lot["condition"] == event["condition"]
+                         and Decimal(lot["size"]) > 0 and same_condition(lot["condition"],event["condition"])
                          and lot["outcome_index"] == event["outcome_index"])
             if ((event["side"] == "BUY" or open_sale) and not page.next_cursor and
                     floor_ms < source_ms <= arrival and arrival - source_ms <= MAX_DELAY_MS):
@@ -90,10 +127,10 @@ async def activity_rows(client, cfg, floor_ms, lots):
 async def resolved_holdings(client, cfg, lots):
     rows = []
     open_lots = {asset: lot for asset, lot in lots.items()
-                 if lot.get("condition") and (lot.get("monitor_resolution") or lot["resolved"] or Decimal(lot["size"]) > 0)}
+                 if condition_key(lot.get("condition")) and (lot.get("monitor_resolution") or lot["resolved"] or Decimal(lot["size"]) > 0)}
     resolution_states = {}
     if open_lots:
-        resolution_states = {lot["condition"]: {"status": "unavailable"} for lot in open_lots.values()}
+        resolution_states = {condition_key(lot["condition"]): {"status": "unavailable"} for lot in open_lots.values()}
         try:
             async with asyncio.timeout(5):
                 # Each wallet reader supplies its own terminal evidence for reconciliation.
@@ -109,7 +146,8 @@ async def resolved_holdings(client, cfg, lots):
                 evidence["reason"] = type(exc).__name__
         claims = {}
         for resolved in resolutions:
-            if resolved.condition_id not in resolution_states:
+            key = condition_key(resolved.condition_id)
+            if key not in resolution_states:
                 continue
             status = str(resolved.status)
             payouts = resolved.payouts
@@ -120,7 +158,7 @@ async def resolved_holdings(client, cfg, lots):
             detail = dict(status=status, disputed=resolved.was_disputed, updated=resolved.last_updated_at.isoformat(),
                           payouts_available=payouts is not None, payouts_valid=valid, payouts=list(pair))
             # Compare distinct financial claims even if the provider delivers the same condition twice.
-            by_fact = claims.setdefault(resolved.condition_id, {})
+            by_fact = claims.setdefault(key, {})
             fact = (status, pair, payouts is not None)
             old = by_fact.get(fact)
             if old is None or (detail["updated"], detail["disputed"]) > (old["updated"], old["disputed"]):
@@ -128,7 +166,7 @@ async def resolved_holdings(client, cfg, lots):
             if status != "resolved" or not valid:
                 continue
             for asset, lot in open_lots.items():
-                if resolved.condition_id != lot["condition"] or lot["outcome_index"] not in (0, 1):
+                if key != condition_key(lot["condition"]) or lot["outcome_index"] not in (0, 1):
                     continue
                 # Observation is verified now; original resolution time stays distinct.
                 arrived = now_ms()
@@ -215,7 +253,7 @@ def poll(run_id, *, generation=None):
 def increase_superseded(event, rows):
     """Use only the delivered batch. Provider timestamps can tie within one second."""
     return any(sale["side"] in ("SELL", "RESOLVE") and sale["asset"] == event["asset"]
-               and sale.get("condition") == event.get("condition")
+               and same_condition(sale.get("condition"),event.get("condition"))
                and (sale["side"] == "RESOLVE" or sale.get("outcome_index") == event.get("outcome_index"))
                and sale["source_ms"] <= sale["received_ms"]
                and (sale["side"] == "RESOLVE" or sale["source_ms"] >= event["source_ms"]) for sale in rows)
@@ -257,14 +295,20 @@ def poll_owned(guard, run_id, generation, cfg, state):
         cfg, state = read(guard, run_id)
         check_generation(state, generation)
     floor = max(state["floor_ms"], (state["last_poll_ms"] or cfg["start_ms"]) - MAX_DELAY_MS)
-    if now_ms() - max(state["last_poll_ms"] or 0, state["floor_ms"]) > MAX_DELAY_MS and not state["gap"]:
-        control(run_id, "gap", generation=generation, reason="more than 30 seconds between observations")
+    previous = max(state["last_poll_ms"] or 0, state["floor_ms"])
+    if not 0 <= now_ms() - previous <= MAX_DELAY_MS and not state["gap"]:
+        control(run_id, "gap", generation=generation, reason="missing or reversed observation clock")
+        state["gap"] = True
     try:
         rows, clipped, done, resolutions = protected_read(fetch(cfg, floor, state["lots"]))
     except Exception as exc:
         partial = isinstance(exc, ActivityUnavailable)
-        reason = "public read failed: " + (str(exc) if partial else type(exc).__name__)
-        control(run_id, "gap", generation=generation, reason=reason)
+        issue = str(exc) if partial else type(exc).__name__
+        result = record_continuity(run_id, generation, previous,
+                                   exc.received if partial else now_ms(), issue,
+                                   exc.resolutions if partial else None)
+        if result == "gap" and not state["gap"]:
+            control(run_id, "gap", generation=generation, reason="public read failed: " + issue)
         if partial:
             hold_conflicting_payouts(run_id, exc.rows, generation, exc.received, exc.resolutions)
             for event in exc.rows:
@@ -274,14 +318,16 @@ def poll_owned(guard, run_id, generation, cfg, state):
             check_generation(current, generation)
             when = now_ms()
             settle_due(db, run_id, current, when)
-            if partial:
-                current["latest_resolution_evidence"] = exc.resolutions
             save(db, run_id, current)
+        if result == "interrupted":
+            raise RuntimeError("Public read interrupted. Check continuity at the next poll.") from exc
         raise RuntimeError("Public read failed. Inspect the run and resume from a fresh cutoff.") from exc
     hold_conflicting_payouts(run_id, rows, generation, done, resolutions)
-    if clipped:
+    result = record_continuity(run_id, generation, previous, done, "clipped" if clipped else None)
+    if result == "gap" and not state["gap"]:
         control(run_id, "gap", generation=generation,
-                reason=f"activity continuation remains after one page (limit {ACTIVITY_PAGE_SIZE})")
+                reason=f"activity continuation remains after one page (limit {ACTIVITY_PAGE_SIZE})"
+                if clipped else "missing or reversed observation clock")
     if state["pending"] and cfg["policy"] == EXIT_ON_LATER_SALE:
         reconcile_interrupted(run_id, generation, rows, done)
     outcomes = []

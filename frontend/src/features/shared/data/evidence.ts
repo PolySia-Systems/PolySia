@@ -183,7 +183,27 @@ function verifiedRows(
   return !required.size && !!expected === proposal
 }
 
+function allocations(members: StartReview["members"], cash: string) {
+  const values = Object.values(members)
+  if (values.every((m) => m.weight === undefined && m.allocation_usd === undefined)) return true
+  return (
+    values.length === 2 &&
+    new Set(values.map((m) => m.leader)).size === 2 &&
+    values.every(
+      (m) =>
+        !!m.weight &&
+        !!m.allocation_usd &&
+        exact(m.weight) > 0n &&
+        exact(m.allocation_usd) > 0n &&
+        exact(m.allocation_usd) <= exact(m.budget_usd) &&
+        exact(m.allocation_usd) === ((exact(cash) * exact(m.weight)) / unit / unit) * (unit / 100n)
+    ) &&
+    values.reduce((sum, m) => sum + exact(m.weight), 0n) === 100n * unit
+  )
+}
+
 export function verifiedStart(review: StartReview) {
+  if (!allocations(review.members, review.cash)) return false
   // Existing accounts have a separate current ledger. Inspect it before showing exposure.
   if (review.existing) return true
   const events = review.replay?.events ?? []
@@ -229,12 +249,14 @@ function verifiedPermissions(state: Account["state"]) {
 type PeriodAsset = import("@/generated/api/types.gen").PeriodAsset
 type Reconciled = Extract<Period["period"], { status: "reconciled" }>
 type Position = {
+  acquired: bigint
   units: bigint
   cost: bigint
   fees: bigint
   receivable: bigint
   returned: bigint
   settlement: PeriodAsset["settlement"]
+  protection?: import("@/generated/api/types.gen").Protection
   settled?: bigint
 }
 type Member = ReturnType<typeof postedFlows> & { assets: Map<string, Position> }
@@ -266,10 +288,31 @@ function postedByMember(run: Account, interval?: { period: Reconciled; start: nu
     }
     return true
   }
+  const sourceFor = observationLinks(run)
   let previous = run.request.start_ms
   for (const [index, row] of run.state.journal.entries()) {
     if (row.booked_ms < previous || !checkThrough(index, row.booked_ms)) return
     previous = row.booked_ms
+    if ("protection" in row && row.protection) {
+      const source = sourceFor(row)
+      const position = source && row.member && members.get(row.member)?.assets.get(source.asset)
+      const trigger = row.protection
+      if (!position || !source || !position.units) return
+      if (position.protection) {
+        if (!identical(position.protection, trigger)) return
+      } else {
+        if (
+          trigger.source_id !== source.id ||
+          trigger.triggered_ms !== row.booked_ms ||
+          !("book" in source) ||
+          source.book?.bid !== trigger.bid ||
+          exact(trigger.shares) !== position.units ||
+          !["SELL", "TICK"].includes(source.side)
+        )
+          return
+        position.protection = trigger
+      }
+    }
     if (row.financial_effect === "reserve") {
       if (pending || seen.has(row.intent_id) || !members.has(row.member)) return
       seen.add(row.intent_id)
@@ -331,26 +374,33 @@ function postedByMember(run: Account, interval?: { period: Reconciled; start: nu
       if (side === "BUY") {
         const gross = (exact(limit) * exact(size)) / unit
         const debit = exact(row.gross_usd) + fee
+        const prior = part.assets.get(asset)
         if (
-          part.assets.has(asset) ||
+          (prior &&
+            (!run.config.members[row.member]?.rules?.repeat ||
+              prior.settlement !== "unresolved")) ||
           !validFee(gross, exact(row.reserve_usd) - gross) ||
           debit > exact(row.reserve_usd) ||
-          exact(lot.acquired_shares) !== filled ||
-          exact(lot.cost_basis_usd) !== debit ||
-          lot.entered_ms !== row.received_ms
+          (!prior && lot.entered_ms !== row.received_ms)
         )
           return
         part.assets.set(asset, {
-          units: filled,
-          cost: debit,
-          fees: fee,
+          acquired: (prior?.acquired ?? 0n) + filled,
+          units: (prior?.units ?? 0n) + filled,
+          cost: (prior?.cost ?? 0n) + debit,
+          fees: (prior?.fees ?? 0n) + fee,
           receivable: 0n,
           returned: 0n,
           settlement: "unresolved",
         })
       } else {
         const position = part.assets.get(asset)
-        if (!position || position.settlement !== "unresolved" || position.units !== exact(size))
+        if (
+          !position ||
+          position.settlement !== "unresolved" ||
+          position.units < exact(size) ||
+          (position.units !== exact(size) && !run.config.members[row.member]?.rules?.fraction_sold)
+        )
           return
         position.units -= filled
         position.fees += fee
@@ -380,7 +430,14 @@ function postedByMember(run: Account, interval?: { period: Reconciled; start: nu
     if (!positions || positions.size !== Object.keys(record.lots).length) return
     for (const [asset, lot] of Object.entries(record.lots)) {
       const position = positions.get(asset)
-      if (!position || position.units !== exact(lot.shares)) return
+      if (
+        !position ||
+        !identical(position.protection ?? null, lot.protection ?? null) ||
+        position.units !== exact(lot.shares) ||
+        position.acquired !== exact(lot.acquired_shares) ||
+        position.cost !== exact(lot.cost_basis_usd)
+      )
+        return
       if (Object.hasOwn(run.state.terminal, asset)) {
         if (
           exact(lot.shares) ||
@@ -406,14 +463,16 @@ export function verifiedExposure(run: Account) {
   const disputed = "disputes" in state && Object.keys(state.disputes ?? {}).length > 0
   return (
     !!postings &&
+    allocations(run.config.members, request.starting_cash_usd) &&
     verifiedPermissions(state) &&
     Object.entries(run.config.members).every(([key, terms]) => {
       const member = state.members[key]
       const posted = postings.get(key)!
       return (
         member &&
+        terms.weight === ("weights" in request ? request.weights?.[key] : undefined) &&
         posted.sums.fees_usd === exact(member.fees_usd) &&
-        posted.cash(terms.budget_usd) === exact(member.available_usd)
+        posted.cash(terms.allocation_usd ?? terms.budget_usd) === exact(member.available_usd)
       )
     }) &&
     source === exposure.source &&
@@ -466,7 +525,8 @@ export function observationLinks(run: Account) {
       (row.financial_effect === "resolve" && event.side !== "RESOLVE") ||
       (row.financial_effect === "reserve" &&
         (row.asset !== event.asset ||
-          row.side !== event.side ||
+          (row.side !== event.side &&
+            !(event.side === "TICK" && row.side === "SELL" && row.protection)) ||
           approvals.get(row.intent_id) !== row))
     )
       return
@@ -535,7 +595,9 @@ function consistentBoundary(
       !consistentCash(
         member,
         member.available_usd,
-        active ? run.config.members[key].budget_usd : "0"
+        active
+          ? (run.config.members[key].allocation_usd ?? run.config.members[key].budget_usd)
+          : "0"
       )
     )
       return false

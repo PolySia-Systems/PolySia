@@ -54,6 +54,8 @@ async function setup(page: Page) {
   await page.route("**/api/**", async (r) => {
     const req = r.request()
     switch (new URL(req.url()).pathname) {
+      case "/api/entry-example":
+        return r.continue()
       case "/api/workspace":
         return r.fulfill({ json: data })
       case "/api/explore-board":
@@ -158,16 +160,32 @@ test("a draft wallet and ordered comparison remain distinct across history and r
   await expect(page.getByText(/Inactive draft saved/)).toBeVisible()
   expect(writes.map((r) => [r.address, r.revision, r.entry_usd])).toEqual([[c.address, 1, "6.00"]])
   await page.goBack()
-  await expect(button(page, "Compare 2 selected traders")).toBeVisible()
+  await expect(page.getByRole("dialog").locator("code")).toHaveCount(2)
   await page.goForward()
   await expect(entry).toHaveValue("6.00")
-  await button(page, "Back to Discovery").click()
+  await button(page, "Back to comparison").click()
+  await expect(page.getByRole("dialog").locator("code")).toHaveCount(2)
+  await page.keyboard.press("Escape")
+  await expect(button(page, "Compare 2 selected traders")).toBeFocused()
   await page.getByRole("checkbox", { name: "Compare " + a.name, exact: true }).click()
   await button(page, "Compare 1 selected trader").click()
   await button(page, "Check budget in Builder").click()
   await expect(page.getByRole("article")).toHaveCount(1)
   await expect(page.getByRole("article")).toContainText(b.address)
   await expect(page.getByLabel("Draft name")).toHaveValue("Plan C")
+  await button(page, "Back to comparison").click()
+  await page.keyboard.press("Escape")
+  await button(page, "Settings").click()
+  await button(page, "Builder").click()
+  await expect(page.getByRole("article")).toContainText(c.address)
+  await expect(entry).toHaveValue("6.00")
+  await button(page, "Assess budget").click()
+  await expect(page.getByText(/The assessment does not match/)).toBeVisible()
+  expect(assessed.at(-1)).toEqual([c.address])
+  await entry.fill("5")
+  await button(page, "Assess budget").click()
+  await expect(page.getByText(/1 insufficient evidence/)).toBeVisible()
+  expect(assessed.slice(-2)).toEqual([[c.address], [c.address]])
 })
 test("an error carrying a success diagnostic cannot disprove a committed edit", async ({
   page,
@@ -280,6 +298,35 @@ test("a late commit stays recoverable after negative readback, discard and navig
   await expect(button(page, "Check this draft")).toHaveCount(0)
   expect(count).toBe(1)
   expect(data.drafts.map((r) => r.id)).toEqual([saved.id, create?.id])
+})
+test("a concurrent default already saved is not a change to save again", async ({
+  page,
+  context,
+}) => {
+  const { data } = await setup(page)
+  let writes = 0
+  await page.route("**/api/settings", (r) => {
+    writes++
+    return r.abort()
+  })
+  await page.goto("/?tool=settings")
+  await page.getByLabel("Time zone · IANA").fill("Asia/Tehran")
+  await page.locator("#default-entry").fill("4.25")
+  await context.setOffline(true)
+  data.preferences.time_zone = "Asia/Tehran"
+  data.preferences.entry_usd = "4.50"
+  data.revision++
+  await context.setOffline(false)
+  await expect(page.getByText("Both edits changed Per entry · USD.")).toBeVisible()
+  await expect(page.getByRole("region", { name: "Time zone change" })).toHaveCount(0)
+  await expect(page.getByRole("region", { name: "Per entry · USD change" })).toContainText("4.25")
+  await button(page, "Use saved conflicting fields").click()
+  const status = page.getByRole("status").filter({ hasText: "No changes to save" })
+  await expect(status).toHaveAttribute("data-slot", "alert")
+  await expect(status).toHaveText("Using saved values. No changes to save.")
+  await expect(page.locator("#default-entry")).toHaveValue("4.50")
+  await expect(button(page, "Save defaults")).toBeDisabled()
+  expect(writes).toBe(0)
 })
 test("one visible shell preserves a dirty private edit through both independent and overlapping changes", async ({
   page,
@@ -738,11 +785,22 @@ for (const variant of ["equivalent", "unequal", "incompatible"]) {
     await expect(page.getByText(/Observed at different times/)).toHaveCount(
       variant === "unequal" ? 1 : 0
     )
+    if (variant === "unequal")
+      await expect(page.getByRole("dialog").getByText(/No provider timestamp/)).toHaveCount(2)
     await button(page, "Check budget in Builder").click()
+    for (const address of [a.address, b.address]) {
+      const item = page.getByRole("article").filter({ hasText: address })
+      await expect(item).toContainText("No provider timestamp")
+      await expect(item).not.toContainText("Provider unavailable")
+    }
     await button(page, "Assess budget").click()
     await expect(page.getByText(/2 insufficient evidence/)).toBeVisible()
     expect(assessed).toEqual([[a.address, b.address]])
     await page.goBack()
+    const comparison = page.getByRole("dialog")
+    await expect(comparison.getByRole("button", { name: "Check budget in Builder" })).toBeFocused()
+    await expect(comparison.locator("code")).toHaveText([a.address, b.address])
+    await page.keyboard.press("Escape")
     await expect(check(b.name)).toBeChecked()
     await expect(check(a.name)).toBeChecked()
   })
@@ -1660,6 +1718,7 @@ for (const first of ["standing", "budget", "pending budget", "pending standing"]
 test("separate run visits restore their own page, filter and row across origins", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
   const { a } = await setup(page)
   const rows = Array.from({ length: 24 }, (_, i) => ({
     id: "946f1b41-e9fc-4ccb-a32d-" + String(i).padStart(12, "0"),
@@ -1707,6 +1766,7 @@ test("separate run visits restore their own page, filter and row across origins"
   await button(page, "Next page").click()
   await filter.fill("South")
   const two = page.locator("#row-" + rows[21].id)
+  await expect(two).not.toBeInViewport()
   await two.click()
   await expect(button(page, "Back to simulations")).toBeVisible()
   await page.goBack()
@@ -1801,7 +1861,7 @@ for (const [count, per] of [
     await page.goto("/?tool=builder")
     const links = page.locator("[id^='linked-']")
     await expect(links).toHaveCount(count)
-    const row = page.locator("#saved-drafts > div").filter({ hasText: data.drafts[1].id })
+    const row = page.getByRole("group", { name: new RegExp(data.drafts[1].id) })
     await row.getByText("Reopen").click()
     await page.getByLabel("Draft name").fill("Unsaved benchmark")
     await row.getByText("All linked runs (" + per + ")").click()
@@ -1970,10 +2030,24 @@ test("saved research and a watch pass the same original evidence to Builder", as
     expect(baseline).not.toBe("19px")
     await expect(handoff).toHaveCSS("border-radius", "19px")
     await expect(heading).toHaveCSS("color", color)
+    const tab = page.getByRole("combobox", { name: "Appearance for this tab" })
+    await expect(tab).toHaveCSS("border-radius", "19px")
+    await tab.click()
+    const popup = page.locator('[data-slot="select-content"]')
+    await expect(popup).toHaveCSS("border-radius", "19px")
+    await expect(popup.getByRole("option").first()).not.toHaveCSS("border-radius", "19px")
+    await page.keyboard.press("Escape")
+    await expect(tab).toBeFocused()
     await style.evaluate((el) => el.parentNode?.removeChild(el))
+    await expect(handoff).toHaveCSS("border-radius", baseline)
     await handoff.click()
     await expect(page.getByRole("heading", { name: "Assessing · Saved research" })).toBeVisible()
     const article = page.getByRole("article").filter({ hasText: a.address })
+    await expect(page.getByRole("group", { name: "Assessment 1", exact: true })).toContainText(
+      "No provider timestamp"
+    )
+    await expect(article).toContainText("No provider timestamp")
+    await expect(article).not.toContainText("Provider unavailable")
     await expect(article).toContainText([source, category, period, sort].join(" · "))
     const provenance = await article.getByText(source, { exact: false }).first().innerText()
     if (library) evidence = provenance

@@ -8,6 +8,7 @@ from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS
 from polysia.research import (
     Address,
     Allocation,
+    EntryExample,
     DraftCreate,
     DraftEdit,
     ExistingRevision,
@@ -23,6 +24,7 @@ from polysia.research import (
     Revision,
     SelectionReceipt,
     Strict,
+    choice,
 )
 
 Instant = Annotated[str, Field(json_schema_extra={"format": "date-time"})]
@@ -370,16 +372,16 @@ class Preferences(Allocation):
 
 
 class PreferenceChanges(Strict):
-    budget_usd: Money = None
-    entry_usd: Money = None
-    policy: Policy = None
-    appearance: Appearance = None
-    time_zone: str = None
+    budget_usd: Money = choice("USD per strategy", "Unchanged", owner="Settings", timing="New draft defaults after save")
+    entry_usd: Money = choice("USD per entry including costs", "Unchanged", owner="Settings", timing="New draft defaults after save")
+    policy: Policy = choice("base exit", "Unchanged", owner="Settings", timing="New draft defaults after save")
+    appearance: Appearance = choice("theme", "Unchanged", owner="Settings")
+    time_zone: str = choice("display time zone", "Unchanged", owner="Settings")
 
 
 class ChangePeriod(Strict):
     revision: Revision
-    period: Period
+    period: Period = choice("ranking window", owner="Settings")
     preferences: PreferenceChanges = None
 
 
@@ -417,7 +419,55 @@ class ReviewRules(Strict):
     sale_limits: dict[str, int | str] | None
 
 
+class WorkedEntry(Strict):
+    leader_shares: str
+    leader_gross: str
+    target: str
+    fee: str
+    target_cost: str
+    debit: str
+    skip: Literal["rounded size below market minimum","target exceeds all-in entry ceiling",
+                  "target exceeds remaining spendable cash"] | None
+
+
+class WorkedWindow(Strict):
+    start: str
+    end: str
+    seconds: str
+
+
+class ExampleDecision(Strict):
+    stop_bid: str | None
+    profit_bid: str | None
+    status: Literal["copy","skip","unknown"]
+    debit: str | None
+    reason: str
+    source_ms: int
+    dispatch_ms: int
+
+
+class EntryIllustration(Strict):
+    decision: ExampleDecision
+    windows: list[WorkedWindow]
+    plan: EntryExample
+    price: str
+    limit: str | None
+    minimum: str
+    examples: tuple[WorkedEntry, WorkedEntry]
+
+
+class InactiveProposal(Strict):
+    draft: Identifier
+    revision: SavedRevision
+    terms_id: ObservationId
+    mode: Literal["live"]
+    decision: Literal["disabled"]
+    authorized_debit: Literal["0"]
+    account: None
+
+
 class Preview(Strict):
+    live: InactiveProposal = None
     base: DraftCreate | DraftEdit
     rules: ReviewRules
     review: ObservationId

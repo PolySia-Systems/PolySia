@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from polymarket.errors import RateLimitError, RequestRejectedError, TransportError, UnexpectedResponseError
 from psycopg.types.json import Jsonb
-from pydantic import Field
+from pydantic import Field, ValidationError
 
 from polysia.errors import Failure, WorkspaceError
 from polysia.foundation import connect
@@ -34,6 +34,7 @@ class Access(Identity):
 
 
 class Directory(Strict):
+    exercises: Annotated[list[Address], Field(max_length=16)] = None
     lifetime: Identifier
     mode: Literal["isolated"]
     accounts: Annotated[list[Access], Field(max_length=16)]
@@ -65,6 +66,25 @@ class Holding(Strict):
     shares: Money
 
 
+class SectionEvidence(Strict):
+    """The peer attests contiguous coverage through a terminal page."""
+    wallet: Address
+    session: Identifier
+    observed: Time
+    complete: bool
+    continuation: Annotated[str, Field(min_length=1, max_length=4096)] | None
+
+
+class Positions(SectionEvidence):
+    section: Literal["positions"]
+    holdings: Annotated[list[Holding], Field(max_length=100)]
+
+
+class History(SectionEvidence):
+    section: Literal["history"]
+    count: Annotated[int, Field(ge=0)]
+
+
 class OpenOrder(Strict):
     side: Literal["BUY","SELL"]
     asset: Annotated[str, Field(pattern="^[0-9]{1,78}$")]
@@ -74,6 +94,7 @@ class OpenOrder(Strict):
 
 
 class AccountSection(Subject):
+    verified_at: Time
     section: Section
     observed: Time
     coverage: Literal["complete", "partial", "missing"]
@@ -191,13 +212,17 @@ def decide(peer, subject):
         return current
 
 
-def commitments(client, wallet):
+def commitments(client, wallet, check, *, identified=None):
     """Use the SDK wallet paginator unfiltered. A session page is never sufficient."""
     seen = set()
     orders, sells = [], {}
     reserved = Decimal(0)
-    for count, page in enumerate(client.list_wallet_open_orders(), 1):
-        if count > 16 or page.limit_reached or len(page.items) + len(seen) > 512:
+    check()
+    pages = iter(client.list_wallet_open_orders())
+    for _ in range(16):
+        check()
+        page = next(pages, None)
+        if page is None or page.limit_reached or len(page.items) + len(seen) > 512:
             return None
         for order in page.items:
             if order.maker_address.lower() != wallet:
@@ -212,6 +237,8 @@ def commitments(client, wallet):
             asset = str(order.asset_id)
             orders.append(OpenOrder(asset=asset, side=str(order.side), price=format(order.price, "f"),
                                   original=format(order.original_size, "f"), matched=format(order.size_matched, "f")))
+            if identified is not None:
+                identified[order.id] = orders[-1]
             remaining = order.original_size - order.size_matched
             if order.side == "BUY":
                 reserved += remaining * order.price
@@ -221,12 +248,15 @@ def commitments(client, wallet):
                     return None
         if not page.has_more:
             return reserved, sells, orders
-        if count == 16:
-            return None
     return None
 
 
-def read(peer, subject, section):
+def fresh(observed, at=None):
+    when = datetime.fromisoformat(observed)
+    return when.tzinfo is not None and 0 <= ((at or datetime.now(UTC))-when).total_seconds() < 30
+
+
+def read(peer, subject, section, *, identified=None):
     def authorized():
         with connect() as db:
             row = selected(peer, db, subject)
@@ -235,31 +265,47 @@ def read(peer, subject, section):
             return row
 
     row = authorized()
+    actor = peer.actor
+
+    def check():
+        if peer.actor != actor or authorized() != row:
+            conflict()
+
     base = dict(**subject.model_dump(), section=section, observed=datetime.now(UTC).isoformat(),
                 coverage="missing", balance=None, available=None, source=None, orders=None, sell_commitments=None, holdings=[], history_count=None)
     try:
         if section == "funds":
-            raw = peer.balance(row)
+            raw = peer.balance(row.model_copy(), check)
             if not isinstance(raw, dict) or (raw.get("wallet"), raw.get("session")) != (row.wallet, row.session):
                 conflict()
             source = Funds.model_validate(raw)
             base.update(balance=source.cash, source=source, observed=source.observed, coverage="partial")
-            authorized()
-            result = commitments(peer.orders(row), row.wallet)
+            check()
+            references = {} if identified is not None else None
+            result = commitments(peer.orders(row.model_copy(), check), row.wallet, check, identified=references)
             amount, sells, orders = result if result is not None else (None, None, None)
             if (amount is not None and amount == Decimal(source.reserved) <= Decimal(source.cash)
-                    and 0 <= (datetime.now(UTC)-datetime.fromisoformat(source.observed)).total_seconds() < 30):
+                    and fresh(source.observed)):
                 base.update(available=format(Decimal(source.cash)-Decimal(source.reserved), "f"), orders=orders, coverage="complete",
                             sell_commitments={asset:format(value, "f") for asset,value in sells.items()})
         else:
-            result = peer.section(row, section)
-            if not isinstance(result, dict) or (result.get("wallet"), result.get("session")) != (row.wallet, row.session):
+            raw = peer.section(row.model_copy(), section, check)
+            try:
+                result = (Positions if section == "positions" else History).model_validate(raw)
+                stamp = datetime.fromisoformat(result.observed)
+                if stamp.tzinfo is None:
+                    conflict()
+            except (ValidationError, ValueError):
                 conflict()
-            base.update(observed=result["observed"], coverage="complete")
-            if section == "positions":
-                base["holdings"] = result["holdings"]
-            else:
-                base["history_count"] = result["count"]
+            if ((result.wallet, result.session) != (row.wallet, row.session)
+                    or result.complete and result.continuation is not None):
+                conflict()
+            base.update(observed=result.observed, coverage="complete" if result.complete else "partial")
+            if result.complete:
+                if isinstance(result, Positions):
+                    base["holdings"] = [item.model_dump() for item in result.holdings]
+                else:
+                    base["history_count"] = result.count
     except RequestRejectedError as error:
         if error.status in (401, 403, 409):
             conflict()
@@ -268,11 +314,13 @@ def read(peer, subject, section):
         # A failed order traversal cannot invalidate a separately identified
         # balance. Keep that receipt partial and withhold the commitments.
         pass
-    if base["coverage"] == "complete" and not 0 <= (
-            datetime.now(UTC)-datetime.fromisoformat(base["observed"])).total_seconds() < 30:
+    check()
+    verified_at = datetime.now(UTC)
+    if base["coverage"] == "complete" and not fresh(base["observed"],verified_at):
         base.update(coverage="partial", available=None, orders=None, sell_commitments=None, holdings=[], history_count=None)
     if len({item["asset"] for item in base["holdings"]}) != len(base["holdings"]):
         conflict()
-    if authorized() != row:
-        conflict()
-    return AccountSection(**base)
+    result = AccountSection(**base,verified_at=verified_at.isoformat())
+    if section=="funds" and identified is not None and result.coverage=="complete":
+        identified.update(references)
+    return result

@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState, useEffect, useLayoutEffect } from "react"
 import { usePage } from "@/platform/workspace/paging"
 import { useAction } from "@/platform/workspace/action"
+import { useActivityRead } from "./use-activity"
 import * as api from "../data/connections"
 
 export function useConnections(id: string | null, select: (id: string | null) => void) {
@@ -11,7 +12,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
     queryFn: ({ signal }) => api.offers(signal),
     gcTime: 0,
     retry: false,
-    refetchInterval: 5000,
+    refetchInterval: (query) => (api.unsupported(query.state.error) ? false : 5000),
   })
   const [present, setPresent] = useState(navigator.onLine)
   const [clock, tick] = useState(() => Date.now())
@@ -103,18 +104,30 @@ function useSection(
   return useQuery({
     enabled,
     queryKey: ["account-section", query, row.signer, row.operation, row.expires],
-    queryFn: ({ signal }) => api.section(query, signal),
+    queryFn: ({ signal }) => api.section(query, signal, row.expires),
     gcTime: 0,
     retry: false,
     refetchInterval: 15000,
   })
 }
-export function useAccount(lifetime: string, row: api.Access, clock: number, enabled: boolean) {
+export function useAccount(
+  lifetime: string,
+  row: api.Access,
+  clock: number,
+  enabled: boolean,
+  exercise = false
+) {
   const client = useQueryClient()
   const funds = useSection(lifetime, row, "funds", enabled)
   const positions = useSection(lifetime, row, "positions", enabled)
   const history = useSection(lifetime, row, "history", enabled)
-  const blocked = [funds, positions, history].some((r) => api.scopeLost(r.error))
+  const activity = useActivityRead(
+    { wallet: row.wallet, session: row.session, lifetime, revision: row.revision },
+    enabled && exercise
+  )
+  const blocked = [funds, positions, history, ...(exercise ? [activity] : [])].some((r) =>
+    api.scopeLost(r.error)
+  )
   useEffect(() => {
     if (enabled && blocked) {
       void client.cancelQueries({ queryKey: ["account-section"] })
@@ -123,10 +136,11 @@ export function useAccount(lifetime: string, row: api.Access, clock: number, ena
   }, [blocked, client, enabled])
   function latest(query: typeof funds) {
     if (!enabled || query.error || !query.data || blocked) return
-    const age = Math.max(clock, query.dataUpdatedAt) - Date.parse(query.data.observed)
-    if (age >= 0 && age < 30000) return query.data
+    const now = Math.max(clock, query.dataUpdatedAt)
+    if (now < query.data.validUntil) return query.data
   }
   return {
+    activity,
     blocked: enabled && blocked,
     cash: latest(funds),
     held: latest(positions),

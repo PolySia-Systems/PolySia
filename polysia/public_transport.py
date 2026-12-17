@@ -10,10 +10,55 @@ import httpx
 import psycopg
 from polymarket.clients._transport import _extract_retry_after
 
-from polysia import read_limits
+from polysia import diagnostics, read_limits
 from polysia.errors import WorkspaceError
 
 urgent = ContextVar("protected_observation", default=False)
+STORAGE = (psycopg.Error, WorkspaceError, OSError, OverflowError)
+
+
+def refused(reason):
+    # The SDK wraps transport exceptions. Preserve the local cause for its producer.
+    producer = read_limits.acquisition.get()
+    if producer:
+        producer.failure = reason
+    diagnostics.failure(503, reason)
+    return httpx.TransportError(diagnostics.ACTIONS[reason])
+
+
+def settle(operation, token, owner, *result):
+    # A lost commit reply and a rollback have the same idempotent local repair.
+    try:
+        operation(token, *result, owner=owner)
+    except STORAGE:
+        operation(token, *result, owner=owner)
+
+
+async def reconcile(operation, token, owner, *result, pending=None):
+    async def commit():
+        # A cancelled coroutine cannot stop a database thread. Its transaction
+        # must finish before cleanup can decide whether an admission committed.
+        if pending is not None:
+            await asyncio.gather(pending, return_exceptions=True)
+        await asyncio.to_thread(settle, operation, token, owner, *result)
+
+    job = asyncio.create_task(commit())
+    cancelled = None
+    while not job.done():
+        try:
+            await asyncio.shield(job)
+        except asyncio.CancelledError as error:
+            cancelled = error
+        except STORAGE:
+            break
+    try:
+        job.result()
+    except STORAGE:
+        if operation is read_limits.finish and not asyncio.current_task().cancelling():
+            raise
+        diagnostics.report_degraded()
+    if cancelled:
+        raise cancelled
 
 
 class Metered(httpx.AsyncBaseTransport):
@@ -24,28 +69,36 @@ class Metered(httpx.AsyncBaseTransport):
     async def aclose(self):
         await self.transport.aclose()
 
+    async def _admit(self, token, owner, retry):
+        started = monotonic()
+        try:
+            while True:
+                pending = asyncio.create_task(asyncio.to_thread(
+                    read_limits.admit, token, self.group, urgent.get(), retry=retry, owner=owner,
+                    wait_ms=int((monotonic()-started)*1000)))
+                delay = await asyncio.shield(pending)
+                if isinstance(delay, read_limits.Refusal):
+                    raise refused(delay.value)
+                if delay == 0:
+                    return
+                await asyncio.sleep(min(delay/1000, .5) + uniform(.002, .015))
+        except (asyncio.CancelledError, httpx.TransportError, *STORAGE):
+            await reconcile(read_limits.unsent, token, owner, pending=pending)
+            raise
+
     async def handle_async_request(self, request):
         if request.method != "GET":
             raise httpx.TransportError("Only public GET requests are supported")
         request.headers.pop("cookie", None)
         request.headers["accept-encoding"] = "identity"
+        waiting = True
         try:
             async with asyncio.timeout(read_limits.SEND_MS / 1000):
                 for attempt in range(read_limits.ATTEMPTS):
-                    token = str(uuid4())
-                    started = monotonic()
-                    while True:
-                        delay = await asyncio.to_thread(read_limits.admit, token, self.group, urgent.get(),
-                            retry=bool(attempt), wait_ms=int((monotonic()-started)*1000))
-                        if delay is None:
-                            raise httpx.TransportError("Public reads held for recovery")
-                        if not delay:
-                            break
-                        try:
-                            await asyncio.sleep(min(delay/1000, .5) + uniform(.002, .015))
-                        except asyncio.CancelledError:
-                            await asyncio.shield(asyncio.to_thread(read_limits.withdraw, token))
-                            raise
+                    token, owner = str(uuid4()), uuid4().hex
+                    waiting = True
+                    await self._admit(token, owner, bool(attempt))
+                    waiting = False
                     status, cooldown = 0, 0
                     data = bytearray()
                     try:
@@ -84,7 +137,15 @@ class Metered(httpx.AsyncBaseTransport):
                         if attempt+1 == read_limits.ATTEMPTS:
                             raise
                     finally:
-                        await asyncio.shield(asyncio.to_thread(read_limits.finish, token, status, cooldown, len(data)))
+                        await reconcile(read_limits.finish, token, owner, status, cooldown, len(data))
                     await asyncio.sleep(uniform(.1, .3))
-        except (TimeoutError, psycopg.Error, WorkspaceError, OverflowError):
-            raise httpx.TransportError("Public admission or response unavailable") from None
+        except TimeoutError:
+            raise refused("read_wait_expired" if waiting else "timeout") from None
+        except asyncio.CancelledError:
+            # Only the caller knows whether this cancellation was its own deadline.
+            producer = read_limits.acquisition.get()
+            if producer and waiting:
+                producer.wait_cancelled = True
+            raise
+        except STORAGE:
+            raise refused("database_unavailable") from None

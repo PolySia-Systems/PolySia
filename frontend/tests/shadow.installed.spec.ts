@@ -1,8 +1,11 @@
-import { test, expect, type Page, type Request } from "@playwright/test"
+import { test, expect, type Locator, type Page, type Request } from "@playwright/test"
 import type { AccountBalance } from "../src/generated/api/types.gen.ts"
 import { status200 as periodSchema } from "../src/generated/checks/jointPeriod.validator.js"
 import { substitute } from "./substitution.ts"
 import { AxeBuilder } from "@axe-core/playwright"
+
+import { checkDestinations, shadowTasks } from "./destinations.ts"
+checkDestinations(shadowTasks, "shadow")
 
 async function independentDownload(page: Page, scope: "lifetime" | "period") {
   const file = page.waitForEvent("download")
@@ -68,12 +71,42 @@ test("Wallets on a normal installation preserves public watching without a read 
   page.on("request", (r) => {
     if (r.method() !== "GET") writes.push(new URL(r.url()).pathname)
   })
+  await page.clock.install()
+  let reads = 0
+  page.on("request", (r) => {
+    if (new URL(r.url()).pathname === "/api/connections") reads++
+  })
   const denied = page.waitForResponse("**/api/connections")
   await page.getByRole("button", { name: "Connect account" }).click()
-  expect((await denied).status()).toBe(403)
+  const response = await denied
+  expect(response.status()).toBe(403)
+  expect((await response.json()).diagnostic.reason).toBe("account_unsupported")
   await expect(page.getByRole("heading", { name: "Private access unavailable" })).toBeVisible()
   const section = page.getByRole("region", { name: "Account permission" })
   await expect(section.getByText(/pUSD|Allow simulated/)).toHaveCount(0)
+  await page.clock.fastForward(5100)
+  await page.clock.fastForward(5100)
+  expect(reads).toBe(1)
+  await page.getByRole("button", { name: "Hide details" }).click()
+  const reopen = page.waitForResponse("**/api/connections")
+  await page.getByRole("button", { name: "Connect account" }).click()
+  await reopen
+  expect(reads).toBe(2)
+  await page.route(
+    "**/api/connections",
+    async (route) => {
+      const reply = await route.fetch()
+      const json = await reply.json()
+      json.diagnostic.reason = "rejected"
+      await route.fulfill({ response: reply, json })
+    },
+    { times: 1 }
+  )
+  await section.getByRole("button", { name: "Check availability" }).click()
+  await expect(section.getByText(/Access denied/)).toBeVisible()
+  await page.clock.fastForward(5100)
+  await expect(section.getByRole("heading", { name: "Private access unavailable" })).toBeVisible()
+  expect(reads).toBe(4)
   await section.getByRole("button", { name: /View public wallets/ }).click()
   await expect(page.getByRole("heading", { name: "Public wallets" })).toBeFocused()
   await expect(page.getByLabel("Public signer or profile address")).toBeEditable()
@@ -230,6 +263,78 @@ test("read-only alternate composition follows the shared button variant and post
   await expect(button("Execution record")).toHaveCount(0)
 })
 
+test("five independent runs separate source, interruption and gap and restore the chosen row", async ({
+  page,
+}) => {
+  const id = "f63bc09c-bf4f-4696-9dc8-7fd382fc48ae"
+  type Directory = import("../src/generated/api/types.gen.ts").RunDirectoryV1Schema
+  const rows: Directory["runs"] = []
+  let cursor: string | null = null
+  do {
+    const response = await page.request.get("/api/runs", { params: cursor ? { cursor } : {} })
+    const data: Directory = await response.json()
+    rows.push(...data.runs)
+    cursor = data.next_cursor
+  } while (cursor && (!rows.some((r) => r.id === id) || rows.length < 5))
+  const gap = rows.find((r) => r.id === id)!
+  expect(gap).toMatchObject({ paused: true, gap: true, name: "Replay", source: "public" })
+  const others = rows.filter((r) => r.id !== id).slice(0, 4)
+  const writes: string[] = []
+  page.on("request", (r) => {
+    if (r.method() !== "GET") writes.push(r.url())
+  })
+  await page.route("**/api/runs", (r) =>
+    r.fulfill({
+      json: {
+        runs: [{ ...gap, interrupted_ms: gap.last_poll_ms ?? gap.started_ms }, ...others],
+        next_cursor: null,
+      },
+    })
+  )
+  for (const [width, height] of [
+    [1280, 720],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await page.goto("/?tool=independent")
+    const filter = page.getByLabel("Filter this page")
+    await expect(filter).toHaveAttribute("placeholder", /Name, run ID or wallet/)
+    const runs = page.locator('button[id^="row-"]')
+    await expect(runs).toHaveCount(5)
+    await page.evaluate(() => document.fonts.ready)
+    if (width === 1280) {
+      expect(
+        await runs.evaluateAll((rows) =>
+          rows.every((r) => {
+            const { height, top, bottom } = r.getBoundingClientRect()
+            return (
+              height >= 44 &&
+              top >= 0 &&
+              bottom <= innerHeight &&
+              r.clientWidth >= r.scrollWidth - 1
+            )
+          })
+        )
+      ).toBe(true)
+      for (const row of [gap, ...others])
+        await expect(page.locator("#row-" + row.id)).toContainText(row.id)
+    }
+    const selected = page.locator("#row-" + id)
+    await expect(selected).toHaveAccessibleName(
+      /Replay.*Public reading.*Entries paused.*Read interrupted.*Coverage gap/
+    )
+    await filter.fill(id.slice(0, 12))
+    await expect(runs).toHaveCount(1)
+    await selected.press("Enter")
+    await expect(page.getByText("Independent Shadow · Simulation only")).toBeVisible()
+    await page.getByRole("button", { name: "Back to simulations" }).press("Enter")
+    await expect(selected).toBeFocused()
+    await expect(selected).toBeInViewport({ ratio: 1 })
+    await expect(filter).toHaveValue(id.slice(0, 12))
+  }
+  expect(writes).toEqual([])
+})
+
 test("a partial purchase remains visible through resize and a canceled monitoring review", async ({
   page,
 }) => {
@@ -239,8 +344,11 @@ test("a partial purchase remains visible through resize and a canceled monitorin
   })
   await page.goto("/?tool=shared")
   const filter = page.getByLabel("Shared account ID")
-  await filter.fill("Breakwater")
-  const row = page.getByRole("button").filter({ hasText: "Breakwater" })
+  const forward = "9a0a9c11-30ba-426f-8fd9-2424b6c50003"
+  await filter.fill(forward)
+  const row = page
+    .getByRole("button", { name: /^Forward · Breakwater r1/ })
+    .filter({ hasText: forward })
   // CI also has later accounts from the installed backend exercises. The filter
   // is deliberately page-local. Follow only the server's published continuation.
   const next = page.getByRole("button", { name: "Next page", exact: true })
@@ -248,6 +356,14 @@ test("a partial purchase remains visible through resize and a canceled monitorin
   while (!(await row.count()) && (await next.isEnabled())) {
     const response = page.waitForResponse((r) => r.url().includes("/api/joint-list?"))
     await page.keyboard.press("Tab")
+    const previous = page.getByRole("button", { name: "Previous page", exact: true })
+    if (await previous.isEnabled()) {
+      await expect(previous).toBeFocused()
+    } else {
+      await expect(page.getByRole("button", { name: "Open account", exact: true })).toBeFocused()
+      await page.keyboard.press("Tab")
+      await expect(page.getByRole("button", { name: "New simulation", exact: true })).toBeFocused()
+    }
     await page.keyboard.press("Tab")
     await expect(next).toBeFocused()
     await page.keyboard.press("Enter")
@@ -325,7 +441,7 @@ test("a partial purchase remains visible through resize and a canceled monitorin
     await expect(trigger).toBeEnabled()
   }
   await page.getByRole("button", { name: "Back to shared accounts" }).click()
-  await expect(filter).toHaveValue("Breakwater")
+  await expect(filter).toHaveValue(forward)
   await expect(row).toBeFocused()
   expect(writes).toEqual([])
 })
@@ -334,11 +450,12 @@ test("a restored snapshot without the linked run cannot turn a review into a new
   page,
 }) => {
   const id = "550abb4a-116e-49b6-9f8b-b47e7987e921"
-  const row = page.locator("#saved-drafts > div").filter({ hasText: id })
+  const row = page.getByRole("group", { name: new RegExp(id) })
   const button = (name: string) => page.getByRole("button", { name, exact: true })
   const writes: string[] = []
   page.on("request", (r) => {
-    if (r.method() === "POST") writes.push(new URL(r.url()).pathname)
+    if (r.method() === "POST" && !r.url().endsWith("/api/entry-example"))
+      writes.push(new URL(r.url()).pathname)
   })
   await page.goto("/?tool=builder")
   await row.getByText("Reopen").click()
@@ -400,7 +517,7 @@ test("a restored snapshot without the linked run cannot turn a review into a new
   const opened = page.context().waitForEvent("page")
   await recovery.press("Enter")
   const fresh = await opened
-  const saved = fresh.locator("#saved-drafts > div").filter({ hasText: id })
+  const saved = fresh.getByRole("group", { name: new RegExp(id) })
   await saved.getByText("Review Shadow").click()
   await expect(fresh.getByRole("button", { name: "Find existing simulation" })).toBeEnabled()
   await fresh.close()
@@ -415,7 +532,7 @@ test("saved work, frozen cash decision and both interrupted activations", async 
   expect(process.env.POLYSIA_TEST_EFFECTS).toBe("1")
   const primary = "550abb4a-116e-49b6-9f8b-b47e7987e921"
   const other = "1688a5f4-665b-44b5-bcdf-1e4fd5de40aa"
-  const row = (id: string) => page.locator("#saved-drafts > div").filter({ hasText: id })
+  const row = (id: string) => page.getByRole("group", { name: new RegExp(id) })
   const button = (name: string) => page.getByRole("button", { name, exact: true })
   const writes: string[] = []
   await page.route("**/api/activate", async (route) => {
@@ -540,6 +657,7 @@ test("first read and restored controls require journal evidence before use", asy
     { generation: actual.state.generation + 1 },
     { last_poll_ms: actual.state.cursor_ms },
     { floor_ms: actual.state.floor_ms + 1 },
+    { recovered_ms: actual.state.floor_ms + 1 },
   ].entries()) {
     const bad = structuredClone(actual)
     Object.assign(bad.state, change)
@@ -924,15 +1042,28 @@ test("a period needs the postings through its own cutoff before changing cash or
     )
     if (corruption !== "none") continue
 
+    const forged = structuredClone(file)
+    Object.assign(forged.period.equity.boundaries.at(-1), {
+      status: "verified flat",
+      equity_usd: "999",
+    })
+    await page.route(dated, (r) => r.fulfill({ json: forged }), { times: 1 })
+    await button("Refresh").click()
+    await expect(page.getByText(/export snapshot conflicts/)).toBeVisible()
+    expect(await independentDownload(page, "period")).toEqual(file)
+    await button("Retry").click()
+    await expect(page.getByText(/Available at export/)).toBeVisible()
+
     // A fabricated cutoff cannot be confirmed even by a successful second read.
-    const ahead = structuredClone(file)
+    const recovered = await independentDownload(page, "period")
+    const ahead = structuredClone(recovered)
     ahead.period.journal_through_seq += 500
     await page.route(dated, (r) => r.fulfill({ json: ahead }), { times: 1 })
     reads.length = 0
     await button("Refresh").click()
     await expect(page.getByText(/journal does not cover this export/)).toBeVisible()
     await expect(page.getByText(/Last verified available cash/)).toBeVisible()
-    expect(await independentDownload(page, "period")).toEqual(file)
+    expect(await independentDownload(page, "period")).toEqual(recovered)
     expect(reads).toEqual(["period", "ledger"])
     await button("Retry").click()
     await expect(page.getByText(/Available at export/)).toBeVisible()
@@ -952,6 +1083,10 @@ test("a period needs the postings through its own cutoff before changing cash or
     // belongs to a different snapshot. The ledger now covers both cutoffs.
     const early = structuredClone(file)
     early.period.journal_through_seq = activation.seq
+    for (const point of early.period.equity.boundaries) {
+      if (point.at_ms > activation.occurred_ms)
+        Object.assign(point, { status: "not observed", equity_usd: null })
+    }
     for (const key of Object.keys(early.snapshot_at_export))
       early.snapshot_at_export[key] = initial[key]
     reads.length = 0
@@ -986,6 +1121,19 @@ test("period capacity follows real cash, a one micro-dollar shortfall and exhaus
     const run = "da3b2fb0-8d90-48ca-bacd-9b349a50000" + suffix
     await page.getByLabel("Filter this page").fill(run)
     await page.locator("#row-" + run).click()
+    const title = page.getByRole("heading", { level: 1, name: "Replay", exact: true })
+    const identity = page.getByText("Run " + run, { exact: true })
+    await expect(title).toHaveAccessibleDescription("Run " + run)
+    for (const [width, height] of [
+      [1280, 720],
+      [390, 844],
+    ]) {
+      await page.setViewportSize({ width, height })
+      await expect(identity).toBeInViewport({ ratio: 1 })
+      await expect(page.getByRole("heading", { name: heading })).toBeInViewport({ ratio: 1 })
+      await expect(page.getByText(amount, { exact: true }).first()).toBeInViewport({ ratio: 1 })
+    }
+    await page.setViewportSize({ width: 1280, height: 720 })
     const show = async () => {
       for (const field of ["from", "through"])
         await page.locator("input[name=" + field + "]").fill("2026-12-12")
@@ -993,6 +1141,7 @@ test("period capacity follows real cash, a one micro-dollar shortfall and exhaus
       await button("Show period").click()
       const json = await (await reading).json()
       await expect(page.getByText(/Available at export/)).toBeVisible()
+      await expect(identity).toBeVisible()
       expect(await independentDownload(page, "period")).toEqual(json)
       return json
     }
@@ -1117,7 +1266,7 @@ test("one Replay decision, interrupted commit and a match later than the JSON de
   await expect(exposure).toContainText("Supplied tape only")
   await expect(exposure).toContainText("Event overlap unknown")
   await expect(exposure).toContainText("Next possible entry · 4.00 simulated USD")
-  await expect(exposure).toContainText("Held cost 0 · Reserved 0")
+  await expect(exposure).toContainText(/Held cost 0\s*Reserved 0/)
   await button("Start Replay").click()
   for (const n of [1, 2]) {
     await expect(button("Check account")).toBeEnabled()
@@ -1583,6 +1732,9 @@ test("a fractional cost must agree with the recorded partial sale down to its la
   expect(JSON.parse(await readFile(await (await file).path(), "utf8"))).toEqual(partial)
 })
 
+const partner = (index: number) =>
+  "0x" + "e030".repeat(4) + ("e03" + index).repeat(2) + "e030".repeat(4)
+
 test("each leader retains ref-8 in Forward and Replay decisions, matches and exports", async ({
   page,
 }) => {
@@ -1607,6 +1759,12 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
     await expect(risk).toContainText("Combined held cost " + report.exposure.events[0].held_usd)
     await expect(risk).toContainText(suffix === 1 ? "Public observations" : "Supplied tape only")
     for (const key of Object.keys(report.config.members)) {
+      const facts = report.exposure.events[0].outcomes.find(
+        (o: { held_by_member: Record<string, string> }) => Object.hasOwn(o.held_by_member, key)
+      )
+      const owner = risk.getByText("Outcome " + facts.asset, { exact: true }).locator("..")
+      await expect(owner).toContainText("Partner · Member …" + key.slice(-6))
+      await expect(owner.locator("..")).toContainText("Held cost " + facts.held_usd)
       const card = page
         .locator("section")
         .filter({ has: page.getByRole("heading", { name: "Partner · Member …" + key.slice(-6) }) })
@@ -1632,9 +1790,7 @@ test("each leader retains ref-8 in Forward and Replay decisions, matches and exp
           report.state.journal[n - 1].member.slice(-6)
       )
       await expect(
-        row.getByText(
-          "Observation ref-8 · Asset 802" + index + " · Wallet 0x" + ("e03" + index).repeat(10)
-        )
+        row.getByText("Observation ref-8 · Asset 802" + index + " · Wallet " + partner(index))
       ).toBeVisible()
     }
     expect(await exported("lifetime")).toEqual(report)
@@ -1841,7 +1997,7 @@ test("an overwritten save is identifiable after closing every tab", async ({
   await save(draft)
   await page.goto("/")
   await page.getByRole("button", { name: "Builder", exact: true }).click()
-  const row = page.locator("#saved-drafts > div").filter({ hasText: draft.id })
+  const row = page.getByRole("group", { name: new RegExp(draft.id) })
   await row.getByText("Reopen").click()
   await page.getByLabel("Draft name").fill("Revised")
   const preview = page.waitForResponse((r) => r.url().endsWith("/api/preview"))
@@ -1890,7 +2046,7 @@ test("an overwritten save is identifiable after closing every tab", async ({
   })
   await fresh.goto("/")
   await fresh.getByRole("button", { name: "Builder", exact: true }).click()
-  const target = fresh.locator("#saved-drafts > div").filter({ hasText: draft.id })
+  const target = fresh.getByRole("group", { name: new RegExp(draft.id) })
   await expect(target.getByText(/Archive sample · revision 3/)).toBeVisible()
   await target.getByText("Check earlier saves").click()
   await target.getByLabel("Saved revision").fill("2")
@@ -2219,6 +2375,12 @@ test("recorded and public starts retain their source on a narrow screen after in
     )
     await expect(button("Replay JSON")).toBeDisabled()
     await expect(page.getByRole("combobox", { name: "Member 1" })).toBeDisabled()
+    await button("Edit terms").press("Enter")
+    await expect(button("Review shared simulation")).toBeFocused()
+    await expect(page.getByLabel("Shared cash")).toHaveValue("10.00")
+    expect(writes).toEqual([])
+    await button("Review shared simulation").press("Enter")
+    await expect(risk).toBeVisible()
     await button(forward ? "Create simulation" : "Start Replay").click()
     await expect(page.getByText(/creating request is unknown/)).toBeVisible()
     await button("Open verified account").click()
@@ -2873,4 +3035,1231 @@ test("a reviewed proposal belongs to the first claim and a competing pause fence
   expect(writes[1]).not.toBe(command.step_id)
   expect(after.state.pending).toBeNull()
   expect(after.state.cash_usd).toBe(originalRun.state.cash_usd)
+})
+test("two same-name strategies retain unequal fills under reordered and swapped allocations", async ({
+  page,
+}) => {
+  const id = "9a0a9c11-30ba-426f-8fd9-2424b6c50006"
+  const url = "/api/joint-report?shared_account_id=" + id
+  const good = await (await page.request.get(url)).json()
+  const [a, b] = Object.keys(good.state.members).sort()
+  const fills = good.state.journal.filter((r: { kind: string }) => r.kind === "matched")
+  expect(
+    fills.map((r: { member: string; result: { fills: { size: string }[] } }) => [
+      r.member,
+      r.result.fills.map((f) => f.size),
+    ])
+  ).toEqual([
+    [a, ["9.90"]],
+    [b, ["2.10"]],
+  ])
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const writes: string[] = []
+  page.on("request", (r) => {
+    if (r.method() !== "GET") writes.push(r.url())
+  })
+  await page.goto("/?tool=shared")
+  for (const swap of [true, false]) {
+    const wire = structuredClone(good)
+    const members = wire.state.members
+    const held = wire.exposure.unlinked[0].held_by_member
+    wire.state.members = { [b]: members[swap ? a : b], [a]: members[swap ? b : a] }
+    wire.exposure.unlinked[0].held_by_member = { [b]: held[swap ? a : b], [a]: held[swap ? b : a] }
+    await page.route("**/api/joint-report?*", (route) => route.fulfill({ json: wire }), {
+      times: 1,
+    })
+    if (swap) {
+      await page.getByLabel("Shared account ID").fill(id)
+      await button("Open account").click()
+      await expect(page.getByText(/account, revision or evidence did not match/)).toBeVisible()
+      await expect(button("Download shared-lifetime JSON")).toHaveCount(0)
+    } else {
+      await button("Retry").click()
+      const file = page.waitForEvent("download")
+      await button("Download shared-lifetime JSON").click()
+      const { readFile } = await import("node:fs/promises")
+      expect(JSON.parse(await readFile(await (await file).path(), "utf8"))).toEqual(good)
+    }
+  }
+  expect(writes).toEqual([])
+  expect(await (await page.request.get(url)).json()).toEqual(good)
+  await page.goto("/?tool=builder")
+  const draft = page.getByRole("group", { name: new RegExp(b) })
+  const read = page.waitForResponse("**/api/preview")
+  await draft.getByText("Review for Live").click()
+  const proposal = await (await read).json()
+  expect(proposal.live).toEqual({
+    draft: b,
+    revision: 1,
+    terms_id: proposal.terms_id,
+    account: null,
+    mode: "live",
+    decision: "disabled",
+    authorized_debit: "0",
+  })
+  await expect(page.getByRole("region", { name: "Live review" })).toContainText(b)
+  await button("Back to saved drafts").click()
+  await page.goto("/?tool=shared")
+  await page.getByLabel("Shared account ID").fill(id)
+  await button("Open account").click()
+  await button("Pause member …" + b.slice(-6)).press("Enter")
+  await expect(
+    page.getByText(/No unsent buy to cancel for this member. Replay finished/)
+  ).toBeVisible()
+  const paused = page.waitForRequest("**/api/joint-pause")
+  await button("Confirm change").click()
+  expect((await paused).postDataJSON()).toMatchObject({
+    member: b,
+    shared_account_id: id,
+    version: good.version,
+  })
+  await expect(page.getByText(/Change committed\./)).toBeVisible()
+  const after = await (await page.request.get(url)).json()
+  expect(after.state.members[b]).toEqual({ ...good.state.members[b], paused: true })
+  expect(after.state.members[a]).toEqual(good.state.members[a])
+  expect(after.state.journal).toEqual(good.state.journal)
+  expect(writes.map((r) => new URL(r).pathname).filter((p) => p !== "/api/entry-example")).toEqual([
+    "/api/preview",
+    "/api/joint-pause",
+  ])
+})
+
+test("copy size explains two buys and Live review leaves the linked Shadow unchanged", async ({
+  page,
+}) => {
+  const primary = "550abb4a-116e-49b6-9f8b-b47e7987e921"
+  const row = page.getByRole("group", { name: new RegExp(primary) })
+  const before = await (await page.request.get("/api/workspace")).json()
+  const writes: string[] = []
+  page.on("request", (r) => {
+    if (r.method() !== "GET") writes.push(new URL(r.url()).pathname)
+  })
+  const choice = page.getByRole("combobox", { name: "Copy size" })
+  const box = page.getByRole("region", { name: "Copy size example" })
+  const rows = box.getByRole("row").filter({ has: page.getByRole("rowheader") })
+  const firstView = async () => {
+    await page.evaluate(() => document.fonts.ready)
+    return rows.evaluateAll(
+      (items) =>
+        items.length === 2 &&
+        items.every((el) => {
+          const r = el.getBoundingClientRect()
+          if (
+            r.width <= 0 ||
+            r.height <= 0 ||
+            r.top + scrollY < 0 ||
+            r.bottom + scrollY > innerHeight ||
+            r.left < 0 ||
+            r.right > innerWidth
+          )
+            return false
+          for (
+            let node: Element | null = el;
+            node && node !== document.body;
+            node = node.parentElement
+          ) {
+            const bounds = node.getBoundingClientRect(),
+              style = getComputedStyle(node)
+            if (
+              style.overflowX !== "visible" &&
+              (node.scrollWidth > node.clientWidth + 1 || node.scrollLeft !== 0)
+            )
+              return false
+            if (
+              style.overflowY !== "visible" &&
+              (bounds.top > r.top + 1 || bounds.bottom < r.bottom - 1 || node.scrollTop !== 0)
+            )
+              return false
+          }
+          return el.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+        })
+    )
+  }
+  for (const [width, height] of [
+    [1280, 720],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await page.emulateMedia({ colorScheme: width === 390 ? "dark" : "light" })
+    await page.goto("/")
+    if (width === 390) await page.getByRole("button", { name: /Workspace menu/ }).click()
+    await page.getByRole("button", { name: "Builder", exact: true }).click()
+    await expect(page.getByRole("heading", { name: "Strategy Builder" })).toBeInViewport()
+    await expect(rows).toHaveCount(2)
+    expect(await page.evaluate(() => window.scrollY)).toBe(0)
+    expect(await firstView()).toBe(true)
+    await expect(rows).toHaveText([
+      /9 shares.*9[.]90 shares.*Size fits.*4[.]999500 USD/s,
+      /11 shares.*9[.]90 shares.*Size fits.*4[.]999500 USD/s,
+    ])
+    const selected = page.getByRole("group", { name: /78f23215-80e1-4ad3-9bc5-b17b5d994600/ })
+    await selected.getByRole("button", { name: "Duplicate" }).click()
+    await page.getByLabel("Draft name").fill("Morning trades")
+    await page.locator("#budget").fill("50.00")
+    await page.locator("#entry").fill("5.00")
+    const gate = Promise.withResolvers<void>()
+    await page.route(
+      "**/api/entry-example",
+      async (route) => {
+        if (route.request().postDataJSON().sizing.mode === "percentage") await gate.promise
+        await route.continue()
+      },
+      { times: 1 }
+    )
+    await choice.press("Enter")
+    await page.getByRole("option", { name: "Percentage of trader shares" }).press("Enter")
+    const waiting = box.getByText("Checking simulated costs…")
+    await expect(waiting).toBeVisible()
+    await expect(box).not.toContainText("USD fee")
+    await expect(box).not.toContainText("Size fits")
+    const holding = page.getByRole("combobox", { name: "Holding policy" })
+    const underPointer = (before?: number[]) =>
+      holding.evaluate((el, prior) => {
+        const r = el.getBoundingClientRect()
+        const point = prior ?? [r.x + r.width / 2, r.y + r.height / 2]
+        return {
+          point,
+          top: r.top + scrollY,
+          hit: el.contains(document.elementFromPoint(point[0], point[1])),
+        }
+      }, before)
+    const beforeAnswer = await underPointer()
+    expect(beforeAnswer.hit).toBe(true)
+    await page.mouse.move(beforeAnswer.point[0], beforeAnswer.point[1])
+    await expect(choice).toBeFocused()
+    gate.resolve()
+    await expect(box).toContainText("2.777500 USD")
+    const ready = await underPointer(beforeAnswer.point)
+    expect(Math.abs(ready.top - beforeAnswer.top)).toBeLessThan(1)
+    expect(ready.hit).toBe(true)
+    await expect(choice).toBeFocused()
+    await expect(page.getByLabel("Draft name")).toHaveValue("Morning trades")
+    await expect(rows).toHaveCount(2)
+    expect(await firstView()).toBe(true)
+    await expect(rows.last()).toBeInViewport({ ratio: 1 })
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await expect(page.getByRole("banner")).toBeInViewport()
+    await expect(choice).toBeInViewport({ ratio: 1 })
+    await expect(page.getByRole("heading", { name: "Copy settings" })).toBeInViewport()
+    const valid = async () =>
+      rows.evaluateAll((items) => {
+        const expected = [
+          ["9 shares", "4.50 USD", "4.50 shares", "Size fails", "0 USD", "Below 5 shares"],
+          ["11 shares", "5.50 USD", "5.50 shares", "Size fits", "2.777500 USD", "0.027500 USD fee"],
+        ]
+        return (
+          items.length === expected.length &&
+          items.every((row, i) => {
+            const [leader, cost, target, effect, debit, reason] = expected[i]
+            const header = (
+              row.querySelector("th,[role=rowheader]") as HTMLElement
+            )?.innerText.replace(/\s+/g, " ")
+            const content = (row as HTMLElement).innerText.replace(/\s+/g, " ")
+            const words = content.split(" ")
+            return (
+              header?.includes(leader) &&
+              header.includes(cost) &&
+              content.includes(target) &&
+              content.includes(effect) &&
+              words.includes(debit.split(" ")[0]) &&
+              content.includes(debit) &&
+              content.includes(reason)
+            )
+          })
+        )
+      })
+    expect(await valid()).toBe(true)
+    expect(
+      await rows.evaluateAll((items) =>
+        items.every((row) => {
+          const r = row.getBoundingClientRect()
+          return [r.left + 4, r.right - 4].every((x) =>
+            [r.top + 4, r.bottom - 4].every((y) => row.contains(document.elementFromPoint(x, y)))
+          )
+        })
+      )
+    ).toBe(true)
+    if (width === 390) {
+      for (const [w, h] of [
+        [375, 812],
+        [360, 800],
+        [359, 800],
+        [390, 844],
+      ]) {
+        await page.setViewportSize({ width: w, height: h })
+        await expect(page.getByRole("banner")).toBeInViewport()
+        expect(await firstView()).toBe(true)
+        expect(await valid()).toBe(true)
+        await expect(rows.last()).toBeInViewport({ ratio: 1 })
+      }
+    }
+    await box.evaluate((el) => (el.style.paddingTop = "100vh"))
+    expect(await firstView()).toBe(false)
+    await box.evaluate((el) => el.style.removeProperty("padding-top"))
+    expect(await firstView()).toBe(true)
+    for (const [a, b] of [
+      ["Size fails", "Size fits"],
+      ["0", "2.777500"],
+    ]) {
+      const swap = async () =>
+        box.evaluate(
+          (el, [a, b]) => {
+            const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+            const pair = new Map<string, Node>()
+            for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+              if (node.textContent === a || node.textContent === b) pair.set(node.textContent, node)
+            }
+            pair.get(a)!.textContent = b
+            pair.get(b)!.textContent = a
+          },
+          [a, b]
+        )
+      await swap()
+      expect(await valid()).toBe(false)
+      await swap()
+      expect(await valid()).toBe(true)
+    }
+    await box.getByRole("button", { name: "Cost details" }).click()
+    await expect(box).toContainText("2.272500 USD")
+    await box.getByRole("button", { name: "Cost details" }).click()
+    await choice.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 98))
+    await expect(rows.last()).toBeInViewport({ ratio: 1 })
+    await expect(choice).toBeInViewport({ ratio: 1 })
+    if (width === 390) {
+      await page.evaluate(() => (document.documentElement.style.fontSize = "200%"))
+      expect(await valid()).toBe(true)
+      expect(
+        await box
+          .locator("bdi")
+          .evaluateAll((nodes) => nodes.every((el) => el.getClientRects().length === 1))
+      ).toBe(true)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width
+      )
+      await page.evaluate(() => document.documentElement.style.removeProperty("font-size"))
+    }
+    await page.getByLabel("Share %").fill("100")
+    await expect(page.getByLabel("Share %")).toHaveAccessibleDescription(/choose 1:1/)
+    if (width === 1280)
+      await page.route("**/api/entry-example", (route) => route.abort(), { times: 1 })
+    await page.getByLabel("Share %").fill("60.1")
+    if (width === 1280) await box.getByRole("button", { name: "Retry example" }).click()
+    await expect(box).toContainText("6.61 shares")
+    await choice.click()
+    await page.getByRole("option", { name: "1:1 share target" }).click()
+    await expect(rows.last()).toContainText("Over per-buy limit")
+    await expect(rows.last()).toContainText("0 USD")
+    await expect(rows.last()).not.toContainText("5.555000 USD")
+    await box.getByRole("button", { name: "Cost details" }).click()
+    await expect(box).toContainText("Hypothetical cost 5.555000 USD")
+    await box.getByRole("button", { name: "Cost details" }).click()
+    await choice.click()
+    await page.getByRole("option", { name: "Percentage of trader shares" }).click()
+    await expect(page.getByLabel("Share %")).toHaveValue("60.1")
+    await expect(box).toContainText("5.40 shares")
+    await page.getByLabel("Share %").fill("50")
+    await expect(box).toContainText("2.777500 USD")
+    await page.getByLabel("Draft name").fill("Partner")
+    const other = page.getByRole("group", { name: /78f23215-80e1-4ad3-9bc5-b17b5d994601/ })
+    const otherReview = other.getByRole("button", { name: "Review for Live" })
+    await otherReview.press("Enter")
+    const partnerReview = page.getByRole("region", { name: "Live review", exact: true })
+    await expect(partnerReview).toContainText(partner(1))
+    await expect(partnerReview).toContainText("2.02 USD")
+    await expect(partnerReview).toContainText("0 USD authorized")
+    await expect(rows).toHaveCount(0)
+    await expect(page.getByRole("region", { name: "Strategy example" })).toHaveCount(0)
+    await partnerReview.getByRole("button", { name: "Back to saved drafts" }).press("Escape")
+    await expect(otherReview).toBeFocused()
+    await expect(page.getByLabel("Draft name")).toHaveValue("Partner")
+    await expect(box).toContainText("2.777500 USD")
+    await choice.click()
+    await page.getByRole("option", { name: "1:1 share target" }).click()
+    await row.getByText("Review for Live").click()
+    const live = page.getByRole("region", { name: "Live review" })
+    await expect(live).toContainText("0 USD authorized")
+    await expect(live).toContainText("Harbor")
+    await expect(live).toContainText("No trading authorization")
+    await expect(live).not.toContainText("No trading account")
+    await expect(live.getByText("0 USD authorized")).toBeInViewport({ ratio: 1 })
+    const back = live.getByRole("button", { name: "Back to saved drafts" })
+    await expect(back).toBeInViewport({ ratio: 1 })
+    const tryShadow = live.getByRole("button", { name: "Try in Shadow" })
+    await expect(tryShadow).toBeInViewport({ ratio: 1 })
+    await tryShadow.click()
+    const simulation = page.getByRole("region", { name: "Shadow review" })
+    await expect(simulation).toContainText(primary)
+    await expect(simulation).toContainText("Harbor")
+    await expect(simulation.getByRole("button", { name: "Find existing simulation" })).toBeVisible()
+    await simulation.getByRole("button", { name: "Cancel" }).click()
+    await expect(row.getByRole("button", { name: "Review for Live" })).toBeFocused()
+    await expect(choice).toContainText("1:1 share target")
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width
+    )
+  }
+  expect(writes.filter((p) => p !== "/api/preview" && p !== "/api/entry-example")).toEqual([])
+  expect(await (await page.request.get("/api/workspace")).json()).toEqual(before)
+})
+
+test("a named outcome keeps one edited draft and the current server verdict through review", async ({
+  page,
+}, info) => {
+  test.setTimeout(50000)
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const watch = {
+    id: "0c121d82-1341-4ccd-a1af-83444592afdd",
+    revision: 1,
+    label: "Public scope",
+    address: "0x" + "7".repeat(40),
+  }
+  const positions = ["ab", "bc"].map((k, i) => ({
+    condition_id: "0x" + k.repeat(32),
+    asset_id: String(75 + i),
+    slug: "late-" + i,
+  }))
+  const at = "2026-12-15T06:10:00+00:00"
+  const title = "Threshold above 50?"
+  let rules = 0
+  let writes = 0
+  const started = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>(),
+    responded = Promise.withResolvers<void>()
+  page.on("request", (r) => {
+    if (
+      r.method() !== "GET" &&
+      !["/api/preview", "/api/entry-example"].includes(new URL(r.url()).pathname)
+    )
+      writes++
+  })
+  await page.route("**/api/workspace", async (route) => {
+    const json = await (await route.fetch()).json()
+    json.preferences.time_zone = "Asia/Tehran"
+    await route.fulfill({ json })
+  })
+  await page.route("**/api/watched", (r) => r.fulfill({ json: { wallets: [watch] } }))
+  await page.route("**/api/watch-view?*", (r) =>
+    r.fulfill({
+      json: {
+        ...watch,
+        portfolio: { unavailable: true, temporary: true },
+        positions: {
+          address: watch.address,
+          wallet_id: watch.id,
+          source: "Polymarket Predictions Data API v2",
+          currency: "USDC",
+          cursor: null,
+          next_cursor: null,
+          more: false,
+          limit_reached: false,
+          observed_at: at,
+          stale: false,
+          items: positions.map((m) => ({
+            asset_id: m.asset_id,
+            market_identity: m,
+            title,
+            outcome: "Yes",
+            status: "OPEN",
+            shares: "1.00",
+            value_usdc: "0.51",
+          })),
+        },
+      },
+    })
+  )
+  await page.route("**/api/market-rules?*", (r) => {
+    const query = Object.fromEntries(new URL(r.request().url()).searchParams)
+    rules++
+    return r.fulfill({
+      json: {
+        ...query,
+        source: "Polymarket Gamma market",
+        observed_at: at,
+        stale: false,
+        question: title,
+        rules: "Higher at close.",
+        closed: false,
+        scheduled_end: null,
+        source_url: "https://gamma-api.polymarket.com/markets/slug/" + query.slug,
+        outcome: rules === 1 ? "No" : "Yes",
+      },
+    })
+  })
+  await page.route("**/api/entry-example", async (route) => {
+    if (
+      route.request().postDataJSON().rules?.price_max !== "0.60" ||
+      route.request().postDataJSON().rules?.conditions
+    )
+      return route.continue()
+    const response = await route.fetch()
+    expect((await response.json()).decision.status).toBe("copy")
+    started.resolve()
+    await release.promise
+    try {
+      await route.fulfill({ response })
+    } finally {
+      responded.resolve()
+    }
+  })
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto("/?tool=builder")
+  await page
+    .getByRole("group", { name: /78f23215-80e1-4ad3-9bc5-b17b5d994600/ })
+    .getByRole("button", { name: "Duplicate" })
+    .click()
+  const name = page.getByLabel("Draft name")
+  await name.fill("Morning trades")
+  await page.locator("#entry").fill("5.00")
+  await page.locator("#budget").fill("50.00")
+  await button("Entry rules and protection").click()
+  await button("Customize this draft").click()
+  await button("Which buys to copy").click()
+  const cap = page.getByLabel("Maximum · USD/share", { exact: true })
+  const verdict = page.getByRole("region", { name: "Strategy example" })
+  const against = page.getByLabel("Against trader · ¢/share", { exact: true })
+  const slip = page.getByLabel("From my quote · ¢/share", { exact: true })
+  const costs = page.getByRole("region", { name: "Copy size example" })
+  const rows = costs.getByRole("row").filter({ has: page.getByRole("rowheader") })
+  async function size(label: string) {
+    await page.getByRole("combobox", { name: "Copy size" }).click()
+    await page.getByRole("option", { name: label, exact: true }).click()
+  }
+  await against.fill("2")
+  await slip.fill("2")
+  await expect(costs).toContainText("Limit 0.52 USD/share")
+  await expect(rows).toHaveText([/9[.]52 shares/, /9[.]52 shares/])
+  await page.locator("#entry").fill("5.60")
+  await size("1:1 share target")
+  await expect(rows).toHaveText([/Size fits.*4[.]726800 USD/s, /Size fails.*0 USD/s])
+  await expect(verdict).toContainText("Would skip")
+  await expect(verdict).toContainText("0 USD debit")
+  await button("Cost details").click()
+  await expect(costs).toContainText("Hypothetical cost 5.777200 USD")
+  await button("Cost details").click()
+  await against.fill("0")
+  await expect(verdict).toContainText("5.555000 USD debit")
+  await against.fill("2")
+  await page.locator("#entry").fill("2.55")
+  await size("Market minimum")
+  await expect(rows).toHaveText([/Size fails.*0 USD/s, /Size fails.*0 USD/s])
+  await expect(verdict).toContainText("Would skip")
+  await slip.fill("")
+  await against.fill("")
+  await expect(verdict).toContainText("2.525000 USD debit")
+  await size("Fixed amount")
+  await page.locator("#entry").fill("5.00")
+  await cap.fill("0.40")
+  await expect(verdict).toContainText("Trader price 0.50 exceeds 0.40")
+  await expect(verdict).toContainText("0 USD debit")
+  await expect(verdict).toContainText("Would skip")
+  await cap.fill("0.50")
+  await expect(verdict).toContainText("Would copy")
+  await button("Reduce exposure").click()
+  const stop = page.getByLabel("Stop loss · %", { exact: true })
+  const take = page.getByLabel("Take profit · %", { exact: true })
+  const floor = page.getByLabel("Sell floor · USD/share", { exact: true })
+  await stop.fill("10")
+  await take.fill("20")
+  await floor.fill("0.450001")
+  await expect(verdict).toContainText("protective threshold cannot be reached")
+  await floor.fill("0.45")
+  const levels = page.getByRole("group", { name: "Illustrative exit levels" })
+  await expect(levels).toContainText("at or below 0.4545 USD/share")
+  await expect(levels).toContainText("at or above 0.606 USD/share")
+  await expect(verdict).toContainText("Would copy")
+  await take.fill("")
+  await stop.fill("")
+  await floor.fill("")
+  await expect(levels).toHaveCount(0)
+  await button("Reduce exposure").click()
+  await cap.fill("0.60")
+  await started.promise
+  try {
+    await cap.fill("0.40")
+    await expect(verdict).toContainText("Would skip")
+  } finally {
+    release.resolve()
+  }
+  await responded.promise
+  await expect(verdict).toContainText("Trader price 0.50 exceeds 0.40")
+  await button("Wallets").click()
+  await page.getByText("Public scope", { exact: true }).click()
+  const inspect = button("Inspect market rules")
+  await expect(inspect).toHaveCount(2)
+  await inspect.last().click()
+  await expect(page.getByRole("dialog")).toContainText("Token 76")
+  await expect(page.getByRole("dialog").getByRole("alert")).toBeVisible()
+  await expect(button("Use this market")).toHaveCount(0)
+  await button("Retry").click()
+  await expect(page.getByRole("dialog")).toContainText("late-1")
+  await button("Use this market").click()
+  await expect(name).toHaveValue("Morning trades")
+  await expect(verdict).toContainText("Trader price 0.50 exceeds 0.40")
+  await button("Which buys to copy").click()
+  await expect(cap).toHaveValue("0.40")
+  await button("Exclude market").click()
+  await expect(button("Only Yes")).toBeDisabled()
+  await expect(page.getByText(/Remove the conflicting exclusion/)).toBeVisible()
+  await button("Markets and exclusions").click()
+  const exclusion = page.getByLabel("Exclude condition IDs")
+  await expect(exclusion).toHaveValue(positions[1].condition_id)
+  await exclusion.fill("")
+  await button("Markets and exclusions").click()
+  await button("Only Yes").click()
+  await page.getByRole("combobox", { name: "Entry timing" }).click()
+  await page.getByRole("option", { name: "Late · last 20%" }).click()
+  const time = page.getByRole("region", { name: "Timing example" })
+  await expect(time).toContainText("09:44:00–09:45:00 Asia/Tehran")
+  await expect(time).toContainText("06:14:00–06:15:00")
+  await expect(time).toContainText("end excluded")
+  await expect(verdict).toContainText("Trader price 0.50 exceeds 0.40")
+  await cap.fill("0.50")
+  await expect(verdict).toContainText("Cannot verify")
+  await expect(verdict).toContainText("No verified market")
+  await expect(verdict).not.toContainText("USD debit")
+  const lower = page.getByLabel("From %", { exact: true })
+  await lower.fill("80.000001")
+  await expect(time).toContainText("09:44:00.000003")
+  await expect(time).toContainText("06:14:00.000003")
+  await expect(verdict).toContainText("Would skip")
+  await lower.fill("80")
+  await expect(verdict).toContainText("Cannot verify")
+  await button("Preview draft").click()
+  const preview = page.locator("#preview-answer")
+  await expect(preview).toContainText("Selected outcome · " + title + " · Yes")
+  await expect(preview).toContainText(positions[1].condition_id)
+  await expect(preview).not.toContainText(positions[0].condition_id)
+  await expect(preview).toContainText("Include outcome tokens · 76")
+  await expect(preview).toContainText("80–100%")
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(preview).toBeFocused()
+  await expect(preview.getByRole("heading", { name: "Server preview" })).toBeInViewport({
+    ratio: 1,
+  })
+  await expect(preview.getByText(/Selected outcome ·/)).toBeInViewport({ ratio: 1 })
+  await page.screenshot({ path: info.outputPath("market-review.png"), animations: "disabled" })
+  await button("Back to Wallets").click()
+  await expect(inspect.last()).toBeFocused()
+  await expect(inspect.last()).toBeInViewport()
+  expect(rules).toBe(2)
+  expect(writes).toBe(0)
+})
+
+test("the same draft retains its exact timing, evidence and focused input", async ({ page }) => {
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const choose = async (label: string, name: string) => {
+    await page.getByRole("combobox", { name: label, exact: true }).click()
+    await page.getByRole("option", { name, exact: true }).click()
+  }
+  const waits = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  const finished = Promise.withResolvers<void>()
+  const requests: string[] = []
+  let effects = 0
+  page.on("request", (r) => {
+    if (
+      r.method() === "POST" &&
+      !["/api/preview", "/api/entry-example"].includes(new URL(r.url()).pathname)
+    )
+      effects++
+  })
+  await page.route("**/api/entry-example", async (route) => {
+    const row = route.request().postDataJSON().rules?.windows?.[0]
+    requests.push(row?.lower ?? "off")
+    if (row?.lower === "20") {
+      const response = await route.fetch()
+      started.resolve()
+      await waits.promise
+      try {
+        await route.fulfill({ response })
+      } finally {
+        finished.resolve()
+      }
+    } else await route.continue()
+  })
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto("/?tool=builder")
+  const selected = page.getByRole("group", { name: /78f23215-80e1-4ad3-9bc5-b17b5d994600/ })
+  await selected.getByRole("button", { name: "Duplicate" }).click()
+  const name = page.getByLabel("Draft name")
+  await name.fill("Morning trades")
+  const entry = page.locator("#entry")
+  const budget = page.locator("#budget")
+  await budget.fill("50.00")
+  await entry.fill("5.001")
+  await expect(entry).toHaveAccessibleDescription(/two decimals/)
+  await expect(budget).not.toHaveAttribute("aria-invalid", "true")
+  await entry.fill("50.01")
+  await expect(entry).toHaveAccessibleDescription(/must fit/)
+  await expect(budget).toHaveAccessibleDescription(/must cover/)
+  await entry.fill("5.00")
+  await choose("Copy size", "Percentage of trader shares")
+  await page.getByLabel("Share %").fill("0")
+  await expect(page.getByLabel("Share %")).toHaveAccessibleDescription(/choose 1:1/)
+  await page.getByLabel("Share %").fill("50")
+  const rules = button("Entry rules and protection")
+  await rules.click()
+  await button("Customize this draft").click()
+  const example = page.getByRole("region", { name: "Timing example" })
+  const plan = page.getByRole("complementary", { name: "Inactive drafts" })
+  const visible = plan
+    .getByRole("group", { name: "Entry and protection terms", exact: true })
+    .first()
+  const chooseTime = (name: string) => choose("Entry timing", name)
+  const early = "Early · first 20%",
+    late = "Late · last 20%"
+  await chooseTime(early)
+  await expect(example).toContainText("06:10:00–06:11:00")
+  await expect(visible).toContainText("0–20%")
+  await button("Preview draft").click()
+  await expect(page.locator("#preview-answer")).toContainText("0–20%")
+  await expect(button("Save inactive draft")).toBeEnabled()
+  await chooseTime("Middle · 20–80%")
+  await expect(button("Save inactive draft")).toBeDisabled()
+  await started.promise
+  try {
+    await chooseTime(late)
+    await expect(example).toContainText("06:14:00–06:15:00")
+  } finally {
+    waits.resolve()
+  }
+  await finished.promise
+  await expect(example).toContainText("15 Dec 2026 UTC")
+  await expect(example).not.toContainText("06:11:00")
+  await expect(visible).toContainText("80–100%")
+  const lower = page.getByLabel("From %", { exact: true })
+  await expect(page.getByRole("slider")).toHaveCount(2)
+  await expect(page.locator('[data-slot="slider-thumb"]')).toHaveCount(2)
+  for (const control of [
+    lower,
+    ...(await page.locator('[data-slot="slider-thumb"]').all()),
+    page.getByRole("combobox", { name: "Signal clock" }),
+    example,
+    visible,
+    button("Preview draft"),
+    name,
+  ])
+    await expect(control).toBeInViewport({ ratio: 1 })
+  await lower.fill("100")
+  await expect(lower).toHaveAccessibleDescription(/less than Until/)
+  await expect(page.getByLabel("Until %", { exact: true })).toHaveAccessibleDescription(
+    /greater than From/
+  )
+  await expect(button("Retry example")).toHaveCount(0)
+  await expect(button("Preview draft")).toBeDisabled()
+  await lower.fill("80")
+  await expect(example).toContainText("06:14:00–06:15:00")
+  await button("Add percentage range").click()
+  await lower.last().fill("0")
+  await page.getByLabel("Until %", { exact: true }).last().fill("20")
+  await expect(example).toContainText("06:10:00–06:11:00")
+  await expect(example).toContainText("06:14:00–06:15:00")
+  await button("Reset timing to Anytime").click()
+  await expect(example).toContainText("06:10:00–06:15:00")
+  await chooseTime(late)
+  await rules.click()
+  const collapsed = page.getByRole("group", { name: "Entry and protection terms" }).first()
+  await expect(collapsed).toContainText("80–100%")
+  await expect(collapsed).toContainText("End excluded")
+  await expect(collapsed).toContainText("Off")
+  await page.setViewportSize({ width: 390, height: 844 })
+  await rules.click()
+  await lower.focus()
+  await lower.press("Home")
+  await lower.press("Shift+ArrowRight")
+  await button("Inspect inactive draft").click()
+  await expect(name).toBeFocused()
+  await button("Back to timing").click()
+  await expect(lower).toBeFocused()
+  await expect(lower).toBeInViewport()
+  expect(
+    await lower.evaluate((el) => [
+      (el as HTMLInputElement).selectionStart,
+      (el as HTMLInputElement).selectionEnd,
+    ])
+  ).toEqual([0, 1])
+  expect(requests.filter((k) => k === "80")).toHaveLength(2)
+  expect(requests).not.toContain("100")
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto("/?tool=builder")
+  const edited = "78f23215-80e1-4ad3-9bc5-b17b5d994601"
+  await page
+    .getByRole("group", { name: new RegExp(edited) })
+    .getByRole("button", { name: "Reopen" })
+    .click()
+  await rules.click()
+  const limitation = plan.getByText(/Maximum debit unavailable without a current quote/)
+  await expect(limitation).toHaveText(
+    "Live off. Maximum debit unavailable without a current quote."
+  )
+  await rules.click()
+  await budget.fill("50.00")
+  await entry.fill("5.00")
+  await choose("Copy size", "Percentage of trader shares")
+  await rules.click()
+  await expect(limitation).toContainText("Supplied Replay only")
+  await button("Customize this draft").click()
+  await chooseTime(late)
+  await expect(example).toContainText("06:14:00–06:15:00")
+  await expect(visible).toContainText("80–100%")
+  await expect(plan.getByText(edited, { exact: true }).first()).toBeInViewport({ ratio: 1 })
+  await expect(limitation).toBeInViewport({
+    ratio: 1,
+  })
+  await expect(button("Preview draft")).toBeInViewport({ ratio: 1 })
+  await expect(plan.getByText("Saved revision 1 · Partner", { exact: true })).toBeVisible()
+  expect(effects).toBe(0)
+})
+
+test("installed copy rules follow the reviewed revision through a timed Replay", async ({
+  page,
+}) => {
+  test.setTimeout(120000)
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const choose = async (label: string, name: string) => {
+    await page.getByRole("combobox", { name: label, exact: true }).click()
+    await page.getByRole("option", { name, exact: true }).click()
+  }
+  const row = (id: string) => page.getByRole("group", { name: new RegExp(id) })
+  const cases = [
+    ["Percentage of trader shares", "11", "5.50", "2.777500", "0.027500"],
+    ["1:1 share target", "9", "9.00", "4.545000", "0.045000"],
+    ["Market minimum", "11", "5.00", "2.525000", "0.025000"],
+    ["Fixed amount", "9", "9.90", "4.999500", "0.049500"],
+  ]
+  const start = Date.UTC(2026, 11, 15, 6, 10)
+  const condition = "0x0164c30e431c93fd34dc10cf7879d25103000000000000000000000000000000"
+  for (const [mode, shares, size, debit, cost] of cases) {
+    await page.goto("/")
+    await button("Builder").click()
+    await row("550abb4a-116e-49b6-9f8b-b47e7987e921").getByText("Duplicate").click()
+    await page.getByLabel("Draft name").fill("Interval · " + mode)
+    await page.locator("#budget").fill("50")
+    await page.locator("#entry").fill("5")
+    await choose("Copy size", mode)
+    if (mode === cases[0][0]) await choose("Holding policy", "Exit on a later sale")
+    await button("Entry rules and protection").click()
+    await button("Customize this draft").click()
+    await choose("Entry timing", "Late · last 20%")
+    await expect(page.getByText(/^60 seconds · /)).toBeVisible()
+    if (mode === cases[0][0]) {
+      await page.getByRole("slider").first().press("ArrowLeft")
+      await expect(page.getByLabel("From %")).toHaveValue("79")
+      await page.getByLabel("From %").fill("80")
+    }
+    await button("Preview draft").click()
+    const saved = page.waitForResponse((r) => r.url().endsWith("/api/draft"))
+    await button("Save inactive draft").click()
+    const response = await saved
+    expect(response.ok()).toBe(true)
+    const key = response.request().postDataJSON().id
+    await expect(page.getByText(/Inactive draft saved/)).toBeVisible()
+    await page.reload()
+    await row(key).getByText("Reopen").click()
+    await expect(page.getByRole("combobox", { name: "Copy size" })).toContainText(mode)
+    await page.getByRole("button", { name: /^Entry rules and protection/ }).click()
+    await expect(page.getByLabel("From %")).toHaveValue("80")
+    await button("Preview draft").click()
+    await expect(page.getByText("From saved revision 1")).toBeVisible()
+    await row(key).getByText("Review for Live").click()
+    await expect(page.getByRole("region", { name: "Live review" })).toContainText(
+      "0 USD authorized"
+    )
+    await button("Back to saved drafts").click()
+    await button("Forward & Replay").click()
+    await button("Replay JSON").click()
+    await selectMembers(page, key, "78f23215-80e1-4ad3-9bc5-b17b5d994610")
+    if (mode === cases[0][0]) {
+      const first = page.getByRole("combobox", { name: "Member 1" })
+      const review = button("Review shared simulation")
+      for (const source of ["Shared Forward", "Recorded window"]) {
+        await button(source).click()
+        await expect(first).toContainText(key)
+        await expect(page.getByText(/Use Replay JSON with complete actions/)).toBeVisible()
+        await expect(review).toBeDisabled()
+        await first.click()
+        const item = page.getByRole("option").filter({ hasText: key })
+        await expect(item).toContainText("Replay JSON only")
+        await expect(item).toBeDisabled()
+        await expect(
+          page.getByRole("option").filter({ hasText: "78f23215-80e1-4ad3-9bc5-b17b5d994611" })
+        ).toBeEnabled()
+        await page.keyboard.press("Escape")
+        await expect(page.getByRole("listbox")).toHaveCount(0)
+      }
+      await button("Replay JSON").click()
+      await expect(first).toContainText(key)
+      await expect(review).toBeEnabled()
+    }
+    await page.getByLabel("Shared cash").fill("50.00")
+    await page.getByLabel("Start · Unix milliseconds").fill(String(start))
+    const at = start + 240000
+    // Actual interval. Synthetic instrument, availability, execution and depth.
+    const buy = {
+      id: "buy",
+      leader: "0x" + "e03a".repeat(10),
+      asset: "8090",
+      condition,
+      side: "BUY",
+      outcome_index: 1,
+      source_ms: at,
+      received_ms: at + 5,
+      clock: "recorded",
+      price: "0.50",
+      shares,
+      market: {
+        condition,
+        cycle: "0610UTC",
+        revision: "7810021",
+        start_ms: start,
+        end_ms: start + 300000,
+        basis: "fixed",
+        verified: true,
+        status: "open",
+        known_ms: start,
+      },
+      book: {
+        ask: "0.50",
+        bid: "0.49",
+        tick: "0.001",
+        minimum: "5",
+        bid_size: "11",
+        ask_size: "11",
+        source_ms: at,
+        received_ms: at + 5,
+      },
+    }
+    await page.locator("textarea").fill(JSON.stringify([buy]))
+    await button("Review shared simulation").click()
+    const started = page.waitForResponse((r) => r.url().endsWith("/api/joint-start"))
+    await button("Start Replay").click()
+    const { shared_account_id: id } = await (await started).json()
+    await button("Open verified account").click()
+    for (let step = 0; step < 2; step++) {
+      const changed = page.waitForResponse((r) => r.url().endsWith("/api/joint-step"))
+      await button("Advance one step").click()
+      expect((await changed).ok()).toBe(true)
+      await expect(page.getByText(/Step .* verified ·/)).toBeVisible()
+    }
+    const read = async () =>
+      (await page.request.get("/api/joint-report?shared_account_id=" + id)).json()
+    const report = await read()
+    expect(report.config.members[key].revision).toBe(1)
+    expect(report.state.journal).toHaveLength(2)
+    const last = report.state.journal[1]
+    expect(last).toMatchObject({ kind: "matched", member: key })
+    expect(last.order.size).toBe(size)
+    expect(last.fee_usd).toBe(cost)
+    expect(BigInt(report.state.cash_usd.replace(".", "")) + BigInt(debit.replace(".", ""))).toBe(
+      50000000n
+    )
+    await page.goto("/?tool=shared")
+    await page.getByLabel("Shared account ID").fill(id)
+    await button("Open account").click()
+    await expect(page.locator("#shared-" + id)).toContainText("Interval · " + mode + " r1")
+    expect((await read()).state).toEqual(report.state)
+  }
+})
+
+test("choose both Partner wallets by their visible differences and return to the same unsaved note", async ({
+  page,
+}) => {
+  const writes: string[] = []
+  page.on("request", (r) => {
+    if (r.method() !== "GET") writes.push(new URL(r.url()).pathname)
+  })
+  const open = (n: number) =>
+    page.getByRole("button", { name: new RegExp("^Partner.*" + partner(n)) })
+  for (const [width, height] of [
+    [1280, 720],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await page.emulateMedia({ colorScheme: width === 390 ? "dark" : "light" })
+    await page.goto("/?tool=library")
+    await expect(page.getByRole("button", { name: /^Partner/ })).toHaveCount(2)
+    for (const n of [0, 1]) {
+      const row = open(n)
+      await expect(row).toBeInViewport({ ratio: 1 })
+      const address = row.locator("bdi").filter({ hasText: "0x" })
+      await expect(address).toHaveText(partner(n))
+      await expect(address.locator("strong")).toHaveText(["e03" + n, "e03" + n])
+      await expect(address.locator("strong").first()).toHaveCSS("text-decoration-line", "underline")
+    }
+    await expect(page.getByRole("button", { name: /^Atlas/ }).locator("bdi strong")).toHaveCount(0)
+    for (const n of [0, 1]) {
+      const row = open(n)
+      await row.press("Enter")
+      const note = page.getByLabel("Private note")
+      await note.fill("Local note " + n)
+      await expect(row).toContainText("Unsaved")
+      const enter = page.getByRole("button", { name: "Assess in Builder" })
+      await enter.press("Enter")
+      const candidate = page.getByRole("group", { name: "Assessment 1", exact: true })
+      await expect(candidate).toContainText(partner(n))
+      await expect(candidate).toContainText("Partner")
+      await expect(candidate).toContainText("No provider timestamp")
+      await expect(page.getByRole("article").filter({ hasText: partner(n) })).toContainText(
+        "No provider timestamp"
+      )
+      const savedWallet = page.getByRole("group", {
+        name: "Saved wallet · Partner · " + partner(n),
+      })
+      await expect(savedWallet.locator("bdi")).toHaveText(partner(n))
+      await expect(savedWallet.locator("bdi strong")).toHaveText(["e03" + n, "e03" + n])
+      const pick = savedWallet.getByRole("button", { name: "Use wallet" })
+      await expect(pick).toHaveAccessibleDescription("Partner · " + partner(n))
+      const use = candidate.getByRole("button", { name: "Use for draft" })
+      await expect(use).toBeInViewport({ ratio: 1 })
+      const draft = page.getByLabel("Draft name")
+      if (!n) await draft.fill("Keep these edits")
+      await expect(draft).toHaveValue("Keep these edits")
+      if (n) await pick.press("Enter")
+      else await use.press("Enter")
+      await expect(draft).toBeFocused()
+      await expect(draft).toHaveValue("Keep these edits")
+      await expect(
+        page
+          .getByRole("complementary", { name: "Inactive drafts" })
+          .locator("code")
+          .filter({ hasText: partner(n) })
+          .first()
+      ).toBeVisible()
+      await page.getByRole("button", { name: "Back to selected wallet" }).press("Enter")
+      await expect(candidate.getByRole("button", { name: "Selected for draft" })).toBeFocused()
+      await page.getByRole("button", { name: "Back to Library" }).press("Enter")
+      await expect(enter).toBeFocused()
+      await expect(note).toHaveValue("Local note " + n)
+      await row.click()
+      if (n) {
+        for (const name of ["Settings", "Builder"]) {
+          if (width === 390) await page.getByRole("button", { name: /Workspace menu/ }).click()
+          await page.getByRole("button", { name, exact: true }).click()
+        }
+        await expect(draft).toHaveValue("Keep these edits")
+        const settings = page.getByRole("heading", { name: "Copy settings" }).locator("..")
+        await expect(settings.locator("bdi")).toHaveText(partner(n))
+        await expect(settings).not.toContainText("No wallet selected")
+        await expect(page.getByRole("article").filter({ hasText: partner(n) })).toBeVisible()
+        await expect(page.getByRole("article").filter({ hasText: partner(0) })).toHaveCount(0)
+      }
+    }
+  }
+  expect(writes).toEqual([])
+})
+
+test("Live review keeps the selected wallet through a competing edit and a missing draft", async ({
+  page,
+  context,
+}) => {
+  const id = (n: number) => "78f23215-80e1-4ad3-9bc5-b17b5d9946" + String(n).padStart(2, "0")
+  const draft = (p: Page, n: number) => p.getByRole("group", { name: new RegExp(id(n)) })
+  const writes: string[] = []
+  context.on("request", (r) => {
+    if (r.method() !== "GET") writes.push(new URL(r.url()).pathname)
+  })
+  const checkTerms = async (container: Locator) => {
+    await page.evaluate(() => (document.documentElement.style.fontSize = "200%"))
+    const fields = container.locator("dl dd")
+    await expect(fields.first()).toBeVisible()
+    expect(
+      await fields.evaluateAll((elements) => {
+        const broken = []
+        const range = document.createRange()
+        for (const el of elements) {
+          const words = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+          for (let node = words.nextNode(); node; node = words.nextNode()) {
+            for (const word of node.textContent!.matchAll(/\S+/g)) {
+              range.setStart(node, word.index)
+              range.setEnd(node, word.index + word[0].length)
+              if (range.getClientRects().length > 1) broken.push(word[0])
+            }
+          }
+        }
+        return broken
+      })
+    ).toEqual([])
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      page.viewportSize()!.width
+    )
+    await page.evaluate(() => document.documentElement.style.removeProperty("font-size"))
+  }
+  await page.goto("/?tool=builder")
+  for (const [width, height] of [
+    [1280, 720],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height })
+    for (const n of [10, 11]) {
+      const row = draft(page, n)
+      await expect(row).toHaveAttribute("data-slot", "item")
+      await expect(row.locator("..")).toHaveAttribute("data-slot", "item-group")
+      await expect(row.locator('[data-slot="item-content"]')).toContainText(id(n))
+      await expect(row.locator('[data-slot="item-actions"]').first()).toContainText("Review Shadow")
+      await expect(row.getByRole("heading")).toHaveText("Breakwater · revision 1")
+      await expect(row.getByText(id(n), { exact: true })).toBeVisible()
+      await expect(row.locator("code bdi")).toHaveText("0x" + "e03b".repeat(10))
+      const trigger = row.getByRole("button", { name: "Review for Live" })
+      await trigger.press("Enter")
+      const review = page.getByRole("region", { name: "Live review", exact: true })
+      await expect(review.getByText(id(n), { exact: true })).toBeVisible()
+      await expect(review).toContainText("0 USD authorized")
+      if (n === 10) await checkTerms(review)
+      await review.getByRole("button", { name: "Back to saved drafts" }).press("Escape")
+      await expect(trigger).toBeFocused()
+      if (n === 11) {
+        const shadow = row.getByRole("button", { name: "Review Shadow" })
+        await shadow.press("Enter")
+        const panel = page.getByRole("region", { name: "Shadow review", exact: true })
+        await expect(panel.getByText(id(n), { exact: true })).toBeVisible()
+        await checkTerms(panel)
+        await panel.getByRole("button", { name: "Cancel", exact: true }).press("Escape")
+        await expect(shadow).toBeFocused()
+      }
+    }
+    for (const n of [0, 1]) {
+      const row = draft(page, n)
+      await expect(row.getByRole("heading")).toHaveText("Partner · revision 1")
+      await expect(row).toContainText("10.00 USD")
+      await expect(row).toContainText("Max 2.02 USD per buy")
+      await expect(row.locator("code").filter({ hasText: partner(n) })).toBeVisible()
+      await expect(row).not.toContainText(partner(1 - n))
+      await expect(row).toHaveAccessibleName(
+        new RegExp("Partner.*" + [...partner(n)].join("\\s*") + ".*" + id(n))
+      )
+    }
+  }
+  const subject = draft(page, 0)
+  const open = subject.getByRole("button", { name: "Review for Live" })
+  const inspect = page.getByRole("region", { name: "Live review", exact: true })
+  const edit = page.getByLabel("Draft name")
+  await draft(page, 1).getByRole("button", { name: "Reopen" }).click()
+  await edit.fill("Unsent edits for the other wallet")
+  const form = page.locator("form").filter({ has: edit })
+  const proposed = form.getByRole("heading", { name: "Proposed terms" })
+  const savedAddress = form.locator("bdi").filter({ hasText: partner(1) })
+  for (const [width, height] of [
+    [1280, 720],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await expect(proposed).toBeVisible()
+    await page.locator("#budget").fill("1000000.00")
+    await checkTerms(form)
+    await page.locator("#budget").fill("10.00")
+    await expect(savedAddress).toHaveText(partner(1))
+    const bottom = await proposed.evaluate((el) => el.getBoundingClientRect().bottom)
+    expect(await savedAddress.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThan(
+      bottom
+    )
+  }
+  await open.press("Enter")
+  await expect(inspect).toContainText("0 USD authorized")
+  async function sameWallet() {
+    await expect(inspect).toContainText(partner(0))
+    await expect(inspect).not.toContainText(partner(1))
+    const distinguishing = await subject.locator("code bdi strong").allTextContents()
+    expect(distinguishing.length).toBeGreaterThan(0)
+    await expect(inspect.locator("code bdi strong")).toHaveText(distinguishing)
+    await expect(inspect.locator("code bdi")).toHaveText(partner(0))
+  }
+  await sameWallet()
+  await inspect.getByRole("button", { name: "Back to saved drafts" }).press("Escape")
+  await expect(open).toBeFocused()
+  await open.press("Enter")
+  await expect(inspect).toContainText("Partner · Revision 1")
+  await inspect.getByRole("button", { name: "Back to saved drafts" }).focus()
+  const other = await context.newPage()
+  await other.goto("/?tool=builder")
+  await draft(other, 0).getByRole("button", { name: "Reopen" }).click()
+  await other.getByLabel("Draft name").fill("Revised Partner")
+  const changeSale = async (label: string, customize = false) => {
+    const rules = other.getByRole("button", { name: /^Entry rules and protection/ })
+    await rules.click()
+    if (customize) await other.getByRole("button", { name: "Customize this draft" }).click()
+    await other.getByRole("button", { name: "Reduce exposure" }).click()
+    await other.getByRole("combobox", { name: "Sale quantity" }).click()
+    await other.getByRole("option", { name: label }).click()
+    await rules.click()
+  }
+  const terms = other.locator("form").filter({ has: other.getByLabel("Draft name") })
+  const partial = "Follow fraction sold"
+  const full = "Exit remaining shares"
+  await changeSale(partial, true)
+  await expect(terms.locator("dd").last()).toHaveText(partial)
+  await expect(terms.getByText(/Fixed amount.*USD total/)).toContainText(full)
+  await other.getByRole("button", { name: "Preview draft" }).click()
+  await other.getByRole("button", { name: "Save inactive draft" }).click()
+  await expect(draft(other, 0).getByRole("heading")).toHaveText("Revised Partner · revision 2")
+  await expect(other.locator("#draft-answer")).toContainText(partial)
+  await other.reload()
+  await expect(draft(other, 0)).toContainText(partial)
+  await draft(other, 0).getByRole("button", { name: "Reopen" }).click()
+  await expect(terms.locator("dd").last()).toHaveText(partial)
+  await changeSale(full)
+  await expect(terms.locator("dd").last()).toContainText(full)
+  await expect(terms.getByText(/Fixed amount.*USD total/)).toContainText(partial)
+  await other.getByRole("button", { name: "Preview draft" }).click()
+  await expect(other.locator("#preview-answer")).toContainText("all remaining shares")
+  await expect(terms.getByText(/Fixed amount.*USD total/)).toContainText(partial)
+  await other.close()
+  const refresh = async (remove: boolean) => {
+    await page.route(
+      "**/api/workspace",
+      async (route) => {
+        const response = await route.fetch()
+        const json: import("../src/generated/api/types.gen.ts").WorkspaceResponse =
+          await response.json()
+        const saved = json.drafts.find((row) => row.id === id(0))!
+        expect(saved.revision).toBe(2)
+        expect(saved.rules?.fraction_sold).toBe(true)
+        json.drafts = json.drafts.filter((row) => row.id !== saved.id)
+        if (!remove) json.drafts.push(saved)
+        await route.fulfill({ response, json })
+      },
+      { times: 1 }
+    )
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")))
+  }
+  await refresh(false)
+  await expect(subject.getByRole("heading")).toHaveText("Revised Partner · revision 2")
+  const stale = async (retained: string) => {
+    await expect(inspect.getByRole("alert")).toContainText("Review no longer verified")
+    await expect(
+      inspect.getByRole("heading", { name: "Live review · " + retained, exact: true })
+    ).toBeVisible()
+    await expect(inspect).toContainText(partner(0))
+    await expect(inspect).toContainText(id(0))
+    const buttons = inspect.getByRole("button")
+    await expect(buttons).toHaveCount(2)
+    await expect(buttons.first()).toHaveAccessibleName("Copy full wallet address")
+    await expect(buttons.last()).toHaveAccessibleName("Cancel")
+    await expect(edit).toHaveValue("Unsent edits for the other wallet")
+  }
+  await stale("Partner · Revision 1")
+  await inspect.getByRole("button", { name: "Cancel" }).press("Enter")
+  await expect(open).toBeFocused()
+  await subject.getByText("Check earlier saves").click()
+  await subject.getByLabel("Saved revision").fill("1")
+  await subject.getByRole("button", { name: "Check save receipt" }).click()
+  await expect(subject).toContainText("Recorded · revision 1")
+  await open.press("Enter")
+  await expect(inspect.getByRole("heading", { name: "Live review", exact: true })).toBeVisible()
+  await expect(
+    inspect.getByRole("heading", { name: "Revised Partner · Revision 2", exact: true })
+  ).toBeVisible()
+  await expect(inspect).toContainText(id(0))
+  await sameWallet()
+  await inspect.getByRole("button", { name: "Back to saved drafts" }).focus()
+  await refresh(true)
+  await stale("Revised Partner · Revision 2")
+  const recovery = page.getByRole("link", { name: "open Builder in a fresh tab" })
+  await expect(recovery).toBeFocused()
+  await inspect.getByRole("button", { name: "Cancel" }).press("Escape")
+  await expect(recovery).toBeFocused()
+  await expect(open).toBeDisabled()
+  await expect(edit).toHaveValue("Unsent edits for the other wallet")
+  expect(writes.filter((p) => p !== "/api/preview" && p !== "/api/entry-example")).toEqual([
+    "/api/draft",
+  ])
 })

@@ -95,11 +95,18 @@ test("features can move views and share navigation while peer, history and hook 
   const literal = lint()
   assert.notEqual(literal.code, 0)
   assert.match(literal.log, /forbid-elements/)
+  put(nested, "export const Body = <fieldset><legend>Amount</legend></fieldset>")
+  const bareGroup = lint()
+  assert.notEqual(bareGroup.code, 0)
+  assert.match(bareGroup.log, /forbid-elements/)
   put(nested, 'export const Body = createElement("select")')
   const factory = lint()
   assert.notEqual(factory.code, 0)
   assert.match(factory.log, /forbid-elements/)
   for (const code of [
+    "export const Body = <fieldset><legend>Order</legend></fieldset>",
+    'import {createElement as group} from "react";export const Body=group("fieldset")',
+    'const Kind="legend";export const Body=<Kind/>',
     'export const Body = <div role="button">Open</div>',
     'export const Amounts = <div role="table">Balance</div>',
     "export const Picker = accounts.map(account => <Action aria-pressed={account.wallet === current}/>)",
@@ -119,7 +126,7 @@ test("features can move views and share navigation while peer, history and hook 
     'import R from "react";const make=R.createElement;export const Body = make("button")',
   ]) {
     put(nested, code)
-    assert.throws(() => owners(dir.path), /shared control/)
+    assert.throws(() => owners(dir.path), /shared control/, code)
   }
   put(
     nested,
@@ -371,6 +378,8 @@ function checkControls(tree, file) {
     }
     if (node.type === "JSXOpeningElement") {
       const tag = node.name.value
+      if (node.name.type === "Identifier" && /^[a-z]/.test(tag))
+        assert.ok(!covered.has(tag), "shared control " + file)
       if (node.name.type === "JSXMemberExpression" || (/^[A-Z_$]/.test(tag) && aliases.has(tag)))
         assert.ok(!covered.has(name(node.name)), "shared control " + file)
     }

@@ -1,0 +1,209 @@
+"""Exact boundaries shared by reviewed simulations and isolated admission."""
+from decimal import Decimal as D
+from unittest import TestCase
+
+from polysia import pricing, strategy_policy as policy
+from polysia.research import CopyRules, CopySize
+
+START = 1797336000000
+END = START + 300000
+CONDITION = "0x" + "1"*64
+RULE = dict(version=1, scope="all", clock="recorded")
+MARKET = dict(condition=CONDITION, cycle="12UTC", revision="r1", start_ms=START, end_ms=END,
+              status="open", basis="fixed", verified=True, known_ms=START-1)
+
+
+def action(t=START+240000, **fields):
+    return dict(dict(source_ms=t, received_ms=t, market=MARKET, condition=CONDITION, clock="recorded",
+                     side="BUY", asset="77", price="0.40", shares="11.02"), **fields)
+
+
+def window(a,b):
+    return dict(lower=str(a),upper=str(b))
+
+
+class Strategy(TestCase):
+    def test_example_prices_both_rows_at_the_executable_limit(self):
+        from polysia.preview import illustrate
+        def demo(mode,cap,adverse="2",slip="2",**rules):
+            return illustrate(dict(sizing=dict(mode=mode),budget_usd="50",entry_usd=cap,
+                              rules=dict(RULE,slippage_cents=slip,adverse_cents=adverse,**rules)))
+        mirror = demo("mirror","5.60")
+        small,large = mirror["examples"]
+        self.assertEqual((small["debit"],large["target_cost"],large["debit"]),("4.726800","5.777200","0"))
+        self.assertEqual((mirror["limit"],mirror["decision"]["status"],mirror["decision"]["debit"]),("0.52","skip","0"))
+        minimum = demo("minimum","2.55")
+        self.assertEqual([row["debit"] for row in minimum["examples"]],["0","0"])
+        self.assertEqual(minimum["decision"]["status"],"skip")
+        for mode,cap,debit in (("mirror","5.60","5.555000"),("minimum","2.55","2.525000"),("fixed","5","4.999500")):
+            answer = demo(mode,cap,"0","0")["decision"]
+            self.assertEqual((answer["status"],answer["debit"]),("copy",debit))
+        self.assertEqual([row["target"] for row in demo("fixed","5")["examples"]],["9.52","9.52"])
+        for overrides in (dict(adverse="1"),dict(slip="1"),dict(price_max="0.51")):
+            answer = demo("mirror","5.67",**overrides)
+            self.assertEqual((answer["limit"],answer["decision"]["debit"]),("0.51","5.666100"))
+        for cap,status in (("5.77","skip"),("5.78","copy")):
+            self.assertEqual(demo("mirror","6",account_usd=cap)["decision"]["status"],status)
+
+    def test_sizing_is_not_a_complete_approval(self):
+        from polysia.preview import illustrate
+        def demo(maximum,**fields):
+            answer = illustrate(dict(sizing=dict(mode="fixed"),budget_usd="50",entry_usd="5",
+                rules=dict(RULE,price_max=maximum,**fields)))
+            self.assertEqual(answer["examples"][1]["target_cost"],"4.999500")
+            return answer["decision"]
+        for limit in ("0.50","0.60"):
+            valid = demo(limit)
+            self.assertEqual((valid["status"],valid["debit"]),("copy","4.999500"))
+        for options in ({},dict(exclude_tags=["1"])):
+            held = demo("0.40",**options)
+            self.assertEqual((held["status"],held["debit"]),("skip","0"))
+            self.assertIn("0.50 exceeds 0.40",held["reason"])
+        levels = demo("0.50",stop_loss="10",take_profit="20",sell_floor="0.45")
+        self.assertEqual((levels["status"],levels["stop_bid"],levels["profit_bid"]),("copy","0.4545","0.606"))
+        self.assertEqual(demo("0.50",stop_loss="10",sell_floor="0.450001")["status"],"skip")
+        self.assertEqual(demo("0.50",take_profit="96",sell_floor="0.35")["status"],"copy")
+        self.assertEqual(demo("0.50",take_profit="97",sell_floor="0.35")["status"],"skip")
+        missing = demo("0.50",exclude_tags=["1"])
+        self.assertEqual((missing["status"],missing["debit"]),("unknown",None))
+        self.assertEqual(demo("0.50",windows=[window(0,20)])["status"],"skip")
+        self.assertEqual(demo("0.50",windows=[window(80,100)])["status"],"copy")
+        self.assertEqual(demo("0.50",account_usd="4.99")["status"],"skip")
+
+    def test_worked_interval_is_shared_and_never_rounded(self):
+        from polysia.preview import illustrate
+        plan = dict(sizing=dict(mode="minimum"), budget_usd="50", entry_usd="5")
+        skip,copy = illustrate(dict(plan,sizing=dict(mode="percentage",percent="50")))["examples"]
+        self.assertEqual((skip["target"],skip["target_cost"],skip["debit"]),("4.50","2.272500","0"))
+        self.assertEqual((copy["target"],copy["debit"],copy["fee"]),("5.50","2.777500","0.027500"))
+        def spans(*windows, **durations):
+            return illustrate(dict(plan,rules=dict(RULE,windows=windows,**durations)))["windows"]
+        self.assertEqual(spans(window(80,100)), [dict(start="2026-12-15T06:14:00+00:00",
+                                                    end="2026-12-15T06:15:00+00:00",seconds="60")])
+        self.assertEqual(spans(window(80,100), first_seconds=240), [])
+        self.assertEqual(spans(window("80.000001",100))[0]["seconds"],"59.999997")
+
+    def test_exact_bounds_and_fragments(self):
+        def target(mode, shares, *, cap="5", minimum="5", cash="50"):
+            value = CopySize(mode=mode, **({"percent":"50"} if mode == "percentage" else {}))
+            return pricing.entry_target(value.model_dump(exclude_unset=True),D(cap),D(".50"),D(minimum),shares,D(cash))
+        for shares in ("9","11"):
+            self.assertEqual(target("fixed",shares),(D("9.90"),D("4.999500"),None))
+            self.assertEqual(target("minimum",shares),(D(5),D("2.525000"),None))
+        self.assertEqual(D("9.91")*D("0.50") + pricing.fee(D("4.955")),D("5.004550"))
+        self.assertTrue(target("fixed","9",cash="4.50")[2])
+        self.assertEqual(target("minimum","9",minimum="10")[1],D("5.050000"))
+        self.assertTrue(target("minimum","9",minimum="10")[2])
+        self.assertEqual(target("percentage","9")[0],D("4.50"))
+        self.assertTrue(target("percentage","9")[2])
+        self.assertEqual(target("percentage","11"),(D("5.50"),D("2.777500"),None))
+        self.assertEqual(target("mirror","9",cap="4.545000"),(D(9),D("4.545000"),None))
+        self.assertTrue(target("mirror","9",cap="4.544999")[2])
+        self.assertEqual(target("mirror","11")[1],D("5.555000"))
+        self.assertTrue(target("mirror","11")[2])
+        self.assertTrue(target("mirror","9.005")[2])
+        for equivalent in ("9","9.0","9.000000"):
+            self.assertEqual(str(target("mirror",equivalent)[0]),"9.00")
+        for invalid in ("0","100","-5","0.0000001","NaN",""):
+            with self.assertRaises(ValueError):
+                CopySize(mode="percentage",percent=invalid)
+        parts = [dict(id=str(n),shares=q,price="0.40",source_ms=START)
+                 for n,q in enumerate(("2.01","4.01","5.00"))]
+        signal = action(START,fragments=parts+[parts[0]])
+        self.assertEqual(policy.source_terms(signal),policy.source_terms(action(START)))
+        self.assertEqual(target("percentage",signal["shares"])[0],D("5.51"))
+        self.assertIsNone(policy.entry_issue(dict(RULE,source_min_usd="4.40"),signal,START,START))
+        with self.assertRaises(ValueError):
+            policy.source_terms(dict(signal,fragments=parts+[dict(parts[0],shares="6")]))
+
+    def test_half_open_source_and_dispatch_with_schedule_uncertainty(self):
+        def accepted(offset, windows, delay=0, **changes):
+            rules = dict(RULE,clock="execution",windows=windows)
+            signal = action(START+offset, clock="execution", **changes)
+            return policy.entry_window(rules,signal,START+offset,START+offset+delay)[1] is None
+        late = [window(80,100)]
+        for t,expected in ((239999,False),(240000,True),(299999,True),(300000,False)):
+            self.assertEqual(accepted(t,late),expected)
+        self.assertFalse(accepted(239999,late,5))
+        self.assertFalse(accepted(299999,late,1))
+        self.assertTrue(accepted(59999,[window(0,20)]))
+        self.assertFalse(accepted(60000,[window(0,20)]))
+        for t,v in ((254999,False),(255000,True),(284999,True),(285000,False)):
+            self.assertEqual(accepted(t,[window(85,95)]),v)
+        self.assertFalse(accepted(239999,late,market=dict(MARKET,end_ms=END+1)))
+        self.assertTrue(accepted(240001,late,market=dict(MARKET,end_ms=END+1)))
+        self.assertFalse(accepted(119999,[window(35,40),window(41,50)],4000))
+        self.assertTrue(accepted(119999,[window(35,40),window(40,50)],4000))
+        self.assertFalse(accepted(240000,late,31000))
+        self.assertFalse(accepted(240000,late,source_until_ms=END))
+        for change in (dict(start_ms=END),dict(end_ms=START-1),dict(verified=False),dict(status="suspended"),
+                       dict(status="closed"),dict(basis="variable"),dict(start_ms=START+10000)):
+            self.assertFalse(accepted(240000,late,market=dict(MARKET,**change)))
+        for key in ("cycle","revision"):
+            self.assertIsNotNone(policy.entry_window(dict(RULE,windows=late),action(),START+240000,START+240000,
+                                  schedule=dict(MARKET,**{key:"other"}))[1])
+        self.assertTrue(policy.entry_window(dict(RULE,last_seconds=59),action(),START+240000,START+240000)[1])
+        self.assertIsNone(policy.entry_window(dict(RULE,last_seconds=60),action(),START+240000,START+240000)[1])
+        self.assertIsNone(policy.entry_window(RULE,action(END),END,END)[1])
+        self.assertFalse(accepted(300000,[window(0,100)]))
+        for invalid in ([],[window(80,80)],[window(5,2)],[window(0,101)]):
+            with self.assertRaises(ValueError):
+                CopyRules(**RULE,windows=invalid)
+
+    def test_scope_and_two_independent_reference_prices(self):
+        rules = dict(RULE,scope="selected",tags=["1"],conditions=[CONDITION],price_min="0.30",
+                     price_max="0.60",adverse_cents="2",slippage_cents="1")
+        e = action(tags=["1","64"],tags_complete=True)
+        def issue(signal,**extra):
+            return policy.entry_issue(dict(rules,**extra),signal,e["source_ms"],e["source_ms"])
+        self.assertIsNone(issue(e))
+        self.assertTrue(issue(e,exclude_tags=["64"]))
+        self.assertTrue(issue(dict(e,tags_complete=False),exclude_tags=["64"]))
+        self.assertTrue(issue(dict(e,condition="0x"+"2"*64)))
+        for price,refusal in (("0.30",False),("0.60",False),("0.2999",True),("0.6001",True)):
+            self.assertEqual(bool(issue(dict(e,price=price))),refusal)
+        def bound(ref, tick="0.01", side="BUY", **edit):
+            return policy.price_bound(dict(rules,**edit),dict(e,side=side),D(ref),D(tick))
+        self.assertEqual(bound(".41"),D(".42"))
+        self.assertEqual(bound(".40"),D(".41"))
+        self.assertEqual(bound(".41","0.05"),D(".40"))
+        self.assertEqual(bound(".41",adverse_cents="0"),D(".40"))
+        self.assertEqual(bound(".39",side="SELL"),D(".38"))
+        self.assertEqual(bound(".39","0.05","SELL"),D(".40"))
+
+    def test_noncanonical_ids_do_not_bypass_exclusions(self):
+        for name,value in (("tags","01"),("outcomes","077"),("outcomes",str(2**256))):
+            with self.assertRaises(ValueError):
+                CopyRules.model_validate(dict(RULE,scope="selected",**{name:[value]}))
+        e = action(tags=["1","64"],tags_complete=True)
+        for changes in (dict(tags=["1","064"]),dict(tags=["1","1"]),dict(asset="077")):
+            self.assertTrue(policy.entry_issue(dict(RULE,exclude_tags=["2"],exclude_outcomes=["78"]),
+                                               e|changes,e["received_ms"],e["received_ms"]))
+
+    def test_proportional_cost_cannot_round_a_cap_down(self):
+        from fractions import Fraction
+        from polysia.joint_exposure import open_cost
+        third = open_cost(dict(cost_basis_usd="1.00",acquired_shares="3",shares="1"))
+        self.assertEqual(third,Fraction(1,3))
+        for residue in (Fraction(0),Fraction(1,10**30)):
+            held = [(CONDITION,"77",third),(CONDITION,"77",2*third+residue)]
+            issue = policy.capacity_issue(dict(condition_usd="5.00"),CONDITION,"77",D("4"),1,held,spent=D(1))
+            self.assertEqual(bool(issue),bool(residue))
+
+    def test_exact_reductions_and_independent_caps(self):
+        for history, expected in (([(25,100)],3),([(10,100),(15,90)],3),([(25,50)],6)):
+            self.assertEqual(policy.reduction_target(D(12),history,D(1)),expected)
+        for history in ([(25,None)],[(10,100),(15,80)],[(25,0)]):
+            with self.assertRaises(ValueError):
+                policy.reduction_target(D(12),history,D(1))
+        for bid,expected in ((".36","stop loss"),(".3601",None),(".48","take profit"),(".4799",None)):
+            self.assertEqual(policy.trigger(dict(stop_loss="10",take_profit="20"),D("4.8"),D(12),D(bid)),expected)
+        members = dict(a=dict(leader="x"),b=dict(leader="y"))
+        self.assertEqual(policy.weighted_budgets("50",members,dict(a="60",b="40")),dict(a=D(30),b=D(20)))
+        exposure = [(CONDITION,"77",D("4"))]
+        for key in ("outcome_usd","condition_usd","run_usd","account_usd"):
+            for value,held in (("5",False),("4.99",True)):
+                self.assertEqual(bool(policy.capacity_issue({key:value},CONDITION,"77",D(1),1,exposure,spent=D(4))),held)
+        self.assertTrue(policy.capacity_issue(dict(max_markets=1),"else","78",D(1),1,exposure,spent=D(4)))
+        self.assertTrue(policy.capacity_issue(dict(max_entries=1),CONDITION,"77",D(1),1,exposure,spent=D(4)))
+        self.assertIsNone(policy.capacity_issue(dict(max_markets=1),CONDITION,"78",D(1),1,exposure,spent=D(4)))

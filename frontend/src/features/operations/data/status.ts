@@ -34,7 +34,12 @@ export async function locationCheck(signal: AbortSignal, refresh: boolean) {
 export const release = async (signal?: AbortSignal) => (await releaseStatus(policy(signal))).data
 export async function request(offer: Notice) {
   const current = await release()
-  if (current.phase !== "staged" || current.id !== offer.id || current.target !== offer.target)
+  if (
+    current.phase !== "staged" ||
+    current.holds.length ||
+    current.id !== offer.id ||
+    current.target !== offer.target
+  )
     throw new ReadError("The staged release changed. Nothing sent. Review the current offer.", 0)
   const { data } = await requestRelease({ ...policy(), body: { id: offer.id } })
   if (data.target !== offer.target || data.id !== offer.id)

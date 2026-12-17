@@ -43,32 +43,53 @@ def competing_research(channel):
     from polysia.web import application
     from tests.installed_research import PublicObservations
     from threading import Barrier
+    import httpx
+    from polysia.public_transport import Metered
 
     batch, release, calls = Barrier(5, timeout=6), Event(), []
 
     class Blocked(PublicObservations):
         def list_trader_leaderboard(self, **kwargs):
-            calls.append(kwargs["window"])
-            if len(calls) <= 4:
-                batch.wait()
-                assert release.wait(8)
-            return super().list_trader_leaderboard(**kwargs)
+            async def send(request):
+                calls.append(kwargs["window"])
+                if len(calls) <= 4:
+                    batch.wait()
+                    assert release.wait(8)
+                return httpx.Response(200, json=[])
 
-    with TestClient(application(provider=Blocked), base_url="http://localhost") as client, ThreadPoolExecutor(4) as pool:
+            transport = Metered(httpx.MockTransport(send), "data", None)
+            page = super().list_trader_leaderboard(**kwargs)
+
+            class Query:
+                async def first_page(self):
+                    await transport.handle_async_request(httpx.Request("GET", "https://fixture.invalid/"))
+                    return await page.first_page()
+
+            return Query()
+
+    with TestClient(application(provider=Blocked), base_url="http://localhost") as client, ThreadPoolExecutor(5) as pool:
         def board(period, category="overall"):
             return client.get("/api/explore-board", params=dict(family="predictions", period=period, category=category))
 
         reads = [pool.submit(board, window) for window in ("day", "week", "month", "all")]
         try:
             batch.wait()
-            fifth = board("week", "sports")
-            channel.send((fifth.status_code, fifth.json()["diagnostic"]["reason"], len(calls)))
+            fifth = pool.submit(board, "week", "sports")
+            deadline = monotonic() + 2
+            while monotonic() < deadline:
+                with foundation.connect() as db:
+                    traffic, = db.execute("SELECT traffic FROM read_policy").fetchone()
+                if traffic.get("waiting"):
+                    break
+                sleep(.02)
+            channel.send((len(traffic["active"]), len(traffic.get("waiting", {})), len(calls), fifth.done()))
             assert channel.poll(8) and channel.recv() == "resume"
         finally:
             release.set()
         pages = [read.result(timeout=3) for read in reads]
         assert all(page.status_code == 200 and not page.json()["stale"] for page in pages)
         assert board("week").json() == pages[1].json()
+        assert fifth.result(timeout=3).status_code == 200
         assert board("week", "sports").status_code == 200
         channel.send(sorted(calls))
 
@@ -81,7 +102,7 @@ def saturated_research():
     browser.start()
     child.close()
     try:
-        assert parent.poll(15) and parent.recv() == (503, "capacity", 4)
+        assert parent.poll(15) and parent.recv() == (4, 1, 4, False)
         yield
         parent.send("resume")
         assert parent.poll(6) and parent.recv() == ["all", "day", "month", "week", "week"]
@@ -365,6 +386,69 @@ class ShadowCycle(unittest.TestCase):
                 subscribe(run, False)
         self.assertEqual(shadow_worker.subscriptions(), [])
 
+    def test_timeout_recovers_without_replaying_missed_buys_or_clearing_a_pause(self):
+        from polysia.shadow_public import poll
+        start = now_ms()
+        with foundation.connect() as db:
+            run = create(db,leader=LEADER,budget=Decimal("25"),entry=Decimal("4.04"),
+                         policy="hold_to_resolution",source="public",start_ms=start)
+        def attempt(delta, rows=(), *, error=None, clipped=False):
+            when = start+delta
+            with patch("polysia.shadow_cycle.now_ms",return_value=when), patch(
+                    "polysia.shadow_public.now_ms",return_value=when), patch(
+                    "polysia.shadow_public.fetch",side_effect=error,return_value=(rows,clipped,when,{})):
+                if error:
+                    with self.assertRaises(RuntimeError):
+                        poll(run)
+                else:
+                    return poll(run)
+        from polysia.shadow_directory import run_page
+        def listed():
+            return next(row for row in run_page({})["runs"] if row["id"] == str(run))
+        attempt(1)
+        prior = report(run)["control_version"]
+        self.assertNotIn("interrupted_ms", listed())
+        attempt(10000,error=TimeoutError())
+        paused = report(run)["state"]
+        self.assertFalse(paused["gap"] or paused["paused"])
+        self.assertEqual(paused["interrupted_ms"],start+10000)
+        self.assertEqual(listed()["interrupted_ms"], start+10000)
+        held = report(run)["control_version"]
+        self.assertNotEqual(prior, held)
+        capacity = report(run)["entry_capacity"]
+        self.assertEqual((capacity["hold"], capacity["full_allowance_entries"]), ("interrupted", 0))
+        def buy(ref,delta):
+            return event(ref,offset=start+delta-START,transaction="0x"+"1"*63+ref,asset="12")
+        attempt(20000,[buy("1",20000)])
+        self.assertFalse(report(run,export=True)["intents"])
+        self.assertNotIn("interrupted_ms",report(run)["state"])
+        self.assertNotIn("interrupted_ms", listed())
+        self.assertNotIn(report(run)["control_version"], (prior, held))
+        future = buy("3", 25000)
+        future["source_ms"] = future["received_ms"] + 33
+        self.assertIn("outside", attempt(25000, [future])["decisions"][0])
+        self.assertFalse(report(run, export=True)["intents"])
+        attempt(30000, [buy("2", 30000)])
+        recovered = report(run, export=True)
+        self.assertEqual(len(recovered["intents"]), 1)
+        self.assertEqual(recovered["state"]["recovered_ms"], start+20000)
+        self.assertEqual([r["evidence"]["status"] for r in recovered["journal"]
+                          if r["kind"] == "public_continuity"], ["interrupted", "recovered"])
+        self.assertEqual(recovered["observation_coverage"]["public_polls"]["completed"], 4)
+        attempt(40000,error=ConnectionError())
+        with patch("polysia.shadow_cycle.now_ms",return_value=start+41000):
+            control(run,"pause")
+        attempt(50000)
+        self.assertTrue(report(run)["state"]["paused"])
+        self.assertFalse(report(run)["state"]["gap"])
+        attempt(60000,error=TimeoutError())
+        attempt(70000,clipped=True)
+        attempt(80000)
+        held = report(run, export=True)
+        self.assertTrue(held["state"]["gap"])
+        self.assertNotIn("interrupted_ms", held["state"])
+        self.assertEqual(held["observation_coverage"]["gap_declarations"], 1)
+
     def test_public_poll_releases_ownership_after_success_and_provider_failure(self):
         from polysia.shadow_public import poll
         with foundation.connect() as db:
@@ -514,6 +598,37 @@ class ShadowCycle(unittest.TestCase):
         self.assertEqual(Decimal(purchase["period"]["modeled_fees_usd"]), Decimal(".04"))
         with self.assertRaises(ValueError):
             report(run, export=True, dates=(tomorrow.isoformat(),day.isoformat()))
+
+    def test_daily_boundaries_reuse_the_existing_journal_and_preserve_missing_marks(self):
+        from polysia.shadow_period import DAY,bounds
+        from polysia import shadow_match
+        start = bounds("2026-12-16","2026-12-16")[0]
+        with foundation.connect() as db:
+            run = create(db,leader=LEADER,budget=Decimal("50.00"),entry=Decimal("5.00"),
+                         policy="hold_to_resolution",source="replay",start_ms=start-1000)
+        first = event("first",offset=start+1000-START,price="0.50",shares="11")
+        first["book"].update(ask="0.50",ask_size="5",minimum="5")
+        replay(run,[first])
+        def dates():
+            with (patch.object(shadow_match,"match_history",side_effect=AssertionError),
+                  patch("polysia.shadow_public.fetch",side_effect=AssertionError)):
+                return report(run,export=True,dates=("2026-12-16","2026-12-18"))["period"]
+        before = dates()
+        points = before["equity"]["boundaries"]
+        self.assertEqual(points[0],dict(at_ms=start,allocation_usd="50.00",equity_usd="50.00",status="verified flat"))
+        self.assertEqual(points[1]["at_ms"],start+DAY)
+        self.assertEqual((points[1]["equity_usd"],points[1]["status"]),(None,"unmarked"))
+        self.assertEqual(Decimal(before["closing_cash_usd"]),Decimal("47.475"))
+        self.assertEqual(dates()["equity"],before["equity"])
+        replay(run,[event("resolution","RESOLVE",offset=start+DAY+1000-START,payout="1"),
+                    event("post","TICK",offset=start+DAY+62000-START),
+                    event("proof","SELL",asset="NO02",offset=start+3*DAY+1000-START)])
+        after = dates()
+        self.assertEqual(after["equity"]["boundaries"][:2],points[:2])
+        self.assertEqual([Decimal(p["equity_usd"]) for p in after["equity"]["boundaries"][2:]],
+                         [Decimal("52.475"),Decimal("52.475")])
+        self.assertGreater(after["journal_through_seq"],before["journal_through_seq"])
+        self.assertEqual(after["decision_summary"]["filled_orders"],1)
 
     def test_period_restatements_reservations_and_suppression(self):
         day = "2027-01-15"

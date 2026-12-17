@@ -32,6 +32,38 @@ def observation(source="entry", leader=A, received=100, **changes):
 
 
 class EngineReceipts(unittest.TestCase):
+    def test_condition_identity_across_restored_opposite_exposure(self):
+        from polysia.joint_tape import canonical_request
+        from polysia.research import CopyRules
+        from tests.test_strategy_policy import RULE
+        a,other = "0x"+"ab"*32,"0x"+"cd"*32
+        upper = "0x"+"AB"*32
+        left,right = [str(uuid4()) for _ in range(2)]
+        for rule,same,different in ((dict(exclude_conditions=[a]),False,True),
+                                    (dict(condition_usd="5.00"),False,True),
+                                    (dict(max_markets=1),True,False)):
+            rules = CopyRules.model_validate(RULE|rule).model_dump(exclude_unset=True)
+            terms = dict(policy="hold_to_resolution",budget_usd="10.00",entry_usd="2.00")
+            members = {left:dict(terms,leader=A),right:dict(terms,leader=B,rules=rules)}
+            cfg = dict(mode="joint_shadow_replay",members=members)
+            for held,incoming,allowed in ((a,a,same),(a,upper,same),(upper,a,same),(upper,other,different),
+                                         (a,"0xBad",False)):
+                with self.subTest(rule=rule,held=held,incoming=incoming):
+                    event = observation("decision",B,asset="77",price="0.40",condition=incoming,outcome_index=1)
+                    event["book"].update(ask="0.40",bid="0.39",ask_size="20")
+                    req = canonical_request([(left,1),(right,1)],"10",START,[event])
+                    state = joint.initial_state(START,"6.00",members)
+                    state["members"][left]["lots"]["76"] = dict(condition=held,outcome_index=0,
+                        cost_basis_usd="4.00",shares="10",acquired_shares="10")
+                    restored = json.loads(json.dumps(state))
+                    result = joint._claim(uuid4(),cfg,restored,right,req["events"][0],event["book"],req)
+                    self.assertEqual(result=="approved",allowed,result)
+                    self.assertEqual(req["events"][0]["condition"],incoming)
+                    if allowed:
+                        self.assertEqual(D(restored["pending"]["reserve_usd"]),D("1.999800"))
+                    else:
+                        self.assertEqual(restored,state)
+
     def test_native_ioc_history_and_depth_at_the_approved_limit(self):
         from polysia import shadow_match as engine
 
@@ -339,6 +371,204 @@ class JointReplay(unittest.TestCase):
             self.assertEqual(post(posting).json()["outcome"],"committed")
             self.assertEqual(joint.report(run),committed)
             self.assertEqual(post(dict(posting,step_id=str(uuid4()))).status_code,409)
+
+    def test_weighted_timed_repeat_and_fraction_follow_the_reviewed_action(self):
+        from tests.test_strategy_policy import RULE, window
+        strategy = dict(RULE,windows=[window(80,100)],repeat=True,fraction_sold=True,max_entries=2)
+        members = []
+        for leader,entry in ((A,"7.00"),(B,"20.01")):
+            key = str(uuid4())
+            save_selection(dict(address=leader,name="Weighted leader"))
+            save_draft(dict(id=key,revision=0,name="Timed allocation",address=leader,entry_usd=entry,
+                            budget_usd="50.00",policy="exit_on_later_sale",
+                            **(dict(rules=strategy,sizing=dict(mode="mirror")) if leader==A else {})))
+            members.append((key,1))
+        left,right = [row[0] for row in members]
+        weights = {left:"60",right:"40"}
+        condition = "0x"+"7"*64
+        market = dict(condition=condition, cycle="12UTC", revision="fixed-1", start_ms=START,
+                      end_ms=START+300000, status="open", basis="fixed", verified=True, known_ms=START)
+        def event(ref,t, **patch):
+            row = observation(ref,received=t+5,source_ms=START+t,clock="recorded",asset="8090",
+                              condition=condition,outcome_index=1,market=market,shares="6")
+            row["book"].update(ask_size="50",bid_size="50")
+            row.update(patch)
+            return row
+        buy = event("buy",240000)
+        sale = event("sale",301000,side="SELL",shares="25",price="0.49",before_shares="100",contiguous=True)
+        tape = [event("early",239000),buy,buy,event("over",241000,leader=B),
+                event("add",242000),event("third",243000),sale]
+        run = reviewed(joint.create,uuid4(),members,"50",START,tape,weights=weights)
+        self.assertEqual(joint.report(run)["config"]["members"][left]["allocation_usd"],"30.00")
+        self.assertIn("window",joint.advance(run))
+        self.assertEqual(joint.advance(run),"approved")
+        self.assertEqual(reviewed(joint.create,run,members,"50",START,tape,weights=weights),run)
+        result = self.complete(run)
+        state = result["state"]
+        self.assertEqual(state["members"][right]["available_usd"],"20.00")
+        self.assertEqual(D(state["members"][left]["lots"]["8090"]["shares"]),D(9))
+        self.assertEqual([(r["order"]["side"],D(r["order"]["size"])) for r in state["journal"]
+                          if r["kind"]=="matched"],[("BUY",6),("BUY",6),("SELL",3)])
+        self.assertIn("run entry limit reached",[row["kind"] for row in state["journal"]])
+        self.assertEqual(joint.report(run),result)
+
+        # A refused follower sale still advances the verified leader inventory.
+        start = event("opening",240000,shares="12")
+        exit1 = dict(sale,id="first-sale",source_ms=START+241000,received_ms=START+241005,
+                     shares="10",book=event("book",241000)["book"])
+        exit2 = dict(sale,id="next-sale",shares="15",before_shares="90")
+        for book in (dict(bid="0.48"),dict(bid_size="0"),dict(minimum="2"),{}):
+            with self.subTest(book=book):
+                first = dict(exit1,book=dict(exit1["book"],**book))
+                tape = [start,first,first,exit2]
+                key = reviewed(joint.create,uuid4(),members,"50",START,tape,weights=weights)
+                self.assertEqual(joint.advance(key),"approved")
+                self.assertEqual(joint.advance(key),"matched")
+                joint.advance(key)
+                snapshot = joint.report(key)["state"]
+                self.assertEqual(snapshot["members"][left]["lots"]["8090"]["sales"],[["10","100"]])
+                if book:
+                    self.assertIsNone(snapshot["pending"])
+                self.assertEqual(reviewed(joint.create,key,members,"50",START,tape,weights=weights),key)
+                end = self.complete(key)["state"]
+                sales = [D(j["order"]["size"]) for j in end["journal"] if j["kind"]=="matched"
+                         and j["order"]["side"]=="SELL"]
+                self.assertEqual(sales,[3] if book else [D("1.20"),D("1.80")])
+                self.assertEqual(D(end["members"][left]["lots"]["8090"]["shares"]),9)
+
+        tape = [start,dict(exit1,shares="100"),event("reopen",242000),dict(sale,shares="100")]
+        key = reviewed(joint.create,uuid4(),members,"50",START,tape,weights=weights)
+        for expected in ("approved","matched","approved","matched","approved","matched"):
+            self.assertEqual(joint.advance(key),expected)
+        opened = joint.report(key)["state"]["members"][left]["lots"]["8090"]
+        self.assertEqual((D(opened["shares"]),D(opened["acquired_shares"]),D(opened["cost_basis_usd"])),
+                         (6,6,D("3.03")))
+        self.assertNotIn("sales",opened)
+        self.assertEqual(reviewed(joint.create,key,members,"50",START,tape,weights=weights),key)
+        end = self.complete(key)["state"]
+        self.assertEqual([D(j["order"]["size"]) for j in end["journal"] if j["kind"]=="matched"],[12,12,6,6])
+        self.assertEqual(D(end["members"][left]["lots"]["8090"]["shares"]),0)
+
+    def test_guarded_replay_reserves_the_illustrated_limit_before_filling_at_the_ask(self):
+        from polysia.preview import illustrate
+        from tests.test_strategy_policy import RULE
+        for cents,cap,reserve in (("2","5.60",None),("2","5.78","5.777200"),("0","5.60","5.555000")):
+            plan = dict(sizing=dict(mode="mirror"),entry_usd=cap,budget_usd="20.00",
+                        rules=dict(RULE,adverse_cents=cents,slippage_cents=cents))
+            sample = illustrate(plan)
+            members = []
+            for leader in (A,B):
+                key = str(uuid4())
+                save_selection(dict(address=leader,name="Guarded entry"))
+                save_draft(dict(id=key,revision=0,name="Guard",address=leader,policy="hold_to_resolution",**plan))
+                members.append((key,1))
+            buy = observation(shares="11",condition="0x"+"7"*64,outcome_index=1,complete=True)
+            buy["book"].update(ask_size="30",minimum="5")
+            key = reviewed(joint.create,uuid4(),members,"40",START,[buy])
+            decision = joint.advance(key)
+            pending = joint.report(key)["state"]["pending"]
+            if not reserve:
+                self.assertEqual((decision,pending,sample["decision"]["debit"]),
+                                 ("target exceeds all-in entry ceiling",None,"0"))
+                continue
+            self.assertEqual((pending["order"]["limit"],pending["reserve_usd"]),(sample["limit"],reserve))
+            self.assertEqual(sample["decision"]["debit"],reserve)
+            posted = self.complete(key)["state"]["journal"][-1]
+            self.assertEqual(D(posted["gross_usd"])+D(posted["fee_usd"]),D("5.555000"))
+
+    def test_fragment_ownership_and_account_limit_across_revisions(self):
+        from tests.test_strategy_policy import RULE
+        for ceiling in ("3.00","4.00","10.00"):
+            members = []
+            for name,leader in (("Left",A),("Right",B)):
+                key = str(uuid4())
+                save_selection(dict(address=leader,name=name))
+                rules = dict(RULE,repeat=True)
+                if leader==A:
+                    rules["account_usd"] = ceiling
+                save_draft(dict(id=key,revision=0,name=name,address=leader,entry_usd="4.50",
+                                budget_usd="10.00",policy="hold_to_resolution",
+                                sizing=dict(mode="percentage",percent="50"),rules=rules))
+                members.append((key,1))
+            fragment = dict(id="fill",source_ms=START+90,shares="11",price="0.50")
+            def buy(identity,at,leader=A,part=fragment):
+                row = observation(identity,leader,at,source_ms=part["source_ms"],shares="11",
+                                  condition="0x"+"7"*64,outcome_index=1,complete=True,fragments=[part])
+                row["book"].update(ask_size="2")
+                return row
+            first = buy("first",100)
+            duplicate = buy("redelivery",200)
+            separate = buy("different",300,part=dict(fragment,id="other"))
+            def replay(*events):
+                return reviewed(joint.create,uuid4(),members,"10",START,list(events))
+            def quantities(run):
+                state = self.complete(run)["state"]
+                return [sum(D(f["size"]) for f in row["result"]["fills"]) for row in state["journal"]
+                        if row["kind"]=="matched"]
+            self.assertEqual(quantities(replay(first,first,duplicate)),[2])
+            for invalid in (buy("redelivery",200,part=dict(fragment,price="0.49")),
+                            dict(duplicate,fragments=[dict(fragment,shares="5"),dict(fragment,id="new",shares="6")])):
+                with self.assertRaises(ValueError):
+                    replay(first,invalid)
+            expected = [2] if ceiling=="3.00" else [2,2]
+            # A second valid IOC at the same exhausted quote has no new liquidity.
+            self.assertEqual(quantities(replay(first,separate)),[2] if ceiling=="3.00" else [2,0])
+            if ceiling=="10.00":
+                for row in (first,duplicate,separate):
+                    row["book"]["ask_size"] = "20"
+                self.assertEqual(quantities(replay(first,duplicate,separate)),[D("5.50"),D("5.50")])
+                first["book"]["ask_size"] = "2"
+            self.assertEqual(quantities(replay(first,buy("second",300,B))),expected)
+            self.assertEqual(quantities(replay(buy("another",100,B),buy("last",300))),expected)
+
+    def test_protective_sale_persists_across_pause_and_gap(self):
+        from tests.test_strategy_policy import RULE
+        members = []
+        for leader in (A,B):
+            key = str(uuid4())
+            save_selection(dict(address=leader,name="Protected leader"))
+            save_draft(dict(id=key,revision=0,name="Protect",address=leader,entry_usd="5.00",
+                            budget_usd="10.00",policy="hold_to_resolution",
+                            sizing=dict(mode="percentage",percent="50"),
+                            rules=dict(RULE,stop_loss="10",take_profit="20",sell_floor="0.35")))
+            members.append((key,1))
+        market = dict(condition="0x"+"4"*64,outcome_index=0)
+        buy = observation(shares="11",**market)
+        buy["book"].update(ask_size="10")
+        def tick(ref,at,bid):
+            row = observation(ref,received=at,side="TICK",**market)
+            row["book"].update(bid=bid,bid_size="2" if ref=="stop" else "10")
+            return row
+        run = reviewed(joint.create,uuid4(),members,"10",START,[buy,tick("gap",500,"0.31"),tick("stop",600,"0.44"),
+                         tick("under",700,"0.33"),tick("rebound",800,"0.49"),tick("again",900,"0.49")])
+        self.assertEqual(joint.advance(run),"approved")
+        self.assertEqual(joint.advance(run),"matched")
+        key = members[0][0]
+        joint.control(run,"pause",key,expected=joint.report(run)["version"])
+        self.assertIn("guard",joint.advance(run))
+        self.assertEqual(joint.advance(run),"approved")
+        self.assertEqual(joint.report(run)["state"]["pending"]["order"]["side"],"SELL")
+        self.assertEqual(joint.advance(run),"matched")
+        residual = joint.report(run)["state"]["members"][key]["lots"]["YES01"]
+        self.assertEqual(D(residual["shares"]),D("3.50"))
+        self.assertEqual(residual["protection"],dict(reason="stop loss",source_id="gap",
+                         triggered_ms=START+500,shares="5.50",bid="0.31",floor="0.35"))
+        self.assertIn("guard",joint.advance(run))
+        self.assertEqual(joint.advance(run),"approved")
+        pending = joint.report(run)["state"]["pending"]
+        self.assertEqual(D(pending["order"]["size"]),D("3.50"))
+        done = self.complete(run)["state"]
+        self.assertEqual(len([r for r in done["journal"] if r["kind"]=="matched"]),3)
+        self.assertEqual(D(done["members"][key]["lots"]["YES01"]["shares"]),0)
+        self.assertTrue(done["members"][key]["paused"])
+
+        # Keep the first trigger bid, even when the absolute floor alone would allow 0.43.
+        run = reviewed(joint.create,uuid4(),members,"10",START,[buy,tick("stop",600,"0.44"),
+                         tick("under",700,"0.43"),tick("rebound",800,"0.49")])
+        done = self.complete(run)["state"]
+        sales = [r for r in done["journal"] if r["kind"]=="matched" and r["order"]["side"]=="SELL"]
+        self.assertEqual([r["source_id"] for r in sales],["stop","rebound"])
+        self.assertEqual(D(done["members"][key]["lots"]["YES01"]["shares"]),0)
 
     def test_partial_buy_depletes_depth_and_restarted_sale_reconciles(self):
         members = self.drafts(policies=("exit_on_later_sale",) * 2, entry="5.00")

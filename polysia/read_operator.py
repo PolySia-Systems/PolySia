@@ -25,8 +25,10 @@ def authorized(proof, lifetime):
         return False
     try:
         scope = json.loads(MARKER.read_bytes())
-        return (scope["lifetime"] == lifetime and 0 <= monotonic()-scope["issued"] < DURATION
-                and scope["fingerprint"] == sha256(proof.encode("ascii")).hexdigest())
+        if (scope["lifetime"] == lifetime and 0 <= monotonic()-scope["issued"] < DURATION
+                and scope["fingerprint"] == sha256(proof.encode("ascii")).hexdigest()):
+            return scope["delegation"]
+        return False
     except (OSError, KeyError, TypeError, ValueError):
         return False
 
@@ -35,13 +37,13 @@ def authorize(fingerprint, lifetime):
     if not re.fullmatch("[a-f0-9]{64}", fingerprint):
         raise ValueError
     with tempfile.NamedTemporaryFile(mode="w", dir=MARKER.parent, delete=False) as marker:
-        json.dump(dict(lifetime=lifetime, fingerprint=fingerprint, issued=monotonic()), marker)
+        json.dump(dict(lifetime=lifetime, fingerprint=fingerprint, issued=monotonic(), delegation=str(uuid4())), marker)
     Path(marker.name).replace(MARKER)
 
 
 def host(_lifetime):
     # This entry point requires host-side preflight and local container execution.
-    return True
+    return "host"
 
 
 def main():

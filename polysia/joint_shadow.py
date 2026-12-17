@@ -1,19 +1,21 @@
 """Transactional shared simulated cash and finite liquidity for two saved draft revisions."""
 
 from decimal import Decimal as D
+from fractions import Fraction
 from hashlib import sha256
 import json
 from uuid import uuid5
 
 from psycopg.types.json import Jsonb
 
-from polysia import joint_coverage, joint_exposure
+from polysia import joint_coverage, joint_exposure, strategy_policy as policy_rules
 from polysia.shadow_evidence import require_sale_terms
 from polysia.shadow_store import control_stamp
+from polysia.public_identity import compatible_outcome, same_condition, outcome_key
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, HOLD_TO_RESOLUTION
 from polysia.foundation import connect, required_package_version, validate_mode
 from polysia.joint_tape import PRIORITY, SALE_PRIORITY, canonical_request, current_book, schedule
-from polysia.pricing import MAX_DELAY_MS, executable_price, fee, fixed_entry
+from polysia.pricing import MAX_DELAY_MS, executable_price, fee, entry_target
 from polysia.shadow_cycle import sale_policy_identity
 
 
@@ -36,19 +38,23 @@ def create_schema(db):
 def load_members(db, revisions):
     members = {}
     for key, revision in sorted(revisions.items()):
-        row = db.execute("SELECT revision,address,name,budget_usd,entry_usd,policy "
+        row = db.execute("SELECT revision,address,name,budget_usd,entry_usd,policy,sizing,rules "
                          "FROM discovery_drafts WHERE id=%s FOR SHARE", (key,)).fetchone()
         if not row or row[0] != revision or row[5] not in EXIT_POLICIES:
             raise ValueError("Missing, revised or unsupported draft. Choose a current Predictions strategy revision.")
         members[key] = dict(revision=revision, leader=row[1], name=row[2], budget_usd=str(row[3]),
                             entry_usd=str(row[4]), policy=row[5])
+        if row[6] is not None:
+            members[key]["sizing"] = row[6]
+        if row[7] is not None:
+            members[key]["rules"] = row[7]
     return members
 
 
 def initial_state(start_ms, cash, members):
     return dict(cursor=0, clock_ms=start_ms, cash_usd=cash, fees_usd="0", pending=None,
                 remaining_asks={}, last_fills={}, terminal={}, journal=[], controls=[], restore_hold=False,
-                members={k:dict(available_usd=m["budget_usd"], fees_usd="0", lots={}, paused=False,
+                members={k:dict(available_usd=m.get("allocation_usd",m["budget_usd"]), fees_usd="0", lots={}, paused=False,
                                 floor_ms=start_ms) for k, m in members.items()})
 
 
@@ -78,7 +84,7 @@ def check_start(db, run, mode, request, members, review, *, existing=None):
         raise ValueError("Shared terms changed. Review the current members and request again.")
 
 
-def create(run, drafts, cash, start_ms, events, *, review, recorded=None, receipt=False):
+def create(run, drafts, cash, start_ms, events, *, review, recorded=None, receipt=False, weights=None):
     validate_mode()
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,7311))", (str(run),))
@@ -102,6 +108,8 @@ def create(run, drafts, cash, start_ms, events, *, review, recorded=None, receip
                 origin, events = match
             start_ms = origin["entry_floor_ms"]
         request = canonical_request(drafts, cash, start_ms, events)
+        if weights is not None:
+            request["weights"] = weights
         if recorded:
             request["recorded"] = origin
         if existing:
@@ -112,14 +120,33 @@ def create(run, drafts, cash, start_ms, events, *, review, recorded=None, receip
                 return view
             return {"outcome":"unchanged"} if receipt else run
         members = load_members(db, request["revisions"])
+        if weights is not None:
+            slices = policy_rules.weighted_budgets(cash, members, weights)
+            for key, amount in slices.items():
+                if amount <= 0 or amount > D(members[key]["budget_usd"]):
+                    raise ValueError("Each positive slice must fit its reviewed strategy budget.")
+                members[key].update(weight=weights[key], allocation_usd=str(amount))
+        if recorded and any(map(policy_rules.supplied_only, members.values())):
+            raise ValueError("Recorded activity cannot verify a complete purchase. Use supplied Replay.")
         if recorded and any(member["leader"] != origin["leader"] for member in members.values()):
             raise ValueError("Choose two drafts following the recorded wallet.")
-        sale_leaders = {m["leader"] for m in members.values() if m["policy"] == EXIT_ON_LATER_SALE}
+        sale_leaders = {m["leader"] for m in members.values() if m["policy"] == EXIT_ON_LATER_SALE or policy_rules.protective(m.get("rules"))}
+        for member in members.values():
+            rules = member.get("rules",{})
+            if any(k in rules for k in ("windows","first_seconds","last_seconds")):
+                if not any(e["leader"] == member["leader"] and e.get("market",{}).get("verified")
+                           and e["market"]["basis"] == "fixed" and e.get("clock") == rules["clock"]
+                           and same_condition(e["market"]["condition"],e.get("condition"))
+                           and e["market"]["start_ms"] < e["market"]["end_ms"]
+                           and any(policy_rules.intervals(rules,e["market"]["end_ms"]-e["market"]["start_ms"]))
+                           for e in request["events"]):
+                    raise ValueError("No matching verified fixed interval and source clock for this leader.")
         for event in request["events"]:
             if event["leader"] in sale_leaders:
                 require_sale_terms(event)
+        depth = sale_leaders or any(m.get("rules") for m in members.values())
         config = dict(mode="joint_shadow_replay", source="replay",
-                      evidence_model=DEPTH_EVIDENCE if sale_leaders else QUOTE_EVIDENCE,
+                      evidence_model=DEPTH_EVIDENCE if depth else QUOTE_EVIDENCE,
                       sale_notices_allowed=any(m["leader"] not in sale_leaders for m in members.values()),
                       members=members, priority=SALE_PRIORITY if sale_leaders else PRIORITY,
                       schedule=schedule(request, members), engine=f"NautilusTrader {required_package_version('nautilus-trader')}",
@@ -131,7 +158,7 @@ def create(run, drafts, cash, start_ms, events, *, review, recorded=None, receip
             return view
         config["snapshot_sha256"] = snapshot_digest(request, config)
         state = initial_state(start_ms, request["starting_cash_usd"], members)
-        if sale_leaders:
+        if depth:
             state["remaining_bids"] = {}
         db.execute("INSERT INTO shadow_shared_accounts VALUES (%s,%s,%s,%s)",
                    (run, Jsonb(request), Jsonb(config), Jsonb(state)))
@@ -161,7 +188,8 @@ def state_version(db, run, state):
         # A routine poll cannot invalidate a control. Changes to entry holds and pending orders can.
         state = {key:state.get(key) for key in ("generation", "supervised", "restore_hold", "controls",
                                                 "disputes", "capacity_reached", "pending")} | {
-            "members": {key:[member["paused"], member["gap"], member["floor_ms"]]
+            "members": {key:[member["paused"], member["gap"], member["floor_ms"],
+                             member.get("interrupted_ms"), member.get("recovered_ms")]
                         for key,member in state["members"].items()}}
     return control_stamp(db, "shared", run, state)
 
@@ -210,10 +238,14 @@ def report(run):
 def record_decision(state, decision, event, index, member, booked_ms):
     row = dict(kind=decision, member=member or None, event_index=index, received_ms=event["received_ms"],
                source_id=event["id"], booked_ms=booked_ms, financial_effect="none")
+    if member:
+        lot = state["members"][member]["lots"].get(event["asset"])
+        if lot and lot.get("protection") and D(lot["shares"]):
+            row["protection"] = lot["protection"]
     if decision == "approved":
         pending = state["pending"]
         row.update(financial_effect="reserve", intent_id=pending["order"]["id"], asset=event["asset"],
-                   side=event["side"], size=pending["order"]["size"], reserve_usd=pending["reserve_usd"])
+                   side=pending["order"]["side"], size=pending["order"]["size"], reserve_usd=pending["reserve_usd"])
     elif decision == "modeled resolution":
         row["financial_effect"] = "resolve"
     state["journal"].append(row)
@@ -237,6 +269,10 @@ def _settle(state, when, *, booked_ms=None):
 def _resolve(state, event):
     asset = event["asset"]
     payout = D(event["payout"])
+    for member in state["members"].values():
+        lot = member["lots"].get(asset)
+        if lot and lot.get("condition") and (not outcome_key(event) or outcome_key(event)!=outcome_key(lot)):
+            raise ValueError("Terminal outcome identity differs from copied holding")
     prior = state["terminal"].get(asset)
     if prior is not None:
         if D(prior["payout"]) != payout:
@@ -255,29 +291,48 @@ def _resolve(state, event):
 
 
 def _claim(run, cfg, state, member_id, event, book, request):
-    policy = cfg["members"][member_id]["policy"]
-    sale = event["side"] == "SELL"
-    if sale and policy == HOLD_TO_RESOLUTION:
-        return "policy holds through resolution"
+    terms = cfg["members"][member_id]
+    policy, rules = terms["policy"], terms.get("rules",{})
     member = state["members"][member_id]
     asset, when = event["asset"], event["received_ms"]
+    lot = member["lots"].get(asset)
+    protection = policy_rules.protective(rules)
+    depth_model = policy == EXIT_ON_LATER_SALE or bool(rules)
+    triggered = None
+    impaired = False
+    if protection and lot and D(lot["shares"]) and event["side"] in ("TICK","SELL"):
+        impaired = (not book or not book.get("bid") or not D(book.get("bid_size") or "0")
+                    or not 0 <= when-book["source_ms"] <= MAX_DELAY_MS)
+        if not impaired:
+            triggered = lot.get("protection",{}).get("reason") or policy_rules.trigger(
+                rules, D(lot["cost_basis_usd"]), D(lot["acquired_shares"]), D(book["bid"]))
+        elif event["side"] != "SELL" or policy != EXIT_ON_LATER_SALE:
+            return "protective monitoring impaired · fresh executable bid missing"
+    if event["side"] == "TICK" and not triggered:
+        return "no current protective trigger"
+    protective = bool(triggered)
+    copied = not protective or event["side"]=="SELL" and policy==EXIT_ON_LATER_SALE
+    if protective:
+        event = dict(event, side="SELL")
+    sale = event["side"] == "SELL"
+    if sale and policy == HOLD_TO_RESOLUTION and not protective:
+        return "policy holds through resolution"
     if event.get("unsupported"):
         return "unsupported source evidence"
-    if policy == EXIT_ON_LATER_SALE:
+    if depth_model:
         identity_issue = sale_policy_identity(event, public=request.get("recorded", {}).get("source") == "public")
         if identity_issue:
             return identity_issue
-    if event["source_ms"] <= member["floor_ms"] or (member["paused"] and not sale):
+    if (event["source_ms"] <= member["floor_ms"] and not (sale and rules)) or (member["paused"] and not sale):
         return "paused or outside entry window"
-    lot = member["lots"].get(asset)
     if sale:
         if asset in state["terminal"] or not lot or D(lot["shares"]) == 0:
             return "no unresolved copied exposure"
         if event["source_ms"] <= lot["source_entry_ms"]:
             return "sale precedes copied entry or source ordering is ambiguous"
-        if (event.get("condition"), event.get("outcome_index")) != (lot["condition"], lot["outcome_index"]):
+        if outcome_key(event) != outcome_key(lot):
             return "sale outcome identity differs from copied holding"
-    elif asset in state["terminal"] or lot:
+    elif asset in state["terminal"] or lot and not rules.get("repeat"):
         return "resolved or already attempted outcome"
     elif policy == EXIT_ON_LATER_SALE and any(
         e["side"] == "SELL" and e["asset"] == asset and e["leader"] == event["leader"]
@@ -285,9 +340,44 @@ def _claim(run, cfg, state, member_id, event, book, request):
         for e in request["events"]
     ):
         return "a later or concurrent sale supersedes this entry"
+    # The source moved even if this follower cannot trade the current book.
+    if sale:
+        size, reserve = D(lot["shares"]), D(0)
+        if rules.get("fraction_sold") and not triggered:
+            if not event.get("before_shares") or not event.get("contiguous"):
+                return "missing verified opening leader inventory"
+            try:
+                sold, _ = policy_rules.source_terms(event)
+                history = [*lot.get("sales", []), [str(sold), event["before_shares"]]]
+                original = D(lot["acquired_shares"])
+                target = policy_rules.reduction_target(original, [(D(s),D(h)) for s,h in history], D("0.01"))
+            except ValueError as exc:
+                return str(exc)
+            lot["sales"] = history
+            size = max(D(0), target - (original-size))
+    if impaired:
+        return "protective monitoring impaired · fresh executable bid missing"
     if when - event["source_ms"] > MAX_DELAY_MS:
         return "leader observation exceeded 30-second delay"
-    limit, reason = executable_price(event, book, one_sided=policy == EXIT_ON_LATER_SALE)
+    if not sale:
+        if depth_model and not compatible_outcome(event, (
+                (token,held) for m in state["members"].values() for token,held in m["lots"].items()
+                if D(held["shares"])>0)):
+            return "ambiguous token or outcome mapping"
+        issue = policy_rules.entry_issue(rules, event, when, when)
+        if issue:
+            return issue
+        if lot and (outcome_key(event) != outcome_key(lot) or D(lot["shares"]) and (
+                "sales" in lot or "protection" in lot or D(lot["shares"]) != D(lot["acquired_shares"]))):
+            return "prior reduction requires separate attributable lot evidence"
+    trigger_bid = lot.get("protection",{}).get("bid",book["bid"]) if protective else None
+    limit, reason = executable_price(event, book, one_sided=depth_model, rules=rules,
+                                     trigger_bid=trigger_bid, copied=copied)
+    if protective and (not reason or reason=="executable price outside reviewed guard"):
+        # A partial match consumes only filled shares. Every later attempt still needs
+        # fresh executable depth for this exact lot and the original reviewed floor.
+        lot.setdefault("protection",dict(reason=triggered, source_id=event["id"], triggered_ms=when,
+                                         shares=lot["shares"], bid=book["bid"], floor=rules["sell_floor"]))
     if reason:
         return reason
     field = "bid" if sale else "ask"
@@ -295,23 +385,44 @@ def _claim(run, cfg, state, member_id, event, book, request):
     last = state["last_fills"].get(asset)
     if last and key != last.get(field + "_key") and book["source_ms"] <= last["decision_ms"]:
         return "new snapshot predates or coincides with prior simulated consumption"
-    if policy == EXIT_ON_LATER_SALE and any(j["kind"] == "matched" and j["member"] == member_id
+    if depth_model and any(j["kind"] == "matched" and j["member"] == member_id
                            and j["order"]["asset"] == asset and j["order"]["book"]["source_ms"] == book["source_ms"]
                            for j in state["journal"]):
         return "snapshot already allocated; wait for fresh follower liquidity"
     depth = state["remaining_" + field + "s"].get(key, book[field + "_size"])
     if D(depth) <= 0:
         return f"shared {field} depth exhausted"
-    if sale:
-        size, reserve = D(lot["shares"]), D(0)
-    else:
-        cap = D(cfg["members"][member_id]["entry_usd"])
-        if cap > D(member["available_usd"]) or cap > D(state["cash_usd"]):
+    if not sale:
+        sizing = terms.get("sizing")
+        fixed = not sizing or sizing["mode"] == "fixed"
+        if not fixed and sizing["mode"] in ("percentage", "mirror") and (
+                cfg["mode"] == "joint_shadow_forward" or "recorded" in request):
+            return "public activity cannot verify a complete executed action for share sizing"
+        cap = D(terms["entry_usd"])
+        available = min(D(member["available_usd"]), D(state["cash_usd"]))
+        if fixed and cap > available:
             return "fixed entry exceeds remaining strategy budget or shared cash"
+        size, reserve, reason = entry_target(sizing, cap, limit, D(book["minimum"]),
+                                             event.get("shares"), available)
+        if reason:
+            return "rounded IOC below market minimum" if reason == "rounded size below market minimum" else reason
+        if rules or any("rules" in m for m in cfg["members"].values()):
+            orders = [j for j in state["journal"] if j["kind"]=="matched" and j["member"]==member_id
+                      and j["order"]["side"]=="BUY"]
+            spent = sum((D(j["gross_usd"])+D(j["fee_usd"]) for j in orders),D(0))
+            exposure = [(l.get("condition"),a,joint_exposure.open_cost(l))
+                        for m in state["members"].values() for a,l in m["lots"].items()]
+            ceiling = policy_rules.account_ceiling(cfg["members"].values())
+            effective = dict(rules, account_usd=str(ceiling)) if ceiling is not None else rules
+            issue = policy_rules.capacity_issue(effective,event.get("condition"),asset,reserve,len(orders),exposure,spent=spent)
+            if issue:
+                return issue
+            issue = policy_rules.protection_issue(rules,reserve,size,D(book["tick"]))
+            if issue:
+                return issue
         if "asset_cap_usd" in request:
-            if joint_exposure.held(state, asset) + cap > D(request["asset_cap_usd"]):
-                return "fixed entry exceeds shared outcome exposure limit"
-        size, reserve = fixed_entry(cap, limit)
+            if joint_exposure.held(state, asset) + Fraction(cap if fixed else reserve) > D(request["asset_cap_usd"]):
+                return "fixed entry exceeds shared outcome exposure limit" if fixed else "shared outcome exposure limit"
     if size < D(book["minimum"]):
         return "rounded IOC below market minimum"
     intent_id = str(uuid5(run, str(state["cursor"])))
@@ -321,8 +432,8 @@ def _claim(run, cfg, state, member_id, event, book, request):
                    reserve_usd=str(reserve), cash_before_usd=state["cash_usd"], order=order)
     pending[field + "_key"] = key
     pending[field + "_before"] = depth
-    order["book_model"] = "L2_MBP" if policy == EXIT_ON_LATER_SALE else "L1_MBP"
-    if policy == EXIT_ON_LATER_SALE:
+    order["book_model"] = "L2_MBP" if depth_model else "L1_MBP"
+    if depth_model:
         pending.update(source_ms=event["source_ms"], condition=event.get("condition"),
                        outcome_index=event.get("outcome_index"))
     state["pending"] = pending
@@ -337,9 +448,9 @@ def _match_pending(state, *, forward=False):
 
     intent = state["pending"]
     order = intent["order"]
-    sale = order["side"] == "SELL"
+    # Rebuild the same per-member instrument history for additions and exits.
     history = [j for j in state["journal"] if j["kind"] == "matched" and j["member"] == intent["member"]
-               and j["order"]["asset"] == order["asset"]] if sale else []
+               and j["order"]["asset"] == order["asset"]]
     orders = [dict(j["order"], result=j["result"]) for j in history]
     starting_cash = history[0]["cash_before_usd"] if history else intent["cash_before_usd"]
     return match([*orders, order], starting_cash)
@@ -368,8 +479,13 @@ def _post(state, result):
         debit = gross + cost
         if debit > min(D(intent["reserve_usd"]), cash, D(member["available_usd"])):
             raise RuntimeError("Shared book, approved IOC or cash reservation did not reconcile")
-        lot = dict(shares=str(shares), entered_ms=intent["received_ms"], acquired_shares=str(shares),
-                   cost_basis_usd=str(debit))
+        prior = member["lots"].get(order["asset"], {})
+        if prior and not D(prior["shares"]):
+            # Resolution is terminal. A fully sold lot remains in the journal only.
+            prior = {}
+        lot = dict(shares=str(D(prior.get("shares","0")) + shares), entered_ms=prior.get("entered_ms",intent["received_ms"]),
+                   acquired_shares=str(D(prior.get("acquired_shares","0")) + shares),
+                   cost_basis_usd=str(D(prior.get("cost_basis_usd","0")) + debit))
         if order["book_model"] == "L2_MBP":
             lot.update(source_entry_ms=intent["source_ms"], condition=intent["condition"],
                        outcome_index=intent["outcome_index"])
@@ -442,7 +558,7 @@ def advance(run, *, expected=None, intent_id=None, receipt=False):
             _settle(state, when)
         if not in_window:
             decision = "outside replay window"
-        elif member_id and event["side"] in ("BUY", "SELL"):
+        elif member_id and event["side"] in ("BUY", "SELL", "TICK"):
             book = current_book(request["events"], event["asset"], when)
             decision = _claim(run, config, state, member_id, event, book, request)
         elif event["side"] == "RESOLVE":

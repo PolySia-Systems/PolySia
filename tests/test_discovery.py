@@ -159,7 +159,7 @@ class PostgresTests(unittest.TestCase):
                 store.create_schema(db)
                 from polysia import shadow_store
                 shadow_store.create_schema(db)
-            body = DraftInput.model_validate(draft()).model_dump()
+            body = DraftInput.model_validate(draft()).model_dump(exclude_unset=True)
             with self.assertRaises(WorkspaceError):
                 save_draft(body)
             first = {"name": "Public observation", "address": ADDRESS, "period": "week", "rank": 4}

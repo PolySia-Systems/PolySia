@@ -1,0 +1,262 @@
+import * as React from "react"
+import { PanelLeftClose, PanelLeftOpen, Menu } from "lucide-react"
+import { cn } from "cn"
+import { Button } from "./button"
+import {
+  Sheet,
+  SheetTitle,
+  SheetContent,
+  SheetHeader,
+  SheetDescription,
+  SheetTrigger,
+} from "./sheet"
+import { TooltipProvider, Tooltip, TooltipContent, TooltipTrigger } from "./tooltip"
+
+type Mode = "mobile" | "rail" | "wide"
+type SidebarContextProps = {
+  mode: Mode
+  collapsed: boolean
+  openMobile: boolean
+  setOpenMobile: (open: boolean) => void
+  toggleSidebar: () => void
+}
+
+const SidebarContext = React.createContext<SidebarContextProps | null>(null)
+
+function useSidebar() {
+  const context = React.useContext(SidebarContext)
+  if (!context) {
+    throw new Error("useSidebar must be used within a SidebarProvider.")
+  }
+
+  return context
+}
+
+function SidebarProvider({ children }: { children: React.ReactNode }) {
+  const [mode, setMode] = React.useState<Mode>("mobile")
+  const [collapsed, setCollapsed] = React.useState(false)
+  const [openMobile, setOpenMobile] = React.useState(false)
+  const ref = React.useRef<HTMLDivElement>(null)
+  React.useLayoutEffect(() => {
+    const root = ref.current!
+    function update() {
+      const width =
+        root.clientWidth / parseFloat(getComputedStyle(document.documentElement).fontSize)
+      const next = width >= 76 ? "wide" : width >= 64 ? "rail" : "mobile"
+      setMode(next)
+      if (next === "wide") setOpenMobile(false)
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(root)
+    update()
+    return () => observer.disconnect()
+  }, [])
+  const value = {
+    mode,
+    collapsed: mode === "wide" ? collapsed : mode === "rail" && !openMobile,
+    openMobile,
+    setOpenMobile,
+    toggleSidebar: () => setCollapsed(!collapsed),
+  }
+  return (
+    <SidebarContext value={value}>
+      <TooltipProvider>
+        <div
+          ref={ref}
+          data-slot="sidebar-wrapper"
+          className="flex min-h-svh w-full flex-wrap content-start items-start"
+        >
+          {children}
+        </div>
+      </TooltipProvider>
+    </SidebarContext>
+  )
+}
+
+function Sidebar({
+  children,
+  header,
+  location,
+}: {
+  children: React.ReactNode
+  header: React.ReactNode
+  location: string
+}) {
+  const { mode, collapsed, openMobile, setOpenMobile } = useSidebar()
+  const mobile = mode === "mobile"
+  const overlay = mode !== "wide"
+  return (
+    <Sheet open={overlay && openMobile} onOpenChange={setOpenMobile}>
+      <div
+        data-slot="sidebar"
+        data-state={collapsed ? "collapsed" : "expanded"}
+        className={cn(
+          "group/sidebar bg-sidebar border-e shrink-0 sticky top-0 h-svh overflow-y-auto flex flex-col gap-3 p-3",
+          mobile
+            ? "static border-e-0 border-b w-full h-auto p-0"
+            : mode === "rail" || collapsed
+              ? "w-16 px-2"
+              : "w-56"
+        )}
+      >
+        {header}
+        {!mobile && !(overlay && openMobile) && children}
+      </div>
+      {overlay && (
+        <SheetContent side="left" className="w-72 max-w-full">
+          <SheetHeader>
+            <SheetTitle>Menu</SheetTitle>
+            <SheetDescription>Workspace · {location}</SheetDescription>
+          </SheetHeader>
+          {children}
+        </SheetContent>
+      )}
+    </Sheet>
+  )
+}
+
+function SidebarTrigger({ location }: { location: string }) {
+  const { mode, collapsed, toggleSidebar } = useSidebar()
+  if (mode !== "wide")
+    return (
+      <SheetTrigger
+        render={
+          <Button
+            variant="ghost"
+            size={mode === "mobile" ? "default" : "icon"}
+            aria-label={"Workspace menu · " + location}
+          />
+        }
+      >
+        {mode === "mobile" ? (
+          <>
+            <Menu aria-hidden />
+            {location}
+          </>
+        ) : (
+          <PanelLeftOpen aria-hidden />
+        )}
+      </SheetTrigger>
+    )
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      aria-expanded={!collapsed}
+      aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
+      onClick={toggleSidebar}
+    >
+      {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
+    </Button>
+  )
+}
+function SidebarHeader({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="sidebar-header"
+      data-sidebar="header"
+      className={cn("flex items-center justify-between gap-1 flex-wrap", className)}
+      {...props}
+    />
+  )
+}
+
+function SidebarFooter({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="sidebar-footer"
+      data-sidebar="footer"
+      className={cn("flex flex-col mt-auto gap-2 border-t pt-2", className)}
+      {...props}
+    />
+  )
+}
+
+function SidebarContent({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="sidebar-content"
+      data-sidebar="content"
+      className={cn("flex flex-col gap-4", className)}
+      {...props}
+    />
+  )
+}
+
+function SidebarGroup({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="sidebar-group"
+      data-sidebar="group"
+      className={cn("flex flex-col gap-1", className)}
+      {...props}
+    />
+  )
+}
+
+function SidebarMenu({ className, ...props }: React.ComponentProps<"ul">) {
+  return (
+    <ul
+      data-slot="sidebar-menu"
+      data-sidebar="menu"
+      className={cn("flex flex-col gap-0.5", className)}
+      {...props}
+    />
+  )
+}
+
+function SidebarMenuItem({ className, ...props }: React.ComponentProps<"li">) {
+  return (
+    <li
+      data-slot="sidebar-menu-item"
+      data-sidebar="menu-item"
+      className={cn("group/menu-item relative", className)}
+      {...props}
+    />
+  )
+}
+
+function SidebarMenuButton({
+  isActive,
+  tooltip,
+  children,
+  ...props
+}: React.ComponentProps<typeof Button> & { isActive: boolean; tooltip: string }) {
+  const { collapsed } = useSidebar()
+  const control = (
+    <Button
+      data-sidebar="menu-button"
+      data-active={isActive}
+      variant="ghost"
+      size={collapsed ? "icon" : "default"}
+      aria-current={isActive ? "page" : undefined}
+      className={cn(
+        "w-full gap-3 text-muted-foreground data-[active=true]:font-semibold data-[active=true]:text-nav-current data-[active=true]:bg-sidebar-active data-[active=true]:border-nav-current/25",
+        !collapsed && "justify-start px-2 text-start"
+      )}
+      {...props}
+    >
+      {children}
+    </Button>
+  )
+  if (!collapsed) return control
+  return (
+    <Tooltip>
+      <TooltipTrigger render={control} />
+      <TooltipContent side="right">{tooltip}</TooltipContent>
+    </Tooltip>
+  )
+}
+export {
+  SidebarProvider,
+  Sidebar,
+  SidebarHeader,
+  SidebarContent,
+  SidebarGroup,
+  SidebarMenu,
+  SidebarMenuItem,
+  SidebarMenuButton,
+  SidebarFooter,
+  SidebarTrigger,
+  useSidebar,
+}

@@ -1,24 +1,46 @@
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { formatDecimal } from "@/financial/decimal"
-import { Terms } from "./terms"
+import { DraftReference, DraftSummary, Terms } from "./terms"
 import { useLayoutEffect, useRef } from "react"
 import { Button } from "@/components/ui/button"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
+import { InputField, FieldGroup } from "@/components/ui/field"
+import { MarketLabel } from "./market"
+import { RuleSummary } from "./rules"
 import { Alert } from "@/components/ui/alert"
 import { Card } from "@/components/ui/card"
-import { WalletAddress } from "@/financial/identity"
-import { policies } from "@/domain/strategy"
+import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
+import { exitLabel, needsSuppliedReplay, sizeLabel } from "@/domain/strategy"
 import { FileCheck2, FileText, Save } from "lucide-react"
 import type { BuilderState } from "../state/use-builder"
 
 export function DraftEditor({ state: s }: { state: BuilderState }) {
   const { input, current, proposal, receipt } = s
   const { base, discard } = s
+  const canPreview = !!(
+    input.address &&
+    s.plan &&
+    s.validSize &&
+    s.validRules &&
+    input.name.trim() &&
+    !s.locked &&
+    !s.different &&
+    !proposal &&
+    !s.previewing
+  )
   const previous = useRef({ base, discard })
   const keep = useRef<HTMLButtonElement>(null)
   const name = useRef<HTMLInputElement>(null)
   const answer = useRef<HTMLDivElement>(null)
+  const preview = useRef<HTMLDivElement>(null)
+  const requested = useRef<"preview" | "save" | null>(null)
+  useLayoutEffect(() => {
+    if (!requested.current) return
+    const node = requested.current === "preview" ? preview.current : answer.current
+    if (node?.getClientRects().length) {
+      requested.current = null
+      node.focus()
+    }
+  })
   useLayoutEffect(() => {
     const prior = previous.current
     previous.current = { base, discard }
@@ -26,25 +48,41 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
     else if (!receipt && (base !== prior.base || prior.discard)) name.current?.focus()
   }, [base, discard, receipt])
   return (
-    <Card className="p-6 @max-[36rem]:p-4 gap-4 wrap-anywhere">
+    <Card className="p-5 @max-[36rem]:p-4 gap-2 wrap-anywhere">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2>{input.revision ? "Edit inactive draft" : "New inactive draft"}</h2>
-        <FileText aria-hidden className="text-muted-foreground" />
+        {s.rulesOpen ? (
+          <Button
+            variant="ghost"
+            onClick={() =>
+              s.returnToTiming ? s.returnToTiming() : document.getElementById("budget")?.focus()
+            }
+          >
+            {s.returnToTiming ? "Back to timing" : "Back to copy settings"}
+          </Button>
+        ) : (
+          <FileText aria-hidden className="text-muted-foreground" />
+        )}
       </div>
+      {current && !receipt && s.needsReference(current) && <DraftReference id={current.id} />}
       {input.address ? (
         <div>
-          <p className="text-muted-foreground">
-            Predictions wallet{!s.selected ? " · unsaved" : ""}
-          </p>
-          <WalletAddress address={input.address} />
-          {s.addresses.includes(input.address) && (
-            <Button
-              variant="ghost"
-              onClick={() => document.getElementById("pick-" + input.address)?.focus()}
-            >
-              Back to selected wallet
-            </Button>
-          )}
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <Identity
+              compact
+              nameOnly
+              row={s.selected ?? { address: input.address, name: input.address }}
+            />
+            {s.addresses.includes(input.address) && (
+              <Button
+                variant="ghost"
+                onClick={() => document.getElementById("pick-" + input.address)?.focus()}
+              >
+                Back to selected wallet
+              </Button>
+            )}
+          </div>
+          <WalletAddress compact wallets={s.identities} address={input.address} />
           {!s.selected && (
             <p className="text-warning">
               Review and save this wallet’s standing in Discovery to enable saving.
@@ -59,63 +97,65 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
       <form
         onSubmit={(e) => {
           e.preventDefault()
+          if (!canPreview) return
+          requested.current = "preview"
           s.preview()
-          document.getElementById("preview-answer")?.focus()
         }}
       >
-        <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor="draft-name">Draft name</FieldLabel>
-            <Input
-              ref={name}
-              disabled={s.locked}
-              id="draft-name"
-              value={input.name}
-              maxLength={80}
-              required
-              onChange={(event) => s.change({ name: event.target.value })}
-            />
-          </Field>
-          {current && !receipt && (
-            <div className="bg-muted p-3 rounded-lg">
-              {s.dirty && (
-                <p className="font-medium text-warning">
-                  Unsaved changes · Simulations stay as they were
-                </p>
+        <FieldGroup className={s.rulesOpen ? "gap-2" : "gap-3"}>
+          <InputField
+            label="Draft name"
+            ref={name}
+            disabled={s.locked}
+            id="draft-name"
+            value={input.name}
+            maxLength={80}
+            required
+            onChange={(event) => s.change({ name: event.target.value })}
+          />
+          {!receipt && (
+            <>
+              {current && s.dirty && (
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                  <h3>Proposed terms</h3>
+                  <span className="text-caption text-warning">Unsaved · Runs unchanged</span>
+                </div>
               )}
+              <MarketLabel value={input.rules} market={s.request?.market} />
+              <DraftSummary draft={input} />
+            </>
+          )}
+          {s.rulesOpen && (
+            <p className="text-caption text-muted-foreground">
+              {needsSuppliedReplay(input) && "Supplied Replay only · "}Live off. Maximum debit
+              unavailable without a current quote.
+            </p>
+          )}
+          <Button variant={canPreview ? "default" : "outline"} type="submit" disabled={!canPreview}>
+            {s.previewing ? "Preparing preview…" : "Preview draft"}
+          </Button>
+          {current && !receipt && s.dirty && (
+            <div className="bg-muted p-3 rounded-lg">
               <p className="font-medium">
                 Saved revision {current.revision} · {current.name}
               </p>
               <p>
-                {formatDecimal(current.budget_usd)} USD · {formatDecimal(current.entry_usd)} USD per
-                entry · {policies[current.policy]}
+                {sizeLabel(current.sizing)} · {formatDecimal(current.budget_usd)} USD total · Max{" "}
+                {formatDecimal(current.entry_usd)} USD per entry · {exitLabel(current)}
               </p>
-              <code className="text-xs">{current.address}</code>
+              <WalletReference address={current.address} wallets={s.identities} />
+              <RuleSummary value={current.rules} />
             </div>
           )}
-          {!receipt && (
-            <p>
-              Requested · {input.budget_usd || "—"} USD · {input.entry_usd || "—"} USD per entry ·{" "}
-              {policies[input.policy]}
-            </p>
-          )}
-          <Button
-            variant="outline"
-            type="submit"
-            disabled={
-              !input.address ||
-              !s.plan ||
-              !input.name.trim() ||
-              s.locked ||
-              !!s.different ||
-              !!proposal
-            }
-          >
-            {s.previewing ? "Preparing preview…" : "Preview draft"}
-          </Button>
         </FieldGroup>
       </form>
-      <div id="preview-answer" tabIndex={-1} aria-live="polite">
+      <div
+        ref={preview}
+        id="preview-answer"
+        className="scroll-my-3 empty:hidden"
+        tabIndex={-1}
+        aria-live="polite"
+      >
         {s.previewing && <p>Preparing server preview…</p>}
         {s.previewError && <Alert>{s.previewError.message}</Alert>}
         {proposal && (
@@ -124,7 +164,8 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
             {!s.dirty && current && (
               <p className="text-muted-foreground">From saved revision {current.revision}</p>
             )}
-            <Terms draft={proposal.input} />
+            <MarketLabel value={proposal.input.rules} market={s.request?.market} />
+            <Terms wallets={s.identities} draft={proposal.input} />
             {proposal.review && (
               <Collapsible className="wrap-anywhere">
                 <CollapsibleTrigger>
@@ -154,7 +195,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
                 {" "}
                 Saved revision {current.revision} · {current.name} ·{" "}
                 {formatDecimal(current.budget_usd)} USD budget · {formatDecimal(current.entry_usd)}{" "}
-                USD per entry · {policies[current.policy]}.
+                USD per entry · {exitLabel(current)}.
               </>
             ) : (
               " The saved draft is unavailable."
@@ -173,14 +214,14 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
           )}
         </Alert>
       )}
-      <div ref={answer} id="draft-answer" className="grid gap-3 empty:-mb-4" tabIndex={-1}>
+      <div ref={answer} id="draft-answer" className="grid gap-3 empty:hidden" tabIndex={-1}>
         {s.effects.error && <Alert>{s.effects.error.message} Your input is retained.</Alert>}
         {s.effects.notice && <Alert>{s.effects.notice}</Alert>}
         {(s.effects.saving || s.message) && (
-          <div role="status" className="rounded-lg bg-picked p-4">
-            <p className="font-medium">
+          <div>
+            <Alert tone="status" className="mb-0 font-medium">
               {s.effects.saving && !s.message ? "Saving inactive draft…" : s.message}
-            </p>
+            </Alert>
             {receipt && (
               <>
                 <p className="mt-2 flex gap-2 items-center">
@@ -188,7 +229,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
                 </p>
                 <p>
                   {formatDecimal(receipt.budget_usd)} USD · {formatDecimal(receipt.entry_usd)} USD
-                  per entry · {policies[receipt.policy]}
+                  per entry · {exitLabel(receipt)}
                 </p>
                 <p className="mt-1">
                   <code>{receipt.id}</code>
@@ -196,7 +237,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
                 <Collapsible>
                   <CollapsibleTrigger>Current explanation of saved terms</CollapsibleTrigger>
                   <CollapsibleContent>
-                    <Terms draft={receipt} />
+                    <Terms wallets={s.identities} draft={receipt} />
                   </CollapsibleContent>
                 </Collapsible>
               </>
@@ -218,9 +259,9 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
             <p>
               {record.intent.input.name} · {formatDecimal(record.intent.input.budget_usd)} USD ·{" "}
               {formatDecimal(record.intent.input.entry_usd)} USD per entry ·{" "}
-              {policies[record.intent.input.policy]}
+              {exitLabel(record.intent.input)}
             </p>
-            <code>{record.intent.input.address}</code>
+            <WalletReference address={record.intent.input.address} wallets={s.identities} />
             <Button
               onClick={() => {
                 answer.current?.focus()
@@ -246,9 +287,10 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
         ))}
       </div>
       <Button
+        variant={s.canSave ? "default" : "outline"}
         disabled={!s.canSave}
         onClick={() => {
-          answer.current?.focus()
+          requested.current = "save"
           s.submit()
         }}
       >
@@ -256,8 +298,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
         Save inactive draft
       </Button>
       <p className="text-caption text-muted-foreground">
-        Saving stores this plan only. No account, order or run is created. The entire allocated
-        stake would be at risk.
+        Saving starts no run or order. The full budget would be at risk if traded.
       </p>
       {s.dirty && (
         <Button disabled={s.busy} variant="ghost" onClick={() => s.open(current)}>

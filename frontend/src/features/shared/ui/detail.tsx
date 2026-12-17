@@ -1,6 +1,6 @@
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from "@/components/ui/collapsible"
 import { cashChange } from "@/domain/run"
-import { decisionLabel, memberLabel, pairName } from "../model/decision"
+import { decisionLabel, memberLabel, pairName, allocationNote } from "../model/decision"
 import { WalletAddress } from "@/financial/identity"
 import { MetricValue } from "@/financial/values"
 import { formatDecimal } from "@/financial/decimal"
@@ -13,20 +13,18 @@ import { Alert } from "@/components/ui/alert"
 import { ReadFailure, focusHeading, useReviewFocus } from "@/components/controls"
 import {
   reportCount,
+  ReadInterruption,
   useJournalWindow,
   ExactEvidence,
   ExportReport,
   PeriodForm,
   type Interval,
 } from "@/financial/report"
-import { policies } from "@/domain/strategy"
+import { exitLabel } from "@/domain/strategy"
 import { useCommands, usePeriod, type Steps, type Account } from "../state/use-accounts"
 
 const descriptions = {
-  pause: [
-    "Pause member",
-    "Pause this member’s entries and cancel their unsent buy. Monitoring and existing exposure remain.",
-  ],
+  pause: ["Pause member", "Pause new entries for this member. Existing shares remain."],
   resume: [
     "Resume member",
     "Allow new entries for this member after the new cutoff. Monitoring is separate.",
@@ -174,15 +172,22 @@ export function Detail({
           </p>
           {forward && (
             <p>
-              {Object.values(state.members).every((m) => m.paused)
-                ? "Both entries paused"
-                : "Entries enabled for " +
-                  Object.keys(state.members)
-                    .filter((key) => !state.members[key].paused)
-                    .map(label)
-                    .join(" and ")}
+              {Object.values(state.members).some(
+                (m) => "interrupted_ms" in m && m.interrupted_ms !== undefined
+              )
+                ? "Reading interrupted · Check affected members"
+                : Object.values(state.members).every((m) => m.paused)
+                  ? "Both entries paused"
+                  : "Entries enabled for " +
+                    Object.keys(state.members)
+                      .filter((key) => !state.members[key].paused)
+                      .map(label)
+                      .join(" and ")}
             </p>
           )}
+          <p className="empty:hidden">
+            {allocationNote(config.members, run.request.starting_cash_usd)}
+          </p>
           {"asset_cap_usd" in run.request && (
             <p>Per outcome · {formatDecimal(run.request.asset_cap_usd)} simulated USD</p>
           )}
@@ -216,7 +221,7 @@ export function Detail({
           </p>
         </section>
       )}
-      <Exposure risk={run.exposure} />
+      <Exposure risk={run.exposure} members={config.members} pending={state.pending} />
       {state.pending && (
         <div>
           <strong>
@@ -358,13 +363,29 @@ export function Detail({
               </p>
               <WalletAddress address={m.leader} />
               <p>
-                {policies[m.policy]} · {formatDecimal(m.entry_usd)}&nbsp;USD per buy ·{" "}
+                {exitLabel(m)} · {formatDecimal(m.entry_usd)}&nbsp;USD per buy ·{" "}
                 {formatDecimal(m.budget_usd)}&nbsp;USD budget
+                {m.allocation_usd && (
+                  <>
+                    {" "}
+                    · {m.weight}% of shared cash · {formatDecimal(m.allocation_usd)} USD allocated
+                  </>
+                )}
               </p>
               <strong>
                 {formatDecimal(member.available_usd)}&nbsp;USD member allowance ·{" "}
-                {member.paused ? "Paused" : "Entries enabled"}
+                {member.paused
+                  ? "Paused"
+                  : "interrupted_ms" in member && member.interrupted_ms !== undefined
+                    ? "Entries held"
+                    : "Entries enabled"}
               </strong>
+              {"interrupted_ms" in member && member.interrupted_ms !== undefined && (
+                <ReadInterruption
+                  since={member.interrupted_ms}
+                  monitoring={forward && state.supervised}
+                />
+              )}
               {"gap" in member && member.gap && <Alert>Coverage gap. Inspect the journal.</Alert>}
               {Object.entries(member.lots).map(([asset, lot]) => (
                 <div key={asset} className="border-t py-2">
@@ -372,6 +393,16 @@ export function Detail({
                     Outcome {asset} · {lot.shares}&nbsp;shares · Cost basis{" "}
                     {formatDecimal(lot.cost_basis_usd)}&nbsp;USD
                   </p>
+                  {lot.protection && formatDecimal(lot.shares) !== "0" && (
+                    <Alert>
+                      {lot.protection.reason} triggered at {lot.protection.bid} USD · {lot.shares}{" "}
+                      of {lot.protection.shares} shares remain. The {lot.protection.floor} USD floor
+                      still applies.
+                      {state.pending?.member === key && state.pending.order.asset === asset
+                        ? " An order is awaiting its result."
+                        : " A reduction needs a fresh eligible bid."}
+                    </Alert>
+                  )}
                   <ExactEvidence value={lot} title="Payout and settlement evidence" />
                 </div>
               ))}
@@ -406,7 +437,25 @@ export function Detail({
               {selected.revision} · <bdi className="select-all">{review.member}</bdi>
             </p>
           )}
-          <p>{descriptions[review.action][1]}</p>
+          <p>
+            {descriptions[review.action][1]}
+            {review.action === "pause" && (
+              <>
+                {state.pending &&
+                state.pending.member === review.member &&
+                state.pending.order.side === "BUY"
+                  ? " Cancel this member’s unsent buy."
+                  : " No unsent buy to cancel for this member."}
+                {forward
+                  ? state.supervised
+                    ? " Monitoring continues."
+                    : " Monitoring remains off."
+                  : run.finished
+                    ? " Replay finished. No more steps."
+                    : " Replay advances manually."}
+              </>
+            )}
+          </p>
           {review.action === "supervise" && "reader_slots" in config && (
             <p>
               {config.reader_slots} {config.reader_slots === 1 ? "reader" : "readers"} needed.{" "}

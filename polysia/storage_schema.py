@@ -2,7 +2,7 @@
 
 from polysia.strategy_policy import EXIT_POLICIES
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 12
 
 STRATEGY_CONSTRAINT = f"""
 EXISTS (SELECT FROM pg_constraint
@@ -14,6 +14,12 @@ EXISTS (SELECT FROM pg_constraint
 # Match the columns used by installed workspace queries. Readiness inspects
 # PostgreSQL's catalog only, without scanning any workspace or financial rows.
 REQUIRED_COLUMNS = {
+    "execution_accounts": dict(wallet="text", lifetime="uuid", owner_ref="text", revision="bigint", policy="jsonb",
+                               paused="boolean", generation="bigint", stopped="boolean"),
+    "execution_intents": dict(id="uuid", wallet="text", draft="uuid", source_action="text", status="text",
+                              reserve="numeric(24,6)", approved="jsonb"),
+    "execution_events": dict(seq="bigint", wallet="text", intent="uuid", reference="text",
+                             booked_at="timestamp with time zone", evidence="jsonb"),
     "account_access": dict(operation="uuid", lifetime="uuid", wallet="text", actor="text", evidence="jsonb"),
     "read_policy": dict(singleton="boolean", revision="integer", caps="jsonb", traffic="jsonb", held="boolean"),
     "read_changes": dict(reference="uuid", revision="integer", evidence="jsonb"),
@@ -25,7 +31,7 @@ REQUIRED_COLUMNS = {
                                    observed_at="timestamp with time zone", evidence="jsonb"),
     "discovery_drafts": dict(id="uuid", revision="integer", address="text", name="text",
                              budget_usd="numeric(10,2)", entry_usd="numeric(10,2)",
-                             policy="text", updated_at="timestamp with time zone"),
+                             policy="text", sizing="jsonb", rules="jsonb", updated_at="timestamp with time zone"),
     "draft_receipts": dict(draft_id="uuid", revision="integer", reference="text", terms_id="text",
                            recorded_at="timestamp with time zone"),
     "discovery_settings": dict(singleton="boolean", period="text", revision="integer", preferences="jsonb"),
@@ -41,6 +47,11 @@ REQUIRED_COLUMNS = {
 
 # Keys used by workspace upserts, single-row lookups, replay ordering and deduplication.
 REQUIRED_KEYS = {
+    ("execution_accounts", ("wallet",)),
+    ("execution_intents", ("id",)),
+    ("execution_intents", ("draft","source_action","wallet")),
+    ("execution_events", ("seq",)),
+    ("execution_events", ("reference","wallet")),
     ("account_access", ("operation",)),
     ("read_policy", ("singleton",)),
     ("read_changes", ("reference",)),

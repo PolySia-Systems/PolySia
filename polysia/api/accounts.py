@@ -1,8 +1,8 @@
 """Private reads are denied unless the hosting application supplies a scoped peer."""
 from fastapi import APIRouter, HTTPException, Request
 
-from polysia import account_access as access
-from polysia.api.boundary import ERRORS, Operation, operation
+from polysia import account_access as access, execution
+from polysia.api.boundary import ERRORS, Operation, operation, problem
 from polysia.foundation import connect
 
 
@@ -18,9 +18,15 @@ def authorized(request):
 
 @router.get("/connections", **operation("connections", response_model=access.Directory))
 def connections(request: Request):
+    if getattr(request.app.state, "account_peer", None) is None:
+        return problem(403, "Private account reads are unavailable.", "account_unsupported")
     peer = authorized(request)
     with connect() as db:
-        return access.directory(peer, db)
+        directory = access.directory(peer, db)
+        if getattr(request.app.state, "execution_peer", None) is peer:
+            directory.exercises = [row.wallet for row in directory.accounts
+                                   if row.status=="readable" and not row.paused and peer.controls(row)]
+        return directory
 
 
 @router.post("/connection", **operation("changeConnection", "save", response_model=access.Access))
@@ -36,3 +42,34 @@ class Panel(access.Subject):
 def section(request: Request, body: Panel):
     subject = access.Subject(**body.model_dump(exclude={"section"}))
     return access.read(authorized(request), subject, body.section)
+
+
+def isolated(request, operation, body):
+    peer = authorized(request)
+    if getattr(request.app.state, "execution_peer", None) is not peer:
+        raise HTTPException(403)
+    try:
+        result = operation(peer,body)
+        subject = body if isinstance(body,access.Subject) else body.subject
+        with connect() as db:
+            execution.authority(db,peer,subject)
+        return result
+    except execution.Withheld as error:
+        return problem(409,str(error))
+    except (TimeoutError,ConnectionError):
+        return problem(503,"Check the original account before taking another action.",unknown=True)
+
+
+@router.post("/account-activity", **operation("accountActivity","private-read",response_model=execution.Activity))
+def activity(request: Request, body: access.Subject):
+    return isolated(request,lambda peer,subject:execution.inspect(peer,subject,activity=True),body)
+
+
+@router.post("/account-proposal", **operation("accountProposal","private-read",response_model=execution.ProposedOrder))
+def review(request: Request, body: execution.Exercise):
+    return isolated(request,execution.preview,body)
+
+
+@router.post("/account-command", **operation("accountCommand","save",response_model=execution.Activity))
+def command(request: Request, body: execution.Approval | execution.Intervention | execution.Recheck | execution.Cancel):
+    return isolated(request,execution.exercise,body)

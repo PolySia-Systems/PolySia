@@ -80,6 +80,7 @@ class ReleaseNotice(ReleaseRequest):
 
 
 class Notice(ReleaseNotice):
+    holds: list[Literal["shadow","execution"]]
     phase: Literal[*release_request.HOST_PHASES, "requested"]
 
 
@@ -127,14 +128,22 @@ def restriction(refresh: Literal["1"] = None):
                 checked_at=datetime.now(UTC).isoformat())
 
 
+def maintenance_holds():
+    with foundation.connect() as db:
+        return release_request.maintenance_holds(db)
+
+
 @operations.get("/api/release-status", **operation("releaseStatus", response_model=Notice | Unconfigured))
 def release_status():
-    return release_request.notice()
+    data = release_request.notice()
+    if data["phase"]=="unconfigured":
+        return data
+    return dict(data,holds=maintenance_holds() if data["phase"]=="staged" else [])
 
 
 @operations.post("/api/release-request", **operation("requestRelease", "save", response_model=AcceptedRequest))
 def request_release(body: ReleaseRequest):
-    return release_request.request(body.model_dump())
+    return release_request.request(body.model_dump(),check=maintenance_holds)
 
 
 @operations.post(
@@ -256,7 +265,7 @@ def application(*, installed=False, provider=None, assets_root=graphical.ROOT, s
     include(assets)
 
     async def isolated(request: Request):
-        if request.scope["endpoint"] not in (research.board, research.workspace):
+        if request.scope["endpoint"] not in (research.board, research.workspace, research.entry_example):
             raise Refusal(404)
 
     include(research.router, dependencies=[Depends(isolated if sample else providers)])

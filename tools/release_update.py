@@ -32,7 +32,9 @@ AGENT_FILES = ("ops.py", "workspace.py", "release_update.py")
 QUIET = """SELECT NOT EXISTS(SELECT FROM shadow_runs WHERE state->>'supervised' = 'true'
 OR state->>'pending' IS NOT NULL OR state->>'poll_token' IS NOT NULL)
 AND NOT EXISTS(SELECT FROM shadow_shared_accounts WHERE state->>'pending' IS NOT NULL
-OR state->>'supervised' = 'true' OR state->>'poll_token' IS NOT NULL)"""
+OR state->>'supervised' = 'true' OR state->>'poll_token' IS NOT NULL)
+AND NOT EXISTS(SELECT FROM execution_accounts WHERE NOT stopped)
+AND NOT EXISTS(SELECT FROM execution_intents WHERE status NOT IN ('closed','withheld'))"""
 
 
 class UpdateError(Exception):
@@ -313,7 +315,7 @@ WantedBy=multi-user.target
         self.publish(dict(job,phase="rolling_back" if rollback else "applying",detail=""))
         if self.compose(old,"exec","-T","--user","nobody","db","psql","-XqAt","-v","ON_ERROR_STOP=1",
                         "-d","polysia","-c",QUIET) != "t":
-            raise UpdateError("Pause active supervision and resolve pending Shadow work before retrying.")
+            raise UpdateError("Pause supervision, stop isolated execution and reconcile pending orders and settlements before retrying.")
         # The workspace is offline during the second check, which fences API and worker writes.
         write_json(self.state/"workspace-hold.json", {"id":job["id"]}, 0o644)
         self.compose(old,"stop",*reversed(SERVICES))

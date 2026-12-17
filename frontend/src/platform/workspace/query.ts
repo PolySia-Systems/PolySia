@@ -136,9 +136,6 @@ function checkSnapshot(client: QueryClient, data: ResearchWorkspace, previous?: 
   ) {
     throw new ReadError("Workspace identities, evidence or revisions could not be verified.")
   }
-  if (!validZone(data.preferences.time_zone)) {
-    throw new ReadError("The saved time zone is unavailable in this browser.")
-  }
   checkEvidence(client, data, previous)
   return data
 }
@@ -221,4 +218,14 @@ export function publishDraft(client: QueryClient, draft: Stored) {
     drafts: [draft, ...current.drafts.filter((d) => d.id !== draft.id)],
   }))
   return data.drafts.find((d) => d.id === draft.id)
+}
+
+export function displayPreferences({ period, preferences }: ResearchWorkspace) {
+  const supported = validZone(preferences.time_zone)
+  return {
+    period,
+    appearance: preferences.appearance,
+    zone: supported ? preferences.time_zone : "UTC",
+    unsupportedZone: supported ? undefined : preferences.time_zone,
+  }
 }

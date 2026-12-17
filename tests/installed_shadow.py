@@ -131,6 +131,11 @@ def settlement_evidence():
     assert actual["observation_coverage"]["public_polls"]["incomplete_pages"] == 1
 
 
+def partner(index):
+    """Two public identities that share the usual abbreviated address."""
+    return "0x" + "e030"*4 + ("e03" + str(index))*2 + "e030"*4
+
+
 def shared_evidence():
     """Distinct wallets deliver the same source ID in two independent accounts."""
     from uuid import UUID
@@ -145,7 +150,7 @@ def shared_evidence():
     members = []
     feed = {}
     for n in range(2):
-        leader = "0x" + ("e03" + str(n)) * 10
+        leader = partner(n)
         key = f"78f23215-80e1-4ad3-9bc5-b17b5d99460{n}"
         save_selection(dict(name="Partner", address=leader))
         save_draft(dict(id=key, revision=0, address=leader, name="Partner", budget_usd="10.00",
@@ -228,6 +233,17 @@ def partial_evidence():
     assert Decimal(state["cash_usd"]) == Decimal("8.030500")
     assert Decimal(state["fees_usd"]) == Decimal("0.019500")
 
+    # Two equal approvals compete for one book. Their fills cannot be interchanged.
+    comparison = UUID("9a0a9c11-30ba-426f-8fd9-2424b6c50006")
+    event["price"] = event["book"]["ask"] = "0.50"
+    event["book"]["ask_size"] = "12"
+    reviewed(joint_shadow.create, comparison, members, "10.00", CLOCK, [event])
+    for step in ("approved", "matched", "approved", "matched"):
+        assert joint_shadow.advance(comparison) == step
+    result = joint_shadow.report(comparison)
+    assert [Decimal(result["state"]["members"][key]["lots"]["8090"]["shares"])
+            for key, _ in members] == [Decimal("9.90"), Decimal("2.10")]
+
 
 def fractional_exposure():
     """A repeating cost proportion backed by real IOC receipts and a partial sale."""
@@ -240,7 +256,7 @@ def fractional_exposure():
         raise RuntimeError("Require isolated nontrading QA.")
     account = UUID("9a0a9c11-30ba-426f-8fd9-2424b6c50004")
     members = [(f"78f23215-80e1-4ad3-9bc5-b17b5d99460{n}", 1) for n in range(2)]
-    leader = "0x" + "e030" * 10
+    leader = partner(0)
     buy = trade(10, "BUY", leader, CLOCK + 1000, "3.01", "8080")
     buy.update(price="0.3333", event_id="47010")
     buy["book"].update(ask="0.3333", tick="0.0001")
@@ -262,7 +278,7 @@ def terminal_history(members):
     if not database_enabled("POLYSIA_SHADOW_TEST_DB"):
         raise RuntimeError("Require isolated nontrading QA.")
     account = UUID("9a0a9c11-30ba-426f-8fd9-2424b6c50005")
-    first, second = ("0x" + ("e03" + str(n)) * 10 for n in range(2))
+    first, second = (partner(n) for n in range(2))
     feed = {}
 
     async def read(cfg, *_):
@@ -292,3 +308,131 @@ def terminal_history(members):
     rows = joint_shadow.report(account)["state"]["journal"]
     assert [r["financial_effect"] for r in rows if r["financial_effect"] != "none"] == [
         "reserve", "match", "reserve", "match", "resolve", "return", "return", "dispute"]
+
+
+def controlled():
+    """Exercise the saved, matched late-window revision. Fixture inputs never ship."""
+    from polysia import execution, web
+    from tests.installed_research import PublicObservations
+    from tests.test_execution import Receiver, prepare, observation
+    if not database_enabled("POLYSIA_TEST_DATABASE") or not foundation.status()["ready"]:
+        raise RuntimeError("Requires the verified disposable installation.")
+    with foundation.connect() as db:
+        records = db.execute("""SELECT d.id::text, s.request->'events'->0,
+            s.id::text, s.config->>'snapshot_sha256', s.state->'journal'->0->>'intent_id'
+            FROM discovery_drafts d JOIN shadow_shared_accounts s ON s.config->'members' ? d.id::text
+            WHERE d.name='Interval · Percentage of trader shares'
+              AND s.state->'journal'->1->>'kind'='matched'
+              AND s.state->'journal'->1->>'member'=d.id::text""").fetchall()
+        [(key,signal,account,snapshot,intent)] = records
+        draft,receipt = execution.draft_terms(db,key)
+    assert draft["revision"]==1 and signal["market"]["revision"]=="7810021"
+    peer = Receiver()
+    subject = prepare(peer,[dict(id=key,terms_id=receipt)],asset=signal["asset"],host=True,exposure="4.00",
+                      rights=["increase","cancel","reduce","reconcile"],turnover="10.00")
+    assert subject.wallet==peer.accounts[0].wallet
+    now = signal["received_ms"]
+    peer.venue = observation(peer,draft["address"],signal=signal,
+        shadow=dict(account=account,snapshot=snapshot,intent=intent),
+        book=dict(signal["book"],ask_size="2"),earliest_ms=now,latest_ms=now+5,
+        expires_ms=now+5000,route_expires_ms=now+30000)
+    queued = peer.venue.model_copy(deep=True)
+    queued.signal.id = "prior-buy"
+    queued.shadow = None
+    execution.reserve(peer,subject,key,queued)
+    peer.lost = True
+    original = peer.readback
+    checks = iter(range(1,8))
+    def readback(account,identity):
+        step = next(checks)
+        reply = original(account,identity)
+        if step in (5,7):
+            reply["terminal"] = True
+            reply["fills"][0].update(state="confirmed",balance_verified=True)
+            peer.owned = "2" if step==5 else "1"
+            peer.serial += 1
+        if step==7:
+            peer.cash = "4.475010"
+        if step==5:
+            peer.cash = "3.99"
+            peer.debits = [dict(venue_order=reply["venue_order"],trade=reply["fills"][0]["trade"],amount="1.010000")]
+            when = now+1000
+            book = dict(signal["book"],minimum="1",bid_size="1",source_ms=when,received_ms=when+5)
+            sale = dict(signal,id="subsequent-sale",side="SELL",shares="2",price="0.49",
+                        source_ms=when,received_ms=when+5,book=book)
+            peer.venue = observation(peer,draft["address"],signal=sale,book=book,
+                earliest_ms=when+10,latest_ms=when+15,cash_min="0",
+                expires_ms=when+5000,route_expires_ms=when+30000)
+        return dict(reply,complete=step!=2)
+    peer.readback = readback
+    app = web.application(provider=PublicObservations)
+    app.state.execution_peer = app.state.account_peer = peer
+    return app
+
+
+def verify_execution():
+    from decimal import Decimal
+    if not database_enabled("POLYSIA_TEST_DATABASE"):
+        raise RuntimeError("Require isolated QA")
+    with foundation.connect() as db:
+        [(wallet,identity,approved,reserve,revision,paused,stopped,original)] = db.execute("""
+            SELECT i.wallet,i.id,i.approved,i.reserve,a.revision,a.paused,a.stopped,s.state->'journal'->1
+            FROM execution_intents i JOIN execution_accounts a USING(wallet)
+            JOIN shadow_shared_accounts s ON s.config->'members' ? i.draft::text
+            WHERE i.approved->'terms'->>'name'='Interval · Percentage of trader shares'
+              AND s.state->'journal'->1->>'member'=i.draft::text AND i.source_action='buy' AND i.approved->'venue' ? 'shadow'
+            """).fetchall()
+        assert (reserve,revision,paused,stopped)==(0,3,True,True)
+        assert original["order"]["size"]==approved["order"]["size"]=="5.50"
+        assert original["gross_usd"] and Decimal(original["gross_usd"])+Decimal(original["fee_usd"])==Decimal("2.7775")
+        events = [r[0] for r in db.execute("SELECT evidence FROM execution_events WHERE wallet=%s ORDER BY seq",(wallet,))]
+        assert [event["kind"] for event in events]==[
+            "provision","approved","withheld","approved","dispatch","native","control","fill","order","reconcile",
+            "conflict","resolution","reconcile","reconcile","settled","order","reconcile",
+            "approved","dispatch","native","fill","order","reconcile","control","settled","order","reconcile"]
+        assert (events[0]["maximum"], events[0]["account_usd"])==("4.60","4.00")
+        assert len({e["operation"] for e in events if e["kind"]=="reconcile"})==6
+        assert events[5]["cancelled"] and events[19]["cancelled"]
+        assert events[2]["reason"]=="Cancelled before dispatch"
+        buy,sale = [e for e in events if e["kind"]=="settled"]
+        assert (buy["side"],sale["side"])==("BUY","SELL")
+        assert Decimal(buy["cost"])==Decimal("1.010000") and Decimal(buy["fee"])==Decimal("0.01")
+        assert Decimal(buy["quantity"])-Decimal(sale["quantity"])==1
+        assert Decimal(sale["cost"])+Decimal(sale["fee"])==Decimal("0.49")
+        assert approved["source_action"]==original["source_id"] and str(identity)==approved["order"]["id"]
+        from copy import deepcopy
+        from polysia.execution_report import traces
+        from polysia.execution import usage
+        _,fills = usage(db,wallet)
+        def traces_for(a):
+            return traces(db,wallet,[(str(identity),a,"closed")],fills)[str(identity)]
+        original_trace = traces_for(approved)
+        assert original_trace.comparison.matched=="5.50" and original_trace.depth=="2"
+        assert original_trace.comparison.depth=="11" and original_trace.attempts==1
+        codes = set(original_trace.comparison.difference_codes)
+        assert {"capital","currency","fees","depth_differs"} <= codes
+        assert not codes.intersection({"book_differs","target_differs","unverified_result"})
+        assert [link.change for link in original_trace.corrections]==["resolution"]
+        unlinked = deepcopy(approved)
+        del unlinked["venue"]["shadow"]
+        absent = traces_for(unlinked)
+        assert absent.comparison is None and not absent.reference_missing
+        for field in ("revision","source","intent","account"):
+            bad = deepcopy(approved)
+            if field=="revision":
+                bad["revision"] += 1
+            if field=="source":
+                bad["venue"]["signal"]["id"]="other"
+            if field=="intent":
+                bad["venue"]["shadow"]["intent"]=str(identity)
+            if field=="account":
+                bad["venue"]["shadow"]["account"]="invalid"
+            broken = traces_for(bad)
+            assert broken.reference_missing and broken.comparison is None
+        assert traces_for(approved)==original_trace
+        assert db.execute("SELECT count(*),sum(reserve) FROM execution_intents WHERE wallet=%s",(wallet,)).fetchone()==(3,0)
+
+
+if __name__ == "__main__":
+    from polysia import server
+    server.launch("tests.installed_shadow:controlled")

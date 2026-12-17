@@ -7,7 +7,7 @@ import {
 } from "@/platform/workspace/query"
 import { useRecord } from "@/platform/workspace/use-record"
 import { saveOptions, type Options } from "../data/options"
-import { amounts } from "@/domain/strategy"
+import { assessAmounts } from "@/domain/strategy"
 function options({ period, revision, preferences }: ResearchWorkspace | Options) {
   return { period, revision, ...preferences }
 }
@@ -24,11 +24,13 @@ export function useDefaults() {
     async (value) => options(publishPreferences(client, await saveOptions(settings(value)))),
     options
   )
-  const normalized = amounts(editor.input)
+  const amounts = assessAmounts(editor.input)
+  const normalized = amounts.plan
   const zone = validZone(editor.input.time_zone)
   return {
     ...editor,
     zone,
+    amounts,
     valid: !!normalized && zone,
     update: (fields: Partial<Defaults>) => editor.change({ ...editor.input, ...fields }),
     submit: () =>
