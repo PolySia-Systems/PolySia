@@ -141,5 +141,11 @@ class Metered(httpx.AsyncBaseTransport):
                     await asyncio.sleep(uniform(.1, .3))
         except TimeoutError:
             raise refused("read_wait_expired" if waiting else "timeout") from None
+        except asyncio.CancelledError:
+            # Only the caller knows whether this cancellation was its own deadline.
+            producer = read_limits.acquisition.get()
+            if producer and waiting:
+                producer.wait_cancelled = True
+            raise
         except STORAGE:
             raise refused("database_unavailable") from None

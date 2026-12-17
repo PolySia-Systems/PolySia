@@ -215,8 +215,12 @@ def _read(key, operation, source, provider, observation):
         invalidate()
         raise WorkspaceError(Failure.INCOMPATIBLE, "The provider response is incompatible with the expected public data contract.") from error
     except (TimeoutError, PolymarketError) as error:
+        timed_out = isinstance(error,TimeoutError) or isinstance(error.__cause__,TimeoutError)
+        producer = read_limits.acquisition.get()
         with _lock:
-            raise unavailable("timeout" if isinstance(error,TimeoutError) else "provider_unavailable")
+            if timed_out and producer and producer.wait_cancelled:
+                raise unavailable("read_wait_expired")
+            raise unavailable("timeout" if timed_out else "provider_unavailable")
     finally:
         with _lock:
             if _latest_read.get(key) is token:

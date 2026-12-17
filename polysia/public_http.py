@@ -71,7 +71,9 @@ async def read_json(client, url, params, limit):
                 parse_constant=nonfinite,
                 object_pairs_hook=unique_pairs,
             )
-    except TimeoutError, httpx.HTTPError:
+    except TimeoutError as error:
+        raise TransportError("Public read failed") from error
+    except httpx.HTTPError:
         raise TransportError("Public read failed") from None
     except ValueError, RecursionError, WorkspaceError:
         raise UnexpectedResponseError("Invalid public document") from None

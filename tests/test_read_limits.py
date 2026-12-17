@@ -289,6 +289,47 @@ class Limits(TestCase):
             route = traffic["routes"]["data"]
             self.assertEqual((route["total_starts"],route["total_outcomes"],route.get("timeouts",0)),(2,1,0))
 
+    def test_resource_deadline_distinguishes_queue_from_provider_failure(self):
+        from polysia import diagnostics, perps
+        from polysia.errors import WorkspaceError
+
+        for group in ("perps","restriction"):
+            sent, events = [], []
+            def receive(request):
+                sent.append(request)
+                return httpx.Response(200 if len(sent)==1 else 500,
+                    json=dict(country="FI",blocked=False,ip="192.0.2.1"))
+            async def fetch(_):
+                meter = Metered(httpx.MockTransport(receive),group,public_http.retry_delay)
+                if group=="restriction":
+                    return await public_http.restriction(None,transport=meter)
+                provider = perps.PublicPerps(meter)
+                async with provider.client:
+                    with perps.current.set(provider):
+                        return await perps.public_info({},path="leaderboard")
+            def read():
+                return discovery_data.public_read((group,str(uuid4())),fetch,provider=group)
+            def refused(reason, count):
+                events.clear()
+                with patch.object(diagnostics,"_enqueue",events.append), self.assertRaises(WorkspaceError) as failure:
+                    read()
+                self.assertEqual(len(sent),count)
+                self.assertEqual(failure.exception.reason,reason)
+                self.assertEqual([(e["scope"],e["reason"]) for e in events],
+                                 [("public_acquisition",reason),("public_read",reason)])
+            with self.subTest(group=group):
+                self.assertEqual(limits.admit(group,group,False),0)
+                limits.finish(group,429,60000)
+                with patch.object(limits,"SEND_MS",200), patch.object(public_http,"DEADLINE",.2):
+                    refused("read_wait_expired",0)
+                with limits.locked(write=True) as (db,_,_,_,traffic,_,now):
+                    self.assertFalse(traffic["active"] or traffic["waiting"])
+                    traffic["routes"][group]["retry_at_ms"] = now-1
+                    limits.update(db,traffic)
+                self.assertFalse(read()["blocked"])
+                self.assertEqual(len(sent),1)
+                refused("provider_unavailable",2)
+
     def test_expired_unresolved_survives_traffic_and_requires_shutdown(self):
         from polysia import read_recovery
         self.assertEqual(limits.admit("cool","book",False),0)

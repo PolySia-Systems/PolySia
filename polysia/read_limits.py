@@ -233,6 +233,7 @@ class Acquisition:
         self.received = False
         self.verified = False
         self.failure = None
+        self.wait_cancelled = False
 
     def outcome(self):
         if not self.verified:
