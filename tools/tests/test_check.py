@@ -22,6 +22,27 @@ class FocusedFeedback(unittest.TestCase):
         self.assertTrue(any("tests/host/required-host.js" in c for c in commands))
         self.assertIn("unknown, shared or removed input", pending)
 
+    def test_local_coverage_is_per_owner_and_package_suites_use_their_own_commands(self):
+        local = "tests/test_wallet_positions.py"
+        with patch.object(check, "python_graph", return_value=check.python_graph()):
+            for path in ("tests/installed_shadow.py", "tests/recovery_fixture.py", "polysia/api/export.py"):
+                alone, _, due = check.select({path})
+                self.assertEqual(alone, [])
+                self.assertIn(check.INCOMPLETE, due)
+                self.assertTrue(any(path in note for note in due))
+                for order in ((local, path), (path, local)):
+                    mixed, _, still_due = check.select(dict.fromkeys(order).keys())
+                    self.assertEqual(mixed, [("root", *check.PYTHON, "tests", Path(local).name)])
+                    self.assertEqual(due, still_due)
+        architecture = "frontend/tests/architecture.mjs"
+        contracts = "frontend/tests/contracts.mjs"
+        for edits, suites in (({architecture}, {"architecture"}), ({contracts}, {"verify-contracts"}),
+                              ({architecture, contracts}, {"architecture", "verify-contracts"})):
+            commands, _, due = check.select(edits)
+            self.assertFalse(due)
+            self.assertEqual(commands[0][-1], "contracts")
+            self.assertCountEqual([c[-1] for c in commands[1:]], suites)
+
     def test_mixed_edits_keep_both_fixtures_and_never_schedule_installed_work(self):
         component, edit, discovery, research, shadow, execution = (
             "frontend/tests/" + name + ".spec.ts" for name in

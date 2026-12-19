@@ -164,4 +164,10 @@ def check(directory, selected=()):
 
 
 if __name__ == "__main__":
-    sys.exit(0 if check(Path(sys.argv[1]), sys.argv[2:]) else 1)
+    try:
+        sys.exit(0 if check(Path(sys.argv[1]), sys.argv[2:]) else 1)
+    finally:
+        # Drain the asynchronous stderr writer like the service, without importing
+        # product dependencies in host-only or detached discovery.
+        if diagnostics := sys.modules.get("polysia.diagnostics"):
+            diagnostics.flush_before_exit(())

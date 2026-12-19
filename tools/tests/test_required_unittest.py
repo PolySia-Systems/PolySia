@@ -140,6 +140,14 @@ class RequiredUnittest(unittest.TestCase):
             other.write_text(good, encoding="utf-8")
             self.run_directory(directory, 0, "Ran 2 tests", "test_ok.py", "test_guard.py")
 
+    def test_loaded_diagnostics_drain_on_exit_without_hiding_failure(self):
+        for body, expected in (("pass", 0), ("self.fail()", 1)):
+            self.run_module(
+                "import sys, types\n"
+                "def drain(providers): print('drained', file=sys.stderr)\n"
+                "sys.modules['polysia.diagnostics'] = types.SimpleNamespace(flush_before_exit=drain)\n"
+                "class Page(unittest.TestCase):\n def test_position(self): " + body, expected, "drained")
+
     def test_explicit_cases_and_generated_inputs(self):
         for inputs in ("('fee', 'tax')", "('fee', 'fee')"):
             case = ("class Helper:\n def testable(self): return False\n testable = lambda self: True\n"

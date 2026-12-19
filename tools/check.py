@@ -14,6 +14,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 UI = ROOT / "frontend"
+INCOMPLETE = "unknown, shared or removed input"
 PYTHON = (sys.executable, "-B", "-m", "tests.required_unittest")
 NPM = "npm.cmd" if os.name == "nt" else "npm"
 
@@ -115,21 +116,25 @@ def select(edits):
         edges, installed = python_graph()
         impact = affected(edges, py)
         consumers |= impact - py
+        cases = {p for p in impact if Path(p).parent.as_posix() in ("tests", "tools/tests")
+                 and re.fullmatch(r"test\w*\.py", Path(p).name)}
+        local = cases - installed
+        if impact & installed:
+            pending.add("installed Python fixtures")
+        # A local test for one owner cannot cover an unrelated fixture or entry point.
+        for path in sorted(py):
+            if not (affected(edges, {path}) & local):
+                target = "verified target" if path in installed else "full qualification"
+                pending.add(f"no local Python suite for {path} ({target})")
+                pending.add(INCOMPLETE)
+            if path.endswith("/__init__.py") or path.startswith("tests/required_"):
+                other.add(path)
+        direct = py.union(*(edges[p] for p in py))
         for folder in ("tests", "tools/tests"):
-            cases = sorted(p for p in impact if Path(p).parent.as_posix() == folder
-                           and re.fullmatch(r"test\w*\.py", Path(p).name))
-            local = [Path(p).name for p in cases if p not in installed]
-            if local:
-                direct = [name for name in local if any(
-                    f"{folder}/{name}" in edges[p] or p == f"{folder}/{name}" for p in py)]
-                for group in (direct, sorted(set(local) - set(direct))):
-                    if group:
-                        commands.append(("root", *PYTHON, folder, *group))
-            if set(cases) & installed:
-                pending.add("installed Python fixtures")
-        if not any(c[:1 + len(PYTHON)] == ("root", *PYTHON) for c in commands) or any(
-                p.endswith("/__init__.py") or p.startswith("tests/required_") for p in py):
-            other |= py
+            for group in (local & direct, local - direct):
+                modules = sorted(Path(p).name for p in group if Path(p).parent.as_posix() == folder)
+                if modules:
+                    commands.append(("root", *PYTHON, folder, *modules))
     if ui:
         edges = browser_graph()
         impact = affected(edges, ui)
@@ -162,6 +167,17 @@ def select(edits):
             commands.append(("frontend", NPM, "run", "build"))
         if browser and not uncovered:
             commands.append((*required, "selected", *browser))
+    # Resolve standalone Node suites from the package command that actually runs them.
+    if any(p.startswith("frontend/tests/") and p.endswith(".mjs") for p in other):
+        scripts = json.loads((UI / "package.json").read_text())["scripts"]
+        for name, script in scripts.items():
+            for suite in re.findall(r"\bnode --test (tests/[\w.-]+\.mjs)\b", script):
+                path = "frontend/" + suite
+                if path in other:
+                    other.remove(path)
+                    if not any(c[-1] in ("build", "contracts") for c in commands):
+                        commands.append(("frontend", NPM, "run", "contracts"))
+                    commands.append(("frontend", NPM, "run", name))
     if any(p.startswith(("contracts/", "frontend/generator/")) for p in other):
         commands += [("frontend", NPM, "run", task) for task in ("typecheck", "verify-contracts", "architecture")]
     if any(p.startswith(("frontend/tests/", "frontend/playwright.")) for p in other | ui
@@ -169,7 +185,7 @@ def select(edits):
         commands.append(("frontend", "node", "--test", "tests/required.mjs"))
         other |= ui
     if other or any(not (ROOT / p).is_file() for p in edits):
-        pending.add("unknown, shared or removed input")
+        pending.add(INCOMPLETE)
         commands.extend([("root", "node", "tests/host/required-host.js"), ("root", *PYTHON, "tools/tests")])
     return list(dict.fromkeys(commands)), consumers, pending
 
@@ -232,7 +248,7 @@ def check(preview):
     if snapshot() != before:
         raise ValueError("Inputs changed during execution")
     record.unlink()
-    if "unknown, shared or removed input" in pending:
+    if INCOMPLETE in pending:
         raise ValueError("Impact exceeds safe local coverage")
     print("Partial diagnostics passed. Full Repository check remains required.")
     return 0

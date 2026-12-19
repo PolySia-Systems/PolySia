@@ -3,9 +3,9 @@ import { resolve } from "node:path"
 
 let script: string
 
-test.beforeAll(async ({}, info) => {
+test.beforeAll(async () => {
   const { build } = await import("vite")
-  const outDir = info.outputPath("controls")
+  const outDir = test.info().outputPath("controls")
   await build({
     logLevel: "error",
     publicDir: false,
