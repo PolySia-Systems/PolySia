@@ -20,12 +20,6 @@ import workspace
 
 SHA = r"[a-f0-9]{40}"
 IMAGE = r"sha256:[a-f0-9]{64}"
-COMPATIBLE = ("compose.yaml", "deploy/001-owner.sql", "polysia/foundation.py",
-              "polysia/initialize.py", "polysia/research.py", "polysia/projections.py", "polysia/pricing.py",
-              "polysia/public_identity.py", "polysia/discovery_schema.py", "polysia/shadow_store.py", "polysia/joint_shadow.py",
-              "polysia/shadow_evidence.py",
-              "polysia/watch_accounts.py", "polysia/storage_schema.py", "polysia/strategy_policy.py",
-              "polysia/backup_contract.py")
 SERVICES = ("app", "shadow-worker")
 AGENT_FILES = ("ops.py", "workspace.py", "release_update.py")
 # Only read control flags. An operator must resolve in-flight work before changing code.
@@ -80,10 +74,10 @@ def write_json(path, data, mode):
 
 class Installation:
     def __init__(self, project, port):
-        check(re.fullmatch(r"polysia-[a-z0-9-]{1,30}", project) and 1 <= port <= 65535,
+        check(re.fullmatch(r"polysia-[a-z0-9-]{1,30}|" + workspace.RESTORED, project) and 1 <= port <= 65535,
               "Invalid installation name or loopback port.")
         self.project, self.port = project, port
-        self.root = Path("/opt") / project
+        self.root = workspace.INSTALLATIONS / project
         check(self.root.is_dir() and self.root.resolve() == self.root, "Missing installation root.")
         self.control = self.root / "maintenance"
         self.control.mkdir(mode=0o700, exist_ok=True)
@@ -159,7 +153,7 @@ class Installation:
         return tag, hashlib.sha256(identity.encode()).hexdigest()
 
     def compatible(self, old, target):
-        check(all((old/f).read_bytes() == (target/f).read_bytes() for f in COMPATIBLE),
+        check(workspace.same_storage(old, target),
               "Staged updates require matching deployment and storage definitions.")
 
     def verify_job(self, job):

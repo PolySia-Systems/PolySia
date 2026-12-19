@@ -15,6 +15,14 @@ import tempfile
 from ops import ROOT, InstallError, compose
 
 
+INSTALLATIONS = Path("/opt")
+RESTORED = r"polysia-r-[a-f0-9]{30}"
+COMPATIBLE = ("compose.yaml", "deploy/001-owner.sql", "polysia/foundation.py",
+              "polysia/initialize.py", "polysia/research.py", "polysia/projections.py", "polysia/pricing.py",
+              "polysia/public_identity.py", "polysia/discovery_schema.py", "polysia/shadow_store.py", "polysia/joint_shadow.py",
+              "polysia/shadow_evidence.py",
+              "polysia/watch_accounts.py", "polysia/storage_schema.py", "polysia/strategy_policy.py",
+              "polysia/backup_contract.py")
 PREFIX = "com.docker.compose."
 VOLUMES = {"database", "socket", "update-state", "update-inbox"}
 IMAGE = r"sha256:[0-9a-f]{64}"
@@ -78,18 +86,34 @@ def postgres_major(release):
     return int(versions[0])
 
 
+def restore_installation():
+    """Only an empty project at its own selected immutable release can be acquired."""
+    base = ROOT.parent.parent
+    selected = base / "current"
+    require(re.fullmatch(RESTORED, base.name) and base.parent == INSTALLATIONS
+            and ROOT.parent.name == "releases" and re.fullmatch(REVISION, ROOT.name)
+            and selected.is_symlink() and selected.resolve() == ROOT
+            and (ROOT / "polysia/release.txt").read_text().strip() == ROOT.name
+            and base.stat().st_uid == 0 and not base.stat().st_mode & 0o022,
+            "Expected a new protected recovery installation at its selected release.")
+    return base.name
+
+
+def same_storage(old, target):
+    return all((old / f).read_bytes() == (target / f).read_bytes() for f in COMPATIBLE)
+
+
 def compatible_checkout(project, directory, release):
     if directory == release:
         return
     # The supported updater replaces only app and worker. The original DB
     # container retains its init-script bind and its original checkout label.
-    from release_update import COMPATIBLE
-    base = Path("/opt") / project
+    base = INSTALLATIONS / project
     require(release.parent == directory.parent == base / "releases"
             and re.fullmatch(REVISION, directory.name)
             and (base / "current").resolve() == release
             and (directory / "polysia/release.txt").read_text().strip() == directory.name
-            and all((directory / f).read_bytes() == (release / f).read_bytes() for f in COMPATIBLE),
+            and same_storage(directory, release),
             "The service belongs to another installation.")
 
 
@@ -233,7 +257,7 @@ def preflight(project, action, port=None):
     local_docker()
     revision = (ROOT / "polysia/release.txt").read_text(encoding="ascii").strip()
     require(re.fullmatch(REVISION, revision), "Use a trusted Git archive of the qualified commit.")
-    base = Path("/opt") / project
+    base = INSTALLATIONS / project
     if ROOT.parent == base / "releases" and (base / "current").is_symlink():
         require((base / "current").resolve() == ROOT, "Use the currently selected release.")
     port = port or os.getenv("POLYSIA_PORT", "18765")

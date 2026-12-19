@@ -14,7 +14,7 @@ from threading import Timer
 from uuid import uuid4
 
 from ops import ROOT, InstallError, phase, progress, terminal
-from workspace import claim, one_off, preflight
+from workspace import claim, one_off, preflight, restore_installation
 
 
 sys.path.insert(0, str(ROOT))
@@ -136,11 +136,11 @@ def backup(project, path, view=None):
     return dict(backup=str(path), sha256=checksum, bytes=size, source=project)
 
 
-def restore(path, expected, view=None):
-    return restore_with_identity(path, expected, view)[0]
+def restore(path, expected, view=None, *, installation=False):
+    return restore_with_identity(path, expected, view, installation=installation)[0]
 
 
-def restore_with_identity(path, expected, view=None):
+def restore_with_identity(path, expected, view=None, *, installation=False):
     """Keep the acquired resource identity separate from the public receipt."""
     path = private_path(path)
     if not re.fullmatch(r"[a-fA-F0-9]{64}", expected):
@@ -155,7 +155,7 @@ def restore_with_identity(path, expected, view=None):
             if stream.readline(len(HEADER) + 1) != HEADER or digest(stream) != expected.lower():
                 raise ValueError("Backup integrity check failed. Retrieve the verified owner copy and original receipt.")
         stream.seek(0)
-        project = "polysia-r-" + uuid4().hex[:30]
+        project = restore_installation() if installation else "polysia-r-" + uuid4().hex[:30]
         if view:
             view.project = project
         identity = restore_project(project, stream, expected.lower(), view)
@@ -198,6 +198,8 @@ def main():
                       help="Existing running source Compose project (defaults to POLYSIA_PROJECT or polysia-dev).")
     recover = commands.add_parser("restore", help="Restore an owner-created backup into a generated project.")
     recover.add_argument("archive", type=Path)
+    recover.add_argument("--installation", action="store_true",
+                         help="Use this fresh recovery installation’s selected archive. Existing resources are refused.")
     recover.add_argument("--sha256", required=True, help="Original SHA-256 from the protected receipt.")
     args = parser.parse_args()
     if sys.platform != "linux":
@@ -215,7 +217,7 @@ def main():
             view.report("Backup written", "Keep the archive and its original receipt in protected storage.",
                         [("Bytes", str(result["bytes"])), ("SHA-256", result["sha256"])], stream=sys.stderr)
     else:
-        result = restore(args.archive, args.sha256, view)
+        result = restore(args.archive, args.sha256, view, installation=args.installation)
         if view:
             view.report("Database restored", "Inspect recovered obligations before starting the workspace.",
                         [("Services", "PostgreSQL only"), ("Entries", "Paused / no supervisors")], stream=sys.stderr)

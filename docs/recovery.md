@@ -40,6 +40,8 @@ Recover owner SSH access and the matching trusted checkout separately. Use a sup
 python3 tools/maintenance.py restore "$HOME/polysia-backups/workspace-001.dump" --sha256 "$ORIGINAL_SHA256"
 ```
 
+For a replacement that will receive staged updates, first generate a fresh project name with `python3 -c 'import secrets; print("polysia-r-" + secrets.token_hex(15))'`. As the authorized operator, prepare the matching trusted archive in the root-controlled `/opt/<project>/releases/<revision>` and select it with `/opt/<project>/current`. Run the same restore command there with `--installation`. The database keeps this checkout’s initialization mount during later compatible application updates. A default randomly named clone stays bound to its original checkout. Never relabel a running clone or move its volumes to enable updates.
+
 Keep the generated `project` from the receipt. Restore accepts no existing target and starts only PostgreSQL. The unprivileged database owner restores into new database and socket volumes.
 
 - One transaction commits data, interlocks and a fresh workspace UUID. Read new control versions for each run or shared account. Versions from another restore of the same archive cannot authorize changes.
