@@ -45,6 +45,7 @@ def period_amount(amount):
 @dataclass
 class Holding:
     units: Decimal = Decimal(0)
+    acquired: Decimal = Decimal(0)
     purchase_cost: Decimal = Decimal(0)
     fees: Decimal = Decimal(0)
     receivable: Decimal = Decimal(0)
@@ -100,7 +101,13 @@ class Ledger:
             if side == "BUY":
                 if gross + fee > reserve:
                     raise ValueError("Purchase exceeds reservation")
+                if holding.settlement != "unresolved":
+                    raise ValueError("Purchase after terminal settlement")
+                if not holding.units:
+                    # Reopening starts a new lot. Cumulative flows and fees remain on the ledger.
+                    holding.purchase_cost = holding.acquired = Decimal(0)
                 self.buys += gross
+                holding.acquired += units
                 holding.purchase_cost += gross + fee
                 holding.units += units
             else:

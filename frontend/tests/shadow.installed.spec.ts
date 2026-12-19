@@ -3840,6 +3840,14 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
     if (mode === cases[0][0]) await choose("Holding policy", "Exit on a later sale")
     await button("Entry rules and protection").click()
     await button("Customize this draft").click()
+    const reopen = mode === "1:1 share target"
+    if (reopen) {
+      await button("Which buys to copy").click()
+      await choose("Repeat buys", "Allow repeat buys")
+      await button("Reduce exposure").click()
+      await page.getByLabel("Stop loss · %", { exact: true }).fill("10")
+      await page.getByLabel("Sell floor · USD/share", { exact: true }).fill("0.35")
+    }
     await choose("Entry timing", "Late · last 20%")
     await expect(page.getByText(/^60 seconds · /)).toBeVisible()
     if (mode === cases[0][0]) {
@@ -3929,18 +3937,34 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
         received_ms: at + 5,
       },
     }
-    await page.locator("textarea").fill(JSON.stringify([buy]))
+    const later = (id: string, time: number, bid: string) => ({
+      ...buy,
+      id,
+      source_ms: time,
+      received_ms: time + 5,
+      book: { ...buy.book, bid, source_ms: time, received_ms: time + 5 },
+    })
+    const events = reopen
+      ? [
+          buy,
+          { ...later("stop", at + 100, "0.44"), side: "TICK" },
+          { ...later("reopen", at + 200, "0.49"), shares: "6" },
+        ]
+      : [buy]
+    await page.locator("textarea").fill(JSON.stringify(events))
     await button("Review shared simulation").click()
     const started = page.waitForResponse((r) => r.url().endsWith("/api/joint-start"))
     await button("Start Replay").click()
     const { shared_account_id: id } = await (await started).json()
     await button("Open verified account").click()
-    for (let step = 0; step < 2; step++) {
+    const advance = async () => {
       const changed = page.waitForResponse((r) => r.url().endsWith("/api/joint-step"))
       await button("Advance one step").click()
       expect((await changed).ok()).toBe(true)
       await expect(page.getByText(/Step .* verified ·/)).toBeVisible()
     }
+    await advance()
+    await advance()
     const read = async () =>
       (await page.request.get("/api/joint-report?shared_account_id=" + id)).json()
     const report = await read()
@@ -3958,6 +3982,28 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
     await button("Open account").click()
     await expect(page.locator("#shared-" + id)).toContainText("Interval · " + mode + " r1")
     expect((await read()).state).toEqual(report.state)
+    if (reopen) {
+      for (let step = 0; step < 4; step++) await advance()
+      await page.reload()
+      await page.getByLabel("Shared account ID").fill(id)
+      await button("Open account").click()
+      await expect(page.locator("#shared-" + id)).toContainText("Cost basis 3.03 USD")
+      for (const date of ["from", "through"])
+        await page.locator("input[name=" + date + "]").fill("2026-12-15")
+      await button("Show period").click()
+      const file = page.waitForEvent("download")
+      await button("Download shared-period JSON").click()
+      const { readFile } = await import("node:fs/promises")
+      const { period } = JSON.parse(await readFile(await (await file).path(), "utf8"))
+      expect(period.status).toBe("reconciled")
+      expect(period.decisions[2].observation.side).toBe("TICK")
+      expect(period.decisions[3].evidence.order.side).toBe("SELL")
+      expect(period.closing.cash_usd).toBe("46.345400")
+      expect(period.closing.members[key].assets["8090"]).toMatchObject({
+        open_units: "6.00",
+        purchase_cost_usd: "3.030000",
+      })
+    }
   }
 })
 

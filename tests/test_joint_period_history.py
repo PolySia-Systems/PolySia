@@ -1,6 +1,8 @@
 """Shared journal projection and deficient-record checks for a frozen account."""
 
+import json
 import unittest
+from uuid import uuid4
 from copy import deepcopy
 from decimal import Decimal
 
@@ -20,7 +22,7 @@ def saved_account():
     state = joint_shadow.initial_state(DAY, "5.00", members)
     state.update(observations=[event], disputes={"held":{"reason":"challenged"}}, cash_usd="2.98",fees_usd="0.02")
     state["members"]["first"].update(available_usd="7.98", fees_usd=".02",lots={"held":{
-        "shares":"4", "cost_basis_usd":"2.02", "settlement_disputed":True}})
+        "shares":"4", "acquired_shares":"4", "cost_basis_usd":"2.02", "settlement_disputed":True}})
     state["journal"] = [
         dict(kind="approved",member="first",source_id="observed",received_ms=DAY+1,event_index=0,
              booked_ms=DAY+1,financial_effect="reserve",intent_id="original",asset="held",side="BUY",
@@ -35,9 +37,108 @@ def saved_account():
     return request, config, state
 
 
+def replay_account(*actions, **rules):
+    from tests.test_joint_forward import A, B, trade
+    from tests.test_strategy_policy import RULE
+    run = uuid4()
+    members = {wallet:dict(name=wallet, leader=wallet, revision=1, budget_usd="100", entry_usd="10",
+                           policy="exit_on_later_sale", sizing=dict(mode="mirror"), rules=dict(RULE, **rules))
+               for wallet in (A, B)}
+    request = dict(revisions={k:1 for k in members}, start_ms=DAY, starting_cash_usd="100", events=[])
+    config = dict(mode="joint_shadow_replay", source="replay", sale_notices_allowed=False, members=members)
+    state = joint_shadow.initial_state(DAY, "100", members)
+    state["remaining_bids"] = {}
+    for i, (side, quantity, price) in enumerate(actions):
+        when = DAY + 100*(i+1)
+        event = trade(i+1, side, A, when, quantity)
+        event.update(shares=quantity, price=price)
+        event["book"]["ask" if side == "BUY" else "bid"] = price
+        request["events"].append(event)
+        state["clock_ms"] = when
+        kind = joint_shadow._claim(run, config, state, A, event, event["book"], request)
+        joint_shadow.record_decision(state, kind, event, i, A, when)
+        if kind == "approved":
+            # Round-trip durable evidence before consuming a controlled top-of-book fill.
+            state = json.loads(json.dumps(state))
+            joint_shadow._post(state, dict(fills=[dict(size=quantity, price=price)]))
+    config["snapshot_sha256"] = joint_shadow.snapshot_digest(request, config)
+    return request, config, state
+
+
 class SharedHistory(unittest.TestCase):
     def period(self, source):
         return joint_period.period_report("account", *source, "2026-08-02","2026-08-02", DAY+200)["period"]
+
+    def test_reopening_uses_new_basis_and_preserves_cumulative_spend(self):
+        from tests.test_joint_forward import A
+        source = replay_account(("BUY","12","0.50"), ("SELL","12","0.49"), ("BUY","6","0.50"),
+                                ("BUY","2","0.50"), repeat=True, run_usd="10.00")
+        result = self.period(source)
+        self.assertEqual(result["status"], "reconciled", result["limitations"])
+        closing = result["closing"]
+        self.assertEqual(Decimal(closing["cash_usd"]), Decimal("96.731200"))
+        self.assertEqual(Decimal(closing["buy_gross_usd"]), 9)
+        self.assertEqual(Decimal(closing["fees_usd"]), Decimal(".1488"))
+        asset = closing["members"][A]["assets"]["11"]
+        self.assertEqual((Decimal(asset["purchase_cost_usd"]), Decimal(asset["open_units"])),
+                         (Decimal("3.03"), 6))
+        self.assertIn("run money limit", result["decisions"][-1]["kind"])
+        source[2]["members"][A]["lots"]["11"]["acquired_shares"] = "18"
+        self.assertEqual(self.period(source)["status"], "incomplete")
+
+    def test_protective_order_requires_its_trigger_position_and_execution_quote(self):
+        from tests.test_joint_forward import A
+        source = replay_account(("BUY","12","0.50"), ("TICK","12","0.44"),
+                                stop_loss="10", sell_floor="0.35")
+        result = self.period(source)
+        self.assertEqual(result["status"], "reconciled", result["limitations"])
+        self.assertEqual(Decimal(result["closing"]["cash_usd"]), Decimal("99.167200"))
+        self.assertEqual([d["kind"] for d in result["decisions"]], ["approved","matched"]*2)
+        for fault in ("side", "source", "missing", "bid", "shares", "reason", "floor", "basis", "limit",
+                      "quote", "time", "outcome", "threshold", "trigger_time", "depth", "entry_time"):
+            with self.subTest(fault=fault):
+                request, cfg, state = deepcopy(source)
+                approval, receipt = state["journal"][-2:]
+                trigger = approval["protection"]
+                if fault == "side":
+                    approval["side"] = "BUY"
+                elif fault == "source":
+                    trigger["source_id"] = "other"
+                elif fault == "missing":
+                    del approval["protection"]
+                elif fault == "basis":
+                    del state["members"][A]["lots"]["11"]["cost_basis_usd"]
+                elif fault == "quote":
+                    receipt["order"]["book"]["bid"] = "0.45"
+                elif fault == "limit":
+                    receipt["order"]["limit"] = "0.43"
+                elif fault == "time":
+                    receipt["received_ms"] += 1
+                elif fault == "outcome":
+                    receipt["outcome_index"] = 1
+                elif fault == "depth":
+                    receipt["bid_after"] = "1"
+                elif fault == "entry_time":
+                    state["members"][A]["lots"]["11"]["source_entry_ms"] += 1
+                elif fault == "threshold":
+                    cfg["members"][A]["rules"]["stop_loss"] = "20"
+                    cfg["snapshot_sha256"] = joint_shadow.snapshot_digest(request, cfg)
+                elif fault == "trigger_time":
+                    trigger["triggered_ms"] += 1
+                else:
+                    trigger[fault] = "take profit" if fault == "reason" else "0.42"
+                self.assertEqual(self.period((request, cfg, state))["status"], "incomplete")
+
+    def test_protective_remainder_keeps_original_trigger_and_floor(self):
+        source = replay_account(("BUY","12","0.50"), ("TICK","2","0.44"),
+                                ("TICK","10","0.43"), ("TICK","10","0.49"),
+                                stop_loss="10", sell_floor="0.35")
+        result = self.period(source)
+        self.assertEqual(result["status"], "reconciled", result["limitations"])
+        self.assertEqual([d["source_id"] for d in result["decisions"] if d["kind"]=="matched"],
+                         ["trade-1", "trade-2", "trade-4"])
+        source[2]["journal"][-2]["protection"]["source_id"] = "trade-4"
+        self.assertEqual(self.period(source)["status"], "incomplete")
 
     def test_link_must_follow_the_member_and_original_receipt(self):
         for changes in ({"event_index":-1}, {"received_ms":DAY+2}, {"source_id":"different"}):
@@ -116,7 +217,7 @@ class SharedHistory(unittest.TestCase):
         state["journal"].append(dict(kind="modeled resolution", source_id="outcome", member=None, event_index=1,
                                      received_ms=DAY+2, booked_ms=DAY+2, financial_effect="resolve"))
         state.update(cash_usd="4.99495", fees_usd="0.00005", terminal={"held":{"payout":"0.000001"}})
-        lot = dict(shares="0", cost_basis_usd="0.00505", receivable_usd="1E-8",
+        lot = dict(shares="0", acquired_shares="0.01", cost_basis_usd="0.00505", receivable_usd="1E-8",
                    settlement_shares="0.01", payout=event["payout"])
         member.update(available_usd="9.99495", fees_usd="0.00005", lots={"held":lot})
         source = request, config, state
