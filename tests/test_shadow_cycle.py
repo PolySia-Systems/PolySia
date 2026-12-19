@@ -41,7 +41,7 @@ def competing_research(channel):
     """Use a separate foreground process, with only the external SDK delayed."""
     from fastapi.testclient import TestClient
     from polysia.web import application
-    from tests.installed_research import PublicObservations
+    from tests.research_fixture import PublicObservations
     from threading import Barrier
     import httpx
     from polysia.public_transport import Metered

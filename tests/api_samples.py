@@ -8,10 +8,8 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from polysia import foundation, joint_forward, joint_workspace, shadow, shadow_cycle, shadow_store, web
-from tests.research_fixture import save_draft, post_reviewed
+from tests.research_fixture import post_reviewed, save_draft, save_selection, trade
 from tests.qa_database import database_enabled
-from tests.research_fixture import save_selection
-from tests.test_joint_forward import trade
 from tests.test_joint_shadow import START, observation
 
 DATES = {"from": "2027-01-15", "through": "2027-01-15"}

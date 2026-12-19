@@ -15,7 +15,7 @@ from polymarket.errors import RateLimitError, TransportError, UnexpectedResponse
 from polysia import discovery_data as data, discovery_detail, explore, perps, public_http, public_books, shadow_public
 from polysia.pricing import fixed_entry, fee, milliseconds, number
 from polysia.public_sdk import public_client
-from tests.installed_research import PublicObservations, WALLETS
+from tests.research_fixture import PublicObservations, WALLETS
 
 CLOCK = datetime(2026, 12, 14, tzinfo=UTC)
 POLICY = "hold_to_resolution"

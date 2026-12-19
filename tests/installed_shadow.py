@@ -2,8 +2,8 @@
 from unittest.mock import patch
 
 from polysia import foundation, shadow, shadow_cycle, shadow_store
+from tests.research_fixture import PublicObservations, review, reviewed, save_draft, save_selection, trade
 from tests.qa_database import database_enabled
-from tests.research_fixture import review, save_draft, save_selection
 from tests.test_joint_shadow import observation, START
 
 LEADER = "0x" + "e03a" * 10
@@ -141,8 +141,6 @@ def partner(index):
 def shared_evidence():
     """Distinct wallets deliver the same source ID in two independent accounts."""
     from uuid import UUID
-    from tests.research_fixture import reviewed
-    from tests.test_joint_forward import trade
     from polysia import joint_forward, joint_shadow
 
     if not database_enabled("POLYSIA_SHADOW_TEST_DB"):
@@ -196,8 +194,6 @@ def partial_evidence():
     """A public-reader fixture. Keep polling off after the single controlled observation."""
     from decimal import Decimal
     from uuid import UUID
-    from tests.research_fixture import reviewed
-    from tests.test_joint_forward import trade
     from polysia import joint_forward, joint_shadow
 
     if not database_enabled("POLYSIA_SHADOW_TEST_DB"):
@@ -250,8 +246,6 @@ def partial_evidence():
 def fractional_exposure():
     """A repeating cost proportion backed by real IOC receipts and a partial sale."""
     from uuid import UUID
-    from tests.research_fixture import reviewed
-    from tests.test_joint_forward import trade
     from polysia import joint_shadow
 
     if not database_enabled("POLYSIA_SHADOW_TEST_DB"):
@@ -273,8 +267,6 @@ def fractional_exposure():
 def terminal_history(members):
     """Two members share an outcome. Keep each historical settlement boundary observable."""
     from uuid import UUID
-    from tests.test_joint_forward import trade
-    from tests.research_fixture import reviewed
     from polysia import joint_forward, joint_shadow
 
     if not database_enabled("POLYSIA_SHADOW_TEST_DB"):
@@ -315,7 +307,6 @@ def terminal_history(members):
 def controlled():
     """Exercise the saved, matched late-window revision. Fixture inputs never ship."""
     from polysia import execution, web
-    from tests.installed_research import PublicObservations
     from tests.test_execution import Receiver, prepare, observation
     if not database_enabled("POLYSIA_TEST_DATABASE") or not foundation.status()["ready"]:
         raise RuntimeError("Requires the verified disposable installation.")

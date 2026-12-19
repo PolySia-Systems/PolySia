@@ -7,6 +7,7 @@ from copy import deepcopy
 from decimal import Decimal
 
 from polysia import joint_period, joint_shadow
+from tests.research_fixture import A, B, trade
 
 
 DAY = 1785628800000  # 2026-08-02 00:00 UTC
@@ -38,7 +39,6 @@ def saved_account():
 
 
 def replay_account(*actions, **rules):
-    from tests.test_joint_forward import A, B, trade
     from tests.test_strategy_policy import RULE
     run = uuid4()
     members = {wallet:dict(name=wallet, leader=wallet, revision=1, budget_usd="100", entry_usd="10",
@@ -70,7 +70,6 @@ class SharedHistory(unittest.TestCase):
         return joint_period.period_report("account", *source, "2026-08-02","2026-08-02", DAY+200)["period"]
 
     def test_reopening_uses_new_basis_and_preserves_cumulative_spend(self):
-        from tests.test_joint_forward import A
         source = replay_account(("BUY","12","0.50"), ("SELL","12","0.49"), ("BUY","6","0.50"),
                                 ("BUY","2","0.50"), repeat=True, run_usd="10.00")
         result = self.period(source)
@@ -87,7 +86,6 @@ class SharedHistory(unittest.TestCase):
         self.assertEqual(self.period(source)["status"], "incomplete")
 
     def test_protective_order_requires_its_trigger_position_and_execution_quote(self):
-        from tests.test_joint_forward import A
         source = replay_account(("BUY","12","0.50"), ("TICK","12","0.44"),
                                 stop_loss="10", sell_floor="0.35")
         result = self.period(source)

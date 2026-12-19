@@ -10,11 +10,9 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from polysia import joint_cli, joint_forward as forward, joint_period, joint_shadow as joint
-from tests.research_fixture import save_selection
-from tests.research_fixture import save_draft, reviewed
+from tests.research_fixture import A, B, reviewed, save_draft, save_selection, trade
 from fastapi.testclient import TestClient
 from polysia.web import application
-from tests.test_joint_forward import A, B, trade
 
 
 MIDNIGHT = int(datetime(2026, 8, 2, tzinfo=UTC).timestamp()*1000)

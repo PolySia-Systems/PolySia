@@ -1,5 +1,4 @@
 """Private in-container fixture for the host recovery drill. No standalone export command."""
-from tests.research_fixture import save_draft, reviewed, review as stamp
 
 from decimal import Decimal
 import json
@@ -9,6 +8,7 @@ import re
 from uuid import UUID, uuid4, uuid5
 
 from polysia import discovery_data, explore, joint_forward, joint_shadow
+from tests.research_fixture import PublicObservations, review as stamp, reviewed, save_draft, save_selection
 from polysia.discovery_schema import observation_identity, save_budget_review, update_settings, workspace
 from polysia.foundation import connect, validate_mode
 from polysia.shadow import replay, report
@@ -18,8 +18,6 @@ from polysia.storage_schema import TABLES
 from polysia.watch_accounts import list_wallets, create_wallet
 from polysia.research import CreateBookmark
 from tests.qa_database import database_enabled, runtime_matches
-from tests.research_fixture import save_selection
-from tests.installed_research import PublicObservations
 
 
 def _seed(account, events):

@@ -25,7 +25,18 @@ class FocusedFeedback(unittest.TestCase):
     def test_local_coverage_is_per_owner_and_package_suites_use_their_own_commands(self):
         local = "tests/test_wallet_positions.py"
         with patch.object(check, "python_graph", return_value=check.python_graph()):
-            for path in ("tests/installed_shadow.py", "tests/recovery_fixture.py", "polysia/api/export.py"):
+            # A string such as "database_enabled" or POLYSIA_TEST_DATABASE is not a guard.
+            owner, suite = "tools/check.py", "tools/tests/test_check.py"
+            for edits in ({owner}, {suite}, {owner, suite}):
+                commands, _, due = check.select(edits)
+                self.assertEqual(commands, [("root", *check.PYTHON, "tools/tests", "test_check.py")])
+                self.assertFalse(due)
+            for name in ("test_provider_contract.py", "test_joint_period_history.py"):
+                commands, _, due = check.select({"tests/" + name})
+                self.assertEqual(commands, [("root", *check.PYTHON, "tests", name)])
+                self.assertFalse(due)
+            for path in ("tests/installed_shadow.py", "tests/installed_research.py",
+                         "tests/recovery_fixture.py", "polysia/api/export.py"):
                 alone, _, due = check.select({path})
                 self.assertEqual(alone, [])
                 self.assertIn(check.INCOMPLETE, due)

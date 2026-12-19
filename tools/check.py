@@ -61,11 +61,8 @@ def python_graph():
     modules = {p[:-3].replace("/", ".").removesuffix(".__init__"): p for p in paths}
     modules.update({Path(p).stem: p for p in paths if Path(p).parent == Path("tools")})
     edges = defaultdict(set)
-    installed = set()
     for path in paths:
         body = (ROOT / path).read_bytes()
-        if b"database_enabled" in body or b"POLYSIA_TEST_DATABASE" in body:
-            installed.add(path)
         for node in ast.walk(ast.parse(body, filename=path)):
             if isinstance(node, ast.Import):
                 imports = [n.name for n in node.names]
@@ -78,7 +75,11 @@ def python_graph():
             for name in imports:
                 if name in modules:
                     edges[modules[name]].add(path)
-    return edges, affected(edges, installed)
+    # Every database fixture depends on the same target guard. Propagate its
+    # actual imports, including aliases and lazy imports, never source text.
+    if "tests.qa_database" not in modules:
+        raise ValueError("Missing database target guard")
+    return edges, affected(edges, {modules["tests.qa_database"]})
 
 
 def browser_graph():
@@ -192,7 +193,7 @@ def select(edits):
 
 def check(preview):
     if any(key.startswith(("POLYSIA_TEST_", "POLYSIA_SAMPLE_", "POLYSIA_RECOVERY_")) or
-           key == "GITHUB_ACTIONS" for key in os.environ):
+           key.endswith("_TEST_DB") or key == "GITHUB_ACTIONS" for key in os.environ):
         raise ValueError("Use a local shell without fixture or CI overrides")
     before = snapshot()
     head, base, dirty, branch, _ = before

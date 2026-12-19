@@ -21,7 +21,7 @@ from polysia import diagnostics, discovery_schema, web
 from polysia.api import research
 from polysia.api.export import document
 from polysia.discovery_schema import observation_identity
-from tests.installed_research import PublicObservations, WALLETS
+from tests.research_fixture import PublicObservations, WALLETS
 from tests.test_discovery import draft
 
 ORIGIN = "http://localhost"

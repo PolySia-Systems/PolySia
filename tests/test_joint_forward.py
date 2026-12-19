@@ -16,22 +16,9 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from polysia import foundation, joint_forward as forward, joint_shadow as joint, shadow_worker
-from tests.research_fixture import save_selection
-from tests.research_fixture import save_draft, reviewed
+from tests.research_fixture import A, B, reviewed, save_draft, save_selection, trade
 from polysia.shadow_public import fetch as sdk_fetch
 from polysia.shadow_store import ObsoletePoll, create, now_ms, subscribe
-
-
-A, B = "0x" + "1" * 40, "0x" + "2" * 40
-
-
-def trade(i, side, wallet, when, depth, asset="11"):
-    field, px = ("ask", "0.50") if side == "BUY" else ("bid", "0.49")
-    return {"id": f"trade-{i}", "leader": wallet, "side": side, "asset": asset,
-            "condition": "0x" + "c"*64, "outcome_index": 0, "transaction": f"0x{i:064x}",
-            "source_ms": when-80, "received_ms": when, "price": px, "shares":"0.01",
-            "book": {field: px, field+"_size": depth, "tick":"0.01", "minimum":"1",
-                     "hash":f"book-{i}", "source_ms":when-20, "received_ms":when}}
 
 
 class Exposure(unittest.TestCase):
