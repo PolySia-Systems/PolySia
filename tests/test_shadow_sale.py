@@ -108,9 +108,13 @@ class LaterSale(unittest.TestCase):
         run = self.new("public")
         buy, sale = trade(1, "BUY"), trade(2, "SELL")
         self.assertEqual(self.public_trade(run, buy), "recorded")
-        observe(run, sale, source="public")
-        with patch("polysia.shadow_cycle.now_ms", return_value=sale["source_ms"] + 30_001):
+        with patch("polysia.shadow_cycle.now_ms", return_value=sale["received_ms"]):
+            self.assertEqual(observe(run, sale, source="public"), "recorded")
+        with patch("polysia.shadow_cycle.now_ms", return_value=sale["source_ms"] + 30_001), \
+                patch("polysia.shadow_match_worker.match") as matcher:
             self.assertEqual(recover(run), "expired")
+            self.assertEqual(recover(run), "idle")
+            matcher.assert_not_called()
         state = report(run)["state"]
         self.assertEqual(Decimal(state["lots"]["11"]["size"]), 10)
         self.assertIsNone(state["pending"])
@@ -125,7 +129,8 @@ class LaterSale(unittest.TestCase):
     def test_interrupted_public_buy_waits_for_current_poll(self):
         run = self.new("public")
         buy = trade(1, "BUY")
-        observe(run, buy, source="public")
+        with patch("polysia.shadow_cycle.now_ms", return_value=buy["received_ms"]):
+            observe(run, buy, source="public")
         self.assertIn("awaits a current public observation poll", recover(run))
         snap = report(run, export=True)
         self.assertIsNone(snap["intents"][0]["result"])

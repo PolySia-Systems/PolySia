@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES
 from polysia.foundation import connect, required_package_version, validate_mode
 from polysia.shadow_capacity import sale_capacity
+from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS
 
 
 POLL_INTERVAL_MS = 10_000
@@ -92,9 +93,9 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None, s
     config = dict(leader=leader, budget=format(budget, "f"), entry=format(entry, "f"), policy=policy,
                   mode="shadow", source=source, draft=draft, start_ms=start_ms,
                   fee_model=FEE_MODEL, settlement_model=SETTLEMENT_MODEL,
-                  capacity=dict(leaders=1, max_observations=512, max_intents=64, pending_orders=1),
+                  capacity=dict(leaders=1, max_observations=512, max_intents=MAX_INTENTS, pending_orders=1),
                   adverse_deviation="zero versus leader fill price", slippage="IOC limit at executable top of book",
-                  latency_limit_ms=30000, allocation="independent simulated USD, unleveraged",
+                  latency_limit_ms=MAX_DELAY_MS, allocation="independent simulated USD, unleveraged",
                   risk="entire allocated stake at risk", book_model="L1_MBP",
                   engine_version=required_package_version("nautilus-trader"),
                   sdk_version=required_package_version("polymarket-client"))

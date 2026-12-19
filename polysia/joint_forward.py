@@ -16,7 +16,7 @@ from polysia.foundation import connect, required_package_version, validate_mode
 from polysia.joint_tape import SALE_PRIORITY, canonical_revisions, schedule
 from polysia.public_identity import condition_key, same_condition, public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, quarantined_future_sale, remember_omitted_sale
-from polysia.pricing import MAX_DELAY_MS, number
+from polysia.pricing import MAX_DELAY_MS, fresh_evidence, number
 from polysia.shadow_cycle import resolution_conflict
 from polysia.shadow_evidence import validate_observation
 from polysia.shadow_store import ObsoletePoll, PollOwner, check_generation, now_ms, remaining_poll_ms, reserve_subscription_slots
@@ -189,10 +189,10 @@ def keep_event(run, cfg, state, event, when, reader_issue, books_used, busy):
         return False
     if (side != "SELL" or reader_issue or
             not state["clock_ms"] <= event["received_ms"] <= when or
-            not event["source_ms"] <= event["received_ms"] or when - event["source_ms"] > MAX_DELAY_MS):
+            not fresh_evidence(event["source_ms"], event.get("book"), event["received_ms"], when)):
         return False
     book = event.get("book") or {}
-    if not book.get("hash") or when - book["source_ms"] > MAX_DELAY_MS:
+    if not book.get("hash"):
         return False
     snapshot = (leader, asset, book["source_ms"])
     if snapshot in books_used:
@@ -460,8 +460,8 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=Non
         metadata.get(condition, {}).get("status") == "resolved"
         for metadata in state["latest_resolution_evidence"].values())
     if pending:
-        fresh = when - min(pending["source_ms"], pending["order"]["book"]["source_ms"]) <= MAX_DELAY_MS
-        suppressed = (not fresh or event["received_ms"] > when or pending["source_ms"] <= state["members"][key]["floor_ms"]
+        fresh = fresh_evidence(pending["source_ms"], pending["order"]["book"], pending["received_ms"], when)
+        suppressed = (not fresh or pending["source_ms"] <= state["members"][key]["floor_ms"]
                       or terminal or leader in issues or index in state["invalid_observations"]
                       or asset in state.get("disputes", {}) or (side == "BUY" and bool(state.get("disputes"))))
         if pending["poll_token"] != owner.token:
@@ -513,7 +513,8 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=Non
             try:
                 number(event["shares"])
                 decision = ledger._claim(run, cfg, state, key, event, event.get("book"),
-                                         dict(request, recorded={"source":"public"}, events=state["observations"]))
+                                         dict(request, recorded={"source":"public"}, events=state["observations"]),
+                                         checked_ms=when)
             except (ValueError, KeyError, TypeError):
                 decision = "invalid or missing public execution evidence"
         if (state["pending"] and side == "SELL" and index >= OBSERVATION_LIMIT + EXIT_TAIL and

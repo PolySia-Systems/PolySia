@@ -33,7 +33,8 @@ def seed():
         event = observation("fill-" + str(n), LEADER, CLOCK - START + offset,
                             asset=str(8010 + n), transaction="0x" + str(n) * 64)
         event["book"]["ask_size"] = "20"
-        decision = shadow_cycle.observe(run, event, source="public")
+        with patch.object(shadow_cycle, "now_ms", return_value=event["received_ms"]):
+            decision = shadow_cycle.observe(run, event, source="public")
         if decision == "recorded":
             with patch.object(shadow_cycle, "now_ms", return_value=CLOCK + offset + 10):
                 shadow_cycle.recover(run)
@@ -67,7 +68,8 @@ def capacity_evidence():
             if n == 2:
                 event["book"].update(ask="0.1741", bid="0.1740", tick="0.0001", ask_size="6.54")
                 event["price"] = "0.1741"
-            decision = shadow_cycle.observe(run, event, source="public")
+            with patch.object(shadow_cycle, "now_ms", return_value=event["received_ms"]):
+                decision = shadow_cycle.observe(run, event, source="public")
             assert decision == "recorded", decision
             with patch.object(shadow_cycle, "now_ms", return_value=when + (31000 if expired else 10)):
                 shadow_cycle.recover(run)
