@@ -192,11 +192,12 @@
       "properties": {
         "protection": {"$ref": "#/$defs/Protection"},
         "shares": {"$ref": "shadow-evidence.schema.json#/$defs/Units"},
-        "entered_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+        "entered_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds", "description": "Most recent contributing purchase booking, or first attempt if unfilled."},
+        "sale_until_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds", "description": "End of the last verified proportional sale, including an ineligible follower order."},
         "sales": {"type":"array","maxItems":64,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"$ref":"polysia.openapi.json#/components/schemas/SourceShares"}}},
         "acquired_shares": {"$ref": "shadow-evidence.schema.json#/$defs/Units"},
         "cost_basis_usd": {"$ref": "shadow-evidence.schema.json#/$defs/PostingAmount"},
-        "source_entry_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+        "source_entry_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds", "description": "Latest contributing leader purchase interval end."},
         "condition": {"anyOf": [{"type": "string"}, {"type": "null"}]},
         "outcome_index": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
         "return_due_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
@@ -205,6 +206,7 @@
         "receivable_usd": {"$ref": "shadow-evidence.schema.json#/$defs/Amount"},
         "settlement_shares": {"$ref": "shadow-evidence.schema.json#/$defs/Units"}
       },
+      "dependentRequired": {"sales": ["sale_until_ms"], "sale_until_ms": ["sales"]},
       "required": ["shares", "entered_ms", "acquired_shares", "cost_basis_usd"]
     },
     "Allocation": {
@@ -338,6 +340,7 @@
                   "required": ["book_model"]
                 },
                 "source_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
+                "source_until_ms": {"$ref": "shadow-evidence.schema.json#/$defs/Milliseconds"},
                 "condition": {"anyOf": [{"type": "string"}, {"type": "null"}]},
                 "outcome_index": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
               },

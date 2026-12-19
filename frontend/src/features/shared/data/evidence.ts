@@ -249,6 +249,7 @@ function verifiedPermissions(state: Account["state"]) {
 type PeriodAsset = import("@/generated/api/types.gen").PeriodAsset
 type Reconciled = Extract<Period["period"], { status: "reconciled" }>
 type Position = {
+  entered: number
   acquired: bigint
   units: bigint
   cost: bigint
@@ -380,14 +381,15 @@ function postedByMember(run: Account, interval?: { period: Reconciled; start: nu
             (!run.config.members[row.member]?.rules?.repeat ||
               prior.settlement !== "unresolved")) ||
           !validFee(gross, exact(row.reserve_usd) - gross) ||
-          debit > exact(row.reserve_usd) ||
-          (!prior && lot.entered_ms !== row.received_ms)
+          debit > exact(row.reserve_usd)
         )
           return
+        const active = prior?.units ? prior : undefined
         part.assets.set(asset, {
-          acquired: (prior?.acquired ?? 0n) + filled,
+          entered: active && !filled ? active.entered : row.booked_ms,
+          acquired: (active?.acquired ?? 0n) + filled,
           units: (prior?.units ?? 0n) + filled,
-          cost: (prior?.cost ?? 0n) + debit,
+          cost: (active?.cost ?? 0n) + debit,
           fees: (prior?.fees ?? 0n) + fee,
           receivable: 0n,
           returned: 0n,
@@ -433,6 +435,7 @@ function postedByMember(run: Account, interval?: { period: Reconciled; start: nu
       if (
         !position ||
         !identical(position.protection ?? null, lot.protection ?? null) ||
+        position.entered !== lot.entered_ms ||
         position.units !== exact(lot.shares) ||
         position.acquired !== exact(lot.acquired_shares) ||
         position.cost !== exact(lot.cost_basis_usd)

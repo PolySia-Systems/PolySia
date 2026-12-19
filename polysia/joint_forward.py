@@ -473,8 +473,7 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=Non
         elif result is None:
             return True
         else:
-            ledger._post(state, result)
-            state["journal"][-1]["booked_ms"] = when
+            ledger._post(state, result, booked_ms=when)
     else:
         if event["received_ms"] <= when:
             state["clock_ms"] = max(state["clock_ms"], event["received_ms"])
@@ -490,9 +489,6 @@ def step(db, run, request, cfg, state, rows_by_wallet, issues, owner, result=Non
                 if any(not same_condition(lot.get("condition"),event.get("condition")) for m in state["members"].values()
                        if (lot := m["lots"].get(asset))):
                     raise ValueError("terminal condition differs from held outcome")
-                if any(lot["entered_ms"] > event["source_ms"] for m in state["members"].values()
-                       if (lot := m["lots"].get(asset))):
-                    raise ValueError("terminal source predates a simulated fill")
                 decision = ledger._resolve(state, dict(event, payout=str(payout)))
             except (KeyError, ValueError):
                 decision = "invalid or conflicting terminal evidence; inspect the shared holding"

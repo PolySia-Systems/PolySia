@@ -278,12 +278,13 @@ def _resolve(state, event):
         if D(prior["payout"]) != payout:
             raise ValueError("Conflicting final payout in immutable replay")
         return "already resolved"
+    if any(lot["entered_ms"] > event["source_ms"] for member in state["members"].values()
+           if (lot := member["lots"].get(asset))):
+        raise ValueError("Terminal evidence predates a simulated fill. Correct the tape under a new ID.")
     state["terminal"][asset] = dict(payout=str(payout), source_ms=event["source_ms"])
     for member in state["members"].values():
         lot = member["lots"].get(asset)
         if lot is not None:
-            if lot["entered_ms"] > event["source_ms"]:
-                raise ValueError("Terminal evidence predates a simulated fill. Correct the tape under a new ID.")
             value = D(lot["shares"]) * payout
             lot.update(settlement_shares=lot["shares"], shares="0", receivable_usd=format(value, "f"), payout=str(payout),
                        return_due_ms=event["received_ms"] + 60000)
@@ -344,16 +345,22 @@ def _claim(run, cfg, state, member_id, event, book, request, *, checked_ms=None)
     if sale:
         size, reserve = D(lot["shares"]), D(0)
         if rules.get("fraction_sold") and not triggered:
+            if ("sales" in lot) != ("sale_until_ms" in lot):
+                return "missing leader sale ordering evidence"
+            if event["source_ms"] <= lot.get("sale_until_ms", 0):
+                return "leader sale ordering overlaps a prior reduction"
             if not event.get("before_shares") or not event.get("contiguous"):
                 return "missing verified opening leader inventory"
             try:
-                sold, _ = policy_rules.source_terms(event)
+                sold, _ = policy_rules.source_terms(dict(event, book_issue=None))
                 history = [*lot.get("sales", []), [str(sold), event["before_shares"]]]
                 original = D(lot["acquired_shares"])
                 target = policy_rules.reduction_target(original, [(D(s),D(h)) for s,h in history], D("0.01"))
             except ValueError as exc:
                 return str(exc)
-            lot["sales"] = history
+            lot.update(sales=history, sale_until_ms=event.get("source_until_ms", event["source_ms"]))
+            if event.get("book_issue"):
+                return "missing follower book for leader sale"
             size = max(D(0), target - (original-size))
     if impaired:
         return "protective monitoring impaired · fresh executable bid missing"
@@ -434,6 +441,8 @@ def _claim(run, cfg, state, member_id, event, book, request, *, checked_ms=None)
     pending[field + "_before"] = depth
     order["book_model"] = "L2_MBP" if depth_model else "L1_MBP"
     if depth_model:
+        if "source_until_ms" in event:
+            pending["source_until_ms"] = event["source_until_ms"]
         pending.update(source_ms=event["source_ms"], condition=event.get("condition"),
                        outcome_index=event.get("outcome_index"))
     state["pending"] = pending
@@ -456,7 +465,9 @@ def _match_pending(state, *, forward=False):
     return match([*orders, order], starting_cash)
 
 
-def _post(state, result):
+def _post(state, result, *, booked_ms=None):
+    if booked_ms is None:
+        booked_ms = state["clock_ms"]
     intent = state["pending"]
     order = intent["order"]
     member = state["members"][intent["member"]]
@@ -483,11 +494,16 @@ def _post(state, result):
         if prior and not D(prior["shares"]):
             # Resolution is terminal. A fully sold lot remains in the journal only.
             prior = {}
-        lot = dict(shares=str(D(prior.get("shares","0")) + shares), entered_ms=prior.get("entered_ms",intent["received_ms"]),
+        # A zero-fill repeat cannot move either the source or the simulated fill clock.
+        entered = prior["entered_ms"] if prior and not shares else booked_ms
+        lot = dict(shares=str(D(prior.get("shares","0")) + shares), entered_ms=entered,
                    acquired_shares=str(D(prior.get("acquired_shares","0")) + shares),
                    cost_basis_usd=str(D(prior.get("cost_basis_usd","0")) + debit))
         if order["book_model"] == "L2_MBP":
-            lot.update(source_entry_ms=intent["source_ms"], condition=intent["condition"],
+            source_end = intent.get("source_until_ms", intent["source_ms"])
+            if prior:
+                source_end = max(prior["source_entry_ms"], source_end) if shares else prior["source_entry_ms"]
+            lot.update(source_entry_ms=source_end, condition=intent["condition"],
                        outcome_index=intent["outcome_index"])
         member["lots"][order["asset"]] = lot
         change = -debit
@@ -499,7 +515,7 @@ def _post(state, result):
     state["fees_usd"] = str(D(state["fees_usd"]) + cost)
     member["available_usd"] = format(D(member["available_usd"]) + change, "f")
     member["fees_usd"] = str(D(member["fees_usd"]) + cost)
-    posting = dict(intent, kind="matched", financial_effect="match", booked_ms=state["clock_ms"], result=result, gross_usd=str(gross),
+    posting = dict(intent, kind="matched", financial_effect="match", booked_ms=booked_ms, result=result, gross_usd=str(gross),
                    fee_usd=str(cost), cash_after_usd=state["cash_usd"])
     posting[field + "_after"] = remaining
     state["journal"].append(posting)

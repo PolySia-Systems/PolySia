@@ -35,6 +35,21 @@ def trade(i, side, wallet, when, depth, asset="11"):
 
 
 class Exposure(unittest.TestCase):
+    def test_resolution_cannot_precede_a_delayed_public_fill(self):
+        members = {A:dict(leader=A, budget_usd="10", entry_usd="2.02", policy="exit_on_later_sale")}
+        state = joint.initial_state(1, "10.00", members)
+        buy = trade(1, "BUY", A, 500, "20")
+        request = dict(events=[buy], recorded={"source":"public"})
+        cfg = dict(members=members, mode="joint_shadow_forward")
+        self.assertEqual(joint._claim(uuid4(), cfg, state, A, buy, buy["book"], request), "approved")
+        joint._post(state, dict(fills=[dict(size="4", price="0.50")]), booked_ms=700)
+        state.update(observations=[buy], capacity_reached=False)
+        resolution = dict(buy, id="final", side="RESOLVE", source_ms=600, received_ms=800, payout="1")
+        forward.inspect_terminal_batch(state, {A:([resolution], False, 800, {}, None)}, 800)
+        self.assertIn("11", state["disputes"])
+        self.assertEqual(state["members"][A]["lots"]["11"]["shares"], "4")
+        self.assertEqual(state["terminal"], {})
+
     def test_scoped_cost_and_event_identity_do_not_turn_into_an_event_limit(self):
         from polysia.joint_exposure import exposure
         members = {wallet: dict(leader=wallet, entry_usd="4.00", budget_usd="10.00",
@@ -850,8 +865,8 @@ class Forward(unittest.TestCase):
         self.clock += 10_001
         posted, release = Event(), Event()
         native_post = joint._post
-        def finish(state, result):
-            native_post(state, result)
+        def finish(state, result, *, booked_ms):
+            native_post(state, result, booked_ms=booked_ms)
             posted.set()
         async def fetch(cfg, floor, held):
             if cfg["leader"] == A:
