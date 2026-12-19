@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { createRoot } from "react-dom/client"
+import { Pages } from "@/components/controls"
 import { Button } from "@/components/ui/button"
 import {
   Sheet,
@@ -10,6 +11,28 @@ import {
 } from "@/components/ui/sheet"
 import { formatDecimal } from "@/financial/decimal"
 import { MetricValue } from "@/financial/values"
+
+function Directory() {
+  const [cursor, setCursor] = useState("")
+  return (
+    <section aria-label="Accounts">
+      <p role="status" id="accounts" tabIndex={-1}>
+        {cursor || "First page"}
+      </p>
+      {cursor && <Button variant="record">Forward · Portfolio</Button>}
+      <Pages
+        resultsId="accounts"
+        next={cursor ? null : "Second page"}
+        paging={{
+          page: cursor ? 2 : 1,
+          cycle: () => false,
+          more: setCursor,
+          back: () => setCursor(""),
+        }}
+      />
+    </section>
+  )
+}
 
 function Sample() {
   const [calls, record] = useState(0)
@@ -31,6 +54,7 @@ function Sample() {
           <output>{calls}</output>
         </SheetContent>
       </Sheet>
+      <Directory />
     </>
   )
 }

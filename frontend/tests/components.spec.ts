@@ -1,7 +1,9 @@
 import { test, expect } from "@playwright/test"
 import { resolve } from "node:path"
 
-test("decimal precision and keyboard review survive a change of host", async ({ page }, info) => {
+let script: string
+
+test.beforeAll(async ({}, info) => {
   const { build } = await import("vite")
   const outDir = info.outputPath("controls")
   await build({
@@ -18,7 +20,14 @@ test("decimal precision and keyboard review survive a change of host", async ({ 
       },
     },
   })
-  await page.addScriptTag({ path: resolve(outDir, "sample.js") })
+  script = resolve(outDir, "sample.js")
+})
+
+test.beforeEach(async ({ page }) => {
+  await page.addScriptTag({ path: script })
+})
+
+test("decimal precision and keyboard review survive a change of host", async ({ page }) => {
   const large = "12,345,678,901,234,567,890.0000"
   await expect(page.locator("main p span")).toHaveCount(5)
   expect(await page.locator("main p span").allTextContents()).toEqual([
@@ -34,4 +43,21 @@ test("decimal precision and keyboard review survive a change of host", async ({ 
   await expect(sheet.getByRole("status")).toHaveText("1")
   await page.keyboard.press("Escape")
   await expect(trigger).toBeFocused()
+})
+
+test("keyboard paging moves to the result count before the next record", async ({ page }) => {
+  const directory = page.getByRole("region", { name: "Accounts" })
+  const results = directory.getByRole("status")
+  const back = directory.getByRole("button", { name: "Previous results" })
+  const next = directory.getByRole("button", { name: "More results" })
+  await expect(back).toBeDisabled()
+  await next.press("Enter")
+  await expect(results).toHaveText("Second page")
+  await expect(results).toBeFocused()
+  await expect(next).toBeDisabled()
+  await page.keyboard.press("Tab")
+  await expect(directory.getByRole("button", { name: "Forward · Portfolio" })).toBeFocused()
+  await back.press("Space")
+  await expect(results).toHaveText("First page")
+  await expect(results).toBeFocused()
 })

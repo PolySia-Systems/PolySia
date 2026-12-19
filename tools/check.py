@@ -94,7 +94,7 @@ def browser_graph():
     for module in graph["modules"]:
         for dep in module["dependencies"]:
             if dep.get("couldNotResolve"):
-                raise ValueError("Incomplete import graph")
+                raise ValueError("Incomplete import graph. Check imports and run npm run contracts in frontend")
             edges["frontend/" + dep["resolved"]].add("frontend/" + module["source"])
     return edges
 
@@ -150,19 +150,18 @@ def select(edits):
         if uncovered:
             pending.add("unmapped browser consumer, running the controlled partition")
             commands.extend([("frontend", NPM, "run", "build"), (*required, "controlled")])
-        elif browser:
-            # Build includes contract verification and typecheck. The minimal host never
-            # shares the application server or its mutable fixture with page tests.
-            commands.append(("frontend", NPM, "run", "build"))
         elif component in local:
+            # One generation for both hosts. Fail on the minimal host before bundling.
             commands.append(("frontend", NPM, "run", "contracts"))
-        if not uncovered:
-            if component in local:
-                commands.append((*required, "selected", component))
+            commands.append((*required, "selected", component))
             if browser:
-                commands.append((*required, "selected", *browser))
-            elif component in local:
+                commands.append(("frontend", NPM, "run", "compile"))
+            else:
                 commands.append(("frontend", "node", "node_modules/typescript/bin/tsc", "-b"))
+        elif browser:
+            commands.append(("frontend", NPM, "run", "build"))
+        if browser and not uncovered:
+            commands.append((*required, "selected", *browser))
     if any(p.startswith(("contracts/", "frontend/generator/")) for p in other):
         commands += [("frontend", NPM, "run", task) for task in ("typecheck", "verify-contracts", "architecture")]
     if any(p.startswith(("frontend/tests/", "frontend/playwright.")) for p in other | ui
@@ -191,7 +190,7 @@ def check(preview):
             edits |= set(previous["edits"])
         else:
             print("Changed revision. Discarding priorities and checking accumulated changes.")
-            edits |= branch
+            edits |= branch | set(previous["edits"])
     if not edits:
         raise ValueError("No edit to select")
     if any(not re.fullmatch(r"[a-zA-Z0-9_./@-]+", p) or p.startswith(("/", "-"))
@@ -210,8 +209,11 @@ def check(preview):
         # Keep setup ahead of dependent commands. Never execute stored arguments.
         for command in commands:
             if "selected" in command and list(command) == previous["command"]:
-                first = next(i for i, c in enumerate(commands) if "selected" in c)
-                commands.insert(first, commands.pop(commands.index(command)))
+                # If pages failed, defer the component without moving pages before compile.
+                earlier = next(c for c in commands if "selected" in c)
+                if earlier != command:
+                    commands.remove(earlier)
+                    commands.append(earlier)
                 break
             if command[:1 + len(PYTHON)] == ("root", *PYTHON) and list(command) == previous["command"]:
                 commands.insert(0, commands.pop(commands.index(command)))
