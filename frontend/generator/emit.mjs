@@ -1,5 +1,14 @@
 import { createClient } from "@hey-api/openapi-ts"
-import { api, entryPath, readSettings, reviewedSettings, registry, uri, base } from "./registry.mjs"
+import {
+  api,
+  guardGroups,
+  entryPath,
+  readSettings,
+  reviewedSettings,
+  registry,
+  uri,
+  base,
+} from "./registry.mjs"
 import standalone from "ajv/dist/standalone/index.js"
 import { access, mkdir, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
@@ -31,6 +40,9 @@ const schema = (location) => ({ $ref: uri + "#/" + location })
 const ids = new Set()
 const metadata = {}
 const failures = {}
+const errorMaps = []
+const classify = guardGroups()
+const bundles = new Map()
 for (const [path, methods] of Object.entries(api.paths)) {
   for (const [method, operation] of Object.entries(methods)) {
     const { operationId: id, parameters = [], requestBody, responses } = operation
@@ -53,14 +65,17 @@ for (const [path, methods] of Object.entries(api.paths)) {
       )
     }
     if (requestBody) input.body = schema(location + "/requestBody/content/application~1json/schema")
-    const guards = {}
+    const { guard, request } = classify(operation)
+    if (!bundles.has(guard)) bundles.set(guard, {})
+    const guards = bundles.get(guard)
     const register = (key, value) => {
+      if (Object.hasOwn(guards, key)) return
       const resource = new URL("checks/" + id + "/" + key, base).href
       ajv.addSchema(value, resource)
       guards[key] = resource
     }
     register(
-      "request",
+      request,
       object(
         input,
         Object.keys(input).filter((k) => k !== "header")
@@ -95,23 +110,33 @@ for (const [path, methods] of Object.entries(api.paths)) {
           "error" + Object.keys(failures).length
         failures[name] = resource
         errors[status] = name
-      } else
-        register(
-          "status" + status,
-          schema(location + "/responses/" + status + "/content/application~1json/schema")
-        )
+      } else {
+        const key = "status" + status
+        if (value.$ref && Object.keys(value).length === 1)
+          guards[key] = new URL(value.$ref, uri).href
+        else
+          register(
+            key,
+            schema(location + "/responses/" + status + "/content/application~1json/schema")
+          )
+      }
     }
+    const key = JSON.stringify(errors)
+    if (!errorMaps.includes(key)) errorMaps.push(key)
     metadata[id] = {
-      errors,
+      ...(guard !== id && { guard }),
+      ...(request !== "request" && { request }),
+      errors: errorMaps.indexOf(key),
       path,
       method: method.toUpperCase(),
       headers: Object.keys(input.header?.properties ?? {}),
       effect: operation["x-effect"],
       limit: operation["x-body-limit"] ?? 4096,
     }
-    await writeFile(checks + "/" + id + ".validator.js", standalone.default(ajv, guards))
   }
 }
+for (const [guard, guards] of bundles)
+  await writeFile(checks + "/" + guard + ".validator.js", standalone.default(ajv, guards))
 await writeFile(checks + "/failures.validator.js", standalone.default(ajv, failures))
 const { ResearchBoard, Ranking, Definitions } = api.components.schemas
 const metrics = ResearchBoard.properties.sort.enum
@@ -119,6 +144,7 @@ for (const key of metrics) {
   if (!Object.hasOwn(Definitions.properties, key) || !Object.hasOwn(Ranking.properties, key))
     throw Error("Missing ranking definition or value for " + key)
 }
+await writeFile(output + "/errors.json", JSON.stringify(errorMaps.map((key) => JSON.parse(key))))
 await writeFile(output + "/operations.json", JSON.stringify(metadata))
 await writeFile(output + "/signals.json", JSON.stringify(api["x-operator-signals"]))
 await writeFile(output + "/defaults.json", JSON.stringify(api["x-workspace-defaults"]))

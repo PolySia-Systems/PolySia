@@ -442,12 +442,13 @@ function owners(cwd) {
   return claimed
 }
 
-test("every shipped operation has one binding and one validator", () => {
-  const ids = owners(".")
-  assert.deepEqual(ids, new Set(Object.keys(JSON.parse(source("src/generated/operations.json")))))
+test("each shipped operation has one binding and every guard has a consumer", () => {
+  const operations = JSON.parse(source("src/generated/operations.json"))
+  assert.deepEqual(owners("."), new Set(Object.keys(operations)))
+  const guards = new Set(Object.entries(operations).map(([id, op]) => op.guard ?? id))
   assert.deepEqual(
     globSync("*.validator.js", { cwd: "src/generated/checks" }).sort(),
-    [...ids, "failures"].map((id) => id + ".validator.js").sort()
+    [...guards, "failures"].map((id) => id + ".validator.js").sort()
   )
 })
 

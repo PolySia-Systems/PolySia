@@ -19,6 +19,7 @@ import { test } from "node:test"
 import { createRequire } from "node:module"
 import {
   api as entry,
+  guardGroups,
   readSettings,
   reviewedSettings,
   entryPath,
@@ -95,16 +96,121 @@ test("reviewed fields retain their owner across module moves and reject unclassi
 
 const require = createRequire(import.meta.url)
 const ajv = await registry()
-const validator = (id) => require("../src/generated/checks/" + id + ".validator.js")
+const operations = require("../src/generated/operations.json")
+const errorMaps = require("../src/generated/errors.json")
+const validator = (id) =>
+  require("../src/generated/checks/" + (operations[id]?.guard ?? id) + ".validator.js")
+
+test("shared checks preserve each wire operation and separate a one-sided change", () => {
+  const lookup = operationIndex(operations)
+  const inputs = new Map()
+  const outputs = new Map()
+  const failures = validator("failures")
+  for (const [path, methods] of Object.entries(entry.paths)) {
+    for (const [method, op] of Object.entries(methods)) {
+      if (!op.tags?.includes("Browser")) continue
+      const id = op.operationId
+      const spec = lookup(method.toUpperCase(), path)
+      assert.equal(spec.id, id)
+      assert.equal(spec.effect, op["x-effect"])
+      assert.equal(spec.limit, op["x-body-limit"] ?? 4096)
+      const check = validator(id)
+      const request = check[spec.request ?? "request"]
+      assert.equal(typeof request, "function", id)
+      const body = [op.parameters, op.requestBody]
+      if (inputs.has(request)) assert.deepEqual(inputs.get(request), body, id)
+      inputs.set(request, body)
+      if (outputs.has(check)) assert.deepEqual(outputs.get(check), op.responses, id)
+      outputs.set(check, op.responses)
+      const errors = errorMaps[spec.errors]
+      for (const [status, response] of Object.entries(op.responses)) {
+        if (!response.content["application/json"]) continue
+        const validate = Object.hasOwn(errors, status)
+          ? failures[errors[status]]
+          : check["status" + status]
+        assert.equal(typeof validate, "function", id + " " + status)
+        assert.equal(validate({ unexpected: true }), false, id + " " + status)
+      }
+    }
+  }
+  for (const [first, ...others] of [
+    ["pause", "resume", "supervise", "unsupervise"],
+    ["jointPause", "jointResume", "jointRelease"],
+    ["jointSupervise", "jointUnsupervise"],
+    ["previewLimits", "applyLimits"],
+  ])
+    for (const other of others) assert.equal(validator(first), validator(other))
+  const request = (id, body) => validator(id)[operations[id].request ?? "request"]({ body })
+  const observed = {
+    shared_account_id: "045ab837-3232-43d3-9551-e51af03b541a",
+    version: "f".repeat(64),
+  }
+  const member = { ...observed, member: observed.shared_account_id }
+  for (const id of ["jointPause", "jointResume", "jointRelease"]) {
+    assert.equal(request(id, observed), id === "jointRelease")
+    assert.equal(request(id, member), id !== "jointRelease")
+  }
+  const apply = entry.paths[operations.applyLimits.path].post
+  const preview = entry.paths[operations.previewLimits.path].post
+  assert.deepEqual(
+    [operations.applyLimits.effect, operations.previewLimits.effect],
+    ["save", "preview"]
+  )
+  for (const change of [
+    (op) => {
+      op.parameters[0].required = true
+    },
+    (op) => {
+      op.requestBody.content["application/json"].schema.$ref = "#/components/schemas/Observed"
+    },
+    (op) => {
+      op.responses[200].headers = {}
+    },
+    (op) => {
+      delete op.responses[409]
+    },
+    (op) => {
+      op.responses[200].content["application/json"].schema.$ref = "#/components/schemas/Subject"
+    },
+  ]) {
+    const classify = guardGroups()
+    const original = classify(apply)
+    assert.deepEqual(classify(preview), original)
+    const altered = structuredClone(preview)
+    change(altered)
+    assert.notEqual(classify(altered).guard, original.guard)
+    assert.deepEqual(classify(preview), original)
+  }
+})
 
 test("wire identities, status variants and independently owned representations stay reviewed", () => {
   // Review the contract diff before accepting a new fingerprint, even when generation matches.
   const files = globSync("../contracts/*.json").sort()
-  const documents = files.map((file) => JSON.parse(readFileSync(file, "utf8")))
-  assert.equal(
-    createHash("sha256").update(JSON.stringify(documents)).digest("hex"),
-    "7397cee53218232147c598eb577d7b7ab5f1064bb6d8aa8988c8a5143877ef0d"
+  const documents = Object.fromEntries(
+    files.map((file) => [file.split(/[\\/]/).at(-1), JSON.parse(readFileSync(file, "utf8"))])
   )
+  const digest = (value) =>
+    createHash("sha256")
+      .update(
+        JSON.stringify(value, (_, item) =>
+          item && typeof item === "object" && !Array.isArray(item)
+            ? Object.fromEntries(
+                Object.keys(item)
+                  .sort()
+                  .map((key) => [key, item[key]])
+              )
+            : item
+        )
+      )
+      .digest("hex")
+  const actual = digest(documents)
+  const edited = structuredClone(documents)
+  const schema = edited["polysia.openapi.json"].components.schemas.PersistedDraft
+  schema.properties = Object.fromEntries(Object.entries(schema.properties).reverse())
+  assert.equal(digest(edited), actual)
+  delete schema.properties.address.pattern
+  assert.notEqual(digest(edited), actual)
+  assert.equal(actual, "b8b91e3e91cbf14f793eaf237f88a48505c4e238a16a37889855f7e2a574a259")
 })
 
 test("comparison reasons permit future tokens but never prose", () => {
@@ -324,7 +430,7 @@ test("directory, nullable wallet kind, exact initial capacity and command errors
   }
   const refusal = { error: "Check inputs.", diagnostic, outcome: "refused" }
   const draft = validator("draft")
-  const errors = require("../src/generated/operations.json").draft.errors
+  const errors = errorMaps[operations.draft.errors]
   const conflict = validator("failures")[errors[409]]
   assert.ok(conflict(refusal))
   assert.equal(draft.status200(refusal), false)
