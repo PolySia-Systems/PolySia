@@ -1,9 +1,9 @@
 # PolySia — Master Plan
 
 **Document version:** 2.1
-**Updated:** 14 December 2026
+**Updated:** 19 December 2026
 **Language:** English
-**Status:** Product requirements and milestone dependencies. [Current mission and installation](docs/project-state.md) · [Acceptance evidence and gaps](docs/acceptance.md)
+**Status:** Product requirements and milestone dependencies. [Current source and installation](docs/project-state.md) · [Acceptance evidence and gaps](docs/acceptance.md)
 
 ## 1. Purpose and authority
 
@@ -31,9 +31,7 @@ Filter noise, challenge assumptions and seek relevant perspectives. Judge result
 
 **Start with [execution rules](AGENTS.md) and [project state](docs/project-state.md).** Use §10 for dependencies and finite deliveries, §§2 and 11 for outcomes and acceptance, and §12 for decisions and conditional scope. Requirements fall due when the capability is offered.
 
-[Human setup and role prompts](POLYSIA_EXECUTION_SETUP.md) support execution. Follow AGENTS.md and [capability routing](docs/capabilities.md) for tools and skills. These cannot change product requirements.
-
-Verify source claims against the exact artifact or API at the relevant milestone. See the [technical baseline](docs/technical-baseline.md) for dated compatibility findings. Product meanings remain binding across dependency changes.
+[Routing and qualification](POLYSIA_EXECUTION_SETUP.md) and [capabilities](docs/capabilities.md) govern execution within these requirements. Verify sources against the exact artifact or API at the applicable milestone using the [technical baseline](docs/technical-baseline.md). Product meanings survive version changes.
 
 ## 2. Product outcomes and scope
 
@@ -247,11 +245,9 @@ Track intent, unfilled order remainder, matched fills and settlement separately.
 
 ## 7. Reuse policy for the rest of the product
 
-For a material integration decision, check current official releases, migration notes, removed APIs and production restrictions against the installed artifacts. Exercise the smallest real workflow that can distinguish the alternatives. Record the chosen pin, actual result and condition for revisiting the decision. Deprecated interfaces require an evidenced need and independent review.
+Compare existing PolySia code, upstream products, modules, components and skills before building. Include suitable published experimental releases. Check current official releases, migration notes, removed APIs, licensing, notices and production restrictions against exact artifacts. An authoritative incompatibility can settle the question. Labels alone cannot. Exercise the smallest real workflow that distinguishes alternatives when uncertainty could change the decision.
 
-Before building a new capability, independently look for existing project code, upstream products, modules, components and skills that solve the user's actual problem. Include suitable published experimental releases. For a consequential choice, record the candidate used, the smallest adaptation, any remaining gap and the representative evidence. A reviewer checks the actual implementation against these claims before expansion. Choose them when they reduce total delivery and maintenance effort. Check consequential gaps, released behavior, installation/upgrade burden, licensing/attribution and recovery in a short task decision; do not launch separate audit projects. Custom work should fill demonstrated gaps or provide PolySia-specific value.
-
-Treat labels such as experimental, stable, mature, modern or professional as prompts for a specific intended-use question. A label alone establishes neither fitness nor failure. Use exact-version evidence and, when uncertainty can change the decision, the smallest permitted representative experiment. An authoritative mandatory incompatibility can already settle a question. Compare adoption and rejection using comparable evidence, including the actual alternative's untested behavior and the costs of integration, validation, operation, maintenance and AI execution. A successful narrow experiment establishes only its observed scope; respect concrete upstream restrictions and mode-specific release gates.
+Choose the least total effort that preserves the required outcome. Compare both options on untested behavior and integration, installation, upgrade, validation, operation, recovery, maintenance and AI costs. Adapt existing capabilities first. Reserve custom work for demonstrated gaps and distinctive value. Record consequential choices, pins, smallest adaptation, observed result, gaps and revisit trigger with the task. Before expansion an independent reviewer checks the actual implementation against these claims. Narrow experiments establish only observed scope. Respect upstream restrictions and mode-specific gates. Deprecated APIs require demonstrated need and independent review.
 
 Apply the same rule to strategy methods. Probability models, capital optimizers, visual editors and natural-language authoring remain optional candidates. Start with understandable rules and a simple comparison baseline; adopt a method only when its required data and measured benefit justify the integration. A mathematical formula or library is not a validated estimate of trading advantage. Keep policy components replaceable without requiring a generic programming language or optimizer platform.
 
@@ -264,13 +260,13 @@ Apply the same rule to strategy methods. Probability models, capital optimizers,
 | Scheduling | Existing timer/scheduler for periodic maintenance where useful | Durable trade intents, idempotency, orchestration ownership and recovery. |
 | Observability | Structured events, useful logs and health signals first | Trace from observation to financial result; actionable errors without secrets. |
 
-NautilusTrader 2.x, standard CPython 3.14 and PostgreSQL 19 are selected starting branches. FastAPI and SQLAlchemy/Alembic remain conditional backend options. At initial selection or a justified upgrade, prefer the newest suitable released dependencies and supported maintenance versions within agreed branches. Record a material reason for an older version. Do not chase newer Python/PostgreSQL major branches or floating `latest` tags automatically. Pin runtime, direct/transitive dependencies and deployment images with reproducible lockfiles/artifact identities. Confirm native wheels and database-driver/migration compatibility. Use application-managed environments, without modifying system Python or forcing unrelated upgrades.
+Use the [selected runtime and locks](docs/technical-baseline.md), including FastAPI for the private API and PostgreSQL for workspace data. Prefer the newest suitable maintenance releases within approved branches at selection or justified upgrades. Record reasons for older versions. Pin transitive artifacts and images. Verify native wheels, drivers and migration compatibility. Avoid floating tags, automatic major changes, unrelated upgrades and changes to system Python.
 
 Use existing tooling for low-maintenance update proposals and affected checks where useful. A newer release is a proposal, not a moving milestone target or automatic live upgrade. Preserve upstream production restrictions (§5); dated version examples do not select the implementation. Separate engine changes from unrelated upgrades when useful for diagnosis.
 
 The official SDK is a required dependency. Verify its exact release and behavior on Helsinki. Use documented direct reads only for demonstrated gaps behind the same integration boundary. New integrations with Polymarket's Predictions Data API should target its current V2 contract; Perps and optional providers retain their own verified contracts. Data response version, market trading protocol and SDK package version are separate compatibility decisions; a single “V2 supported” flag is insufficient. Pin selected artifacts and verify required methods rather than adopting every latest prerelease. [D6, D7]
 
-Use the owner-authorized [Discovery foundation checkpoint](docs/project-state.md#current-source-and-continuation) for graphical work. Favor well-supported, composable tools that reduce custom code and recurring effort while meeting accessibility, usability and product requirements. Preserve the server contracts, supported recovery and financial gates. Obtain owner approval before installing or propagating the new interface.
+For graphical work verify [current source and authority](docs/project-state.md) and follow [composition](docs/architecture.md#composable-ui-architecture) and [interaction requirements](docs/product-interaction-requirements.md). Prefer supported tools that reduce recurring effort. Preserve server contracts, accessibility, usability, recovery and financial guarantees. Obtain owner approval before installation or propagation.
 
 PolySia is a self-hosted application for trader discovery, strategies, execution, analytics, quantitative research, simulation and replayable backtests. Humans and authorized software consumers share headless, testable capabilities in a modular monolith. Core trading and research must work during an AI outage. Preserve dataset and strategy/configuration versions, event and observation clocks, units, gaps and trial evidence. Use the existing Nautilus engine and reproducible contracts across all interfaces. [Architecture decisions and adoption boundaries](docs/architecture.md)
 
@@ -296,7 +292,7 @@ Preserve the existing personal appearance preference contract. Select the delive
 
 Applicable financial limits intersect; a narrower scope cannot weaken a broader ceiling. Percentage/loss controls define the monetary base, included costs/marks, cash-flow treatment, period/reset rule and triggered action. Preview allocation-change consequences. Publish complete validated revisions atomically, reject stale concurrent edits and distinguish saved from worker-applied settings. Every write path uses the same server validation. Current controls govern unsent work; submitted/uncertain commitments stay reconciled. Rollback creates a new valid prospective revision without erasing fills, consumed allowances, pauses/exclusions or revoked authority. If feature flags are introduced, use typed safe defaults/error behavior and record decision-relevant variants; flags cannot grant trading authority or bypass acceptance.
 
-APScheduler is a scheduling candidate, not an order ledger. The stable FAQ warns against sharing its job store across scheduler processes because jobs can duplicate or be missed. Version-specific behavior must be checked before combining API workers and background jobs. [U2]
+Verify scheduling behavior across workers before sharing job state. A timer cannot establish order ownership. In particular, shared job stores can miss or duplicate jobs on affected scheduler versions. [U2]
 
 The architecture should give exactly one active executor authority for each account's applicable commitments, or prove equivalent coordination. Multiple web workers must not accidentally create multiple trade runners. Handover must actually prevent a former owner/stale process from submitting; restored or developer clones start nontrading until current ownership and state are verified. Test that boundary using the selected coordination mechanism, without requiring a new coordination platform. An application login provider does not change this boundary.
 
@@ -433,9 +429,9 @@ M0 resolves foundations before broad dependent implementation. It does not requi
 
 ### Roles and repository state
 
-The **coordinator** scopes the next finite outcome, resolves dependencies and keeps the repository state coherent. The **executor** implements and supplies evidence. An **independent reviewer** examines consequential proposed choices and delivery candidates against requirements and actual evidence; it identifies material omissions and opportunities as well as defects. The **owner** sets priorities and any consequential external/financial authority. The coordinator can supervise review but must not call the executor's self-assessment independent review.
+The owner sets priorities and consequential financial or external authority. The coordinator scopes outcomes, resolves dependencies and keeps repository state coherent. Executors supply implementation and evidence. Independent reviewers examine consequential proposals and candidates against actual results, including omissions and opportunities. Supervision never converts self-assessment into independent acceptance. Follow [assignment and routing](POLYSIA_EXECUTION_SETUP.md#assign-work).
 
-Use [project state](docs/project-state.md) for the authorized mission and [acceptance](docs/acceptance.md) for scoped proof. Keep consequential decisions in the owning contracts. Retire completed packets after transferring current requirements, commands and decisive proof. The exact setup, role prompts, bounded correction protocol and skill routing live in `AGENTS.md` and the setup companion. Load the task-relevant product contracts, current repository state and selected capabilities.
+Keep the authorized mission in [project state](docs/project-state.md), scoped proof in [acceptance](docs/acceptance.md) and consequential decisions in owning contracts. Transfer current requirements, commands and decisive evidence before retiring completed packets. Load the relevant contracts, current state and selected capabilities through [AGENTS.md](AGENTS.md).
 
 When an accepted requirement or foundational decision changes, the coordinator updates its owning file and active work packet, notifies affected agents through the available coordination channel, and records their acknowledgment of the applicable revision at the next safe checkpoint before affected work continues. Git persistence alone does not establish adoption by a running agent. Verify this handoff at M0; use the supported separate-session fallback and report its limits when automatic delivery is unavailable.
 
@@ -527,8 +523,6 @@ The following options are conditional. Before activating one, record its concret
 Capital/delay sensitivity is due before an expanded performance claim, not a required optimizer project. Autonomous funding/withdrawal or custody would be a separate product and authority decision; they are not silently queued as future copying features.
 
 Small explicitly partial prototypes remain permissible but do not complete the supported shadow lifecycle.
-
-**Continuing implementation.** A new assignment starts from the actual source and installed state in [project state](docs/project-state.md). Use §10 for dependencies and [acceptance](docs/acceptance.md) for due evidence. Real trading and paid background ingestion require the authority and cost bounds in §9.
 
 ## 13. Sources and evidence limits
 
