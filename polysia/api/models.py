@@ -258,6 +258,8 @@ class Sample(Observed):
 
 
 class Quote(Strict):
+    """At the matching ask, round shares down to hundredths and fees up to millionths of a simulated USD. Visible depth can limit fills."""
+
     source_at: Instant
     ask_usd_per_share: Amount
     requested_shares: Amount

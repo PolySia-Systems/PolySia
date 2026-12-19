@@ -32,7 +32,6 @@ function inputs() {
   const generator = import.meta.dirname
   const files = [
     "../contracts",
-    "../docs/api/selection-review-v1.schema.json",
     ...globSync(["openapi-ts.config*", ".openapi-tsrc", "tsconfig*.json"]),
     ...globSync("*.mjs", { cwd: generator }).map((name) => join(generator, name)),
     ...[generator, resolve(generator, "..")].flatMap((dir) =>

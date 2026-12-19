@@ -235,6 +235,7 @@ class DraftEdit(DraftInput):
 
 
 class PersistedDraft(DraftInput):
+    address: Annotated[str, Field(pattern=r"^0x[0-9a-f]{40}$")]
     edit_base: ObservationId
     terms_id: ObservationId
     revision: SavedRevision

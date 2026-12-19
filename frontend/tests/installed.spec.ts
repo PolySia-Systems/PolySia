@@ -260,6 +260,8 @@ test("ordered research survives a denied save and a committed create with a lost
     await page.setViewportSize({ width: 375, height: 812 })
     await expect(save).toBeDisabled()
     expect((await snapshot(page)).drafts).toEqual([committed])
+    for (const address of [undefined, "0x" + "A".repeat(40), "0xabc"])
+      expect(draft.status200({ ...committed, address })).toBe(false)
   } finally {
     gate.resolve()
   }

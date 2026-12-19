@@ -103,8 +103,6 @@ export async function registry() {
     if (name.endsWith(".schema.json"))
       ajv.addSchema({ $id: new URL(name, base).href, ...(await json("../contracts/" + name)) })
   }
-  const review = "../docs/api/selection-review-v1.schema.json"
-  ajv.addSchema({ $id: new URL(review, base).href, ...(await json(review)) })
   return ajv
 }
 

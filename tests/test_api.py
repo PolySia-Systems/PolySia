@@ -69,6 +69,19 @@ class Api(unittest.TestCase):
                 if path.startswith("/api/"):
                     self.assertEqual(response.json()["diagnostic"]["scope"], "other")
 
+    def test_only_draft_input_can_normalize_wallet_identity(self):
+        from polysia.research import DraftCreate, PersistedDraft
+
+        mixed = "0x" + "aB" * 20
+        created = DraftCreate.model_validate(dict(draft(), address=mixed))
+        self.assertEqual(created.address, mixed.lower())
+        saved = dict(created.model_dump(exclude_unset=True), revision=1, edit_base="a" * 64, terms_id="b" * 64, preview="Ready")
+        self.assertEqual(PersistedDraft.model_validate(saved).address, mixed.lower())
+        del saved["address"]
+        for invalid in ({}, {"address": mixed}, {"address": "0x1234"}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                PersistedDraft.model_validate(saved | invalid)
+
     def test_asset_etag_tracks_current_bytes_at_the_same_url(self):
         url = "/assets/check-abcdef12.js"
         with TemporaryDirectory() as root, patch.object(self.app.state, "assets", Path(root)):

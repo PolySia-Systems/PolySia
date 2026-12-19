@@ -162,7 +162,7 @@ def rules(query: Annotated[m.Market, Query()]):
         responses={
             200: {
                 "content": {
-                    "application/json": {"schema": {"$ref": "../docs/api/selection-review-v1.schema.json"}}
+                    "application/json": {"schema": {"$ref": "selection-review-v1.schema.json"}}
                 }
             }
         },

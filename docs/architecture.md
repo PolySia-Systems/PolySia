@@ -79,7 +79,7 @@ Use the observed revision for private edits. Save normalized draft fields with t
 | Shared recorded Replay | [Replay receipt](../contracts/joint-replay.schema.json), [recorded source](../contracts/recorded-source.schema.json) | [Shared account operations](../polysia/api/shared.py) and [input windows](../polysia/joint_source.py) |
 | Shared Shadow Forward | [Account receipt schema](../contracts/joint-forward-v1.schema.json) | [Shared account operations](../polysia/api/shared.py), [Forward worker](../polysia/joint_forward.py) |
 | Shared Shadow UTC period report | [Period contract](../contracts/joint-period-v1.schema.json) | Shared account report and UTC ledger via `GET /api/joint-period` |
-| Saved rank review | [Rank review response schema](api/selection-review-v1.schema.json) | [Selection review](../polysia/selection_review.py) |
+| Saved rank review | [Rank review response schema](../contracts/selection-review-v1.schema.json) | [Selection review](../polysia/selection_review.py) |
 | Wallet identity and local address bookmarks | [Wallet lookup response schema](../contracts/wallet-lookup-v1.schema.json), [Wallets workspace response schemas](../contracts/wallet-workspace-v1.schema.json) | [Watched wallets](../polysia/watch_accounts.py) |
 | Wallet position pages | [Position page response schema](../contracts/wallet-position-page-v1.schema.json) | [Wallet positions](../polysia/wallet_positions.py) |
 

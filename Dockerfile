@@ -19,7 +19,6 @@ ENV PATH="/tools/node_modules/.bin:${PATH}"
 COPY frontend/generator/package*.json ./generator/
 RUN --mount=type=cache,target=/root/.npm npm ci --prefix generator --ignore-scripts --no-fund --no-audit
 COPY contracts/ ../contracts/
-COPY docs/api/selection-review-v1.schema.json ../docs/api/
 COPY brand/ ../brand/
 COPY frontend/ ./
 RUN --network=none npm run build && \

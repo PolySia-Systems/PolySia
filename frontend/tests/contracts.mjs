@@ -99,10 +99,7 @@ const validator = (id) => require("../src/generated/checks/" + id + ".validator.
 
 test("wire identities, status variants and independently owned representations stay reviewed", () => {
   // Review the contract diff before accepting a new fingerprint, even when generation matches.
-  const files = [
-    ...globSync("../contracts/*.json").sort(),
-    "../docs/api/selection-review-v1.schema.json",
-  ]
+  const files = globSync("../contracts/*.json").sort()
   const documents = files.map((file) => JSON.parse(readFileSync(file, "utf8")))
   assert.equal(
     createHash("sha256").update(JSON.stringify(documents)).digest("hex"),
@@ -214,7 +211,6 @@ test("generation rejects damaged output, changed inputs and interrupted publicat
   for (const dir of ["", "generator/"])
     for (const name of ["package.json", "package-lock.json", "node_modules/.package-lock.json"])
       put(dir + name)
-  put("../docs/api/selection-review-v1.schema.json")
   put("../contracts/child.schema.json")
   copyFileSync("generator/generate.mjs", join(cwd, "generator/generate.mjs"))
   put(
