@@ -8,8 +8,8 @@
 | Execution | Released NautilusTrader 2.x candidate, native Shadow IOC simulation | [Python lock](../uv.lock) |
 | Polymarket reads | Compatible official unified SDK for public discovery, wallet identity and public observation | [Python lock](../uv.lock) |
 | Workspace storage | PostgreSQL 19 for fresh installations, peer authentication over a local Unix socket | [Database image](../compose.yaml), [dump client](../Dockerfile), [schema](../polysia/storage_schema.py), [archive contract](../polysia/backup_contract.py) |
-| Native host qualification | Node 26.15.0, used by dependency-free host checks | [Repository check](../.github/workflows/ci.yml) |
-| Graphical build and tests | Node 26.15.0 and npm 12.2.3, locked React / Vite / Base UI application, Playwright Chromium, axe, Oxlint, dependency-cruiser with SWC and PostCSS | [Manifest](../frontend/package.json), [lock](../frontend/package-lock.json), [build](../Dockerfile), [provenance](acceptance.md#discovery-foundation) |
+| Native host qualification | Node 26.15.1, used by dependency-free host checks | [Repository check](../.github/workflows/ci.yml) |
+| Graphical build and tests | Node 26.15.1 and npm 12.2.3, locked React / Vite / Base UI application, Playwright Chromium, axe, Oxlint, dependency-cruiser with SWC and PostCSS | [Manifest](../frontend/package.json), [lock](../frontend/package-lock.json), [build](../Dockerfile), [provenance](acceptance.md#discovery-foundation) |
 
 FastAPI exports OpenAPI 3.1.0 with API version `1`. [Regenerate offline](../README.md#preview-discovery) from clean and populated output directories. The build uses the locked Hey API reference parser for local responses and Ajv for standalone checks. Hey API 0.99.0 failed at `SyntaxKind.AnyKeyword` with TypeScript 7.0.2. Keep 6.0.3 confined to the generator and recheck on upgrade. Grimp is test-only.
 

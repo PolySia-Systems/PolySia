@@ -69,7 +69,7 @@ During an explicitly delegated **isolated exercise** use Wallets → Operator re
 
 For development, check the [authorized assignment](docs/project-state.md#current-source-and-continuation) and [execution rules](AGENTS.md). Develop on the laptop. Qualify an immutable release in isolated Helsinki QA.
 
-Use Linux x86_64, CPython 3.14.11, uv, Node 26.15.0 and npm 12.2.3. Run from the repository root. After changing API definitions, run `python3 -m polysia.api.export` in the locked environment before the check.
+Use Linux x86_64, CPython 3.14.11, uv, Node 26.15.1 and npm 12.2.3. Run from the repository root. After changing API definitions, run `python3 -m polysia.api.export` in the locked environment before the check.
 
 The [OpenAPI 3.1.0 entry](contracts/polysia.openapi.json) and relative schemas describe the operations of API version 1. The build generates the Fetch SDK and standalone browser validators offline. Shared errors use `Problem`. A 503 from `/health` uses `Unready`. [Status, evidence and readback rules](docs/architecture.md#workspace-api-contracts)
 

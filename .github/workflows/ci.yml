@@ -46,13 +46,13 @@ jobs:
           test "$(cat "$RUNNER_TEMP/polysia-release/polysia/release.txt")" = "$POLYSIA_TEST_REVISION"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.15.0
+          node-version: 26.15.1
           package-manager-cache: false
       - name: Check the host and prepare browser dependencies during Quick Install
         timeout-minutes: 25
         run: |
           set -euo pipefail
-          test "$(node --version)" = v26.15.0
+          test "$(node --version)" = v26.15.1
           release="$RUNNER_TEMP/polysia-release"
           # Host checks use the checkout. Frontend writes only Docker-ignored
           # dependencies and generated output. Only Quick Install touches Compose.
