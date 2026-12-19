@@ -131,10 +131,10 @@ def reflected(private,entries,fills):
     require(len(posted)==len(snapshot.debited),"Duplicate debit evidence")
     overlap = D(0)
     for identity,_,status,reserve,a in entries:
-        local = [value for (key,_),value in fills.items() if key==identity]
+        local = fills.get(identity, {}).values()
         if not local:
             continue
-        venue = local[0]["venue_order"]
+        venue = next(iter(local))["venue_order"]
         for fill in local:
             debit = posted.pop((venue,fill["trade"]),None)
             if debit is not None:
@@ -246,17 +246,26 @@ def draft_terms(db, key):
 def usage(db,wallet):
     rows = db.execute("""SELECT id::text, draft::text, status, reserve, approved FROM execution_intents
                          WHERE wallet=%s AND status<>'withheld' ORDER BY id""",(wallet,)).fetchall()
-    fills = {}
-    for intent, event in db.execute("""SELECT intent::text,evidence FROM execution_events
-                                       WHERE wallet=%s AND intent IS NOT NULL ORDER BY seq""",(wallet,)):
-        if event["kind"] in ("fill","settled","void"):
-            fills[intent,event["trade"]] = event
-    return rows,fills
+    return rows, postings(db, wallet)
+
+
+def postings(db, wallet, intent=None):
+    """Last posting wins within the original intent and trade, in journal order."""
+    query = """SELECT intent::text,evidence FROM execution_events
+               WHERE wallet=%s AND intent IS NOT NULL AND evidence->>'kind' IN ('fill','settled','void')"""
+    params = (wallet,)
+    if intent is not None:
+        query += " AND intent=%s"
+        params = (wallet, intent)
+    fills = defaultdict(dict)
+    for key, event in db.execute(query + " ORDER BY seq", params):
+        fills[key][event["trade"]] = event
+    return fills
 
 
 def commitment(intent,reserve,fills):
-    booked = [value for (key,_),value in fills.items() if key==intent and value["kind"]!="void" and value.get("side","BUY")=="BUY"]
-    return reserve + sum((D(v["cost"]) for v in booked),D(0))
+    return reserve + sum((D(f["cost"]) for f in fills.get(intent, {}).values()
+                          if f["kind"] != "void" and f["side"] == "BUY"), D(0))
 
 
 @dataclass
@@ -297,10 +306,6 @@ def inventory_by_opening(entries,fills):
                 and same_condition(a["venue"]["signal"]["condition"],a["condition"])
                 for key,draft,_,_,a in entries),"Missing or conflicting inventory evidence")
     lots = {key:Holding(a) for key,_,_,_,a in entries if a["position_id"]==key}
-    grouped = defaultdict(list)
-    for (intent,_),fill in fills.items():
-        if fill["kind"]!="void":
-            grouped[intent].append(fill)
     for key,_,status,reserve,a in entries:
         lot = lots.get(a["position_id"])
         sale = a["order"]["side"]=="SELL"
@@ -317,7 +322,9 @@ def inventory_by_opening(entries,fills):
             signal = a["venue"]["signal"]
             lot.last_source = max(lot.last_source,signal.get("source_until_ms",signal["source_ms"]))
             lot.committed += reserve
-        for fill in grouped[key]:
+        for fill in fills.get(key, {}).values():
+            if fill["kind"] == "void":
+                continue
             if not sale:
                 lot.committed += D(fill["cost"])
             if fill["kind"]!="settled":
@@ -451,7 +458,7 @@ def turnover(entries,fills):
         elif state!="closed":
             total += D(a["order"]["size"])
         else:
-            total += sum(D(f["quantity"])*D(f["price"]) for (k,_),f in fills.items() if k==i and f["kind"]!="void")
+            total += sum(D(f["quantity"])*D(f["price"]) for f in fills.get(i, {}).values() if f["kind"]!="void")
     return total
 
 
@@ -594,10 +601,6 @@ def approval_stamp(lifetime, approval):
     return instance_stamp(lifetime, "isolated-entry-v1", approval["wallet"], approval)
 
 
-def review_id(db, approval):
-    return approval_stamp(database_instance(db), approval)
-
-
 def reserve(peer,subject,draft_id,venue,*,review=None):
     validate_mode()
     require(matcher() is not None, "Execution engine unavailable")
@@ -605,9 +608,10 @@ def reserve(peer,subject,draft_id,venue,*,review=None):
     with connect() as db:
         approval = calculate(db,peer,subject,draft_id,venue,private,identity=review.operation if review else None,
                              opening=review.opening if review else None)
+        stamp_id = approval_stamp(subject.lifetime, approval)
         if review:
             require((review.action=="reduce")==bool(review.opening),"Review action changed")
-            require(review_id(db,approval)==review.review and review.terms_id==approval["terms_id"]
+            require(stamp_id==review.review and review.terms_id==approval["terms_id"]
                     and review.revision==approval["revision"], "Review expired. Check current costs and permission.")
         identity = approval["order"]["id"]
         inserted = db.execute("""INSERT INTO execution_intents VALUES (%s,%s,%s,%s,'reserved',%s,%s)
@@ -615,7 +619,7 @@ def reserve(peer,subject,draft_id,venue,*,review=None):
                               (identity,subject.wallet,draft_id,approval["source_action"],approval["reserve"],Jsonb(approval)))
         require(inserted.rowcount==1, "Original economic action already recorded")
         record(db,subject.wallet,"approved:"+identity,dict(
-            kind="approved",control=approval["control"],review=approval_stamp(subject.lifetime,approval)),identity)
+            kind="approved",control=approval["control"],review=stamp_id),identity)
     return identity
 
 
@@ -847,8 +851,7 @@ def apply_readback(db,subject,identity,approved,reply):
         AND evidence->>'kind'='order' AND evidence->>'venue_order'=%s AND intent<>%s LIMIT 1""",
         (subject.wallet,reply.venue_order,identity)).fetchone()
     require(not owner,"Venue order already owned by another intent")
-    _,fills = usage(db,subject.wallet)
-    previous = {trade:v for (key,trade),v in fills.items() if key==identity}
+    previous = postings(db, subject.wallet, identity).get(identity, {})
     require(previous.keys() <= {f.trade for f in reply.fills}, "Missing previously matched trade")
     known = db.execute("""SELECT evidence FROM execution_events WHERE wallet=%s AND intent=%s
                           AND evidence->>'kind'='order' ORDER BY seq DESC LIMIT 1""",
@@ -1083,7 +1086,7 @@ class ExecutionProgress(Strict):
 
 def progress(db,wallet,entries,fills):
     pending = {key for key,_,status,_,_ in entries if status!="closed"}
-    pending.update(i for (i,_),fill in fills.items() if fill["kind"]=="fill")
+    pending.update(i for i, trades in fills.items() if any(f["kind"] == "fill" for f in trades.values()))
     oldest,latest = db.execute("""SELECT
         min(booked_at) FILTER(WHERE evidence->>'kind'='approved' AND intent=ANY(%s::uuid[])),
         max(booked_at) FILTER(WHERE evidence->>'kind' IN ('order','reconcile','settled','void'))
@@ -1121,7 +1124,7 @@ class Activity(access.Subject):
     through: int
 
 
-def proposal(db,a):
+def proposal(lifetime, a):
     venue = a["venue"]
     return dict(position_id=a["position_id"],position_before=a["position_before"],
                 basis=price_basis(a),opening=a.get("opening"),side=a["order"]["side"],exit_reason=a.get("exit_reason"),
@@ -1132,7 +1135,7 @@ def proposal(db,a):
                 minimum=venue["book"]["minimum"],source_ms=venue["signal"]["source_ms"],
                 control=a["control"],expires_ms=min(venue["route_expires_ms"],venue["expires_ms"],
                                                      venue["restriction"]["observed_ms"]+1000*RESTRICTION_SECONDS),
-                review=review_id(db,a))
+                review=approval_stamp(lifetime, a))
 
 
 def activity_report(db,peer,subject,revision,owner,grant,paused,generation,stopped,entries,fills,used):
@@ -1155,12 +1158,12 @@ def activity_report(db,peer,subject,revision,owner,grant,paused,generation,stopp
         if status=="withheld":
             verify_ownership(a,identity,subject,owner,grant)
         held = conflict(db,identity) if status=="disputed" else None
-        results.append(dict(proposal(db,a),status=status,reserve=stamp(r),trace=reports[identity],
+        results.append(dict(proposal(subject.lifetime, a),status=status,reserve=stamp(r),trace=reports[identity],
                        holding=lots[identity].basis() if identity in lots and lots[identity].purchased
                                and not lots[identity].pending else None,
                        ioc_cancelled=ioc_cancelled,cancelled_by=cancelled_by,
                        conflict=held and held["reference"],reason=held["reason"] if held else reason,
-                       last_recheck=receipts.get(identity),fills=[v for (k,_),v in fills.items() if k==identity]))
+                       last_recheck=receipts.get(identity),fills=list(fills.get(identity, {}).values())))
     require(len(entries)==sum(r["status"]!="withheld" for r in results), "Missing intent receipt")
     control = peer.controls(subject)
     owns = peer.owns(grant)
@@ -1202,7 +1205,7 @@ def preview(peer,request):
                    request.opening)
         else:
             require((request.terms_id,request.revision)==(a["terms_id"],a["revision"]),"Saved strategy changed")
-            return ProposedOrder(**proposal(db,a))
+            return ProposedOrder(**proposal(subject.lifetime, a))
     raise Withheld(reason)
 
 

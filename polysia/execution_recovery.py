@@ -161,7 +161,7 @@ def verify_account(account, events, intents, receipts, grants, depth):
     for key, row in intents.items():
         status, reserve, fills = commitment(row, history[key], venues)
         require((row["status"], D(row["reserve"])) == (status, reserve), "Unexplained change in commitments.")
-        postings.update({(key, trade): fill for trade, fill in fills.items()})
+        postings[key] = fills
         entries.append((key, row["draft"], status, reserve, row["approved"]))
     orders.inventory_by_opening(entries, postings)
 

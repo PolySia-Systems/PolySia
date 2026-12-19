@@ -343,6 +343,9 @@ class Execution(TestCase):
         self.assertEqual(run.inspect(p,current)["orders"][0]["approved"],original)
         with connect() as db:
             owner = access.selected(p,db,current)
+            recorded, = db.execute("""SELECT evidence->>'review' FROM execution_events
+                WHERE intent=%s AND evidence->>'kind'='approved'""", (identity,)).fetchone()
+            self.assertEqual(order.review, recorded)
         for key in ("terms_id","mandate","grant_revision"):
             with self.subTest(key=key),self.assertRaises(run.Withheld):
                 run.verify_ownership(dict(original,**{key:ref()}),identity,current,owner,p.grant)
@@ -484,9 +487,11 @@ class Execution(TestCase):
         # Sale proceeds must never cancel out a local debit in an increase check.
         with connect() as db:
             rows,ledger = run.usage(db,s.wallet)
+            self.assertEqual(run.postings(db, s.wallet, quote.operation),
+                             {quote.operation: ledger[quote.operation]})
         trade = sold["fills"][0]["trade"]
         p.debits = [dict(venue_order=sold["venue_order"],trade=trade,
-                         amount=ledger[quote.operation,trade]["cost"])]
+                         amount=ledger[quote.operation][trade]["cost"])]
         with self.assertRaises(run.Withheld):
             run.reflected(run.facts(p,s),rows,ledger)
         p.debits = []

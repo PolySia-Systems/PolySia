@@ -203,9 +203,6 @@ def traces(db,wallet,rows,fills):
     runs = {key:run for key,*run in db.execute("""SELECT id::text,request,config,state
         FROM shadow_shared_accounts WHERE id=ANY(%s::uuid[])""",(sorted(keys),))} if keys else {}
     output = {}
-    trades = defaultdict(list)
-    for (identity,_),row in fills.items():
-        trades[identity].append(row)
     for identity,approved,status,*_ in rows:
         venue = approved["venue"]
         signal = venue["signal"]
@@ -227,7 +224,7 @@ def traces(db,wallet,rows,fills):
                                             else event["trade"],change=kind))
         pair = None
         if link:
-            receipts = trades[identity]
+            receipts = fills.get(identity, {}).values()
             settled = None
             if status=="closed" and all(row["kind"]!="fill" for row in receipts):
                 settled = sum((Decimal(row["quantity"])*Decimal(row["price"])
