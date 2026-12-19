@@ -1,5 +1,6 @@
 """Meter physical public GETs, including retries, at the HTTPX transport boundary."""
 import asyncio
+from contextlib import ExitStack
 from contextvars import ContextVar
 from math import ceil
 from random import uniform
@@ -12,6 +13,7 @@ from polymarket.clients._transport import _extract_retry_after
 
 from polysia import diagnostics, read_limits
 from polysia.errors import WorkspaceError
+from polysia.foundation import workspace_operation
 
 urgent = ContextVar("protected_observation", default=False)
 STORAGE = (psycopg.Error, WorkspaceError, OSError, OverflowError)
@@ -69,10 +71,12 @@ class Metered(httpx.AsyncBaseTransport):
     async def aclose(self):
         await self.transport.aclose()
 
-    async def _admit(self, token, owner, retry):
+    async def _admit(self, token, owner, retry, active):
         started = monotonic()
+        pending = None
         try:
             while True:
+                active.enter_context(workspace_operation())
                 pending = asyncio.create_task(asyncio.to_thread(
                     read_limits.admit, token, self.group, urgent.get(), retry=retry, owner=owner,
                     wait_ms=int((monotonic()-started)*1000)))
@@ -81,9 +85,11 @@ class Metered(httpx.AsyncBaseTransport):
                     raise refused(delay.value)
                 if delay == 0:
                     return
+                active.close()
                 await asyncio.sleep(min(delay/1000, .5) + uniform(.002, .015))
         except (asyncio.CancelledError, httpx.TransportError, *STORAGE):
-            await reconcile(read_limits.unsent, token, owner, pending=pending)
+            if pending is not None:
+                await reconcile(read_limits.unsent, token, owner, pending=pending)
             raise
 
     async def handle_async_request(self, request):
@@ -97,47 +103,19 @@ class Metered(httpx.AsyncBaseTransport):
                 for attempt in range(read_limits.ATTEMPTS):
                     token, owner = str(uuid4()), uuid4().hex
                     waiting = True
-                    await self._admit(token, owner, bool(attempt))
-                    waiting = False
-                    status, cooldown = 0, 0
-                    data = bytearray()
-                    try:
-                        response = await self.transport.handle_async_request(request)
+                    # Share only the update interlock across I/O. Queue and retry
+                    # sleeps hold neither that lock nor a database transaction.
+                    with ExitStack() as active:
+                        await self._admit(token, owner, bool(attempt), active)
+                        waiting = False
                         try:
-                            status = response.status_code
-                            if status in (429, 503):
-                                wait = self.retry_after(response.headers.get("retry-after"))
-                                if wait is None:
-                                    wait = uniform(.4, 1.2)
-                                cooldown = max(100, ceil(min(wait, 2**42)*1000))
-                            if response.headers.get("content-encoding", "identity") != "identity":
-                                raise httpx.DecodingError("Unexpected content encoding")
-                            async for chunk in response.aiter_bytes():
-                                if len(data)+len(chunk) > self.limit:
-                                    raise httpx.DecodingError("Public response exceeds size limit")
-                                data.extend(chunk)
-                            buffered = httpx.Response(status, content=bytes(data), headers=response.headers,
-                                                      extensions=response.extensions)
-                            if status in (429, 503) and "retry-after" not in response.headers:
-                                seconds = _extract_retry_after(buffered)
-                                if seconds is not None:
-                                    cooldown = max(100, ceil(min(seconds, 2**42)*1000))
-                            producer = read_limits.acquisition.get()
-                            if producer is not None and buffered.is_success:
-                                producer.received = True
-                            if attempt+1 == read_limits.ATTEMPTS or status not in (429, 502, 503, 504):
-                                return buffered
-                        finally:
-                            await response.aclose()
-                    except (httpx.DecodingError, asyncio.CancelledError):
-                        status = 0
-                        raise
-                    except httpx.TransportError:
-                        status = 0
-                        if attempt+1 == read_limits.ATTEMPTS:
-                            raise
-                    finally:
-                        await reconcile(read_limits.finish, token, owner, status, cooldown, len(data))
+                            response = await self._send(request, token, owner)
+                        except httpx.TransportError:
+                            if attempt+1 == read_limits.ATTEMPTS:
+                                raise
+                        else:
+                            if attempt+1 == read_limits.ATTEMPTS or response.status_code not in (429, 502, 503, 504):
+                                return response
                     await asyncio.sleep(uniform(.1, .3))
         except TimeoutError:
             raise refused("read_wait_expired" if waiting else "timeout") from None
@@ -149,3 +127,39 @@ class Metered(httpx.AsyncBaseTransport):
             raise
         except STORAGE:
             raise refused("database_unavailable") from None
+
+    async def _send(self, request, token, owner):
+        status, cooldown = 0, 0
+        data = bytearray()
+        try:
+            response = await self.transport.handle_async_request(request)
+            try:
+                status = response.status_code
+                if status in (429, 503):
+                    wait = self.retry_after(response.headers.get("retry-after"))
+                    if wait is None:
+                        wait = uniform(.4, 1.2)
+                    cooldown = max(100, ceil(min(wait, 2**42)*1000))
+                if response.headers.get("content-encoding", "identity") != "identity":
+                    raise httpx.DecodingError("Unexpected content encoding")
+                async for chunk in response.aiter_bytes():
+                    if len(data)+len(chunk) > self.limit:
+                        raise httpx.DecodingError("Public response exceeds size limit")
+                    data.extend(chunk)
+                buffered = httpx.Response(status, content=bytes(data), headers=response.headers,
+                                          extensions=response.extensions)
+                if status in (429, 503) and "retry-after" not in response.headers:
+                    seconds = _extract_retry_after(buffered)
+                    if seconds is not None:
+                        cooldown = max(100, ceil(min(seconds, 2**42)*1000))
+                producer = read_limits.acquisition.get()
+                if producer is not None and buffered.is_success:
+                    producer.received = True
+                return buffered
+            finally:
+                await response.aclose()
+        except (httpx.DecodingError, httpx.TransportError, asyncio.CancelledError):
+            status = 0
+            raise
+        finally:
+            await reconcile(read_limits.finish, token, owner, status, cooldown, len(data))

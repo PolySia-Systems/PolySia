@@ -1,7 +1,8 @@
 """M1 public data boundary, faithful preview, and workspace persistence checks."""
-from tests.research_fixture import save_draft
+from tests.research_fixture import save_draft, scoped_workspace
 
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from fastapi.testclient import TestClient
 import json
 from types import SimpleNamespace
@@ -145,11 +146,7 @@ class PostgresTests(unittest.TestCase):
     def test_revision_and_first_observation_across_connections(self):
         schema = sql.Identifier("discovery_test_" + uuid4().hex)
 
-        def scoped():
-            db = connect()
-            db.execute(sql.SQL("SET search_path TO {}").format(schema))
-            db.commit()
-            return db
+        scoped = partial(scoped_workspace, schema)
 
         with connect() as db:
             db.execute(sql.SQL("CREATE SCHEMA {}").format(schema))

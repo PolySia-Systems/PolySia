@@ -1,7 +1,8 @@
 """Exercise source binding, preserved decisions, clock boundaries and exact quote affordability."""
-from tests.research_fixture import save_draft
+from tests.research_fixture import save_draft, scoped_workspace
 
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from threading import Event
@@ -208,11 +209,7 @@ class ResearchPersistence(unittest.TestCase):
         with connect() as db:
             db.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
 
-        def scoped():
-            db=connect()
-            db.execute(sql.SQL("SET search_path TO {}").format(schema))
-            db.commit()
-            return db
+        scoped = partial(scoped_workspace, schema)
 
         def cleanup():
             with connect() as db:

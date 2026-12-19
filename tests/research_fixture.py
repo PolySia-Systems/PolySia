@@ -1,9 +1,21 @@
 """Seed a synthetic public standing through the same snapshot/save path used by research."""
 
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from unittest.mock import patch
 
+from psycopg import sql
+
 from polysia import discovery_data, discovery_schema, explore
+from polysia.foundation import connect
+
+
+@contextmanager
+def scoped_workspace(schema):
+    with connect() as db:
+        db.execute(sql.SQL("SET search_path TO {}").format(schema))
+        db.commit()
+        yield db
 
 
 def save_selection(fields):

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from polysia import release_request
+from polysia import foundation, release_request
 from polysia.errors import Failure, WorkspaceError
 
 
@@ -19,6 +19,27 @@ class ReleaseNotice(unittest.TestCase):
         self.path = self.root / "state" / "notice.json"
         self.enterContext(patch.object(release_request, "ROOT", self.root))
         self.valid = dict(id="a" * 32, target="b" * 40, phase="staged", detail="")
+
+    def test_replacement_excludes_new_operations_until_interrupted_hold_is_recovered(self):
+        import fcntl
+        import os
+
+        state = self.root / "state"
+        self.enterContext(patch.object(foundation, "WORKSPACE_STATE", state))
+        descriptor = os.open(state, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaises(foundation.MaintenanceActive), foundation.workspace_operation():
+                self.fail("admitted during replacement")
+            hold = state / "workspace-hold.json"
+            hold.write_text(json.dumps({"id": self.valid["id"]}))
+        finally:
+            os.close(descriptor)
+        with self.assertRaises(foundation.MaintenanceActive), foundation.workspace_operation():
+            self.fail("admitted after interrupted replacement")
+        hold.unlink()
+        with foundation.workspace_operation():
+            self.assertFalse(hold.exists())
 
     def test_missing_notice_and_valid_host_phases(self):
         self.assertEqual(release_request.notice(), {"phase": "unconfigured"})

@@ -1,6 +1,6 @@
 """Canonical workspace initialization and read-only readiness."""
 
-from weakref import finalize
+from contextlib import contextmanager
 from functools import cache
 from importlib.metadata import PackageNotFoundError, version
 import os
@@ -26,35 +26,31 @@ def database():
     return psycopg.connect(connect_timeout=3, options="-c statement_timeout=5000")
 
 
-class WorkspaceConnection(psycopg.Connection):
-    def close(self):
-        try:
-            super().close()
-        finally:
-            release = getattr(self, "_release_workspace_lock", None)
-            if release:
-                release()
+WORKSPACE_STATE = Path("/run/polysia-update/state")
 
 
-def connect():
-    """Keep normal workspace transactions outside the host update window."""
+@contextmanager
+def workspace_operation():
+    """Exclude replacement until the whole operation, including local repair, settles."""
     import fcntl
 
-    directory = Path("/run/polysia-update/state")
-    descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    descriptor = os.open(WORKSPACE_STATE, os.O_RDONLY | os.O_DIRECTORY)
     try:
         try:
             fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except BlockingIOError:
             raise MaintenanceActive("Workspace update in progress. Read back the release and retry after the host status confirms readiness.")
-        if (directory / "workspace-hold.json").exists():
+        if (WORKSPACE_STATE / "workspace-hold.json").exists():
             raise MaintenanceActive("Workspace update recovery in progress. Check the installed host status.")
-        connection = WorkspaceConnection.connect(connect_timeout=3, options="-c statement_timeout=5000")
-        connection._release_workspace_lock = finalize(connection, os.close, descriptor)
-        return connection
-    except BaseException:
+        yield
+    finally:
         os.close(descriptor)
-        raise
+
+
+@contextmanager
+def connect():
+    with workspace_operation(), database() as db:
+        yield db
 
 
 @cache

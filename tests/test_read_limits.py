@@ -149,6 +149,68 @@ class Limits(TestCase):
         with patch.object(limits, "locked", faulty):
             yield writes
 
+    def test_replacement_waits_for_each_send_and_completion_but_not_for_capacity(self):
+        import fcntl
+        import os
+        from polysia import foundation
+        from polysia.public_transport import urgent
+
+        state = Path(self.marker.name)
+        self.enterContext(patch.object(foundation, "WORKSPACE_STATE", state))
+        sent, sleeps = [], []
+        real_sleep, finish = asyncio.sleep, limits.finish
+
+        def replace():
+            fd = os.open(state, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(fd)
+
+        async def receive(request):
+            sent.append(request.url.path)
+            with self.assertRaises(BlockingIOError):
+                replace()
+            if request.url.path == "/book":
+                raise asyncio.CancelledError
+            return httpx.Response(502 if len(sent) == 1 else 200, content=b"ok")
+
+        async def wait(seconds):
+            replace()
+            sleeps.append(len(sent))
+            await real_sleep(seconds)
+
+        def complete(*args, **kwargs):
+            with self.assertRaises(BlockingIOError):
+                replace()
+            finish(*args, **kwargs)
+
+        async def get(route):
+            meter = Metered(httpx.MockTransport(receive), route, None)
+            return await meter.handle_async_request(httpx.Request("GET", "https://fixture.invalid/"+route))
+
+        self.assertEqual(limits.admit("cool","data",False),0)
+        limits.finish("cool",429,500)
+        with patch.object(asyncio, "sleep", wait), patch.object(limits, "finish", complete):
+            self.assertEqual(asyncio.run(get("data")).content, b"ok")
+            self.assertIn(0, sleeps)
+            self.assertIn(1, sleeps)
+            with urgent.set(True):
+                self.assertEqual(asyncio.run(get("gamma")).status_code, 200)
+            self.assertEqual(asyncio.run(get("perps")).status_code, 200)
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(get("book"))
+        replace()
+        self.assertEqual(sent, ["/data","/data","/gamma","/perps","/book"])
+        state = self.state()
+        self.assertEqual((state["spent"],state["protected_spent"],state["deliveries"]), (5,1,[]))
+        self.assertEqual((state["outstanding"],state["protected_active"],state["unresolved"]), (0,0,0))
+        routes = {row["route"]:row for row in state["routes"]}
+        self.assertEqual([(r["total_starts"], r["total_outcomes"], r["successes"]) for r in
+                          (routes[k] for k in ("data","gamma","perps","book"))],
+                         [(3,3,1),(1,1,1),(1,1,1),(1,1,0)])
+        self.assertEqual(routes["data"]["retries"], 1)
+
     def test_physical_admission_and_known_result_survive_transaction_faults(self):
         calls = []
         async def receive(request):
@@ -188,7 +250,7 @@ class Limits(TestCase):
         meter = Metered(httpx.MockTransport(receive), "data", None)
         request = httpx.Request("GET","https://example.invalid")
         for lost in (False,True):
-            with self.subTest(admission_reply_lost=lost), patch.object(limits,"LEASE_MS",0):
+            with self.subTest(admission_reply_lost=lost):
                 with connect() as db:
                     db.execute("UPDATE read_policy SET traffic='{}'")
                 requests.clear()
@@ -198,9 +260,15 @@ class Limits(TestCase):
                 with self.transaction_faults(faults) as writes, self.assertRaisesRegex(httpx.TransportError,"database"):
                     asyncio.run(meter.handle_async_request(request))
                 self.assertEqual((len(writes),len(requests)),(3,int(not lost)))
-                with limits.locked() as (_,_,_,_,traffic,_,_):
+                with limits.locked(write=True) as (db,_,_,_,traffic,_,now):
                     [(token,entry)] = traffic["active"].items()
                     owner = entry[4]
+                    self.assertEqual(entry[0] - entry[3], 20_000)
+                    self.assertIn(token,limits.current(traffic,entry[0]-1)[0])
+                    self.assertIn(token,limits.current(traffic,entry[0])[1])
+                    # Age the lost attempt by its full lease on the database clock.
+                    entry[0],entry[3] = now,now-20_000
+                    limits.update(db,traffic)
                 limits.unsent(token,"wrong-owner")
                 for route in limits.GROUPS:
                     for protected in (True,False):
