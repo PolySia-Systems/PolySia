@@ -40,6 +40,9 @@ class FocusedFeedback(unittest.TestCase):
                     self.assertEqual([list(c[6:]) for c in commands if "selected" in c], expected)
                     self.assertEqual(sum(c[-1] in ("build", "contracts") for c in commands), 1)
                     self.assertEqual(any("research on verified" in d for d in due), target in edits)
+            commands, _, due = check.select({component, "frontend/src/app/App.tsx"})
+            self.assertEqual([c[-1] for c in commands], ["build", "controlled"])
+            self.assertTrue(any("unmapped" in note for note in due))
             for spec, mode in ((research, "research"), (shadow, "shadow"), (execution, "execution")):
                 commands, _, due = check.select({spec})
                 self.assertEqual(commands, [])

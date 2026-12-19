@@ -136,6 +136,7 @@ function run(mode, ...files) {
     process.env.POLYSIA_SAMPLE_CONTAINER = "1"
   const actual = playwright(
     join(temp.path, "executed.json"),
+    ...(mode === "selected" && files.length > 1 ? ["--workers=2"] : []),
     ...files.map((file) => "[/\\\\]" + file.replaceAll(".", "\\.") + "$")
   )
   reconcile(actual, expected, mode)

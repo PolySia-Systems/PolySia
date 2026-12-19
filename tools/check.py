@@ -109,6 +109,7 @@ def select(edits):
     other = edits - py - ui - docs
     if docs:
         commands.append(("root", "git", "diff", "--check", "HEAD"))
+        commands.append(("root", "git", "diff", "--cached", "--check"))
         pending.add("review instructions, links and obligations")
     if py:
         edges, installed = python_graph()
@@ -133,7 +134,9 @@ def select(edits):
         edges = browser_graph()
         impact = affected(edges, ui)
         consumers |= impact - ui
-        specs = {Path(p).name for p in impact if re.fullmatch(r"frontend/tests/[\w.-]+\.spec\.ts", p)}
+        spec_paths = {p for p in impact if re.fullmatch(r"frontend/tests/[\w.-]+\.spec\.ts", p)}
+        uncovered = any(not affected(edges, {path}) & spec_paths for path in ui)
+        specs = {Path(p).name for p in spec_paths}
         partitions = json.loads((UI / "tests/partitions.json").read_text())
         local = specs.difference(partitions.values())
         for mode, file in partitions.items():
@@ -144,24 +147,26 @@ def select(edits):
         component = "components.spec.ts"
         browser = sorted(local - {component})
         required = ("frontend", NPM, "run", "required", "--")
-        if browser or not specs:
+        if uncovered:
+            pending.add("unmapped browser consumer, running the controlled partition")
+            commands.extend([("frontend", NPM, "run", "build"), (*required, "controlled")])
+        elif browser:
             # Build includes contract verification and typecheck. The minimal host never
             # shares the application server or its mutable fixture with page tests.
             commands.append(("frontend", NPM, "run", "build"))
         elif component in local:
             commands.append(("frontend", NPM, "run", "contracts"))
-        if component in local:
-            commands.append((*required, "selected", component))
-        if browser:
-            commands.append((*required, "selected", *browser))
-        elif not specs:
-            commands.append((*required, "controlled"))
-        elif component in local:
-            commands.append(("frontend", NPM, "run", "typecheck"))
+        if not uncovered:
+            if component in local:
+                commands.append((*required, "selected", component))
+            if browser:
+                commands.append((*required, "selected", *browser))
+            elif component in local:
+                commands.append(("frontend", "node", "node_modules/typescript/bin/tsc", "-b"))
     if any(p.startswith(("contracts/", "frontend/generator/")) for p in other):
         commands += [("frontend", NPM, "run", task) for task in ("typecheck", "verify-contracts", "architecture")]
     if any(p.startswith(("frontend/tests/", "frontend/playwright.")) for p in other | ui
-           if p.endswith((".mjs", ".config.ts", "/required.ts"))):
+           if p.endswith((".mjs", ".config.ts", "/required.ts", "/partitions.json"))):
         commands.append(("frontend", "node", "--test", "tests/required.mjs"))
         other |= ui
     if other or any(not (ROOT / p).is_file() for p in edits):
