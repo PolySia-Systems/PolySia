@@ -28,6 +28,12 @@ test("the complete title path and partition survive discovery, selection and exe
   const expected = identities(all, "shadow")
   reconcile(paths.toReversed(), expected, "shadow")
   assert.equal(identities(all, "research").length, 1)
+  assert.throws(() => identities(all, "selected", [other[2]]), /Missing selected/)
+  const local = ["components.spec.ts", "editing.spec.ts"].map((file) => ["", "", file, "local"])
+  const mixed = [...all, ...local]
+  for (const files of [local, local.toReversed()]) {
+    reconcile(local, identities(mixed, "selected", files.map((row) => row[2])), "selected")
+  }
   for (const actual of [[], [paths[0]], [paths[0], other], [paths[0], paths[0]]])
     assert.throws(() => reconcile(actual, expected, "shadow"), /Empty|Incomplete|Duplicated/)
   assert.throws(() => identities(all, "selected", ["missing.spec.ts"]), /Missing selected/)
@@ -87,7 +93,7 @@ test("native selection rejects a filtered execution or a missing reporter", () =
   using dir = mkdtempDisposableSync(resolve("browser-"))
   const tests = join(dir.path, "tests")
   mkdirSync(tests)
-  for (const file of ["inventory.config.ts", "required.ts"])
+  for (const file of ["inventory.config.ts", "required.ts", "partitions.json"])
     copyFileSync(join("tests", file), join(tests, file))
   const source = 'import {test} from "@playwright/test"; test("one",()=>{}); test("two",()=>{});'
   writeFileSync(join(tests, "sample.spec.ts"), source)

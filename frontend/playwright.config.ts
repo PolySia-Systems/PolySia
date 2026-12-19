@@ -1,20 +1,17 @@
+import partitions from "./tests/partitions.json" with { type: "json" }
 import { defineConfig } from "@playwright/test"
 
 const sample = "http://127.0.0.1:18791"
 const installed = process.env.POLYSIA_TEST_URL
 const effects = process.env.POLYSIA_TEST_EFFECTS === "1"
+const mode = process.env.POLYSIA_TEST_SHADOW !== "1"
+  ? "research"
+  : process.env.POLYSIA_TEST_FIXTURE ? "execution" : "shadow"
 export default defineConfig({
   testDir: "./tests",
   ...(effects
-    ? {
-        testMatch:
-          process.env.POLYSIA_TEST_SHADOW === "1"
-            ? process.env.POLYSIA_TEST_FIXTURE
-              ? "**/execution.installed.spec.ts"
-              : "**/shadow.installed.spec.ts"
-            : "**/installed.spec.ts",
-      }
-    : { testIgnore: "**/*installed.spec.ts" }),
+    ? { testMatch: "**/" + partitions[mode] }
+    : { testIgnore: Object.values(partitions).map((file) => "**/" + file) }),
   forbidOnly: true,
   failOnFlakyTests: true,
   retries: 0,

@@ -1,3 +1,4 @@
+import partitions from "./partitions.json" with { type: "json" }
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -14,11 +15,7 @@ export const reviewed = {
   shadow: "9ce396ea72603d9850f94c7ded8629c7b10f2a96bb69d651b951931d2382112b",
   execution: "0bd8910fa918ba077a9528973c3e3c9f6cb1ee809e77ff381f469de118168562",
 }
-const installed = new Map([
-  ["installed.spec.ts", "research"],
-  ["shadow.installed.spec.ts", "shadow"],
-  ["execution.installed.spec.ts", "execution"],
-])
+const installed = new Map(Object.entries(partitions).map(([mode, file]) => [file, mode]))
 
 export function identities(paths, mode, files = []) {
   const cases = paths.filter(([, , file]) => {

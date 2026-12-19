@@ -44,7 +44,7 @@ After the [locked setup](README.md#run-the-development-release), run `python too
 
 A failure leaves the unfinished selection in this checkout’s Git directory. Correct the cause and run the same command. A changed revision broadens the comparison. Exit 2 indicates unavailable or incomplete local coverage. For database fixtures, unknown scope and release decisions use the unfiltered [Repository check](.github/workflows/ci.yml). Keep the first error and the actual reproduction command.
 
-For browser membership changes, run `npm run required -- inventory` in frontend. Compare full title paths by mode against the previous inventory and account for each successor before changing its reviewed digest in `tests/check-browser.mjs`. A filtered Playwright run is diagnostic only. The controlled, research, Shadow and execution partitions must all match independently.
+For browser membership changes, run `npm run required -- inventory` in frontend. Compare full title paths by mode against the previous inventory and account for each successor before changing its reviewed digest in `tests/check-browser.mjs`. Local component tests use their own host. Mixed edits also run the affected page tests against a fresh build. [Installed partitions](frontend/tests/partitions.json) require a verified fixture. An installed-only edit reports the mode due and exits 2 locally. A filtered Playwright run is diagnostic only. The controlled, research, Shadow and execution partitions must all match independently.
 
 From the repository root, use the workflow's Node version for the native host guard. Use the same base and candidate revisions for inventory comparisons.
 

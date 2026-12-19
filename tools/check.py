@@ -133,22 +133,31 @@ def select(edits):
         edges = browser_graph()
         impact = affected(edges, ui)
         consumers |= impact - ui
-        specs = sorted(Path(p).name for p in impact if re.fullmatch(
-            r"frontend/tests/[\w.-]+\.spec\.ts", p) and not p.endswith(".installed.spec.ts"))
+        specs = {Path(p).name for p in impact if re.fullmatch(r"frontend/tests/[\w.-]+\.spec\.ts", p)}
+        partitions = json.loads((UI / "tests/partitions.json").read_text())
+        local = specs.difference(partitions.values())
+        for mode, file in partitions.items():
+            if file in specs:
+                pending.add(f"{mode} on verified target ({file})")
         if any(p.startswith("frontend/src/") for p in ui):
             pending.add("application wiring and installed journeys")
-        commands.append(("frontend", NPM, "run", "contracts"))
         component = "components.spec.ts"
-        if component in specs:
-            commands.append(("frontend", NPM, "run", "required", "--", "selected", component))
-            specs.remove(component)
-            commands.append(("frontend", NPM, "run", "typecheck"))
-        else:
+        browser = sorted(local - {component})
+        required = ("frontend", NPM, "run", "required", "--")
+        if browser or not specs:
+            # Build includes contract verification and typecheck. The minimal host never
+            # shares the application server or its mutable fixture with page tests.
             commands.append(("frontend", NPM, "run", "build"))
-            args = ("selected", *specs) if specs else ("controlled",)
-            commands.append(("frontend", NPM, "run", "required", "--", *args))
-        if specs or any(p.endswith(".installed.spec.ts") for p in impact):
-            pending.add("browser integration")
+        elif component in local:
+            commands.append(("frontend", NPM, "run", "contracts"))
+        if component in local:
+            commands.append((*required, "selected", component))
+        if browser:
+            commands.append((*required, "selected", *browser))
+        elif not specs:
+            commands.append((*required, "controlled"))
+        elif component in local:
+            commands.append(("frontend", NPM, "run", "typecheck"))
     if any(p.startswith(("contracts/", "frontend/generator/")) for p in other):
         commands += [("frontend", NPM, "run", task) for task in ("typecheck", "verify-contracts", "architecture")]
     if any(p.startswith(("frontend/tests/", "frontend/playwright.")) for p in other | ui
@@ -190,10 +199,15 @@ def check(preview):
     if pending:
         print("Repository check still required for", ", ".join(sorted(pending)))
     if not commands:
-        raise ValueError("No safe local checks")
+        print("No safe local execution. Use the verified Repository check.")
+        return 0 if preview else 2
     if previous.get("head") == head:
         # Keep setup ahead of dependent commands. Never execute stored arguments.
         for command in commands:
+            if "selected" in command and list(command) == previous["command"]:
+                first = next(i for i, c in enumerate(commands) if "selected" in c)
+                commands.insert(first, commands.pop(commands.index(command)))
+                break
             if command[:1 + len(PYTHON)] == ("root", *PYTHON) and list(command) == previous["command"]:
                 commands.insert(0, commands.pop(commands.index(command)))
                 break

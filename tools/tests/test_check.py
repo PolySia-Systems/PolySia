@@ -22,6 +22,32 @@ class FocusedFeedback(unittest.TestCase):
         self.assertTrue(any("tests/host/required-host.js" in c for c in commands))
         self.assertIn("unknown, shared or removed input", pending)
 
+    def test_mixed_edits_keep_both_fixtures_and_never_schedule_installed_work(self):
+        component, edit, discovery, research, shadow, execution = (
+            "frontend/tests/" + name + ".spec.ts" for name in
+            ("components", "editing", "discovery", "installed", "shadow.installed", "execution.installed"))
+        target, values = "frontend/src/domain/target.ts", "frontend/src/financial/values.tsx"
+        with patch.object(check, "browser_graph", return_value={
+                target: {edit, discovery, research}, values: {component}}):
+            for edits, expected in (
+                ([component], [["components.spec.ts"]]),
+                ([component, edit], [["components.spec.ts"], ["editing.spec.ts"]]),
+                ([target], [["discovery.spec.ts", "editing.spec.ts"]]),
+                ([target, values], [["components.spec.ts"], ["discovery.spec.ts", "editing.spec.ts"]]),
+            ):
+                for order in (edits, edits[::-1]):
+                    commands, _, due = check.select(set(order))
+                    self.assertEqual([list(c[6:]) for c in commands if "selected" in c], expected)
+                    self.assertEqual(sum(c[-1] in ("build", "contracts") for c in commands), 1)
+                    self.assertEqual(any("research on verified" in d for d in due), target in edits)
+            for spec, mode in ((research, "research"), (shadow, "shadow"), (execution, "execution")):
+                commands, _, due = check.select({spec})
+                self.assertEqual(commands, [])
+                self.assertEqual(due, {f"{mode} on verified target ({Path(spec).name})"})
+                commands, _, due = check.select({component, spec})
+                self.assertEqual([c[-1] for c in commands if "selected" in c], ["components.spec.ts"])
+                self.assertTrue(any(mode in d for d in due))
+
     def test_unfinished_group_precedes_others_and_input_drift_is_incomplete(self):
         first = ("root", *check.PYTHON, "tests", "test_a.py")
         second = ("root", *check.PYTHON, "tests", "test_b.py")
