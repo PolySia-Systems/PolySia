@@ -3947,8 +3947,8 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
     const events = reopen
       ? [
           buy,
-          { ...later("stop", at + 100, "0.44"), side: "TICK" },
-          { ...later("reopen", at + 200, "0.49"), shares: "6" },
+          { ...later("stop", at + 1000, "0.44"), side: "TICK" },
+          { ...later("reopen", at + 2000, "0.49"), shares: "6" },
         ]
       : [buy]
     await page.locator("textarea").fill(JSON.stringify(events))
@@ -3957,14 +3957,18 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
     await button("Start Replay").click()
     const { shared_account_id: id } = await (await started).json()
     await button("Open verified account").click()
-    const advance = async () => {
-      const changed = page.waitForResponse((r) => r.url().endsWith("/api/joint-step"))
-      await button("Advance one step").click()
-      expect((await changed).ok()).toBe(true)
-      await expect(page.getByText(/Step .* verified ·/)).toBeVisible()
+    const fill = async () => {
+      for (const decision of ["approved", "matched"]) {
+        const [response] = await Promise.all([
+          page.waitForResponse((r) => r.url().endsWith("/api/joint-step")),
+          button("Advance one step").click(),
+        ])
+        expect(response.ok()).toBe(true)
+        expect((await response.json()).decision).toBe(decision)
+        await expect(page.getByText(/Step .* verified ·/)).toBeVisible()
+      }
     }
-    await advance()
-    await advance()
+    await fill()
     const read = async () =>
       (await page.request.get("/api/joint-report?shared_account_id=" + id)).json()
     const report = await read()
@@ -3983,11 +3987,12 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
     await expect(page.locator("#shared-" + id)).toContainText("Interval · " + mode + " r1")
     expect((await read()).state).toEqual(report.state)
     if (reopen) {
-      for (let step = 0; step < 4; step++) await advance()
+      await fill()
+      await fill()
       await page.reload()
       await page.getByLabel("Shared account ID").fill(id)
       await button("Open account").click()
-      await expect(page.locator("#shared-" + id)).toContainText("Cost basis 3.03 USD")
+      await expect(page.locator("#shared-" + id)).toContainText("Cost basis 3.030000 USD")
       for (const date of ["from", "through"])
         await page.locator("input[name=" + date + "]").fill("2026-12-15")
       await button("Show period").click()
