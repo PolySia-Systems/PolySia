@@ -520,13 +520,17 @@ def clone_target():
 
 
 def held_snapshot():
+    from psycopg import sql
     from polysia import execution_recovery
     with connect() as db:
+        sequence, = db.execute("""SELECT relname FROM pg_class
+            WHERE oid=pg_get_serial_sequence('public.execution_events','seq')::regclass""").fetchone()
         return (execution_recovery.ledger(db),
                 db.execute("SELECT * FROM account_access ORDER BY operation").fetchall(),
                 db.execute("SELECT * FROM read_changes ORDER BY reference").fetchall(),
                 db.execute("SELECT * FROM read_policy").fetchall(),
-                db.execute("SELECT last_value, is_called FROM execution_events_seq").fetchone())
+                db.execute(sql.SQL("SELECT last_value, is_called FROM {}").format(
+                    sql.Identifier("public", sequence))).fetchone())
 
 
 def restrictions(envelope):
