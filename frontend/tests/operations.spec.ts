@@ -831,3 +831,122 @@ test("application readiness leaves old polls and diagnostic loss visible", async
   await expect(controls).toBeFocused()
   expect(writes).toBe(0)
 })
+test("position continuation keeps the selected watch, page and focus through Builder", async ({
+  page,
+}) => {
+  const watch = watches(1)[0]
+  const position = (asset_id: string) => ({
+    asset_id,
+    title: "Closing threshold",
+    outcome: "Yes",
+    status: "OPEN",
+    shares: "1.00",
+    value_usdc: "0.51",
+    market_identity: {
+      asset_id,
+      condition_id: "0x" + "ab".repeat(32),
+      slug: "threshold-" + asset_id,
+    },
+  })
+  const first = {
+    address: watch.address,
+    wallet_id: watch.id,
+    currency: "USDC",
+    observed_at: now,
+    source: "Polymarket Predictions Data API v2",
+    stale: false,
+    cursor: null,
+    next_cursor: "page-two",
+    more: true,
+    limit_reached: false,
+    items: [position("75")],
+  }
+  const second = {
+    ...first,
+    cursor: first.next_cursor,
+    next_cursor: null,
+    more: false,
+    items: [position("76")],
+  }
+  const faults = [
+    { more: true },
+    { next_cursor: "third" },
+    { next_cursor: "third", more: true, items: [] },
+    { next_cursor: "third", more: true, limit_reached: true },
+    { more: true, next_cursor: "page-two" },
+    { wallet_id: watches(2)[1].id },
+    { items: [position("76"), position("76")] },
+  ]
+  let attempts = 0
+  let missing = false
+  let expired = false
+  await page.route("**/api/watched", (r) => r.fulfill({ json: { wallets: [watch] } }))
+  await page.route("**/api/watch-view?*", (r) =>
+    r.fulfill({
+      json: {
+        ...watch,
+        portfolio: { unavailable: true, temporary: true },
+        positions: first,
+      },
+    })
+  )
+  await page.route("**/api/watch-positions?*", (r) => {
+    const query = new URL(r.request().url()).searchParams
+    expect(query.get("id")).toBe(watch.id)
+    expect(query.get("cursor")).toBe("page-two")
+    if (expired) return r.abort()
+    const fault = faults[attempts++]
+    return r.fulfill({ json: { ...second, ...(missing ? { items: [] } : fault) } })
+  })
+  await page.route("**/api/market-rules?*", (r) =>
+    r.fulfill({
+      json: {
+        ...second.items[0].market_identity,
+        source: "Polymarket Gamma market",
+        observed_at: now,
+        stale: false,
+        question: "Above the threshold?",
+        rules: "Higher at close.",
+        closed: false,
+        scheduled_end: null,
+        source_url: "https://gamma-api.polymarket.com/markets/slug/threshold-76",
+        outcome: "Yes",
+      },
+    })
+  )
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto("/?tool=wallets")
+  await page.getByText(watch.label, { exact: true }).click()
+  await button(page, "Next positions").press("Enter")
+  for (let n = 0; n < faults.length; n++) {
+    await expect(page.getByText(/Last verified page/)).toBeVisible()
+    await expect(page.getByText("Token 75", { exact: true })).toBeVisible()
+    await expect(page.getByText("Token 76", { exact: true })).toHaveCount(0)
+    expect(attempts).toBe(n + 1)
+    const response = page.waitForResponse((r) => r.url().includes("/api/watch-positions?"))
+    await button(page, "Retry").click()
+    await response
+  }
+  const inspect = button(page, "Inspect market rules")
+  await expect(page.getByText("Token 76", { exact: true })).toBeVisible()
+  await expect(button(page, "Next positions")).toBeDisabled()
+  await inspect.press("Enter")
+  await button(page, "Use this market").click()
+  await button(page, "Back to Wallets").click()
+  await expect(inspect).toBeFocused()
+  await expect(page.getByText("Token 76", { exact: true })).toBeVisible()
+  expect(page.url()).not.toContain("page-two")
+  await page.setViewportSize({ width: 390, height: 844 })
+  await inspect.click()
+  await button(page, "Use this market").click()
+  missing = true
+  await button(page, "Back to Wallets").click()
+  await expect(page.getByText(/previous position could not be verified/)).toBeFocused()
+  await expect(inspect).toHaveCount(0)
+  await button(page, "Previous positions").click()
+  await expect(page.getByText("Token 75", { exact: true })).toBeVisible()
+  expired = true
+  await button(page, "Next positions").click()
+  await button(page, "Return to first positions").click()
+  await expect(page.getByText("Token 75", { exact: true })).toBeVisible()
+})

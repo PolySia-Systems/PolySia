@@ -334,11 +334,11 @@ The [graph and change tests](architecture.md#composable-ui-architecture) apply t
 
 ## Foundation qualification
 
-The [installed revision](project-state.md#foundation-v25-release) identifies the historically qualified Foundation v2.5 release. Its scoped core evidence below applies to the recorded revision. The [interaction requirements](product-interaction-requirements.md) retain UX01–UX35 and exact receipt and recovery obligations. The retired graphical checks confer no successor qualification.
+Foundation v2.5 was historically qualified. Its scoped core evidence below applies to the recorded revision. The [interaction requirements](product-interaction-requirements.md) retain UX01–UX35 and exact receipt and recovery obligations. The retired graphical checks confer no successor qualification.
 
 ### Integrated Foundation checkpoint
 
-The protected Foundation release is `c3a8376020a8601250fadfd25d77c3490ae90e31`. Its complete tree matches the frozen `fab3f597e6e95b6c90940e554b4687316435a637`. Previously recorded evidence comprises candidate and protected CI receipts, image comparison, verified owner staged update and release readback. [Last verified install and current check](project-state.md#foundation-v25-release)
+The protected Foundation release is `c3a8376020a8601250fadfd25d77c3490ae90e31`. Its complete tree matches the frozen `fab3f597e6e95b6c90940e554b4687316435a637`. Previously recorded evidence comprises candidate and protected CI receipts, image comparison, verified owner staged update and release readback. The recorded schema 5 image was `sha256:1b48c3e2ac6ca08fc5b08b538de4f37d36bb4d0a7f650784e86d54fa62ca6434`. [Verify a current installation](project-state.md#verify-an-authorized-installation)
 
 **Evidence availability.** The following table records historical observations, not fresh qualification. The repository commit lookups for `967214d`, `ee2e208` and `a16a398` could not resolve those identities during the clean-core review. Their underlying review receipts were not recovered. Retain the recorded observations with this limitation; do not treat these identifiers as independently reproducible evidence or substitute an adjacent commit for a missing receipt. Resolvable commit identities alone do not prove that the underlying raw evidence is still available. Acceptance of the current candidate requires its own applicable CI receipts and independent review.
 

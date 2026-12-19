@@ -290,7 +290,7 @@ def _resolve(state, event):
     return "modeled resolution"
 
 
-def _claim(run, cfg, state, member_id, event, book, request):
+def _claim(run, cfg, state, member_id, event, book, request, *, checked_ms=None):
     terms = cfg["members"][member_id]
     policy, rules = terms["policy"], terms.get("rules",{})
     member = state["members"][member_id]
@@ -372,7 +372,7 @@ def _claim(run, cfg, state, member_id, event, book, request):
             return "prior reduction requires separate attributable lot evidence"
     trigger_bid = lot.get("protection",{}).get("bid",book["bid"]) if protective else None
     limit, reason = executable_price(event, book, one_sided=depth_model, rules=rules,
-                                     trigger_bid=trigger_bid, copied=copied)
+                                     trigger_bid=trigger_bid, copied=copied, checked_ms=checked_ms)
     if protective and (not reason or reason=="executable price outside reviewed guard"):
         # A partial match consumes only filled shares. Every later attempt still needs
         # fresh executable depth for this exact lot and the original reviewed floor.

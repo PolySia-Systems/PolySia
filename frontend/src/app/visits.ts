@@ -1,4 +1,4 @@
-import type { Target } from "@/domain/target"
+import type { Directory, Target } from "@/domain/target"
 import type { Destination } from "./destinations"
 import { useLayoutEffect, useMemo, useState } from "react"
 
@@ -10,7 +10,7 @@ type Visit = {
   anchor?: string
   scroll?: number
   expired?: boolean
-  directory?: { pages: string[]; filter: string }
+  directory?: Directory
 }
 
 // Only opaque keys cross the History boundary. Editors and unresolved work stay in features.
@@ -55,7 +55,8 @@ export function useVisits(route: Destination, key: string, expected: boolean) {
         reset(found)
       }
     })
-    if (anchor && !row) watch.observe(document.body, { childList: true, subtree: true })
+    if (anchor && !row)
+      watch.observe(document.body, { childList: true, subtree: true, attributeFilter: ["id"] })
     const stop = () => watch.disconnect()
     const timeout = setTimeout(stop, 4000)
     window.addEventListener("keydown", stop)

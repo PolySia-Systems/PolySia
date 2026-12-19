@@ -1,130 +1,97 @@
-import { createClient } from "@hey-api/openapi-ts"
-import { api, entryPath, readSettings, reviewedSettings, registry, uri, base } from "./registry.mjs"
-import standalone from "ajv/dist/standalone/index.js"
-import { mkdir, rm, writeFile } from "node:fs/promises"
-import { resolve } from "node:path"
+import { hash } from "node:crypto"
+import {
+  existsSync,
+  globSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+} from "node:fs"
+import { join, resolve } from "node:path"
+import { Database } from "node:sqlite"
 
-const output = resolve("src/generated")
-const checks = output + "/checks"
-const clean = async () => {
-  await rm(output, { recursive: true, force: true })
-  await mkdir(checks, { recursive: true })
+const output = "src/generated"
+const stage = ".contracts/stage"
+const previous = ".contracts/previous"
+const digest = (value) => hash("sha256", value)
+
+// Include names, hidden entries and empty directories. Never follow an output link.
+function identity(path) {
+  const stat = lstatSync(path)
+  if (stat.isFile()) return "file:" + digest(readFileSync(path))
+  if (!stat.isDirectory()) throw Error("Unexpected contract artifact: " + path)
+  const entries = readdirSync(path)
+    .sort()
+    .map((name) => [name, identity(join(path, name))])
+  return "dir:" + digest(JSON.stringify(entries))
 }
-await clean()
-await createClient({
-  input: entryPath,
-  output: { path: output + "/api", clean: true, module: { extension: ".ts" } },
-  plugins: [
-    "@hey-api/typescript",
-    "@hey-api/sdk",
-    { name: "@hey-api/client-fetch", responseStyle: "data", throwOnError: true },
-  ],
-})
-await writeFile(checks + "/package.json", JSON.stringify({ type: "commonjs" }))
-const ajv = await registry()
-const object = (properties, required = Object.keys(properties)) => ({
-  type: "object",
-  properties,
-  required,
-  additionalProperties: false,
-})
-const schema = (location) => ({ $ref: uri + "#/" + location })
-const ids = new Set()
-const metadata = {}
-const failures = {}
-for (const [path, methods] of Object.entries(api.paths)) {
-  for (const [method, operation] of Object.entries(methods)) {
-    const { operationId: id, parameters = [], requestBody, responses } = operation
-    if (!/^[a-zA-Z]\w+$/.test(id) || ids.has(id)) throw Error("Duplicate or invalid operation ID")
-    ids.add(id)
-    if (!operation.tags?.includes("Browser")) continue
-    const location = "paths/" + path.replaceAll("/", "~1") + "/" + method
-    const input = {}
-    for (const kind of ["query", "header"]) {
-      const fields = parameters.filter((p) => p.in === kind)
-      if (!fields.length) continue
-      input[kind] = object(
-        Object.fromEntries(
-          fields.map((p) => [
-            p.name,
-            schema(location + "/parameters/" + parameters.indexOf(p) + "/schema"),
-          ])
-        ),
-        fields.filter((p) => p.required).map((p) => p.name)
+
+function inputs() {
+  const generator = import.meta.dirname
+  const files = [
+    "../contracts",
+    "../docs/api/selection-review-v1.schema.json",
+    ...globSync(["openapi-ts.config*", ".openapi-tsrc", "tsconfig*.json"]),
+    ...globSync("*.mjs", { cwd: generator }).map((name) => join(generator, name)),
+    ...[generator, resolve(generator, "..")].flatMap((dir) =>
+      ["package.json", "package-lock.json", "node_modules/.package-lock.json"].map((f) =>
+        join(dir, f)
       )
-    }
-    if (requestBody) input.body = schema(location + "/requestBody/content/application~1json/schema")
-    const guards = {}
-    const register = (key, value) => {
-      const resource = new URL("checks/" + id + "/" + key, base).href
-      ajv.addSchema(value, resource)
-      guards[key] = resource
-    }
-    register(
-      "request",
-      object(
-        input,
-        Object.keys(input).filter((k) => k !== "header")
-      )
-    )
-    if (id === "jointReview" || id === "jointStart") {
-      const name = id === "jointStart" ? "ReviewedReplay" : "Replay"
-      const source = api.components.schemas[name].properties.tape
-      if (source.contentMediaType !== "application/json" || !source.contentSchema?.$ref)
-        throw Error("Missing Replay tape contract")
-      register("tape", schema("components/schemas/" + name + "/properties/tape/contentSchema"))
-    }
-    const errors = {}
-    for (const [status, response] of Object.entries(responses)) {
-      if (
-        id === "prepareBackup" &&
-        status === "200" &&
-        response.content?.["application/octet-stream"]?.schema?.format === "binary"
-      )
-        continue
-      if (!response.content?.["application/json"]) throw Error("Missing JSON representation")
-      const value = response.content["application/json"].schema
-      if (
-        !(id === "health" && status === "503") &&
-        Number(status) >= 400 &&
-        value.$ref &&
-        Object.keys(value).length === 1
-      ) {
-        const resource = new URL(value.$ref, uri).href
-        const name =
-          Object.keys(failures).find((key) => failures[key] === resource) ??
-          "error" + Object.keys(failures).length
-        failures[name] = resource
-        errors[status] = name
-      } else
-        register(
-          "status" + status,
-          schema(location + "/responses/" + status + "/content/application~1json/schema")
-        )
-    }
-    metadata[id] = {
-      errors,
-      path,
-      method: method.toUpperCase(),
-      headers: Object.keys(input.header?.properties ?? {}),
-      effect: operation["x-effect"],
-      limit: operation["x-body-limit"] ?? 4096,
-    }
-    await writeFile(checks + "/" + id + ".validator.js", standalone.default(ajv, guards))
+    ),
+  ]
+  const { NODE_OPTIONS, NODE_PATH, NODE_ENV, HEYAPI_CODEGEN_ENV } = process.env
+  return digest(
+    JSON.stringify([
+      process.versions,
+      process.platform,
+      process.arch,
+      process.execArgv,
+      Intl.DateTimeFormat().resolvedOptions(),
+      NODE_OPTIONS,
+      NODE_PATH,
+      NODE_ENV,
+      HEYAPI_CODEGEN_ENV,
+      files.sort().map((file) => [file, identity(file)]),
+    ])
+  )
+}
+
+// A process exit releases the writer lock and rolls back an unfinished receipt.
+// Take it before reading the registry or checking the previous output.
+mkdirSync(".contracts", { recursive: true })
+if (!lstatSync(".contracts").isDirectory()) throw Error("Expected a local generation directory")
+using state = new Database(".contracts/generation.sqlite", { timeout: 60000 })
+state.exec("BEGIN IMMEDIATE")
+state.exec("CREATE TABLE IF NOT EXISTS generation (inputs TEXT, outputs TEXT)")
+const receipt = state.prepare("SELECT inputs, outputs FROM generation").get()
+const key = inputs()
+const discard = (path) => rmSync(path, { recursive: true, force: true })
+discard(stage)
+discard(previous)
+if (
+  !process.argv.includes("--clean") &&
+  receipt?.inputs === key &&
+  existsSync(output) &&
+  identity(output) === receipt.outputs
+) {
+  if (key !== inputs()) throw Error("Contract inputs changed during verification")
+  console.log("Contracts verified. Reusing generated files.")
+} else {
+  try {
+    await import("./emit.mjs")
+    const result = identity(stage)
+    if (key !== inputs()) throw Error("Contract inputs changed during generation")
+    mkdirSync("src", { recursive: true })
+    if (existsSync(output)) renameSync(output, previous)
+    renameSync(stage, output)
+    state.exec("DELETE FROM generation")
+    state.prepare("INSERT INTO generation VALUES (?, ?)").run(key, result)
+    discard(previous)
+    console.log("Contracts generated.")
+  } finally {
+    discard(stage)
   }
 }
-await writeFile(checks + "/failures.validator.js", standalone.default(ajv, failures))
-const { ResearchBoard, Ranking, Definitions } = api.components.schemas
-const metrics = ResearchBoard.properties.sort.enum
-for (const key of metrics) {
-  if (!Object.hasOwn(Definitions.properties, key) || !Object.hasOwn(Ranking.properties, key))
-    throw Error("Missing ranking definition or value for " + key)
-}
-await writeFile(output + "/operations.json", JSON.stringify(metadata))
-await writeFile(output + "/signals.json", JSON.stringify(api["x-operator-signals"]))
-await writeFile(output + "/defaults.json", JSON.stringify(api["x-workspace-defaults"]))
-await writeFile(output + "/choices.json", JSON.stringify(reviewedSettings(api)))
-await writeFile(output + "/limits.json", JSON.stringify(readSettings(api)))
-await writeFile(output + "/metrics.json", JSON.stringify(metrics))
-await writeFile(output + "/entry.json", JSON.stringify(api["x-shadow-entry"]))
-await writeFile(output + "/observation.json", JSON.stringify(api["x-observation-text"]))
+state.exec("COMMIT")

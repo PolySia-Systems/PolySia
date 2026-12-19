@@ -1,9 +1,20 @@
 import assert from "node:assert/strict"
 import { operationIndex } from "../src/platform/transport/operations.ts"
 import { createHash } from "node:crypto"
-import { execFileSync } from "node:child_process"
-import { globSync, mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { execFile, execFileSync } from "node:child_process"
+import { promisify } from "node:util"
+import {
+  copyFileSync,
+  globSync,
+  mkdirSync,
+  mkdtempDisposableSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs"
+import { dirname, join, resolve } from "node:path"
 import { test } from "node:test"
 import { createRequire } from "node:module"
 import {
@@ -153,7 +164,7 @@ test("shared responses must be direct objects before resolving operation referen
   }
 })
 
-test("a previously populated output must equal clean generation byte for byte", () => {
+test("a previously populated output must equal clean generation byte for byte", async () => {
   using sandbox = mkdtempDisposableSync("../.contract-")
   const output = join(sandbox.path, "src/generated")
   function compare() {
@@ -171,18 +182,81 @@ test("a previously populated output must equal clean generation byte for byte", 
         name
       )
   }
-  function generate() {
-    execFileSync(process.execPath, [resolve("generator/generate.mjs")], {
+  const generate = (...args) =>
+    promisify(execFile)(process.execPath, [resolve("generator/generate.mjs"), ...args], {
       cwd: sandbox.path,
-      stdio: "pipe",
+      timeout: 60000,
     })
-    compare()
-  }
-  generate()
+  await generate("--clean")
+  compare()
+  writeFileSync(join(sandbox.path, "src/view.ts"), "export const title = 'Updated'")
+  const published = join(output, "operations.json")
+  utimesSync(published, 1000000000, 1000000000)
+  assert.match((await generate()).stdout, /Reusing generated files/)
+  assert.equal(statSync(published).mtimeMs, 1000000000000)
   mkdirSync(join(output, "obsolete"))
   writeFileSync(join(output, "obsolete/stale.ts"), "export const stale = true")
   assert.throws(compare)
-  generate()
+  const runs = await Promise.all([generate(), generate()])
+  assert.equal(runs.filter(({ stdout }) => stdout.includes("Contracts generated.")).length, 1)
+  compare()
+})
+
+test("generation rejects damaged output, changed inputs and interrupted publication", () => {
+  // Exercise the real publisher with a small emitter that can exit between file writes.
+  using sandbox = mkdtempDisposableSync("../.contract-")
+  const cwd = join(sandbox.path, "frontend")
+  function put(name, value = "{}") {
+    const path = join(cwd, name)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, value)
+  }
+  for (const dir of ["", "generator/"])
+    for (const name of ["package.json", "package-lock.json", "node_modules/.package-lock.json"])
+      put(dir + name)
+  put("../docs/api/selection-review-v1.schema.json")
+  put("../contracts/child.schema.json")
+  copyFileSync("generator/generate.mjs", join(cwd, "generator/generate.mjs"))
+  put(
+    "generator/emit.mjs",
+    `
+    import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs"
+    mkdirSync(".contracts/stage")
+    writeFileSync(".contracts/stage/data", readFileSync("../contracts/child.schema.json"))
+    if (existsSync("interrupt")) process.exit(17)
+    writeFileSync(".contracts/stage/index", "ready")
+  `
+  )
+  const run = () =>
+    execFileSync(process.execPath, ["generator/generate.mjs"], { cwd, encoding: "utf8" })
+  const repair = () => assert.match(run(), /Contracts generated/)
+  const remove = (name) => rmSync(join(cwd, name))
+  const data = () => readFileSync(join(cwd, "src/generated/data"), "utf8")
+  repair()
+  assert.match(run(), /Reusing generated files/)
+  put("src/generated/data", "damaged")
+  repair()
+  assert.equal(data(), "{}")
+  remove("src/generated/index")
+  repair()
+  put("src/generated/.extra")
+  repair()
+  put("../contracts/added.schema.json")
+  repair()
+  remove("../contracts/added.schema.json")
+  repair()
+  put("generator/registry.mjs", "// changed")
+  repair()
+  put("package-lock.json", "{}\n")
+  repair()
+  put("interrupt")
+  put("../contracts/child.schema.json", "true")
+  assert.throws(run, { status: 17 })
+  assert.equal(data(), "{}")
+  remove("interrupt")
+  repair()
+  assert.equal(data(), "true")
+  assert.match(run(), /Reusing generated files/)
 })
 
 test("all JSON representations and local references compile in strict mode", () => {

@@ -1,18 +1,12 @@
 # PolySia current state
 
-For a new workspace, follow the [source baseline](technical-baseline.md). For an installation, verify its release and select [matching recovery tools](recovery.md). A checkout, passing check or past assignment grants no installation or mission authority.
-
 ## Current source and continuation
 
-**17 December 2026 · Block 05B only.** [Account reads #63](https://github.com/PolySia-Systems/PolySia/pull/63) accepted for nontrading engineering. Head 354fcfea70f876e6102009ce562c88492b1ae894 and protected main 6e5dd578da11488054db00688750c7c61a278d19 share tree 343f1d02cad86f4110ac68196b2a335e1b6cd57f. [Post-merge CI](https://github.com/PolySia-Systems/PolySia/actions/runs/49801492777) passed. Helsinki retains that head on app and worker, image sha256:cfd4acb7ba26095b043a4347e5a6542398d2066575c83f9b93042197eb07981d, ready on schema 8 with Live disabled. Preserve it. The installed updater requires identical deployment and storage definitions, including strategy_policy.py. Use a fresh isolated QA project.
+[Protected main](https://github.com/PolySia-Systems/PolySia/commits/main) is the integrated source. [Strategy and isolated execution](https://github.com/PolySia-Systems/PolySia/pull/64) reached main at `3b64c9f` ([required check](https://github.com/PolySia-Systems/PolySia/actions/runs/50047678065)). Fresh workspaces use schema 12. A branch or draft is a proposal. Check the [runtime and locks](technical-baseline.md) and [acceptance limits](acceptance.md#requirement-map).
 
-**Assignment.** One local writer on `codex/strategy-execution` from that main, GPT-6.3 Astra xhigh with fresh mandatory reviewers only. Start 16:42 Tehran, 480 cumulative active minutes including reviews, last 105 reserved, credits unknown. Development schema, public reads, isolated nontrading QA, sanitized draft and CI only. No private access, signing, funding, production, integration or Block 06. M3 and M4 require separate authority. [Acceptance](acceptance.md#strategy-and-execution) owns due checks. [Draft #64](https://github.com/PolySia-Systems/PolySia/pull/64).
+No current Helsinki installation is verified. The owner reports a return to a pre-installation snapshot. Earlier release receipts describe their tested revisions only. Resume work solely from a current owner assignment. A checkout, test result or prior assignment grants no access, installation, trading or integration authority.
 
-**Current continuation** · The independent engineering acceptance and 21 CI steps at `7c7a849` cover that revision. Approximately 478 active minutes consumed including reviews. The owner added up to 90 cumulative active minutes including fresh review solely for public read reconciliation and optional Shadow comparison isolation. [Acceptance](acceptance.md#strategy-and-execution) identifies the required cases. [Draft #64](https://github.com/PolySia-Systems/PolySia/pull/64) owns the exact candidate, installed receipts, CI, independent verdict and final effort. Stop for owner approval. Appearance and visual approval remain deferred. No M3, M4, owner installation or merge authority.
-
-## Foundation v2.5 release
-
-Before the reset the Helsinki owner installation used `c3a8376020a8601250fadfd25d77c3490ae90e31` and app/worker image `sha256:1b48c3e2ac6ca08fc5b08b538de4f37d36bb4d0a7f650784e86d54fa62ca6434`. [Protected integration, staged update and service receipts](acceptance.md#integrated-foundation-checkpoint) on 12 December 2026 showed Shadow ready on schema 5 with Live disabled.
+## Verify an authorized installation
 
 Follow [Connect and verify](../README.md#connect-and-verify) to check the running revision and readiness. From the authorized installation directory with its actual Compose project and port, run `python3 tools/ops.py status --json`. Compare both service revisions and image IDs with the protected release receipt.
 
@@ -27,10 +21,6 @@ done
 For interrupted updates or host loss follow [recovery](recovery.md).
 
 [Supported behavior](acceptance.md#requirement-map) · [API and runtime](architecture.md) · [Operating limits](acceptance.md#core-decisions-and-operating-limits)
-
-## Runbook 02 installation history
-
-The 5 December Runbook 02 installation census found an empty workspace. The owner later restored the pre-installation snapshot. Changes between the census and reset remain outside the verified workspace history. The 10 December correction at `4fbd5db8897e78ee6cbe2ce3ccdf52b5a2a815be` preceded the recorded Foundation update.
 
 ## Open gates
 

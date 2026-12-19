@@ -1,5 +1,6 @@
 """Check the real required command against disposable modules and unittest loaders."""
 
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -8,9 +9,14 @@ import unittest
 
 
 class RequiredUnittest(unittest.TestCase):
-    def run_directory(self, directory, expected, message):
-        result = subprocess.run([sys.executable, "-B", "-m", "tests.required_unittest", directory],
-                                capture_output=True, text=True, timeout=15)
+    def run_directory(self, directory, expected, message, *selected, ci=False):
+        env = os.environ.copy()
+        if ci:
+            env["GITHUB_ACTIONS"] = "true"
+        else:
+            env.pop("GITHUB_ACTIONS", None)
+        result = subprocess.run([sys.executable, "-B", "-m", "tests.required_unittest", directory, *selected],
+                                capture_output=True, text=True, timeout=15, env=env)
         self.assertEqual(result.returncode, expected, result.stderr)
         self.assertIn(message, result.stderr)
 
@@ -119,6 +125,20 @@ class RequiredUnittest(unittest.TestCase):
         ):
             with self.subTest(source=source):
                 self.run_module(source, 1)
+
+    def test_missing_base_and_selected_modules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            good = "import unittest\nclass A(unittest.TestCase):\n def test_valid(self): pass\n"
+            Path(directory, "test_ok.py").write_text(good, encoding="utf-8")
+            other = Path(directory, "test_guard.py")
+            other.write_text(good + "class Gate:\n def test_access(self): self.fail()\n", encoding="utf-8")
+            self.run_directory(directory, 1, "test_guard.Gate.test_access")
+            self.run_directory(directory, 0, "Ran 1 test", "test_ok.py")
+            self.run_directory(directory, 1, "cannot qualify CI", "test_ok.py", ci=True)
+            self.run_directory(directory, 1, "test_guard.Gate.test_access", "test_ok.py", "test_guard.py")
+            self.run_directory(directory, 1, "Unknown", "test_ok.py", "test_lost.py")
+            other.write_text(good, encoding="utf-8")
+            self.run_directory(directory, 0, "Ran 2 tests", "test_ok.py", "test_guard.py")
 
     def test_explicit_cases_and_generated_inputs(self):
         for inputs in ("('fee', 'tax')", "('fee', 'fee')"):

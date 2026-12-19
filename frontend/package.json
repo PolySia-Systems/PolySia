@@ -9,10 +9,11 @@
     "contracts": "node generator/generate.mjs",
     "dev": "npm run contracts && vite",
     "build": "npm run typecheck && vite build && node scripts/notices.mjs",
-    "lint": "oxlint --deny-warnings src tests scripts generator/generate.mjs --ignore-pattern src/generated",
+    "lint": "oxlint --deny-warnings src tests scripts generator --ignore-pattern src/generated",
     "format": "prettier --write src scripts tests",
     "typecheck": "npm run contracts && tsc -b",
     "test": "playwright test",
+    "required": "node tests/check-browser.mjs",
     "preview": "cd .. && python -m tests.discovery_preview"
   },
   "dependencies": {
@@ -44,7 +45,6 @@
     "oxlint": "1.98.0",
     "postcss": "8.5.35",
     "prettier": "3.10.3",
-    "shadcn": "4.24.1",
     "typescript": "7.0.2",
     "vite": "8.4.4"
   },

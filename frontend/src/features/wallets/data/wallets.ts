@@ -83,12 +83,15 @@ export async function overview(page: number, signal: AbortSignal) {
   )
   return data
 }
-function verify(page: Positions, wallet: Wallet, cursor: string | null) {
+function verify(page: Positions, wallet: Wallet, cursor: string | null, trail: string[] = []) {
   requireMatch(
     page.wallet_id === wallet.id &&
       page.address === wallet.address &&
       page.cursor === cursor &&
-      (!page.next_cursor || page.next_cursor !== cursor) &&
+      page.more === (page.next_cursor !== null) &&
+      (page.next_cursor === null ||
+        (!page.limit_reached && page.items.length > 0 && !trail.includes(page.next_cursor))) &&
+      new Set(page.items.map((row) => row.asset_id)).size === page.items.length &&
       page.items.every((p) => !p.market_identity || p.market_identity.asset_id === p.asset_id)
   )
   return page
@@ -104,11 +107,13 @@ export async function view(wallet: Wallet, signal: AbortSignal) {
   if (!("unavailable" in data.positions)) verify(data.positions, wallet, null)
   return data
 }
-export async function positions(wallet: Wallet, cursor: string, signal: AbortSignal) {
+export async function positions(wallet: Wallet, trail: string[], signal: AbortSignal) {
+  const cursor = trail.at(-1)!
   return verify(
     (await watchPositions({ ...policy(signal), query: { id: wallet.id, cursor } })).data,
     wallet,
-    cursor
+    cursor,
+    trail
   )
 }
 
