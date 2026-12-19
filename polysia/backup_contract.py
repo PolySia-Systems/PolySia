@@ -1,6 +1,6 @@
 """Owner archive format and restore validation."""
 
-from polysia.storage_schema import SCHEMA_VERSION, STRATEGY_CONSTRAINT, TABLES
+from polysia.storage_schema import CATALOG_ISSUES, CONTROLS, SCHEMA_VERSION, TABLES
 
 MAX_BYTES = 256 * 1024 * 1024
 POSTGRES_MAJOR = 19
@@ -21,9 +21,9 @@ CHECK = f"""
 DO $guard$
 BEGIN
     IF current_setting('server_version_num')::integer / 10000 <> {POSTGRES_MAJOR}
-       OR (SELECT array_agg(revision) FROM public.schema_metadata)
-           IS DISTINCT FROM ARRAY[{SCHEMA_VERSION}]
-       OR EXISTS (SELECT FROM public.schema_metadata WHERE instance_id IS NULL OR pg_typeof(instance_id) <> 'uuid'::regtype)
+       OR EXISTS ({CATALOG_ISSUES})
+       OR NOT EXISTS (SELECT FROM ({CONTROLS}) controls
+                      WHERE versions=ARRAY[{SCHEMA_VERSION}] AND identified AND strategy AND settings AND policy)
        OR (SELECT array_agg(n.nspname || '.' || c.relname ORDER BY n.nspname, c.relname)
            FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
            WHERE c.relkind IN ('r','p','f','m') AND n.nspname !~ '^pg_'
@@ -40,9 +40,6 @@ BEGIN
        OR EXISTS (SELECT FROM public.read_changes
             WHERE evidence->'request'->>'reference' IS DISTINCT FROM reference::text
                OR evidence->>'resulting_revision' IS DISTINCT FROM revision::text)
-       OR (SELECT count(*) FROM public.read_policy WHERE singleton AND jsonb_typeof(traffic)='object'
-           AND caps ?& ARRAY['concurrency','budget']) <> 1
-       OR NOT {STRATEGY_CONSTRAINT}
        OR EXISTS (SELECT FROM public.discovery_drafts d
           LEFT JOIN public.draft_receipts r ON r.draft_id=d.id
           GROUP BY d.id, d.revision

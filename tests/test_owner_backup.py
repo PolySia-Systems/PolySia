@@ -1,6 +1,6 @@
 """Exercise the installed pg_dump, the exported snapshot and HTTP resource controls."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from hashlib import sha256
 from http.client import HTTPConnection
 import asyncio
@@ -149,6 +149,37 @@ class Archive(unittest.TestCase):
                     with foundation.database() as db:
                         db.execute(restore)
         self.assertTrue(foundation.status()["ready"])
+
+    def test_missing_control_rows_or_keys_block_startup_and_archive_without_reseeding(self):
+        from polysia import backup_contract, initialize
+
+        initialize.initialize_schema()
+        with foundation.database() as db:
+            db.execute(backup_contract.CHECK)
+            for table, field, keys in (
+                ("discovery_settings", "preferences", ("budget_usd", "entry_usd", "policy", "appearance", "time_zone")),
+                ("read_policy", "caps", ("concurrency", "budget")),
+            ):
+                for key in (None, *keys):
+                    with self.subTest(table=table, key=key):
+                        # Both consumers inspect the same damaged snapshot inside a savepoint.
+                        with self.assertRaisesRegex(psycopg.errors.RaiseException, "Unsupported workspace storage"):
+                            with db.transaction():
+                                if key is None:
+                                    db.execute(f"DELETE FROM public.{table}")
+                                else:
+                                    db.execute(f"UPDATE public.{table} SET {field}={field} - %s::text", (key,))
+                                status = foundation.storage_status(db)
+                                self.assertEqual(status["error"], "schema_uninitialized")
+                                self.assertEqual(status["components"], [table])
+                                with patch.object(initialize, "database", return_value=nullcontext(db)):
+                                    with self.assertRaisesRegex(RuntimeError, "incomplete workspace"):
+                                        initialize.initialize_schema()
+                                self.assertEqual(foundation.storage_status(db), status)
+                                db.execute(backup_contract.CHECK)
+                        self.assertTrue(foundation.storage_status(db)["ready"])
+            db.execute(backup_contract.CHECK)
+        initialize.initialize_schema()
 
     def test_headless_health_and_retired_routes(self):
         with readiness_server() as port:

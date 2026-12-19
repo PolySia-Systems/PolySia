@@ -1,8 +1,11 @@
 """Identity and catalog requirements for directly initialized workspace storage."""
 
-from polysia.strategy_policy import EXIT_POLICIES
+from polysia.strategy_policy import EXIT_POLICIES, HOLD_TO_RESOLUTION
 
 SCHEMA_VERSION = 12
+DEFAULT_PREFERENCES = dict(budget_usd="50.00", entry_usd="5.00", policy=HOLD_TO_RESOLUTION,
+                           appearance="system", time_zone="UTC")
+DEFAULT_READ_CAPS = dict(concurrency=None, budget=None)
 
 STRATEGY_CONSTRAINT = f"""
 EXISTS (SELECT FROM pg_constraint
@@ -11,8 +14,7 @@ EXISTS (SELECT FROM pg_constraint
           AND pg_get_expr(conbin,conrelid)=$policy$(policy = ANY (ARRAY[{", ".join(repr(p) + "::text" for p in EXIT_POLICIES)}]))$policy$)
 """
 
-# Match the columns used by installed workspace queries. Readiness inspects
-# PostgreSQL's catalog only, without scanning any workspace or financial rows.
+# Match the columns used by installed workspace queries.
 REQUIRED_COLUMNS = {
     "execution_accounts": dict(wallet="text", lifetime="uuid", owner_ref="text", revision="bigint", policy="jsonb",
                                paused="boolean", generation="bigint", stopped="boolean"),
@@ -72,6 +74,7 @@ REQUIRED_KEYS = {
     ("shadow_shared_accounts", ("id",)),
 }
 
+# A deferred duplicate can also be inferred for ON CONFLICT and break the upsert.
 CONFLICT_KEYS = {
     ("discovery_selections", ("address","family")),
     ("discovery_observations", ("id",)),
@@ -81,3 +84,52 @@ CONFLICT_KEYS = {
 }
 
 TABLES = tuple(sorted(REQUIRED_COLUMNS))
+
+# Use the same catalog and singleton checks in health, startup, dump and psql
+# restore. Only the three control rows need to be read on the readiness path.
+_COLUMNS = ", ".join(repr((table, name, kind)) for table, columns in REQUIRED_COLUMNS.items()
+                     for name, kind in columns.items())
+_KEYS = ", ".join(f"('{table}', ARRAY{list(columns)}, {(table,columns) in CONFLICT_KEYS})"
+                  for table, columns in sorted(REQUIRED_KEYS))
+
+CATALOG_ISSUES = f"""
+WITH tables AS (
+    SELECT c.oid, c.relname::text AS name
+    FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='public' AND c.relkind='r' AND c.relname=ANY(ARRAY{list(TABLES)})
+), required_columns(tab, col, kind) AS (VALUES {_COLUMNS}),
+required_keys(tab, cols, upsert) AS (VALUES {_KEYS}),
+usable AS (
+    SELECT t.name, array_agg(a.attname::text ORDER BY a.attname::text COLLATE "C") AS cols,
+           i.indimmediate
+    FROM pg_catalog.pg_index i JOIN tables t ON t.oid=i.indrelid
+    JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, position)
+      ON k.position <= i.indnkeyatts
+    JOIN pg_catalog.pg_attribute a ON t.oid=a.attrelid AND a.attnum=k.attnum
+    WHERE i.indisunique AND i.indisvalid AND i.indisready AND i.indislive
+      AND i.indpred IS NULL AND i.indexprs IS NULL
+    GROUP BY t.name, i.indexrelid, i.indimmediate
+    HAVING bool_and(a.attnotnull)
+)
+SELECT DISTINCT tab, t.oid IS NULL AS missing
+FROM required_columns r LEFT JOIN tables t ON r.tab=t.name
+LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid=t.oid AND a.attname=r.col
+    AND a.attnum>0 AND NOT a.attisdropped
+WHERE pg_catalog.format_type(a.atttypid, a.atttypmod) IS DISTINCT FROM r.kind
+UNION
+SELECT tab, false FROM required_keys r
+WHERE NOT EXISTS (SELECT FROM usable u WHERE u.name=r.tab AND u.cols=r.cols AND u.indimmediate)
+   OR (upsert AND EXISTS (SELECT FROM usable u WHERE u.name=r.tab AND u.cols=r.cols AND NOT u.indimmediate))
+"""
+
+CONTROLS = f"""
+SELECT array_agg(revision ORDER BY revision) AS versions, count(instance_id)=1 AS identified,
+       {STRATEGY_CONSTRAINT} AS strategy,
+       (SELECT count(*)=1 AND bool_and(singleton AND revision>=0 AND period IN ('day','week','month','all')
+               AND jsonb_typeof(preferences)='object'
+               AND preferences ?& ARRAY{list(DEFAULT_PREFERENCES)}) FROM public.discovery_settings) AS settings,
+       (SELECT count(*)=1 AND bool_and(singleton AND held IS NOT NULL AND revision>=0
+               AND jsonb_typeof(traffic)='object' AND jsonb_typeof(caps)='object'
+               AND caps ?& ARRAY{list(DEFAULT_READ_CAPS)}) FROM public.read_policy) AS policy
+FROM public.schema_metadata
+"""

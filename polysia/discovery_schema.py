@@ -11,7 +11,8 @@ import psycopg
 
 from psycopg.types.json import Jsonb
 
-from polysia.strategy_policy import EXIT_POLICIES, HOLD_TO_RESOLUTION
+from polysia.strategy_policy import EXIT_POLICIES
+from polysia.storage_schema import DEFAULT_PREFERENCES
 from polysia.foundation import connect
 from polysia.preview import review_stamp, save_reference, with_preview
 from polysia.projections import projected
@@ -21,8 +22,6 @@ from polysia.errors import Failure, WorkspaceError
 
 FAMILIES = ("predictions", "combos", "perps")
 DEFAULT_PERIOD = 'week'
-DEFAULT_PREFERENCES = dict(budget_usd="50.00", entry_usd="5.00", policy=HOLD_TO_RESOLUTION,
-                           appearance="system", time_zone="UTC")
 
 
 class SelectionRow(SelectionReceipt):

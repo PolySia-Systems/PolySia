@@ -3,10 +3,11 @@
 import sys
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from polysia import discovery_schema, joint_shadow, shadow_store, watch_accounts
-from polysia.foundation import database, validate_mode
-from polysia.storage_schema import SCHEMA_VERSION
+from polysia.foundation import database, storage_status, validate_mode
+from polysia.storage_schema import DEFAULT_READ_CAPS, SCHEMA_VERSION
 
 
 def initialize_schema():
@@ -14,10 +15,9 @@ def initialize_schema():
     with database() as db:
         db.execute("SELECT pg_advisory_xact_lock(81074001)")
         if db.execute("SELECT to_regclass('public.schema_metadata')").fetchone()[0]:
-            versions = [row[0] for row in db.execute("SELECT revision FROM public.schema_metadata")]
-            if versions != [SCHEMA_VERSION]:
+            if not storage_status(db)["ready"]:
                 raise RuntimeError(
-                    "Unsupported workspace schema. Initialize a fresh database for this release."
+                    "Unsupported or incomplete workspace. Check the matching release and recovery tools."
                 )
             return
         discovery_schema.create_schema(db)
@@ -52,9 +52,9 @@ def initialize_schema():
                 singleton boolean PRIMARY KEY CHECK(singleton), revision integer NOT NULL CHECK(revision>=0),
                 caps jsonb NOT NULL, traffic jsonb NOT NULL, held boolean NOT NULL
             );
-            INSERT INTO read_policy VALUES (true,0,'{"concurrency":null,"budget":null}','{}',false);
             CREATE TABLE read_changes(reference uuid PRIMARY KEY, revision integer NOT NULL, evidence jsonb NOT NULL)
         """)
+        db.execute("INSERT INTO read_policy VALUES (true,0,%s,'{}',false)", (Jsonb(DEFAULT_READ_CAPS),))
         watch_accounts.create_schema(db)
         shadow_store.create_schema(db)
         joint_shadow.create_schema(db)
