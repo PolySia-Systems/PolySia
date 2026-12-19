@@ -40,6 +40,12 @@ Before enabling database fixtures, verify physical isolation of the Compose reso
 
 ## Edit and test the workspace
 
+After the [locked setup](README.md#run-the-development-release), run `python tools/check.py` from the checkout. Use `--preview` for selection only. It follows current Python and TypeScript imports from staged, unstaged and new paths relative to HEAD. With no active edit it compares with the merge base of origin/main. Fetch the current base first. The command displays consumers, commands and remaining coverage. Run outside CI with no target overrides. It never authorizes installation, private reads or a release.
+
+A failure leaves the unfinished selection in this checkout’s Git directory. Correct the cause and run the same command. A changed revision broadens the comparison. Exit 2 indicates unavailable or incomplete local coverage. For database fixtures, unknown scope and release decisions use the unfiltered [Repository check](.github/workflows/ci.yml). Keep the first error and the actual reproduction command.
+
+For browser membership changes, run `npm run required -- inventory` in frontend. Compare full title paths by mode against the previous inventory and account for each successor before changing its reviewed digest in `tests/check-browser.mjs`. A filtered Playwright run is diagnostic only. The controlled, research, Shadow and execution partitions must all match independently.
+
 From the repository root, use the workflow's Node version for the native host guard. Use the same base and candidate revisions for inventory comparisons.
 
 ```sh

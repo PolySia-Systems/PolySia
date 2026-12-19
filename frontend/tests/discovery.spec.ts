@@ -85,6 +85,7 @@ test("replace the entire feature without a ranking read or an appearance depende
   await expect(sheet).toHaveCSS("bottom", "0px")
   await expect(sheet).toHaveCSS("width", page.viewportSize()!.width + "px")
   await page.keyboard.press("Escape")
+  await expect(button(page, "Inspect sample")).toBeFocused()
   await expect(page.getByText("Revision 0", { exact: true })).toBeVisible()
   expect(reads).toEqual(["/api/workspace"])
   await page.route("**/api/workspace", async (route) => {
