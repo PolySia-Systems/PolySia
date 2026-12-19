@@ -6,7 +6,7 @@ from uuid import uuid4
 from threading import Barrier, Event
 
 from polysia import account_access as access, execution as run
-from polysia.foundation import connect
+from polysia.foundation import connect, database_instance
 from tests.account_peer import Peer
 from tests.qa_database import database_enabled
 from tests.research_fixture import save_draft, save_selection
@@ -90,7 +90,7 @@ class Receiver(Peer):
 def prepare(peer, drafts, *, asset="77", host=False, rights=None, turnover="4.60", ceiling="4.60", per_order=None, exposure=None):
     account = peer.accounts[0]
     with connect() as db:
-        lifetime = access.lifetime(db)
+        lifetime = database_instance(db)
     subject = access.Subject(wallet=account.wallet,lifetime=lifetime,session=account.session,revision=0)
     selection = access.decide(peer,access.Decision(**subject.model_dump(),action="connect",operation=ref()))
     subject.revision = selection.revision

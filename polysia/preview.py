@@ -4,6 +4,7 @@ import json
 from hashlib import sha256
 
 from polysia import pricing
+from polysia.foundation import control_stamp
 from polysia.shadow_capacity import sale_capacity
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, HOLD_TO_RESOLUTION
 
@@ -46,7 +47,6 @@ def terms_id(draft):
 
 
 def review_stamp(db, action, draft):
-    from polysia.shadow_store import control_stamp
     return control_stamp(db, action, draft["id"], [draft["revision"], terms_id(draft)])
 
 

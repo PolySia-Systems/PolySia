@@ -7,16 +7,15 @@ from uuid import UUID
 import psycopg
 
 from polysia import execution as orders
-from polysia.account_access import lifetime
 from polysia.errors import WorkspaceError
-from polysia.foundation import connect, validate_mode
+from polysia.foundation import connect, database_instance, validate_mode
 
 
 def supervise(target, operation, *, revision=None, installation=None, pause=False):
     validate_mode()
     with connect() as db:
         orders.intervention_lock(db)
-        current = lifetime(db)
+        current = database_instance(db)
         rows = db.execute("""SELECT wallet,revision,policy,paused,generation,stopped
                             FROM execution_accounts WHERE lifetime=%s AND policy->>'reference'=%s
                             FOR UPDATE""",(current,target)).fetchall()

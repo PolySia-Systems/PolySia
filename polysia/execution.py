@@ -15,14 +15,13 @@ from pydantic import Field
 
 from polysia import account_access as access, pricing, strategy_policy as policy
 from polysia.errors import Failure, WorkspaceError
-from polysia.foundation import connect, validate_mode
+from polysia.foundation import connect, database_instance, instance_stamp, validate_mode
 from polysia.execution_report import ShadowReference, DecisionTrace, PriceBasis, price_basis, traces
 from polysia.joint_exposure import open_cost
 from polysia.public_identity import outcome_key, condition_key, compatible_outcome, market_facts, same_condition, token_id
 from polysia.public_http import RESTRICTION_SECONDS
 from polysia.preview import terms_id
 from polysia.research import Address, Asset, DraftInput, Identifier, Name, ObservationId, SavedRevision, Strict
-from polysia.shadow_store import instance_stamp
 from polysia.shadow_evidence import SourceClock, SourceTrade, TwoSidedBook
 
 
@@ -165,7 +164,7 @@ def position(db, peer, subject, *, lock=False):
     row = db.execute("""SELECT lifetime::text, owner_ref, revision, policy, paused, generation, stopped
                      FROM execution_accounts WHERE wallet=%s""" + (" FOR UPDATE" if lock else ""),
                      (subject.wallet,)).fetchone()
-    require(row is not None and row[0]==subject.lifetime==access.lifetime(db) and row[1]==peer.actor,
+    require(row is not None and row[0]==subject.lifetime==database_instance(db) and row[1]==peer.actor,
             "Unknown or restored execution account")
     return row[2:]
 
@@ -596,7 +595,7 @@ def approval_stamp(lifetime, approval):
 
 
 def review_id(db, approval):
-    return approval_stamp(access.lifetime(db), approval)
+    return approval_stamp(database_instance(db), approval)
 
 
 def reserve(peer,subject,draft_id,venue,*,review=None):

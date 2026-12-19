@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 
 from polysia.strategy_policy import EXIT_POLICIES
 from polysia.storage_schema import DEFAULT_PREFERENCES
-from polysia.foundation import connect
+from polysia.foundation import connect, control_stamp, database_instance, instance_stamp
 from polysia.preview import review_stamp, save_reference, with_preview
 from polysia.projections import projected
 from polysia.research import DraftCreate, DraftEdit, DraftInput, LinkedRun, SelectionReceipt, address_value, money, period_value, revision_value
@@ -135,7 +135,6 @@ DRAFT_SELECT = """
 
 
 def persisted_draft(instance, draft):
-    from polysia.shadow_store import instance_stamp
     draft = {k:v for k,v in draft.items() if v is not None}
     saved = with_preview(draft)
     saved["edit_base"] = instance_stamp(instance, "edit", draft["id"], [draft["revision"], saved["terms_id"]])
@@ -143,7 +142,6 @@ def persisted_draft(instance, draft):
 
 
 def check_edit(db, draft, *, lock=False):
-    from polysia.shadow_store import database_instance
     if not draft["revision"]:
         return
     row = projected(db, DraftInput, DRAFT_SELECT + " WHERE id=%s" + (" FOR UPDATE" if lock else ""),
@@ -154,7 +152,6 @@ def check_edit(db, draft, *, lock=False):
 
 
 def workspace():
-    from polysia.shadow_store import database_instance
     with connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         period, settings_revision, prefs = db.execute("SELECT period,revision,preferences FROM discovery_settings "
@@ -305,7 +302,6 @@ def edit_selection(body):
 
 
 def save_draft(draft, *, review):
-    from polysia.shadow_store import database_instance
     model = DraftEdit if draft["revision"] else DraftCreate
     draft = model.model_validate(draft).model_dump(exclude_unset=True)
     params = dict(draft, **{k:Jsonb(draft[k]) if k in draft else None for k in ("sizing","rules")})
@@ -340,7 +336,6 @@ def save_draft(draft, *, review):
 
 
 def draft_receipt(draft, revision):
-    from polysia.shadow_store import control_stamp
     with connect() as db:
         row = db.execute("""SELECT reference,terms_id,recorded_at
                             FROM draft_receipts WHERE draft_id=%s AND revision=%s""",

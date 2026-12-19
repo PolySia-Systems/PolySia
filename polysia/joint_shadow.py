@@ -10,10 +10,10 @@ from psycopg.types.json import Jsonb
 
 from polysia import joint_coverage, joint_exposure, strategy_policy as policy_rules
 from polysia.shadow_evidence import require_sale_terms
-from polysia.shadow_store import control_stamp
+from polysia import shadow_store
 from polysia.public_identity import compatible_outcome, same_condition, outcome_key
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, HOLD_TO_RESOLUTION
-from polysia.foundation import connect, required_package_version, validate_mode
+from polysia.foundation import connect, control_stamp, required_package_version, validate_mode
 from polysia.joint_tape import PRIORITY, SALE_PRIORITY, canonical_request, current_book, schedule
 from polysia.pricing import MAX_DELAY_MS, executable_price, fee, entry_target
 from polysia.shadow_cycle import sale_policy_identity
@@ -609,8 +609,7 @@ def control(run, action, member_id=None, *, expected=None):
                 member["paused"] = True
                 pending = state["pending"]
                 if pending and pending["member"] == key and pending["order"]["side"] == "BUY":
-                    from polysia.shadow_store import now_ms
-                    booked_ms = now_ms() if cfg["mode"] == "joint_shadow_forward" else state["clock_ms"]
+                    booked_ms = shadow_store.now_ms() if cfg["mode"] == "joint_shadow_forward" else state["clock_ms"]
                     state["journal"].append(dict(pending, kind="unsent_entry_suppressed", financial_effect="cancel", booked_ms=booked_ms))
                     state.update(pending=None, cursor=state["cursor"] + 1)
             elif member["paused"]:
@@ -620,8 +619,7 @@ def control(run, action, member_id=None, *, expected=None):
                                               clock_ms=state["clock_ms"]))
                 floor = state["clock_ms"]
                 if cfg["mode"] == "joint_shadow_forward":
-                    from polysia.shadow_store import now_ms
-                    floor = max(floor, now_ms())
+                    floor = max(floor, shadow_store.now_ms())
                 member.update(paused=False, floor_ms=floor)
                 if cfg["mode"] == "joint_shadow_forward":
                     member["gap"] = False

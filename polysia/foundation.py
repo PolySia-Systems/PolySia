@@ -1,8 +1,10 @@
-"""Canonical workspace initialization and read-only readiness."""
+"""Workspace identity, exclusion and read-only readiness."""
 
 from contextlib import contextmanager
 from functools import cache
+from hashlib import sha256
 from importlib.metadata import PackageNotFoundError, version
+import json
 import os
 from pathlib import Path
 import platform
@@ -12,6 +14,7 @@ import psycopg
 
 from polysia.storage_schema import CATALOG_ISSUES, CONTROLS, SCHEMA_VERSION
 
+
 def validate_mode():
     if (os.getenv("POLYSIA_EXECUTION_MODE", "shadow") != "shadow"
             or os.getenv("POLYSIA_LIVE_ENABLED", "false").lower() != "false"):
@@ -20,6 +23,20 @@ def validate_mode():
 
 class MaintenanceActive(psycopg.OperationalError):
     """The host is replacing an application image."""
+
+
+def database_instance(db):
+    return db.execute("SELECT instance_id::text FROM public.schema_metadata").fetchone()[0]
+
+
+def control_stamp(db, scope, target, facts):
+    return instance_stamp(database_instance(db), scope, target, facts)
+
+
+def instance_stamp(instance, scope, target, facts):
+    """Bind the observed control state to one resource in one database lifetime."""
+    payload = [scope, str(instance), str(target), facts]
+    return sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
 def database():

@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 from pydantic import Field, ValidationError
 
 from polysia.errors import Failure, WorkspaceError
-from polysia.foundation import connect
+from polysia.foundation import connect, database_instance
 from polysia.research import Address, Asset, Identifier, Name, Revision, Strict
 
 Money = Annotated[str, Field(pattern=r"^[0-9]{1,14}(?:\.[0-9]{1,6})?$")]
@@ -111,12 +111,8 @@ def conflict():
     raise WorkspaceError(Failure.CONFLICT, "Account access changed. Check the current connection.")
 
 
-def lifetime(db):
-    return db.execute("SELECT instance_id::text FROM schema_metadata").fetchone()[0]
-
-
 def directory(peer, db, *, locked=False):
-    instance = lifetime(db)
+    instance = database_instance(db)
     if locked:
         db.execute("SELECT pg_advisory_xact_lock(81074039)")
     if db.execute("SELECT held OR traffic ? 'private_held' FROM read_policy").fetchone() != (False,):
