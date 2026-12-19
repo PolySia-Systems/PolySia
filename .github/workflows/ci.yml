@@ -48,32 +48,58 @@ jobs:
         with:
           node-version: 26.15.0
           package-manager-cache: false
-      - name: Check QA target guard and host operator commands
+      - name: Check the host and prepare browser dependencies during Quick Install
+        timeout-minutes: 25
         run: |
+          set -euo pipefail
           test "$(node --version)" = v26.15.0
-          node tests/host/required-host.js
-          python3 -m tests.required_unittest tools/tests
-          python3 -m tests.coverage_changes "$POLYSIA_BASE_SHA" HEAD
-      - name: Install the release through the ordinary entry
-        working-directory: ${{ runner.temp }}/polysia-release
-        run: |
-          time python3 tools/ops.py install
-          python3 tools/ops.py status --json
-          node --input-type=module -e 'import {verifyOrigin} from "./tests/host/verify-target.js"; await verifyOrigin(process.env.POLYSIA_TEST_URL)'
+          release="$RUNNER_TEMP/polysia-release"
+          # Host checks use the checkout. Frontend writes only Docker-ignored
+          # dependencies and generated output. Only Quick Install touches Compose.
+          (
+            node tests/host/required-host.js
+            python3 -m tests.required_unittest tools/tests
+            python3 -m tests.coverage_changes "$POLYSIA_BASE_SHA" HEAD
+            echo "Host checks complete at $SECONDS s"
+          ) &
+          host=$!
+          (
+            cd "$release/frontend"
+            npm install --prefix "$RUNNER_TEMP/npm" --no-fund --no-audit --ignore-scripts npm@12.2.3
+            export PATH="$RUNNER_TEMP/npm/node_modules/.bin:$PATH"
+            test "$(npm --version)" = 12.2.3
+            npm ci --no-fund --no-audit --ignore-scripts
+            npm ci --prefix generator --ignore-scripts --no-fund --no-audit
+            npm run lint
+            npm run typecheck
+            npm run architecture
+            npm run verify-contracts
+            node --test tests/required.mjs
+            node node_modules/@playwright/test/cli.js install --with-deps chromium --only-shell
+            echo "Frontend preparation complete at $SECONDS s"
+          ) &
+          frontend=$!
+          (
+            cd "$release"
+            time python3 tools/ops.py install
+            python3 tools/ops.py status --json
+            node --input-type=module -e 'import {verifyOrigin} from "./tests/host/verify-target.js"; await verifyOrigin(process.env.POLYSIA_TEST_URL)'
+            echo "Installation complete at $SECONDS s"
+          ) &
+          install=$!
+          # Join every child before testing or tearing down the shared target.
+          failed=0
+          for lane in host frontend install; do
+            wait "${!lane}" || { echo "::error::$lane failed"; failed=1; }
+          done
+          exit "$failed"
       - name: Exercise installed Discovery with isolated API observations
         working-directory: ${{ runner.temp }}/polysia-release/frontend
         run: |
-          npm install --prefix "$RUNNER_TEMP/npm" --no-fund --no-audit --ignore-scripts npm@12.2.3
+          set -o pipefail
           export PATH="$RUNNER_TEMP/npm/node_modules/.bin:$PATH"
-          test "$(npm --version)" = 12.2.3
-          npm ci --no-fund --no-audit --ignore-scripts
-          npm ci --prefix generator --ignore-scripts --no-fund --no-audit
           image=$(docker inspect -f '{{.Image}}' "$(docker compose -f ../compose.yaml ps -q app)")
           docker run --rm --network none "$image" python -m polysia.api.export --stdout | cmp - ../contracts/polysia.openapi.json
-          npm run lint
-          npm run typecheck
-          npm run architecture
-          npm run verify-contracts
           mkdir dist
           docker compose -f ../compose.yaml cp app:/app/polysia/ui/. "$PWD/dist/"
           docker run --rm --network none "$image" cat /app/assets.sha256 > "$RUNNER_TEMP/build-assets.txt"
@@ -88,13 +114,12 @@ jobs:
           rm dist/unreferenced.svg
           check_assets
           curl --noproxy '*' -fsS --max-time 10 "$POLYSIA_TEST_URL/" | cmp - dist/index.html
-          node node_modules/@playwright/test/cli.js install --with-deps chromium --only-shell
           preview=$(docker run --rm --detach --publish 127.0.0.1:18791:18791 \
             -v "$PWD/../tests:/app/tests:ro" -v "$PWD/dist:/app/frontend/dist:ro" \
             "$image" python -m tests.discovery_preview --container --port 18791)
-          trap 'docker stop "$preview"' EXIT
+          trap 'docker stop "$preview" || exit 1' EXIT
           curl --noproxy '*' -fsS --retry 12 --retry-all-errors --retry-delay 1 --max-time 5 http://127.0.0.1:18791/ >/dev/null
-          POLYSIA_SAMPLE_CONTAINER=1 npm test
+          POLYSIA_SAMPLE_CONTAINER=1 npm run required -- controlled
           # Retain hashes of the controlled Discovery views. No raw browser outputs in public artifacts.
           printf 'PRIVATE-TEST-MARKER' > test-results/private-note.png
           for view in desktop-{light,dark} phone-{light,dark}{,-chart} type-200-{375,720,1440,chart} \
@@ -122,7 +147,7 @@ jobs:
             --publish 127.0.0.1:18764:8000 --volume "$PWD/tests:/app/tests:ro" \
             -e POLYSIA_TEST_PROJECT -e POLYSIA_TEST_REVISION -e POLYSIA_TEST_DATABASE=1 \
             app python -m tests.installed_research serve)
-          trap 'docker stop "$fixture"' EXIT
+          trap 'docker stop "$fixture" || exit 1' EXIT
           test "$(docker inspect -f '{{.Image}}' "$fixture")" = "$image"
           # The published port can reset connections while the installed Python process imports.
           # Retry only this readiness read. Playwright verifies the exact target before any action.
@@ -130,7 +155,7 @@ jobs:
             --max-time 5 "$POLYSIA_TEST_URL/health" >/dev/null
           export POLYSIA_TEST_FIXTURE="$fixture"
           cd frontend
-          npm test
+          npm run required -- research
           docker exec "$fixture" python -m tests.installed_research verify
       - name: Prepare offline qualification from the installed application image
         working-directory: ${{ runner.temp }}/polysia-release
@@ -167,7 +192,7 @@ jobs:
       - name: Run every deterministic backend case
         working-directory: ${{ runner.temp }}/polysia-release
         run: |
-          docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app \
+          docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T -e GITHUB_ACTIONS app \
             python -m tests.required_unittest tests
           set -o pipefail
           docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app \
@@ -181,7 +206,7 @@ jobs:
           export POLYSIA_TEST_EFFECTS=1 POLYSIA_TEST_SHADOW=1
           docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app \
             python -c "from tests.installed_shadow import seed; seed()"
-          (cd frontend && npm test)
+          (cd frontend && npm run required -- shadow)
           docker compose -f compose.yaml -f tests/ci.compose.yaml run --rm --no-deps -T app \
             python -c "from tests.installed_shadow import verify; verify()"
           # Attach the test-only receiver to the very revision the installed Replay matched.
@@ -190,16 +215,17 @@ jobs:
             --publish 127.0.0.1:18764:8000 --volume "$PWD/tests:/app/tests:ro" \
             -e POLYSIA_TEST_PROJECT -e POLYSIA_TEST_REVISION -e POLYSIA_TEST_DATABASE=1 \
             app python -m tests.installed_shadow)
-          trap 'docker stop "$fixture"' EXIT
+          trap 'docker stop "$fixture" || exit 1' EXIT
           test "$(docker inspect -f '{{.Image}}' "$fixture")" = "$image"
           export POLYSIA_TEST_FIXTURE="$fixture" POLYSIA_TEST_URL=http://127.0.0.1:18764
           curl --noproxy '*' -fsS --retry 12 --retry-all-errors --retry-delay 1 --retry-max-time 25 \
             --max-time 5 "$POLYSIA_TEST_URL/health" >/dev/null
-          (cd frontend && npm test)
+          (cd frontend && npm run required -- execution)
           docker exec "$fixture" python -c "from tests.installed_shadow import verify_execution; verify_execution()"
       - name: Record the tested release and shipped files
         run: |
           cd "$RUNNER_TEMP/polysia-release"
+          (cd frontend && node tests/check-browser.mjs verify)
           image=$(docker inspect -f '{{.Image}}' "$(docker compose ps -q app)")
           test "$image" = "$(docker image inspect -f '{{.Id}}' polysia-ci-tested-app)"
           {
@@ -249,6 +275,9 @@ jobs:
           db_id=$(docker inspect -f '{{.Id}}' "$db")
           POLYSIA_TEST_IMAGE="$image" POLYSIA_TEST_DB_ID="$db_id" POLYSIA_RECOVERY_TEST_DB=1 \
             python3 -B tools/tests/recovery.py | tee "$RUNNER_TEMP/recovery-receipt.txt"
+          for file in release-receipt.txt recovery-receipt.txt discovery.txt account-1440.png account-390.png; do
+            test -s "$RUNNER_TEMP/$file"
+          done
       - name: Retain the release receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -265,11 +294,13 @@ jobs:
         if: always()
         run: |
           release="$RUNNER_TEMP/polysia-release"
+          failed=0
           if [ -f "$release/deploy/monitoring/compose.yaml" ]; then
             POLYSIA_MONITOR_PORT=18766 \
             POLYSIA_MONITOR_SECRET="${XDG_STATE_HOME:-$HOME/.local/state}/polysia/$POLYSIA_PROJECT/grafana-password" \
-              docker compose --env-file /dev/null -p "$POLYSIA_PROJECT-monitor" -f "$release/deploy/monitoring/compose.yaml" down --volumes
+              docker compose --env-file /dev/null -p "$POLYSIA_PROJECT-monitor" -f "$release/deploy/monitoring/compose.yaml" down --volumes || failed=1
           fi
           if [ -f "$release/compose.yaml" ]; then
-            docker compose --project-directory "$release" down --volumes
+            docker compose --project-directory "$release" down --volumes || failed=1
           fi
+          exit "$failed"

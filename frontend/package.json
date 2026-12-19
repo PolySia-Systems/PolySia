@@ -13,6 +13,7 @@
     "format": "prettier --write src scripts tests",
     "typecheck": "npm run contracts && tsc -b",
     "test": "playwright test",
+    "required": "node tests/check-browser.mjs",
     "preview": "cd .. && python -m tests.discovery_preview"
   },
   "dependencies": {
