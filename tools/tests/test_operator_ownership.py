@@ -153,6 +153,45 @@ class OperatorOwnership(unittest.TestCase):
         self.assertNotEqual(workspace.preflight(PROJECT, "clone"), original)
 
 
+class MonitoringOwnership(unittest.TestCase):
+    def test_stop_with_missing_credentials_checks_every_owner_before_effect(self):
+        import monitor
+
+        name = PROJECT + "-monitor"
+        labels = {workspace.PREFIX + key: value for key, value in {
+            "project": name, "service": "grafana", "oneoff": "False",
+            "project.working_dir": str(monitor.DIRECTORY),
+        }.items()}
+        info = dict(Id="owned", Name=f"/{name}-grafana-1", Config=dict(Labels=labels), State=dict(Running=True))
+        self.enterContext(patch("workspace.docker", return_value="owned"))
+        self.enterContext(patch("workspace.inspect", return_value=info))
+        launch = self.enterContext(patch("monitor.subprocess.run"))
+        marker = self.enterContext(patch("monitor.set_marker"))
+        credentials = self.enterContext(patch("monitor.credential", side_effect=AssertionError))
+        def stop():
+            monitor.provision(PROJECT, "18765", IMAGE, stop=True)
+        for key, value in (("project", "neighbor"), ("project.working_dir", str(ops.ROOT.parent))):
+            with patch.dict(labels, {workspace.PREFIX + key: value}), self.assertRaises(ops.InstallError):
+                stop()
+        launch.assert_not_called()
+        launch.side_effect = subprocess.CalledProcessError(1, ["docker"])
+        with self.assertRaises(subprocess.CalledProcessError):
+            stop()
+        launch.side_effect = None
+        with self.assertRaisesRegex(ops.InstallError, "shutdown"):
+            stop()
+        marker.assert_not_called()
+        launch.reset_mock()
+        launch.side_effect = lambda *a, **k: info["State"].update(Running=False)
+        stop()
+        stop()
+        self.assertEqual(launch.call_count, 1)
+        self.assertEqual(launch.call_args.args[0], ["docker", "container", "stop", "owned"])
+        self.assertEqual(marker.call_count, 2)
+        marker.assert_called_with(PROJECT, IMAGE, 0)
+        credentials.assert_not_called()
+
+
 class OperatorRecovery(unittest.TestCase):
     def test_capacity_guidance_reaches_the_operator_backup_parser(self):
         from polysia.backup_capacity import OPERATOR_BACKUP

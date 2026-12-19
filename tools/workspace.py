@@ -78,7 +78,7 @@ def postgres_major(release):
     return int(versions[0])
 
 
-def database_release(project, directory, release):
+def compatible_checkout(project, directory, release):
     if directory == release:
         return
     # The supported updater replaces only app and worker. The original DB
@@ -90,7 +90,7 @@ def database_release(project, directory, release):
             and (base / "current").resolve() == release
             and (directory / "polysia/release.txt").read_text().strip() == directory.name
             and all((directory / f).read_bytes() == (release / f).read_bytes() for f in COMPATIBLE),
-            "The database belongs to another installation.")
+            "The service belongs to another installation.")
 
 
 def check_database(info, reference, major, *, initialized):
@@ -129,7 +129,7 @@ def check_service(project, info, volumes, port, release, applications):
               for m in info["Mounts"]}
     expected = {"/var/run/postgresql": ("volume", project + "_socket", service == "db")}
     if service == "db":
-        database_release(project, directory, release)
+        compatible_checkout(project, directory, release)
         expected["/var/lib/postgresql"] = ("volume", project + "_database", True)
         expected["/docker-entrypoint-initdb.d/001-owner.sql"] = (
             "bind", str(directory / "deploy/001-owner.sql"), False)
