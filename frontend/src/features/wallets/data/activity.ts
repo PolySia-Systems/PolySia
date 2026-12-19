@@ -67,6 +67,7 @@ function checked(query: Subject, data: Activity) {
         subject.wallet !== wallet ||
         subject.lifetime !== lifetime ||
         subject.session !== session ||
+        subject.revision <= 0 ||
         subject.revision > revision
     )
   )
@@ -87,7 +88,9 @@ function checked(query: Subject, data: Activity) {
   let committed = 0n
   for (const order of data.orders) {
     verify(
-      order.control <= data.control &&
+      data.assets.includes(order.asset) &&
+        data.strategies[order.draft] === order.terms_id &&
+        order.control <= data.control &&
         (order.status === "disputed") === !!order.conflict &&
         !ids.has(order.operation)
     )
@@ -144,7 +147,10 @@ function checked(query: Subject, data: Activity) {
         parent.terms_id === order.terms_id &&
         parent.trace.condition === trace.condition &&
         parent.trace.outcome_index === trace.outcome_index &&
-        identical(parent.subject, order.subject) &&
+        // Every subject is bound to this wallet, session and lifetime above.
+        parent.subject.revision <= order.subject.revision &&
+        parent.leader === order.leader &&
+        parent.name === order.name &&
         (sale ? opening === order.opening : true) &&
         (opening === order.operation
           ? basis === null
@@ -259,6 +265,7 @@ export async function activity(body: Subject, signal: AbortSignal) {
 export function matchesQuote(quote: ProposedOrder, data: Activity) {
   const { wallet, session, revision, lifetime } = data
   if (
+    !data.assets.includes(quote.asset) ||
     data.control !== quote.control ||
     !identical(quote.subject, { wallet, session, revision, lifetime })
   )
@@ -271,14 +278,17 @@ export function matchesQuote(quote: ProposedOrder, data: Activity) {
       o.asset === quote.asset &&
       o.draft === quote.draft &&
       o.revision === quote.revision &&
+      o.name === quote.name &&
+      o.leader === quote.leader &&
       identical(o.holding, quote.position_before)
   )
 }
 export async function preview(body: Exercise) {
   const { data } = await accountProposal({ ...policy(), body })
+  if (!identical(data.subject, body.subject))
+    throw new UnverifiedScope("Check the original account before using these readings.")
   verify(
-    identical(data.subject, body.subject) &&
-      data.operation === body.operation &&
+    data.operation === body.operation &&
       data.draft === body.draft &&
       data.terms_id === body.terms_id &&
       data.revision === body.revision &&

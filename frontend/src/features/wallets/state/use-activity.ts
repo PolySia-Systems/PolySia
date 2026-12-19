@@ -18,7 +18,10 @@ export function useActivityRead(subject: api.Subject, enabled: boolean) {
   })
 }
 
-export function useActivity(records: ReturnType<typeof useActivityRead>) {
+export function useActivity(
+  records: ReturnType<typeof useActivityRead>,
+  proposalFailed: (error: unknown) => void
+) {
   const workspace = useQuery(workspaceQuery)
   const shared = useList()
   const data = records.error ? undefined : records.data
@@ -32,8 +35,16 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
   const [expired, setExpired] = useState(false)
   const [filter, choose] = useState<"all" | "live" | "shadow">("all")
   const context = useRef(0)
-  const preview = useAction(api.preview)
+  const preview = useAction(async (request: api.Exercise) => {
+    try {
+      return await api.preview(request)
+    } catch (error) {
+      proposalFailed(error)
+      throw error
+    }
+  })
   const effect = useAction(api.command)
+  const [confirmed, setConfirmed] = useState<string>()
   const busy = effect.isPending || preview.isPending || safety.isPending
   const protectedReceipt =
     intervention &&
@@ -107,6 +118,9 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
           (o) =>
             o.operation === pending.operation &&
             o.draft === pending.draft &&
+            o.revision === pending.revision &&
+            o.subject.revision === pending.subject.revision &&
+            o.opening === (pending.opening ?? null) &&
             o.terms_id === pending.terms_id &&
             o.review === pending.review
         )
@@ -121,13 +135,30 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
             (o) => o.operation === pending.intent && o.cancelled_by === pending.operation
           )
         : data.orders.some(
-            (o) => o.operation === pending.intent && o.last_recheck === pending.operation
+            (o) =>
+              o.operation === pending.intent &&
+              (o.last_recheck === pending.operation || confirmed === pending.operation)
           ))
+  if (pending?.action === "reconcile" && receipt && confirmed !== pending.operation)
+    setConfirmed(pending.operation)
+  const rejected = refused(effect.error)
+  const unresolved = !!pending && !receipt && !rejected
+  const canCheck = (intent: string) =>
+    !unresolved || (pending.action === "reconcile" && pending.intent === intent)
   async function send(command: OrderCommand) {
-    if (busy) return
+    if (busy || (unresolved && (command.action !== "reconcile" || !canCheck(command.intent))))
+      return
+    effect.clear()
     setQuote(undefined)
     setPending(command)
-    await effect.run(command)
+    const reply = await effect.run(command)
+    if (
+      command.action === "reconcile" &&
+      reply?.orders.some(
+        (o) => o.operation === command.intent && o.last_recheck === command.operation
+      )
+    )
+      setConfirmed(command.operation)
     await records.refetch()
   }
   return {
@@ -150,7 +181,9 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
     protectionRefused: refused(safety.error),
     receipt,
     outcome,
-    rejected: refused(effect.error),
+    rejected,
+    unresolved,
+    canCheck,
     pending,
     drafts,
     shared: shared.error ? undefined : shared.data,
@@ -162,7 +195,7 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
       draft: Pick<(typeof drafts)[number], "id" | "terms_id" | "revision">,
       opening?: string
     ) => {
-      if (!subject || busy) return
+      if (!subject || busy || unresolved) return
       setQuote(undefined)
       setExpired(false)
       preview.clear()
@@ -179,7 +212,7 @@ export function useActivity(records: ReturnType<typeof useActivityRead>) {
         setQuote({ order: quote, failure: records.errorUpdatedAt })
     },
     submit: () => {
-      if (!current || !review || !subject || (pending && !receipt)) return
+      if (!current || !review || !subject || unresolved) return
       const { operation, draft, terms_id, revision } = review
       void send({
         subject,

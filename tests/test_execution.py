@@ -207,12 +207,15 @@ class Execution(TestCase):
                 return response.json()
             post("proposal",proposal,403)
             app.state.execution_peer = p
+            refused = post("proposal",dict(proposal,terms_id="0"*64),400)
+            self.assertEqual(refused["outcome"],"refused")
             quote = post("proposal",proposal)
             self.assertEqual(quote["amount"],"2.777500")
             command = dict(proposal,review=quote["review"],action="dispatch")
             post("command",dict(command,revision=2),409)
             p.venue.fee_rate = "0"
-            post("command",command,409)
+            self.assertEqual(post("command",command,409)["outcome"],"refused")
+            self.assertEqual(post("activity",s.model_dump())["orders"],[])
             self.assertFalse(p.admissions)
             p.venue.fee_rate = "0.02"
             p.lost = True
@@ -268,6 +271,85 @@ class Execution(TestCase):
                 self.assertEqual((peer.admissions,peer.orders_seen),([],{}))
                 self.assertEqual(D(run.inspect(peer,subject)["committed"]),0)
 
+    def resume_reading(self,p,s):
+        from polysia.errors import WorkspaceError
+        with connect() as db:
+            operation = access.selected(p,db,s).operation
+        def change(action,revision):
+            return access.decide(p,access.Decision(**dict(s.model_dump(),revision=revision),
+                                                  operation=operation,action=action))
+        paused = change("pause",s.revision)
+        self.assertEqual(paused.revision,3)
+        with self.assertRaises(run.Withheld):
+            run.inspect(p,s.model_copy(update={"revision":3}))
+        resumed = change("resume",paused.revision)
+        self.assertEqual((resumed.revision,resumed.operation),(4,operation))
+        with self.assertRaises(WorkspaceError):
+            run.inspect(p,s)
+        return s.model_copy(update={"revision":resumed.revision})
+
+    def test_original_partial_requires_current_access_to_the_same_grant(self):
+        from unittest.mock import patch
+        from polysia.errors import WorkspaceError
+        p,s = self.peer,self.subject
+        p.venue = observation(p,self.leader)
+        quote = run.preview(p,run.Exercise(subject=s,draft=self.key,revision=1,
+                            terms_id=self.drafts[0]["terms_id"],operation=ref()))
+        approval = run.Approval(**quote.model_dump(include=set(run.Exercise.model_fields)),
+                                review=quote.review,action="dispatch")
+        current = self.resume_reading(p,s)
+        with self.assertRaises(WorkspaceError):
+            run.exercise(p,approval)
+        with self.assertRaisesRegex(run.Withheld,"Review expired"):
+            run.exercise(p,approval.model_copy(update={"subject":current}))
+        self.assertEqual((p.admissions,run.inspect(p,current)["orders"]),([],[]))
+
+        p = Receiver()
+        self.addCleanup(self.cleanup,p)
+        s = prepare(p,self.drafts)
+        p.venue = observation(p,self.leader)
+        identity = run.reserve(p,s,self.key,p.venue)
+        self.assertEqual(run.dispatch(p,s,identity)["status"],"partial")
+        original = run.inspect(p,s)["orders"][0]["approved"]
+        current = self.resume_reading(p,s)
+        request = run.Recheck(subject=current,intent=identity,operation=ref(),action="reconcile")
+        with patch.object(p,"readback",wraps=p.readback) as read:
+            for field,value in (("lifetime",ref()),("wallet","0x"+"7"*40),("session",ref()),("revision",2)):
+                with self.subTest(field=field),self.assertRaises((WorkspaceError,run.Withheld)):
+                    run.reconcile(p,current.model_copy(update={field:value}),identity)
+            with patch.object(p,"actor",ref()),self.assertRaises((WorkspaceError,run.Withheld)):
+                run.reconcile(p,current,identity)
+            read.assert_not_called()
+            result = run.exercise(p,request)
+            self.assertEqual(result,run.exercise(p,request))
+            read.assert_called_once_with(current,identity)
+        order, = result.orders
+        self.assertEqual((result.revision,order.subject,order.last_recheck,len(order.fills),order.reserve),
+                         (4,s,request.operation,1,"1.767500"))
+        self.assertEqual(run.inspect(p,current)["orders"][0]["approved"],original)
+        with connect() as db:
+            owner = access.selected(p,db,current)
+        for key in ("terms_id","mandate","grant_revision"):
+            with self.subTest(key=key),self.assertRaises(run.Withheld):
+                run.verify_ownership(dict(original,**{key:ref()}),identity,current,owner,p.grant)
+
+        # A revoke during readback fences the returned result. Reconnecting with
+        # the same wallet and session still cannot inherit the original grant.
+        def revoke(subject,key):
+            reply = p.orders_seen[key]
+            access.decide(p,access.Decision(**current.model_dump(),operation=owner.operation,action="revoke"))
+            return dict(reply,terminal=True)
+        with patch.object(p,"readback",revoke),self.assertRaises(WorkspaceError):
+            run.reconcile(p,current,identity,operation=ref())
+        replacement = access.decide(p,access.Decision(**dict(current.model_dump(),revision=6),
+                                                    operation=ref(),action="connect"))
+        with self.assertRaises(run.Withheld):
+            run.reconcile(p,current.model_copy(update={"revision":replacement.revision}),identity)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT status,reserve FROM execution_intents WHERE id=%s",
+                                       (identity,)).fetchone(),("partial",D("1.767500")))
+        self.assertEqual(p.admissions,[identity])
+
     def test_cancel_before_send_and_native_remainder_need_separate_proof(self):
         p,s = self.peer,self.subject
         key = self.reserve()
@@ -281,8 +363,10 @@ class Execution(TestCase):
         self.addCleanup(self.cleanup,p)
         p.venue = observation(p,self.leader)
         key = run.reserve(p,s,self.key,p.venue)
+        s = self.resume_reading(p,s)
         cancel = request(s,key)
         first = run.exercise(p,cancel)
+        self.assertEqual(first.orders[0].subject.revision,2)
         self.assertEqual(first,run.exercise(p,cancel))
         self.assertEqual((first.orders[0].status,first.orders[0].cancelled_by),("withheld",cancel.operation))
         self.assertEqual(D(first.committed),0)
@@ -318,6 +402,7 @@ class Execution(TestCase):
         key = run.reserve(p,s,draft["id"],p.venue)
         run.dispatch(p,s,key)
         reply = p.orders_seen[key]
+        s = self.resume_reading(p,s)
         reply.update(terminal=True)
         reply["fills"][0].update(state="confirmed",balance_verified=True)
         run.reconcile(p,s,key)
@@ -1159,6 +1244,9 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
             signal["side"] = order["side"] = approved["order"]["side"] = side
             book.update(venue["book"])
             self.assertEqual(set(paired().difference_codes),base)
+            book[depth] = format(D(book[depth]),".6f")
+            self.assertEqual(set(paired().difference_codes),base|{"book_differs"})
+            book.update(venue["book"])
             book[other] = "11"
             self.assertEqual(set(paired().difference_codes),base|{"book_differs"})
             book[depth] = "11"

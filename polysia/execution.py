@@ -14,7 +14,7 @@ from psycopg.types.json import Jsonb
 from pydantic import Field
 
 from polysia import account_access as access, pricing, strategy_policy as policy
-from polysia.errors import WorkspaceError
+from polysia.errors import Failure, WorkspaceError
 from polysia.foundation import connect, validate_mode
 from polysia.execution_report import ShadowReference, DecisionTrace, PriceBasis, price_basis, traces
 from polysia.joint_exposure import open_cost
@@ -167,6 +167,32 @@ def position(db, peer, subject, *, lock=False):
     return row[2:]
 
 
+def authorized_position(db,peer,subject,*,lock=False):
+    """Read the current permission after waiting. A replacement read grant cannot inherit the mandate."""
+    if lock:
+        intervention_lock(db)
+    state = position(db,peer,subject,lock=lock)
+    owner = authority(db,peer,subject)
+    grant = Mandate.model_validate(state[1])
+    require((grant.wallet,grant.session,grant.signer)==(owner.wallet,owner.session,owner.signer)
+            and owner.operation and db.execute("""SELECT evidence->>'grant_revision' FROM execution_events
+                WHERE wallet=%s AND reference=%s AND evidence->>'kind'='provision'""",
+                (owner.wallet,grant.reference)).fetchone()==(owner.operation,), "Different account or grant")
+    return state,owner,grant
+
+
+def verify_ownership(a,identity,subject,owner,grant):
+    """The original access revision stays part of the approval, even across a pause."""
+    recorded = access.Subject.model_validate(a["subject"])
+    require(recorded.model_copy(update={"revision":subject.revision})==subject
+            and 0<recorded.revision<=subject.revision and a["wallet"]==subject.wallet
+            and a["grant_revision"]==owner.operation and a["mandate"]==grant.reference
+            and a["order"]["id"]==identity and a["order"]["asset"] in grant.assets
+            and a["terms"]["id"]==a["draft"] and a["terms"]["revision"]==a["revision"]
+            and terms_id(a["terms"])==a["terms_id"]==grant.strategies.get(a["draft"]),
+            "Different account or grant")
+
+
 def record(db, wallet, reference, evidence, intent=None):
     db.execute("""INSERT INTO execution_events(wallet,intent,reference,evidence) VALUES (%s,%s,%s,%s)""",
                (wallet,intent,reference,Jsonb(evidence)))
@@ -193,9 +219,10 @@ def provision(peer,subject):
             VALUES (%s,%s,%s,1,%s,false,%s,false) ON CONFLICT(wallet) DO NOTHING""",
             (row.wallet,subject.lifetime,peer.actor,Jsonb(grant.model_dump()),grant.generation))
         if created.rowcount:
-            record(db,row.wallet,grant.reference,dict(kind="provision",revision=1,maximum=grant.maximum,account_usd=grant.account_usd))
+            record(db,row.wallet,grant.reference,dict(kind="provision",revision=1,grant_revision=row.operation,
+                                                       maximum=grant.maximum,account_usd=grant.account_usd))
         else:
-            require(position(db,peer,subject)[1]==grant.model_dump(), "Resolve the existing allowance first")
+            require(authorized_position(db,peer,subject)[2]==grant, "Resolve the existing allowance first")
 
 
 def draft_terms(db, key):
@@ -273,7 +300,9 @@ def inventory_by_opening(entries,fills):
         lot = lots.get(a["position_id"])
         sale = a["order"]["side"]=="SELL"
         require(lot and lot.approval["order"]["side"]=="BUY" and lot.asset==a["order"]["asset"]
-                and all(a[k]==lot.approval[k] for k in ("subject","draft","revision","terms_id","condition"))
+                and all(a[k]==lot.approval[k] for k in ("grant_revision","mandate","draft","revision","terms_id","condition"))
+                and lot.approval["subject"]["revision"]<=a["subject"]["revision"]
+                and dict(lot.approval["subject"],revision=a["subject"]["revision"])==a["subject"]
                 and outcome_key(a["venue"]["signal"])==outcome_key(lot.approval["venue"]["signal"])
                 and ((a.get("opening")==a["position_id"]) if sale else not a.get("opening")),
                 "Ambiguous inventory ownership")
@@ -343,8 +372,6 @@ def reduction(db,subject,grant,draft_id,opening,venue,private,event,book,others,
     lot = lots.get(opening)
     require(lot and lot.asset==asset and lot.approval["draft"]==draft_id,"No attributed opening")
     opened = lot.approval
-    require(opened["subject"]==subject.model_dump() and grant.strategies.get(draft_id)==opened["terms_id"],
-            "No reviewed position on this account")
     require(not any(item.pending for item in lots.values() if item.asset==asset),
             "Reconcile every outstanding order on this position")
     draft = opened["terms"]
@@ -432,17 +459,31 @@ def matcher():
     return match_history
 
 
-def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identity=None, opening=None):
-    funds,positions,_,snapshot = private
-    owner = authority(db,peer,subject,lock=True)
-    revision, config, paused, generation, stopped = position(db,peer,subject,lock=True)
-    grant = Mandate.model_validate(config)
-    opening = prior.get("opening") if prior else opening
+def check_order_permission(peer,subject,grant,opening,paused,stopped):
     require(not stopped and ("reduce" in grant.actions if opening else not paused and "increase" in grant.actions),
             "Action paused or not authorized")
     require("reconcile" in grant.actions, "Reconciliation permission required before dispatch")
     if not opening:
         require(peer.controls(subject), "Intervention permission required before new exposure")
+
+
+def opportunity(peer,request):
+    # Check before asking the peer, then repeat against the locked financial state in calculate.
+    subject = request.subject
+    with connect() as db:
+        (_,_,paused,generation,stopped),_,grant = authorized_position(db,peer,subject)
+        check_order_permission(peer,subject,grant,request.opening,paused,stopped)
+        require(peer.owns(grant) and generation==grant.generation==peer.generation
+                and grant.strategies.get(request.draft)==request.terms_id, "Saved strategy or mandate changed")
+    return Venue.model_validate(peer.opportunity(subject,request.draft))
+
+
+def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identity=None, opening=None):
+    funds,positions,_,snapshot = private
+    (revision,_,paused,generation,stopped),owner,grant = authorized_position(db,peer,subject,lock=True)
+    opening = prior.get("opening") if prior else opening
+    check_order_permission(peer,subject,grant,opening,paused,stopped)
+    if not opening:
         draft, digest = draft_terms(db,draft_id)
     if prior:
         # Nonblocking receiver-local evidence only. Sample after both the receiver
@@ -450,9 +491,8 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
         venue = Venue.model_validate(peer.admission_snapshot(prior["source_action"]))
         require(venue.earliest_ms >= prior["venue"]["earliest_ms"]
                 and venue.latest_ms >= prior["venue"]["latest_ms"], "Dispatch clock moved backwards")
-    require(peer.owns(grant) and grant.session==owner.session and grant.signer==owner.signer
-            and grant.generation==generation==venue.generation, "Expired permission or writer")
-    require(grant.wallet==owner.wallet==subject.wallet and peer.permitted(), "Wallet or grant changed")
+    require(peer.owns(grant) and peer.permitted() and grant.generation==generation==venue.generation,
+            "Expired permission or writer")
     check = venue.restriction
     require(venue.route==grant.route==check.route and check.subject=="executor_egress" and not check.blocked
             and 0<check.observed_ms<=venue.earliest_ms and venue.status=="open",
@@ -473,7 +513,8 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
     others = [r for r in entries if prior is None or r[0]!=prior["order"]["id"]]
     require(compatible_outcome(event,((a["order"]["asset"],a["venue"]["signal"])
             for *_,a in others)), "Ambiguous outcome identity or conflicting market identity")
-    for _,key,_,_,approval in others:
+    for intent,key,_,_,approval in others:
+        verify_ownership(approval,intent,subject,owner,grant)
         if key==draft_id:
             require(not policy.same_action(approval["venue"]["signal"],event), "Source fill already claimed")
     check_private(peer,subject,private)
@@ -506,7 +547,7 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
     if active:
         opening_id,lot = active[0]
         require(not lot.pending and not lot.reducing and lot.approval["terms_id"]==digest
-                and lot.approval["revision"]==draft["revision"] and lot.approval["subject"]==subject.model_dump()
+                and lot.approval["revision"]==draft["revision"]
                 and not db.execute("""SELECT 1 FROM execution_events WHERE intent=%s
                                     AND evidence->>'kind'='leader_sale' LIMIT 1""",(opening_id,)).fetchone(),
                 "Reconcile prior reductions or uncertain inventory before adding")
@@ -568,10 +609,16 @@ def reserve(peer,subject,draft_id,venue,*,review=None):
     return identity
 
 
-def original(db,subject,identity):
-    row = db.execute("SELECT status,approved FROM execution_intents WHERE wallet=%s AND id=%s FOR UPDATE",
-                     (subject.wallet,identity)).fetchone()
-    require(row and row[1]["subject"]==subject.model_dump(), "Different account or grant")
+def original(db,subject,identity,*,authorization=None):
+    row = db.execute("""SELECT status,approved FROM execution_intents WHERE wallet=%s AND id=%s
+                     AND draft::text=approved->>'draft' AND source_action=approved->>'source_action'
+                     AND id::text=approved->'order'->>'id' FOR UPDATE""",(subject.wallet,identity)).fetchone()
+    require(row,"Missing original order")
+    if authorization:
+        verify_ownership(row[1],identity,subject,*authorization)
+    else:
+        # Submission and restored readback stay pinned to the original subject.
+        require(row[1]["subject"]==subject.model_dump(), "Different account or grant")
     return row
 
 
@@ -691,19 +738,29 @@ class Readback(Strict):
 def reconcile(peer,subject,identity,*,operation=None):
     """Absolute observations. Only complete order and individual trade coverage can release a remainder."""
     with connect() as db:
-        authority(db,peer,subject)
-        _,config,_,_,_ = position(db,peer,subject)
-        require("reconcile" in config["actions"], "Reconciliation unavailable")
-        status, original_order = original(db,subject,identity)
+        _,owner,grant = authorized_position(db,peer,subject,lock=True)
+        require("reconcile" in grant.actions and peer.owns(grant), "Reconciliation unavailable")
+        status, original_order = original(db,subject,identity,authorization=(owner,grant))
         require(status not in ("reserved","withheld"),"No dispatch evidence")
+        if operation and rechecked(db,subject,identity,operation):
+            return dict(status=status)
     reply = Readback.model_validate(peer.readback(subject,identity))
     with connect() as db:
-        authority(db,peer,subject,lock=True)
-        position(db,peer,subject,lock=True)
-        result = post_readback(db,subject,identity,original_order,reply,operation)
+        _,owner,grant = authorized_position(db,peer,subject,lock=True)
+        require("reconcile" in grant.actions and peer.owns(grant), "Reconciliation unavailable")
+        verify_ownership(original_order,identity,subject,owner,grant)
+        recorded = access.Subject.model_validate(original_order["subject"])
+        result = post_readback(db,recorded,identity,original_order,reply,operation)
     if isinstance(result,Withheld):
         raise result
     return result
+
+
+def rechecked(db,subject,identity,operation):
+    seen = db.execute("""SELECT intent::text FROM execution_events WHERE wallet=%s AND reference=%s""",
+                      (subject.wallet,"reconcile:"+operation)).fetchone()
+    require(not seen or seen[0]==identity, "Reconciliation reference belongs to another order")
+    return bool(seen)
 
 
 def post_readback(db,subject,identity,original_order,reply,operation=None):
@@ -714,12 +771,8 @@ def post_readback(db,subject,identity,original_order,reply,operation=None):
     status,approved = original(db,subject,identity)
     require(approved==original_order,"Intent changed")
     hold = conflict(db,identity) if status=="disputed" else None
-    if operation:
-        seen = db.execute("""SELECT intent::text FROM execution_events WHERE wallet=%s AND reference=%s""",
-                          (subject.wallet,"reconcile:"+operation)).fetchone()
-        require(not seen or seen[0]==identity, "Reconciliation reference belongs to another order")
-        if seen:
-            return dict(status=status)
+    if operation and rechecked(db,subject,identity,operation):
+        return dict(status=status)
     if hold and hold["requires_resolution"] and reply.resolves!=hold["reference"]:
         return Withheld("An authoritative resolution of the original conflict is required")
     try:
@@ -826,9 +879,7 @@ def apply_readback(db,subject,identity,approved,reply):
 def control(peer,subject,reference,revision,action,*,maximum=None):
     """Use the same locked transition for the authorized account and protected host."""
     with connect() as db:
-        intervention_lock(db)
-        state = position(db,peer,subject,lock=True)
-        require(subject.session==state[1]["session"],"Wrong account session")
+        state,_,_ = authorized_position(db,peer,subject,lock=True)
         return intervene(db,subject.wallet,state,reference,revision,action,maximum,
                          peer.actor,lambda:peer.controls(subject))
 
@@ -873,12 +924,13 @@ def intervene(db,wallet,state,reference,revision,action,maximum,operator,authori
 def inspect(peer,subject,*,activity=False):
     with connect() as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        authority(db,peer,subject)
-        revision,config,paused,generation,stopped = position(db,peer,subject)
+        (revision,config,paused,generation,stopped),owner,grant = authorized_position(db,peer,subject)
         entries,fills = usage(db,subject.wallet)
+        for intent,_,_,_,a in entries:
+            verify_ownership(a,intent,subject,owner,grant)
         used = sum((commitment(i,r,fills) for i,_,_,r,_ in entries),D(0))
         if activity:
-            return activity_report(db,peer,subject,revision,config,paused,generation,stopped,entries,fills,used)
+            return activity_report(db,peer,subject,revision,owner,grant,paused,generation,stopped,entries,fills,used)
         confirmed = defaultdict(D)
         for lot in inventory_by_opening(entries,fills).values():
             if lot.purchased:
@@ -952,12 +1004,10 @@ def cancel(peer,request):
     """Cancel a queued claim. An already dispatched IOC has no resting cancel route."""
     subject = request.subject
     with connect() as db:
-        authority(db,peer,subject,lock=True)
-        revision,config,_,generation,stopped = position(db,peer,subject,lock=True)
-        grant = Mandate.model_validate(config)
-        require(peer.controls(subject) and grant.session==subject.session and "cancel" in grant.actions,
+        (revision,_,_,generation,stopped),owner,grant = authorized_position(db,peer,subject,lock=True)
+        require(peer.controls(subject) and "cancel" in grant.actions,
                 "No cancellation permission")
-        status,approved = original(db,subject,request.intent)
+        status,approved = original(db,subject,request.intent,authorization=(owner,grant))
         prior = db.execute("SELECT intent::text,evidence FROM execution_events WHERE wallet=%s AND reference=%s",
                            (subject.wallet,"cancel:"+request.operation)).fetchone()
         if prior:
@@ -965,7 +1015,8 @@ def cancel(peer,request):
             return
         require(status=="reserved" and approved["order"]["side"]=="BUY",
                 "No queued entry. Reconcile the original IOC including late fills.")
-        require(not stopped and generation==grant.generation and revision==request.control and peer.owns(grant),
+        require(not stopped and generation==grant.generation==peer.generation
+                and revision==request.control and peer.owns(grant),
                 "Cancellation authority changed")
         db.execute("UPDATE execution_intents SET status='withheld',reserve=0 WHERE id=%s",(request.intent,))
         record(db,subject.wallet,"cancel:"+request.operation,dict(kind="withheld",reason="Cancelled before dispatch",
@@ -1022,6 +1073,7 @@ def progress(db,wallet,entries,fills):
 
 class Activity(access.Subject):
     report_version: Literal[1]
+    assets: Annotated[list[Annotated[str, Field(pattern="^[0-9]{1,78}$")]], Field(min_length=1,max_length=64)]
     can_cancel: bool
     can_reduce: bool
     host_target: Identifier | None
@@ -1062,9 +1114,7 @@ def proposal(db,a):
                 review=review_id(db,a))
 
 
-def activity_report(db,peer,subject,revision,config,paused,generation,stopped,entries,fills,used):
-    grant = Mandate.model_validate(config)
-    require(grant.session==subject.session and grant.wallet==subject.wallet, "Different account session")
+def activity_report(db,peer,subject,revision,owner,grant,paused,generation,stopped,entries,fills,used):
     controls = db.execute("""SELECT reference FROM execution_events
         WHERE wallet=%s AND evidence->>'kind'='control' ORDER BY seq DESC LIMIT 1""",(subject.wallet,)).fetchone()
     through, = db.execute("SELECT max(seq) FROM execution_events WHERE wallet=%s",(subject.wallet,)).fetchone()
@@ -1081,6 +1131,8 @@ def activity_report(db,peer,subject,revision,config,paused,generation,stopped,en
     results = []
     lots = inventory_by_opening(entries,fills)
     for identity,a,status,r,reason,cancelled_by,ioc_cancelled in rows:
+        if status=="withheld":
+            verify_ownership(a,identity,subject,owner,grant)
         held = conflict(db,identity) if status=="disputed" else None
         results.append(dict(proposal(db,a),status=status,reserve=stamp(r),trace=reports[identity],
                        holding=lots[identity].basis() if identity in lots and lots[identity].purchased
@@ -1090,19 +1142,20 @@ def activity_report(db,peer,subject,revision,config,paused,generation,stopped,en
                        last_recheck=receipts.get(identity),fills=[v for (k,_),v in fills.items() if k==identity]))
     require(len(entries)==sum(r["status"]!="withheld" for r in results), "Missing intent receipt")
     control = peer.controls(subject)
-    reconcile = "reconcile" in grant.actions
-    trading = reconcile and peer.owns(grant)
+    owns = peer.owns(grant)
+    reconcile = owns and "reconcile" in grant.actions
     return Activity(**subject.model_dump(),report_version=1,environment="isolated",mode="live",currency="pUSD",
                     engine_loaded=matcher() is not None,can_control=control,can_reconcile=reconcile,
-                    can_increase=trading and control and "increase" in grant.actions,
-                    can_cancel=control and "cancel" in grant.actions,can_reduce=trading and "reduce" in grant.actions,
+                    can_increase=reconcile and control and "increase" in grant.actions,
+                    can_cancel=owns and control and not stopped and generation==grant.generation==peer.generation
+                               and "cancel" in grant.actions,can_reduce=reconcile and "reduce" in grant.actions,
                     host_target=grant.reference if grant.host_intervention else None,
                     progress=progress(db,subject.wallet,entries,fills),
                     writer=not stopped and generation==grant.generation==peer.generation,
                     control=revision,generation=generation,paused=paused,stopped=stopped,maximum=grant.maximum,
                     account_usd=grant.account_usd,
                     committed=stamp(used),remaining=stamp(max(D(0),D(grant.maximum)-used)),
-                    strategies=grant.strategies,
+                    strategies=grant.strategies,assets=grant.assets,
                     orders=results,last_control=controls[0] if controls else None,through=through)
 
 
@@ -1110,15 +1163,16 @@ def preview(peer,request):
     validate_mode()
     require(matcher() is not None, "Execution engine unavailable")
     subject = request.subject
+    venue = opportunity(peer,request)
     private = facts(peer,subject)
-    venue = Venue.model_validate(peer.opportunity(subject,request.draft))
     with connect() as db:
         try:
             a = calculate(db,peer,subject,request.draft,venue,private,identity=request.operation,opening=request.opening)
         except DeferredSale as deferred:
             # This verified leader observation changes the next fractional target. Preserve it
             # without creating an intent, granting authority, or retrying a refused sale.
-            _,opened = original(db,subject,request.opening)
+            _,owner,grant = authorized_position(db,peer,subject)
+            _,opened = original(db,subject,request.opening,authorization=(owner,grant))
             require((request.terms_id,request.revision)==(opened["terms_id"],opened["revision"]),"Saved strategy changed")
             check_private(peer,subject,private)
             reason = str(deferred)
@@ -1134,17 +1188,20 @@ def preview(peer,request):
 def exercise(peer,request):
     subject = request.subject
     if isinstance(request,Approval):
-        with connect() as db:
-            authority(db,peer,subject)
-        venue = Venue.model_validate(peer.opportunity(subject,request.draft))
+        venue = opportunity(peer,request)
         intent = reserve(peer,subject,request.draft,venue,review=request)
-        dispatch(peer,subject,intent)
+        try:
+            dispatch(peer,subject,intent)
+        except (Withheld,WorkspaceError) as error:
+            # The reservation committed. A later denial cannot prove no effect.
+            raise WorkspaceError(Failure.UNCERTAIN, "Check the original order.") from error
     elif isinstance(request,Cancel):
         cancel(peer,request)
     elif isinstance(request,Intervention):
-        with connect() as db:
-            authority(db,peer,subject)
         control(peer,subject,request.operation,request.control,request.action)
     else:
         reconcile(peer,subject,request.intent,operation=request.operation)
-    return inspect(peer,subject,activity=True)
+    try:
+        return inspect(peer,subject,activity=True)
+    except (Withheld,WorkspaceError) as error:
+        raise WorkspaceError(Failure.UNCERTAIN, "Check the original request.") from error

@@ -330,7 +330,8 @@ def controlled():
         draft,receipt = execution.draft_terms(db,key)
     assert draft["revision"]==1 and signal["market"]["revision"]=="7810021"
     peer = Receiver()
-    subject = prepare(peer,[dict(id=key,terms_id=receipt)],asset=signal["asset"],host=True,exposure="4.00",
+    sibling = save_draft(dict(draft,id="34954d16-fdb0-4af6-93c0-afe63b436848",address=partner(1),revision=0))
+    subject = prepare(peer,[dict(id=key,terms_id=receipt),sibling],asset=signal["asset"],host=True,exposure="4.00",
                       rights=["increase","cancel","reduce","reconcile"],turnover="10.00")
     assert subject.wallet==peer.accounts[0].wallet
     now = signal["received_ms"]
@@ -338,6 +339,13 @@ def controlled():
         shadow=dict(account=account,snapshot=snapshot,intent=intent),
         book=dict(signal["book"],ask_size="2"),earliest_ms=now,latest_ms=now+5,
         expires_ms=now+5000,route_expires_ms=now+30000)
+    alternative = peer.venue.model_copy(deep=True)
+    alternative.signal.leader = sibling["address"]
+    alternative.shadow = None
+    original_offer = peer.opportunity
+    def opportunity(subject,selected):
+        return alternative if selected==sibling["id"] else original_offer(subject,selected)
+    peer.opportunity = opportunity
     queued = peer.venue.model_copy(deep=True)
     queued.signal.id = "prior-buy"
     queued.shadow = None
@@ -385,6 +393,10 @@ def verify_execution():
               AND s.state->'journal'->1->>'member'=i.draft::text AND i.source_action='buy' AND i.approved->'venue' ? 'shadow'
             """).fetchall()
         assert (reserve,revision,paused,stopped)==(0,3,True,True)
+        assert approved["subject"]["revision"]==2
+        assert db.execute("""SELECT draft::text,approved->'subject'->>'revision' FROM execution_intents
+            WHERE wallet=%s ORDER BY approved->'subject'->>'revision'""",(wallet,)).fetchall()==[
+                (approved["draft"],"2"),(approved["draft"],"2"),(approved["draft"],"4")]
         assert original["order"]["size"]==approved["order"]["size"]=="5.50"
         assert original["gross_usd"] and Decimal(original["gross_usd"])+Decimal(original["fee_usd"])==Decimal("2.7775")
         events = [r[0] for r in db.execute("SELECT evidence FROM execution_events WHERE wallet=%s ORDER BY seq",(wallet,))]

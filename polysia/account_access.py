@@ -122,10 +122,14 @@ def directory(peer, db, *, locked=False):
     if db.execute("SELECT held OR traffic ? 'private_held' FROM read_policy").fetchone() != (False,):
         conflict()
     rows = db.execute("""
-        SELECT DISTINCT ON (wallet) wallet,evidence FROM account_access
+        SELECT DISTINCT ON (wallet) wallet,operation::text,evidence FROM account_access
         WHERE lifetime=%s AND actor=%s ORDER BY wallet,(evidence->>'revision')::int DESC
     """, (instance, peer.actor)).fetchall()
-    prior = dict(rows)
+    prior = {}
+    for wallet,operation,evidence in rows:
+        if operation != evidence.get("operation"):
+            conflict()
+        prior[wallet] = evidence
     accounts = {}
     for offer in peer.identities():
         identity = Identity.model_validate(offer)

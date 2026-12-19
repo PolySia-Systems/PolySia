@@ -179,17 +179,19 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
       const message =
         status === 400 && problem.diagnostic.reason === "preview_changed"
           ? "This preview is no longer current. Request a new preview and review it before saving."
-          : status === 403
-            ? "Access denied. Check the private workspace connection."
-            : status === 409 && reason === "reader_limit"
-              ? "Not enough reader slots. Check current holders in Operations. No reader was added."
-              : status === 409
-                ? "This record changed or expired. Review the current record before retrying."
-                : status === 404
-                  ? "Record unavailable. Check the selected identity."
-                  : status < 500
-                    ? "Request rejected. Check your inputs and try again."
-                    : "The source is unavailable. Try again shortly."
+          : status === 400 && operation === "accountProposal"
+            ? "Order review unavailable. Check the current strategy and account limits."
+            : status === 403
+              ? "Access denied. Check the private workspace connection."
+              : status === 409 && reason === "reader_limit"
+                ? "Not enough reader slots. Check current holders in Operations. No reader was added."
+                : status === 409
+                  ? "This record changed or expired. Review the current record before retrying."
+                  : status === 404
+                    ? "Record unavailable. Check the selected identity."
+                    : status < 500
+                      ? "Request rejected. Check your inputs and try again."
+                      : "The source is unavailable. Try again shortly."
       const failure = new ReadError(
         message + " Reference " + problem.diagnostic.reference,
         status,

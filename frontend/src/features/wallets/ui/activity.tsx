@@ -7,7 +7,7 @@ import { Alert } from "@/components/ui/alert"
 import { Segments, useReviewFocus } from "@/components/controls"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { formatDecimal, formatProportion } from "@/financial/decimal"
-import { WalletAddress } from "@/financial/identity"
+import { WalletAddress, WalletReference } from "@/financial/identity"
 import { ExportReport } from "@/financial/report"
 import type { ComparisonCode, useActivityRead } from "../state/use-activity"
 import { utc } from "@/platform/format/time"
@@ -81,7 +81,7 @@ const comparisonLabels: Record<ComparisonCode, string> = {
   reference_identity: "Reference identity not distinct",
   unverified_result: "Settlement unverified",
   depth_differs: "Executable depth differs",
-  book_differs: "Other order book terms differ",
+  book_differs: "Order book records differ",
   target_differs: "Requested sizes differ",
 }
 
@@ -125,8 +125,14 @@ function Comparison({ order }: { order: AccountActivity["orders"][number] }) {
   )
 }
 
-export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
-  const view = useActivity(facts.activity)
+export function Activity({
+  facts,
+  proposalFailed,
+}: {
+  facts: ReturnType<typeof useAccount>
+  proposalFailed: (error: unknown) => void
+}) {
+  const view = useActivity(facts.activity, proposalFailed)
   const { data, review, pending, busy, receipt, filter } = view
   const focus = useReviewFocus(view.prepare, view.close, "activity-title", view.expired)
   const { actions } = focus
@@ -333,7 +339,15 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                     <h3>
                       Live exercise · {review.name} r{review.revision}
                     </h3>
-                    <WalletAddress address={review.subject.wallet} />
+                    <p className="text-caption">
+                      Draft <bdi>{review.draft}</bdi>
+                    </p>
+                    <p>
+                      Leader <WalletReference address={review.leader} />
+                    </p>
+                    <p>
+                      Recipient <WalletReference address={review.subject.wallet} />
+                    </p>
                     <p>
                       Asset <bdi>{review.asset}</bdi>
                     </p>
@@ -394,16 +408,31 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
               </div>
             ) : (
               !view.blocker &&
-              (!pending || receipt) &&
+              !view.unresolved &&
               view.drafts.map((d) => (
                 <Button
                   key={d.id}
                   variant="outline"
-                  className="whitespace-normal h-auto"
+                  className="grid gap-1 whitespace-normal h-auto text-start wrap-anywhere"
                   disabled={busy}
                   onClick={(e) => focus.review(e.currentTarget, d)}
                 >
-                  Review isolated buy · {d.name} r{d.revision}
+                  <span>
+                    Review isolated buy · {d.name} r{d.revision}
+                  </span>
+                  <span>
+                    Live exercise · Draft <bdi>{d.id}</bdi>
+                  </span>
+                  <span>
+                    Leader <WalletReference address={d.address} />
+                  </span>
+                  <span>
+                    Recipient <WalletReference address={data.wallet} />
+                  </span>
+                  <span>
+                    {data.assets.length === 1 ? "Asset" : "Eligible assets"}{" "}
+                    {data.assets.join(", ")}
+                  </span>
                 </Button>
               ))
             )}
@@ -466,13 +495,13 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                 {order.status === "reserved" && order.side === "BUY" && data.can_cancel && (
                   <Button
                     variant="outline"
-                    disabled={busy}
+                    disabled={busy || view.unresolved}
                     onClick={() => view.cancelEntry(order.operation)}
                   >
                     Cancel queued entry
                   </Button>
                 )}
-                {!review && view.reducible(order) && (
+                {!review && !view.unresolved && view.reducible(order) && (
                   <Button
                     variant="outline"
                     disabled={busy}
@@ -557,7 +586,7 @@ export function Activity({ facts }: { facts: ReturnType<typeof useAccount> }) {
                   order.status !== "reserved" && (
                     <Button
                       variant="outline"
-                      disabled={busy}
+                      disabled={busy || !view.canCheck(order.operation)}
                       onClick={() => view.reconcile(order.operation)}
                     >
                       Reconcile original order

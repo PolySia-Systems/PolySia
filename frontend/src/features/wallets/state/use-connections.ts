@@ -14,6 +14,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
     retry: false,
     refetchInterval: (query) => (api.unsupported(query.state.error) ? false : 5000),
   })
+  const [rechecking, setRechecking] = useState(false)
   const [present, setPresent] = useState(navigator.onLine)
   const [clock, tick] = useState(() => Date.now())
   useEffect(() => {
@@ -34,7 +35,7 @@ export function useConnections(id: string | null, select: (id: string | null) =>
       window.removeEventListener("online", reconnect)
     }
   }, [client])
-  const scope = !present || records.error ? undefined : records.data
+  const scope = !present || rechecking || records.error ? undefined : records.data
   // Only the very first verified directory may offer a default. Once removed,
   // even a returning wallet needs an explicit choice before private reads.
   const selected = id === "" ? scope?.accounts[0] : scope?.accounts.find((a) => a.wallet === id)
@@ -84,6 +85,16 @@ export function useConnections(id: string | null, select: (id: string | null) =>
     failed: action.error,
     clear: action.clear,
     denied: api.unsupported(records.error),
+    rechecking,
+    proposalFailed: async (error: unknown) => {
+      if (!api.scopeLost(error)) return
+      setRechecking(true)
+      await client.cancelQueries({ queryKey: ["account-section"] })
+      client.removeQueries({ queryKey: ["account-section"] })
+      // A directory request started before the denial cannot restore access.
+      await client.resetQueries({ queryKey: ["connections"] })
+      setRechecking(false)
+    },
     records,
   }
 }

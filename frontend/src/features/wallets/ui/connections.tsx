@@ -307,7 +307,9 @@ function Account({
         </div>
       </div>
       {show && <Exposure facts={facts} open={expanded} toggle={toggle} />}
-      {show && exercise && <Activity key={row.revision} facts={facts} />}
+      {show && exercise && (
+        <Activity key={row.revision} facts={facts} proposalFailed={connection.proposalFailed} />
+      )}
     </div>
   )
 }
@@ -347,6 +349,8 @@ export function Connections({
     >
       {!present ? (
         <Alert>Offline. Private values hidden until access is verified again.</Alert>
+      ) : connection.rechecking ? (
+        <Alert>Private readings unavailable. Checking current access. No trade can start.</Alert>
       ) : denied ? (
         <Card className="p-4 flex-row items-start gap-3 @min-[42rem]:p-6">
           <LockKeyhole className="size-5 shrink-0 text-muted-foreground" aria-hidden />

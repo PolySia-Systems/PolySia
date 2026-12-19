@@ -561,6 +561,16 @@
             ],
             "title": "Account Usd"
           },
+          "assets": {
+            "items": {
+              "pattern": "^[0-9]{1,78}$",
+              "type": "string"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Assets",
+            "type": "array"
+          },
           "can_cancel": {
             "title": "Can Cancel",
             "type": "boolean"
@@ -719,6 +729,7 @@
           "revision",
           "session",
           "report_version",
+          "assets",
           "can_cancel",
           "can_reduce",
           "host_target",
