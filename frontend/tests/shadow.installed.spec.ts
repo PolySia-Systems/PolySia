@@ -3957,6 +3957,7 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
     await button("Start Replay").click()
     const { shared_account_id: id } = await (await started).json()
     await button("Open verified account").click()
+    const steps: string[] = []
     const fill = async () => {
       for (const decision of ["approved", "matched"]) {
         const [response] = await Promise.all([
@@ -3964,8 +3965,15 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
           button("Advance one step").click(),
         ])
         expect(response.ok()).toBe(true)
-        expect((await response.json()).decision).toBe(decision)
-        await expect(page.getByText(/Step .* verified ·/)).toBeVisible()
+        const { step_id } = response.request().postDataJSON()
+        expect(await response.json()).toMatchObject({
+          shared_account_id: id,
+          step_id,
+          decision,
+          outcome: "committed",
+        })
+        steps.push(step_id)
+        await expect(page.getByText("Step " + step_id + " verified ·")).toBeVisible()
       }
     }
     await fill()
@@ -3981,28 +3989,59 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
     expect(BigInt(report.state.cash_usd.replace(".", "")) + BigInt(debit.replace(".", ""))).toBe(
       50000000n
     )
-    await page.goto("/?tool=shared")
-    await page.getByLabel("Shared account ID").fill(id)
-    await button("Open account").click()
-    await expect(page.locator("#shared-" + id)).toContainText("Interval · " + mode + " r1")
+    const reopenAccount = async () => {
+      await page.goto("/?tool=shared")
+      await page.getByLabel("Shared account ID").fill(id)
+      await button("Open account").click()
+      await expect(page.locator("#shared-" + id)).toContainText("Interval · " + mode + " r1")
+      await expect(page.getByText("Account " + id, { exact: true })).toBeVisible()
+    }
+    await reopenAccount()
     expect((await read()).state).toEqual(report.state)
     if (reopen) {
       await fill()
       await fill()
-      await page.reload()
-      await page.getByLabel("Shared account ID").fill(id)
-      await button("Open account").click()
-      await expect(page.locator("#shared-" + id)).toContainText("Cost basis 3.030000 USD")
+      await reopenAccount()
+      const member = page.getByText("Frozen revision 1 · " + key, { exact: true }).locator("..")
+      await expect(member.getByRole("heading")).toContainText("Interval · " + mode)
+      await expect(member.getByText(/^Outcome 8090 ·/)).toHaveText(
+        "Outcome 8090 · 6.00 shares · Cost basis 3.030000 USD"
+      )
+      const current = await read()
+      expect(current.shared_account_id).toBe(id)
+      expect(current.state.members[key].lots["8090"]).toMatchObject({
+        shares: "6.00",
+        cost_basis_usd: "3.030000",
+        source_entry_ms: at + 2000,
+      })
+      expect(current.state.journal.map((row: { step_id: string }) => row.step_id)).toEqual(steps)
       for (const date of ["from", "through"])
         await page.locator("input[name=" + date + "]").fill("2026-12-15")
       await button("Show period").click()
       const file = page.waitForEvent("download")
       await button("Download shared-period JSON").click()
       const { readFile } = await import("node:fs/promises")
-      const { period } = JSON.parse(await readFile(await (await file).path(), "utf8"))
+      const savedPeriod = JSON.parse(await readFile(await (await file).path(), "utf8"))
+      expect(savedPeriod.shared_account_id).toBe(id)
+      expect(savedPeriod.revisions[key]).toBe(1)
+      const { period } = savedPeriod
       expect(period.status).toBe("reconciled")
+      expect(period.decisions).toMatchObject(
+        current.state.journal.map((evidence: unknown) => ({ member: key, asset: "8090", evidence }))
+      )
       expect(period.decisions[2].observation.side).toBe("TICK")
       expect(period.decisions[3].evidence.order.side).toBe("SELL")
+      expect(periodSchema(savedPeriod)).toBe(true)
+      const unprotected = structuredClone(savedPeriod)
+      delete unprotected.period.decisions[2].evidence.protection
+      expect(periodSchema(unprotected)).toBe(false)
+      expect(
+        periodSchema({
+          ...savedPeriod,
+          mode: "joint_shadow_forward",
+          policy: { ...savedPeriod.policy, sale_notices_allowed: false },
+        })
+      ).toBe(false)
       expect(period.closing.cash_usd).toBe("46.345400")
       expect(period.closing.members[key].assets["8090"]).toMatchObject({
         open_units: "6.00",
