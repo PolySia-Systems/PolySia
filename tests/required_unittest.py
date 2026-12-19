@@ -15,6 +15,10 @@ def test_name(name):
     return name.startswith(unittest.TestLoader.testMethodPrefix) or name == "runTest"
 
 
+def helper_word(name):
+    return name.startswith("test") and name[4:5].islower()
+
+
 def sources(directory):
     """Native discovery visits package bodies in addition to matching files."""
     for path in directory.rglob(PATTERN):
@@ -38,9 +42,15 @@ def declarations(nodes, kind):
 def check_duplicates(path):
     """Check identities before Python binds the last definition to a name."""
     classes = {}
-    for cls in declarations(ast.parse(path.read_bytes(), filename=str(path)).body, ast.ClassDef):
+    functions = (ast.FunctionDef, ast.AsyncFunctionDef)
+    body = ast.parse(path.read_bytes(), filename=str(path)).body
+    for cls in declarations(body, (ast.ClassDef, *functions)):
+        if not isinstance(cls, ast.ClassDef):
+            if test_name(cls.name) and not helper_word(cls.name):
+                raise ValueError(f"Unregistered module test {path.stem}.{cls.name} at {path}:{cls.lineno}")
+            continue
         tests = set()
-        for method in declarations(cls.body, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        for method in declarations(cls.body, functions):
             if test_name(method.name):
                 if method.name in tests:
                     raise ValueError(f"Duplicate test {cls.name}.{method.name} at {path}:{method.lineno}")
@@ -101,8 +111,7 @@ def source_requirements(loader, inventory):
         for name, methods in classes.items():
             if (module, name) not in represented:
                 for method in methods:
-                    helper_word = method.startswith("test") and method[4:5].islower()
-                    if name not in helpers or not helper_word:
+                    if name not in helpers or not helper_word(method):
                         missing.append(f"{module}.{name}.{method}")
     return required, missing
 

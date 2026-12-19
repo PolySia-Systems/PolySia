@@ -190,3 +190,17 @@ class RequiredUnittest(unittest.TestCase):
             with self.subTest(source=source):
                 self.run_module(source, 1, "without a passing result")
         self.run_module(valid + " if True:\n  def test_visible(self): pass\n", 0, "Ran 2 tests")
+
+    def test_module_tests_cannot_escape_full_or_selected_discovery(self):
+        source = ("import unittest\ndef testable():\n def test_nested(): pass\n return True\n"
+                  "class Example(unittest.IsolatedAsyncioTestCase):\n def test_control(self): assert testable()\n")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "test_example.py")
+            for selected in ((), (path.name,)):
+                for prefix in ("", "if False:\n async "):
+                    path.write_text(source + prefix + 'def test_rule(self): self.fail("guard")\n')
+                    self.run_directory(directory, 1, "test_example.test_rule", *selected)
+                path.write_text(source + ' async def test_rule(self): self.fail("guard")\n')
+                self.run_directory(directory, 1, "AssertionError: guard", *selected)
+                path.write_text(source + " async def test_rule(self): self.assertTrue(testable())\n")
+                self.run_directory(directory, 0, "Ran 2 tests", *selected)
