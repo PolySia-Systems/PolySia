@@ -85,19 +85,26 @@ class ShadowProperties(unittest.TestCase):
         self.assertGreater((gross_micros + ticks) * 101, cents * 10_000 * 100)
 
     @settings(max_examples=100, derandomize=True, deadline=None)
-    @given(source_lag=st.integers(-2, 30_002), processing_lag=st.integers(-2, 30_002))
-    @example(source_lag=29_999, processing_lag=1)
-    @example(source_lag=29_999, processing_lag=2)
-    @example(source_lag=-1, processing_lag=1)
-    def test_later_sale_uses_causal_book_within_thirty_seconds(self, source_lag, processing_lag):
+    @given(source_lag=st.integers(-2, 30_002), processing_lag=st.integers(-2, 30_002),
+           signal_age=st.integers(-2, 30_002))
+    @example(source_lag=29_999, processing_lag=1, signal_age=30_000)
+    @example(source_lag=29_999, processing_lag=2, signal_age=30_000)
+    @example(source_lag=29_999, processing_lag=1, signal_age=30_001)
+    @example(source_lag=-1, processing_lag=1, signal_age=30_000)
+    @example(source_lag=1, processing_lag=-1, signal_age=30_000)
+    @example(source_lag=1, processing_lag=2, signal_age=1)
+    def test_later_sale_uses_causal_book_within_thirty_seconds(self, source_lag, processing_lag, signal_age):
         received = 1_800_000_100_000
-        event = dict(side="SELL", price="0.50", received_ms=received, source_ms=received - 30_002)
+        event = dict(side="SELL", price="0.50", received_ms=received, source_ms=received-signal_age)
         book = dict(bid="0.50", bid_size="1.00", tick="0.01", received_ms=received-processing_lag,
                     source_ms=received-processing_lag-source_lag)
-        price, reason = executable_price(event, book, one_sided=True)
-        valid = source_lag >= 0 and processing_lag >= 0 and source_lag + processing_lag <= 30_000
-        if valid:
-            self.assertEqual((price, reason), (Decimal("0.50"), None))
-        else:
-            self.assertIsNone(price)
-            self.assertIn("timing", reason)
+        valid = (source_lag >= 0 and 0 <= processing_lag <= signal_age <= 30_000
+                 and source_lag + processing_lag <= 30_000)
+        for one_sided in (True, False):
+            quote = book if one_sided else dict(book, ask="0.51", ask_size="1.00")
+            price, reason = executable_price(event, quote, one_sided=one_sided)
+            if valid:
+                self.assertEqual((price, reason), (Decimal("0.50"), None))
+            else:
+                self.assertIsNone(price)
+                self.assertIn("timing", reason)
