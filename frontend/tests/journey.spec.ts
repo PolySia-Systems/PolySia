@@ -1,5 +1,5 @@
 import rules from "../src/generated/entry.json" with { type: "json" }
-import { standingFacts, rejection } from "./observations.ts"
+import { unknownShortlist, standingFacts, rejection } from "./observations.ts"
 import { test, expect } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
 import type { WorkspaceResponse as Workspace } from "../src/generated/api/types.gen.ts"
@@ -41,7 +41,6 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
         return route.fulfill({
           json: {
             ...standing,
-            source: "Polymarket Predictions Data API v2",
             rows: [wallet],
             projection: standingFacts(pages[0], wallet, digest),
             address: wallet.address,
@@ -50,7 +49,7 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
         })
       }
       case "/api/selection": {
-        const { address, name, ...row } = pages[0].rows[0]
+        const { address, name } = pages[0].rows[0]
         expect(req.postDataJSON()).toEqual({
           address,
           family: "predictions",
@@ -70,25 +69,7 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
           note: "",
           label: "",
           saved_at: pages[0].observed_at,
-          evidence: {
-            ...standingFacts(pages[0], pages[0].rows[0], digest),
-            address,
-            name,
-            ...row,
-            period: "week",
-            source: "Polymarket Predictions Data API v2",
-            definitions: pages[0].definitions,
-            sort: "pnl",
-            standing_scope: { family: "predictions", category: "overall", metric: "pnl_rank" },
-            standing_available: true,
-            standing_stale: false,
-            standing_observed_at: pages[0].observed_at,
-            category: pages[0].category,
-            provider_at: pages[0].provider_at,
-            stale: false,
-            observed_at: pages[0].observed_at,
-            observation_id: digest,
-          },
+          evidence: standingFacts(pages[0], pages[0].rows[0], digest),
         })
         return route.fulfill({ json: receipt })
       }
@@ -100,21 +81,7 @@ test("ordered cross-page picks, explicit standing, denied save and lost reply UI
         expect(req.postDataJSON()).toEqual({ addresses, ...plan })
         return route.fulfill({
           json: {
-            ...plan,
-            considered: 2,
-            eligible: 0,
-            excluded: 0,
-            unknown: 2,
-            universe: "Only your selected Predictions wallets were assessed.",
-            entry_capacity: {
-              basis: "initial_budget",
-              spendable_usd: "50.00",
-              entry_usd: "5.00",
-              cash_allowances: 10,
-              remaining_approvals: 64,
-              hold: null,
-              full_allowance_entries: 10,
-            },
+            ...unknownShortlist(plan, addresses.length, "Only your selected Predictions wallets were assessed."),
             results: addresses.map((address) => ({
               address,
               observation_id: null,

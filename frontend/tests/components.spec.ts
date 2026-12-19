@@ -3,6 +3,9 @@ import { resolve } from "node:path"
 
 let script: string
 
+// Build the isolated host once. Each case still gets a fresh page and context.
+test.describe.configure({ mode: "default" })
+
 test.beforeAll(async () => {
   const { build } = await import("vite")
   const outDir = test.info().outputPath("controls")

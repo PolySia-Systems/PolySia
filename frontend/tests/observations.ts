@@ -32,6 +32,36 @@ export function standingFacts(
   }
 }
 
+export const initialPlan = {
+  budget_usd: "50.00",
+  entry_usd: "5.00",
+  policy: "hold_to_resolution",
+} as const
+
+export function unknownShortlist(
+  plan: { budget_usd: string; entry_usd: string },
+  count: number,
+  universe = "Selected wallets"
+) {
+  return {
+    ...plan,
+    universe,
+    considered: count,
+    eligible: 0,
+    excluded: 0,
+    unknown: count,
+    entry_capacity: {
+      basis: "initial_budget",
+      spendable_usd: plan.budget_usd,
+      entry_usd: plan.entry_usd,
+      cash_allowances: 10,
+      remaining_approvals: 64,
+      hold: null,
+      full_allowance_entries: 10,
+    },
+  }
+}
+
 export function budgetFacts(
   address: string,
   observed_at: string,
