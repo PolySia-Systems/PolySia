@@ -1525,6 +1525,14 @@ test("the approved order, holding, permission and cumulative period must have in
   await expect(issue).toBeVisible()
   await expect(button("Start monitoring")).toHaveCount(0)
   await expect(button("Download shared-lifetime JSON")).toHaveCount(0)
+  const suppliedOnly = structuredClone(good)
+  suppliedOnly.config.members[good.state.journal[1].member].sizing = { mode: "mirror" }
+  await inject(suppliedOnly)
+  const retry = page.waitForResponse((response) => response.url().includes("/api/joint-report?"))
+  await button("Retry").click()
+  expect(await (await retry).json()).toEqual(suppliedOnly)
+  await expect(issue).toBeVisible()
+  await expect(button("Start monitoring")).toHaveCount(0)
   await button("Retry").click()
   const start = button("Start monitoring")
   await expect(start).toBeEnabled()
@@ -1578,6 +1586,8 @@ test("the approved order, holding, permission and cumulative period must have in
     "foreign",
     "equal units",
     "receivable",
+    "fee model",
+    "extra member",
   ]) {
     const wrong = structuredClone(quiet)
     const { opening, closing } = wrong.period
@@ -1585,6 +1595,8 @@ test("the approved order, holding, permission and cumulative period must have in
     const member = closing.members[key]
     const assets = member.assets
     const lot = assets["8090"]
+    if (failure === "fee model") wrong.policy.fee_model = "Free"
+    if (failure === "extra member") wrong.member_names[crypto.randomUUID()] = "Foreign"
     if (failure === "units") lot.open_units = "7.00"
     if (failure === "purchase") opening.members[key].assets["8090"].purchase_cost_usd = "3.00"
     if (failure === "asset fee") lot.fees_usd = "0.00"
@@ -3947,8 +3959,14 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
     const events = reopen
       ? [
           buy,
-          { ...later("stop", at + 1000, "0.44"), side: "TICK" },
+          { ...later("stop", at + 1000, "0.44"), side: "TICK", book: undefined },
           { ...later("reopen", at + 2000, "0.49"), shares: "6" },
+          // This separately timestamped book was already available at the protective check.
+          {
+            ...later("later-book", at + 4000, "0.44"),
+            side: "TICK",
+            book: { ...buy.book, bid: "0.44", source_ms: at + 1000, received_ms: at + 1005 },
+          },
         ]
       : [buy]
     await page.locator("textarea").fill(JSON.stringify(events))

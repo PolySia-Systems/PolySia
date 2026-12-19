@@ -16,7 +16,7 @@ import {
 } from "@/domain/interval"
 import { matchedSize } from "@/domain/run"
 import { validFee } from "@/domain/decision"
-import { exact, scaled, unit } from "@/domain/strategy"
+import { exact, needsSuppliedReplay, scaled, unit } from "@/domain/strategy"
 import { identical } from "@/platform/transport/values"
 
 type Risk = Account["exposure"]
@@ -204,6 +204,8 @@ function allocations(members: StartReview["members"], cash: string) {
 
 export function verifiedStart(review: StartReview) {
   if (!allocations(review.members, review.cash)) return false
+  if (review.replay?.source !== "supplied" && Object.values(review.members).some(needsSuppliedReplay))
+    return false
   // Existing accounts have a separate current ledger. Inspect it before showing exposure.
   if (review.existing) return true
   const events = review.replay?.events ?? []
@@ -262,7 +264,28 @@ type Position = {
 }
 type Member = ReturnType<typeof postedFlows> & { assets: Map<string, Position> }
 
+// A Replay observation may carry a book that arrived before the observation itself.
+// Use the latest causal source and preserve the first receipt on redelivery.
+function replayBid(run: Account, asset: string, at: number) {
+  if (!("events" in run.request)) return
+  const books = run.request.events.flatMap((event) => {
+    const book = event.book
+    return event.asset === asset &&
+      book &&
+      book.source_ms <= book.received_ms &&
+      book.received_ms <= at
+      ? [book]
+      : []
+  })
+  return books.sort((a, b) => b.source_ms - a.source_ms || a.received_ms - b.received_ms)[0]?.bid
+}
+
 function postedByMember(run: Account, interval?: { period: Reconciled; start: number }) {
+  if (
+    (!("events" in run.request) || "recorded" in run.request) &&
+    Object.values(run.config.members).some(needsSuppliedReplay)
+  )
+    return
   const members = new Map<string, Member>(
     Object.keys(run.config.members).map((key) => [key, { ...postedFlows(), assets: new Map() }])
   )
@@ -305,8 +328,7 @@ function postedByMember(run: Account, interval?: { period: Reconciled; start: nu
         if (
           trigger.source_id !== source.id ||
           trigger.triggered_ms !== row.booked_ms ||
-          !("book" in source) ||
-          source.book?.bid !== trigger.bid ||
+          replayBid(run, source.asset, row.booked_ms) !== trigger.bid ||
           exact(trigger.shares) !== position.units ||
           !["SELL", "TICK"].includes(source.side)
         )
@@ -645,14 +667,26 @@ function consistentPeriod(run: Account, period: Reconciled, start: number) {
 export function alignedPeriod(run: Account, data: Period) {
   const { start, end } = utcBounds(data.period)
   const p = data.period
+  const { config } = run
+  const members = Object.entries(config.members)
+  const policy: Period["policy"] = {
+    sale_notices_allowed: config.mode === "joint_shadow_replay" && config.sale_notices_allowed,
+    engine: config.engine,
+    evidence_model: config.evidence_model,
+    fee_model: config.fee_model,
+    settlement_model: config.settlement_model,
+    snapshot_sha256: config.snapshot_sha256,
+  }
   if (
     end !== p.end_exclusive_ms ||
     p.journal_through_seq > run.state.journal.length ||
     (data.version === run.version && p.journal_through_seq !== run.state.journal.length) ||
-    data.mode !== run.config.mode ||
-    data.policy.snapshot_sha256 !== run.config.snapshot_sha256 ||
+    data.mode !== config.mode ||
+    !identical(data.policy, policy) ||
     data.shared_account_id !== run.shared_account_id ||
-    !Object.entries(run.config.members).every(
+    Object.keys(data.member_names).length !== members.length ||
+    Object.keys(data.revisions).length !== members.length ||
+    !members.every(
       ([id, m]) => data.revisions[id] === m.revision && data.member_names[id] === m.name
     )
   )
