@@ -9,7 +9,7 @@
     "contracts": "node generator/generate.mjs",
     "dev": "npm run contracts && vite",
     "build": "npm run typecheck && vite build && node scripts/notices.mjs",
-    "lint": "oxlint --deny-warnings src tests scripts generator/generate.mjs --ignore-pattern src/generated",
+    "lint": "oxlint --deny-warnings src tests scripts generator --ignore-pattern src/generated",
     "format": "prettier --write src scripts tests",
     "typecheck": "npm run contracts && tsc -b",
     "test": "playwright test",
