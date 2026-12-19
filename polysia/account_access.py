@@ -9,7 +9,7 @@ from pydantic import Field, ValidationError
 
 from polysia.errors import Failure, WorkspaceError
 from polysia.foundation import connect
-from polysia.research import Address, Identifier, Name, Revision, Strict
+from polysia.research import Address, Asset, Identifier, Name, Revision, Strict
 
 Money = Annotated[str, Field(pattern=r"^[0-9]{1,14}(?:\.[0-9]{1,6})?$")]
 Time = Annotated[str, Field(json_schema_extra={"format": "date-time"})]
@@ -62,7 +62,7 @@ class Funds(Strict):
 
 
 class Holding(Strict):
-    asset: Annotated[str, Field(pattern="^[0-9]{1,78}$")]
+    asset: Asset
     shares: Money
 
 
@@ -87,7 +87,7 @@ class History(SectionEvidence):
 
 class OpenOrder(Strict):
     side: Literal["BUY","SELL"]
-    asset: Annotated[str, Field(pattern="^[0-9]{1,78}$")]
+    asset: Asset
     price: Money
     original: Money
     matched: Money

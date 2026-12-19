@@ -152,6 +152,20 @@ class Execution(TestCase):
         self.peer.venue = observation(self.peer,self.leader)
         return run.reserve(self.peer,self.subject,self.key,self.peer.venue)
 
+    def test_unusable_asset_cannot_enter_a_mandate(self):
+        from unittest.mock import patch
+
+        grant = self.peer.grant
+        for invalid in ("oops", "0" * 79, "00", str(2**256)):
+            with self.subTest(asset=invalid), patch.object(run, "connect") as database:
+                self.peer.grant = grant.model_copy(update={"assets": [*grant.assets, invalid]})
+                with self.assertRaises(ValueError):
+                    run.provision(self.peer, self.subject)
+                database.assert_not_called()
+        self.peer.grant = grant
+        run.provision(self.peer, self.subject)
+        self.assertEqual(run.inspect(self.peer, self.subject, activity=True).assets, grant.assets)
+
     def test_intervention_and_readback_must_be_available_before_exposure(self):
         from unittest.mock import patch
         p = Receiver()

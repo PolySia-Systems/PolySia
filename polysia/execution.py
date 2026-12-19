@@ -21,7 +21,7 @@ from polysia.joint_exposure import open_cost
 from polysia.public_identity import outcome_key, condition_key, compatible_outcome, market_facts, same_condition, token_id
 from polysia.public_http import RESTRICTION_SECONDS
 from polysia.preview import terms_id
-from polysia.research import Address, DraftInput, Identifier, Name, ObservationId, SavedRevision, Strict
+from polysia.research import Address, Asset, DraftInput, Identifier, Name, ObservationId, SavedRevision, Strict
 from polysia.shadow_store import instance_stamp
 from polysia.shadow_evidence import SourceClock, SourceTrade, TwoSidedBook
 
@@ -33,6 +33,9 @@ class Withheld(ValueError):
 def require(value, reason):
     if not value:
         raise Withheld(reason)
+
+
+ApprovedAssets = Annotated[list[Asset], Field(min_length=1, max_length=64)]
 
 
 class Mandate(Strict):
@@ -54,7 +57,7 @@ class Mandate(Strict):
     turnover: access.Money
     loss: access.Money
     strategies: dict[Identifier, ObservationId]
-    assets: Annotated[list[str],Field(min_length=1,max_length=64)]
+    assets: ApprovedAssets
     actions: list[Literal["increase","cancel","reduce","reconcile"]]
 
 
@@ -200,7 +203,10 @@ def record(db, wallet, reference, evidence, intent=None):
 
 def provision(peer,subject):
     validate_mode()
-    grant = Mandate.model_validate(peer.mandate(subject))
+    supplied = peer.mandate(subject)
+    # A peer may return a previously validated model with a mutated asset list.
+    grant = Mandate.model_validate(supplied.model_dump() if isinstance(supplied, Mandate) else supplied)
+    require(all(map(token_id, grant.assets)), "Invalid asset in isolated mandate")
     with connect() as db:
         row = authority(db,peer,subject,lock=True)
         require((grant.wallet,grant.signer,grant.session)==(row.wallet,row.signer,row.session)
@@ -1089,7 +1095,7 @@ def progress(db,wallet,entries,fills):
 
 class Activity(access.Subject):
     report_version: Literal[1]
-    assets: Annotated[list[Annotated[str, Field(pattern="^[0-9]{1,78}$")]], Field(min_length=1,max_length=64)]
+    assets: ApprovedAssets
     can_cancel: bool
     can_reduce: bool
     host_target: Identifier | None
