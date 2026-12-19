@@ -22,7 +22,7 @@ from polysia.public_identity import outcome_key, condition_key, compatible_outco
 from polysia.public_http import RESTRICTION_SECONDS
 from polysia.preview import terms_id
 from polysia.research import Address, DraftInput, Identifier, Name, ObservationId, SavedRevision, Strict
-from polysia.shadow_store import control_stamp
+from polysia.shadow_store import instance_stamp
 from polysia.shadow_evidence import SourceClock, SourceTrade, TwoSidedBook
 
 
@@ -585,8 +585,12 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
                 window=policy.entry_window(rules,event,venue.earliest_ms,venue.latest_ms)[0])
 
 
+def approval_stamp(lifetime, approval):
+    return instance_stamp(lifetime, "isolated-entry-v1", approval["wallet"], approval)
+
+
 def review_id(db, approval):
-    return control_stamp(db, "isolated-entry-v1", approval["wallet"], approval)
+    return approval_stamp(access.lifetime(db), approval)
 
 
 def reserve(peer,subject,draft_id,venue,*,review=None):
@@ -605,7 +609,8 @@ def reserve(peer,subject,draft_id,venue,*,review=None):
                               ON CONFLICT(wallet,draft,source_action) DO NOTHING""",
                               (identity,subject.wallet,draft_id,approval["source_action"],approval["reserve"],Jsonb(approval)))
         require(inserted.rowcount==1, "Original economic action already recorded")
-        record(db,subject.wallet,"approved:"+identity,dict(kind="approved",control=approval["control"]),identity)
+        record(db,subject.wallet,"approved:"+identity,dict(
+            kind="approved",control=approval["control"],review=approval_stamp(subject.lifetime,approval)),identity)
     return identity
 
 
@@ -804,6 +809,26 @@ def conflict(db,identity):
     return row[0]
 
 
+def trade_cost(order, quantity, price, charge):
+    sale = order["side"]=="SELL"
+    require(quantity>0 and 0<price<1 and
+            (price>=D(order["limit"]) if sale else price<=D(order["limit"])) and
+            price % D(order["book"]["tick"]) == 0,"Invalid trade economics")
+    debit = quantity*price-charge if sale else quantity*price+charge
+    require(debit>=0,"Negative proceeds require reconciliation")
+    require(debit == debit.quantize(pricing.MICRO), "Unsupported settlement precision")
+    return debit.quantize(pricing.MICRO)
+
+
+def readback_balance(approved, cost, terminal, matched, awaiting):
+    sale = approved["order"]["side"]=="SELL"
+    remainder = D(0) if sale else D(approved["reserve"])-cost
+    reserve_left = D(0) if terminal else remainder
+    next_status = ("settling" if terminal and awaiting else "closed" if terminal
+                   else "partial" if matched else "uncertain")
+    return next_status, reserve_left
+
+
 def apply_readback(db,subject,identity,approved,reply):
     order = approved["order"]
     require(same_condition(reply.condition,approved["condition"]) and
@@ -832,13 +857,7 @@ def apply_readback(db,subject,identity,approved,reply):
     awaiting = False
     for fill in reply.fills:
         quantity,price,charge = D(fill.size),D(fill.price),D(fill.fee)
-        require(quantity>0 and 0<price<1 and
-                (price>=D(order["limit"]) if sale else price<=D(order["limit"])) and
-                price % D(order["book"]["tick"]) == 0,"Invalid trade economics")
-        debit = quantity*price-charge if sale else quantity*price+charge
-        require(debit>=0,"Negative proceeds require reconciliation")
-        require(debit == debit.quantize(pricing.MICRO), "Unsupported settlement precision")
-        debit = debit.quantize(pricing.MICRO)
+        debit = trade_cost(order,quantity,price,charge)
         cost += debit
         fees += charge
         row = dict(kind="fill",side=order["side"],trade=fill.trade,cost=stamp(debit),quantity=fill.size,
@@ -867,10 +886,7 @@ def apply_readback(db,subject,identity,approved,reply):
                   venue_order=reply.venue_order)
     if not known or known[0]!=result:
         record(db,subject.wallet,"order:"+str(uuid4()),result,identity)
-    remainder = D(0) if sale else D(approved["reserve"])-cost
-    reserve_left = D(0) if reply.terminal else remainder
-    next_status = ("settling" if reply.terminal and awaiting else "closed" if reply.terminal
-                   else "partial" if reply.fills else "uncertain")
+    next_status,reserve_left = readback_balance(approved,cost,reply.terminal,reply.fills,awaiting)
     db.execute("UPDATE execution_intents SET status=%s,reserve=%s WHERE id=%s",
                (next_status,reserve_left,identity))
     return dict(status=next_status,reserved=stamp(reserve_left),matched=reply.cumulative)
