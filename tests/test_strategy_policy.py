@@ -1,5 +1,6 @@
 """Exact boundaries shared by reviewed simulations and isolated admission."""
 from decimal import Decimal as D
+from itertools import product
 from unittest import TestCase
 
 from polysia import pricing, strategy_policy as policy
@@ -23,6 +24,22 @@ def window(a,b):
 
 
 class Strategy(TestCase):
+    def test_total_quote_and_signal_age_at_decision(self):
+        for one_sided in (False, True):
+            for source, age in product(("quote", "signal"), (29999, 30000, 30001, 32999, 34000, 59000)):
+                with self.subTest(one_sided=one_sided, source=source, age=age):
+                    received = START - age // 2
+                    event = dict(action(START), source_ms=START-age if source == "signal" else received)
+                    book = dict(source_ms=START-age if source == "quote" else received,
+                                received_ms=received, ask="0.40", bid="0.39",
+                                bid_size="10", ask_size="10", tick="0.01")
+                    price, issue = pricing.executable_price(event, book, one_sided=one_sided)
+                    if age <= 30000:
+                        self.assertEqual((price, issue), (D("0.40"), None))
+                    else:
+                        self.assertIsNone(price)
+                        self.assertEqual(issue, pricing.PriceIssue.STALE)
+
     def test_example_prices_both_rows_at_the_executable_limit(self):
         from polysia.preview import illustrate
         def demo(mode,cap,adverse="2",slip="2",**rules):

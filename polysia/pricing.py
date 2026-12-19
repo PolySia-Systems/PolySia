@@ -59,13 +59,16 @@ def timestamp(value):
     return value
 
 
-def executable_price(event, book, *, one_sided, rules=None, trigger_bid=None, copied=True):
+def fresh_evidence(signal_ms, book, received_ms, checked_ms):
+    """Both sources must still be fresh, even after a delayed receipt or recovery."""
+    return bool(book and signal_ms <= book["received_ms"] <= received_ms <= checked_ms
+                and book["source_ms"] <= book["received_ms"]
+                and checked_ms - min(signal_ms, book["source_ms"]) <= MAX_DELAY_MS)
+
+
+def executable_price(event, book, *, one_sided, rules=None, trigger_bid=None, copied=True, checked_ms=None):
     side, when = event["side"], event["received_ms"]
-    if not book or not (
-        event["source_ms"] <= book["received_ms"] <= when
-        and 0 <= when - book["received_ms"] <= MAX_DELAY_MS
-        and 0 <= book["received_ms"] - book["source_ms"] <= MAX_DELAY_MS
-    ):
+    if not fresh_evidence(event["source_ms"], book, when, when if checked_ms is None else checked_ms):
         return None, PriceIssue.STALE
     tick = number(book["tick"], maximum=D(1), places=BOOK_PLACES)
     executable = "ask" if side == "BUY" else "bid"
@@ -88,8 +91,6 @@ def executable_price(event, book, *, one_sided, rules=None, trigger_bid=None, co
         return None, PriceIssue.INVALID
     if executable not in prices:
         return None, PriceIssue.ASK if executable == "ask" else PriceIssue.BID
-    if one_sided and when - book["source_ms"] > MAX_DELAY_MS:
-        return None, PriceIssue.STALE
     if rules or event.get("fragments") or "complete" in event:
         rules = rules or {}
         reference = prices[executable]
