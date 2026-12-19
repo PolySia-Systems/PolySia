@@ -95,9 +95,11 @@ class FocusedFeedback(unittest.TestCase):
                 patch.object(check, "git", return_value=os.fsencode(d)), \
                 patch.object(check, "snapshot", side_effect=[tree, tree, changed, tree, tree]), \
                 patch.object(check, "select", return_value=([first, second], set(), set())), \
-                patch.object(check.subprocess, "run") as run:
+                patch.object(check.subprocess, "run") as run, patch("builtins.print") as output:
             run.side_effect = [type("Result", (), {"returncode": code}) for code in (0, 9, 0, 0, 0, 0)]
             self.assertEqual(check.check(False), 9)
+            output.assert_any_call("Incomplete. Reproduce in", "root", "with",
+                                   check.subprocess.list2cmdline(second[1:]))
             with self.assertRaisesRegex(ValueError, "changed"):
                 check.check(False)
             self.assertEqual(run.call_args_list[2].args[0], list(second[1:]))
