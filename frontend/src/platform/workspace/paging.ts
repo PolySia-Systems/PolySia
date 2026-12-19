@@ -1,6 +1,6 @@
 import { useState } from "react"
-type Directory = { pages: string[]; filter: string }
-export type Browse = { directory?: Directory; remember: (view: Directory) => void }
+import type { Browse } from "@/domain/target"
+export type { Browse } from "@/domain/target"
 export function usePage(restore?: Browse, visit?: string) {
   const initial = {
     visit,
@@ -16,6 +16,7 @@ export function usePage(restore?: Browse, visit?: string) {
   }
   const lookup = text.trim().toLowerCase()
   return {
+    trail,
     text,
     lookup,
     exactId: /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(lookup),
