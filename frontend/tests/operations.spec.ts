@@ -91,12 +91,23 @@ test("unready is a verified status during a Workspace outage, unrelated errors s
   const preview = page.locator("pre")
   await expect(preview).toContainText(reference)
   await expect(preview).toContainText("Check the database service and read back durable state.")
+  // Elapsed time continues to tick while the browser streams the file.
+  // Capture the exact visible bytes at the user's click, before the export handler.
+  await preview.evaluate((node) => {
+    document.addEventListener(
+      "click",
+      () => {
+        node.dataset.atExport = node.textContent ?? ""
+      },
+      { capture: true, once: true }
+    )
+  })
   const downloaded = page.waitForEvent("download")
   await button(page, "Download this diagnostic").click()
   const content = await (await downloaded).createReadStream()
   const chunks = []
   for await (const chunk of content) chunks.push(chunk)
-  expect(Buffer.concat(chunks).toString()).toBe(await preview.textContent())
+  expect(Buffer.concat(chunks).toString()).toBe(await preview.getAttribute("data-at-export"))
   bad = true
   await button(page, "Refresh status").click()
   await expect(page.getByRole("heading", { name: "Readiness unknown" })).toBeVisible()
