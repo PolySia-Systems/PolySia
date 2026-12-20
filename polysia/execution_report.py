@@ -121,27 +121,45 @@ def observed_difference(left, right):
     return Decimal(right["value"]) - Decimal(left["value"]), []
 
 
+def index_reference(request, config, state):
+    """Verify one optional simulation and retain ambiguity for each journal key."""
+    from polysia.joint_shadow import snapshot_digest
+
+    try:
+        if snapshot_digest(request, config) != config.get("snapshot_sha256"):
+            return None
+        postings = {}
+        for event in state["journal"]:
+            kind = event["kind"]
+            if kind not in ("approved", "matched"):
+                continue
+            intent = event["intent_id"] if kind == "approved" else event["order"]["id"]
+            if isinstance(intent, str):
+                key = kind, intent
+                postings[key] = None if key in postings else event
+        return request, config, postings
+    except (KeyError, ValueError, TypeError, ArithmeticError, AttributeError):
+        return None
+
+
 def reference(approved, run, link, dispatch, settled):
     """Never infer a pair from a similar name, a wallet or the most recent run."""
-    from polysia.joint_shadow import snapshot_digest
     if not run:
         return None
-    request, config, state = run
+    request, config, postings = run
     draft = approved["draft"]
     member = config["members"].get(draft)
     terms = approved["terms"]
     venue = approved["venue"]
     signal = venue["signal"]
     if (not member or config.get("snapshot_sha256")!=link["snapshot"]
-            or snapshot_digest(request,config)!=link["snapshot"]
             or member["revision"]!=approved["revision"] or member["leader"]!=terms["address"]
             or any(member.get(k)!=terms.get(k) for k in ("name","rules","sizing","entry_usd","budget_usd","policy"))):
         return None
-    entries = [e for e in state["journal"] if e["kind"]=="approved" and e["intent_id"]==link["intent"]]
-    results = [e for e in state["journal"] if e["kind"]=="matched" and e["order"]["id"]==link["intent"]]
-    if len(entries)!=1 or len(results)!=1:
+    first = postings.get(("approved", link["intent"]))
+    result = postings.get(("matched", link["intent"]))
+    if not first or not result:
         return None
-    first, result = entries[0], results[0]
     index = first.get("event_index")
     events = request.get("events",[])
     if type(index) is not int or not 0<=index<len(events) or market_facts(events[index])!=market_facts(signal):
@@ -200,7 +218,7 @@ def traces(db,wallet,rows,fills):
             except ValueError:
                 continue
     keys = {link["account"] for link in links.values()}
-    runs = {key:run for key,*run in db.execute("""SELECT id::text,request,config,state
+    runs = {key:index_reference(*run) for key,*run in db.execute("""SELECT id::text,request,config,state
         FROM shadow_shared_accounts WHERE id=ANY(%s::uuid[])""",(sorted(keys),))} if keys else {}
     output = {}
     for identity,approved,status,*_ in rows:

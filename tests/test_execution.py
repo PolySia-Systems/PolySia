@@ -1236,7 +1236,7 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
         self.assertEqual(run.reconcile(p,s,identity)["reserved"],"1.767500")
 
     def test_comparison_codes_preserve_side_depth_and_book_identity(self):
-        from polysia.execution_report import reference
+        from polysia.execution_report import index_reference, reference
         from polysia.joint_shadow import snapshot_digest
         self.reserve()
         approved = run.inspect(self.peer,self.subject)["orders"][0]["approved"]
@@ -1254,9 +1254,12 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
                     source_ms=signal["source_ms"],received_ms=signal["received_ms"],
                     condition=approved["condition"],outcome_index=signal["outcome_index"],
                     booked_ms=signal["received_ms"],result=dict(fills=[]),gross_usd="0",fee_usd="0")
-        def paired():
+        def paired(*extra):
             link["snapshot"] = config["snapshot_sha256"] = snapshot_digest(request,config)
-            return reference(approved,(request,config,dict(journal=[first,fill])),link,None,None)
+            return reference(approved,index_reference(request,config,dict(journal=[first,fill,*extra])),link,None,None)
+
+        self.assertIsNone(paired(first))
+        self.assertIsNone(paired(fill))
 
         base = {"capital","currency","fees","timing","unverified_result"}
         for side, depth, other in (("BUY","ask_size","bid_size"),("SELL","bid_size","ask_size")):

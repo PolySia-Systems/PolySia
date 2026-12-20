@@ -1148,22 +1148,26 @@ def activity_report(db,peer,subject,revision,owner,grant,paused,generation,stopp
         LEFT JOIN execution_events e ON e.intent=i.id AND e.evidence->>'kind'='withheld'
         LEFT JOIN execution_events n ON n.intent=i.id AND n.evidence->>'kind'='native'
         WHERE i.wallet=%s ORDER BY a.seq DESC""",(subject.wallet,)).fetchall()
-    receipts = dict(db.execute("""SELECT DISTINCT ON (intent) intent::text,evidence->>'operation'
-        FROM execution_events WHERE wallet=%s AND evidence->>'kind'='reconcile'
-        ORDER BY intent,seq DESC""",(subject.wallet,)).fetchall())
+    latest = {(intent, event["kind"]): event for intent, event in db.execute("""
+        SELECT DISTINCT ON (e.intent,evidence->>'kind') e.intent::text,evidence - 'reported'
+        FROM execution_events e WHERE wallet=%s AND evidence->>'kind' IN ('reconcile','conflict')
+        ORDER BY e.intent,evidence->>'kind',seq DESC""",(subject.wallet,))}
     reports = traces(db,subject.wallet,rows,fills)
     results = []
     lots = inventory_by_opening(entries,fills)
     for identity,a,status,r,reason,cancelled_by,ioc_cancelled in rows:
         if status=="withheld":
             verify_ownership(a,identity,subject,owner,grant)
-        held = conflict(db,identity) if status=="disputed" else None
+        held = latest.get((identity, "conflict")) if status == "disputed" else None
+        if status == "disputed":
+            require(held and held["reference"] and held["reason"], "Missing conflict evidence")
         results.append(dict(proposal(subject.lifetime, a),status=status,reserve=stamp(r),trace=reports[identity],
                        holding=lots[identity].basis() if identity in lots and lots[identity].purchased
                                and not lots[identity].pending else None,
                        ioc_cancelled=ioc_cancelled,cancelled_by=cancelled_by,
                        conflict=held and held["reference"],reason=held["reason"] if held else reason,
-                       last_recheck=receipts.get(identity),fills=list(fills.get(identity, {}).values())))
+                       last_recheck=latest.get((identity, "reconcile"), {}).get("operation"),
+                       fills=list(fills.get(identity, {}).values())))
     require(len(entries)==sum(r["status"]!="withheld" for r in results), "Missing intent receipt")
     control = peer.controls(subject)
     owns = peer.owns(grant)
