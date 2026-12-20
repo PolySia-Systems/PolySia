@@ -205,6 +205,17 @@ class StrategyAllocation(Allocation):
 class EntryExample(StrategyAllocation):
     sizing: CopySize = choice("copy size")
     rules: CopyRules = choice("entry and exit rules", "Off")
+    # Optional correlation only. A free-standing example has no draft or wallet.
+    id: Identifier = Field(default=None)
+    revision: Revision = Field(default=None)
+    address: Address = Field(default=None)
+
+    @model_validator(mode="after")
+    def check_subject(self):
+        identity = {"id", "revision", "address"} & self.model_fields_set
+        if identity and len(identity) != 3:
+            raise ValueError("An example must identify the draft revision and wallet together.")
+        return self
 
 
 class DraftInput(StrategyAllocation):

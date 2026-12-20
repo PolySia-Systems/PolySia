@@ -421,7 +421,19 @@ class ReviewRules(Strict):
     sale_limits: dict[str, int | str] | None
 
 
+class ExampleDecision(Strict):
+    stop_bid: str | None
+    profit_bid: str | None
+    status: Literal["copy","skip","unknown"]
+    cause: Literal["above_limit","below_limit","below_minimum","entry_cap","rule"] | None
+    debit: str | None
+    reason: str
+    source_ms: int
+    dispatch_ms: int
+
+
 class WorkedEntry(Strict):
+    decision: ExampleDecision
     leader_shares: str
     leader_gross: str
     target: str
@@ -438,18 +450,7 @@ class WorkedWindow(Strict):
     seconds: str
 
 
-class ExampleDecision(Strict):
-    stop_bid: str | None
-    profit_bid: str | None
-    status: Literal["copy","skip","unknown"]
-    debit: str | None
-    reason: str
-    source_ms: int
-    dispatch_ms: int
-
-
 class EntryIllustration(Strict):
-    decision: ExampleDecision
     windows: list[WorkedWindow]
     plan: EntryExample
     price: str

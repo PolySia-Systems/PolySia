@@ -118,20 +118,37 @@ export function useBuilder(zone: string, request: Target | undefined, reviewing:
   const ranges = input.rules?.windows?.map(rangeIssue)
   const issues = ruleIssues(input.rules)
   const validRules = !Object.keys(issues).length && !ranges?.some((row) => row.lower || row.upper)
+  const [selectedBuy, selectBuy] = useState<"9" | "11">("11")
   const [rulesOpen, setRulesOpen] = useState(false)
+  const [pricesOpen, setPricesOpen] = useState(false)
+  function correctPrice(key: "price_max" | "price_min") {
+    setRulesOpen(true)
+    setPricesOpen(true)
+    requestAnimationFrame(() => document.getElementById("rule-" + key)?.focus())
+  }
   const [returnToTiming, setReturn] = useState<() => void>()
   function editRules(open: boolean) {
     setRulesOpen(open)
-    if (!open) setReturn(undefined)
+    if (!open) {
+      setReturn(undefined)
+      setPricesOpen(false)
+    }
   }
   const [requested, showExample] = useState(false)
   const exampleVisible =
-    requested || !!sizing || !!input.rules || (!!plan && samePlan(plan, initialExample.plan))
+    requested ||
+    !!sizing ||
+    !!input.rules ||
+    (!input.address && !!plan && samePlan(plan, initialExample.plan))
+  // One comparison candidate may supply a wallet for the illustration.
+  // Never silently retarget an edit that already belongs to another wallet.
+  const exampleWallet = input.address || (addresses.length === 1 ? addresses[0] : undefined)
   const example = useExample(
     exampleVisible && plan && validSize && validRules
       ? {
           ...plan,
           sizing: sizing ?? { mode: "fixed" },
+          ...(exampleWallet && { id: input.id, revision: input.revision, address: exampleWallet }),
           ...(input.rules && { rules: input.rules }),
         }
       : undefined
@@ -275,7 +292,12 @@ export function useBuilder(zone: string, request: Target | undefined, reviewing:
     example,
     exampleVisible,
     showExample,
+    selectedBuy,
+    selectBuy,
     rulesOpen,
+    pricesOpen,
+    setPricesOpen,
+    correctPrice,
     returnToTiming,
     inspectTiming: (restore: () => void) => setReturn(() => restore),
     editRules,

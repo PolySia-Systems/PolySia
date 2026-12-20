@@ -48,19 +48,19 @@ class Strategy(TestCase):
         mirror = demo("mirror","5.60")
         small,large = mirror["examples"]
         self.assertEqual((small["debit"],large["target_cost"],large["debit"]),("4.726800","5.777200","0"))
-        self.assertEqual((mirror["limit"],mirror["decision"]["status"],mirror["decision"]["debit"]),("0.52","skip","0"))
+        self.assertEqual((mirror["limit"],mirror["examples"][1]["decision"]["status"],mirror["examples"][1]["decision"]["debit"]),("0.52","skip","0"))
         minimum = demo("minimum","2.55")
         self.assertEqual([row["debit"] for row in minimum["examples"]],["0","0"])
-        self.assertEqual(minimum["decision"]["status"],"skip")
+        self.assertEqual(minimum["examples"][1]["decision"]["status"],"skip")
         for mode,cap,debit in (("mirror","5.60","5.555000"),("minimum","2.55","2.525000"),("fixed","5","4.999500")):
-            answer = demo(mode,cap,"0","0")["decision"]
+            answer = demo(mode,cap,"0","0")["examples"][1]["decision"]
             self.assertEqual((answer["status"],answer["debit"]),("copy",debit))
         self.assertEqual([row["target"] for row in demo("fixed","5")["examples"]],["9.52","9.52"])
         for overrides in (dict(adverse="1"),dict(slip="1"),dict(price_max="0.51")):
             answer = demo("mirror","5.67",**overrides)
-            self.assertEqual((answer["limit"],answer["decision"]["debit"]),("0.51","5.666100"))
+            self.assertEqual((answer["limit"],answer["examples"][1]["decision"]["debit"]),("0.51","5.666100"))
         for cap,status in (("5.77","skip"),("5.78","copy")):
-            self.assertEqual(demo("mirror","6",account_usd=cap)["decision"]["status"],status)
+            self.assertEqual(demo("mirror","6",account_usd=cap)["examples"][1]["decision"]["status"],status)
 
     def test_sizing_is_not_a_complete_approval(self):
         from polysia.preview import illustrate
@@ -68,7 +68,7 @@ class Strategy(TestCase):
             answer = illustrate(dict(sizing=dict(mode="fixed"),budget_usd="50",entry_usd="5",
                 rules=dict(RULE,price_max=maximum,**fields)))
             self.assertEqual(answer["examples"][1]["target_cost"],"4.999500")
-            return answer["decision"]
+            return answer["examples"][1]["decision"]
         for limit in ("0.50","0.60"):
             valid = demo(limit)
             self.assertEqual((valid["status"],valid["debit"]),("copy","4.999500"))
@@ -93,6 +93,23 @@ class Strategy(TestCase):
         skip,copy = illustrate(dict(plan,sizing=dict(mode="percentage",percent="50")))["examples"]
         self.assertEqual((skip["target"],skip["target_cost"],skip["debit"]),("4.50","2.272500","0"))
         self.assertEqual((copy["target"],copy["debit"],copy["fee"]),("5.50","2.777500","0.027500"))
+        from polysia.research import EntryExample
+        subject = dict(plan, policy="hold_to_resolution", id="baba0000-3030-4060-8000-012345678900",
+                       revision=1, address="0x"+"ab"*20)
+        payload = EntryExample(**subject).model_dump(exclude_unset=True)
+        self.assertEqual(illustrate(payload)["plan"],payload)
+        for missing in ("address","revision","id"):
+            with self.assertRaises(ValueError):
+                EntryExample(**{k:v for k,v in subject.items() if k != missing})
+        self.assertEqual((skip["decision"]["cause"],copy["decision"]["status"]), ("below_minimum","copy"))
+        refused = illustrate(dict(plan,sizing=dict(mode="percentage",percent="50"),
+                                  rules=dict(RULE,price_max="0.40")))["examples"][1]
+        self.assertEqual((refused["decision"]["cause"],refused["decision"]["debit"],
+                          refused["target_cost"],refused["fee"]), ("above_limit","0","2.777500","0.027500"))
+        pair = illustrate(dict(plan,sizing=dict(mode="percentage",percent="60"),
+                               rules=dict(RULE,source_min_usd="5")))["examples"]
+        self.assertEqual([(row["leader_gross"],row["target"],row["decision"]["status"]) for row in pair],
+                         [("4.50","5.40","skip"),("5.50","6.60","copy")])
         def spans(*windows, **durations):
             return illustrate(dict(plan,rules=dict(RULE,windows=windows,**durations)))["windows"]
         self.assertEqual(spans(window(80,100)), [dict(start="2026-12-15T06:14:00+00:00",

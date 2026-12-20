@@ -3,12 +3,12 @@ import { formatDecimal } from "@/financial/decimal"
 import type { BuilderState } from "../state/use-builder"
 import { Button } from "@/components/ui/button"
 import { Alert } from "@/components/ui/alert"
-import { Card } from "@/components/ui/card"
+import type { ReactNode } from "react"
 import { Field, FieldGroup, focusIssue, InputField, FieldDescription } from "@/components/ui/field"
 import { ChoiceMenu } from "@/components/controls"
 import { MarketChoice } from "./market"
 import { StrategyRules } from "./rules"
-import { CopySize, ExampleDecision } from "./copy-size"
+import { CopySize, CopyPreview } from "./copy-size"
 import { policies } from "@/domain/strategy"
 import { MetricValue, QuoteCost } from "@/financial/values"
 import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
@@ -39,14 +39,14 @@ function DraftChoice({ state: s, address }: { state: BuilderState; address: stri
   )
 }
 
-export function Assessment({ state: s }: { state: BuilderState }) {
+export function Assessment({ state: s, children }: { state: BuilderState; children?: ReactNode }) {
   const { input, assessment: data, addresses, preferences } = s
   const capacity = data?.entry_capacity
   const candidate = !s.single && s.request?.picks.length === 1 ? s.request.picks[0] : undefined
   const saved = candidate && s.byAddress.get(candidate.address)
   return (
     <section className="min-w-0 grid gap-5">
-      <Card className="p-5 @max-[36rem]:p-4 @max-[22rem]:px-2.5 gap-3 @container">
+      <div className="grid gap-3 min-w-0 @container">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <h2>Copy settings</h2>
           {s.single ? (
@@ -58,7 +58,13 @@ export function Assessment({ state: s }: { state: BuilderState }) {
           ) : s.request ? (
             <h3>Assessing · {s.request.origin}</h3>
           ) : (
-            <span className="text-muted-foreground">No wallet selected</span>
+            <Button
+              variant="outline"
+              type="button"
+              onClick={() => document.getElementById("saved-wallets")?.focus()}
+            >
+              Choose wallet
+            </Button>
           )}
         </div>
         {candidate && (
@@ -113,94 +119,121 @@ export function Assessment({ state: s }: { state: BuilderState }) {
             Return to {s.request.origin.toLowerCase()} · {s.request.picks.length}
           </Button>
         )}
-        <form
-          noValidate
-          onSubmit={(event) => {
-            event.preventDefault()
-            if (focusIssue(event.currentTarget)) return
-            s.assess()
-            document.getElementById("assessment-answer")?.focus()
-          }}
-        >
-          <FieldGroup className="gap-3">
-            <div className="grid gap-3 grid-cols-2 @max-[19rem]:grid-cols-1">
-              <InputField
-                label="Total budget · USD"
-                id="budget"
-                inputMode="decimal"
-                required
-                disabled={s.locked}
-                className="font-semibold tabular-nums"
-                issue={s.amounts.budget}
-                value={input.budget_usd}
-                onChange={(event) => s.change({ budget_usd: event.target.value })}
-              />
-              <InputField
-                label={s.fixed ? "Per entry · USD" : "Max per buy · USD"}
-                id="entry"
-                inputMode="decimal"
-                required
-                disabled={s.locked}
-                className="font-semibold tabular-nums"
-                issue={s.amounts.entry}
-                value={input.entry_usd}
-                onChange={(event) => s.change({ entry_usd: event.target.value })}
-              />
-            </div>
-            <CopySize state={s} />
-            <Field className="@min-[28rem]:grid @min-[28rem]:grid-cols-[auto_1fr] @min-[28rem]:items-center @min-[28rem]:gap-x-4">
-              <span className="font-medium">Holding policy</span>
-              <ChoiceMenu
-                className="w-full justify-between whitespace-normal"
-                label="Holding policy"
-                options={policies}
-                value={input.policy}
-                disabled={s.locked}
-                onChange={(policy) =>
-                  s.change({
-                    policy,
-                    ...(input.rules &&
-                      policy === "hold_to_resolution" && {
-                        rules: { ...input.rules, fraction_sold: false },
-                      }),
-                  })
-                }
-              />
-              <FieldDescription className="col-span-full" id="plan-note">
-                {input.revision
-                  ? "Opened from draft revision " + input.revision + "."
-                  : "Started with workspace defaults of " +
-                    formatDecimal(s.base.budget_usd) +
-                    " USD total and " +
-                    formatDecimal(s.base.entry_usd) +
-                    " USD per entry."}{" "}
-                Editing here leaves preferences unchanged.
-              </FieldDescription>
-            </Field>
-            {(!s.input.rules || !s.rulesOpen) && <ExampleDecision state={s} />}
-            <StrategyRules state={s} />
-            <div className="border-t pt-4 grid gap-2">
-              <h3>What can your budget cover?</h3>
-              <p className="text-muted-foreground">
-                Sample recent Predictions buys for up to three wallets, in your selection order.
-              </p>
-              <Button
-                variant="outline"
-                className="justify-self-start"
-                type="submit"
-                disabled={!s.fixed || !s.plan || !addresses.length || s.locked || s.different}
-              >
-                <ScanLine data-icon="inline-start" />
-                {s.checking ? "Assessing…" : data ? "Assess again" : "Assess budget"}
-              </Button>
-              <p className="text-muted-foreground text-caption">
-                {s.fixed
-                  ? "An assessment records a sample. No cash is reserved."
-                  : "Recent-buy assessment supports simple fixed amounts only."}
-              </p>
-            </div>
-          </FieldGroup>
-        </form>
+        <div className="grid gap-3 @min-[49rem]:grid-rows-[auto_1fr] @min-[49rem]:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] @min-[49rem]:gap-6 items-start">
+          <div
+            className={
+              "min-w-0 @min-[49rem]:col-start-2 @min-[49rem]:row-start-1 @min-[49rem]:border-s @min-[49rem]:ps-6 " +
+              (s.rulesOpen ? "" : "@min-[49rem]:sticky @min-[49rem]:top-3")
+            }
+          >
+            <CopyPreview state={s} />
+          </div>
+          <div
+            className={
+              "grid min-w-0 gap-4 @container @min-[49rem]:col-start-1 @min-[49rem]:row-start-1 " +
+              (s.rulesOpen ? "@min-[49rem]:row-span-2" : "")
+            }
+          >
+            <form
+              id="assess-budget"
+              noValidate
+              onSubmit={(event) => {
+                event.preventDefault()
+                if (focusIssue(event.currentTarget)) return
+                s.assess()
+                document.getElementById("assessment-answer")?.focus()
+              }}
+            >
+              <FieldGroup className="gap-3">
+                <CopySize state={s} />
+                <div className="grid gap-3 grid-cols-2 @max-[19rem]:grid-cols-1">
+                  <InputField
+                    label="Total budget · USD"
+                    id="budget"
+                    required
+                    disabled={s.locked}
+                    className="font-semibold tabular-nums"
+                    issue={s.amounts.budget}
+                    value={input.budget_usd}
+                    onDecimalChange={(budget_usd) => s.change({ budget_usd })}
+                  />
+                  <InputField
+                    label={s.fixed ? "Per entry · USD" : "Max per buy · USD"}
+                    id="entry"
+                    required
+                    disabled={s.locked}
+                    className="font-semibold tabular-nums"
+                    issue={s.amounts.entry}
+                    value={input.entry_usd}
+                    onDecimalChange={(entry_usd) => s.change({ entry_usd })}
+                  />
+                </div>
+                <Field className="@min-[28rem]:grid @min-[28rem]:grid-cols-[auto_1fr] @min-[28rem]:items-center @min-[28rem]:gap-x-4">
+                  <span className="font-medium">Holding policy</span>
+                  <ChoiceMenu
+                    className="w-full justify-between whitespace-normal"
+                    label="Holding policy"
+                    options={policies}
+                    value={input.policy}
+                    disabled={s.locked}
+                    onChange={(policy) =>
+                      s.change({
+                        policy,
+                        ...(input.rules &&
+                          policy === "hold_to_resolution" && {
+                            rules: { ...input.rules, fraction_sold: false },
+                          }),
+                      })
+                    }
+                  />
+                  <FieldDescription className="col-span-full" id="plan-note">
+                    {input.revision
+                      ? "Opened from draft revision " + input.revision + "."
+                      : "Started with workspace defaults of " +
+                        formatDecimal(s.base.budget_usd) +
+                        " USD total and " +
+                        formatDecimal(s.base.entry_usd) +
+                        " USD per entry."}{" "}
+                    Editing here leaves preferences unchanged.
+                  </FieldDescription>
+                </Field>
+                <StrategyRules state={s} />
+              </FieldGroup>
+            </form>
+          </div>
+          <aside
+            aria-label="Inactive drafts"
+            className={
+              s.rulesOpen
+                ? "min-w-0 @min-[49rem]:col-start-2 @min-[49rem]:sticky @min-[49rem]:top-3"
+                : "min-w-0 @min-[49rem]:col-start-1"
+            }
+          >
+            {children}
+          </aside>
+        </div>
+        <div className="border-t pt-4 grid gap-2">
+          <h3>What can your budget cover?</h3>
+          <p className="text-muted-foreground">
+            Sample recent Predictions buys for up to three wallets, in your selection order.
+          </p>
+          <Button
+            variant="outline"
+            className="justify-self-start"
+            type="submit"
+            form="assess-budget"
+            disabled={!s.fixed || !s.plan || !addresses.length || s.locked || s.different}
+          >
+            <ScanLine data-icon="inline-start" />
+            {s.checking ? "Assessing…" : data ? "Assess again" : "Assess budget"}
+          </Button>
+          <p className="text-muted-foreground text-caption">
+            {s.fixed
+              ? "An assessment records a sample. No cash is reserved."
+              : "Recent-buy assessment supports simple fixed amounts only."}
+          </p>
+        </div>
+
         <div id="assessment-answer" tabIndex={-1} aria-live="polite">
           {s.checking && <p>Checking selected wallets…</p>}
           {s.assessError && (
@@ -230,7 +263,7 @@ export function Assessment({ state: s }: { state: BuilderState }) {
             </div>
           )}
         </div>
-      </Card>
+      </div>
       {!!addresses.length && (
         <div>
           <h2>Selected wallets</h2>

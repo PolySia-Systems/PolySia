@@ -7,7 +7,6 @@ import { InputField, FieldGroup } from "@/components/ui/field"
 import { MarketLabel } from "./market"
 import { RuleSummary } from "./rules"
 import { Alert } from "@/components/ui/alert"
-import { Card } from "@/components/ui/card"
 import { Identity, WalletAddress, WalletReference } from "@/financial/identity"
 import { exitLabel, needsSuppliedReplay, sizeLabel } from "@/domain/strategy"
 import { FileCheck2, FileText, Save } from "lucide-react"
@@ -48,7 +47,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
     else if (!receipt && (base !== prior.base || prior.discard)) name.current?.focus()
   }, [base, discard, receipt])
   return (
-    <Card className="p-5 @max-[36rem]:p-4 gap-2 wrap-anywhere">
+    <section className="grid min-w-0 border-t pt-4 gap-2 wrap-anywhere">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2>{input.revision ? "Edit inactive draft" : "New inactive draft"}</h2>
         {s.rulesOpen ? (
@@ -217,7 +216,7 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
       <div ref={answer} id="draft-answer" className="grid gap-3 empty:hidden" tabIndex={-1}>
         {s.effects.error && <Alert>{s.effects.error.message} Your input is retained.</Alert>}
         {s.effects.notice && <Alert>{s.effects.notice}</Alert>}
-        {(s.effects.saving || s.message) && (
+        {((s.effects.saving && !s.effects.open.length) || s.message) && (
           <div>
             <Alert tone="status" className="mb-0 font-medium">
               {s.effects.saving && !s.message ? "Saving inactive draft…" : s.message}
@@ -244,51 +243,11 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
             )}
           </div>
         )}
-        {s.effects.open.map((record) => (
-          <div
-            id={"save-" + record.intent.input.id}
-            tabIndex={-1}
-            key={record.intent.input.id}
-            className="grid gap-2"
-          >
-            <p role="status">{record.message}</p>
-            <p>
-              Pending ID <code>{record.intent.input.id}</code> · requested from revision{" "}
-              {record.intent.input.revision}
-            </p>
-            <p>
-              {record.intent.input.name} · {formatDecimal(record.intent.input.budget_usd)} USD ·{" "}
-              {formatDecimal(record.intent.input.entry_usd)} USD per entry ·{" "}
-              {exitLabel(record.intent.input)}
-            </p>
-            <WalletReference address={record.intent.input.address} wallets={s.identities} />
-            <Button
-              onClick={() => {
-                answer.current?.focus()
-                s.effects.recheck(record)
-              }}
-              disabled={s.busy}
-            >
-              Check this draft
-            </Button>
-            {s.effects.eligible(record) && (
-              <Button
-                variant="outline"
-                disabled={s.busy}
-                onClick={() => {
-                  answer.current?.focus()
-                  s.effects.retry(record)
-                }}
-              >
-                Retry same draft
-              </Button>
-            )}
-          </div>
-        ))}
       </div>
       <Button
         variant={s.canSave ? "default" : "outline"}
         disabled={!s.canSave}
+        aria-describedby={s.example.data && !s.reviewing ? "example-result" : "preview-answer"}
         onClick={() => {
           requested.current = "save"
           s.submit()
@@ -317,6 +276,72 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
           </Button>
         </Alert>
       )}
-    </Card>
+    </section>
+  )
+}
+
+export function DraftRecovery({ state: s }: { state: BuilderState }) {
+  const pending = s.effects.open.length
+  const wasPending = useRef(pending)
+  useLayoutEffect(() => {
+    const focused = document.activeElement
+    if (pending && !wasPending.current && focused?.id === "draft-answer") {
+      document.getElementById("check-" + s.effects.open[0].intent.input.id)?.focus()
+    }
+    wasPending.current = pending
+  }, [pending, s.effects.open])
+  return (
+    <div className="empty:hidden">
+      {s.effects.open.map((record) => (
+        <div
+          id={"save-" + record.intent.input.id}
+          tabIndex={-1}
+          key={record.intent.input.id}
+          className="grid gap-2 mb-4 rounded-control border border-warning/40 bg-warning/5 p-3 text-sm wrap-anywhere"
+        >
+          <h2 className="text-warning">
+            {record.conflict ? "Revision conflict" : "Save unconfirmed"} ·{" "}
+            {record.intent.input.name}
+          </h2>
+          <p>
+            Draft <code>{record.intent.input.id}</code> · expected revision{" "}
+            {record.intent.input.revision + 1}
+          </p>
+          <p>
+            {formatDecimal(record.intent.input.budget_usd)} USD ·{" "}
+            {formatDecimal(record.intent.input.entry_usd)} USD per entry ·{" "}
+            {exitLabel(record.intent.input)}
+          </p>
+          <WalletReference address={record.intent.input.address} wallets={s.identities} />
+          <div className="flex flex-wrap gap-2 items-center">
+            <Button
+              id={"check-" + record.intent.input.id}
+              type="button"
+              aria-disabled={s.busy}
+              aria-describedby={"save-message-" + record.intent.input.id}
+              onClick={() => {
+                if (!s.busy) s.effects.recheck(record)
+              }}
+            >
+              Check saved draft
+            </Button>
+            {s.effects.eligible(record) && (
+              <Button
+                variant="outline"
+                disabled={s.busy}
+                onClick={() => {
+                  s.effects.retry(record)
+                }}
+              >
+                Retry same draft
+              </Button>
+            )}
+          </div>
+          <p role="status" id={"save-message-" + record.intent.input.id}>
+            {record.message}
+          </p>
+        </div>
+      ))}
+    </div>
   )
 }

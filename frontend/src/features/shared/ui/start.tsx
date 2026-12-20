@@ -186,14 +186,14 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
           <Field>
             <FieldLabel stacked>
               Shared cash · USD
-              <Input inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} />
+              <Input value={cash} onDecimalChange={setCash} />
             </FieldLabel>
           </Field>
           {forward && (
             <Field>
               <FieldLabel stacked>
                 Per outcome · USD
-                <Input inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value)} />
+                <Input value={cap} onDecimalChange={setCap} />
               </FieldLabel>
             </Field>
           )}
@@ -269,10 +269,9 @@ export function Start({ s, open }: { s: StartState; open: (id: string) => void }
                   <FieldLabel stacked>
                     Member {i + 1} weight · %
                     <Input
-                      inputMode="decimal"
                       value={w}
-                      onChange={(e) =>
-                        setWeights(weights.map((n, j) => (j === i ? e.target.value : n)))
+                      onDecimalChange={(value) =>
+                        setWeights(weights.map((n, j) => (j === i ? value : n)))
                       }
                     />
                   </FieldLabel>

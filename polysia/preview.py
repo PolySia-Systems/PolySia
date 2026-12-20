@@ -59,7 +59,7 @@ def save_reference(review):
 
 
 def example_decision(plan, row, buy, price, price_issue):
-    """First 11-share opportunity in a fresh modeled account. No market lookup."""
+    """First opportunity for this buy in a fresh modeled account. No market lookup."""
     from decimal import Decimal as D
     from polysia import strategy_policy as policy
     rules = plan.get("rules",{})
@@ -72,24 +72,27 @@ def example_decision(plan, row, buy, price, price_issue):
             if value!=level:
                 raise ValueError("An exact illustration requires a finite per-share basis")
             levels[name] = format(value,"f")
-    def answer(status,reason,debit):
-        return dict(status=status,reason=reason,debit=debit,source_ms=when,dispatch_ms=when,
+    def answer(status,reason,debit,cause=None):
+        return dict(status=status,cause=cause,reason=reason,debit=debit,source_ms=when,dispatch_ms=when,
                     stop_bid=levels.get("stop_loss"),profit_bid=levels.get("take_profit"))
-    def skip(reason):
-        return answer("skip",reason,"0")
+    def skip(reason,cause="rule"):
+        return answer("skip",reason,"0",cause)
 
     # A decisive price or size cannot be repaired by an unknown tag or clock.
     entry_issue = policy.entry_issue({key:rules[key] for key in ("price_min","price_max","source_min_usd")
                                       if key in rules},buy,when,when)
     if entry_issue:
         if entry_issue=="leader price outside inclusive entry band":
-            return skip(f"Trader price {price} exceeds {rules['price_max']} USD/share" if
-                        price>D(rules.get("price_max","1")) else f"Trader price {price} below {rules['price_min']} USD/share")
+            if price > D(rules.get("price_max","1")):
+                return skip(f"Trader price {price} exceeds {rules['price_max']} USD/share","above_limit")
+            return skip(f"Trader price {price} below {rules['price_min']} USD/share","below_limit")
         return skip(entry_issue)
     if price_issue:
         return skip(price_issue)
     if row["skip"]:
-        return skip(row["skip"])
+        cause = {"rounded size below market minimum": "below_minimum",
+                 "target exceeds all-in entry ceiling": "entry_cap"}.get(row["skip"],"rule")
+        return skip(row["skip"],cause)
     # The illustrative clock is verified, the example has no provider market mapping.
     scope = {"tags","conditions","outcomes","exclude_tags","exclude_conditions","exclude_outcomes"}
     missing = "No verified market or tag mapping for this example" if scope.intersection(rules) else None
@@ -136,17 +139,18 @@ def illustrate(plan):
     for amount in ("9",shares):
         target, debit, reason = pricing.entry_target(
             plan["sizing"], D(plan["entry_usd"]), basis, minimum, amount, D(plan["budget_usd"]))
-        rows.append(dict(leader_shares=amount, leader_gross=str(D(amount) * price),
+        row = dict(leader_shares=amount, leader_gross=str(D(amount) * price),
                          target=format(target, "f"), fee=format(pricing.fee(target * basis), "f"),
-                         target_cost=format(debit,"f"), debit="0" if reason else format(debit,"f"), skip=reason))
+                         target_cost=format(debit,"f"), debit="0" if reason else format(debit,"f"), skip=reason)
+        row["decision"] = example_decision(plan,row,dict(buy,shares=amount),price,issue)
+        rows.append(row)
 
     def label(offset):
         return (start + timedelta(microseconds=int(offset*10))).isoformat()
 
     spans = [dict(start=label(left), end=label(right), seconds=format((right-left)/100000, "f"))
              for left, right in intervals(plan.get("rules", {}), 300000)]
-    return dict(plan=plan, price=str(price), limit=str(limit) if limit is not None else None, minimum=str(minimum), examples=tuple(rows), windows=spans,
-                decision=example_decision(plan,rows[1],buy,price,issue))
+    return dict(plan=plan, price=str(price), limit=str(limit) if limit is not None else None, minimum=str(minimum), examples=tuple(rows), windows=spans)
 
 
 def with_preview(draft):

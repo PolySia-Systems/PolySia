@@ -1,4 +1,3 @@
-import { ExampleDecision } from "./copy-size"
 import { RangeSlider } from "@/components/ui/slider"
 import { intervalTime, observationTime, utc } from "@/platform/format/time"
 import { Button } from "@/components/ui/button"
@@ -203,9 +202,11 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
           return (
             <InputField
               key={key}
+              id={"rule-" + key}
               label={label ?? numeric[key]}
               issue={s.issues[key]}
-              inputMode={count ? "numeric" : "decimal"}
+              inputMode={count ? "numeric" : undefined}
+              onDecimalChange={count ? undefined : (value) => change({ [key]: value || undefined })}
               value={r?.[key] ?? ""}
               placeholder={definition.default}
               title={definition.unit + " · " + definition.timing}
@@ -226,7 +227,7 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
   }
   return (
     <Collapsible open={s.rulesOpen} onOpenChange={s.editRules}>
-      <CollapsibleTrigger>Entry rules and protection</CollapsibleTrigger>
+      <CollapsibleTrigger>Advanced · Entry rules and protection</CollapsibleTrigger>
       {!s.validRules && (
         <p className="text-sm text-destructive">
           Check the entry rules before preview.{" "}
@@ -393,12 +394,11 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                           containerClass="flex-1 min-w-24"
                           label={k === "lower" ? "From %" : "Until %"}
                           issue={s.ranges?.[i][k]}
-                          inputMode="decimal"
                           value={row[k]}
-                          onChange={(e) =>
+                          onDecimalChange={(value) =>
                             change({
                               windows: r.windows?.map((w, n) =>
-                                n === i ? { ...w, [k]: e.target.value } : w
+                                n === i ? { ...w, [k]: value } : w
                               ),
                             })
                           }
@@ -432,7 +432,6 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                   Add percentage range
                 </Button>
                 {!s.reviewing && <WindowExample state={s} />}
-                <ExampleDecision state={s} />
                 <div className="flex flex-wrap gap-2 @min-[57rem]/workbench:hidden">
                   <Button
                     type="button"
@@ -460,7 +459,7 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                   {fields(duration)}
                 </CollapsibleContent>
               </Collapsible>
-              <Collapsible>
+              <Collapsible open={s.pricesOpen} onOpenChange={s.setPricesOpen}>
                 <CollapsibleTrigger>Which buys to copy</CollapsibleTrigger>
                 <CollapsibleContent className="grid gap-3 pt-2">
                   <ChoiceMenu
@@ -508,16 +507,19 @@ export function StrategyRules({ state: s }: { state: BuilderState }) {
                       aria-label="Illustrative exit levels"
                     >
                       <strong>Bid triggers · 11-share example</strong>
-                      {s.example.data?.decision.stop_bid || s.example.data?.decision.profit_bid ? (
+                      {s.example.data?.examples[1].decision.stop_bid ||
+                      s.example.data?.examples[1].decision.profit_bid ? (
                         <>
-                          {s.example.data.decision.stop_bid && (
+                          {s.example.data.examples[1].decision.stop_bid && (
                             <p>
-                              Stop loss at or below {s.example.data.decision.stop_bid} USD/share
+                              Stop loss at or below {s.example.data.examples[1].decision.stop_bid}{" "}
+                              USD/share
                             </p>
                           )}
-                          {s.example.data.decision.profit_bid && (
+                          {s.example.data.examples[1].decision.profit_bid && (
                             <p>
-                              Take profit at or above {s.example.data.decision.profit_bid} USD/share
+                              Take profit at or above{" "}
+                              {s.example.data.examples[1].decision.profit_bid} USD/share
                             </p>
                           )}
                           <p className="text-caption text-muted-foreground">

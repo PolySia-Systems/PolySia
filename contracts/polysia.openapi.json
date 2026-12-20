@@ -3273,6 +3273,11 @@
       "EntryExample": {
         "additionalProperties": false,
         "properties": {
+          "address": {
+            "pattern": "^0x[0-9a-fA-F]{40}$",
+            "title": "Address",
+            "type": "string"
+          },
           "budget_usd": {
             "pattern": "^[0-9]{1,7}(?:\\.[0-9]{1,2})?$",
             "title": "Budget Usd",
@@ -3301,6 +3306,11 @@
               "unit": "USD per entry including costs"
             }
           },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
           "policy": {
             "enum": [
               "hold_to_resolution",
@@ -3317,6 +3327,12 @@
               "timing": "New runs only. Existing runs keep their reviewed terms.",
               "unit": "base exit"
             }
+          },
+          "revision": {
+            "exclusiveMaximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
           },
           "rules": {
             "$ref": "#/components/schemas/CopyRules",
@@ -3355,9 +3371,6 @@
       "EntryIllustration": {
         "additionalProperties": false,
         "properties": {
-          "decision": {
-            "$ref": "#/components/schemas/ExampleDecision"
-          },
           "examples": {
             "maxItems": 2,
             "minItems": 2,
@@ -3403,7 +3416,6 @@
           }
         },
         "required": [
-          "decision",
           "windows",
           "plan",
           "price",
@@ -3506,6 +3518,24 @@
       "ExampleDecision": {
         "additionalProperties": false,
         "properties": {
+          "cause": {
+            "anyOf": [
+              {
+                "enum": [
+                  "above_limit",
+                  "below_limit",
+                  "below_minimum",
+                  "entry_cap",
+                  "rule"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cause"
+          },
           "debit": {
             "anyOf": [
               {
@@ -3565,6 +3595,7 @@
           "stop_bid",
           "profit_bid",
           "status",
+          "cause",
           "debit",
           "reason",
           "source_ms",
@@ -10355,6 +10386,9 @@
             "title": "Debit",
             "type": "string"
           },
+          "decision": {
+            "$ref": "#/components/schemas/ExampleDecision"
+          },
           "fee": {
             "title": "Fee",
             "type": "string"
@@ -10393,6 +10427,7 @@
           }
         },
         "required": [
+          "decision",
           "leader_shares",
           "leader_gross",
           "target",
@@ -15505,18 +15540,19 @@
     "independent_fee_model": "assumed 1% of gross notional in simulated USD, rounded up to 0.000001",
     "independent_settlement_model": "modeled cash return after 60 seconds",
     "initial_example": {
-      "decision": {
-        "debit": "4.999500",
-        "dispatch_ms": 1797315240000,
-        "profit_bid": null,
-        "reason": "First eligible buy in an empty account",
-        "source_ms": 1797315240000,
-        "status": "copy",
-        "stop_bid": null
-      },
       "examples": [
         {
           "debit": "4.999500",
+          "decision": {
+            "cause": null,
+            "debit": "4.999500",
+            "dispatch_ms": 1797315240000,
+            "profit_bid": null,
+            "reason": "First eligible buy in an empty account",
+            "source_ms": 1797315240000,
+            "status": "copy",
+            "stop_bid": null
+          },
           "fee": "0.049500",
           "leader_gross": "4.50",
           "leader_shares": "9",
@@ -15526,6 +15562,16 @@
         },
         {
           "debit": "4.999500",
+          "decision": {
+            "cause": null,
+            "debit": "4.999500",
+            "dispatch_ms": 1797315240000,
+            "profit_bid": null,
+            "reason": "First eligible buy in an empty account",
+            "source_ms": 1797315240000,
+            "status": "copy",
+            "stop_bid": null
+          },
           "fee": "0.049500",
           "leader_gross": "5.50",
           "leader_shares": "11",

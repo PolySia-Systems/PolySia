@@ -83,7 +83,7 @@ export function useDraftSave(
         }
       }
       const prefix = conflict ? "Revision conflict. " : "Save reply unverified. "
-      pending(prefix + "Checking this draft ID…")
+      pending("Checking saved draft…")
       try {
         const snapshot = await readBack(client)
         const value = snapshot.drafts.find((d) => d.id === id)

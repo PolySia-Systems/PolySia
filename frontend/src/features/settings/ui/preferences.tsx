@@ -91,19 +91,17 @@ export function Preferences({
               label="Budget · USD"
               id="default-budget"
               disabled={disabled}
-              inputMode="decimal"
               value={p.budget_usd}
               issue={s.amounts.budget}
-              onChange={(e) => s.update({ budget_usd: e.target.value })}
+              onDecimalChange={(budget_usd) => s.update({ budget_usd })}
             />
             <InputField
               label="Per entry · USD"
               id="default-entry"
               disabled={disabled}
-              inputMode="decimal"
               value={p.entry_usd}
               issue={s.amounts.entry}
-              onChange={(e) => s.update({ entry_usd: e.target.value })}
+              onDecimalChange={(entry_usd) => s.update({ entry_usd })}
             />
           </div>
           <Field>

@@ -81,9 +81,16 @@ export default function Builder({
         )}
         {state.effects.open.map(({ intent }) => (
           <WorkspaceNotice key={intent.input.id}>
-            <Alert>
-              Builder has a pending save · {intent.input.id} · revision {intent.input.revision + 1}
-              <Button onClick={() => inspect("save-" + intent.input.id)}>Review draft save</Button>
+            <Alert role="group" className="gap-1 px-3 py-2 mb-2">
+              <div className="flex-1 min-w-[min(100%,13rem)]">
+                <strong>Save unconfirmed · {intent.input.name}</strong>
+                <p className="text-caption">
+                  Draft {intent.input.id} · revision {intent.input.revision + 1}
+                </p>
+              </div>
+              <Button variant="outline" onClick={() => inspect("check-" + intent.input.id)}>
+                Review draft save
+              </Button>
             </Alert>
           </WorkspaceNotice>
         ))}
@@ -303,7 +310,9 @@ export default function Builder({
           </ItemGroup>
         </Card>
         <section className="min-w-0 text-sm">
-          <h2 className="mb-3">Saved Predictions wallets</h2>
+          <h2 className="mb-3" id="saved-wallets" tabIndex={-1}>
+            Saved Predictions wallets
+          </h2>
           {state.wallets
             .filter((w) => w.visible)
             .map((w) => (

@@ -164,29 +164,42 @@ export async function example(
   const basis = exact(data.limit ?? data.price)
   if (
     !identical(data.plan, plan) ||
-    !data.decision.reason.trim() ||
-    !Number.isSafeInteger(data.decision.source_ms) ||
-    !Number.isSafeInteger(data.decision.dispatch_ms) ||
-    data.decision.source_ms > data.decision.dispatch_ms ||
-    (data.decision.status === "copy"
-      ? data.examples[1].skip !== null || data.decision.debit !== data.examples[1].debit
-      : data.decision.status === "skip"
-        ? data.decision.debit !== "0"
-        : data.decision.debit !== null) ||
     price <= 0n ||
     price >= unit ||
     basis < price ||
     basis >= unit ||
-    (data.limit === null && data.decision.status !== "skip") ||
     exact(data.minimum) <= 0n ||
     exact(data.examples[0].leader_shares) >= exact(data.examples[1].leader_shares) ||
     exact(data.examples[0].target) > exact(data.examples[1].target) ||
-    data.examples.some((row) => {
+    data.examples.some((row, index) => {
+      const { decision } = row
+      const reference = initialExample.examples[index]
+      const above = !!plan.rules?.price_max && price > exact(plan.rules.price_max)
+      const below = !!plan.rules?.price_min && price < exact(plan.rules.price_min)
       const leader = exact(row.leader_shares)
       const size = exact(row.target)
       const gross = (size * basis) / unit
       const charge = exact(row.fee)
       return (
+        row.leader_shares !== reference.leader_shares ||
+        price !== exact(initialExample.price) ||
+        exact(data.minimum) !== exact(initialExample.minimum) ||
+        !decision.reason.trim() ||
+        decision.source_ms !== reference.decision.source_ms ||
+        decision.dispatch_ms !== reference.decision.dispatch_ms ||
+        (decision.cause === "above_limit") !== above ||
+        (decision.cause === "below_limit") !== below ||
+        (decision.cause === "below_minimum" && size >= exact(data.minimum)) ||
+        (decision.cause === "entry_cap" && row.skip !== "target exceeds all-in entry ceiling") ||
+        (decision.status === "skip") !== (decision.cause !== null) ||
+        (decision.status === "copy"
+          ? decision.debit !== row.debit
+          : decision.status === "skip"
+            ? decision.debit !== "0"
+            : decision.debit !== null) ||
+        ((data.limit === null || row.skip !== null) && decision.status !== "skip") ||
+        (plan.sizing.mode === "percentage" &&
+          (leader * exact(plan.sizing.percent)) / unit / unit !== size / (unit / 100n)) ||
         leader <= 0n ||
         exact(row.leader_gross) * unit !== price * leader ||
         (plan.sizing.mode === "mirror" && size !== leader) ||

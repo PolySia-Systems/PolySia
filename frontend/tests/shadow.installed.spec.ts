@@ -508,7 +508,7 @@ test("a restored snapshot without the linked run cannot turn a review into a new
   await expect(button("Save inactive draft")).toBeDisabled()
   await expect(page.getByText(/Closing this tab loses unsaved edits/)).toBeVisible()
   await expect(button("Retry same draft")).toHaveCount(0)
-  await expect(button("Check this draft")).toBeEnabled()
+  await expect(button("Check saved draft")).toBeEnabled()
   const recovery = page.getByRole("link", { name: "open Builder in a fresh tab" })
   await expect(recovery).toBeFocused()
   await expect(recovery).toBeInViewport()
@@ -3215,7 +3215,12 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
     await expect(waiting).toBeVisible()
     await expect(box).not.toContainText("USD fee")
     await expect(box).not.toContainText("Size fits")
-    const holding = page.getByRole("combobox", { name: "Holding policy" })
+    // Keep an adjacent real action under the pointer throughout the reply.
+    // The holding policy now follows the amount fields on narrow hosts.
+    const holding =
+      width === 390
+        ? box.getByRole("button", { name: "9 shares", exact: true })
+        : page.getByRole("combobox", { name: "Holding policy" })
     const underPointer = (before?: number[]) =>
       holding.evaluate((el, prior) => {
         const r = el.getBoundingClientRect()
@@ -3247,7 +3252,7 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
     const valid = async () =>
       rows.evaluateAll((items) => {
         const expected = [
-          ["9 shares", "4.50 USD", "4.50 shares", "Size fails", "0 USD", "Below 5 shares"],
+          ["9 shares", "4.50 USD", "4.50 shares", "Size fails", "0 USD", "0.022500 USD fee"],
           ["11 shares", "5.50 USD", "5.50 shares", "Size fits", "2.777500 USD", "0.027500 USD fee"],
         ]
         return (
@@ -3305,7 +3310,7 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
       ["0", "2.777500"],
     ]) {
       const swap = async () =>
-        box.evaluate(
+        box.getByRole("table").evaluate(
           (el, [a, b]) => {
             const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
             const pair = new Map<string, Node>()
@@ -3325,7 +3330,15 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
     await box.getByRole("button", { name: "Cost details" }).click()
     await expect(box).toContainText("2.272500 USD")
     await box.getByRole("button", { name: "Cost details" }).click()
-    await choice.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 98))
+    await choice.evaluate((el) => {
+      const row = document.querySelector(
+        '[aria-label="Illustrative Shadow buys"] tbody tr:last-child'
+      )!
+      window.scrollBy(
+        0,
+        Math.min(row.getBoundingClientRect().top, el.getBoundingClientRect().top) - 98
+      )
+    })
     await expect(rows.last()).toBeInViewport({ ratio: 1 })
     await expect(choice).toBeInViewport({ ratio: 1 })
     if (width === 390) {
@@ -3350,7 +3363,9 @@ test("copy size explains two buys and Live review leaves the linked Shadow uncha
     await expect(box).toContainText("6.61 shares")
     await choice.click()
     await page.getByRole("option", { name: "1:1 share target" }).click()
-    await expect(rows.last()).toContainText("Over per-buy limit")
+    await expect(box.getByRole("region", { name: "Strategy example" })).toContainText(
+      "Over per-buy limit"
+    )
     await expect(rows.last()).toContainText("0 USD")
     await expect(rows.last()).not.toContainText("5.555000 USD")
     await box.getByRole("button", { name: "Cost details" }).click()
@@ -3495,7 +3510,7 @@ test("a named outcome keeps one edited draft and the current server verdict thro
     )
       return route.continue()
     const response = await route.fetch()
-    expect((await response.json()).decision.status).toBe("copy")
+    expect((await response.json()).examples[1].decision.status).toBe("copy")
     started.resolve()
     await release.promise
     try {
@@ -3514,7 +3529,7 @@ test("a named outcome keeps one edited draft and the current server verdict thro
   await name.fill("Morning trades")
   await page.locator("#entry").fill("5.00")
   await page.locator("#budget").fill("50.00")
-  await button("Entry rules and protection").click()
+  await button("Advanced · Entry rules and protection").click()
   await button("Customize this draft").click()
   await button("Which buys to copy").click()
   const cap = page.getByLabel("Maximum · USD/share", { exact: true })
@@ -3534,7 +3549,7 @@ test("a named outcome keeps one edited draft and the current server verdict thro
   await page.locator("#entry").fill("5.60")
   await size("1:1 share target")
   await expect(rows).toHaveText([/Size fits.*4[.]726800 USD/s, /Size fails.*0 USD/s])
-  await expect(verdict).toContainText("Would skip")
+  await expect(verdict).toContainText("Skip")
   await expect(verdict).toContainText("0 USD debit")
   await button("Cost details").click()
   await expect(costs).toContainText("Hypothetical cost 5.777200 USD")
@@ -3545,7 +3560,7 @@ test("a named outcome keeps one edited draft and the current server verdict thro
   await page.locator("#entry").fill("2.55")
   await size("Market minimum")
   await expect(rows).toHaveText([/Size fails.*0 USD/s, /Size fails.*0 USD/s])
-  await expect(verdict).toContainText("Would skip")
+  await expect(verdict).toContainText("Skip")
   await slip.fill("")
   await against.fill("")
   await expect(verdict).toContainText("2.525000 USD debit")
@@ -3554,7 +3569,7 @@ test("a named outcome keeps one edited draft and the current server verdict thro
   await cap.fill("0.40")
   await expect(verdict).toContainText("Trader price 0.50 exceeds 0.40")
   await expect(verdict).toContainText("0 USD debit")
-  await expect(verdict).toContainText("Would skip")
+  await expect(verdict).toContainText("Skip")
   await cap.fill("0.50")
   await expect(verdict).toContainText("Would copy")
   await button("Reduce exposure").click()
@@ -3579,7 +3594,7 @@ test("a named outcome keeps one edited draft and the current server verdict thro
   await started.promise
   try {
     await cap.fill("0.40")
-    await expect(verdict).toContainText("Would skip")
+    await expect(verdict).toContainText("Skip")
   } finally {
     release.resolve()
   }
@@ -3624,7 +3639,7 @@ test("a named outcome keeps one edited draft and the current server verdict thro
   await lower.fill("80.000001")
   await expect(time).toContainText("09:44:00.000003")
   await expect(time).toContainText("06:14:00.000003")
-  await expect(verdict).toContainText("Would skip")
+  await expect(verdict).toContainText("Skip")
   await lower.fill("80")
   await expect(verdict).toContainText("Cannot verify")
   await button("Preview draft").click()
@@ -3700,7 +3715,7 @@ test("the same draft retains its exact timing, evidence and focused input", asyn
   await page.getByLabel("Share %").fill("0")
   await expect(page.getByLabel("Share %")).toHaveAccessibleDescription(/choose 1:1/)
   await page.getByLabel("Share %").fill("50")
-  const rules = button("Entry rules and protection")
+  const rules = button("Advanced · Entry rules and protection")
   await rules.click()
   await button("Customize this draft").click()
   const example = page.getByRole("region", { name: "Timing example" })
@@ -3841,7 +3856,7 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
     await page.locator("#entry").fill("5")
     await choose("Copy size", mode)
     if (mode === cases[0][0]) await choose("Holding policy", "Exit on a later sale")
-    await button("Entry rules and protection").click()
+    await button("Advanced · Entry rules and protection").click()
     await button("Customize this draft").click()
     const reopen = mode === "1:1 share target"
     if (reopen) {
@@ -3868,7 +3883,7 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
     await page.reload()
     await row(key).getByText("Reopen").click()
     await expect(page.getByRole("combobox", { name: "Copy size" })).toContainText(mode)
-    await page.getByRole("button", { name: /^Entry rules and protection/ }).click()
+    await page.getByRole("button", { name: /^Advanced · Entry rules and protection/ }).click()
     await expect(page.getByLabel("From %")).toHaveValue("80")
     await button("Preview draft").click()
     await expect(page.getByText("From saved revision 1")).toBeVisible()
@@ -4019,7 +4034,9 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
       )
       const current = await read()
       expect(current.shared_account_id).toBe(id)
-      const matches = current.state.journal.filter((row: { kind: string }) => row.kind === "matched")
+      const matches = current.state.journal.filter(
+        (row: { kind: string }) => row.kind === "matched"
+      )
       expect(matches).toMatchObject([
         { order: { side: "BUY" }, result: { fills: [{ size: "9.00" }] } },
         { order: { side: "SELL" }, result: { fills: [{ size: "9.00" }] } },
@@ -4280,7 +4297,7 @@ test("Live review keeps the selected wallet through a competing edit and a missi
   await draft(other, 0).getByRole("button", { name: "Reopen" }).click()
   await other.getByLabel("Draft name").fill("Revised Partner")
   const changeSale = async (label: string, customize = false) => {
-    const rules = other.getByRole("button", { name: /^Entry rules and protection/ })
+    const rules = other.getByRole("button", { name: /^Advanced · Entry rules and protection/ })
     await rules.click()
     if (customize) await other.getByRole("button", { name: "Customize this draft" }).click()
     await other.getByRole("button", { name: "Reduce exposure" }).click()

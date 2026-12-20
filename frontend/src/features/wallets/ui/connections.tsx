@@ -144,7 +144,9 @@ function Permission({
   )
 }
 
-function Cash({ facts: { cash, held, past, waiting, checking, reading } }: { facts: Facts }) {
+function Cash({ facts, exercise }: { facts: Facts; exercise: boolean }) {
+  const { cash, held, past, waiting, checking, reading } = facts
+  const buys = cash?.orders?.filter((order) => order.side === "BUY").length
   const available = cash?.available
   const digits = formatDecimal(available ?? null).length
   const large =
@@ -205,13 +207,18 @@ function Cash({ facts: { cash, held, past, waiting, checking, reading } }: { fac
           </div>
         </dl>
       )}
+      <p className="font-medium">
+        {!exercise && <span>New buys disabled. </span>}
+        {!!buys && (
+          <span className="text-warning">
+            {buys} open {buys === 1 ? "buy" : "buys"} may still fill.
+          </span>
+        )}
+      </p>
       {(missing || historyMissing || positionsMissing) && (
-        <Alert
-          role="status"
-          className="mt-2 mb-0 items-start flex-nowrap p-3 gap-2 @max-[16rem]:flex-col"
-        >
+        <Alert role="group" className="mt-1 mb-0 items-center flex-wrap px-3 py-2 gap-2">
           <CircleAlert aria-hidden />
-          <div className="grid gap-1">
+          <div role="status" className="grid gap-1 flex-1 min-w-[min(100%,8rem)]">
             <strong>{missing ? "Available cash unknown" : "Equity unknown"}</strong>
             {missing && (
               <p>
@@ -220,10 +227,19 @@ function Cash({ facts: { cash, held, past, waiting, checking, reading } }: { fac
               </p>
             )}
             {positionsMissing && <p>Positions unknown.</p>}
-            {historyMissing && (
-              <p>History missing. {missing && "Equity unknown. "}We’ll retry automatically.</p>
-            )}
+            {historyMissing && <p>History missing. {missing && "Equity unknown."}</p>}
           </div>
+          {historyMissing && (
+            <Button
+              variant="outline"
+              type="button"
+              disabled={facts.refreshingHistory}
+              focusableWhenDisabled
+              onClick={() => facts.retryHistory()}
+            >
+              {facts.refreshingHistory ? "Checking history…" : "Retry history"}
+            </Button>
+          )}
         </Alert>
       )}
       {checking ? (
@@ -254,7 +270,7 @@ function Account({
     <div className="grid @min-[56rem]:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
       <div className="grid content-start gap-1.5 min-w-0 p-4 @min-[42rem]:px-7 @min-[42rem]:py-5">
         {show ? (
-          <Cash facts={facts} />
+          <Cash facts={facts} exercise={exercise} />
         ) : busy ? (
           <Skeleton className="h-12" />
         ) : row.paused ? (

@@ -159,6 +159,8 @@ export function useAccount(
     waiting: funds.isPending,
     reading: positions.isPending,
     checking: history.isPending,
+    refreshingHistory: history.isFetching,
+    retryHistory: () => enabled && !blocked && history.refetch({ cancelRefetch: false }),
   }
 }
 export function useAccountPage<T>(items: T[]) {
