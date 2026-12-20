@@ -187,16 +187,22 @@ export async function example(
         !decision.reason.trim() ||
         decision.source_ms !== reference.decision.source_ms ||
         decision.dispatch_ms !== reference.decision.dispatch_ms ||
-        (decision.cause === "above_limit") !== above ||
-        (decision.cause === "below_limit") !== below ||
+        // A refusal may precede another binding restriction. Verify its
+        // basis without choosing which of two rules the server should report.
+        (decision.cause === "above_limit" && !above) ||
+        (decision.cause === "below_limit" && !below) ||
         (decision.cause === "below_minimum" && size >= exact(data.minimum)) ||
         (decision.cause === "entry_cap" && row.skip !== "target exceeds all-in entry ceiling") ||
-        (decision.status === "skip") !== (decision.cause !== null) ||
-        (decision.status === "copy"
-          ? decision.debit !== row.debit
-          : decision.status === "skip"
-            ? decision.debit !== "0"
-            : decision.debit !== null) ||
+        (decision.cause === "source_floor" &&
+          exact(row.leader_gross) >= exact(plan.rules?.source_min_usd ?? "0")) ||
+        (decision.cause === "order_floor" &&
+          exact(row.target_cost) >= exact(plan.rules?.order_min_usd ?? "0")) ||
+        (decision.status === "copy" &&
+          (above ||
+            below ||
+            decision.debit !== row.debit ||
+            exact(row.leader_gross) < exact(plan.rules?.source_min_usd ?? "0") ||
+            exact(row.target_cost) < exact(plan.rules?.order_min_usd ?? "0"))) ||
         ((data.limit === null || row.skip !== null) && decision.status !== "skip") ||
         (plan.sizing.mode === "percentage" &&
           (leader * exact(plan.sizing.percent)) / unit / unit !== size / (unit / 100n)) ||

@@ -421,19 +421,36 @@ class ReviewRules(Strict):
     sale_limits: dict[str, int | str] | None
 
 
-class ExampleDecision(Strict):
+class ExampleEvidence(Strict):
     stop_bid: str | None
     profit_bid: str | None
-    status: Literal["copy","skip","unknown"]
-    cause: Literal["above_limit","below_limit","below_minimum","entry_cap","rule"] | None
-    debit: str | None
-    reason: str
     source_ms: int
     dispatch_ms: int
 
 
+class ExampleCopy(ExampleEvidence):
+    status: Literal["copy"]
+    cause: None
+    debit: str
+    reason: Literal["First eligible buy in an empty account"]
+
+
+class ExampleSkip(ExampleEvidence):
+    status: Literal["skip"]
+    cause: Literal["above_limit","below_limit","below_minimum","entry_cap","source_floor","order_floor","rule"]
+    debit: Literal["0"]
+    reason: str
+
+
+class ExampleUnknown(ExampleEvidence):
+    status: Literal["unknown"]
+    cause: None
+    debit: None
+    reason: str
+
+
 class WorkedEntry(Strict):
-    decision: ExampleDecision
+    decision: ExampleCopy | ExampleSkip | ExampleUnknown
     leader_shares: str
     leader_gross: str
     target: str

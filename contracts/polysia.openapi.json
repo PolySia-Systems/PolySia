@@ -3515,28 +3515,22 @@
         "title": "EventExposure",
         "type": "object"
       },
-      "ExampleDecision": {
+      "ExampleCopy": {
         "additionalProperties": false,
         "properties": {
           "cause": {
-            "anyOf": [
-              {
-                "enum": [
-                  "above_limit",
-                  "below_limit",
-                  "below_minimum",
-                  "entry_cap",
-                  "rule"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cause"
+            "title": "Cause",
+            "type": "null"
           },
           "debit": {
+            "title": "Debit",
+            "type": "string"
+          },
+          "dispatch_ms": {
+            "title": "Dispatch Ms",
+            "type": "integer"
+          },
+          "profit_bid": {
             "anyOf": [
               {
                 "type": "string"
@@ -3545,7 +3539,67 @@
                 "type": "null"
               }
             ],
-            "title": "Debit"
+            "title": "Profit Bid"
+          },
+          "reason": {
+            "const": "First eligible buy in an empty account",
+            "title": "Reason",
+            "type": "string"
+          },
+          "source_ms": {
+            "title": "Source Ms",
+            "type": "integer"
+          },
+          "status": {
+            "const": "copy",
+            "title": "Status",
+            "type": "string"
+          },
+          "stop_bid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Bid"
+          }
+        },
+        "required": [
+          "stop_bid",
+          "profit_bid",
+          "source_ms",
+          "dispatch_ms",
+          "status",
+          "cause",
+          "debit",
+          "reason"
+        ],
+        "title": "ExampleCopy",
+        "type": "object"
+      },
+      "ExampleSkip": {
+        "additionalProperties": false,
+        "properties": {
+          "cause": {
+            "enum": [
+              "above_limit",
+              "below_limit",
+              "below_minimum",
+              "entry_cap",
+              "source_floor",
+              "order_floor",
+              "rule"
+            ],
+            "title": "Cause",
+            "type": "string"
+          },
+          "debit": {
+            "const": "0",
+            "title": "Debit",
+            "type": "string"
           },
           "dispatch_ms": {
             "title": "Dispatch Ms",
@@ -3571,11 +3625,7 @@
             "type": "integer"
           },
           "status": {
-            "enum": [
-              "copy",
-              "skip",
-              "unknown"
-            ],
+            "const": "skip",
             "title": "Status",
             "type": "string"
           },
@@ -3594,14 +3644,78 @@
         "required": [
           "stop_bid",
           "profit_bid",
+          "source_ms",
+          "dispatch_ms",
           "status",
           "cause",
           "debit",
-          "reason",
-          "source_ms",
-          "dispatch_ms"
+          "reason"
         ],
-        "title": "ExampleDecision",
+        "title": "ExampleSkip",
+        "type": "object"
+      },
+      "ExampleUnknown": {
+        "additionalProperties": false,
+        "properties": {
+          "cause": {
+            "title": "Cause",
+            "type": "null"
+          },
+          "debit": {
+            "title": "Debit",
+            "type": "null"
+          },
+          "dispatch_ms": {
+            "title": "Dispatch Ms",
+            "type": "integer"
+          },
+          "profit_bid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profit Bid"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "source_ms": {
+            "title": "Source Ms",
+            "type": "integer"
+          },
+          "status": {
+            "const": "unknown",
+            "title": "Status",
+            "type": "string"
+          },
+          "stop_bid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Bid"
+          }
+        },
+        "required": [
+          "stop_bid",
+          "profit_bid",
+          "source_ms",
+          "dispatch_ms",
+          "status",
+          "cause",
+          "debit",
+          "reason"
+        ],
+        "title": "ExampleUnknown",
         "type": "object"
       },
       "ExecutionProgress": {
@@ -10387,7 +10501,18 @@
             "type": "string"
           },
           "decision": {
-            "$ref": "#/components/schemas/ExampleDecision"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExampleCopy"
+              },
+              {
+                "$ref": "#/components/schemas/ExampleSkip"
+              },
+              {
+                "$ref": "#/components/schemas/ExampleUnknown"
+              }
+            ],
+            "title": "Decision"
           },
           "fee": {
             "title": "Fee",

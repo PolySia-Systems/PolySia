@@ -90,7 +90,12 @@ function selectRecords(w: ResearchWorkspace) {
   }
 }
 const fields = ["name", "sizing", "rules", "budget_usd", "entry_usd", "policy", "address"] as const
-export function useBuilder(zone: string, request: Target | undefined, reviewing: boolean) {
+export function useBuilder(
+  zone: string,
+  request: Target | undefined,
+  reviewing: boolean,
+  discover: () => void
+) {
   const records = useQuery({ ...workspaceQuery, select: selectRecords })
   const { preferences, wallets, drafts, links, byAddress, identities, repeated } = records.data!
   const [base, setBase] = useState(() => blank(preferences))
@@ -121,7 +126,13 @@ export function useBuilder(zone: string, request: Target | undefined, reviewing:
   const [selectedBuy, selectBuy] = useState<"9" | "11">("11")
   const [rulesOpen, setRulesOpen] = useState(false)
   const [pricesOpen, setPricesOpen] = useState(false)
-  function correctPrice(key: "price_max" | "price_min") {
+  function correctLimit(
+    key: "entry" | "copy-ratio" | "price_max" | "price_min" | "order_min_usd" | "source_min_usd"
+  ) {
+    if (key === "entry" || key === "copy-ratio") {
+      document.getElementById(key)?.focus()
+      return
+    }
     setRulesOpen(true)
     setPricesOpen(true)
     requestAnimationFrame(() => document.getElementById("rule-" + key)?.focus())
@@ -297,7 +308,8 @@ export function useBuilder(zone: string, request: Target | undefined, reviewing:
     rulesOpen,
     pricesOpen,
     setPricesOpen,
-    correctPrice,
+    correctLimit,
+    discover,
     returnToTiming,
     inspectTiming: (restore: () => void) => setReturn(() => restore),
     editRules,

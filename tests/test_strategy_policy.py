@@ -110,6 +110,16 @@ class Strategy(TestCase):
                                rules=dict(RULE,source_min_usd="5")))["examples"]
         self.assertEqual([(row["leader_gross"],row["target"],row["decision"]["status"]) for row in pair],
                          [("4.50","5.40","skip"),("5.50","6.60","copy")])
+        mixed = illustrate(dict(plan,sizing=dict(mode="percentage",percent="50"),
+                                 rules=dict(RULE,source_min_usd="5.00",price_max="0.40")))
+        self.assertEqual([r["decision"]["cause"] for r in mixed["examples"]], ["source_floor","above_limit"])
+        from polysia.api.models import WorkedEntry
+        blocked = illustrate(dict(plan,sizing=dict(mode="percentage",percent="50"),
+                                   rules=dict(RULE,order_min_usd="3.00")))["examples"][1]
+        self.assertEqual(WorkedEntry(**blocked).decision.cause,"order_floor")
+        with self.assertRaises(ValueError):
+            WorkedEntry(**dict(blocked,decision=dict(blocked["decision"],status="copy",cause=None,
+                                                       debit=blocked["debit"])))
         def spans(*windows, **durations):
             return illustrate(dict(plan,rules=dict(RULE,windows=windows,**durations)))["windows"]
         self.assertEqual(spans(window(80,100)), [dict(start="2026-12-15T06:14:00+00:00",

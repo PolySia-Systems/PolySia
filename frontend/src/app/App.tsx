@@ -265,6 +265,7 @@ export function App() {
                       : "Back to " + origin
                     : "Open Discovery"
                 }
+                discover={previousVisit?.route === home ? back : () => navigate(home)}
                 onReturn={origin ? back : () => navigate(home)}
               />
             </Surface>

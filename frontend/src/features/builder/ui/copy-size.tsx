@@ -86,7 +86,7 @@ export function CopySize({ state: s }: { state: BuilderState }) {
           </span>
         </div>
       )}
-      <FieldDescription>
+      <FieldDescription className="text-pretty">
         {meaning[mode]}
         {(mode === "percentage" || mode === "mirror") &&
           " Supplied Replay only. Public data can miss buys."}
@@ -95,7 +95,17 @@ export function CopySize({ state: s }: { state: BuilderState }) {
   )
 }
 
+const corrections = {
+  entry_cap: ["entry", "Edit per-buy limit"],
+  below_minimum: ["copy-ratio", "Review share percentage"],
+  above_limit: ["price_max", "Edit price ceiling"],
+  below_limit: ["price_min", "Edit price floor"],
+  source_floor: ["source_min_usd", "Edit trader minimum"],
+  order_floor: ["order_min_usd", "Edit order minimum"],
+} as const
 const reasons = {
+  source_floor: "Trader below minimum",
+  order_floor: "Below your order minimum",
   above_limit: "Price above limit",
   below_limit: "Price below limit",
   below_minimum: "Below minimum",
@@ -112,7 +122,9 @@ export function CopyPreview({ state: s }: { state: BuilderState }) {
   const decision = picked?.decision
   const cause = decision?.cause
   const correction =
-    cause === "above_limit" ? "price_max" : cause === "below_limit" ? "price_min" : null
+    cause && cause !== "rule" && (cause !== "below_minimum" || sizing.mode === "percentage")
+      ? corrections[cause]
+      : null
   return (
     <div
       aria-label="Copy size example"
@@ -196,7 +208,7 @@ export function CopyPreview({ state: s }: { state: BuilderState }) {
                         : "Cannot verify"}
                     {cause && cause !== "rule" && <> · {reasons[cause]}</>}
                   </strong>
-                  <strong className="text-2xl @min-[23rem]:text-3xl tracking-tight">
+                  <strong className="text-3xl tracking-tight">
                     {decision.debit === null ? (
                       "Debit unknown"
                     ) : (
@@ -205,7 +217,17 @@ export function CopyPreview({ state: s }: { state: BuilderState }) {
                       </>
                     )}
                   </strong>
-                  <p className="text-caption">{decision.reason}</p>
+                  <p className="text-caption">
+                    {cause === "entry_cap"
+                      ? `With fees, ${picked?.target_cost} USD would exceed your ${plan.entry_usd} USD limit.`
+                      : cause === "below_minimum"
+                        ? `${picked?.target} shares is below the ${data?.minimum}-share minimum.`
+                        : cause === "source_floor"
+                          ? `Trader spent ${picked?.leader_gross} USD. Minimum ${data?.plan.rules?.source_min_usd} USD.`
+                          : cause === "order_floor"
+                            ? `With fees, ${picked?.target_cost} USD is below your ${data?.plan.rules?.order_min_usd} USD minimum.`
+                            : decision.reason}
+                  </p>
                 </>
               ) : (
                 <Skeleton aria-hidden className="w-full h-20" />
@@ -220,33 +242,33 @@ export function CopyPreview({ state: s }: { state: BuilderState }) {
                 type="button"
                 variant="outline"
                 disabled={s.locked}
-                onClick={() => s.correctPrice(correction)}
+                onClick={() => s.correctLimit(correction[0])}
               >
-                Edit price {correction === "price_max" ? "ceiling" : "floor"}
+                {correction[1]}
               </Button>
             )}
           </section>
-          <Table aria-label="Illustrative Shadow buys" className="@max-[20rem]:block">
-            <TableHeader className="@max-[20rem]:sr-only @max-[20rem]:[&_th]:sr-only @max-[20rem]:[&_tr]:sr-only">
+          <Table aria-label="Illustrative Shadow buys" className="@max-[18rem]:block">
+            <TableHeader className="@max-[18rem]:sr-only @max-[18rem]:[&_th]:sr-only @max-[18rem]:[&_tr]:sr-only">
               <TableRow>
                 <TableHead className="ps-0 py-2">Trader</TableHead>
                 <TableHead className="text-end px-1">Your target</TableHead>
                 <TableHead className="pe-0 text-end">Debit · USD</TableHead>
               </TableRow>
             </TableHeader>
-            <TableBody className="@max-[20rem]:block">
+            <TableBody className="@max-[18rem]:block">
               {(result.data?.examples ?? [null, null]).map((row, i) => (
                 <TableRow
                   key={i}
                   data-current={row?.leader_shares === selected}
                   aria-hidden={!row || undefined}
-                  className="@max-[20rem]:grid @max-[20rem]:py-3 @max-[20rem]:gap-y-3"
+                  className="@max-[18rem]:grid @max-[18rem]:py-3 @max-[18rem]:gap-y-3"
                 >
                   <TableHead
                     scope="row"
-                    className="ps-1.5 pe-1 text-foreground @min-[20rem]:py-1.5"
+                    className="ps-1.5 pe-1 text-foreground @min-[18rem]:py-1.5"
                   >
-                    <span className="block text-caption text-muted-foreground @min-[20rem]:hidden">
+                    <span className="block text-caption text-muted-foreground @min-[18rem]:hidden">
                       Trader
                     </span>
                     {row ? (
@@ -263,8 +285,8 @@ export function CopyPreview({ state: s }: { state: BuilderState }) {
                       </div>
                     )}
                   </TableHead>
-                  <TableCell className="text-end px-1 @max-[20rem]:text-start @max-[20rem]:px-0">
-                    <span className="block text-caption text-muted-foreground @min-[20rem]:hidden">
+                  <TableCell className="text-end px-1 @max-[18rem]:text-start @max-[18rem]:px-0">
+                    <span className="block text-caption text-muted-foreground @min-[18rem]:hidden">
                       Your target
                     </span>
                     {row ? (
@@ -274,7 +296,7 @@ export function CopyPreview({ state: s }: { state: BuilderState }) {
                         </span>
                         <span
                           className={
-                            "flex items-center gap-1 justify-end @max-[20rem]:justify-start text-caption font-medium " +
+                            "flex items-center gap-1 justify-end @max-[18rem]:justify-start text-caption font-medium " +
                             (row.skip ? "text-warning" : "text-primary")
                           }
                         >
@@ -288,8 +310,8 @@ export function CopyPreview({ state: s }: { state: BuilderState }) {
                       </div>
                     )}
                   </TableCell>
-                  <TableCell className="text-end pe-1.5 ps-1 @max-[20rem]:text-start @max-[20rem]:ps-0">
-                    <span className="block text-caption text-muted-foreground @min-[20rem]:hidden">
+                  <TableCell className="text-end pe-1.5 ps-1 @max-[18rem]:text-start @max-[18rem]:ps-0">
+                    <span className="block text-caption text-muted-foreground @min-[18rem]:hidden">
                       Debit · USD
                     </span>
                     {row ? (
@@ -321,7 +343,7 @@ export function CopyPreview({ state: s }: { state: BuilderState }) {
           </Table>
           <Collapsible className="border-t">
             <div className="flex items-center flex-wrap justify-between gap-x-2">
-              <p className="text-caption text-muted-foreground flex-1">
+              <p className="text-caption text-muted-foreground flex-1 text-balance">
                 {picked && !picked.skip ? "Simulation · Size fits" : "Simulation"} · Other rules
                 still apply.
               </p>

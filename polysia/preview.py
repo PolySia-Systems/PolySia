@@ -86,6 +86,8 @@ def example_decision(plan, row, buy, price, price_issue):
             if price > D(rules.get("price_max","1")):
                 return skip(f"Trader price {price} exceeds {rules['price_max']} USD/share","above_limit")
             return skip(f"Trader price {price} below {rules['price_min']} USD/share","below_limit")
+        if entry_issue == "leader principal below source minimum":
+            return skip(entry_issue,"source_floor")
         return skip(entry_issue)
     if price_issue:
         return skip(price_issue)
@@ -104,7 +106,7 @@ def example_decision(plan, row, buy, price, price_issue):
     debit = D(row["target_cost"])
     issue = policy.capacity_issue(rules,condition,"1",debit,0,[],spent=D(0))
     if issue:
-        return skip(issue)
+        return skip(issue,"order_floor" if issue == "copy below personal order floor" else "rule")
     issue = policy.protection_issue(rules,debit,D(row["target"]),D("0.01"))
     if issue:
         return skip(issue)

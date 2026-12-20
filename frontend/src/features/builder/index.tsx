@@ -27,6 +27,7 @@ export default function Builder({
   zone,
   returnLabel,
   onReturn,
+  discover,
   openRun,
 }: {
   active: boolean
@@ -36,10 +37,11 @@ export default function Builder({
   zone: string
   returnLabel: string
   onReturn: () => void
+  discover: () => void
   openRun: (id: string) => void
 }) {
   const action = useActivation()
-  const state = useBuilder(zone, picks, !!action.stage)
+  const state = useBuilder(zone, picks, !!action.stage, discover)
   const [expanded, expand] = useState("")
   const review = useRef<HTMLDivElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
@@ -337,9 +339,7 @@ export default function Builder({
               </div>
             ))}
           {!state.wallets.some((w) => w.visible) && (
-            <p className="text-muted-foreground">
-              Save a standing from Discovery to return to a wallet here.
-            </p>
+            <p className="text-muted-foreground">Save a wallet’s ranking in Discovery.</p>
           )}
         </section>
       </Workbench>

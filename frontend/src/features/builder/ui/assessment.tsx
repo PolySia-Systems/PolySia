@@ -61,7 +61,11 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
             <Button
               variant="outline"
               type="button"
-              onClick={() => document.getElementById("saved-wallets")?.focus()}
+              onClick={
+                s.wallets.some((w) => w.visible)
+                  ? () => document.getElementById("saved-wallets")?.focus()
+                  : s.discover
+              }
             >
               Choose wallet
             </Button>
@@ -76,13 +80,22 @@ export function Assessment({ state: s, children }: { state: BuilderState; childr
             <div className="flex items-baseline flex-wrap gap-x-2">
               <strong className="wrap-anywhere">{saved?.name || candidate.name || "Wallet"}</strong>
               <span className="text-caption text-muted-foreground">
-                {!saved
-                  ? "Save standing before saving"
-                  : candidate.stale
-                    ? "Stale observation"
-                    : !candidate.provider_at
-                      ? providerTime(candidate.provider_at, preferences.time_zone)
-                      : "Saved observation"}
+                {!saved ? (
+                  <Button
+                    variant="plain"
+                    size="plain"
+                    className="text-primary text-start whitespace-normal"
+                    onClick={s.discover}
+                  >
+                    Save this wallet’s ranking in Discovery first
+                  </Button>
+                ) : candidate.stale ? (
+                  "Stale observation"
+                ) : !candidate.provider_at ? (
+                  providerTime(candidate.provider_at, preferences.time_zone)
+                ) : (
+                  "Saved observation"
+                )}
               </span>
             </div>
             <div className="@min-[30rem]:row-span-2">

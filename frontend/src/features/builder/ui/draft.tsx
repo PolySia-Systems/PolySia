@@ -215,12 +215,15 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
       )}
       <div ref={answer} id="draft-answer" className="grid gap-3 empty:hidden" tabIndex={-1}>
         {s.effects.error && <Alert>{s.effects.error.message} Your input is retained.</Alert>}
-        {s.effects.notice && <Alert>{s.effects.notice}</Alert>}
-        {((s.effects.saving && !s.effects.open.length) || s.message) && (
+        {((s.effects.saving && !s.effects.open.length && !s.effects.resolution) ||
+          s.message ||
+          receipt) && (
           <div>
-            <Alert tone="status" className="mb-0 font-medium">
-              {s.effects.saving && !s.message ? "Saving inactive draft…" : s.message}
-            </Alert>
+            {!s.effects.resolution && (
+              <Alert tone="status" className="mb-0 font-medium">
+                {s.effects.saving && !s.message ? "Saving inactive draft…" : s.message}
+              </Alert>
+            )}
             {receipt && (
               <>
                 <p className="mt-2 flex gap-2 items-center">
@@ -281,27 +284,42 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
 }
 
 export function DraftRecovery({ state: s }: { state: BuilderState }) {
-  const pending = s.effects.open.length
+  const { open, resolution } = s.effects
+  const pending = open.length
+  const checking = useRef<string | null>(null)
   const wasPending = useRef(pending)
   useLayoutEffect(() => {
     const focused = document.activeElement
     if (pending && !wasPending.current && focused?.id === "draft-answer") {
       document.getElementById("check-" + s.effects.open[0].intent.input.id)?.focus()
     }
+    if (resolution && checking.current === resolution.intent.input.id) {
+      if (focused === document.body) document.getElementById("save-" + checking.current)?.focus()
+      checking.current = null
+    }
     wasPending.current = pending
-  }, [pending, s.effects.open])
+  }, [pending, s.effects.open, resolution])
   return (
     <div className="empty:hidden">
-      {s.effects.open.map((record) => (
+      {[...open, ...(resolution ? [resolution] : [])].map((record) => (
         <div
           id={"save-" + record.intent.input.id}
           tabIndex={-1}
           key={record.intent.input.id}
-          className="grid gap-2 mb-4 rounded-control border border-warning/40 bg-warning/5 p-3 text-sm wrap-anywhere"
+          className={
+            "grid gap-2 mb-4 rounded-control border p-3 text-sm wrap-anywhere " +
+            ("matched" in record ? "bg-card" : "border-warning/40 bg-warning/5")
+          }
         >
-          <h2 className="text-warning">
-            {record.conflict ? "Revision conflict" : "Save unconfirmed"} ·{" "}
-            {record.intent.input.name}
+          <h2 className={"matched" in record ? undefined : "text-warning"}>
+            {"matched" in record
+              ? record.matched
+                ? "Draft confirmed"
+                : "Save checked"
+              : record.conflict
+                ? "Revision conflict"
+                : "Save unconfirmed"}{" "}
+            · {record.intent.input.name}
           </h2>
           <p>
             Draft <code>{record.intent.input.id}</code> · expected revision{" "}
@@ -313,31 +331,31 @@ export function DraftRecovery({ state: s }: { state: BuilderState }) {
             {exitLabel(record.intent.input)}
           </p>
           <WalletReference address={record.intent.input.address} wallets={s.identities} />
-          <div className="flex flex-wrap gap-2 items-center">
+          {!("matched" in record) && (
             <Button
+              className="justify-self-start"
               id={"check-" + record.intent.input.id}
               type="button"
               aria-disabled={s.busy}
               aria-describedby={"save-message-" + record.intent.input.id}
               onClick={() => {
-                if (!s.busy) s.effects.recheck(record)
+                if (s.busy) return
+                checking.current = record.intent.input.id
+                s.effects.recheck(record)
               }}
             >
               Check saved draft
             </Button>
-            {s.effects.eligible(record) && (
-              <Button
-                variant="outline"
-                disabled={s.busy}
-                onClick={() => {
-                  s.effects.retry(record)
-                }}
-              >
-                Retry same draft
-              </Button>
-            )}
-          </div>
-          <p role="status" id={"save-message-" + record.intent.input.id}>
+          )}
+          <p
+            role="status"
+            aria-atomic="true"
+            className="min-h-[2lh]"
+            id={"save-message-" + record.intent.input.id}
+          >
+            <span className="sr-only">
+              {record.intent.input.name} · revision {record.intent.input.revision + 1}.{" "}
+            </span>
             {record.message}
           </p>
         </div>

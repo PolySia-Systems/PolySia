@@ -202,14 +202,20 @@ test("an error carrying a success diagnostic cannot disprove a committed edit", 
 
 async function compareExamples(page: Page, wallet: string) {
   const calls: unknown[] = []
-  const scenario = { wrong: false }
+  const scenario = { wrong: false, contradiction: false }
   await page.route("**/api/entry-example", async (route) => {
     const body = route.request().postDataJSON()
     calls.push(body)
-    if (!scenario.wrong) return route.continue()
+    if (!scenario.wrong && !(scenario.contradiction && body.rules?.order_min_usd))
+      return route.continue()
     const response = await route.fetch()
     const data = await response.json()
-    data.plan.address = "0x" + "7".repeat(40)
+    if (scenario.wrong) data.plan.address = "0x" + "7".repeat(40)
+    else {
+      const row = data.examples[1]
+      expect(row.decision.status).toBe("skip")
+      Object.assign(row.decision, { status: "copy", cause: null, debit: row.debit })
+    }
     await route.fulfill({ response, json: data })
   })
   await page.getByRole("combobox", { name: "Copy size" }).click()
@@ -310,6 +316,31 @@ async function compareExamples(page: Page, wallet: string) {
         )
     )
   ).toBe(true)
+  const traderMin = page.getByLabel("Trader minimum · USD gross", { exact: true })
+  const floor = page.getByLabel("My minimum · USD with fee", { exact: true })
+  await traderMin.fill("5.00")
+  await page.waitForResponse((r) => r.url().endsWith("/api/entry-example"))
+  await expect(result).toContainText("Price above limit")
+  await button(page, "9 shares").click()
+  await expect(result).toContainText("Trader below minimum")
+  await button(page, "11 shares").click()
+  scenario.contradiction = true
+  await page.getByLabel("Maximum · USD/share", { exact: true }).fill("0.50")
+  await floor.fill("3.00")
+  await expect(box).toContainText("Cannot verify · Debit unknown")
+  scenario.contradiction = false
+  await button(page, "Retry example").click()
+  await expect(result).toContainText("Below your order minimum")
+  await floor.fill("")
+  await expect(result).toContainText("2.777500 USD debit")
+  const cap = page.getByLabel("Max per buy · USD", { exact: true })
+  await cap.fill("2.77")
+  await expect(result).toContainText("Over per-buy limit")
+  await expect(result).toContainText("2.777500 USD would exceed your 2.77 USD")
+  await button(page, "Edit per-buy limit").press("Enter")
+  await expect(cap).toBeFocused()
+  await cap.fill("5")
+  await expect(result).toContainText("2.777500 USD debit")
   scenario.wrong = true
   await ceiling.fill("0.51")
   await expect(box).toContainText("Cannot verify · Debit unknown")
@@ -504,6 +535,8 @@ test("a late commit stays recoverable after negative readback, discard and navig
   await expect(page.getByText(/first request may still complete/)).toBeVisible()
   expect(count).toBe(1)
   expect(create?.address).toBe(a.address)
+  await expect(button(page, "Retry same draft")).toHaveCount(0)
+  await expect(save).toBeDisabled()
   await interruptedHistory(page)
   const check = button(page, "Check saved draft")
   const delayed = Promise.withResolvers<void>(),
@@ -524,6 +557,7 @@ test("a late commit stays recoverable after negative readback, discard and navig
   })
   await page.getByLabel("Draft name").fill("Later local edit")
   await check.evaluate((el) => {
+    if (!(el instanceof HTMLButtonElement)) throw Error("Expected readback button")
     el.click()
     el.click()
   })
@@ -560,6 +594,11 @@ test("a late commit stays recoverable after negative readback, discard and navig
   await expect(page.getByText(/Readback found the exact inactive draft/)).toBeVisible()
   await expect(button(page, "Check saved draft")).toHaveCount(0)
   expect(count).toBe(1)
+  const confirmation = page.getByRole("heading", { name: /Draft confirmed.*Delayed/ }).locator("..")
+  await expect(confirmation).toBeFocused()
+  await expect(confirmation).toBeInViewport()
+  await expect(confirmation).toContainText(create!.id)
+  await expect(confirmation).toContainText(a.address)
   expect(data.drafts.map((r) => r.id)).toEqual([saved.id, create?.id])
 })
 test("a concurrent default already saved is not a change to save again", async ({

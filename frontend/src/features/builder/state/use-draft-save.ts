@@ -3,10 +3,10 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useWorkspaceEvidence } from "@/platform/workspace/evidence"
 import { readBack, publishDraft } from "@/platform/workspace/query"
 import { refused, useAction, useProtect } from "@/platform/workspace/action"
-import { editBase, sameDraftInput, type Draft } from "@/domain/strategy"
+import { sameDraftInput, type Draft } from "@/domain/strategy"
 import { save, confirmed, receipt, type Proposal, type Saved } from "../data/requests"
 
-type OpenSave = { intent: Proposal; conflict: boolean; retry: boolean; message: string }
+type OpenSave = { intent: Proposal; conflict: boolean; message: string }
 export function useDraftSave(
   input: Draft,
   drafts: Saved[] | undefined,
@@ -16,7 +16,11 @@ export function useDraftSave(
 ) {
   const client = useQueryClient()
   const [open, setOpen] = useState<OpenSave[]>([])
-  const [notice, setNotice] = useState("")
+  const [resolution, setResolution] = useState<{
+    intent: Proposal
+    message: string
+    matched: boolean
+  }>()
   useWorkspaceEvidence(client, ({ drafts }) => {
     function verify(intent: Proposal) {
       const value = drafts.find((d) => d.id === intent.input.id)
@@ -37,43 +41,39 @@ export function useDraftSave(
     }) => {
       const requested = intent.input
       const { id, revision } = requested
-      function pending(message: string, retry = false) {
+      function pending(message: string) {
         setOpen((old) => [
           ...old.filter((r) => r.intent.input.id !== id),
-          { intent, conflict, message, retry },
+          { intent, conflict, message },
         ])
       }
-      function resolve(value?: Saved, message = "") {
+      function resolve(value?: Saved, message = "", readback = true) {
         setOpen((old) => old.filter((r) => r.intent.input.id !== id))
-        if (value && sameDraftInput(input, requested)) accept(value, message)
-        else setNotice(id + " · " + message)
+        const current = sameDraftInput(input, requested)
+        if (readback) {
+          const later = !current && input.id === id ? " Your later changes are unsaved." : ""
+          setResolution({ intent, matched: !!value, message: message + later })
+        }
+        if (value && current) accept(value, readback ? "" : message)
       }
-      setNotice("")
+      setResolution(undefined)
       if (!check) {
         try {
           const saved = await save(intent)
           const published = publishDraft(client, saved)
           if (published) {
-            resolve(published, "Inactive draft saved. This save started no run.")
+            resolve(published, "Inactive draft saved. This save started no run.", false)
             return
           }
         } catch (error) {
           if (refused(error)) {
             if (error instanceof Error && "reason" in error && error.reason === "preview_changed") {
               invalidate(intent)
-              // A refused retry cannot settle an earlier interrupted attempt.
-              setOpen((old) =>
-                old.map((item) =>
-                  item.intent === intent
-                    ? { ...item, retry: false, conflict: true, message: error.message }
-                    : item
-                )
-              )
               if (revision) await readBack(client).catch(() => undefined)
               throw error
             }
             if (!(error instanceof Error && "status" in error && error.status === 409)) throw error
-            if (revision && !open.some((r) => r.intent === intent)) {
+            if (revision) {
               invalidate(intent)
               await readBack(client).catch(() => undefined)
               throw error
@@ -127,8 +127,7 @@ export function useDraftSave(
           )
         } else {
           pending(
-            "No matching change yet. The first request may still complete. Check again or retry only this ID and revision.",
-            true
+            "No matching change yet. The first request may still complete. Keep this tab open and check again."
           )
         }
       } catch {
@@ -145,31 +144,18 @@ export function useDraftSave(
           sameDraftInput({ ...value, id: intent.input.id }, intent.input))
     )
   useProtect(!!open.length || action.isPending)
-  const eligible = ({ intent, conflict, retry }: OpenSave) => {
-    if (!drafts) return false
-    const current = drafts.find((r) => r.id === intent.input.id)
-    return (
-      !conflict &&
-      retry &&
-      (current?.revision ?? 0) === intent.input.revision &&
-      current?.edit_base === editBase(intent.input)
-    )
-  }
   return {
     open,
-    notice,
+    resolution,
     affects,
-    eligible,
     saving: action.isPending,
     error: action.error,
     clear: () => {
       action.clear()
-      setNotice("")
+      setResolution(undefined)
     },
     submit: (intent: Proposal) =>
       drafts && !affects(intent.input) && action.run({ intent, check: false }),
     recheck: ({ intent, conflict }: OpenSave) => action.run({ intent, check: true, conflict }),
-    retry: (record: OpenSave) =>
-      eligible(record) && action.run({ intent: record.intent, check: false }),
   }
 }
