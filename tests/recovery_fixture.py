@@ -423,19 +423,28 @@ def contradictions(ledger):
         yield field, changed
 
 
-def checked_seal():
+def checked_seal(late=None):
     from unittest.mock import patch
     from polysia import execution_recovery, read_recovery
+    from tests.test_execution_recovery import receipt_variants
     before = held_snapshot()
-    for field, changed in contradictions(before[0]):
+
+    def rejected(field, changed, reason=None):
         with patch.object(execution_recovery, "ledger", return_value=changed):
             try:
                 read_recovery.seal()
-            except ValueError:
-                pass
+            except ValueError as exc:
+                assert reason is None or reason in str(exc), (field, str(exc))
             else:
                 raise AssertionError("Invalid source sealed: " + field)
         assert held_snapshot() == before
+
+    for field, changed in contradictions(before[0]):
+        rejected(field, changed)
+    if late:
+        for field, changed, reason in receipt_variants(before[0], late):
+            if reason:
+                rejected(field, changed, reason)
     record = read_recovery.seal()
     if not record["traffic"].get("lineage"):
         # Receiver refusal and the control's exact pending set need no cancel mandate.
@@ -511,7 +520,7 @@ def restrict():
     assert not limits.inspect(lambda _: True).held
     with connect() as db:
         assert db.execute("SELECT count(*) FROM account_access WHERE evidence->>'status'='readable'").fetchone() == (1,)
-    record = checked_seal()
+    record = checked_seal(late)
     assert sorted(value["status"] for _, value in record["access"]) == ["expired", "rejected", "revoked"]
     assert limits.admit("stale-writer", "data", True) is limits.Refusal.RESTORE
     try:
@@ -605,6 +614,35 @@ def held_snapshot():
                     sql.Identifier("public", sequence))).fetchone())
 
 
+def split_recovery(envelope):
+    """Finish an unsettled child on the independent clone, then replay in reverse order."""
+    from polysia import execution_recovery, read_recovery
+    from tests.test_execution_recovery import receipt_variants
+    record, reply = envelope["record"], envelope["late"]
+    target = clone_target().lifetime
+    ledger = next(data for field, data, _ in receipt_variants(record["execution"], reply)
+                  if field == "pending split")
+    record = dict(record, execution=ledger)
+    digest = read_recovery.fingerprint(record)
+
+    def owner(lifetime, checksum):
+        return (lifetime, checksum) == (target, digest)
+
+    def authorized(lifetime, checksum, wallet, key):
+        return owner(lifetime, checksum) and (wallet, key) == (reply["wallet"], reply["identity"])
+
+    read_recovery.recover(record, target, digest, owner)
+    first = dict(reply["fills"][0], size="1", fee="0.005")
+    parts = [first, dict(first, trade="part:2")]
+    for pair in (parts, parts[::-1]):
+        value = execution_recovery.late(target, digest, dict(reply, fills=pair), authorized)
+        assert value["status"] == "closed" and Decimal(value["committed"]) == Decimal("1.01")
+        assert Decimal(value["remaining"]) == Decimal("1.99")
+    rows = read_recovery.seal()["execution"]["events"]
+    kinds = [row["evidence"]["kind"] for row in rows]
+    return kinds.count("dispatch") == 1 and kinds.count("fill") == kinds.count("settled") == 2
+
+
 def restrictions(envelope):
     from copy import deepcopy
     from polysia import read_limits as limits, read_recovery
@@ -619,11 +657,11 @@ def restrictions(envelope):
     def owner(lifetime, checksum):
         return lifetime == target and checksum == digest
 
-    def rejected(evidence, actor=lambda *_: True, checksum=None):
+    def rejected(evidence, actor=lambda *_: True, checksum=None, reason=None):
         try:
             read_recovery.recover(evidence, target, checksum or read_recovery.fingerprint(evidence), actor)
-        except ValueError:
-            pass
+        except ValueError as exc:
+            assert reason is None or reason in str(exc), str(exc)
         else:
             raise AssertionError("Inconsistent history survived handoff.")
         assert limits.admit("stale", "data", False) is limits.Refusal.RESTORE
@@ -662,6 +700,14 @@ def restrictions(envelope):
         rejected(changed)
     for _, changed in contradictions(record["execution"]):
         rejected(dict(record, execution=changed))
+    if not second:
+        from tests.test_execution_recovery import receipt_variants
+        for field, changed, reason in receipt_variants(record["execution"], envelope["late"]):
+            # The original backup precedes dispatch. Valid neighbors reach the last
+            # ownership check, then roll back so all cases use the identical prefix.
+            permissions = iter((True, False))
+            rejected(dict(record, execution=changed), lambda *_: next(permissions),
+                     reason=reason or "ownership changed")
     read_recovery.recover(record, target, digest, owner)
     for _ in range(2):
         limits.finish("late", 200)

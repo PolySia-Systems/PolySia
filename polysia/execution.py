@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 from uuid import uuid4
 
 from psycopg.types.json import Jsonb
-from pydantic import Field
+from pydantic import Field, TypeAdapter
 
 from polysia import account_access as access, pricing, strategy_policy as policy
 from polysia.errors import Failure, WorkspaceError
@@ -251,14 +251,15 @@ def usage(db,wallet):
 
 def postings(db, wallet, intent=None):
     """Last posting wins within the original intent and trade, in journal order."""
-    query = """SELECT intent::text,evidence FROM execution_events
+    query = """SELECT intent::text,reference,evidence FROM execution_events
                WHERE wallet=%s AND intent IS NOT NULL AND evidence->>'kind' IN ('fill','settled','void')"""
     params = (wallet,)
     if intent is not None:
         query += " AND intent=%s"
         params = (wallet, intent)
     fills = defaultdict(dict)
-    for key, event in db.execute(query + " ORDER BY seq", params):
+    for key, reference, event in db.execute(query + " ORDER BY seq", params):
+        require(reference == posting_reference(event), "Invalid posting reference")
         fills[key][event["trade"]] = event
     return fills
 
@@ -725,6 +726,26 @@ def dispatch(peer,subject,identity):
 
 
 TradeId = Annotated[str, Field(pattern=r"^[a-zA-Z0-9._:-]{1,120}$")]
+_trade = TypeAdapter(TradeId)
+_identifier = TypeAdapter(Identifier)
+
+
+def canonical_id(value):
+    try:
+        return _identifier.validate_python(value) == value
+    except ValueError:
+        return False
+
+
+def posting_reference(row):
+    # Trade IDs may contain colons. Reconstruct the whole key without splitting it.
+    venue = row["venue_order"]
+    require(canonical_id(venue), "Invalid venue order")
+    try:
+        trade = _trade.validate_python(row["trade"])
+    except ValueError as exc:
+        raise Withheld("Invalid posting reference") from exc
+    return f"{row['kind']}:{venue}:{trade}"
 
 
 class NativeFill(Strict):
@@ -757,6 +778,33 @@ class Readback(Strict):
     resolves: Identifier | None = None
     cumulative: access.Money
     fills: Annotated[list[Fill],Field(max_length=128)]
+
+    @property
+    def scope(self):
+        return self.wallet, self.session, self.identity
+
+    @property
+    def conclusive(self):
+        return self.authoritative and self.complete
+
+
+def check_conflict(entry, approval):
+    """A stored flag cannot downgrade a complete authoritative contradiction."""
+    require(canonical_id(entry["reference"]) and isinstance(entry["reason"], str)
+            and entry["reason"].strip(), "Invalid conflict evidence")
+    if entry["reported"] is None:
+        # A foreign report is never persisted. Keep only its two coverage facts.
+        flags = entry.get("coverage")
+        require(isinstance(flags, list) and len(flags) == 2 and all(type(v) is bool for v in flags),
+                "Missing redacted coverage")
+        hard = all(flags)
+    else:
+        report = Readback.model_validate(entry["reported"])
+        require(report.scope == (approval["wallet"], approval["subject"]["session"], approval["order"]["id"])
+                and "coverage" not in entry, "Wrong conflict subject")
+        hard = report.conclusive
+    require(entry["requires_resolution"] is hard, "Contradictory conflict classification")
+    return hard
 
 
 def reconcile(peer,subject,identity,*,operation=None):
@@ -797,11 +845,12 @@ def post_readback(db,subject,identity,original_order,reply,operation=None):
     hold = conflict(db,identity) if status=="disputed" else None
     if operation and rechecked(db,subject,identity,operation):
         return dict(status=status)
-    if hold and hold["requires_resolution"] and reply.resolves!=hold["reference"]:
+    hard = hold and check_conflict(hold, approved)
+    if hold and (hard or reply.resolves) and reply.resolves!=hold["reference"]:
         return Withheld("An authoritative resolution of the original conflict is required")
     try:
         with db.transaction():
-            result = apply_readback(db,subject,identity,approved,reply)
+            result = apply_readback(db,subject,identity,approved,reply, resolving=bool(hold))
             if hold:
                 record(db,subject.wallet,"resolved:"+hold["reference"],
                        dict(kind="resolution",conflict=hold["reference"]),identity)
@@ -810,24 +859,26 @@ def post_readback(db,subject,identity,original_order,reply,operation=None):
                        dict(kind="reconcile",operation=operation),identity)
             return result
     except Withheld as error:
-        reference = str(uuid4())
-        scoped = (subject.wallet,subject.session,identity)==(reply.wallet,reply.session,reply.identity)
-        reported = reply.model_dump() if scoped else None
-        hard = bool(hold and hold["requires_resolution"]) or (reply.authoritative and reply.complete)
         # A failed correction must not replace the original hard dispute.
-        if not hold or (not hold["requires_resolution"] and
-                        (hold["reported"],hold["reason"]) != (reported,str(error))):
-            record(db,subject.wallet,"conflict:"+reference,dict(kind="conflict",reason=str(error),
-                   reference=reference,reported=reported,requires_resolution=hard),identity)
+        if hard:
+            return error
+        scoped = reply.scope == (subject.wallet, subject.session, identity)
+        evidence = dict(kind="conflict", reason=str(error), requires_resolution=reply.conclusive,
+                        reported=reply.model_dump() if scoped else None)
+        if not scoped:
+            evidence["coverage"] = [reply.authoritative, reply.complete]
+        if not hold or any(hold.get(k) != v for k, v in evidence.items()):
+            evidence["reference"] = str(uuid4())
+            record(db,subject.wallet,"conflict:"+evidence["reference"],evidence,identity)
         db.execute("UPDATE execution_intents SET status='disputed' WHERE id=%s",(identity,))
         return error
 
 
 def conflict(db,identity):
-    row = db.execute("""SELECT evidence FROM execution_events WHERE intent=%s
+    row = db.execute("""SELECT reference,evidence FROM execution_events WHERE intent=%s
                         AND evidence->>'kind'='conflict' ORDER BY seq DESC LIMIT 1""",(identity,)).fetchone()
-    require(row,"Missing conflict evidence")
-    return row[0]
+    require(row and row[0] == "conflict:" + row[1]["reference"], "Missing conflict evidence")
+    return row[1]
 
 
 def trade_cost(order, quantity, price, charge):
@@ -912,13 +963,13 @@ def readback_balance(approved, cost, terminal, matched, awaiting):
     return next_status, reserve_left
 
 
-def apply_readback(db,subject,identity,approved,reply):
+def apply_readback(db,subject,identity,approved,reply,*,resolving=False):
     order = approved["order"]
     require(same_condition(reply.condition,approved["condition"]) and
             (reply.wallet,reply.session,reply.identity,reply.asset)==(
             subject.wallet,subject.session,identity,order["asset"]),
             "Wrong order scope")
-    require(reply.authoritative and reply.complete and len({f.trade for f in reply.fills})==len(reply.fills)
+    require(reply.conclusive and len({f.trade for f in reply.fills})==len(reply.fills)
             and sum((D(f.size) for f in reply.fills),D(0))==D(reply.cumulative)<=D(order["size"]),
             "Order or trade coverage incomplete")
     owner = db.execute("""SELECT intent::text FROM execution_events WHERE wallet=%s
@@ -927,17 +978,21 @@ def apply_readback(db,subject,identity,approved,reply):
     require(not owner,"Venue order already owned by another intent")
     previous = postings(db, subject.wallet, identity).get(identity, {})
     require(previous.keys() <= {f.trade for f in reply.fills}, "Missing previously matched trade")
-    # Read the original IOC and latest absolute observation in one wallet-locked query.
+    # A repeated observation can name an already resolved dispute on this intent.
+    prior_resolution = "resolved:"+reply.resolves if reply.resolves and not resolving else None
     known = native = None
     for reference, event in db.execute("""
             SELECT reference,evidence FROM execution_events
-            WHERE wallet=%s AND intent=%s AND evidence->>'kind' IN ('native','order') ORDER BY seq""",
-            (subject.wallet, identity)):
+            WHERE wallet=%s AND intent=%s AND (evidence->>'kind' IN ('native','order')
+                OR reference=%s) ORDER BY seq""", (subject.wallet, identity, prior_resolution)):
         if event["kind"] == "native":
             require(native is None and reference == "native:"+identity, "Conflicting native receipt")
             native = native_fills(approved, event)
-        else:
+        elif event["kind"] == "order":
             known = event
+        elif event["kind"] == "resolution" and event["conflict"] == reply.resolves:
+            prior_resolution = None
+    require(prior_resolution is None, "Unknown dispute resolution")
     if known:
         require(known["venue_order"]==reply.venue_order,"Order identity changed")
         require(not known["terminal"] or (reply.terminal and
@@ -959,7 +1014,7 @@ def apply_readback(db,subject,identity,approved,reply):
                     "Conflicting fill attribution")
             row = dict(prior,kind="fill")
         else:
-            record(db,subject.wallet,"fill:"+reply.venue_order+":"+fill.trade,row,identity)
+            record(db,subject.wallet,posting_reference(row),row,identity)
         conclusive = fill.state=="failed" or fill.state=="confirmed" and fill.balance_verified
         if not conclusive and (not prior or prior["kind"]=="fill"):
             awaiting = True
@@ -969,8 +1024,8 @@ def apply_readback(db,subject,identity,approved,reply):
             if kind=="settled" and not fill.balance_verified:
                 continue
             if not prior or prior["kind"]!=kind:
-                record(db,subject.wallet,kind+":"+reply.venue_order+":"+fill.trade,
-                       dict(row,kind=kind),identity)
+                final = dict(row,kind=kind)
+                record(db,subject.wallet,posting_reference(final),final,identity)
     result = dict(kind="order",terminal=reply.terminal,cumulative=reply.cumulative,
                   venue_order=reply.venue_order)
     if known != result:

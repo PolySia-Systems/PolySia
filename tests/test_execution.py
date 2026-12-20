@@ -1190,6 +1190,14 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
             p.orders_seen[identity] = reply
             with self.assertRaises(run.Withheld):
                 run.reconcile(p,s,identity)
+            p.orders_seen[identity] = dict(reply, resolves=ref())
+            with self.assertRaisesRegex(run.Withheld, "original conflict"):
+                run.reconcile(p,s,identity)
+            p.orders_seen[identity] = dict(reply, resolves=order.conflict, complete=False)
+            with self.assertRaisesRegex(run.Withheld, "incomplete"):
+                run.reconcile(p,s,identity)
+            self.assertEqual(run.inspect(p,s,activity=True).orders[0].conflict, order.conflict)
+            p.orders_seen[identity] = reply
             reply.update(resolves=order.conflict)
             fill.update(fee="0.01",price="0.5000")
             self.assertEqual(run.reconcile(p,s,identity)["status"],"closed")

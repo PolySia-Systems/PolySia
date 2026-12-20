@@ -257,6 +257,10 @@ def drill():
         with ws.claim(clone):
             compare(before, restored_snapshot())
             issued = controls(None)
+            require(invoke("-c", "import json,sys; from tests.recovery_fixture import split_recovery; "
+                           "print(json.dumps(split_recovery(json.load(sys.stdin))))",
+                           "split", marker, restored=True, record=record) is True,
+                    "Split settlement or replay failed on the independent clone.")
             retire_database()
         cleanup(clone, acquired)
         require(capture("source") == before, "First restore changed source evidence.")

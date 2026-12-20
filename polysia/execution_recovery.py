@@ -27,6 +27,7 @@ def commitment(row, events, venues):
     order = approval["order"]
     key = row["id"]
     dispatched = native = latest = conflict = None
+    correcting = False
     fills, posted = {}, {}
     for entry in events:
         kind = entry["kind"]
@@ -39,6 +40,8 @@ def commitment(row, events, venues):
             dispatched = entry
             continue
         require(dispatched, "Missing dispatch.")
+        if conflict and kind in ("fill", "settled", "void", "order"):
+            correcting = True
         if kind == "native":
             require(native is None, "Duplicate native receipt.")
             native = orders.native_fills(approval, entry)
@@ -55,6 +58,7 @@ def commitment(row, events, venues):
             fills[trade] = entry
         elif kind == "order":
             venue = entry["venue_order"]
+            require(orders.canonical_id(venue), "Invalid venue order")
             require(venues.setdefault(venue, key) == key and type(entry["terminal"]) is bool
                     and (not latest or latest["venue_order"] == venue and (not latest["terminal"]
                         or entry["terminal"] and D(latest["cumulative"]) == D(entry["cumulative"])))
@@ -63,12 +67,17 @@ def commitment(row, events, venues):
             orders.verify_coverage(native, posted, entry["terminal"])
             latest = entry
         elif kind == "conflict":
-            conflict = entry["reference"]
+            require(not correcting and not (conflict and conflict["requires_resolution"]),
+                    "Cannot replace unresolved conflict")
+            conflict = entry
         elif kind == "resolution":
-            require(conflict and conflict == entry["conflict"], "Unknown dispute resolution.")
+            require(latest and conflict and conflict["reference"] == entry["conflict"],
+                    "Unknown dispute resolution.")
             conflict = None
+            correcting = False
         else:
             require(kind in ("leader_sale", "reconcile"), "Unexpected execution evidence.")
+    require(not correcting, "Missing dispute resolution.")
     require(native is not None and (latest or not fills), "Missing native or order receipt.")
     terminal = latest and latest["terminal"]
     require(not latest or (all(f["venue_order"] == latest["venue_order"] for f in fills.values())
@@ -118,7 +127,8 @@ def verify_account(account, events, intents, receipts, grants, depth):
                     generation += 1
             require((entry["paused"], entry["stopped"]) == (paused, stopped), "Unverified shutdown.")
         elif kind == "approved":
-            require(key in intents and key not in history and not stopped, "Missing or repeated original approval.")
+            require(key in intents and key not in history and not stopped and row["reference"] == "approved:"+key,
+                    "Missing or repeated original approval.")
             intent = intents[key]
             a, draft = intent["approved"], intent["draft"]
             subject = Subject.model_validate(a["subject"])
@@ -154,8 +164,23 @@ def verify_account(account, events, intents, receipts, grants, depth):
                             and set(entry) == {"kind", "reason"},
                             "Invalid receiver refusal.")
                 continue
+            reference = row["reference"]
             if kind in ("dispatch", "native"):
-                require(row["reference"] == kind + ":" + key, "Misattributed execution receipt.")
+                require(reference == kind + ":" + key, "Misattributed execution receipt.")
+            elif kind in ("fill", "settled", "void"):
+                require(reference == orders.posting_reference(entry), "Invalid posting reference")
+            elif kind == "conflict":
+                require(reference == "conflict:" + entry["reference"], "Invalid conflict reference")
+                orders.check_conflict(entry, intents[key]["approved"])
+            elif kind == "resolution":
+                require(reference == "resolved:" + entry["conflict"], "Invalid resolution reference")
+            elif kind == "reconcile":
+                require(orders.canonical_id(entry["operation"]) and reference == "reconcile:" + entry["operation"],
+                        "Invalid reconciliation reference")
+            elif kind in ("order", "leader_sale"):
+                prefix = "order:" if kind == "order" else "leader-sale:"
+                require(reference.startswith(prefix) and orders.canonical_id(reference[len(prefix):]),
+                        "Invalid journal reference")
             history[key].append(entry)
     require(not pending and history.keys() == intents.keys(), "Unresolved or missing claims.")
     require(stopped and (maximum, revision, generation + depth) ==

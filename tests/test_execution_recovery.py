@@ -1,11 +1,79 @@
 """Source-clock and posting controls that need no operator database."""
+from contextlib import nullcontext
 from copy import deepcopy
 from decimal import Decimal
 from unittest import TestCase
 from uuid import uuid4
 
-from polysia import execution_recovery, read_recovery
+from polysia import execution, execution_recovery, read_recovery
 from tests.account_peer import Peer
+
+
+def receipt_variants(ledger, reply):
+    """Extend the lost-reply history. Keep each outer journal key independent of its payload."""
+    key, venue = reply["identity"], reply["venue_order"]
+    native = next(r for r in ledger["events"] if r["evidence"]["kind"] == "native")
+    trade = reply["fills"][0]["trade"]
+    part = dict(kind="fill", side="BUY", trade=trade, venue_order=venue,
+                quantity="1", price="0.50", fee="0.005", cost="0.505000")
+    extra = dict(part, trade="part:2")
+    terminal = dict(kind="order", terminal=True, cumulative="2", venue_order=venue)
+    hard, soft = str(uuid4()), str(uuid4())
+    report = dict(reply, cumulative="0", fills=[])
+    dispute = dict(kind="conflict", reference=hard, reported=report, reason="Mismatch", requires_resolution=True)
+    incomplete = dict(dispute, reference=soft, reported=dict(report, complete=False), requires_resolution=False)
+
+    def history(*rows, disputed=False):
+        result = deepcopy(ledger)
+        claim = next(r for r in result["intents"] if r["id"] == key)
+        claim.update(status="disputed" if disputed else "closed",
+                     reserve="2.020000" if disputed else "0.000000")
+        events = result["events"]
+        for reference, entry in rows:
+            events.append(dict(native, reference=reference, seq=events[-1]["seq"]+1, evidence=entry))
+        return result
+
+    postings = [(kind + ":" + venue + ":" + f["trade"], dict(f, kind=kind))
+                for f in (extra, part) for kind in ("fill", "settled")]
+    order = ("order:" + str(uuid4()), terminal)
+    valid = history(*postings, order)
+    yield "split", valid, None
+    changed = deepcopy(valid)
+    changed["events"][-2]["evidence"]["kind"] = "void"
+    yield "settlement", changed, "posting reference"
+    # Keep the child unsettled so no second copy of its ID can mask the defect.
+    pending = history(postings[0], *postings[2:], order)
+    next(r for r in pending["intents"] if r["id"] == key)["status"] = "settling"
+    yield "pending split", pending, None
+    for alias in ("", "&", "other"):
+        changed = deepcopy(pending)
+        changed["events"][-4]["evidence"]["trade"] = alias
+        yield "child " + repr(alias), changed, "posting reference"
+    changed = deepcopy(pending)
+    child = changed["events"][-4]
+    child["reference"] = "fill:" + venue + ":&"
+    child["evidence"]["trade"] = "&"
+    yield "invalid even with matching key", changed, "posting reference"
+    zero = history((order[0], dict(terminal, cumulative="0")))
+    event = next(r["evidence"] for r in zero["events"] if r["evidence"]["kind"] == "native")
+    event["result"].update(events=["OrderSubmitted", "OrderCanceled"], fills=[])
+    yield "zero", zero, None
+    changed = deepcopy(zero)
+    changed["events"][-1]["evidence"]["venue_order"] = ""
+    yield "empty venue", changed, "venue order"
+    a, b = ("conflict:" + hard, dispute), ("conflict:" + soft, incomplete)
+    yield "hard", history(a, disputed=True), None
+    redacted = dict(dispute, reported=None, coverage=[True, True])
+    yield "foreign", history((a[0], redacted), disputed=True), None
+    yield "foreign downgrade", history((a[0], dict(redacted, requires_resolution=False)), disputed=True), "classification"
+    yield "downgrade", history((a[0], dict(dispute, requires_resolution=False)), disputed=True), "classification"
+    resolve = ("resolved:" + soft, dict(kind="resolution", conflict=soft))
+    yield "soft repair", history(b, *postings, order, resolve), None
+    yield "replacement", history(a, b, *postings, order, resolve), "unresolved conflict"
+    unfinished = history(a, *postings, order)
+    next(r for r in unfinished["intents"] if r["id"] == key)["status"] = "disputed"
+    yield "dropped resolution", unfinished, "Missing dispute resolution"
+    yield "wrong resolution", history(b, *postings, order, ("resolved:" + hard, resolve[1])), "resolution reference"
 
 
 class StoppedSource(TestCase):
@@ -23,6 +91,51 @@ class StoppedSource(TestCase):
         for status in ("pending", "revoking", "changed"):
             with self.subTest(status=status), self.assertRaises(ValueError):
                 read_recovery.terminal(dict(value, status=status), boundary + 1)
+
+    def test_journal_references_and_dispute_transitions(self):
+        peer = Peer().accounts[0]
+        lifetime, grant, mandate, key, draft, route = (str(uuid4()) for _ in range(6))
+        terms = dict(id=draft, revision=1, name="Test", address=peer.wallet,
+                     budget_usd="3.00", entry_usd="2.02", policy="hold_to_resolution")
+        digest = execution_recovery.terms_id(terms)
+        policy = dict(wallet=peer.wallet, session=peer.session, signer=peer.signer, environment="isolated",
+                      network="Polygon", reference=mandate, generation=1, route=route, expires_ms=1,
+                      entries=1, maximum="3", per_order="3", turnover="3", loss="3", fees="0.02",
+                      assets=["77"], strategies={draft:digest}, actions=["increase","reconcile"])
+        account = dict(wallet=peer.wallet, owner_ref="owner", policy=policy, lifetime=lifetime,
+                       stopped=True, paused=True, generation=2, revision=2)
+        subject = dict(wallet=peer.wallet, session=peer.session, lifetime=lifetime, revision=1)
+        signal = dict(id="buy", asset="77", source_ms=1, condition="0x"+"1"*64, outcome_index=0)
+        order = dict(id=key, asset="77", side="BUY", size="4.00", limit="0.50", book=dict(tick="0.01"))
+        approval = dict(order=order, generation=1, reserve="2.020000", max_fee="0.020000", control=1,
+                        subject=subject, wallet=peer.wallet, draft=draft, revision=1, terms=terms,
+                        terms_id=digest, source_action="buy", position_id=key, condition=signal["condition"],
+                        venue=dict(route=route, signal=signal), grant_revision=grant, mandate=mandate)
+        claim = dict(id=key, draft=draft, source_action="buy", approved=approval)
+        events = []
+
+        def add(reference, kind, intent=key, **values):
+            events.append(dict(seq=len(events)+1, intent=intent, wallet=peer.wallet, reference=reference,
+                               evidence=dict(kind=kind, **values)))
+
+        add(mandate, "provision", None, grant_revision=grant, maximum="3", revision=1)
+        add("approved:"+key, "approved", control=1, review=execution.approval_stamp(lifetime, approval))
+        add("dispatch:"+key, "dispatch", generation=1, quantity="4", price="0.50",
+            route_check=dict(route=route, blocked=False))
+        add("native:"+key, "native", cancelled=True, result=dict(status="CANCELED",
+            events=["OrderSubmitted","OrderFilled","OrderCanceled"],
+            fills=[dict(trade_id="t", size="2", price="0.50", fee="0.010000")]))
+        add(str(uuid4()), "control", None, revision=2, paused=True, stopped=True, withheld=[],
+            request=dict(revision=1, action="stop", session=peer.session, maximum=None))
+        grants = {grant:("owner", dict(peer.model_dump(), status="revoked", revision=2, operation=grant))}
+        reply = dict(wallet=peer.wallet, session=peer.session, identity=key, asset="77", currency="pUSD",
+                     condition=signal["condition"], venue_order=str(uuid4()), terminal=True, complete=True,
+                     authoritative=True, fills=[dict(trade="t")])
+        for case, ledger, error in receipt_variants(dict(events=events, intents=[claim]), reply):
+            with self.subTest(case=case):
+                with self.assertRaisesRegex(ValueError, error) if error else nullcontext():
+                    execution_recovery.verify_account(account, ledger["events"], {key:ledger["intents"][0]},
+                                                      {(draft,1):digest}, grants, 0)
 
     def test_partial_terminal_dispute_and_void_preserve_trade_ownership(self):
         order = dict(side="BUY", size="4.00", limit="0.50", book=dict(tick="0.01"))
