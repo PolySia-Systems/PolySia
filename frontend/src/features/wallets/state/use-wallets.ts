@@ -198,13 +198,30 @@ export function useView(wallet: api.Wallet, browse: Browse, visit: string) {
     enabled: !!cursor,
     retry: false,
   })
+  // The endpoint reports these two observations independently. A temporary
+  // failure cannot replace the other half or renew its observation time.
+  const valuation = view.data?.portfolio
+  const [lastValue, keepValue] = useState<typeof valuation>()
+  const valueMissing = valuation && "unavailable" in valuation
+  const portfolio = valueMissing && valuation.temporary && !view.error ? lastValue : undefined
+  const verified = valueMissing ? portfolio : valuation
+  if (verified !== lastValue) keepValue(verified)
+
   const current = cursor ? page.data : view.data?.positions
   const [last, keep] = useState<{ page: number; data: typeof current }>()
-  if (
-    current &&
-    !("unavailable" in current) &&
-    (last?.data !== current || last.page !== paging.page)
-  )
+  const positionsMissing = current && "unavailable" in current
+  if (current && !positionsMissing && (last?.data !== current || last.page !== paging.page))
     keep({ page: paging.page, data: current })
-  return { view, page, paging, current, last }
+  if (last && positionsMissing && (!current.temporary || view.error)) keep(undefined)
+  const retained =
+    (!current && page.error) ||
+    (positionsMissing && current.temporary && !view.error && last?.page === paging.page)
+  return {
+    view,
+    page,
+    paging,
+    current,
+    priorPositions: retained ? last : undefined,
+    priorValue: portfolio,
+  }
 }

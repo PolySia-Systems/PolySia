@@ -1,4 +1,4 @@
-import { expect, type Page, type TestInfo } from "@playwright/test"
+import { expect, type Page, type Route, type TestInfo } from "@playwright/test"
 import { resolve } from "node:path"
 export async function substitute(
   page: Page,
@@ -118,12 +118,13 @@ export async function substitute(
             ],
     },
   })
-  await page.route("**/*", (route) => {
+  const serve = (route: Route) => {
     const url = new URL(route.request().url())
     if (url.pathname.startsWith("/api/")) return route.fallback()
     expect(url.pathname).toMatch(/^\/(?:assets\/[\w.-]+)?$/)
     return route.fulfill({ path: resolve(dir, url.pathname.slice(1) || "index.html") })
-  })
+  }
+  await page.route("**/*", serve)
   await page.goto(
     mode === "edit"
       ? "/?tool=builder"
@@ -131,6 +132,7 @@ export async function substitute(
         ? "/?account=9a0a9c11-30ba-426f-8fd9-2424b6c50003"
         : "/"
   )
+  return () => page.unroute("**/*", serve)
 }
 export async function exerciseWorkbench(
   page: Page,

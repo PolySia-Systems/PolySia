@@ -31,11 +31,16 @@ function Holdings({
   choose: (market: NamedMarket) => void
   browse: ReturnToWatch
 }) {
-  const { view, page, paging, current, last } = useView(wallet, browse, browse.visit)
+  const { view, page, paging, current, priorPositions, priorValue } = useView(
+    wallet,
+    browse,
+    browse.visit
+  )
   const { cursor } = paging
   const portfolio = view.data?.portfolio
-  const retained = !current && !!page.error && !!last
-  const data = retained ? last.data : current
+  const retained = !!priorPositions
+  const data = priorPositions?.data ?? current
+  const retryPositions = current && "unavailable" in current && current.temporary
   const anchor = browse.anchor
   const missing =
     anchor?.startsWith("position-") &&
@@ -85,9 +90,14 @@ function Holdings({
               (portfolio.stale ? " · Stale" : "")}
         </p>
       )}
+      {priorValue && !("unavailable" in priorValue) && (
+        <p>
+          Last verified valuation · {formatDecimal(priorValue.usdc)} USDC ·{" "}
+          {utc(priorValue.observed_at)} · Historical
+        </p>
+      )}
       {!view.error &&
-        ((portfolio && "unavailable" in portfolio && portfolio.temporary) ||
-          (data && "unavailable" in data && data.temporary)) && (
+        ((portfolio && "unavailable" in portfolio && portfolio.temporary) || retryPositions) && (
           <Button
             variant="outline"
             disabled={view.isFetching}
@@ -96,9 +106,7 @@ function Holdings({
               void view.refetch({ cancelRefetch: false })
             }}
           >
-            {data && "unavailable" in data && data.temporary
-              ? "Retry public positions"
-              : "Retry public valuation"}
+            {retryPositions ? "Retry public positions" : "Retry public valuation"}
           </Button>
         )}
       {page.error && (
@@ -116,7 +124,7 @@ function Holdings({
           <>
             <p>
               {data.source} · {utc(data.observed_at)} {data.stale && " · Stale"} · Page{" "}
-              {retained ? last.page : paging.page}
+              {priorPositions?.page ?? paging.page}
             </p>
             {!data.items.length && !retained && !page.error && !view.error && (
               <Empty>
@@ -148,6 +156,7 @@ function Holdings({
                             : "position-" + wallet.id + "-" + row.asset_id
                         }
                         choose={
+                          retained ||
                           data.stale ||
                           view.error ||
                           view.isFetching ||
@@ -528,7 +537,7 @@ export default function Wallets({
         </div>
         {item ? (
           <Detail
-            key={visit + item.id + item.revision}
+            key={visit + item.id + item.address + item.revision}
             wallet={item}
             s={s}
             build={build}

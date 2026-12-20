@@ -34,7 +34,7 @@ async function reflow(p: Page) {
     await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)
   ).toBeLessThanOrEqual(1)
   const controls = p.locator(
-    "button:visible, [role=combobox]:visible, label:has([role=checkbox]):visible, header a:visible, [role=option]:visible"
+    "button:visible, [role=combobox]:visible, label:has([role=checkbox]):visible, header a:visible, nav a:visible, [role=option]:visible"
   )
   expect(
     await controls.evaluateAll((els) =>
@@ -102,7 +102,39 @@ test("replace the entire feature without a ranking read or an appearance depende
 test("recompose inspection first, swap the avatar and brand, retain the same reads and interactions", async ({
   page,
 }, info) => {
-  await substitute(page, info, "inspection")
+  const panelReads: string[] = []
+  await page.route("**/api/explore-detail?*", (route) => {
+    const request = route.request()
+    expect(request.method()).toBe("GET")
+    panelReads.push(new URL(request.url()).searchParams.get("address")!)
+    return route.fulfill({ status: 503 })
+  })
+  // The actual inspector action and the portal's recovery share the outline variant.
+  // Keep the adjacent comparison action unchanged through substitution and restoration.
+  for (const probe of [false, true, false]) {
+    const detach = await substitute(page, info, "inspection", probe)
+    const area = page.getByRole("region", { name: "Inspection" })
+    const standing = area.getByRole("button", { name: "Review wallet standing" })
+    const profile = area.getByRole("button", { name: "Public profile & positions" })
+    await area.getByRole("button", { name: "Standing & public profile" }).press("Enter")
+    const expected = probe ? "underline" : "none"
+    await expect(standing).toHaveCSS("text-decoration-line", expected)
+    await expect(area.getByRole("button", { name: "Add to comparison" })).toHaveCSS(
+      "text-decoration-line",
+      "none"
+    )
+    await profile.press("Enter")
+    const portal = page.getByRole("dialog")
+    const wallet = await portal.locator("code").innerText()
+    await portal.getByRole("button", { name: "Activity", exact: true }).press("Space")
+    const retry = portal.getByRole("button", { name: "Retry", exact: true })
+    await expect(retry).toHaveCSS("text-decoration-line", expected)
+    expect(panelReads.at(-1)).toBe(wallet)
+    await page.keyboard.press("Escape")
+    await expect(profile).toBeFocused()
+    if (panelReads.length < 3) await detach()
+  }
+  expect(panelReads).toHaveLength(3)
   await expect(page.getByRole("heading", { name: "Wallet inspection" })).toBeVisible()
   await expect(page.locator("header img:visible")).toHaveJSProperty("complete", true)
   await expect

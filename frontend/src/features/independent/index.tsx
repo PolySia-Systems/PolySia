@@ -68,6 +68,7 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
       {list.error && (
         <ReadFailure
           error={list.error}
+          resultsId="independent-results"
           retained={!!list.data}
           pending={list.isFetching}
           retry={() => list.refetch({ cancelRefetch: false })}
@@ -83,7 +84,7 @@ function Directory({ open, ...restore }: Browse & { open: (id: string) => void }
           ? "Reading simulations…"
           : data && !list.error
             ? matches?.length + " matching simulations on this page"
-            : null}
+            : "Simulations unavailable"}
       </p>
       {data && !list.error && !list.isFetching && !matches?.length && (
         <EmptyPage

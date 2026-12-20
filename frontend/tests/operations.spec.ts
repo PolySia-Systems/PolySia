@@ -416,6 +416,7 @@ for (const width of [1440, 375])
         const retry = denied.getByRole("button", { name: "Retry", exact: true })
         await retry.press("Enter")
         await expect(empty).toContainText("No shared accounts yet")
+        await expect(page.locator("#shared-results")).toBeFocused()
         await expect(denied).toHaveCount(0)
         expect(reads).toEqual([...prior, "joint-list"])
       }
@@ -573,14 +574,17 @@ test("wallet valuation and held positions stay with the original directory", asy
     await route.fulfill({
       json: {
         ...wallet,
-        portfolio: {
-          source: "Polymarket Predictions Data API v2",
-          usdc: wallet === original[0] ? "888" : "123",
-          observed_at: now,
-          stale: false,
-        },
+        portfolio:
+          views === 3
+            ? { unavailable: true, temporary: true }
+            : {
+                source: "Polymarket Predictions Data API v2",
+                usdc: wallet === original[0] ? "888" : "123",
+                observed_at: now,
+                stale: false,
+              },
         positions:
-          views < 3
+          views < 3 || views === 4
             ? { unavailable: true, temporary: true }
             : {
                 wallet_id: wallet.id,
@@ -593,7 +597,20 @@ test("wallet valuation and held positions stay with the original directory", asy
                 next_cursor: null,
                 more: false,
                 limit_reached: false,
-                items: [],
+                items:
+                  views === 3
+                    ? [
+                        {
+                          market_identity: null,
+                          asset_id: "75",
+                          title: "Closing threshold",
+                          outcome: "Yes",
+                          status: "OPEN",
+                          shares: "1.00",
+                          value_usdc: "0.51",
+                        },
+                      ]
+                    : [],
               },
       },
     })
@@ -622,6 +639,9 @@ test("wallet valuation and held positions stay with the original directory", asy
   await expect(page.getByRole("heading", { name: "432.109 USDC fresh subtotal" })).toBeVisible()
   await expect(gap).toHaveCount(0)
   await expect(page.getByText(/Valuation page 2 of 2/)).toBeVisible()
+  await expect(next).toBeDisabled()
+  await expect(button(page, "Previous values")).toBeEnabled()
+  await expect(page.getByText(/Repeated page/)).toHaveCount(0)
   expect(pages).toEqual([1, 2, 2])
   await check.click()
   await expect(gap).toContainText("last verified page")
@@ -661,11 +681,20 @@ test("wallet valuation and held positions stay with the original directory", asy
   const retry = button(page, "Retry public positions")
   await expect(retry).toBeEnabled()
   await retry.press("Enter")
+  await expect(page.getByText(/Last verified valuation · 123 USDC/)).toBeVisible()
+  await expect(page.getByText("Token 75")).toBeVisible()
+  await button(page, "Retry public valuation").press("Enter")
+  await expect(page.getByText(/Last verified page/)).toBeVisible()
+  await expect(page.getByText("Token 75")).toBeVisible()
+  await expect(page.getByText(/1.00 shares · 0.51 USDC/)).toBeVisible()
+  await expect(page.getByText(/Last verified valuation/)).toHaveCount(0)
+  await retry.press("Enter")
   await expect(page.getByText("No public positions reported")).toBeVisible()
+  await expect(page.getByText("Token 75")).toHaveCount(0)
   await expect(retry).toHaveCount(0)
   await expect(page.getByText(/123 USDC/)).toBeVisible()
   await expect(page.getByLabel("Watch label")).toHaveValue("Private second edit")
-  expect(views).toBe(3)
+  expect(views).toBe(5)
   expect(pages).toEqual([1, 2, 2, 2, 2, 1])
   await page.setViewportSize({ width: 1280, height: 720 })
   await page.getByRole("link", { name: "Settings", exact: true }).click()
@@ -691,7 +720,7 @@ test("wallet valuation and held positions stay with the original directory", asy
   await check.click()
   await expect(page.getByRole("heading", { name: "1,234.0500 USDC fresh subtotal" })).toBeVisible()
   expect(reads).toBe(4)
-  expect(views).toBe(3)
+  expect(views).toBe(5)
   await expect(page.getByText(/no longer listed.*Private interrupted label/)).toBeVisible()
   await button(page, "Discard label edit").click()
   await page.getByText("Replacement", { exact: true }).click()

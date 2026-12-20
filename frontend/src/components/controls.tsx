@@ -157,12 +157,14 @@ export function Segments<K extends string>({
 export function ReadFailure({
   error,
   retry,
+  resultsId,
   pending,
   retained,
   children,
 }: {
   error: Error
   retry: () => void
+  resultsId?: string
   pending?: boolean
   retained?: boolean
   children?: ReactNode
@@ -174,7 +176,14 @@ export function ReadFailure({
         {error.message} {retained ? "Showing the last verified page." : ""}
       </span>
       {children}
-      <Button variant="outline" disabled={pending} onClick={retry}>
+      <Button
+        variant="outline"
+        disabled={pending}
+        onClick={() => {
+          if (resultsId) document.getElementById(resultsId)?.focus()
+          retry()
+        }}
+      >
         Retry
       </Button>
     </Alert>
@@ -229,13 +238,14 @@ export function Pages({
   labels?: [string, string]
   paging: {
     page: number
-    cycle: (next?: string | null) => boolean
+    cycle: (next: string) => boolean
     back: () => void
     more: (cursor: string) => void
   }
   next?: string | null
 }) {
   if (paging.page === 1 && !next) return null
+  const repeated = !!next && paging.cycle(next)
   function move(change: () => void) {
     // Move before the pager disables. A delayed response must never take focus back.
     if (resultsId) document.getElementById(resultsId)?.focus()
@@ -255,12 +265,12 @@ export function Pages({
       <Button
         variant="outline"
         aria-label={labels?.[1] ?? "More results"}
-        disabled={disabled || !next || paging.cycle(next)}
+        disabled={disabled || !next || repeated}
         onClick={() => next && move(() => paging.more(next))}
       >
         {labels?.[1] ?? <ArrowRight className="rtl:-scale-x-100" />}
       </Button>
-      {paging.cycle(next) && <Alert>Repeated page. Return to earlier results.</Alert>}
+      {repeated && <Alert>Repeated page. Return to earlier results.</Alert>}
     </div>
   )
 }

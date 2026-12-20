@@ -104,9 +104,10 @@ test("ordered research survives a denied save and a committed create with a lost
   await expect(comparison).toContainText(/different times/i)
   await expect(comparison.locator("code")).toHaveText([aspen, cedar])
   expect(calls.filter((path) => path === "/api/workspace")).toHaveLength(1)
-  const observe = comparison.getByRole("button", { name: "Review wallet standing" }).first()
+  const selectedAspen = comparison.getByRole("listitem", { name: "Aspen", exact: true })
+  await expect(selectedAspen.locator("code")).toHaveText(aspen)
   await context.setOffline(true)
-  await observe.click()
+  await selectedAspen.getByRole("button", { name: "Review wallet standing" }).click()
   await expect(comparison).toContainText(/Offline/)
   await context.setOffline(false)
   await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(true)
@@ -115,7 +116,7 @@ test("ordered research survives a denied save and a committed create with a lost
   const observation = page.waitForResponse(
     (response) => new URL(response.url()).pathname === operations.exploreWallet.path
   )
-  await observe.click()
+  await selectedAspen.getByRole("button", { name: "Retry standing", exact: true }).click()
   const standing = await observation
   expect(standing.status()).toBe(200)
   expect(new URL(standing.url()).searchParams.get("address")).toBe(aspen)

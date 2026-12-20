@@ -177,6 +177,7 @@ export default function Shared({
             {list.error && (
               <ReadFailure
                 error={list.error}
+                resultsId="shared-results"
                 retained={!!list.data}
                 pending={list.isFetching}
                 retry={() => list.refetch({ cancelRefetch: false })}

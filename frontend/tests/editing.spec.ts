@@ -250,6 +250,60 @@ async function compareExamples(page: Page, wallet: string) {
   await expect(ratio).toHaveAttribute("name", "copy-ratio")
   await expect(ratio).toHaveAttribute("autocomplete", "off")
   await expect(ratio).toHaveAttribute("inputmode", "decimal")
+  await ratio.fill("12.")
+  await expect(ratio).toHaveAttribute("aria-invalid", "true")
+  const input = await ratio.elementHandle()
+  const main = page.getByRole("main")
+  const changes: string[] = []
+  const monitor = (r: import("@playwright/test").Request) => {
+    if (r.url().includes("/api/")) changes.push(r.method() + " " + new URL(r.url()).pathname)
+  }
+  page.on("request", monitor)
+  const fits = () =>
+    main.evaluate((host) => {
+      const bounds = host.getBoundingClientRect()
+      return (
+        host.scrollWidth <= host.clientWidth + 1 &&
+        [...host.querySelectorAll("button,input:not([aria-hidden=true]),[role=combobox]")].every(
+          (node) => {
+            const rect = node.getBoundingClientRect()
+            return !rect.width || (rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1)
+          }
+        )
+      )
+    })
+  await page.setViewportSize({ width: 1280, height: 720 })
+  for (const width of [null, 883, 881, 390, 882, null]) {
+    await main.evaluate((host, width) => {
+      host.style.maxWidth = width ? width + "px" : ""
+    }, width)
+    await expect.poll(fits).toBe(true)
+    expect(await input.evaluate((el) => el === document.activeElement && innerWidth === 1280)).toBe(
+      true
+    )
+    await expect(ratio).toHaveValue("12.")
+    await expect(ratio).toHaveCount(1)
+    await expect(main).toContainText(wallet)
+    await expect(main).toContainText("Max per buy · USD")
+    await expect(main).toContainText("Correct the share percentage")
+    await expect(save).toBeDisabled()
+    if (width === 390) {
+      const bad = await page.addStyleTag({ content: "#assess-budget{min-width:49rem!important}" })
+      expect(await fits()).toBe(false)
+      await bad.evaluate((node) => (node as Element).remove())
+      expect(await fits()).toBe(true)
+      const combo = page.getByRole("combobox", { name: "Copy size" })
+      await combo.press("Enter")
+      await expect(
+        page.getByRole("option", { name: "Percentage of trader shares" })
+      ).toBeInViewport({ ratio: 1 })
+      await page.keyboard.press("Escape")
+      await expect(combo).toBeFocused()
+      await ratio.focus()
+    }
+  }
+  page.off("request", monitor)
+  expect(changes).toEqual([])
   await ratio.fill("75.50")
   const settings = page.getByRole("link", { name: "Settings", exact: true })
   for (const gesture of [
@@ -340,6 +394,17 @@ async function compareExamples(page: Page, wallet: string) {
   await page.goBack()
   await expect(timing).toBeFocused()
   await expect(timing).toBeInViewport()
+  await button(page, "Add percentage range").click()
+  const lower = page.getByLabel("From %", { exact: true })
+  await lower.fill("۱۷٫۲۵")
+  await expect(lower).toHaveAttribute("name", "timing-0-lower")
+  await settings.click()
+  await expect(defaults).toBeVisible()
+  await page.goBack()
+  await expect(lower).toHaveValue("17.25")
+  await expect(lower).toBeFocused()
+  await expect(lower).toBeInViewport()
+  await button(page, "Remove range 1").click()
   await expect(advanced).toHaveAttribute("aria-expanded", "true")
   await expect(ratio).toHaveValue("50")
   await page.setViewportSize({ width: 390, height: 844 })
