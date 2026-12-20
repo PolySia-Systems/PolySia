@@ -133,7 +133,7 @@ The [isolated readback](../polysia/execution.py) treats pre-broadcast, matched, 
 
 The [decision trace](../polysia/execution_report.py) links a specific simulated action. Compare executable ask depth for purchases and bid depth for sales. A book record can differ even when the executable depth is numerically equal, including a change in decimal formatting. The producer emits a finite vocabulary in `difference_codes`. The wire accepts syntactically valid future codes. Wallets verifies account identity, authority and arithmetic on both reads and command replies first. Unknown or inconsistent comparison evidence makes only that reference unavailable. No link is distinct from a broken link. Only the view supplies labels. A comparison cannot confirm delivery, grant authority or establish predictive error.
 
-[Stopped recovery](recovery.md) keeps old authorization inert. Verify financial postings against the original source and every prior restore. Preserve holds through host loss and keep sibling recoveries separate. The supplied release has no signing or funded path.
+[Stopped recovery](recovery.md) keeps old authorization inert. Check each approval and dispatch against the original grant, control sequence, route and recorded clock bounds. Apply each ceiling when it took effect. A later tightening preserves earlier obligations, and a smaller settlement cannot justify an excessive reservation. Only a delegated pause can come from the host. A pause blocks increases while separately permitted reductions and reconciliation remain available. Verify postings against the original source and every prior restore. Preserve holds through host loss and keep sibling recoveries separate. The supplied release has no signing or funded path.
 
 ## Decision rights
 

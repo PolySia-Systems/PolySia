@@ -6,9 +6,8 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from polysia import execution as orders, read_limits
-from polysia.account_access import Subject
+from polysia.account_access import Access, Subject
 from polysia.execution import require
-from polysia.preview import terms_id
 
 
 def ledger(db):
@@ -90,6 +89,94 @@ def commitment(row, events, venues):
     return "disputed" if conflict else status, balance, fills
 
 
+def verify_admissions(events, intents, grant):
+    """Apply the original ceilings in journal order, before a later fill can release capacity.
+
+    Keep the bounded BUY set and only outstanding reductions. Closed sales contribute
+    proceeds to turnover and reduce open units, never the cumulative BUY spend.
+    """
+    active, terminal, disputed, triggers = {}, set(), set(), {}
+    fills, sold = defaultdict(dict), defaultdict(D)
+    closed_fees = closed_turnover = D(0)
+    for row in events:
+        key, entry = row["intent"], row["evidence"]
+        kind = entry["kind"]
+        if kind in ("control", "withheld"):
+            for cancelled in entry["withheld"] if kind == "control" else [key]:
+                del active[cancelled]
+            if kind == "control" and entry["request"]["action"] == "tighten":
+                grant = grant.model_copy(update={"maximum":entry["request"]["maximum"]})
+            continue
+        a = intents[key]["approved"]
+        order = a["order"]
+        sale = order["side"] == "SELL"
+        reserve, charge = D(a["reserve"]), D(a["max_fee"])
+        if kind in ("approved", "dispatch"):
+            others = [r for i, r in active.items() if i != key]
+            lots = orders.inventory_by_opening(others, fills)
+            for opening, lot in lots.items():
+                lot.sold += sold[opening]
+                lot.reducing |= bool(sold[opening])
+            venue = orders.Venue.model_validate(a["venue"])
+            if sale:
+                size = D(order["size"])
+                lot = lots.get(a["opening"])
+                require(lot and not any(l.pending for l in lots.values() if l.asset == order["asset"])
+                        and 0 < size <= lot.remaining and a["position_before"] == lot.basis()
+                        and D(a["owned"]) == lot.remaining and not reserve, "Unverified reduction inventory")
+                trigger, bid, copied = orders.reduction_basis(lot, a["venue"]["signal"], order["book"],
+                    venue.latest_ms, triggers.get(a["opening"]))
+                require((a["protective"], a["trigger_bid"], a["exit_reason"]) ==
+                        (bool(trigger), bid, trigger or "later leader sale"), "Unverified reduction trigger")
+                if trigger:
+                    triggers.setdefault(a["opening"], a)
+                limit, issue = orders.pricing.executable_price(
+                    dict(a["venue"]["signal"], side="SELL", received_ms=venue.latest_ms), order["book"],
+                    one_sided=True, rules=a["terms"].get("rules", {}), trigger_bid=bid, copied=copied)
+                require(not issue and limit == D(order["limit"]), "Unverified reduction limit")
+                require(charge == orders.maximum_fee(size, D(order["limit"]), D(venue.fee_rate), True),
+                        "Unverified reduction fee")
+                orders.check_limits(grant, True, size, charge, used=None,
+                    traded=closed_turnover + orders.turnover(others, fills),
+                    fees=closed_fees + sum(D(r[-1]["max_fee"]) for r in others))
+            else:
+                used = sum((orders.commitment(i, r, fills) for i, _, _, r, _ in others), D(0))
+                size, limit, debit, fee = orders.entry_cost(grant, a["terms"], venue, others, fills, lots,
+                    D(a["available"]), used, closed_turnover=closed_turnover, closed_fees=closed_fees)
+                require((D(order["size"]), D(order["limit"]), reserve, charge) == (size, limit, debit, fee),
+                        "Unverified original commitment")
+            status = "reserved" if kind == "approved" else "uncertain"
+        elif kind in ("fill", "settled", "void", "order", "conflict", "resolution"):
+            trades = fills[key]
+            if kind in ("fill", "settled", "void"):
+                trades[entry["trade"]] = entry
+            elif kind == "order" and entry["terminal"]:
+                terminal.add(key)
+            elif kind == "conflict":
+                disputed.add(key)
+                if sale and key not in active:
+                    closed_fees -= charge
+                    sold[a["opening"]] -= sum(D(f["quantity"]) for f in trades.values() if f["kind"] == "settled")
+                    closed_turnover -= orders.turnover([(key, a["draft"], "closed", D(0), a)], fills)
+            elif kind == "resolution":
+                disputed.remove(key)
+            cost = sum((D(f["cost"]) for f in trades.values()), D(0))
+            status, reserve = orders.readback_balance(a, cost, key in terminal, trades,
+                                                      any(f["kind"] == "fill" for f in trades.values()))
+            if key in disputed:
+                status = "disputed"
+        else:
+            continue
+        current = key, a["draft"], status, reserve, a
+        if sale and status == "closed":
+            closed_fees += charge
+            sold[a["opening"]] += sum(D(f["quantity"]) for f in fills[key].values() if f["kind"] == "settled")
+            closed_turnover += orders.turnover([current], fills)
+            active.pop(key, None)
+        else:
+            active[key] = current
+
+
 def verify_account(account, events, intents, receipts, grants, depth):
     wallet, policy = account["wallet"], account["policy"]
     grant = orders.Mandate.model_validate(policy)
@@ -102,6 +189,10 @@ def verify_account(account, events, intents, receipts, grants, depth):
             and actor == account["owner_ref"] and access and access["wallet"] == wallet
             and access["signer"] == grant.signer and access["session"] == grant.session
             and access["status"] in ("expired", "revoked"), "Original account grant unavailable.")
+    require(provision["revision"] == 1 and provision["account_usd"] == grant.account_usd,
+            "Invalid provision evidence")
+    owner = Access.model_validate(access)
+    subject = Subject(wallet=wallet, session=grant.session, lifetime=account["lifetime"], revision=owner.revision)
     revision, generation, maximum = 1, grant.generation, provision["maximum"]
     stopped = paused = False
     pending = set()
@@ -111,16 +202,18 @@ def verify_account(account, events, intents, receipts, grants, depth):
         kind = entry["kind"]
         if kind == "control":
             request = entry["request"]
+            orders.check_control(row["reference"], request["action"], request["maximum"], maximum)
+            operator = entry.get("operator")
+            require((grant.host_intervention and request["action"] == "pause") if operator == "host" else operator == actor,
+                    "Unauthorized control operator")
             require(key is None and request["revision"] == revision and entry["revision"] == revision + 1
                     and request["session"] == grant.session and entry["withheld"] == sorted(pending),
                     "Financial control gap.")
             pending.clear()
             revision += 1
             if request["action"] == "tighten":
-                require(0 < D(request["maximum"]) <= D(maximum), "Recovery cannot widen limits.")
                 maximum = request["maximum"]
             else:
-                require(request["action"] in ("stop", "handover", "pause"), "Unverified execution control.")
                 paused = True
                 if request["action"] != "pause":
                     stopped = True
@@ -131,15 +224,16 @@ def verify_account(account, events, intents, receipts, grants, depth):
                     "Missing or repeated original approval.")
             intent = intents[key]
             a, draft = intent["approved"], intent["draft"]
-            subject = Subject.model_validate(a["subject"])
-            require((subject.lifetime, subject.wallet, subject.session) == (account["lifetime"], wallet, grant.session)
-                    and subject.revision <= access["revision"] and a["grant_revision"] == access["operation"]
-                    and a["mandate"] == grant.reference and a["control"] == entry["control"] == revision
-                    and a["generation"] == generation and a["wallet"] == wallet and a["order"]["id"] == key
-                    and a["source_action"] == intent["source_action"] == a["venue"]["signal"]["id"]
-                    and draft == a["draft"] == a["terms"]["id"] and a["revision"] == a["terms"]["revision"]
-                    and a["terms_id"] == grant.strategies.get(draft) == terms_id(a["terms"])
-                    and receipts.get((draft, a["revision"])) == a["terms_id"]
+            orders.verify_ownership(a, key, subject, owner, grant)
+            orders.check_action(grant, a.get("opening"), paused, stopped)
+            event, book = orders.check_venue(grant, orders.Venue.model_validate(a["venue"]))
+            require(a["subject"]["revision"] < owner.revision, "Approval postdates the original grant")
+            require(a["control"] == entry["control"] == revision and a["generation"] == generation
+                    and a["source_action"] == intent["source_action"] == event["id"]
+                    and a["order"]["book"] == book and a["order"]["book_model"] == "L2_MBP"
+                    and a["order"]["side"] == ("SELL" if a.get("opening") else "BUY")
+                    and (a.get("opening") or event["side"] == "BUY" and event["leader"] == a["terms"]["address"])
+                    and draft == a["draft"] and receipts.get((draft, a["revision"])) == a["terms_id"]
                     and entry.get("review") == orders.approval_stamp(subject.lifetime, a),
                     "Missing or changed original approval or reviewed terms.")
             history[key] = []
@@ -149,6 +243,13 @@ def verify_account(account, events, intents, receipts, grants, depth):
             if kind in ("dispatch", "withheld"):
                 require(key in pending and not stopped, "Claim no longer available.")
                 pending.remove(key)
+            if kind == "dispatch":
+                try:
+                    route = orders.RouteCheck.model_validate(entry["route_check"])
+                except ValueError as exc:
+                    raise ValueError("Invalid dispatch evidence") from exc
+                require(type(entry["at"]) is int and entry["at"] < grant.expires_ms, "Expired dispatch evidence")
+                orders.check_dispatch(intents[key]["approved"]["venue"], entry["earliest"], entry["at"], route)
             if kind == "withheld":
                 reason = entry.get("reason")
                 require(isinstance(reason, str) and reason.strip(), "Missing refusal reason.")
@@ -197,6 +298,7 @@ def verify_account(account, events, intents, receipts, grants, depth):
         postings[key] = fills
         entries.append((key, row["draft"], status, reserve, row["approved"]))
     orders.inventory_by_opening(entries, postings)
+    verify_admissions(events[1:], intents, grant.model_copy(update={"maximum":provision["maximum"]}))
 
 
 def verify(db, evidence, origin, depth, grants):

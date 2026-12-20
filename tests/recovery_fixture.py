@@ -426,7 +426,7 @@ def contradictions(ledger):
 def checked_seal(late=None):
     from unittest.mock import patch
     from polysia import execution_recovery, read_recovery
-    from tests.test_execution_recovery import receipt_variants
+    from tests.test_execution_recovery import authority_variants, receipt_variants
     before = held_snapshot()
 
     def rejected(field, changed, reason=None):
@@ -442,7 +442,8 @@ def checked_seal(late=None):
     for field, changed in contradictions(before[0]):
         rejected(field, changed)
     if late:
-        for field, changed, reason in receipt_variants(before[0], late):
+        _, settled, _ = next(receipt_variants(before[0], late))
+        for field, changed, reason in (*receipt_variants(before[0], late), *authority_variants(settled, late)):
             if reason:
                 rejected(field, changed, reason)
     record = read_recovery.seal()
@@ -450,6 +451,10 @@ def checked_seal(late=None):
         # Receiver refusal and the control's exact pending set need no cancel mandate.
         from copy import deepcopy
         grants = {value["operation"]: (actor, value) for actor, value in record["access"]}
+        with connect() as db:
+            for _, changed, reason in authority_variants(settled, late):
+                if not reason:
+                    execution_recovery.verify(db, changed, record["source"], 0, grants)
         for gate in (True, False):
             ledger = deepcopy(record["execution"])
             ledger["accounts"][0]["policy"]["actions"].remove("cancel")
@@ -459,9 +464,16 @@ def checked_seal(late=None):
                 row.update(reference="withheld:" + row["intent"],
                            evidence=dict(kind="withheld", reason="Approved route expired"))
             else:
-                events.remove(row)
-                control = next(r["evidence"] for r in events if r["evidence"]["kind"] == "control")
-                control["withheld"] = [row["intent"]]
+                from polysia.execution import approval_stamp
+                # Withhold the first entry before approving the next one.
+                control = next(r for r in events if r["evidence"]["kind"] == "control")
+                events.remove(control)
+                control["evidence"]["withheld"] = [row["intent"]]
+                events[events.index(row)] = dict(control, seq=row["seq"])
+                approval = next(i["approved"] for i in ledger["intents"] if i["id"] == late["identity"])
+                approval["control"] = 2
+                next(r["evidence"] for r in events if r["intent"] == late["identity"]).update(
+                    control=2, review=approval_stamp(record["source"], approval))
             with connect() as db:
                 execution_recovery.verify(db, ledger, record["source"], 0, grants)
     return record
@@ -570,11 +582,11 @@ def measure_unchanged(record):
         db.execute("""INSERT INTO execution_events(wallet,reference,evidence)
             SELECT wallet,reference,evidence FROM public.execution_events WHERE evidence->>'kind'='provision'""")
         db.execute("""INSERT INTO execution_events(wallet,intent,reference,evidence)
-            SELECT value->'approval'->>'wallet',key::uuid,'approved:'||key,value->'receipt'
-            FROM jsonb_each(%s)""", (Jsonb(copies),))
-        db.execute("""INSERT INTO execution_events(wallet,intent,reference,evidence)
-            SELECT value->'approval'->>'wallet',key::uuid,'cancel:'||(value->'cancel'->>'operation'),value->'cancel'
-            FROM jsonb_each(%s)""", (Jsonb(copies),))
+            SELECT value->'approval'->>'wallet',key::uuid,reference,evidence
+            FROM jsonb_each(%s) CROSS JOIN LATERAL (VALUES
+                (1, 'approved:'||key, value->'receipt'),
+                (2, 'cancel:'||(value->'cancel'->>'operation'), value->'cancel')
+            ) AS pair(step,reference,evidence) ORDER BY key,step""", (Jsonb(copies),))
         db.execute("""INSERT INTO execution_events(wallet,reference,evidence)
             SELECT wallet,reference,evidence FROM public.execution_events WHERE evidence->>'kind'='control' ORDER BY seq""")
         final = execution_recovery.ledger(db)
@@ -657,9 +669,12 @@ def restrictions(envelope):
     def owner(lifetime, checksum):
         return lifetime == target and checksum == digest
 
-    def rejected(evidence, actor=lambda *_: True, checksum=None, reason=None):
+    def rejected(evidence, actor=lambda *_: True, checksum=None, reason=None, prefix=None):
+        from contextlib import nullcontext
+        from unittest.mock import patch
         try:
-            read_recovery.recover(evidence, target, checksum or read_recovery.fingerprint(evidence), actor)
+            with patch("polysia.execution_recovery.ledger", return_value=prefix) if prefix else nullcontext():
+                read_recovery.recover(evidence, target, checksum or read_recovery.fingerprint(evidence), actor)
         except ValueError as exc:
             assert reason is None or reason in str(exc), str(exc)
         else:
@@ -701,13 +716,24 @@ def restrictions(envelope):
     for _, changed in contradictions(record["execution"]):
         rejected(dict(record, execution=changed))
     if not second:
-        from tests.test_execution_recovery import receipt_variants
-        for field, changed, reason in receipt_variants(record["execution"], envelope["late"]):
+        from tests.test_execution_recovery import authority_variants, receipt_variants
+        reply = envelope["late"]
+        _, settled, _ = next(receipt_variants(record["execution"], reply))
+        for field, changed, reason in (*receipt_variants(record["execution"], reply),
+                                       *authority_variants(settled, reply)):
             # The original backup precedes dispatch. Valid neighbors reach the last
             # ownership check, then roll back so all cases use the identical prefix.
             permissions = iter((True, False))
+            # For a changed provision, supply the matching earlier policy and
+            # journal prefix to isolate admission from the separate prefix gate.
+            prefix = None
+            if changed["events"][0] != before[0]["events"][0]:
+                prefix = deepcopy(before[0])
+                prefix["events"][0] = changed["events"][0]
+                prefix["accounts"][0]["policy"] = dict(changed["accounts"][0]["policy"],
+                    maximum=prefix["accounts"][0]["policy"]["maximum"])
             rejected(dict(record, execution=changed), lambda *_: next(permissions),
-                     reason=reason or "ownership changed")
+                     reason=reason or "ownership changed", prefix=prefix)
     read_recovery.recover(record, target, digest, owner)
     for _ in range(2):
         limits.finish("late", 200)

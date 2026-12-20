@@ -253,8 +253,8 @@ class Execution(TestCase):
             post("activity",s.model_dump(),403)
 
     def test_controls_win_before_recipient_acceptance(self):
-        for action in ("stop","pause","tighten","handover"):
-            with self.subTest(action=action), ThreadPoolExecutor(2) as pool:
+        for control in ("stop","pause","tighten","handover"):
+            with self.subTest(action=control), ThreadPoolExecutor(2) as pool:
                 peer = Receiver()
                 subject = prepare(peer,self.drafts)
                 self.addCleanup(self.cleanup,peer)
@@ -271,8 +271,8 @@ class Execution(TestCase):
                     try:
                         self.assertTrue(waiting.wait(10))
                         self.assertEqual(peer.admissions,[])
-                        response = run.control(peer,subject,ref(),1,action,
-                                               maximum="2.00" if action=="tighten" else None)
+                        response = run.control(peer,subject,ref(),1,control,
+                                               maximum="2.00" if control=="tighten" else None)
                         self.assertEqual(response["revision"],2)
                         self.assertEqual(peer.admissions,[])
                     finally:
@@ -500,6 +500,17 @@ class Execution(TestCase):
         with self.assertRaises(run.Withheld):
             review()
         self.assertEqual(p.admissions,[key,quote.operation])
+        self.verify_stopped(p, s)
+
+    def verify_stopped(self, p, s):
+        from polysia import execution_recovery
+        with connect() as db:
+            owner = access.selected(p, db, s)
+        revoked = access.decide(p, access.Decision(**s.model_dump(), operation=owner.operation, action="revoke"))
+        with connect() as db:
+            ledger = execution_recovery.ledger(db)
+            subset = {name:[r for r in rows if r["wallet"] == s.wallet] for name, rows in ledger.items()}
+            execution_recovery.verify(db, subset, s.lifetime, 0, {owner.operation:(p.actor, revoked.model_dump())})
 
     def portfolio(self, *, repeat=True, proportional=True, exposure=None, maximum="30.00"):
         draft = save_draft(dict(id=ref(),revision=0,name="Attributed buys",address=self.leader,
@@ -839,6 +850,8 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
         self.assertEqual(p.admissions,[])
         actual = run.inspect(p,s,activity=True)
         self.assertEqual((actual.last_control,actual.host_target,actual.control),(operation,target,2))
+        run.control(p, s, ref(), 2, "stop")
+        self.verify_stopped(p, s)
         other = self.reserve()
         run.dispatch(self.peer,self.subject,other)
         self.assertEqual(self.peer.admissions,[other])

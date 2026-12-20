@@ -378,6 +378,33 @@ def reduction_history(db,wallet,opening,event,prior):
     return history
 
 
+def reduction_basis(lot, event, book, latest, prior_trigger):
+    opened = lot.approval
+    draft = opened["terms"]
+    original = opened["venue"]["signal"]
+    sale = event["side"]=="SELL"
+    require((sale or event["side"]=="TICK" and not any(k in event for k in ("price","shares","payout")))
+            and not event.get("unsupported") and not event.get("book_issue")
+            and event["source_ms"]<=event["received_ms"] and event["leader"]==original["leader"]
+            and same_condition(event["condition"],opened["condition"]) and event["outcome_index"]==original["outcome_index"]
+            and event["source_ms"]>lot.last_source
+            and latest-event["source_ms"]<=pricing.MAX_DELAY_MS,"Unverified exit source")
+    if sale:
+        try:
+            policy.source_terms(event)
+        except ValueError as exc:
+            raise Withheld(str(exc)) from exc
+    residual,acquired,cost = lot.remaining,lot.purchased,lot.cost
+    require(residual>0,"No remaining attributed inventory")
+    rules = draft.get("rules",{})
+    bid = D(book["bid"])
+    trigger = prior_trigger["exit_reason"] if prior_trigger else policy.trigger(rules,cost,acquired,bid)
+    trigger_bid = prior_trigger["venue"]["book"]["bid"] if prior_trigger else book["bid"] if trigger else None
+    copied = sale and draft["policy"]==policy.EXIT_ON_LATER_SALE
+    require(trigger or copied,"No authorized reduction trigger")
+    return trigger, trigger_bid, copied
+
+
 def reduction(db,subject,grant,draft_id,opening,venue,private,event,book,others,fills,prior,identity,revision,owner,lots):
     """Only proven settled inventory may leave an attributed opening. Never replenish entry capacity."""
     funds,positions,_,snapshot = private
@@ -388,33 +415,17 @@ def reduction(db,subject,grant,draft_id,opening,venue,private,event,book,others,
     require(not any(item.pending for item in lots.values() if item.asset==asset),
             "Reconcile every outstanding order on this position")
     draft = opened["terms"]
-    original = opened["venue"]["signal"]
-    sale = event["side"]=="SELL"
-    require((sale or event["side"]=="TICK" and not any(k in event for k in ("price","shares","payout")))
-            and not event.get("unsupported") and not event.get("book_issue")
-            and event["source_ms"]<=event["received_ms"] and event["leader"]==original["leader"]
-            and same_condition(event["condition"],opened["condition"]) and event["outcome_index"]==original["outcome_index"]
-            and event["source_ms"]>lot.last_source
-            and venue.latest_ms-event["source_ms"]<=pricing.MAX_DELAY_MS,"Unverified exit source")
-    if sale:
-        try:
-            policy.source_terms(event)
-        except ValueError as exc:
-            raise Withheld(str(exc)) from exc
-    residual,acquired,reduced,cost = lot.remaining,lot.purchased,lot.sold,lot.cost
-    require(residual>0,"No remaining attributed inventory")
-    rules = draft.get("rules",{})
-    bid = D(book["bid"])
     # A reservation is durable. A preview is not an instruction. Reuse an
     # authorized trigger even if its first IOC was withheld or only partly filled.
     prior_trigger = db.execute("""SELECT approved FROM execution_intents i JOIN execution_events e
         ON e.intent=i.id AND e.evidence->>'kind'='approved'
         WHERE i.wallet=%s AND approved->>'opening'=%s AND approved->>'protective'='true'
         ORDER BY e.seq LIMIT 1""",(subject.wallet,opening)).fetchone()
-    trigger = prior_trigger[0]["exit_reason"] if prior_trigger else policy.trigger(rules,cost,acquired,bid)
-    trigger_bid = prior_trigger[0]["venue"]["book"]["bid"] if prior_trigger else book["bid"] if trigger else None
-    copied = sale and draft["policy"]==policy.EXIT_ON_LATER_SALE
-    require(trigger or copied,"No authorized reduction trigger")
+    trigger, trigger_bid, copied = reduction_basis(lot, event, book, venue.latest_ms,
+                                                    prior_trigger[0] if prior_trigger else None)
+    rules = draft.get("rules", {})
+    residual, acquired, reduced = lot.remaining, lot.purchased, lot.sold
+    bid = D(book["bid"])
     size = residual
     if not trigger and rules.get("fraction_sold"):
         history = reduction_history(db,subject.wallet,opening,event,prior)
@@ -434,10 +445,9 @@ def reduction(db,subject,grant,draft_id,opening,venue,private,event,book,others,
     require(bid>=limit and size>=D(book["minimum"]) and size*limit>=D(venue.cash_min)
             and size==size.quantize(pricing.CENT),"Price, precision or minimum leaves an unsold remainder")
     size = size.quantize(pricing.CENT)
-    charge = (size*D("0.25")*D(venue.fee_rate)).quantize(pricing.MICRO,rounding="ROUND_CEILING")
-    require(sum((D(row[-1]["max_fee"]) for row in others),D(0))+charge<=D(grant.fees),"Fee allowance")
-    require(size<=D(grant.per_order) and turnover(others,fills)+size<=D(grant.turnover),
-            "Reduction would exceed approved turnover")
+    charge = maximum_fee(size, limit, D(venue.fee_rate), True)
+    check_limits(grant, True, size, charge, used=None, traded=turnover(others, fills),
+                 fees=sum((D(row[-1]["max_fee"]) for row in others), D(0)))
     order = dict(id=prior["order"]["id"] if prior else identity or str(uuid4()),asset=asset,side="SELL",
                  size=stamp(size),limit=stamp(limit),book=book,book_model="L2_MBP")
     return dict(mode="live",environment="isolated",wallet=subject.wallet,subject=subject.model_dump(),
@@ -472,10 +482,14 @@ def matcher():
     return match_history
 
 
-def check_order_permission(peer,subject,grant,opening,paused,stopped):
+def check_action(grant, opening, paused, stopped):
     require(not stopped and ("reduce" in grant.actions if opening else not paused and "increase" in grant.actions),
             "Action paused or not authorized")
     require("reconcile" in grant.actions, "Reconciliation permission required before dispatch")
+
+
+def check_order_permission(peer, subject, grant, opening, paused, stopped):
+    check_action(grant, opening, paused, stopped)
     if not opening:
         require(peer.controls(subject), "Intervention permission required before new exposure")
 
@@ -491,21 +505,8 @@ def opportunity(peer,request):
     return Venue.model_validate(peer.opportunity(subject,request.draft))
 
 
-def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identity=None, opening=None):
-    funds,positions,_,snapshot = private
-    (revision,_,paused,generation,stopped),owner,grant = authorized_position(db,peer,subject,lock=True)
-    opening = prior.get("opening") if prior else opening
-    check_order_permission(peer,subject,grant,opening,paused,stopped)
-    if not opening:
-        draft, digest = draft_terms(db,draft_id)
-    if prior:
-        # Nonblocking receiver-local evidence only. Sample after both the receiver
-        # queue and the database locks. Never reuse the pre-wait clock range.
-        venue = Venue.model_validate(peer.admission_snapshot(prior["source_action"]))
-        require(venue.earliest_ms >= prior["venue"]["earliest_ms"]
-                and venue.latest_ms >= prior["venue"]["latest_ms"], "Dispatch clock moved backwards")
-    require(peer.owns(grant) and peer.permitted() and grant.generation==generation==venue.generation,
-            "Expired permission or writer")
+def check_venue(grant, venue):
+    require(venue.generation == grant.generation, "Expired permission or writer")
     check = venue.restriction
     require(venue.route==grant.route==check.route and check.subject=="executor_egress" and not check.blocked
             and 0<check.observed_ms<=venue.earliest_ms and venue.status=="open",
@@ -522,6 +523,92 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
             and event.get("outcome_index") in (0,1), "Strategy or source identity changed")
     require(event["received_ms"]<=venue.earliest_ms and book["received_ms"]<=venue.earliest_ms
             and 0<=venue.latest_ms-book["source_ms"]<=pricing.MAX_DELAY_MS, "Book clock or signal unavailable")
+    return event, book
+
+
+def check_dispatch(expected, earliest, at, check):
+    require(type(earliest) is int and type(at) is int and expected["earliest_ms"] <= earliest <= at
+            and expected["latest_ms"] <= at < min(expected["expires_ms"], expected["route_expires_ms"],
+                expected["restriction"]["observed_ms"] + 1000 * RESTRICTION_SECONDS)
+            and check.route == expected["route"] and not check.blocked
+            and expected["restriction"]["observed_ms"] <= check.observed_ms <= earliest,
+            "Invalid dispatch evidence: approved route expired or moved backwards")
+
+
+def maximum_fee(size, limit, rate, sale):
+    # A symmetric fee can peak at 0.50 even on a price improvement.
+    peak = D("0.5") if sale else min(limit, D("0.5"))
+    return (size * peak * (1-peak) * rate).quantize(pricing.MICRO, rounding="ROUND_CEILING")
+
+
+def check_limits(grant, sale, amount, charge, *, used, traded, fees):
+    if sale:
+        require(amount <= D(grant.per_order) and traded + amount <= D(grant.turnover),
+                "Reduction would exceed approved turnover")
+    else:
+        require(amount <= D(grant.per_order) and used + amount <= min(D(grant.maximum), D(grant.loss))
+                and traded + amount <= D(grant.turnover), "Intersecting account limit")
+    require(fees + charge <= D(grant.fees), "Fee allowance")
+
+
+def entry_cost(grant, draft, venue, others, fills, lots, uncommitted, used, prior=None, *,
+               closed_turnover=D(0), closed_fees=D(0)):
+    """Price the original commitment against spend and open exposure at this decision."""
+    draft_id = draft["id"]
+    event = venue.signal.model_dump(exclude_unset=True)
+    book = venue.book.model_dump(exclude_unset=True)
+    asset = event["asset"]
+    rules = draft.get("rules",{})
+    issue = policy.entry_issue(rules or {"age_seconds":30},event,venue.earliest_ms,venue.latest_ms)
+    require(not issue, issue)
+    candidate = dict(event,received_ms=venue.latest_ms)
+    limit, issue = pricing.executable_price(candidate,book,one_sided=True,rules=rules)
+    require(not issue, str(issue))
+    if prior:
+        # Never move a previously reviewed price guard on refresh.
+        require(D(book["ask"]) <= D(prior["order"]["limit"]), "Price moved beyond the reviewed quote")
+        limit = min(limit,D(prior["order"]["limit"]))
+    require(not any(s in ("uncertain","disputed") for _,_,s,_,_ in others),"Unresolved spending capacity")
+    require(sum(a["order"]["side"]=="BUY" for *_,a in others)<grant.entries,"Account entry allowance consumed")
+    exposure = [(lot.approval["condition"],lot.asset,lot.exposure) for lot in lots.values()]
+    run = [r for r in others if r[1]==draft_id and r[-1]["order"]["side"]=="BUY"]
+    spent = sum((commitment(i,reserve,fills) for i,_,_,reserve,_ in run),D(0))
+    require(rules.get("repeat") or not any(a["order"]["asset"]==asset for *_,a in run),
+            "First entry already consumed")
+    cap = D(draft["entry_usd"])
+    remaining = min(uncommitted,D(draft["budget_usd"])-spent)
+    rate = D(venue.fee_rate)*(1-limit)
+    size, debit, issue = pricing.entry_target(draft.get("sizing"),cap,limit,D(book["minimum"]),
+        event["shares"],remaining,rate=rate,cash_min=D(venue.cash_min))
+    require(not issue, issue)
+    charge = maximum_fee(size, limit, D(venue.fee_rate), False)
+    check_limits(grant, False, debit, charge, used=used, traded=closed_turnover + turnover(others, fills),
+                 fees=closed_fees + sum(D(row[-1]["max_fee"]) for row in others))
+    if grant.account_usd is not None:
+        rules = dict(rules,account_usd=grant.account_usd)
+    issue = policy.capacity_issue(rules,event["condition"],asset,debit,len(run),exposure,spent=spent)
+    issue = issue or policy.protection_issue(rules,debit,size,D(book["tick"]))
+    require(not issue,issue)
+    return size, limit, debit, charge
+
+
+def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identity=None, opening=None):
+    funds,positions,_,snapshot = private
+    (revision,_,paused,generation,stopped),owner,grant = authorized_position(db,peer,subject,lock=True)
+    opening = prior.get("opening") if prior else opening
+    check_order_permission(peer,subject,grant,opening,paused,stopped)
+    if not opening:
+        draft, digest = draft_terms(db,draft_id)
+    if prior:
+        # Nonblocking receiver-local evidence only. Sample after both the receiver
+        # queue and the database locks. Never reuse the pre-wait clock range.
+        venue = Venue.model_validate(peer.admission_snapshot(prior["source_action"]))
+        require(venue.earliest_ms >= prior["venue"]["earliest_ms"]
+                and venue.latest_ms >= prior["venue"]["latest_ms"], "Dispatch clock moved backwards")
+    require(peer.owns(grant) and peer.permitted() and grant.generation==generation,
+            "Expired permission or writer")
+    event, book = check_venue(grant, venue)
+    asset = event["asset"]
     entries, fills = usage(db,subject.wallet)
     others = [r for r in entries if prior is None or r[0]!=prior["order"]["id"]]
     require(compatible_outcome(event,((a["order"]["asset"],a["venue"]["signal"])
@@ -537,23 +624,10 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
     require(grant.strategies.get(draft_id)==digest and event["leader"]==draft["address"]
             and event["side"]=="BUY", "Strategy or source identity changed")
     rules = draft.get("rules",{})
-    issue = policy.entry_issue(rules or {"age_seconds":30},event,venue.earliest_ms,venue.latest_ms)
-    require(not issue, issue)
-    candidate = dict(event,received_ms=venue.latest_ms)
-    limit, issue = pricing.executable_price(candidate,book,one_sided=True,rules=rules)
-    require(not issue, str(issue))
-    if prior:
-        # Never move a previously reviewed price guard on refresh.
-        require(D(book["ask"]) <= D(prior["order"]["limit"]), "Price moved beyond the reviewed quote")
-        limit = min(limit,D(prior["order"]["limit"]))
-    require(not any(s in ("uncertain","disputed") for _,_,s,_,_ in others),"Unresolved spending capacity")
-    require(sum(a["order"]["side"]=="BUY" for *_,a in others)<grant.entries,"Account entry allowance consumed")
-    exposure = [(lot.approval["condition"],lot.asset,lot.exposure) for lot in lots.values()]
     used = sum((commitment(i,r,fills) for i,_,_,r,_ in others),D(0))
-    run = [r for r in others if r[1]==draft_id and r[-1]["order"]["side"]=="BUY"]
-    spent = sum((commitment(i,reserve,fills) for i,_,_,reserve,_ in run),D(0))
-    require(rules.get("repeat") or not any(a["order"]["asset"]==asset for *_,a in run),
-            "First entry already consumed")
+    included = reflected(private,others,fills)
+    uncommitted = D(funds.available)-(used-included)
+    size, limit, debit, charge = entry_cost(grant, draft, venue, others, fills, lots, uncommitted, used, prior)
     active = [(key,lot) for key,lot in lots.items() if lot.asset==asset and lot.approval["draft"]==draft_id
               and (lot.remaining or lot.pending)]
     require(len(active)<=1,"Ambiguous active inventory")
@@ -564,27 +638,6 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
                 and not db.execute("""SELECT 1 FROM execution_events WHERE intent=%s
                                     AND evidence->>'kind'='leader_sale' LIMIT 1""",(opening_id,)).fetchone(),
                 "Reconcile prior reductions or uncertain inventory before adding")
-    cap = D(draft["entry_usd"])
-    included = reflected(private,others,fills)
-    uncommitted = D(funds.available)-(used-included)
-    remaining = min(uncommitted,D(draft["budget_usd"])-spent)
-    rate = D(venue.fee_rate)*(1-limit)
-    size, debit, issue = pricing.entry_target(draft.get("sizing"),cap,limit,D(book["minimum"]),
-        event["shares"],remaining,rate=rate,cash_min=D(venue.cash_min))
-    require(not issue, issue)
-    # Price improvement cannot increase the total cost, but below the buy cap
-    # a symmetric taker fee can peak at 0.50. Reserve the fee allowance there.
-    peak = min(limit,D("0.5"))
-    charge = (size*peak*(1-peak)*D(venue.fee_rate)).quantize(pricing.MICRO, rounding="ROUND_CEILING")
-    require(debit<=D(grant.per_order) and used+debit<=min(D(grant.maximum),D(grant.loss))
-            and turnover(others,fills)+debit<=D(grant.turnover),
-            "Intersecting account limit")
-    require(sum((D(row[-1]["max_fee"]) for row in others),D(0))+charge<=D(grant.fees),"Fee allowance")
-    if grant.account_usd is not None:
-        rules = dict(rules,account_usd=grant.account_usd)
-    issue = policy.capacity_issue(rules,event["condition"],asset,debit,len(run),exposure,spent=spent)
-    issue = issue or policy.protection_issue(rules,debit,size,D(book["tick"]))
-    require(not issue,issue)
     order = dict(id=prior["order"]["id"] if prior else identity or str(uuid4()), asset=asset, side="BUY", size=stamp(size),
                  limit=stamp(limit), book=book, book_model="L2_MBP")
     return dict(mode="live",environment="isolated",wallet=subject.wallet,subject=subject.model_dump(),
@@ -675,10 +728,8 @@ class FinalAdmission:
                     and market_facts(fresh["venue"]["signal"])==market_facts(expected["signal"])
                     and all(fresh["venue"][k]==expected[k] for k in
                             ("fee_rate","cash_min","route","expires_ms")), "Approved economics changed")
-            require(fresh["venue"]["restriction"]["observed_ms"]>=expected["restriction"]["observed_ms"]
-                    and fresh["venue"]["latest_ms"]<min(expected["expires_ms"],expected["route_expires_ms"],
-                                                       expected["restriction"]["observed_ms"]+1000*RESTRICTION_SECONDS),
-                    "Approved route evidence expired or moved backwards")
+            check_dispatch(expected, fresh["venue"]["earliest_ms"], fresh["venue"]["latest_ms"],
+                           RouteCheck.model_validate(fresh["venue"]["restriction"]))
             check_private(peer,subject,private)
             db.execute("UPDATE execution_intents SET status='uncertain' WHERE id=%s",(client_id,))
             record(db,subject.wallet,"dispatch:"+client_id,dict(kind="dispatch",at=fresh["venue"]["latest_ms"],
@@ -1049,10 +1100,18 @@ def intervention_lock(db):
     require(db.execute("SELECT held FROM read_policy").fetchone()==(False,), "Installation sealed")
 
 
+def check_control(reference, action, maximum, previous):
+    require(canonical_id(reference) and action in ("pause", "stop", "tighten", "handover"), "Unknown control")
+    if action == "tighten":
+        require(isinstance(maximum, str) and pricing.number(maximum, places=6) <= D(previous),
+                "A wider limit needs fresh authorization")
+    else:
+        require(maximum is None, "Unexpected control limit")
+
+
 def intervene(db,wallet,state,reference,revision,action,maximum,operator,authorized):
     rev,config,paused,generation,stopped = state
     require(authorized(),"Operator permission required")
-    require(action in ("pause","stop","tighten","handover"),"Unknown control")
     request = dict(action=action,revision=revision,maximum=maximum,session=config["session"])
     prior = db.execute("SELECT evidence FROM execution_events WHERE wallet=%s AND reference=%s",
                        (wallet,reference)).fetchone()
@@ -1060,12 +1119,10 @@ def intervene(db,wallet,state,reference,revision,action,maximum,operator,authori
         require(prior[0].get("request")==request,"Different control at this reference")
         return prior[0]
     require(revision==rev,"Stale control revision")
+    check_control(reference, action, maximum, config["maximum"])
     if action=="tighten":
-        require(isinstance(maximum,str) and pricing.number(maximum,places=6)<=D(config["maximum"]),
-                "A wider limit needs fresh authorization")
         config["maximum"] = maximum
     else:
-        require(maximum is None,"Unexpected limit")
         paused = True
         if action in ("stop","handover"):
             stopped = True
