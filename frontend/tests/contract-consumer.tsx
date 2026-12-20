@@ -122,8 +122,17 @@ export function inspectApproval(row: Approval) {
     row.asset,
     row.evidence.member,
   ]
-  const terms: string[] = [row.observation.price, row.observation.shares, row.evidence.reserve_usd]
+  const terms: string[] =
+    row.observation.side === "TICK"
+      ? [row.evidence.reserve_usd]
+      : [row.observation.price, row.observation.shares, row.evidence.reserve_usd]
   return { identity, terms, side: row.evidence.side }
+}
+
+export function inspectTrigger(row: Extract<Approval, { observation: { side: "TICK" } }>) {
+  const side: "SELL" = row.evidence.side
+  const bid: string = row.evidence.protection.bid
+  return { side, bid }
 }
 
 export function retainedSales(

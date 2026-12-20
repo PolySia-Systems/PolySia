@@ -15,7 +15,7 @@ from polymarket.errors import RateLimitError, TransportError, UnexpectedResponse
 from polysia import discovery_data as data, discovery_detail, explore, perps, public_http, public_books, shadow_public
 from polysia.pricing import fixed_entry, fee, milliseconds, number
 from polysia.public_sdk import public_client
-from tests.installed_research import PublicObservations, WALLETS
+from tests.research_fixture import PublicObservations, WALLETS
 
 CLOCK = datetime(2026, 12, 14, tzinfo=UTC)
 POLICY = "hold_to_resolution"
@@ -49,7 +49,10 @@ class ProviderTransport(IsolatedAsyncioTestCase):
         def isolated(**options):
             return factory(**options, transport=httpx.MockTransport(read), trust_env=False)
 
-        with patch.object(httpx, "AsyncClient", side_effect=isolated):
+        # Exercise SDK decoding without opening the workspace. The installed
+        # read-limit tests exercise the real meter with the same SDK client.
+        with patch.object(httpx, "AsyncClient", side_effect=isolated), \
+                patch("polysia.public_sdk.Metered", side_effect=lambda transport, *_: transport):
             async with public_client() as client:
                 item = (await client.list_activity(user=WALLETS[0], page_size=10).first_page()).items[0]
                 self.assertEqual(item.price, Decimal("0.10000000000000001"))

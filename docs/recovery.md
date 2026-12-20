@@ -4,7 +4,7 @@ Use the trusted release on the supported Linux Docker Compose host. Restore prod
 
 ## Match the release before recovery
 
-Check schema revision 12, archive format v1 and server major independently. Every draft revision must retain its original save receipt. A restore rotates the workspace identity, so old references remain historical and pre-restore reviews cannot authorize new writes. Use the matching prior release for schema 6–10. Fresh installations pin PostgreSQL 19 and its dump client to the same image. The first header line identifies 19. Older v1 headers omit the major. Restore known PostgreSQL 18 backups only with the original trusted 18 release, tools, receipt and a separate destination. Stop on unknown provenance.
+Check schema revision 12, archive format v1 and server major independently. Every draft revision must retain its original save receipt. A restore rotates the workspace identity, so old references remain historical and pre-restore reviews cannot authorize new writes. Use the matching prior release for older schemas. Never infer archive compatibility from a schema number alone. Fresh installations pin PostgreSQL 19 and its dump client to the same image. The first header line identifies 19. Older v1 headers omit the major. Restore known PostgreSQL 18 backups only with the original trusted 18 release, tools, receipt and a separate destination. Stop on unknown provenance.
 
 Never attach an old database or socket volume to another major, edit an archive header, or stage a database switch as an application update. A Git revert cannot restore the database. Keep the original release and storage available for recovery. Use a distinct project and free ports for new installations. If setup encounters resources of uncertain ownership, verify the original project, release, mounts and writers before proceeding.
 
@@ -39,6 +39,8 @@ Recover owner SSH access and the matching trusted checkout separately. Use a sup
 ```sh
 python3 tools/maintenance.py restore "$HOME/polysia-backups/workspace-001.dump" --sha256 "$ORIGINAL_SHA256"
 ```
+
+For a replacement that will receive staged updates, first generate a fresh project name with `python3 -c 'import secrets; print("polysia-r-" + secrets.token_hex(15))'`. As the authorized operator, prepare the matching trusted archive in the root-controlled `/opt/<project>/releases/<revision>` and select it with `/opt/<project>/current`. Run the same restore command there with `--installation`. The database keeps this checkout’s initialization mount during later compatible application updates. A default randomly named clone stays bound to its original checkout. Never relabel a running clone or move its volumes to enable updates.
 
 Keep the generated `project` from the receipt. Restore accepts no existing target and starts only PostgreSQL. The unprivileged database owner restores into new database and socket volumes.
 

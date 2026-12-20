@@ -1,0 +1,311 @@
+"""Run local diagnostics for an edit. Only the full protected job qualifies a release."""
+
+import argparse
+import ast
+from collections import defaultdict
+import hashlib
+from importlib.util import find_spec
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+
+ROOT = Path(__file__).resolve().parents[1]
+UI = ROOT / "frontend"
+GUIDANCE = {"AGENTS.md", "docs/capabilities.md", "POLYSIA_EXECUTION_SETUP.md", ".codex/config.toml",
+            *(path.relative_to(ROOT).as_posix() for path in (ROOT / ".codex/agents").glob("polysia-*.toml"))}
+INCOMPLETE = "unknown, shared or removed input"
+PYTHON = (sys.executable, "-B", "-m", "tests.required_unittest")
+NPM = "npm.cmd" if os.name == "nt" else "npm"
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT)
+
+
+def names(*args):
+    return set(git(*args).decode().rstrip("\0").split("\0")) - {""}
+
+
+def snapshot():
+    head = git("rev-parse", "HEAD").decode().strip()
+    base = git("merge-base", "origin/main", head).decode().strip()
+    changes = names("diff", "--name-only", "--no-renames", "-z")
+    changes |= names("diff", "--cached", "--name-only", "--no-renames", "-z", head)
+    changes |= names("ls-files", "-o", "--exclude-standard", "-z")
+    branch = names("diff", "--name-only", "--no-renames", "-z", base, head)
+    digest = hashlib.sha256(git("ls-files", "-s", "-z"))
+    for name in sorted(changes):
+        path = ROOT / name
+        if path.is_symlink() or not path.resolve().is_relative_to(ROOT):
+            raise ValueError("Untrusted path")
+        digest.update(os.fsencode(name) + b"\0")
+        digest.update(hashlib.sha256(path.read_bytes()).digest() if path.is_file() else b"-")
+    return head, base, changes, branch, digest.digest()
+
+
+def affected(edges, edits):
+    result = set(edits)
+    pending = list(result)
+    while pending:
+        for consumer in edges.get(pending.pop(), ()):
+            if consumer not in result:
+                result.add(consumer)
+                pending.append(consumer)
+    return result
+
+
+def python_graph():
+    paths = {p.relative_to(ROOT).as_posix() for folder in ("polysia", "tools", "tests")
+             for p in (ROOT / folder).rglob("*.py")}
+    modules = {p[:-3].replace("/", ".").removesuffix(".__init__"): p for p in paths}
+    modules.update({Path(p).stem: p for p in paths if Path(p).parent == Path("tools")})
+    edges = defaultdict(set)
+    platform = set()
+    for path in paths:
+        body = (ROOT / path).read_bytes()
+        for node in ast.walk(ast.parse(body, filename=path)):
+            if isinstance(node, ast.Import):
+                imports = [n.name for n in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                prefix = (node.module or "") if not node.level else ".".join(
+                    [*Path(path).parts[:-node.level], *([node.module] if node.module else [])])
+                imports = [prefix, *(prefix + "." + n.name for n in node.names)]
+            else:
+                continue
+            for name in imports:
+                if name in modules:
+                    edges[modules[name]].add(path)
+                elif name in sys.stdlib_module_names and find_spec(name) is None:
+                    platform.add(path)
+    # Every database fixture depends on the same target guard. Propagate its
+    # actual imports, including aliases and lazy imports, never source text.
+    if "tests.qa_database" not in modules:
+        raise ValueError("Missing database target guard")
+    return edges, affected(edges, {modules["tests.qa_database"]}), platform
+
+
+def browser_graph():
+    # Keep Node harnesses out of the TypeScript graph. They have their own native checks.
+    files = sorted(p.relative_to(UI).as_posix() for p in (UI / "tests").glob("*.ts*"))
+    command = ["node", "node_modules/dependency-cruiser/bin/dependency-cruiser.mjs",
+               "--config", ".dependency-cruiser.mjs", "--output-type", "json", "src", *files]
+    graph = json.loads(subprocess.check_output(command, cwd=UI))
+    edges = defaultdict(set)
+    for path in files:
+        # Vite substitutions are resolved at build time, outside the ESM graph.
+        for entry in re.findall(r'resolve\(\s*"((?:tests|src)/[\w./-]+)"', (UI / path).read_text(encoding="utf-8")):
+            edges["frontend/" + entry].add("frontend/" + path)
+    for module in graph["modules"]:
+        for dep in module["dependencies"]:
+            if dep.get("couldNotResolve"):
+                raise ValueError("Incomplete import graph. Check imports and run npm run contracts in frontend")
+            edges["frontend/" + dep["resolved"]].add("frontend/" + module["source"])
+    return edges
+
+
+def select(edits):
+    commands = []
+    pending = set()
+    consumers = set()
+    py = {p for p in edits if p.startswith(("tests/", "polysia/", "tools/")) and p.endswith(".py")}
+    ui = {p for p in edits if p.startswith(("frontend/src/", "frontend/tests/")) and p.endswith((".ts", ".tsx"))}
+    docs = {p for p in edits if p.endswith(".md")}
+    other = edits - py - ui - docs - GUIDANCE
+    if docs:
+        commands.append(("root", "git", "diff", "--check", "HEAD"))
+        commands.append(("root", "git", "diff", "--cached", "--check"))
+        pending.add("review instructions, links and obligations")
+    if edits & GUIDANCE:
+        pending.add("confirm effective assignment and review routes in the client")
+        if py:
+            py.add("tools/tests/test_check.py")
+        else:
+            commands.append(("root", *PYTHON, "tools/tests", "test_check.py"))
+    if py:
+        edges, installed, platform = python_graph()
+        impact = affected(edges, py)
+        consumers |= impact - py
+        cases = {p for p in impact if Path(p).parent.as_posix() in ("tests", "tools/tests")
+                 and re.fullmatch(r"test\w*\.py", Path(p).name)}
+        local = cases - installed - platform
+        for path in (cases & platform) - installed:
+            pending.update((INCOMPLETE, "Linux Python suite " + path))
+        if impact & installed:
+            pending.add("installed Python fixtures")
+        # A local test for one owner cannot cover an unrelated fixture or entry point.
+        for path in sorted(py):
+            if not (affected(edges, {path}) & local):
+                target = "verified target" if path in installed else "full qualification"
+                pending.add(f"no local Python suite for {path} ({target})")
+                pending.add(INCOMPLETE)
+            if path.endswith("/__init__.py") or path.startswith("tests/required_"):
+                other.add(path)
+        direct = py.union(*(edges[p] for p in py))
+        for folder in ("tests", "tools/tests"):
+            for group in (local & direct, local - direct):
+                modules = sorted(Path(p).name for p in group if Path(p).parent.as_posix() == folder)
+                if modules:
+                    commands.append(("root", *PYTHON, folder, *modules))
+    prepared = False
+    if ui:
+        edges = browser_graph()
+        impact = affected(edges, ui)
+        consumers |= impact - ui
+        spec_paths = {p for p in impact if re.fullmatch(r"frontend/tests/[\w.-]+\.spec\.ts", p)}
+        uncovered = any(not affected(edges, {path}) & spec_paths for path in ui)
+        specs = {Path(p).name for p in spec_paths}
+        partitions = json.loads((UI / "tests/partitions.json").read_text())
+        local = specs.difference(partitions.values())
+        for mode, file in partitions.items():
+            if file in specs:
+                pending.add(f"{mode} on verified target ({file})")
+        if any(p.startswith("frontend/src/") for p in ui):
+            pending.add("application wiring and installed journeys")
+        component = "components.spec.ts"
+        browser = sorted(local - {component})
+        required = ("frontend", NPM, "run", "required", "--")
+        if uncovered:
+            pending.add("unmapped browser consumer, running the controlled partition")
+            commands.extend([("frontend", NPM, "run", "build"), (*required, "controlled")])
+        elif component in local:
+            # One generation for both hosts. Fail on the minimal host before bundling.
+            commands.append(("frontend", NPM, "run", "contracts"))
+            commands.append((*required, "selected", component))
+            if browser:
+                commands.append(("frontend", NPM, "run", "compile"))
+            else:
+                commands.append(("frontend", "node", "node_modules/typescript/bin/tsc", "-b"))
+        elif browser:
+            commands.append(("frontend", NPM, "run", "build"))
+        prepared = bool(local or uncovered)
+        if browser and not uncovered:
+            commands.append((*required, "selected", *browser))
+    # Resolve the package's native checks and prepare their shared inputs once.
+    suites = []
+    if any(p.startswith("frontend/tests/") and p.endswith(".mjs") for p in other):
+        scripts = json.loads((UI / "package.json").read_text())["scripts"]
+        for name, script in scripts.items():
+            for suite in re.findall(r"node \.\./tests/host/required-host\.js (tests/[\w.-]+\.mjs)\b", script):
+                path = "frontend/" + suite
+                if path in other:
+                    other.remove(path)
+                    suites.append(name)
+        # Installed sample consumers read the verified pipeline's stdin. Running
+        # a browser reporter or a host test cannot supply that input.
+        for path in sorted(other):
+            if re.fullmatch(r"frontend/tests/installed-[\w.-]+\.mjs", path):
+                workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+                if f"node {path.removeprefix('frontend/')}" in workflow:
+                    pending.add(f"installed samples on verified target ({path})")
+                    other.remove(path)
+    if any(p.startswith(("contracts/", "frontend/generator/")) for p in other):
+        suites.extend(("verify-contracts", "architecture"))
+        if not prepared:
+            commands.append(("frontend", NPM, "run", "typecheck"))
+        # The generator fingerprints all its sibling modules. Shared schema,
+        # dependency and unrelated edits still widen the check independently.
+        other -= {p for p in other if re.fullmatch(r"frontend/generator/[\w.-]+\.mjs", p)}
+        pending.add("installed samples and shipped contract consumers")
+    elif not prepared and any(name != "verify-browser" for name in suites):
+        commands.append(("frontend", NPM, "run", "contracts"))
+    if any(p.startswith(("frontend/tests/", "frontend/playwright.")) for p in other | ui
+           if p.endswith((".mjs", ".config.ts", "/required.ts", "/partitions.json"))):
+        suites.append("verify-browser")
+        other |= ui
+    commands.extend(("frontend", NPM, "run", name) for name in suites)
+    if other or any(not (ROOT / p).is_file() for p in edits):
+        pending.add(INCOMPLETE)
+        if not py:
+            _, installed, platform = python_graph()
+        full = ("root", *PYTHON, "tools/tests")
+        commands.append(("root", "node", "tests/host/required-host.js"))
+        commands.append(full)
+        # Promote a focused operator check in place instead of executing it twice.
+        available = {p.relative_to(ROOT).as_posix() for p in (ROOT / "tools/tests").glob("test*.py")}
+        blocked = available & (installed | platform)
+        if blocked:
+            pending.add("Linux qualification for " + ", ".join(sorted(blocked)))
+            available -= blocked
+            if not available:
+                raise ValueError("No portable operator checks")
+        suite = (*full, *sorted(Path(p).name for p in available)) if blocked else full
+        commands = [suite if c[:len(full)] == full else c for c in commands]
+    return list(dict.fromkeys(commands)), consumers, pending
+
+
+def check(preview):
+    if any(key.startswith(("POLYSIA_TEST_", "POLYSIA_SAMPLE_", "POLYSIA_RECOVERY_")) or
+           key.endswith("_TEST_DB") or key == "GITHUB_ACTIONS" for key in os.environ):
+        raise ValueError("Use a local shell without fixture or CI overrides")
+    before = snapshot()
+    head, base, dirty, branch, _ = before
+    record = Path(git("rev-parse", "--absolute-git-dir").decode().strip()) / "polysia-check.json"
+    previous = json.loads(record.read_text()) if record.is_file() else {}
+    print(f"PARTIAL local feedback at {head[:10]} | {len(branch)} branch paths since {base[:10]}")
+    edits = dirty.copy() if dirty or previous else branch.copy()
+    if previous:
+        print("Previous incomplete run:", previous["head"][:10])
+        if previous["head"] == head:
+            edits |= set(previous["edits"])
+        else:
+            print("Changed revision. Discarding priorities and checking accumulated changes.")
+            edits |= branch | set(previous["edits"])
+    if not edits:
+        raise ValueError("No edit to select")
+    if any(not re.fullmatch(r"[a-zA-Z0-9_./@-]+", p) or p.startswith(("/", "-"))
+           or ".." in Path(p).parts for p in edits):
+        raise ValueError("Unrecognized path")
+    print("Owners:", ", ".join(sorted(edits)))
+    commands, consumers, pending = select(edits)
+    if consumers:
+        print("Affected:", ", ".join(sorted(consumers)[:12]), f"({len(consumers)} paths)")
+    if pending:
+        print("Repository check still required for", ", ".join(sorted(pending)))
+    if not commands:
+        print("No safe local execution. Use the verified Repository check.")
+        return 0 if preview else 2
+    if previous.get("head") == head:
+        # Keep setup ahead of dependent commands. Never execute stored arguments.
+        for command in commands:
+            if "selected" in command and list(command) == previous["command"]:
+                # If pages failed, defer the component without moving pages before compile.
+                earlier = next(c for c in commands if "selected" in c)
+                if earlier != command:
+                    commands.remove(earlier)
+                    commands.append(earlier)
+                break
+            if command[:1 + len(PYTHON)] == ("root", *PYTHON) and list(command) == previous["command"]:
+                commands.insert(0, commands.pop(commands.index(command)))
+                break
+    for directory, *command in commands:
+        print(directory, ">", subprocess.list2cmdline(command))
+    if preview:
+        return 0
+    for directory, *command in commands:
+        record.write_text(json.dumps(dict(head=head, edits=sorted(edits), command=[directory, *command])))
+        print("Running", subprocess.list2cmdline(command), flush=True)
+        result = subprocess.run(command, cwd=ROOT if directory == "root" else UI)
+        if result.returncode:
+            print("Incomplete. Reproduce in", directory, "with", subprocess.list2cmdline(command))
+            return result.returncode
+    if snapshot() != before:
+        raise ValueError("Inputs changed during execution")
+    record.unlink()
+    if INCOMPLETE in pending:
+        raise ValueError("Impact exceeds safe local coverage")
+    print("Partial diagnostics passed. Full Repository check remains required.")
+    return 0
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--preview", action="store_true", help="show selection without executing checks")
+    try:
+        sys.exit(check(parser.parse_args().preview))
+    except (OSError, ValueError, SyntaxError, subprocess.CalledProcessError) as error:
+        print(f"Incomplete ({error}). Run the full Repository check.", file=sys.stderr)
+        sys.exit(2)

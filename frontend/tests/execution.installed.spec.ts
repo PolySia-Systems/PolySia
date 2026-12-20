@@ -32,14 +32,21 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   const attempts: string[] = []
   const button = (name: string) => page.getByRole("button", { name, exact: true })
   const activity = page.getByRole("region", { name: "Strategy activity" })
-  const start = activity.getByRole("button", { name: /^Review isolated buy/ })
+  const choices = activity.getByRole("button", { name: /^Review isolated buy/ })
+  const leader = "0x" + "e03a".repeat(10)
+  const start = choices.filter({ hasText: leader })
+  const sibling = choices.filter({ hasNotText: leader })
   const review = activity.getByRole("region", { name: "Isolated order review" })
-  const checkReview = async () => {
+  const checkReview = async (choice = chosen) => {
     await expect(review).toBeFocused()
     for (const target of [review, button("Pause new entries"), button("Stop this exercise")]) {
       await expect(target).toBeInViewport({ ratio: 1 })
       await expect(target).toBeEnabled()
     }
+    await expect(review).toContainText("Live exercise · Interval · Percentage of trader shares r1")
+    await expect(review).toContainText(choice.id)
+    await expect(review).toContainText(choice.address)
+    await expect(review).toContainText(recipient)
     await expect(review).toContainText("Asset 8090")
     await expect(review).toContainText("Maximum 2.777500 pUSD")
     await expect(review.getByRole("button", { name: "Confirm one isolated buy" })).toBeInViewport({
@@ -55,6 +62,12 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
     }
   })
   const before = await (await page.request.get("/api/workspace")).json()
+  const sameName = before.drafts.filter(
+    (d: { name: string }) => d.name === "Interval · Percentage of trader shares"
+  )
+  const chosen = sameName.find((d: { address: string }) => d.address === leader)
+  const other = sameName.find((d: { address: string }) => d.address !== leader)
+  const recipient = (await (await page.request.get("/api/connections")).json()).accounts[0].wallet
   await page.setViewportSize({ width: 1280, height: 720 })
   await page.goto("/")
   await button("Wallets").click()
@@ -65,8 +78,72 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(activity).toContainText("Verified by account readback · cancel")
   await expect(button("Cancel queued entry")).toHaveCount(0)
   await expect(activity).toContainText("0 pUSD committed")
-  await expect(start).toContainText("Interval · Percentage of trader shares r1")
-  await start.click()
+  await expect(choices).toHaveCount(2)
+  for (const [button, draft] of [
+    [start, chosen],
+    [sibling, other],
+  ] as const) {
+    await expect(button).toContainText("Interval · Percentage of trader shares r1")
+    for (const text of [draft.id, draft.address, recipient, "Asset 8090", "Live exercise"])
+      await expect(button).toContainText(text)
+  }
+  await sibling.press("Enter")
+  await checkReview(other)
+  await button("Cancel review").press("Escape")
+  await expect(review).toHaveCount(0)
+  expect(actions).toEqual(["cancel"])
+  const cash = page.getByRole("group", { name: "Available cash in pUSD" })
+  await expect(cash).toBeVisible()
+  // The account owner must withdraw every private section even if a previous
+  // successful read arrives while the new authorization check is stalled.
+  let release!: () => void, publish!: () => void
+  const stalled = new Promise<void>((done) => {
+    release = done
+  })
+  const late = new Promise<void>((done) => {
+    publish = done
+  })
+  await page.route("**/api/connections", async (route) => {
+    await stalled
+    await route.continue()
+  })
+  await page.route("**/api/account-section", async (route) => {
+    await stalled
+    await route.continue()
+  })
+  await page.route("**/api/account-activity", async (route) => {
+    const response = await route.fetch()
+    await late
+    await route.fulfill({ response })
+  })
+  const read = page.waitForRequest("**/api/account-activity")
+  await button("Check activity").click()
+  await read
+  await page.route(
+    "**/api/account-proposal",
+    (route) => route.fulfill({ status: 403, body: "Denied" }),
+    { times: 1 }
+  )
+  await start.press("Enter")
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Private readings unavailable" })
+  ).toBeVisible()
+  publish()
+  for (const hidden of [
+    cash,
+    activity,
+    review,
+    button("Stop this exercise"),
+    button("Pause reading"),
+  ])
+    await expect(hidden).toHaveCount(0)
+  expect(actions).toEqual(["cancel"])
+  release()
+  for (const path of ["connections", "account-section", "account-activity"])
+    await page.unroute("**/api/" + path)
+  await expect(cash).toBeVisible()
+  await expect(start).toBeEnabled()
+  await start.press("Enter")
   await checkReview()
   await button("Price and fee basis").click()
   await expect(review).toContainText("Executable ask 0.50 pUSD/share")
@@ -87,7 +164,35 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(activity).toContainText("Review expired", { timeout: 10000 })
   await expect(review).toHaveCount(0)
   expect(actions).toEqual(["cancel"])
-  await start.click()
+  // An otherwise valid proposal with an obsolete review must be refused
+  // before reservation. Recovery requires a fresh deliberate confirmation.
+  async function stale(buttonName: string, open: typeof start) {
+    await page.route(
+      "**/api/account-proposal",
+      async (route) => {
+        const response = await route.fetch()
+        await route.fulfill({
+          response,
+          json: { ...(await response.json()), review: "0".repeat(64) },
+        })
+      },
+      { times: 1 }
+    )
+    await open.tap()
+    const rejected = page.waitForResponse("**/api/account-command")
+    await button(buttonName).tap()
+    const result = await rejected
+    expect(result.status()).toBe(409)
+    expect(await result.json()).toMatchObject({ outcome: "refused" })
+    await expect(activity.getByRole("alert").filter({ hasText: "Request refused" })).toBeVisible()
+    await expect(open).toBeEnabled()
+    await expect(review).toHaveCount(0)
+    await expect(cash).toBeVisible()
+    return result.request().postDataJSON().operation
+  }
+  const refusedBuy = await stale("Confirm one isolated buy", start)
+  await expect(activity).toContainText("0 pUSD committed")
+  await start.tap()
   await expect(review).toContainText("Buy 5.50 shares")
   await checkReview()
   const comparison = activity.getByRole("region", { name: "Same observed action" })
@@ -146,7 +251,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
     await expect(button("Pause new entries")).toBeEnabled()
     await expect(button("Stop this exercise")).toBeEnabled()
     await expect(review).toHaveCount(0)
-    expect(actions).toEqual(["cancel", "dispatch"])
+    expect(actions).toEqual(["cancel", "dispatch", "dispatch"])
   }
   async function refresh(next: string) {
     fault = next
@@ -167,11 +272,14 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(comparison).toContainText("5.50 requested · Depth 2 · 1 sent")
   await expect(comparison).toContainText("No profit comparison")
   await refresh("book")
-  await expect(comparison).toContainText("Other order book terms differ")
+  await expect(comparison).toContainText("Order book records differ")
   await expect(comparison).not.toContainText("Executable depth differs")
   const original = activity.getByRole("article").filter({ hasText: "Delivery unknown" })
   const jump = risk.getByRole("button", { name: "Go to original order" })
-  const liveIntent = (await lost).request().postDataJSON().operation
+  const submitted = (await lost).request().postDataJSON()
+  expect(submitted.draft).toBe(chosen.id)
+  const liveIntent = submitted.operation
+  expect(liveIntent).not.toBe(refusedBuy)
   for (const name of ["Live", "All", "Shadow"]) {
     await activity.getByRole("button", { name, exact: true }).click()
     await expect(button("Pause new entries")).toBeEnabled()
@@ -205,7 +313,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
     }
     await activity.getByRole("button", { name: "Shadow", exact: true }).click()
   }
-  expect(actions).toEqual(["cancel", "dispatch"])
+  expect(actions).toEqual(["cancel", "dispatch", "dispatch"])
   await page.route(
     "**/api/account-command",
     async (route) => {
@@ -230,7 +338,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await expect(risk).toContainText("1 unresolved")
   await expect(start).toHaveCount(0)
   await expect(original).toHaveCount(0)
-  expect(actions).toEqual(["cancel", "dispatch", "pause"])
+  expect(actions).toEqual(["cancel", "dispatch", "dispatch", "pause"])
   expect((await pause).postDataJSON().subject).toEqual(
     (await lost).request().postDataJSON().subject
   )
@@ -254,7 +362,7 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
     await expect(activity.getByText(/Verified by account readback/)).toHaveCount(0)
     await expect(button("Stop this exercise")).toHaveCount(0)
     await expect(button("Reconcile original order")).toHaveCount(0)
-    expect(actions).toEqual(["cancel", "dispatch", "pause"])
+    expect(actions).toEqual(["cancel", "dispatch", "dispatch", "pause"])
   }
   await page.unroute("**/api/account-activity")
   await page.context().setOffline(true)
@@ -295,6 +403,21 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   const verified = activity.getByText("Verified by account readback · reconcile")
   const recheck = button("Reconcile original order")
   await expect(verified).toBeVisible()
+  await page.route("**/api/account-activity", async (route) => {
+    const response = await route.fetch()
+    const data = await response.json()
+    data.orders[0].last_recheck = crypto.randomUUID()
+    await route.fulfill({ response, json: data })
+  })
+  const refreshed = page.waitForResponse("**/api/account-activity")
+  await button("Check activity").tap()
+  await refreshed
+  await expect(verified).toBeVisible()
+  await page.unroute("**/api/account-activity")
+  await button("Pause reading").tap()
+  await expect(activity).toHaveCount(0)
+  await button("Resume reading").tap()
+  await expect(activity).toContainText("1.767500 pUSD still reserved")
   const refusal = page.waitForResponse((r) => r.url().endsWith("/api/account-command"))
   await recheck.click()
   expect((await refusal).status()).toBe(409)
@@ -325,7 +448,11 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   await recheck.click()
   await expect(activity).toContainText("2.00 shares still held")
   await expect(start).toHaveCount(0)
-  await button("Review isolated reduction").click()
+  const refusedSale = await stale(
+    "Confirm one isolated reduction",
+    button("Review isolated reduction")
+  )
+  await button("Review isolated reduction").tap()
   await expect(review).toContainText("later leader sale")
   await expect(review).toContainText("Sell 2.00 shares")
   await expect(review).toContainText("Available 3.59 pUSD")
@@ -334,6 +461,13 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   const sale = page.waitForResponse((r) => r.url().endsWith("/api/account-command"))
   await button("Confirm one isolated reduction").click()
   expect((await sale).status()).toBe(503)
+  const reduction = (await sale).request().postDataJSON()
+  expect(reduction).toMatchObject({
+    draft: chosen.id,
+    opening: liveIntent,
+    subject: { revision: 4 },
+  })
+  expect(reduction.operation).not.toBe(refusedSale)
   const exit = activity.getByRole("article").filter({ hasText: "Sell 2.00 shares" })
   await expect(exit).toContainText("Delivery unknown")
   const trace = exit.getByRole("button", { name: "Reconcile original order" })
@@ -415,12 +549,14 @@ test("one reviewed revision survives a lost reply, pause, independent readback a
   expect(actions).toEqual([
     "cancel",
     "dispatch",
+    "dispatch",
     "pause",
     "reconcile",
     "reconcile",
     "reconcile",
     "reconcile",
     "reconcile",
+    "reduce",
     "reduce",
     "reconcile",
     "stop",

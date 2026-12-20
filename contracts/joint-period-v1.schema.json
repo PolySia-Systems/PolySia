@@ -109,6 +109,27 @@
     "required": ["period"]
   },
   "else": {"type": "object", "properties": {"mode": {"const": "joint_shadow_replay"}}, "required": ["mode"]},
+  "allOf": [
+    {
+      "if": {"properties": {"mode": {"const": "joint_shadow_forward"}}},
+      "then": {
+        "properties": {
+          "period": {
+            "type": "object",
+            "properties": {
+              "decisions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {"evidence": {"type": "object", "properties": {"protection": false}}}
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "$defs": {
     "Flows": {
       "type": "object",
@@ -278,6 +299,23 @@
                         {"$ref": "joint-replay.schema.json#/$defs/SellSide"}
                       ]
                     }
+                  },
+                  "required": ["evidence", "observation"]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "evidence": {
+                      "allOf": [
+                        {"$ref": "joint-replay.schema.json#/$defs/SellSide"},
+                        {
+                          "type": "object",
+                          "properties": {"protection": {"$ref": "joint-replay.schema.json#/$defs/Protection"}},
+                          "required": ["protection"]
+                        }
+                      ]
+                    },
+                    "observation": {"$ref": "polysia.openapi.json#/components/schemas/SourceClock"}
                   },
                   "required": ["evidence", "observation"]
                 }

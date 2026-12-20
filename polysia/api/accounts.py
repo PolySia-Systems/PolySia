@@ -3,6 +3,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from polysia import account_access as access, execution
 from polysia.api.boundary import ERRORS, Operation, operation, problem
+from polysia.errors import WorkspaceError
 from polysia.foundation import connect
 
 
@@ -48,16 +49,27 @@ def isolated(request, operation, body):
     peer = authorized(request)
     if getattr(request.app.state, "execution_peer", None) is not peer:
         raise HTTPException(403)
+    subject = body if isinstance(body,access.Subject) else body.subject
     try:
         result = operation(peer,body)
-        subject = body if isinstance(body,access.Subject) else body.subject
-        with connect() as db:
-            execution.authority(db,peer,subject)
-        return result
     except execution.Withheld as error:
+        if operation is execution.preview:
+            # Distinguish an ineligible quote from private scope loss.
+            try:
+                with connect() as db:
+                    execution.authorized_position(db,peer,subject)
+            except (execution.Withheld,WorkspaceError):
+                return problem(403,"Check current account access.")
+            return problem(400,str(error))
         return problem(409,str(error))
     except (TimeoutError,ConnectionError):
         return problem(503,"Check the original account before taking another action.",unknown=True)
+    try:
+        with connect() as db:
+            execution.authority(db,peer,subject)
+    except (execution.Withheld,WorkspaceError):
+        return problem(409,"Check current account access.",unknown=operation is execution.exercise)
+    return result
 
 
 @router.post("/account-activity", **operation("accountActivity","private-read",response_model=execution.Activity))

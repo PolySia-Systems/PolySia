@@ -1,0 +1,5 @@
+{
+  "research": "installed.spec.ts",
+  "shadow": "shadow.installed.spec.ts",
+  "execution": "execution.installed.spec.ts"
+}

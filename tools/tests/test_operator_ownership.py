@@ -153,6 +153,45 @@ class OperatorOwnership(unittest.TestCase):
         self.assertNotEqual(workspace.preflight(PROJECT, "clone"), original)
 
 
+class MonitoringOwnership(unittest.TestCase):
+    def test_stop_with_missing_credentials_checks_every_owner_before_effect(self):
+        import monitor
+
+        name = PROJECT + "-monitor"
+        labels = {workspace.PREFIX + key: value for key, value in {
+            "project": name, "service": "grafana", "oneoff": "False",
+            "project.working_dir": str(monitor.DIRECTORY),
+        }.items()}
+        info = dict(Id="owned", Name=f"/{name}-grafana-1", Config=dict(Labels=labels), State=dict(Running=True))
+        self.enterContext(patch("workspace.docker", return_value="owned"))
+        self.enterContext(patch("workspace.inspect", return_value=info))
+        launch = self.enterContext(patch("monitor.subprocess.run"))
+        marker = self.enterContext(patch("monitor.set_marker"))
+        credentials = self.enterContext(patch("monitor.credential", side_effect=AssertionError))
+        def stop():
+            monitor.provision(PROJECT, "18765", IMAGE, stop=True)
+        for key, value in (("project", "neighbor"), ("project.working_dir", str(ops.ROOT.parent))):
+            with patch.dict(labels, {workspace.PREFIX + key: value}), self.assertRaises(ops.InstallError):
+                stop()
+        launch.assert_not_called()
+        launch.side_effect = subprocess.CalledProcessError(1, ["docker"])
+        with self.assertRaises(subprocess.CalledProcessError):
+            stop()
+        launch.side_effect = None
+        with self.assertRaisesRegex(ops.InstallError, "shutdown"):
+            stop()
+        marker.assert_not_called()
+        launch.reset_mock()
+        launch.side_effect = lambda *a, **k: info["State"].update(Running=False)
+        stop()
+        stop()
+        self.assertEqual(launch.call_count, 1)
+        self.assertEqual(launch.call_args.args[0], ["docker", "container", "stop", "owned"])
+        self.assertEqual(marker.call_count, 2)
+        marker.assert_called_with(PROJECT, IMAGE, 0)
+        credentials.assert_not_called()
+
+
 class OperatorRecovery(unittest.TestCase):
     def test_capacity_guidance_reaches_the_operator_backup_parser(self):
         from polysia.backup_capacity import OPERATOR_BACKUP
@@ -189,7 +228,9 @@ class OperatorRecovery(unittest.TestCase):
             self.assertEqual(missing.exception.code, 2)
             restore.assert_not_called()
             self.assertEqual(invoke("restore", str(path), "--sha256", digest), restored)
-            restore.assert_called_once_with(path, digest, None)
+            restore.assert_called_once_with(path, digest, None, installation=False)
+            self.assertEqual(invoke("restore", str(path), "--sha256", digest, "--installation"), restored)
+            restore.assert_called_with(path, digest, None, installation=True)
 
     def test_no_sql_before_the_restore_session_confirms_its_version(self):
         with patch("maintenance.subprocess.Popen") as launch:
@@ -275,9 +316,13 @@ class UpdaterOwnership(unittest.TestCase):
         with patch.dict(sys.modules, {"fcntl": object()}):
             import release_update as agent
         self.agent = agent
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.object(workspace, "INSTALLATIONS", root))
+        self.enterContext(patch.object(sys.modules[__name__], "PROJECT", "polysia-r-" + "7" * 30))
         install = self.install = object.__new__(agent.Installation)
         install.project, install.port = PROJECT, 18765
-        install.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        install.root = root / PROJECT
+        install.root.mkdir()
         install.state, install.inbox = install.root / "update-state", install.root / "update-inbox"
         install.state.mkdir()
         install.inbox.mkdir()
@@ -285,16 +330,17 @@ class UpdaterOwnership(unittest.TestCase):
         self.old = install.root / "releases" / REVISION
         self.new = install.root / "releases" / self.target
         for directory in (self.old, self.new):
-            for name in agent.COMPATIBLE:
+            for name in workspace.COMPATIBLE:
                 path = directory / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes((ops.ROOT / name).read_bytes())
             (directory / "polysia/release.txt").write_text(directory.name)
             (directory / "polysia/update-contract.txt").write_text("1")
         # No Windows symlink privilege is needed for this fixture.
+        self.selected = self.old
         resolve = Path.resolve
         self.enterContext(patch.object(Path, "resolve", lambda path: (
-            self.old if path == install.root / "current" else resolve(path))))
+            self.selected if path == install.root / "current" else resolve(path))))
         self.volumes = {PROJECT + "_" + n: ("created", str(install.root / n)) for n in workspace.VOLUMES}
         self.services = {name: service(name, self.old) for name in ("db", *agent.SERVICES)}
         self.tag, self.server = IMAGE, f"{MAJOR}|{PGDATA}"
@@ -347,14 +393,14 @@ class UpdaterOwnership(unittest.TestCase):
         self.hold.assert_not_called()
 
     def test_protected_comparison_precedes_runtime_and_offer(self):
-        self.assertEqual(set(self.agent.COMPATIBLE), {
+        self.assertEqual(set(workspace.COMPATIBLE), {
             "compose.yaml","deploy/001-owner.sql",
             *("polysia/"+name+".py" for name in (
                 "foundation","initialize","research","projections","pricing","public_identity","discovery_schema",
                 "shadow_store","joint_shadow","shadow_evidence","watch_accounts","storage_schema","strategy_policy","backup_contract")),
         })
         self.server = "18|" + PGDATA
-        for name in self.agent.COMPATIBLE:
+        for name in workspace.COMPATIBLE:
             path = self.new / name
             original = path.read_bytes()
             path.write_bytes(original + b"changed")
@@ -420,6 +466,35 @@ class UpdaterOwnership(unittest.TestCase):
                 self.install.process(action)
             self.assertTrue(hold.is_file())
             self.no_effect()
+
+    def test_restored_installation_checks_checkout_before_update_and_rollback(self):
+        root = self.install.root
+        stat = Path.stat
+        with (patch.object(workspace, "ROOT", self.old),
+              patch.object(Path, "is_symlink", return_value=True),
+              patch.object(Path, "stat", lambda p, **kw: Mock(st_uid=0, st_mode=0o40755)
+                           if p == root else stat(p, **kw))):
+            self.assertEqual(workspace.restore_installation(), PROJECT)
+            self.selected = self.new
+            with self.assertRaises(ops.InstallError):
+                workspace.restore_installation()
+            self.selected = self.old
+            with patch.object(workspace, "ROOT", self.old.parent.parent.parent / "neighbor" / "releases" / REVISION):
+                with self.assertRaises(ops.InstallError):
+                    workspace.restore_installation()
+        with patch.object(self.agent.Installation, "volume", return_value=root), patch.object(
+                Path, "lstat", return_value=Mock(st_uid=0, st_mode=0o40755)):
+            self.assertEqual(self.agent.Installation(PROJECT, 18765).root, root)
+            with self.assertRaises(self.agent.UpdateError):
+                self.agent.Installation(PROJECT + "0", 18765)
+        job = self.stage()
+        with patch.object(Path, "symlink_to"), patch.object(os, "replace"):
+            self.install.replace_services(job)
+            self.selected = self.new
+            self.install.verify_job(dict(job, phase="verified"))
+            self.install.replace_services(dict(job, phase="failed"), rollback=True)
+            self.assertEqual(self.publish.call_args.args[0]["phase"], "rolled_back")
+            self.assertEqual(self.tag, IMAGE)
 
     def test_supported_update_then_partial_rollback_with_target_tag(self):
         job = self.stage()

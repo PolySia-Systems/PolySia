@@ -1,7 +1,16 @@
 import { useMutation } from "@tanstack/react-query"
 import { useEffect, useRef, useState } from "react"
-export { refused } from "@/platform/transport/client"
-import { connected } from "@/platform/transport/client"
+import { connected, refused, ReadError } from "@/platform/transport/client"
+
+export { refused }
+
+// An uncertain delivery still needs readback. Only a verified revision
+// conflict rules out this write while requiring the current saved value.
+export function readbackConflict(error: unknown) {
+  if (!refused(error)) return false
+  if (error instanceof ReadError && error.status === 409) return true
+  throw error
+}
 
 // Never let an offline first dispatch turn into a queued action on reconnect.
 export function useAction<I, O>(

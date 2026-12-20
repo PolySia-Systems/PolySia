@@ -39,12 +39,8 @@ def python_declarations(source):
 
 def host_cases(root):
     folder = root / "tests/host"
-    paths = list(folder.glob("*.test.js"))
-    if not folder.exists():
-        # Before the host harness moved, only this file covered the native host target.
-        paths = list((root / "tests/browser").glob("verify-target.test.js"))
     cases = {}
-    for path in sorted(paths):
+    for path in sorted(folder.glob("*.test.js")):
         source = path.read_text(encoding="utf-8")
         for title, plan in re.findall(r'\btest\("([^"\\]+)", \{plan:([1-9]\d*)[,}]', source):
             identity = ("tests/host/" + path.name, title)

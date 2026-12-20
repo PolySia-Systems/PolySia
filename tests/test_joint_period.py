@@ -10,11 +10,9 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from polysia import joint_cli, joint_forward as forward, joint_period, joint_shadow as joint
-from tests.research_fixture import save_selection
-from tests.research_fixture import save_draft, reviewed
+from tests.research_fixture import A, B, reviewed, save_draft, save_selection, trade
 from fastapi.testclient import TestClient
 from polysia.web import application
-from tests.test_joint_forward import A, B, trade
 
 
 MIDNIGHT = int(datetime(2026, 8, 2, tzinfo=UTC).timestamp()*1000)
@@ -94,6 +92,42 @@ class JointCalendar(unittest.TestCase):
         self.assertEqual(D(quiet["opening"]["cash_usd"]),0)
         self.assertEqual(quiet["opening"],quiet["closing"])
         self.assertEqual(self.export(SECOND,FIRST)["outcome"],"refused")
+
+    def test_reopened_lot_and_triggered_sale_survive_restart_and_export(self):
+        from tests.test_strategy_policy import RULE
+        key = str(uuid4())
+        save_draft(dict(id=key, revision=0, address=A, name="Repeat", budget_usd="100", entry_usd="10",
+                        policy="exit_on_later_sale", sizing=dict(mode="mirror"),
+                        rules=dict(RULE, repeat=True, stop_loss="10", sell_floor="0.35")))
+        members = [(key, 1), self.drafts[1]]
+        orders = [dict(trade(i, side, A, MIDNIGHT+100*i, "20"), shares=amount)
+                  for i, (side, amount) in enumerate((("BUY","12"), ("SELL","12"),
+                                                       ("BUY","6"), ("TICK","6")), 1)]
+        orders[-1]["book"]["bid"] = "0.44"
+        def start():
+            return reviewed(joint.create, self.run_id, members, "100", MIDNIGHT, orders)
+        start()
+        for _ in range(3):
+            self.assertEqual(joint.advance(self.run_id), "approved")
+            self.assertEqual(joint.advance(self.run_id), "matched")
+        self.assertEqual(start(), self.run_id)
+        period = self.export(SECOND, SECOND)["period"]
+        self.assertEqual(period["status"], "reconciled", period["limitations"])
+        closing = period["closing"]
+        self.assertEqual(D(closing["cash_usd"]), D("96.731200"))
+        asset = closing["members"][key]["assets"]["11"]
+        self.assertEqual((D(asset["purchase_cost_usd"]), D(asset["open_units"])), (D("3.03"), 6))
+        self.assertEqual(D(closing["buy_gross_usd"]), 9)
+        self.assertEqual(joint.advance(self.run_id), "approved")
+        pending = self.export(SECOND, SECOND)["period"]
+        self.assertEqual(pending["closing"]["pending_intents"], 1)
+        self.assertEqual(pending["decisions"][-1]["evidence"]["protection"]["bid"], "0.44")
+        self.assertEqual(start(), self.run_id)
+        self.assertEqual(joint.advance(self.run_id), "matched")
+        self.assertEqual(joint.advance(self.run_id), "finished")
+        closed = self.export(SECOND, SECOND)["period"]["closing"]
+        self.assertEqual(D(closed["members"][key]["assets"]["11"]["open_units"]), 0)
+        self.assertEqual(D(closed["cash_usd"]), D("99.344800"))
 
     def test_forward_restart_booking_dispute_and_deficient_journal(self):
         clock = MIDNIGHT-15500

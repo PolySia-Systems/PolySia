@@ -1,0 +1,149 @@
+import partitions from "./partitions.json" with { type: "json" }
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { createHash } from "node:crypto"
+import { mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+
+// Review additions, removals and replacements against the previous inventory
+// before updating these digests. Each covers sorted, complete Playwright title paths.
+export const reviewed = {
+  controlled: "b9415e60c4c73a1f38aa33192ce3f4cf562fced68e5ef7b0ef68717587a4560d",
+  research: "7ff19b4e8d34db634562f32ecce419705b394431cccc436b41a53d73eb98a561",
+  shadow: "9ce396ea72603d9850f94c7ded8629c7b10f2a96bb69d651b951931d2382112b",
+  execution: "0bd8910fa918ba077a9528973c3e3c9f6cb1ee809e77ff381f469de118168562",
+}
+const installed = new Map(Object.entries(partitions).map(([mode, file]) => [file, mode]))
+
+export function identities(paths, mode, files = []) {
+  const cases = paths.filter(([, , file]) => {
+    const owner = installed.get(file) ?? "controlled"
+    return mode === "selected" ? owner === "controlled" && files.includes(file) : owner === mode
+  })
+  for (const file of files)
+    assert(
+      cases.some((path) => path[2] === file),
+      "Missing selected spec " + file
+    )
+  return ordered(cases)
+}
+
+function ordered(paths) {
+  const ids = paths.map((path) => JSON.stringify(path)).sort()
+  assert(ids.length, "Empty browser partition")
+  assert.equal(new Set(ids).size, ids.length, "Duplicated browser identity")
+  return ids
+}
+
+export function digest(ids) {
+  return createHash("sha256").update(ids.join("\n")).digest("hex")
+}
+
+export function checkMode(mode, env) {
+  const effects = mode !== "controlled" && mode !== "selected"
+  const fixture = mode === "research" || mode === "execution"
+  assert.equal(env.POLYSIA_TEST_EFFECTS, effects ? "1" : undefined, "Wrong effects mode")
+  assert.equal(
+    env.POLYSIA_TEST_SHADOW,
+    mode === "shadow" || mode === "execution" ? "1" : undefined,
+    "Wrong Shadow mode"
+  )
+  if (fixture)
+    assert.match(env.POLYSIA_TEST_FIXTURE ?? "", /^[0-9a-f]{64}$/, "Missing test fixture")
+  else assert.equal(env.POLYSIA_TEST_FIXTURE, undefined, "Unexpected test fixture")
+  if (env.GITHUB_ACTIONS) {
+    assert.notEqual(mode, "selected", "Local selection cannot qualify CI")
+    assert.equal(
+      env.POLYSIA_TEST_URL,
+      fixture ? "http://127.0.0.1:18764" : "http://127.0.0.1:18765"
+    )
+  }
+}
+
+function playwright(report, ...args) {
+  execFileSync(
+    process.execPath,
+    [fileURLToPath(import.meta.resolve("@playwright/test/cli")), "test", ...args],
+    {
+      stdio: "inherit",
+      env: { ...process.env, POLYSIA_CASES: report },
+    }
+  )
+  return JSON.parse(readFileSync(report, "utf8"))
+}
+
+export function receipt(mode, env) {
+  const { RUNNER_TEMP, POLYSIA_TEST_REVISION, POLYSIA_TEST_RUN } = env
+  assert.match(POLYSIA_TEST_REVISION, /^[0-9a-f]{40}$/)
+  assert.match(POLYSIA_TEST_RUN, /^\d+-\d+$/)
+  return join(RUNNER_TEMP, `browser-${POLYSIA_TEST_RUN}-${POLYSIA_TEST_REVISION}-${mode}.txt`)
+}
+
+export function verifyReceipts(env) {
+  for (const [mode, expected] of Object.entries(reviewed))
+    assert.equal(
+      readFileSync(receipt(mode, env), "utf8"),
+      expected,
+      "Invalid browser evidence for " + mode
+    )
+}
+
+export function reconcile(actual, expected, mode) {
+  assert.deepEqual(
+    ordered(actual),
+    expected,
+    "Incomplete or unexpected browser results for " + mode
+  )
+}
+
+function run(mode, ...files) {
+  if (mode === "selected") {
+    assert(files.length && files.length === new Set(files).size)
+    for (const file of files) assert.match(file, /^[\w][\w.-]*\.spec\.ts$/)
+  } else assert(!files.length, "Filters are not permitted for required browser runs")
+  if (mode === "verify") return verifyReceipts(process.env)
+  using temp = mkdtempDisposableSync(join(tmpdir(), "browser-"))
+  const listed = playwright(
+    join(temp.path, "listed.json"),
+    "--config",
+    "tests/inventory.config.ts",
+    "--list"
+  )
+  if (mode === "inventory") {
+    for (const name of Object.keys(reviewed)) {
+      const expected = identities(listed, name)
+      for (const id of expected) console.log(name, id)
+      console.log(name, expected.length, digest(expected))
+    }
+    return
+  }
+  checkMode(mode, process.env)
+  const expected = identities(listed, mode, files)
+  const partition = mode === "selected" ? "controlled" : mode
+  const hash = digest(mode === "selected" ? identities(listed, partition) : expected)
+  const verify = () =>
+    assert.equal(
+      hash,
+      reviewed[partition],
+      "Incomplete or changed " + partition + " inventory. Review npm run required -- inventory."
+    )
+  // Local additions should run immediately. No changed partition can pass
+  // until its identity changes are accounted for, even on a selected run.
+  if (mode !== "selected") verify()
+  if (files.length === 1 && files[0] === "components.spec.ts")
+    process.env.POLYSIA_SAMPLE_CONTAINER = "1"
+  const actual = playwright(
+    join(temp.path, "executed.json"),
+    ...(mode === "selected" && files.length > 1 ? ["--workers=2"] : []),
+    ...files.map((file) => "[/\\\\]" + file.replaceAll(".", "\\.") + "$")
+  )
+  reconcile(actual, expected, mode)
+  if (mode === "selected") verify()
+  if (process.env.GITHUB_ACTIONS)
+    writeFileSync(receipt(mode, process.env), digest(expected), { flag: "wx" })
+  console.log("Verified", mode, expected.length, "browser cases")
+}
+
+if (import.meta.main) run(...process.argv.slice(2))

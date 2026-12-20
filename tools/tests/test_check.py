@@ -1,0 +1,184 @@
+"""Local diagnostics may narrow work but never grant installed authority."""
+
+import os
+from pathlib import Path
+import re
+import tempfile
+import tomllib
+import unittest
+from unittest.mock import patch
+
+from tools import check
+
+
+class FocusedFeedback(unittest.TestCase):
+    def test_assignment_routes_match_briefs_and_settings(self):
+        guide = "POLYSIA_EXECUTION_SETUP.md"
+        text = (check.ROOT / guide).read_text(encoding="utf-8")
+        config = tomllib.loads((check.ROOT / ".codex/config.toml").read_text(encoding="utf-8"))
+        self.assertTrue(config["agents"]["enabled"])
+        paths = (check.ROOT / ".codex/agents").glob("polysia-*.toml")
+        roles = {p.stem.replace("-", "_"): p for p in paths}
+        self.assertEqual(set(roles), {"polysia_executor", "polysia_routine_executor", "polysia_reviewer"})
+
+        def settings(data):
+            return data["model"], data["model_reasoning_effort"]
+
+        for name, path in roles.items():
+            with self.subTest(role=name):
+                role = tomllib.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual(role["name"], name)
+                target = "Review" if name.endswith("_reviewer") else "Execute"
+                self.assertEqual(text.splitlines().count("### " + target), 1, guide + " needs " + target)
+                self.assertEqual(re.findall(r"POLYSIA_EXECUTION_SETUP\.md#[\w-]+", role["developer_instructions"]),
+                                 [guide + "#" + target.lower()], name)
+                link = path.relative_to(check.ROOT).as_posix()
+                rows = [line.split("|")[2].strip() for line in text.splitlines()
+                        if line.startswith("|") and f"]({link})" in line]
+                self.assertEqual(len(rows), 1, link)
+                model, effort = rows[0].lower().rsplit(" ", 1)
+                self.assertEqual(settings(role), (model.replace(" ", "-"), effort))
+                if name == "polysia_executor":
+                    self.assertEqual(settings(role), settings(config))
+                if name == "polysia_routine_executor":
+                    agents = config["agents"]
+                    self.assertEqual(settings(role), (agents["default_subagent_model"],
+                                                      agents["default_subagent_reasoning_effort"]))
+        for path in check.GUIDANCE:
+            commands, _, pending = check.select({path})
+            self.assertEqual(commands[-1], ("root", *check.PYTHON, "tools/tests", "test_check.py"))
+            self.assertNotIn(check.INCOMPLETE, pending)
+
+    def test_consumers_follow_real_imports_and_configuration_broadens(self):
+        commands, consumers, pending = check.select({"polysia/pricing.py"})
+        self.assertIn("polysia/shadow_cycle.py", consumers)
+        self.assertIn("tests/test_strategy_policy.py", consumers)
+        self.assertEqual(pending, {"installed Python fixtures"})
+        self.assertTrue(any("test_strategy_policy.py" in c for c in commands))
+        self.assertFalse(any("tools/tests" in c or "test_shadow_cycle.py" in c for c in commands))
+        commands, _, pending = check.select({"contracts/polysia.openapi.json", "new/unknown"})
+        self.assertTrue(any("verify-contracts" in c for c in commands))
+        self.assertTrue(any("tests/host/required-host.js" in c for c in commands))
+        self.assertIn("unknown, shared or removed input", pending)
+
+    def test_local_coverage_is_per_owner_and_package_suites_use_their_own_commands(self):
+        local = "tests/test_wallet_positions.py"
+        with patch.object(check, "python_graph", return_value=check.python_graph()):
+            # A string such as "database_enabled" or POLYSIA_TEST_DATABASE is not a guard.
+            owner, suite = "tools/check.py", "tools/tests/test_check.py"
+            for edits in ({owner}, {suite}, {owner, suite}):
+                commands, _, due = check.select(edits)
+                self.assertEqual(commands, [("root", *check.PYTHON, "tools/tests", "test_check.py")])
+                self.assertFalse(due)
+            for name in ("test_provider_contract.py", "test_joint_period_history.py"):
+                commands, _, due = check.select({"tests/" + name})
+                self.assertEqual(commands, [("root", *check.PYTHON, "tests", name)])
+                self.assertFalse(due)
+            api = "polysia/api/export.py"
+            commands, _, due = check.select({api})
+            self.assertEqual(commands, [("root", *check.PYTHON, "tests", "test_api.py")])
+            self.assertNotIn(check.INCOMPLETE, due)
+            for path in ("tests/installed_shadow.py", "tests/installed_research.py",
+                         "tests/recovery_fixture.py", "polysia/server.py"):
+                alone, _, due = check.select({path})
+                self.assertEqual(alone, [])
+                self.assertIn(check.INCOMPLETE, due)
+                self.assertTrue(any(path in note for note in due))
+                for order in ((local, path), (path, local)):
+                    mixed, _, still_due = check.select(dict.fromkeys(order).keys())
+                    self.assertEqual(mixed, [("root", *check.PYTHON, "tests", Path(local).name)])
+                    self.assertEqual(due, still_due)
+        architecture = "frontend/tests/architecture.mjs"
+        contracts = "frontend/tests/contracts.mjs"
+        for edits, suites in (({architecture}, {"architecture"}), ({contracts}, {"verify-contracts"}),
+                              ({architecture, contracts}, {"architecture", "verify-contracts"})):
+            commands, _, due = check.select(edits)
+            self.assertFalse(due)
+            self.assertEqual(commands[0][-1], "contracts")
+            self.assertCountEqual([c[-1] for c in commands[1:]], suites)
+
+        for name in (architecture, contracts):
+            commands, _, due = check.select({name, "contracts/polysia.openapi.json"})
+            self.assertEqual([c[-1] for c in commands if c[0] == "frontend"].count("typecheck"), 1)
+            self.assertFalse(any(c[-1] == "contracts" for c in commands))
+            self.assertIn(check.INCOMPLETE, due)
+        emitter = "frontend/generator/emit.mjs"
+        samples = "frontend/tests/installed-contracts.mjs"
+        commands, _, due = check.select({emitter})
+        self.assertEqual([c[-1] for c in commands], ["typecheck", "verify-contracts", "architecture"])
+        self.assertTrue(any("installed samples" in item for item in due))
+        commands, _, due = check.select({samples})
+        self.assertFalse(commands)
+        self.assertTrue(any(samples in item for item in due))
+        for path in (samples, emitter):
+            mixed, _, pending = check.select({path, owner})
+            self.assertEqual([c[-1] for c in mixed if c[0] == "root"], ["test_check.py"])
+            self.assertTrue(any("installed samples" in item for item in pending))
+            wide, _, pending = check.select({path, "missing/input"})
+            self.assertIn(check.INCOMPLETE, pending)
+            self.assertTrue(any("tools/tests" in c for c in wide))
+        for edits in ({"tests/required_unittest.py"}, {"tools/check.py", "README.md", "pyproject.toml"}):
+            commands, _, due = check.select(edits)
+            suite, = [c for c in commands if "tools/tests" in c]
+            self.assertEqual(suite[:2 + len(check.PYTHON)], ("root", *check.PYTHON, "tools/tests"))
+            if not check.find_spec("resource"):
+                self.assertIn("test_check.py", suite)
+                self.assertNotIn("test_recovery.py", suite)
+                self.assertTrue(any("test_recovery.py" in d for d in due))
+            self.assertIn(check.INCOMPLETE, due)
+
+    def test_mixed_edits_keep_both_fixtures_and_never_schedule_installed_work(self):
+        component, edit, discovery, research, shadow, execution = (
+            "frontend/tests/" + name + ".spec.ts" for name in
+            ("components", "editing", "discovery", "installed", "shadow.installed", "execution.installed"))
+        target, values = "frontend/src/domain/target.ts", "frontend/src/financial/values.tsx"
+        with patch.object(check, "browser_graph", return_value={
+                target: {edit, discovery, research}, values: {component}}):
+            for edits, expected in (
+                ([component], [["components.spec.ts"]]),
+                ([component, edit], [["components.spec.ts"], ["editing.spec.ts"]]),
+                ([target], [["discovery.spec.ts", "editing.spec.ts"]]),
+                ([target, values], [["components.spec.ts"], ["discovery.spec.ts", "editing.spec.ts"]]),
+            ):
+                for order in (edits, edits[::-1]):
+                    commands, _, due = check.select(set(order))
+                    self.assertEqual([list(c[6:]) for c in commands if "selected" in c], expected)
+                    self.assertEqual(sum(c[-1] in ("build", "contracts") for c in commands), 1)
+                    if len(expected) == 2:
+                        self.assertEqual([c[-1] for c in commands[:3]],
+                                         ["contracts", "components.spec.ts", "compile"])
+                    self.assertEqual(any("research on verified" in d for d in due), target in edits)
+            commands, _, due = check.select({component, "frontend/src/app/App.tsx"})
+            self.assertEqual([c[-1] for c in commands], ["build", "controlled"])
+            self.assertTrue(any("unmapped" in note for note in due))
+            for spec, mode in ((research, "research"), (shadow, "shadow"), (execution, "execution")):
+                commands, _, due = check.select({spec})
+                self.assertEqual(commands, [])
+                self.assertEqual(due, {f"{mode} on verified target ({Path(spec).name})"})
+                commands, _, due = check.select({component, spec})
+                self.assertEqual([c[-1] for c in commands if "selected" in c], ["components.spec.ts"])
+                self.assertTrue(any(mode in d for d in due))
+
+    def test_unfinished_group_precedes_others_and_input_drift_is_incomplete(self):
+        first = ("root", *check.PYTHON, "tests", "test_a.py")
+        second = ("root", *check.PYTHON, "tests", "test_b.py")
+        tree = ("head", "base", {"tests/test_a.py"}, {"README.md"}, b"tree")
+        changed = (*tree[:-1], b"new")
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {}, clear=True), \
+                patch.object(check, "git", return_value=os.fsencode(d)), \
+                patch.object(check, "snapshot", side_effect=[tree, tree, changed, tree, tree]), \
+                patch.object(check, "select", return_value=([first, second], set(), set())), \
+                patch.object(check.subprocess, "run") as run, patch("builtins.print") as output:
+            run.side_effect = [type("Result", (), {"returncode": code}) for code in (0, 9, 0, 0, 0, 0)]
+            self.assertEqual(check.check(False), 9)
+            output.assert_any_call("Incomplete. Reproduce in", "root", "with",
+                                   check.subprocess.list2cmdline(second[1:]))
+            with self.assertRaisesRegex(ValueError, "changed"):
+                check.check(False)
+            self.assertEqual(run.call_args_list[2].args[0], list(second[1:]))
+            self.assertEqual(check.check(False), 0)
+            self.assertEqual(run.call_count, 6)
+            self.assertFalse(list(Path(d).iterdir()))
+        with patch.dict(os.environ, {"POLYSIA_TEST_URL": "https://example.invalid"}):
+            with self.assertRaisesRegex(ValueError, "local shell"):
+                check.check(False)

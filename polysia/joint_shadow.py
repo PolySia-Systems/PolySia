@@ -10,10 +10,10 @@ from psycopg.types.json import Jsonb
 
 from polysia import joint_coverage, joint_exposure, strategy_policy as policy_rules
 from polysia.shadow_evidence import require_sale_terms
-from polysia.shadow_store import control_stamp
+from polysia import shadow_store
 from polysia.public_identity import compatible_outcome, same_condition, outcome_key
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES, HOLD_TO_RESOLUTION
-from polysia.foundation import connect, required_package_version, validate_mode
+from polysia.foundation import connect, control_stamp, database_instance, instance_stamp, required_package_version, validate_mode
 from polysia.joint_tape import PRIORITY, SALE_PRIORITY, canonical_request, current_book, schedule
 from polysia.pricing import MAX_DELAY_MS, executable_price, fee, entry_target
 from polysia.shadow_cycle import sale_policy_identity
@@ -184,6 +184,10 @@ def _read(db, run, lock=False):
 
 
 def state_version(db, run, state):
+    return instance_version(database_instance(db), run, state)
+
+
+def instance_version(instance, run, state):
     if "generation" in state:
         # A routine poll cannot invalidate a control. Changes to entry holds and pending orders can.
         state = {key:state.get(key) for key in ("generation", "supervised", "restore_hold", "controls",
@@ -191,7 +195,7 @@ def state_version(db, run, state):
             "members": {key:[member["paused"], member["gap"], member["floor_ms"],
                              member.get("interrupted_ms"), member.get("recovered_ms")]
                         for key,member in state["members"].items()}}
-    return control_stamp(db, "shared", run, state)
+    return instance_stamp(instance, "shared", run, state)
 
 
 def check_view(version, expected):
@@ -278,19 +282,20 @@ def _resolve(state, event):
         if D(prior["payout"]) != payout:
             raise ValueError("Conflicting final payout in immutable replay")
         return "already resolved"
+    if any(lot["entered_ms"] > event["source_ms"] for member in state["members"].values()
+           if (lot := member["lots"].get(asset))):
+        raise ValueError("Terminal evidence predates a simulated fill. Correct the tape under a new ID.")
     state["terminal"][asset] = dict(payout=str(payout), source_ms=event["source_ms"])
     for member in state["members"].values():
         lot = member["lots"].get(asset)
         if lot is not None:
-            if lot["entered_ms"] > event["source_ms"]:
-                raise ValueError("Terminal evidence predates a simulated fill. Correct the tape under a new ID.")
             value = D(lot["shares"]) * payout
             lot.update(settlement_shares=lot["shares"], shares="0", receivable_usd=format(value, "f"), payout=str(payout),
                        return_due_ms=event["received_ms"] + 60000)
     return "modeled resolution"
 
 
-def _claim(run, cfg, state, member_id, event, book, request):
+def _claim(run, cfg, state, member_id, event, book, request, *, checked_ms=None):
     terms = cfg["members"][member_id]
     policy, rules = terms["policy"], terms.get("rules",{})
     member = state["members"][member_id]
@@ -344,16 +349,22 @@ def _claim(run, cfg, state, member_id, event, book, request):
     if sale:
         size, reserve = D(lot["shares"]), D(0)
         if rules.get("fraction_sold") and not triggered:
+            if ("sales" in lot) != ("sale_until_ms" in lot):
+                return "missing leader sale ordering evidence"
+            if event["source_ms"] <= lot.get("sale_until_ms", 0):
+                return "leader sale ordering overlaps a prior reduction"
             if not event.get("before_shares") or not event.get("contiguous"):
                 return "missing verified opening leader inventory"
             try:
-                sold, _ = policy_rules.source_terms(event)
+                sold, _ = policy_rules.source_terms(dict(event, book_issue=None))
                 history = [*lot.get("sales", []), [str(sold), event["before_shares"]]]
                 original = D(lot["acquired_shares"])
                 target = policy_rules.reduction_target(original, [(D(s),D(h)) for s,h in history], D("0.01"))
             except ValueError as exc:
                 return str(exc)
-            lot["sales"] = history
+            lot.update(sales=history, sale_until_ms=event.get("source_until_ms", event["source_ms"]))
+            if event.get("book_issue"):
+                return "missing follower book for leader sale"
             size = max(D(0), target - (original-size))
     if impaired:
         return "protective monitoring impaired · fresh executable bid missing"
@@ -372,7 +383,7 @@ def _claim(run, cfg, state, member_id, event, book, request):
             return "prior reduction requires separate attributable lot evidence"
     trigger_bid = lot.get("protection",{}).get("bid",book["bid"]) if protective else None
     limit, reason = executable_price(event, book, one_sided=depth_model, rules=rules,
-                                     trigger_bid=trigger_bid, copied=copied)
+                                     trigger_bid=trigger_bid, copied=copied, checked_ms=checked_ms)
     if protective and (not reason or reason=="executable price outside reviewed guard"):
         # A partial match consumes only filled shares. Every later attempt still needs
         # fresh executable depth for this exact lot and the original reviewed floor.
@@ -385,10 +396,17 @@ def _claim(run, cfg, state, member_id, event, book, request):
     last = state["last_fills"].get(asset)
     if last and key != last.get(field + "_key") and book["source_ms"] <= last["decision_ms"]:
         return "new snapshot predates or coincides with prior simulated consumption"
-    if depth_model and any(j["kind"] == "matched" and j["member"] == member_id
-                           and j["order"]["asset"] == asset and j["order"]["book"]["source_ms"] == book["source_ms"]
-                           for j in state["journal"]):
-        return "snapshot already allocated; wait for fresh follower liquidity"
+    check_capacity = not sale and (rules or any("rules" in m for m in cfg["members"].values()))
+    buys = []
+    if depth_model or check_capacity:
+        for row in state["journal"]:
+            if row["kind"] != "matched" or row["member"] != member_id:
+                continue
+            order = row["order"]
+            if depth_model and order["asset"] == asset and order["book"]["source_ms"] == book["source_ms"]:
+                return "snapshot already allocated; wait for fresh follower liquidity"
+            if check_capacity and order["side"] == "BUY":
+                buys.append(row)
     depth = state["remaining_" + field + "s"].get(key, book[field + "_size"])
     if D(depth) <= 0:
         return f"shared {field} depth exhausted"
@@ -406,15 +424,13 @@ def _claim(run, cfg, state, member_id, event, book, request):
                                              event.get("shares"), available)
         if reason:
             return "rounded IOC below market minimum" if reason == "rounded size below market minimum" else reason
-        if rules or any("rules" in m for m in cfg["members"].values()):
-            orders = [j for j in state["journal"] if j["kind"]=="matched" and j["member"]==member_id
-                      and j["order"]["side"]=="BUY"]
-            spent = sum((D(j["gross_usd"])+D(j["fee_usd"]) for j in orders),D(0))
+        if check_capacity:
+            spent = sum((D(j["gross_usd"])+D(j["fee_usd"]) for j in buys),D(0))
             exposure = [(l.get("condition"),a,joint_exposure.open_cost(l))
                         for m in state["members"].values() for a,l in m["lots"].items()]
             ceiling = policy_rules.account_ceiling(cfg["members"].values())
             effective = dict(rules, account_usd=str(ceiling)) if ceiling is not None else rules
-            issue = policy_rules.capacity_issue(effective,event.get("condition"),asset,reserve,len(orders),exposure,spent=spent)
+            issue = policy_rules.capacity_issue(effective,event.get("condition"),asset,reserve,len(buys),exposure,spent=spent)
             if issue:
                 return issue
             issue = policy_rules.protection_issue(rules,reserve,size,D(book["tick"]))
@@ -434,6 +450,8 @@ def _claim(run, cfg, state, member_id, event, book, request):
     pending[field + "_before"] = depth
     order["book_model"] = "L2_MBP" if depth_model else "L1_MBP"
     if depth_model:
+        if "source_until_ms" in event:
+            pending["source_until_ms"] = event["source_until_ms"]
         pending.update(source_ms=event["source_ms"], condition=event.get("condition"),
                        outcome_index=event.get("outcome_index"))
     state["pending"] = pending
@@ -456,7 +474,9 @@ def _match_pending(state, *, forward=False):
     return match([*orders, order], starting_cash)
 
 
-def _post(state, result):
+def _post(state, result, *, booked_ms=None):
+    if booked_ms is None:
+        booked_ms = state["clock_ms"]
     intent = state["pending"]
     order = intent["order"]
     member = state["members"][intent["member"]]
@@ -483,11 +503,16 @@ def _post(state, result):
         if prior and not D(prior["shares"]):
             # Resolution is terminal. A fully sold lot remains in the journal only.
             prior = {}
-        lot = dict(shares=str(D(prior.get("shares","0")) + shares), entered_ms=prior.get("entered_ms",intent["received_ms"]),
+        # A zero-fill repeat cannot move either the source or the simulated fill clock.
+        entered = prior["entered_ms"] if prior and not shares else booked_ms
+        lot = dict(shares=str(D(prior.get("shares","0")) + shares), entered_ms=entered,
                    acquired_shares=str(D(prior.get("acquired_shares","0")) + shares),
                    cost_basis_usd=str(D(prior.get("cost_basis_usd","0")) + debit))
         if order["book_model"] == "L2_MBP":
-            lot.update(source_entry_ms=intent["source_ms"], condition=intent["condition"],
+            source_end = intent.get("source_until_ms", intent["source_ms"])
+            if prior:
+                source_end = max(prior["source_entry_ms"], source_end) if shares else prior["source_entry_ms"]
+            lot.update(source_entry_ms=source_end, condition=intent["condition"],
                        outcome_index=intent["outcome_index"])
         member["lots"][order["asset"]] = lot
         change = -debit
@@ -499,7 +524,7 @@ def _post(state, result):
     state["fees_usd"] = str(D(state["fees_usd"]) + cost)
     member["available_usd"] = format(D(member["available_usd"]) + change, "f")
     member["fees_usd"] = str(D(member["fees_usd"]) + cost)
-    posting = dict(intent, kind="matched", financial_effect="match", booked_ms=state["clock_ms"], result=result, gross_usd=str(gross),
+    posting = dict(intent, kind="matched", financial_effect="match", booked_ms=booked_ms, result=result, gross_usd=str(gross),
                    fee_usd=str(cost), cash_after_usd=state["cash_usd"])
     posting[field + "_after"] = remaining
     state["journal"].append(posting)
@@ -593,8 +618,7 @@ def control(run, action, member_id=None, *, expected=None):
                 member["paused"] = True
                 pending = state["pending"]
                 if pending and pending["member"] == key and pending["order"]["side"] == "BUY":
-                    from polysia.shadow_store import now_ms
-                    booked_ms = now_ms() if cfg["mode"] == "joint_shadow_forward" else state["clock_ms"]
+                    booked_ms = shadow_store.now_ms() if cfg["mode"] == "joint_shadow_forward" else state["clock_ms"]
                     state["journal"].append(dict(pending, kind="unsent_entry_suppressed", financial_effect="cancel", booked_ms=booked_ms))
                     state.update(pending=None, cursor=state["cursor"] + 1)
             elif member["paused"]:
@@ -604,8 +628,7 @@ def control(run, action, member_id=None, *, expected=None):
                                               clock_ms=state["clock_ms"]))
                 floor = state["clock_ms"]
                 if cfg["mode"] == "joint_shadow_forward":
-                    from polysia.shadow_store import now_ms
-                    floor = max(floor, now_ms())
+                    floor = max(floor, shadow_store.now_ms())
                 member.update(paused=False, floor_ms=floor)
                 if cfg["mode"] == "joint_shadow_forward":
                     member["gap"] = False

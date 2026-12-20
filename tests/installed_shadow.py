@@ -2,8 +2,8 @@
 from unittest.mock import patch
 
 from polysia import foundation, shadow, shadow_cycle, shadow_store
+from tests.research_fixture import PublicObservations, review, reviewed, save_draft, save_selection, trade
 from tests.qa_database import database_enabled
-from tests.research_fixture import review, save_draft, save_selection
 from tests.test_joint_shadow import observation, START
 
 LEADER = "0x" + "e03a" * 10
@@ -33,7 +33,8 @@ def seed():
         event = observation("fill-" + str(n), LEADER, CLOCK - START + offset,
                             asset=str(8010 + n), transaction="0x" + str(n) * 64)
         event["book"]["ask_size"] = "20"
-        decision = shadow_cycle.observe(run, event, source="public")
+        with patch.object(shadow_cycle, "now_ms", return_value=event["received_ms"]):
+            decision = shadow_cycle.observe(run, event, source="public")
         if decision == "recorded":
             with patch.object(shadow_cycle, "now_ms", return_value=CLOCK + offset + 10):
                 shadow_cycle.recover(run)
@@ -67,7 +68,8 @@ def capacity_evidence():
             if n == 2:
                 event["book"].update(ask="0.1741", bid="0.1740", tick="0.0001", ask_size="6.54")
                 event["price"] = "0.1741"
-            decision = shadow_cycle.observe(run, event, source="public")
+            with patch.object(shadow_cycle, "now_ms", return_value=event["received_ms"]):
+                decision = shadow_cycle.observe(run, event, source="public")
             assert decision == "recorded", decision
             with patch.object(shadow_cycle, "now_ms", return_value=when + (31000 if expired else 10)):
                 shadow_cycle.recover(run)
@@ -139,8 +141,6 @@ def partner(index):
 def shared_evidence():
     """Distinct wallets deliver the same source ID in two independent accounts."""
     from uuid import UUID
-    from tests.research_fixture import reviewed
-    from tests.test_joint_forward import trade
     from polysia import joint_forward, joint_shadow
 
     if not database_enabled("POLYSIA_SHADOW_TEST_DB"):
@@ -194,8 +194,6 @@ def partial_evidence():
     """A public-reader fixture. Keep polling off after the single controlled observation."""
     from decimal import Decimal
     from uuid import UUID
-    from tests.research_fixture import reviewed
-    from tests.test_joint_forward import trade
     from polysia import joint_forward, joint_shadow
 
     if not database_enabled("POLYSIA_SHADOW_TEST_DB"):
@@ -248,8 +246,6 @@ def partial_evidence():
 def fractional_exposure():
     """A repeating cost proportion backed by real IOC receipts and a partial sale."""
     from uuid import UUID
-    from tests.research_fixture import reviewed
-    from tests.test_joint_forward import trade
     from polysia import joint_shadow
 
     if not database_enabled("POLYSIA_SHADOW_TEST_DB"):
@@ -271,8 +267,6 @@ def fractional_exposure():
 def terminal_history(members):
     """Two members share an outcome. Keep each historical settlement boundary observable."""
     from uuid import UUID
-    from tests.test_joint_forward import trade
-    from tests.research_fixture import reviewed
     from polysia import joint_forward, joint_shadow
 
     if not database_enabled("POLYSIA_SHADOW_TEST_DB"):
@@ -313,7 +307,6 @@ def terminal_history(members):
 def controlled():
     """Exercise the saved, matched late-window revision. Fixture inputs never ship."""
     from polysia import execution, web
-    from tests.installed_research import PublicObservations
     from tests.test_execution import Receiver, prepare, observation
     if not database_enabled("POLYSIA_TEST_DATABASE") or not foundation.status()["ready"]:
         raise RuntimeError("Requires the verified disposable installation.")
@@ -328,7 +321,8 @@ def controlled():
         draft,receipt = execution.draft_terms(db,key)
     assert draft["revision"]==1 and signal["market"]["revision"]=="7810021"
     peer = Receiver()
-    subject = prepare(peer,[dict(id=key,terms_id=receipt)],asset=signal["asset"],host=True,exposure="4.00",
+    sibling = save_draft(dict(draft,id="34954d16-fdb0-4af6-93c0-afe63b436848",address=partner(1),revision=0))
+    subject = prepare(peer,[dict(id=key,terms_id=receipt),sibling],asset=signal["asset"],host=True,exposure="4.00",
                       rights=["increase","cancel","reduce","reconcile"],turnover="10.00")
     assert subject.wallet==peer.accounts[0].wallet
     now = signal["received_ms"]
@@ -336,6 +330,13 @@ def controlled():
         shadow=dict(account=account,snapshot=snapshot,intent=intent),
         book=dict(signal["book"],ask_size="2"),earliest_ms=now,latest_ms=now+5,
         expires_ms=now+5000,route_expires_ms=now+30000)
+    alternative = peer.venue.model_copy(deep=True)
+    alternative.signal.leader = sibling["address"]
+    alternative.shadow = None
+    original_offer = peer.opportunity
+    def opportunity(subject,selected):
+        return alternative if selected==sibling["id"] else original_offer(subject,selected)
+    peer.opportunity = opportunity
     queued = peer.venue.model_copy(deep=True)
     queued.signal.id = "prior-buy"
     queued.shadow = None
@@ -383,6 +384,10 @@ def verify_execution():
               AND s.state->'journal'->1->>'member'=i.draft::text AND i.source_action='buy' AND i.approved->'venue' ? 'shadow'
             """).fetchall()
         assert (reserve,revision,paused,stopped)==(0,3,True,True)
+        assert approved["subject"]["revision"]==2
+        assert db.execute("""SELECT draft::text,approved->'subject'->>'revision' FROM execution_intents
+            WHERE wallet=%s ORDER BY approved->'subject'->>'revision'""",(wallet,)).fetchall()==[
+                (approved["draft"],"2"),(approved["draft"],"2"),(approved["draft"],"4")]
         assert original["order"]["size"]==approved["order"]["size"]=="5.50"
         assert original["gross_usd"] and Decimal(original["gross_usd"])+Decimal(original["fee_usd"])==Decimal("2.7775")
         events = [r[0] for r in db.execute("SELECT evidence FROM execution_events WHERE wallet=%s ORDER BY seq",(wallet,))]

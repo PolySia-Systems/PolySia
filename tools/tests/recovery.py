@@ -166,7 +166,7 @@ def drill():
     def verify():
         require(source() == original, "Source ownership changed.")
 
-    def invoke(*args, restored=False, blocked=False, record=None):
+    def invoke(*args, restored=False, blocked=False, record=None, archive=None):
         verify()
         name = clone if restored else project
         if restored:
@@ -183,6 +183,13 @@ def drill():
                    image, "python", *args]
         if record is not None:
             command.insert(2, "-i")
+        if archive is not None:
+            # The restored DB has no project image tag. Use the same verified immutable
+            # application and the operator archive module on the isolated clone socket.
+            result = subprocess.run(command, stdout=archive, stderr=subprocess.PIPE,
+                                    preexec_fn=maintenance.limit_dump_size, timeout=120)
+            require(result.returncode == 0, "Follow-up operator archive failed.")
+            return
         result = subprocess.run(command, input=json.dumps(record).encode() if record is not None else None,
                                 capture_output=True, timeout=120)
         if blocked:
@@ -250,6 +257,10 @@ def drill():
         with ws.claim(clone):
             compare(before, restored_snapshot())
             issued = controls(None)
+            require(invoke("-c", "import json,sys; from tests.recovery_fixture import split_recovery; "
+                           "print(json.dumps(split_recovery(json.load(sys.stdin))))",
+                           "split", marker, restored=True, record=record) is True,
+                    "Split settlement or replay failed on the independent clone.")
             retire_database()
         cleanup(clone, acquired)
         require(capture("source") == before, "First restore changed source evidence.")
@@ -286,16 +297,39 @@ def drill():
                        "print(json.dumps(restrictions(json.load(sys.stdin))))",
                        "restrictions", marker, restored=True, record=record) is True,
                 "Post-snapshot restrictions were lost.")
+        parent, parent_identity = clone, acquired
+        with tempfile.TemporaryDirectory() as private:
+            successor = Path(private) / "successor.sql"
+            with successor.open("x+b") as output:
+                os.fchmod(output.fileno(), 0o600)
+                invoke("-m", "polysia.backup", restored=True, archive=output)
+                checksum = maintenance.digest(output)
+            subsequent = invoke("-c", "import json,sys; from tests.recovery_fixture import reseal; "
+                                "print(json.dumps(reseal(json.load(sys.stdin))))",
+                                "reseal", marker, restored=True, record=record)
+            child, child_identity = maintenance.restore_with_identity(successor, checksum)
         retire_database()
     # Deliberately drop the claim mid-teardown. Recheck remaining resources on re-entry.
     for _ in range(2):
         verify()
-        cleanup(clone, acquired)
+        cleanup(parent, parent_identity)
         require(capture("source") == dict(before, joint=final), "Source changed during clone cleanup.")
+    clone, acquired = child["project"], child_identity
+    require(clone not in (first["project"], parent) and acquired[0] != parent_identity[0],
+            "Chained recovery reused a resource.")
+    with ws.claim(clone):
+        require(invoke("-c", "import json,sys; from tests.recovery_fixture import restrictions; "
+                       "print(json.dumps(restrictions(json.load(sys.stdin))))",
+                       "restrictions", marker, restored=True, record=subsequent) is True,
+                "Chained recovery lost financial obligations or access restrictions.")
+        retire_database()
+    cleanup(clone, acquired)
     print(json.dumps(dict(project=project, revision=revision, image=image, database=db,
-                          clone=clone, removed=acquired[0], backup_sha256=receipt["sha256"],
+                          clone=parent, removed=parent_identity[0], backup_sha256=receipt["sha256"],
                           bytes=receipt["bytes"], export_seconds=export_seconds, restore_seconds=restore_seconds,
                           web_refused=True, repeated_history=history,
+                          successor=clone, successor_removed=acquired[0], successor_sha256=checksum,
+                          chained_restores=2, verified_partial_and_terminal=True, recovery_io=record["io"],
                           pending_survived_restart=True, history_preserved=True, restored_interlock=True,
                           recovered_equals_source=True, cleanup_repeated=True, independent_restores=2,
                           cross_restore_controls_rejected=True, reused_draft_revision_rejected=True,

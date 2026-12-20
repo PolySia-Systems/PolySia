@@ -1,5 +1,4 @@
 """Private in-container fixture for the host recovery drill. No standalone export command."""
-from tests.research_fixture import save_draft, reviewed, review as stamp
 
 from decimal import Decimal
 import json
@@ -9,6 +8,7 @@ import re
 from uuid import UUID, uuid4, uuid5
 
 from polysia import discovery_data, explore, joint_forward, joint_shadow
+from tests.research_fixture import PublicObservations, review as stamp, reviewed, save_draft, save_selection
 from polysia.discovery_schema import observation_identity, save_budget_review, update_settings, workspace
 from polysia.foundation import connect, validate_mode
 from polysia.shadow import replay, report
@@ -18,8 +18,6 @@ from polysia.storage_schema import TABLES
 from polysia.watch_accounts import list_wallets, create_wallet
 from polysia.research import CreateBookmark
 from tests.qa_database import database_enabled, runtime_matches
-from tests.research_fixture import save_selection
-from tests.installed_research import PublicObservations
 
 
 def _seed(account, events):
@@ -330,22 +328,167 @@ def restored_reviews(snapshot, other):
             assert evidence() == committed
     return issued
 
+
 def grant():
-    from tests.test_execution import Receiver,prepare
+    from datetime import UTC, datetime, timedelta
+    from polysia import account_access as access, execution, read_limits as limits
+    from tests.test_execution import Receiver, observation, prepare, ref
+
     if not database_enabled("POLYSIA_RECOVERY_TEST_DB"):
         raise ValueError("Wrong source.")
-    draft = next(d for d in workspace()["drafts"] if d["name"]=="Recovery 1")
-    return prepare(Receiver(),[draft]).revision>0
+    peer = Receiver()
+    draft = next(d for d in workspace()["drafts"] if d["name"] == "Recovery 1")
+    subject = prepare(peer, [draft], rights=["increase", "cancel", "reconcile"])
+    peer.venue = observation(peer, draft["address"])
+    peer.venue.book.minimum = "1"
+    unsent = execution.reserve(peer, subject, draft["id"], peer.venue)
+    execution.cancel(peer, execution.Cancel(subject=subject, action="cancel", operation=ref(), control=1, intent=unsent))
+    assert not peer.admissions and Decimal(execution.inspect(peer, subject)["committed"]) == 0
+
+    # Capture an interrupted application, then its actual rejection on the original operation.
+    other = peer.accounts[1]
+    command = access.Decision(lifetime=subject.lifetime, revision=0, wallet=other.wallet,
+                              session=other.session, action="connect", operation=ref())
+    peer.interrupted = peer.reject = True
+    try:
+        access.decide(peer, command)
+    except TimeoutError:
+        pass
+    else:
+        raise AssertionError("Missing pending operation.")
+    refused_seal()
+    peer.interrupted = False
+    rejected = access.decide(peer, command.model_copy(update={"action":"reconcile", "revision":1}))
+    assert rejected.status == "rejected"
+
+    # A separate original readable grant expires naturally before the source is sealed.
+    expiry = datetime.now(UTC) - timedelta(seconds=1)
+    original = other.model_copy(update={"session":ref(), "expires":expiry.isoformat()})
+    expired = access.Access(**original.model_dump(), status="readable", revision=2, paused=False, operation=ref())
+    with connect() as db:
+        from psycopg.types.json import Jsonb
+        db.execute("INSERT INTO account_access VALUES (%s,%s,%s,%s,%s)",
+                   (expired.operation, subject.lifetime, expired.wallet, ref(), Jsonb(expired.model_dump())))
+    assert not limits.inspect(lambda _: True).held
+    return True
+
+
+def refused_seal():
+    from polysia import read_recovery, read_limits as limits
+    try:
+        read_recovery.seal()
+    except ValueError as error:
+        assert "revoke readable access" in str(error)
+    else:
+        raise AssertionError("An unresolved grant permanently held the source.")
+    assert not limits.inspect(lambda _: True).held
+
+
+def contradictions(ledger):
+    """Change one authentic source fact at a time, retaining all other evidence."""
+    from copy import deepcopy
+    for field in ("status", "missing", "accepted", "flag", "events", "duplicate", "quantity",
+                  "operation", "control", "permission", "reference", "reason"):
+        changed = deepcopy(ledger)
+        events = changed["events"]
+        native = next(r["evidence"] for r in events if r["evidence"]["kind"] == "native")
+        result = native["result"]
+        cancel = next(r for r in events if r["evidence"]["kind"] == "withheld")
+        evidence = cancel["evidence"]
+        if field == "status":
+            result["status"] = "FILLED"
+        elif field == "missing":
+            del result["status"]
+        elif field == "accepted":
+            result["status"] = "ACCEPTED"
+        elif field == "flag":
+            native["cancelled"] = False
+        elif field == "events":
+            result["events"].reverse()
+        elif field == "duplicate":
+            result["events"].append("OrderCanceled")
+        elif field == "quantity":
+            result["events"].remove("OrderCanceled")
+            result["status"], native["cancelled"] = "FILLED", False
+        elif field == "operation":
+            evidence["operation"] = str(uuid4())
+        elif field == "control":
+            evidence["control"] = 88
+        elif field == "permission":
+            changed["accounts"][0]["policy"]["actions"].remove("cancel")
+        elif field == "reference":
+            cancel["reference"] = "dispatch:" + cancel["intent"]
+        else:
+            evidence["reason"] = ""
+        yield field, changed
+
+
+def checked_seal(late=None):
+    from unittest.mock import patch
+    from polysia import execution_recovery, read_recovery
+    from tests.test_execution_recovery import authority_variants, receipt_variants
+    before = held_snapshot()
+
+    def rejected(field, changed, reason=None):
+        with patch.object(execution_recovery, "ledger", return_value=changed):
+            try:
+                read_recovery.seal()
+            except ValueError as exc:
+                assert reason is None or reason in str(exc), (field, str(exc))
+            else:
+                raise AssertionError("Invalid source sealed: " + field)
+        assert held_snapshot() == before
+
+    for field, changed in contradictions(before[0]):
+        rejected(field, changed)
+    if late:
+        _, settled, _ = next(receipt_variants(before[0], late))
+        for field, changed, reason in (*receipt_variants(before[0], late), *authority_variants(settled, late)):
+            if reason:
+                rejected(field, changed, reason)
+    record = read_recovery.seal()
+    if not record["traffic"].get("lineage"):
+        # Receiver refusal and the control's exact pending set need no cancel mandate.
+        from copy import deepcopy
+        grants = {value["operation"]: (actor, value) for actor, value in record["access"]}
+        with connect() as db:
+            for _, changed, reason in authority_variants(settled, late):
+                if not reason:
+                    execution_recovery.verify(db, changed, record["source"], 0, grants)
+        for gate in (True, False):
+            ledger = deepcopy(record["execution"])
+            ledger["accounts"][0]["policy"]["actions"].remove("cancel")
+            events = ledger["events"]
+            row = next(r for r in events if r["evidence"]["kind"] == "withheld")
+            if gate:
+                row.update(reference="withheld:" + row["intent"],
+                           evidence=dict(kind="withheld", reason="Approved route expired"))
+            else:
+                from polysia.execution import approval_stamp
+                # Withhold the first entry before approving the next one.
+                control = next(r for r in events if r["evidence"]["kind"] == "control")
+                events.remove(control)
+                control["evidence"]["withheld"] = [row["intent"]]
+                events[events.index(row)] = dict(control, seq=row["seq"])
+                approval = next(i["approved"] for i in ledger["intents"] if i["id"] == late["identity"])
+                approval["control"] = 2
+                next(r["evidence"] for r in events if r["intent"] == late["identity"]).update(
+                    control=2, review=approval_stamp(record["source"], approval))
+            with connect() as db:
+                execution_recovery.verify(db, ledger, record["source"], 0, grants)
+    return record
 
 
 def restrict():
-    from polysia import account_access as access, execution, read_limits as limits, read_recovery
-    from tests.test_execution import Receiver,observation,ref
+    from unittest.mock import patch
+    from polysia import account_access as access, execution, execution_recovery, read_limits as limits, read_recovery
+    from tests.test_execution import Receiver, observation, ref
     if not database_enabled("POLYSIA_RECOVERY_TEST_DB"):
         raise ValueError("Wrong source.")
     peer = Receiver()
     with connect() as db:
-        peer.actor,value = db.execute("SELECT actor,evidence FROM account_access").fetchone()
+        peer.actor,value = db.execute("""SELECT actor,evidence FROM account_access a
+            JOIN execution_accounts e ON a.actor=e.owner_ref AND a.wallet=e.wallet""").fetchone()
         peer.accounts[0] = access.Identity(**{k:value[k] for k in access.Identity.model_fields})
         peer.results[value["operation"]] = value
         directory = access.directory(peer, db)
@@ -367,6 +510,7 @@ def restrict():
     execution.control(peer,subject,ref(),1,"tighten",maximum="3.00")
     execution.control(peer,subject,ref(),2,"pause")
     execution.control(peer,subject,ref(),3,"handover")
+    refused_seal()
     late = peer.orders_seen[identity]
     late["terminal"] = True
     late["fills"][0].update(state="confirmed",balance_verified=True)
@@ -374,12 +518,22 @@ def restrict():
     limits.finish("late", 200)
     limits.change(limits.ReadChange(lifetime=directory.lifetime, revision=1, reference=str(uuid4()),
                   change=limits.ReadPatch(budget=6)), lambda _: "host", commit=True)
-    row = directory.accounts[0]
     for action in ("pause", "revoke"):
         row = access.decide(peer, access.Decision(lifetime=directory.lifetime, session=row.session,
                     wallet=row.wallet, revision=row.revision, operation=row.operation, action=action))
     assert row.paused and row.status == "revoked"
-    record = read_recovery.seal()
+    with patch.object(execution_recovery, "capture", side_effect=RuntimeError("interrupted")):
+        try:
+            read_recovery.seal()
+        except RuntimeError as error:
+            assert str(error) == "interrupted"
+        else:
+            raise AssertionError("Interrupted seal succeeded.")
+    assert not limits.inspect(lambda _: True).held
+    with connect() as db:
+        assert db.execute("SELECT count(*) FROM account_access WHERE evidence->>'status'='readable'").fetchone() == (1,)
+    record = checked_seal(late)
+    assert sorted(value["status"] for _, value in record["access"]) == ["expired", "rejected", "revoked"]
     assert limits.admit("stale-writer", "data", True) is limits.Refusal.RESTORE
     try:
         execution.control(peer,subject,ref(),4,"pause")
@@ -387,74 +541,253 @@ def restrict():
         pass
     else:
         raise AssertionError("A sealed writer changed execution controls.")
-    return dict(record=record, digest=read_recovery.fingerprint(record),late=late)
+    return dict(record=record, digest=read_recovery.fingerprint(record), late=late, io=measure_unchanged(record))
 
 
-def restrictions(envelope):
-    from polysia import account_access as access, read_limits as limits, read_recovery
-    from polysia.errors import WorkspaceError
-    from tests.account_peer import Peer
+def measure_unchanged(record):
+    """Repeat an authentic, cancelled approval on temporary canonical tables only."""
+    from copy import deepcopy
+    from time import perf_counter
+    import tracemalloc
+    from psycopg.types.json import Jsonb
+    from polysia import execution, execution_recovery
 
+    class Count:
+        queries = writes = 0
+
+        def execute(self, query, *args):
+            self.queries += 1
+            if not query.strip().startswith("SELECT"):
+                self.writes += 1
+            return db.execute(query, *args)
+
+    actor = record["source"]
+    grants = {value["operation"]: (owner, value) for owner, value in record["access"]}
+    sample = next(row["approved"] for row in record["execution"]["intents"] if row["status"] == "withheld")
+    cancelled = next(e["evidence"] for e in record["execution"]["events"] if e["evidence"]["kind"] == "withheld")
+    copies = {}
+    for _ in range(1000):
+        approval = deepcopy(sample)
+        key = approval["position_id"] = approval["order"]["id"] = str(uuid4())
+        approval["source_action"] = approval["venue"]["signal"]["id"] = str(uuid4())
+        receipt = dict(kind="approved", control=1, review=execution.approval_stamp(actor, approval))
+        copies[key] = dict(approval=approval, receipt=receipt, cancel=dict(cancelled, operation=str(uuid4())))
+    with connect() as db:
+        for name in ("execution_accounts", "execution_intents", "execution_events"):
+            db.execute(f"CREATE TEMP TABLE {name} (LIKE public.{name} INCLUDING ALL) ON COMMIT DROP")
+        db.execute("INSERT INTO execution_accounts SELECT * FROM public.execution_accounts")
+        db.execute("""INSERT INTO execution_intents SELECT key::uuid, value->'approval'->>'wallet',
+            (value->'approval'->>'draft')::uuid, value->'approval'->>'source_action',
+            'withheld',0,value->'approval' FROM jsonb_each(%s)""", (Jsonb(copies),))
+        db.execute("""INSERT INTO execution_events(wallet,reference,evidence)
+            SELECT wallet,reference,evidence FROM public.execution_events WHERE evidence->>'kind'='provision'""")
+        db.execute("""INSERT INTO execution_events(wallet,intent,reference,evidence)
+            SELECT value->'approval'->>'wallet',key::uuid,reference,evidence
+            FROM jsonb_each(%s) CROSS JOIN LATERAL (VALUES
+                (1, 'approved:'||key, value->'receipt'),
+                (2, 'cancel:'||(value->'cancel'->>'operation'), value->'cancel')
+            ) AS pair(step,reference,evidence) ORDER BY key,step""", (Jsonb(copies),))
+        db.execute("""INSERT INTO execution_events(wallet,reference,evidence)
+            SELECT wallet,reference,evidence FROM public.execution_events WHERE evidence->>'kind'='control' ORDER BY seq""")
+        final = execution_recovery.ledger(db)
+        db.execute("UPDATE execution_accounts SET generation=generation+1")
+        counted = Count()
+        tracemalloc.start()
+        started = perf_counter()
+        execution_recovery.restore(counted, actor, 0, grants, final)
+        elapsed = perf_counter() - started
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        assert len(final["intents"]) == 1000 and counted.queries <= 4 and counted.writes == 0
+    return dict(unchanged=len(final["intents"]), queries=counted.queries, writes=counted.writes,
+                elapsed_seconds=round(elapsed, 4), python_peak_bytes=peak)
+
+
+def clone_target():
+    from polysia import read_limits as limits
     project = os.environ["POLYSIA_ENVIRONMENT_NAME"]
     if (not re.fullmatch(r"polysia-r-[a-f0-9]{30}", project) or not runtime_matches(project)
             or project != os.environ["POLYSIA_RECOVERY_CLONE"] or os.environ["POLYSIA_RECOVERY_TEST_DB"] != "1"):
         raise ValueError("Wrong restore target.")
+    return limits.inspect(lambda _: True)
+
+
+def held_snapshot(connection=None):
+    from contextlib import nullcontext
+    from psycopg import sql
+    from polysia import execution_recovery
+    with nullcontext(connection) if connection is not None else connect() as db:
+        schema = "pg_temp" if connection is not None else "public"
+        sequence, = db.execute("""SELECT relname FROM pg_class
+            WHERE oid=pg_get_serial_sequence(%s,'seq')::regclass""", (schema+".execution_events",)).fetchone()
+        return (execution_recovery.ledger(db),
+                db.execute("SELECT * FROM account_access ORDER BY operation").fetchall(),
+                db.execute("SELECT * FROM read_changes ORDER BY reference").fetchall(),
+                db.execute("SELECT * FROM read_policy").fetchall(),
+                db.execute(sql.SQL("SELECT last_value, is_called FROM {}").format(
+                    sql.Identifier(schema, sequence))).fetchone())
+
+
+def split_recovery(envelope):
+    """Finish an unsettled child on the independent clone, then replay in reverse order."""
+    from polysia import execution_recovery, read_recovery
+    from tests.test_execution_recovery import receipt_variants
+    record, reply = envelope["record"], envelope["late"]
+    target = clone_target().lifetime
+    ledger = next(data for field, data, _ in receipt_variants(record["execution"], reply)
+                  if field == "pending split")
+    record = dict(record, execution=ledger)
+    digest = read_recovery.fingerprint(record)
+
+    def owner(lifetime, checksum):
+        return (lifetime, checksum) == (target, digest)
+
+    def authorized(lifetime, checksum, wallet, key):
+        return owner(lifetime, checksum) and (wallet, key) == (reply["wallet"], reply["identity"])
+
+    read_recovery.recover(record, target, digest, owner)
+    first = dict(reply["fills"][0], size="1", fee="0.005")
+    parts = [first, dict(first, trade="part:2")]
+    for pair in (parts, parts[::-1]):
+        value = execution_recovery.late(target, digest, dict(reply, fills=pair), authorized)
+        assert value["status"] == "closed" and Decimal(value["committed"]) == Decimal("1.01")
+        assert Decimal(value["remaining"]) == Decimal("1.99")
+    rows = read_recovery.seal()["execution"]["events"]
+    kinds = [row["evidence"]["kind"] for row in rows]
+    return kinds.count("dispatch") == 1 and kinds.count("fill") == kinds.count("settled") == 2
+
+
+def restrictions(envelope):
+    from copy import deepcopy
+    from polysia import read_limits as limits, read_recovery
     record, digest = envelope["record"], envelope["digest"]
-    state = limits.inspect(lambda _: True)
+    state = clone_target()
     target = state.lifetime
     assert target != record["source"] and state.held
-    with connect() as db:
-        prior, = db.execute("SELECT evidence FROM account_access").fetchone()
-        assert prior["status"] == "readable" and not prior["paused"]
+    before = held_snapshot()
+    second = bool(record["traffic"].get("lineage"))
+    assert [a["generation"] for a in before[0]["accounts"]] == ([4] if second else [2])
 
     def owner(lifetime, checksum):
         return lifetime == target and checksum == digest
 
-    for evidence, actor in ((None, owner), (dict(record, changes=[]), owner),
-                            (dict(record, caps={"budget":8}), owner), (record, lambda *_:False)):
+    def rejected(evidence, actor=lambda *_: True, checksum=None, reason=None, prefix=None):
+        from contextlib import nullcontext
+        from unittest.mock import patch
         try:
-            read_recovery.recover(evidence, target, digest, actor)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError("Missing or inconsistent records restored authority.")
-        assert limits.admit("stale", "data", False) is limits.Refusal.RESTORE
-    from copy import deepcopy
-    for field in ("control","amount"):
-        changed = deepcopy(record)
-        if field=="control":
-            del changed["execution"]["events"][-2]
-        else:
-            changed["execution"]["intents"][0]["reserve"]="0"
-        try:
-            read_recovery.recover(changed,target,read_recovery.fingerprint(changed),lambda *_:True)
-        except ValueError:
-            pass
+            with patch("polysia.execution_recovery.ledger", return_value=prefix) if prefix else nullcontext():
+                read_recovery.recover(evidence, target, checksum or read_recovery.fingerprint(evidence), actor)
+        except ValueError as exc:
+            assert reason is None or reason in str(exc), str(exc)
         else:
             raise AssertionError("Inconsistent history survived handoff.")
+        assert limits.admit("stale", "data", False) is limits.Refusal.RESTORE
+        assert held_snapshot() == before
+
+    rejected(None, owner, digest)
+    rejected(dict(record, caps={"budget":8}), owner, digest)
+    rejected(record, lambda *_:False)
+    permissions = iter((True, False))
+    rejected(record, lambda *_: next(permissions))
+    rejected(dict(record, sealed=record["traffic"]["last"] - 1))
+    rejected(dict(record, source=str(uuid4())))
+    rejected(dict(record, traffic=dict(record["traffic"], lineage=[str(uuid4())])))
+    forged = deepcopy(record)
+    expired = next(row for _, row in forged["access"] if row["status"] == "expired")
+    expired["expires"] = "2099-01-01T00:00:00+00:00"
+    rejected(forged)
+    forged = deepcopy(record)
+    forged["execution"]["accounts"][0]["policy"]["maximum"] = "4.00"
+    rejected(forged)
+    if not second:
+        rejected(dict(record, changes=[]))
+        assert sorted(row[-1]["status"] for row in before[1]) == ["readable", "readable", "rejected"]
+    for field in ("control", "dispatch", "native", "receipt", "approval", "closed", "withheld", "uncertain"):
+        changed = deepcopy(record)
+        ledger = changed["execution"]
+        claim = next(row for row in ledger["intents"] if row["id"] == envelope["late"]["identity"])
+        if field in ("control", "dispatch", "native"):
+            ledger["events"].remove(next(row for row in ledger["events"] if row["evidence"]["kind"] == field))
+        elif field == "receipt":
+            next(row for row in ledger["events"] if row["evidence"]["kind"] == "native")["evidence"]["result"]["fills"][0]["price"] = "0.91"
+        elif field == "approval":
+            claim["approved"]["terms"]["name"] = "Unreviewed"
+        else:
+            claim.update(status=field, reserve="0")
+        rejected(changed)
+    for _, changed in contradictions(record["execution"]):
+        rejected(dict(record, execution=changed))
+    if not second:
+        from tests.test_execution_recovery import authority_variants, receipt_variants
+        reply = envelope["late"]
+        _, settled, _ = next(receipt_variants(record["execution"], reply))
+        for field, changed, reason in (*receipt_variants(record["execution"], reply),
+                                       *authority_variants(settled, reply)):
+            # The original backup precedes dispatch. Valid neighbors reach the last
+            # ownership check, then roll back so all cases use the identical prefix.
+            permissions = iter((True, False))
+            # For a changed provision, supply the matching earlier policy and
+            # journal prefix to isolate admission from the separate prefix gate.
+            prefix = None
+            if changed["events"][0] != before[0]["events"][0]:
+                prefix = deepcopy(before[0])
+                prefix["events"][0] = changed["events"][0]
+                prefix["accounts"][0]["policy"] = dict(changed["accounts"][0]["policy"],
+                    maximum=prefix["accounts"][0]["policy"]["maximum"])
+            rejected(dict(record, execution=changed), lambda *_: next(permissions),
+                     reason=reason or "ownership changed", prefix=prefix)
     read_recovery.recover(record, target, digest, owner)
     for _ in range(2):
         limits.finish("late", 200)
-    restored = limits.inspect(lambda _: True)
-    assert restored.spent == 5 and restored.requested.budget == 6 and restored.revision == 2
-    assert restored.routes[0].successes == 1
-    assert limits.admit("remaining", "data", False) == 0
-    limits.finish("remaining", 200)
-    assert limits.admit("too-much", "data", False) > 0
-    verify_late(envelope,target)
+    restored = clone_target()
+    assert not restored.held and restored.requested.budget == 6 and restored.revision == 2
+    if second:
+        assert restored.protected_spent == 1 and limits.admit("cooldown", "book", True) > 0
+        assert next(row for row in restored.routes if row.route=="data").total_outcomes == 2
+    else:
+        assert restored.spent == 5 and restored.routes[0].successes == 1
+        assert limits.admit("remaining", "data", False) == 0
+        limits.finish("remaining", 200)
+        assert limits.admit("too-much", "data", False) > 0
+    verify_held(record, target, 4 if second else 3)
+    if second:
+        verify_late(envelope, target, terminal=True)
+        sealed = checked_seal()
+        assert next(row for row in sealed["execution"]["intents"] if row["status"] == "closed")["reserve"] == "0.000000"
+    return True
+
+
+def verify_held(record, target, generation):
+    from polysia import account_access as access, execution, execution_recovery
+    from polysia.errors import WorkspaceError
+    from tests.account_peer import Peer
+
     with connect() as db:
-        current, = db.execute("SELECT evidence FROM account_access").fetchone()
-        assert current["paused"] and current["status"] == "revoked"
+        ledger = execution_recovery.ledger(db)
+        assert ledger["events"] == record["execution"]["events"]
+        assert ledger["intents"] == record["execution"]["intents"]
+        entries, fills = execution.usage(db, ledger["accounts"][0]["wallet"])
+        assert len(entries) == 1 and execution.commitment(entries[0][0], entries[0][3], fills) == Decimal("2.020000")
+        assert entries[0][2:4] == (("uncertain", Decimal("2.02")) if generation == 3 else ("partial", Decimal("1.01")))
+        assert [i["reserve"] for i in ledger["intents"] if i["status"] == "withheld"] == ["0.000000"]
+        assert db.execute("""SELECT revision,paused,stopped,generation,policy->>'maximum'
+                             FROM execution_accounts""").fetchall() == [(4,True,True,generation,"3.00")]
+        current = [value for value, in db.execute("SELECT evidence FROM account_access")]
+        assert sorted(value["status"] for value in current) == ["expired", "rejected", "revoked"]
+        assert next(value for value in current if value["status"] == "revoked")["paused"]
+        assert ledger["accounts"][0]["lifetime"] != target
         try:
             access.directory(Peer(), db)
         except WorkspaceError:
-            return True
+            return
     raise AssertionError("Public recovery restored private access.")
 
 
-def verify_late(envelope,target):
-    from polysia import execution_recovery,execution
-    digest,late = envelope["digest"],envelope["late"]
+def verify_late(envelope, target, *, terminal):
+    from polysia import execution_recovery, execution
+    digest, late = envelope["digest"], envelope["late"]
+    if not terminal:
+        late = dict(late, terminal=False, fills=[dict(f, state="matched", balance_verified=False) for f in late["fills"]])
 
     def reconcile(lifetime,checksum,wallet,identity):
         return (lifetime,checksum,wallet,identity)==(target,digest,late["wallet"],late["identity"])
@@ -465,12 +798,67 @@ def verify_late(envelope,target):
         pass
     else:
         raise AssertionError("No reconciliation grant.")
+    if not terminal:
+        # A lost first reply cannot release a cent against contradictory venue evidence.
+        complete = envelope["late"]
+        fill, = complete["fills"]
+        empty = dict(complete, fills=[], cumulative="0")
+        for bad in (empty, dict(complete, cumulative="1", fills=[dict(fill, size="1")]),
+                    dict(complete, fills=[dict(fill, price="0.49")]),
+                    dict(complete, fills=[dict(fill, trade="other")]),
+                    dict(complete, fills=[dict(fill, fee="0.001000")])):
+            try:
+                execution_recovery.late(target, digest, bad, reconcile)
+            except execution.Withheld as error:
+                assert "native" in str(error)
+            else:
+                raise AssertionError("A contradictory report released capacity.")
+            with connect() as db:
+                status, reserve = db.execute("SELECT status,reserve FROM execution_intents WHERE id=%s",
+                                             (late["identity"],)).fetchone()
+                assert status == "disputed" and reserve == Decimal("2.020000")
+                assert not execution.postings(db, late["wallet"], late["identity"])
+                hold = execution.conflict(db, late["identity"])
+                assert hold["requires_resolution"] and hold["reported"] == execution.Readback.model_validate(bad).model_dump()
+            pending = dict(empty, terminal=False)
+            try:
+                execution_recovery.late(target, digest, pending, reconcile)
+            except execution.Withheld as error:
+                assert "resolution" in str(error)
+            else:
+                raise AssertionError("Missing original dispute reference.")
+            waiting = execution_recovery.late(target, digest, dict(pending, resolves=hold["reference"]), reconcile)
+            assert waiting["status"] == "uncertain" and Decimal(waiting["matched"]) == 0
+            assert Decimal(waiting["reserved"]) == Decimal(waiting["committed"]) == Decimal("2.020000")
+            assert Decimal(waiting["remaining"]) == Decimal("0.980000")
+        try:
+            execution_recovery.late(target, digest, dict(late, complete=False), reconcile)
+        except execution.Withheld as error:
+            assert "incomplete" in str(error)
+        else:
+            raise AssertionError("Incomplete coverage released capacity.")
     for _ in range(2):
         result = execution_recovery.late(target,digest,late,reconcile)
-        assert result["status"]=="closed" and Decimal(result["reserved"])==0
-        assert Decimal(result["committed"])==Decimal("1.01") and Decimal(result["remaining"])==Decimal("1.99")
+        if terminal:
+            assert result["status"]=="closed" and Decimal(result["reserved"])==0
+            assert Decimal(result["committed"])==Decimal("1.01") and Decimal(result["remaining"])==Decimal("1.99")
+        else:
+            assert result["status"]=="partial" and Decimal(result["reserved"])==Decimal("1.01")
+            assert Decimal(result["committed"])==Decimal("2.02") and Decimal(result["remaining"])==Decimal("0.98")
     with connect() as db:
-        assert db.execute("""SELECT revision,paused,stopped,generation,policy->>'maximum'
-                             FROM execution_accounts""").fetchall()==[(4,True,True,3,"3.00")]
         kinds = [r[0] for r in db.execute("SELECT evidence->>'kind' FROM execution_events")]
-        assert kinds.count("dispatch")==kinds.count("fill")==kinds.count("settled")==1
+        assert kinds.count("dispatch") == kinds.count("fill") == 1
+        assert kinds.count("settled") == int(terminal) and kinds.count("order") == 2 + int(terminal)
+        assert kinds.count("conflict") == kinds.count("resolution") == 6
+
+
+def reseal(envelope):
+    from polysia import read_limits as limits, read_recovery
+    state = clone_target()
+    assert not state.held
+    verify_held(envelope["record"], state.lifetime, 3)
+    verify_late(envelope, state.lifetime, terminal=False)
+    assert limits.admit("cool", "book", True) == 0
+    limits.finish("cool", 429, 300_000)
+    record = read_recovery.seal()
+    return dict(record=record, digest=read_recovery.fingerprint(record), late=envelope["late"])

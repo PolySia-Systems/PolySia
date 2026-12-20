@@ -1,28 +1,46 @@
 import assert from "node:assert/strict";
 import {globSync, readFileSync} from "node:fs";
-import {join} from "node:path";
+import {createHash} from "node:crypto";
+import {join, resolve} from "node:path";
 import {run} from "node:test";
 
-// Keep required host registrations literal, with native assertion plans.
-// An empty file gets a synthetic pass but never produces a matching leaf.
-export function inventory(directory) {
+// Review the full literal title set before changing a frontend suite fingerprint.
+const reviewed = {
+  "tests/architecture.mjs": "97defed74b01ad9d5e64eff18927b40a463bff9083b394bbb9d16a3cee189a22",
+  "tests/contracts.mjs": "16f701a2071a9fdcbb41768a6d13ba44b6806186887915deb732be40af8fc245",
+  "tests/required.mjs": "c92f9e03852c672639c8ecd6fe545c2200c949928ce7bc124dbeb4c17d869502",
+};
+
+function leaves(file, pattern) {
+  const names = new Set();
+  for (const [, name] of readFileSync(file, "utf8").matchAll(pattern)) {
+    assert.ok(!names.has(name), "Duplicate native case " + name);
+    names.add(name);
+  }
+  assert.ok(names.size, "No native cases in " + file);
+  return names;
+}
+
+function inventory(args) {
+  if (args.length) {
+    const [file] = args;
+    assert.ok(args.length === 1 && Object.hasOwn(reviewed, file), "Unknown suite or filter");
+    const names = leaves(file, /^test\("([^"\\]+)",/gm);
+    const digest = createHash("sha256").update([...names].sort().join("\n")).digest("hex");
+    assert.equal(digest, reviewed[file], "Review changed native cases in " + file);
+    return new Map([[resolve(file), names]]);
+  }
   const cases = new Map();
-  for (const file of globSync("*.test.js", {cwd:directory})) {
-    const path = join(directory, file);
-    const names = new Set();
-    for (const match of readFileSync(path, "utf8").matchAll(/\btest\("([^"\\]+)", \{plan:[1-9]\d*[,}]/g)) {
-      assert.ok(!names.has(match[1]), "Duplicate host case " + match[1]);
-      names.add(match[1]);
-    }
-    assert.ok(names.size, "No planned host cases in " + file);
-    cases.set(path, names);
+  for (const file of globSync("*.test.js", {cwd:import.meta.dirname})) {
+    const path = join(import.meta.dirname, file);
+    cases.set(path, leaves(path, /\btest\("([^"\\]+)", \{plan:[1-9]\d*[,}]/g));
   }
   assert.ok(cases.size, "No host test files");
   return cases;
 }
 
 if (import.meta.main) {
-  const required = inventory(import.meta.dirname);
+  const required = inventory(process.argv.slice(2));
   const files = [...required.keys()];
   const totals = new Map(files.map(file => [file, required.get(file).size]));
   const count = [...totals.values()].reduce((sum, size) => sum + size);
@@ -32,7 +50,7 @@ if (import.meta.main) {
     if (type === "test:pass") {
       assert.ok(!data.skip && !data.todo && data.details.type === "test" &&
                 data.file === data.entryFile && required.get(data.file)?.delete(data.name),
-                "Skipped, TODO or unexpected host case " + data.name);
+                "Skipped, TODO or unexpected native case " + data.name);
       console.log("Passed", data.name);
     }
     if (type === "test:summary") {
@@ -42,6 +60,6 @@ if (import.meta.main) {
       totals.delete(data.file);
     }
   }
-  assert.ok(!totals.size && [...required.values()].every(names => !names.size), "Incomplete host run");
-  console.log("Verified " + count + " native host cases.");
+  assert.ok(!totals.size && [...required.values()].every(names => !names.size), "Incomplete native run");
+  console.log("Verified " + count + " native cases.");
 }

@@ -38,6 +38,7 @@ def dollars(value):
 Family = Literal["predictions", "combos", "perps"]
 Period = Literal["day", "week", "month", "all"]
 Policy = Literal[HOLD_TO_RESOLUTION, EXIT_ON_LATER_SALE]
+Asset = Annotated[str, Field(pattern="^[0-9]{1,78}$")]
 Address = Annotated[str, Field(pattern=r"^0x[0-9a-fA-F]{40}$"), AfterValidator(str.lower)]
 Identifier = Annotated[
     str, Field(json_schema_extra={"format": "uuid"}), AfterValidator(lambda s: str(UUID(s)))
@@ -235,6 +236,7 @@ class DraftEdit(DraftInput):
 
 
 class PersistedDraft(DraftInput):
+    address: Annotated[str, Field(pattern=r"^0x[0-9a-f]{40}$")]
     edit_base: ObservationId
     terms_id: ObservationId
     revision: SavedRevision

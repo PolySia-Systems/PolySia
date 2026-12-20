@@ -1,4 +1,5 @@
 import { createClient } from "@/generated/api/client"
+import errorMaps from "@/generated/errors.json"
 import operations from "@/generated/operations.json"
 
 type Checks = Record<string, (value: unknown) => boolean>
@@ -78,8 +79,9 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
     if (!spec) throw new ReadError("Unknown operation. Nothing sent.", 0)
     operation = spec.id
     privateRead = spec.effect === "private-read"
-    errors = spec.errors
-    const key = "../../generated/checks/" + spec.id + ".validator.js"
+    errors = errorMaps[spec.errors] as Record<string, string>
+    const key =
+      "../../generated/checks/" + ("guard" in spec ? spec.guard : spec.id) + ".validator.js"
     validate = entry[key] ?? (await checks[key]())
     const header = Object.fromEntries(
       spec.headers.filter((h) => request.headers.has(h)).map((h) => [h, request.headers.get(h)])
@@ -103,7 +105,7 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
       }
     }
     if (
-      !validate.request({
+      !validate["request" in spec ? spec.request : "request"]({
         ...(body !== undefined && { body }),
         ...(query && { query }),
         ...(spec.headers.length && { header }),
@@ -179,17 +181,19 @@ export function policy(cancel?: AbortSignal, deadline = 18000) {
       const message =
         status === 400 && problem.diagnostic.reason === "preview_changed"
           ? "This preview is no longer current. Request a new preview and review it before saving."
-          : status === 403
-            ? "Access denied. Check the private workspace connection."
-            : status === 409 && reason === "reader_limit"
-              ? "Not enough reader slots. Check current holders in Operations. No reader was added."
-              : status === 409
-                ? "This record changed or expired. Review the current record before retrying."
-                : status === 404
-                  ? "Record unavailable. Check the selected identity."
-                  : status < 500
-                    ? "Request rejected. Check your inputs and try again."
-                    : "The source is unavailable. Try again shortly."
+          : status === 400 && operation === "accountProposal"
+            ? "Order review unavailable. Check the current strategy and account limits."
+            : status === 403
+              ? "Access denied. Check the private workspace connection."
+              : status === 409 && reason === "reader_limit"
+                ? "Not enough reader slots. Check current holders in Operations. No reader was added."
+                : status === 409
+                  ? "This record changed or expired. Review the current record before retrying."
+                  : status === 404
+                    ? "Record unavailable. Check the selected identity."
+                    : status < 500
+                      ? "Request rejected. Check your inputs and try again."
+                      : "The source is unavailable. Try again shortly."
       const failure = new ReadError(
         message + " Reference " + problem.diagnostic.reference,
         status,

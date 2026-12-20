@@ -4,7 +4,7 @@ import { useMemo, useState } from "react"
 import { useAction, refused, useProtect } from "@/platform/workspace/action"
 import { workspaceQuery } from "@/platform/workspace/query"
 import * as api from "../data/wallets"
-import { usePage } from "@/platform/workspace/paging"
+import { usePage, type Browse } from "@/platform/workspace/paging"
 export type { Wallet } from "../data/wallets"
 
 type OpenWatch = {
@@ -178,8 +178,8 @@ export function useWallets(active: boolean) {
     research,
   }
 }
-export function useView(wallet: api.Wallet) {
-  const paging = usePage()
+export function useView(wallet: api.Wallet, browse: Browse, visit: string) {
+  const paging = usePage(browse, visit)
   const { cursor } = paging
   const view = useQuery({
     queryKey: ["watch", wallet.id, wallet.address, wallet.revision],
@@ -189,10 +189,18 @@ export function useView(wallet: api.Wallet) {
     refetchInterval: 60000,
   })
   const page = useQuery({
-    queryKey: ["watchPositions", wallet.id, wallet.address, cursor],
-    queryFn: ({ signal }) => api.positions(wallet, cursor!, signal),
+    queryKey: ["watchPositions", wallet.id, wallet.address, wallet.revision, paging.trail],
+    queryFn: ({ signal }) => api.positions(wallet, paging.trail, signal),
     enabled: !!cursor,
     retry: false,
   })
-  return { view, page, paging }
+  const current = cursor ? page.data : view.data?.positions
+  const [last, keep] = useState<{ page: number; data: typeof current }>()
+  if (
+    current &&
+    !("unavailable" in current) &&
+    (last?.data !== current || last.page !== paging.page)
+  )
+    keep({ page: paging.page, data: current })
+  return { view, page, paging, current, last }
 }

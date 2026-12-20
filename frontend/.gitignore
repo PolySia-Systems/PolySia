@@ -12,6 +12,7 @@ dist
 dist-ssr
 *.local
 src/generated/
+.contracts/
 test-results/
 playwright-report/
 

@@ -41,7 +41,7 @@ def competing_research(channel):
     """Use a separate foreground process, with only the external SDK delayed."""
     from fastapi.testclient import TestClient
     from polysia.web import application
-    from tests.installed_research import PublicObservations
+    from tests.research_fixture import PublicObservations
     from threading import Barrier
     import httpx
     from polysia.public_transport import Metered
@@ -385,6 +385,36 @@ class ShadowCycle(unittest.TestCase):
             for run in runs[:2]:
                 subscribe(run, False)
         self.assertEqual(shadow_worker.subscriptions(), [])
+
+    def test_public_recovery_expires_each_source_before_matching_and_releases_once(self):
+        for origin, lag, wait in (("quote", 29000, 30000), ("signal", 29000, 5000)):
+            with foundation.connect() as db:
+                run = create(db, leader=LEADER, budget=Decimal(50), entry=Decimal(5),
+                             policy="hold_to_resolution", source="public", start_ms=START)
+            buy = event("old", offset=40000, price="0.50")
+            buy["book"].update(ask="0.50")
+            evidence = buy if origin == "signal" else buy["book"]
+            evidence["source_ms"] = buy["received_ms"] - lag
+            with patch("polysia.shadow_cycle.now_ms", return_value=buy["received_ms"]):
+                self.assertEqual(observe(run, buy, source="public"), "recorded")
+            self.assertEqual(Decimal(report(run)["state"]["reserved"]), Decimal("4.999500"))
+            with patch("polysia.shadow_cycle.now_ms", return_value=buy["received_ms"] + wait), \
+                    patch("polysia.shadow_match_worker.match") as matcher:
+                self.assertEqual(recover(run), "expired")
+                self.assertEqual(recover(run), "idle")
+                matcher.assert_not_called()
+            snapshot = report(run, export=True)
+            state = snapshot["state"]
+            self.assertEqual((Decimal(state["cash"]), Decimal(state["reserved"]), state["lots"]), (50, 0, {}))
+            self.assertEqual([j["kind"] for j in snapshot["journal"]].count("unsent_entry_suppressed"), 1)
+            self.assertIn("suppressed", snapshot["intents"][0]["result"])
+            fresh = event("fresh", offset=80000, price="0.50")
+            fresh["book"].update(ask="0.50")
+            with patch("polysia.shadow_cycle.now_ms", return_value=fresh["received_ms"]):
+                self.assertEqual(observe(run, fresh, source="public"), "recorded")
+                self.assertEqual(recover(run)["status"], "FILLED")
+                self.assertEqual(recover(run), "idle")
+            self.assertEqual(Decimal(report(run)["state"]["cash"]), Decimal("45.000500"))
 
     def test_timeout_recovers_without_replaying_missed_buys_or_clearing_a_pause(self):
         from polysia.shadow_public import poll

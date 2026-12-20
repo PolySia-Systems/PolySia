@@ -1,8 +1,8 @@
+import { sample } from "./observations.ts"
 import { test, expect, type Page, type TestInfo } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
 import { substitute } from "./substitution.ts"
 
-const sample = "http://127.0.0.1:18791"
 const board = /\/api\/explore-board\?/
 const button = (p: Page, name: string) =>
   p.getByRole("button", { name, exact: !name.startsWith("Inspect ") })
@@ -85,6 +85,7 @@ test("replace the entire feature without a ranking read or an appearance depende
   await expect(sheet).toHaveCSS("bottom", "0px")
   await expect(sheet).toHaveCSS("width", page.viewportSize()!.width + "px")
   await page.keyboard.press("Escape")
+  await expect(button(page, "Inspect sample")).toBeFocused()
   await expect(page.getByText("Revision 0", { exact: true })).toBeVisible()
   expect(reads).toEqual(["/api/workspace"])
   await page.route("**/api/workspace", async (route) => {

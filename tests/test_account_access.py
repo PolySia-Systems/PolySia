@@ -102,9 +102,12 @@ class Lifecycle(TestCase):
         self.assertEqual(len(result.json()["orders"]), 4)
         self.assertNotIn("nested-must-not-leak", result.text)
         self.assertEqual(self.client.post("/operations/backup").status_code, 409)
-        self.assertTrue(self.change("pause").json()["paused"])
+        paused = self.change("pause").json()
+        self.assertEqual((paused["paused"],paused["operation"],paused["revision"]),(True,self.operation,3))
         self.assertEqual(read().status_code, 409)
-        self.assertFalse(self.change("resume").json()["paused"])
+        resumed = self.change("resume").json()
+        self.assertEqual((resumed["paused"],resumed["operation"],resumed["revision"]),(False,self.operation,4))
+        self.assertEqual(read().status_code,409)
         query.update(self.subject())
         original_balance = self.peer.balance
 

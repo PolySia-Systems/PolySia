@@ -1,5 +1,6 @@
 """Check the real required command against disposable modules and unittest loaders."""
 
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -8,9 +9,14 @@ import unittest
 
 
 class RequiredUnittest(unittest.TestCase):
-    def run_directory(self, directory, expected, message):
-        result = subprocess.run([sys.executable, "-B", "-m", "tests.required_unittest", directory],
-                                capture_output=True, text=True, timeout=15)
+    def run_directory(self, directory, expected, message, *selected, ci=False):
+        env = os.environ.copy()
+        if ci:
+            env["GITHUB_ACTIONS"] = "true"
+        else:
+            env.pop("GITHUB_ACTIONS", None)
+        result = subprocess.run([sys.executable, "-B", "-m", "tests.required_unittest", directory, *selected],
+                                capture_output=True, text=True, timeout=15, env=env)
         self.assertEqual(result.returncode, expected, result.stderr)
         self.assertIn(message, result.stderr)
 
@@ -120,6 +126,28 @@ class RequiredUnittest(unittest.TestCase):
             with self.subTest(source=source):
                 self.run_module(source, 1)
 
+    def test_missing_base_and_selected_modules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            good = "import unittest\nclass A(unittest.TestCase):\n def test_valid(self): pass\n"
+            Path(directory, "test_ok.py").write_text(good, encoding="utf-8")
+            other = Path(directory, "test_guard.py")
+            other.write_text(good + "class Gate:\n def test_access(self): self.fail()\n", encoding="utf-8")
+            self.run_directory(directory, 1, "test_guard.Gate.test_access")
+            self.run_directory(directory, 0, "Ran 1 test", "test_ok.py")
+            self.run_directory(directory, 1, "cannot qualify CI", "test_ok.py", ci=True)
+            self.run_directory(directory, 1, "test_guard.Gate.test_access", "test_ok.py", "test_guard.py")
+            self.run_directory(directory, 1, "Unknown", "test_ok.py", "test_lost.py")
+            other.write_text(good, encoding="utf-8")
+            self.run_directory(directory, 0, "Ran 2 tests", "test_ok.py", "test_guard.py")
+
+    def test_loaded_diagnostics_drain_on_exit_without_hiding_failure(self):
+        for body, expected in (("pass", 0), ("self.fail()", 1)):
+            self.run_module(
+                "import sys, types\n"
+                "def drain(providers): print('drained', file=sys.stderr)\n"
+                "sys.modules['polysia.diagnostics'] = types.SimpleNamespace(flush_before_exit=drain)\n"
+                "class Page(unittest.TestCase):\n def test_position(self): " + body, expected, "drained")
+
     def test_explicit_cases_and_generated_inputs(self):
         for inputs in ("('fee', 'tax')", "('fee', 'fee')"):
             case = ("class Helper:\n def testable(self): return False\n testable = lambda self: True\n"
@@ -162,3 +190,43 @@ class RequiredUnittest(unittest.TestCase):
             with self.subTest(source=source):
                 self.run_module(source, 1, "without a passing result")
         self.run_module(valid + " if True:\n  def test_visible(self): pass\n", 0, "Ran 2 tests")
+
+    def test_module_tests_cannot_escape_full_or_selected_discovery(self):
+        source = ("import unittest\ndef testable():\n def test_nested(): pass\n return True\n"
+                  "class Example(unittest.IsolatedAsyncioTestCase):\n def test_control(self): assert testable()\n")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "test_example.py")
+            for selected in ((), (path.name,)):
+                for prefix in ("", "if False:\n async "):
+                    path.write_text(source + prefix + 'def test_rule(self): self.fail("guard")\n')
+                    self.run_directory(directory, 1, "test_example.test_rule", *selected)
+                path.write_text(source + ' async def test_rule(self): self.fail("guard")\n')
+                self.run_directory(directory, 1, "AssertionError: guard", *selected)
+                path.write_text(source + " async def test_rule(self): self.assertTrue(testable())\n")
+                self.run_directory(directory, 0, "Ran 2 tests", *selected)
+
+    def test_detached_requires_every_research_and_health_outcome(self):
+        source = """import unittest
+from tests.required_unittest import detached
+class Research(unittest.TestCase):
+ def test_a(self): pass
+ def test_b(self): pass
+class Archive(unittest.TestCase):
+ def test_health(self): pass
+raise SystemExit(0 if detached(Research, Archive("test_health")) else 1)
+"""
+        with tempfile.TemporaryDirectory() as d:
+            main = Path(d, "sample.py")
+            for old, new in (("test_b(self): pass", "test_b(self): self.skipTest('absent')"),
+                             ("test_health(self): pass", "test_health(self): self.skipTest('absent')"),
+                             ("test_b(self): pass", "test_b(self): self.fail()"),
+                             (" def test_b", " if False:\n  def test_b"),
+                             (" def test_a(self): pass\n def test_b(self): pass", " pass"),
+                             ("", "")):
+                main.write_text(source.replace(old, new))
+                result = subprocess.run([sys.executable, "-B", "-c",
+                                         "import runpy,sys; runpy.run_path(sys.argv[1])", str(main)],
+                                        capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode == 0, not old, result.stderr)
+                if not old:
+                    self.assertIn("Ran 3 tests", result.stderr)

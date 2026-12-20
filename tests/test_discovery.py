@@ -1,7 +1,8 @@
 """M1 public data boundary, faithful preview, and workspace persistence checks."""
-from tests.research_fixture import save_draft
+from tests.research_fixture import draft, save_draft, save_selection, scoped_workspace
 
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from fastapi.testclient import TestClient
 import json
 from types import SimpleNamespace
@@ -18,15 +19,9 @@ from polysia.foundation import connect
 from polysia.research import DraftInput
 from polysia.errors import Failure, WorkspaceError
 from tests.qa_database import database_enabled
-from tests.research_fixture import save_selection
 
 
 ADDRESS = "0x" + "1" * 40
-
-
-def draft():
-    return {"id": str(uuid4()), "revision": 0, "name": "First strategy", "address": ADDRESS,
-            "budget_usd": "75", "entry_usd": "5.25", "policy": 'hold_to_resolution'}
 
 
 class DiscoveryTests(unittest.TestCase):
@@ -62,6 +57,13 @@ class DiscoveryTests(unittest.TestCase):
             with self.subTest(entry=entry):
                 body["entry_usd"] = entry
                 self.assertEqual(self.request("POST", "/api/preview", json.dumps(body).encode())[0], 400)
+
+        for revision in (-1, True, "1", 1.0, 1.1, 2147483647, 0, 1, 2147483646):
+            body = dict(draft(), revision=revision)
+            expected = 200 if type(revision) is int and revision == 0 else 400
+            self.assertEqual(self.request("POST", "/api/preview", json.dumps(body).encode())[0], expected)
+            expected = 409 if type(revision) is int and 0 < revision < 2147483647 else 400
+            self.assertEqual(self.request("POST", "/api/preview", json.dumps(dict(body, edit_base="a"*64)).encode())[0], expected)
 
     def test_semantic_exit_policy_changes_preview_and_rejects_unknown_rules(self):
         missing_policy = draft()
@@ -145,11 +147,7 @@ class PostgresTests(unittest.TestCase):
     def test_revision_and_first_observation_across_connections(self):
         schema = sql.Identifier("discovery_test_" + uuid4().hex)
 
-        def scoped():
-            db = connect()
-            db.execute(sql.SQL("SET search_path TO {}").format(schema))
-            db.commit()
-            return db
+        scoped = partial(scoped_workspace, schema)
 
         with connect() as db:
             db.execute(sql.SQL("CREATE SCHEMA {}").format(schema))

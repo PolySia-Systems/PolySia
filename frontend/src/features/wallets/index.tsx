@@ -14,19 +14,55 @@ import { Input } from "@/components/ui/input"
 import { Alert } from "@/components/ui/alert"
 import { ReadFailure, Pages } from "@/components/controls"
 import { WorkspaceNotice } from "@/workspace/shell"
-import { savedTarget, type Target, type NamedMarket } from "@/domain/target"
+import { savedTarget, type Browse, type Target, type NamedMarket } from "@/domain/target"
 import { useView, useWallets, type Wallet } from "./state/use-wallets"
 
 type State = ReturnType<typeof useWallets>
-type Props = { active: boolean; resume: () => void; build: (p: Target) => void }
-function Holdings({ wallet, choose }: { wallet: Wallet; choose: (market: NamedMarket) => void }) {
-  const { view, page, paging } = useView(wallet)
+type ReturnToWatch = Browse & { visit: string; anchor?: string }
+type Props = ReturnToWatch & { active: boolean; resume: () => void; build: (p: Target) => void }
+function Holdings({
+  wallet,
+  choose,
+  browse,
+}: {
+  wallet: Wallet
+  choose: (market: NamedMarket) => void
+  browse: ReturnToWatch
+}) {
+  const { view, page, paging, current, last } = useView(wallet, browse, browse.visit)
   const { cursor } = paging
   const portfolio = view.data?.portfolio
-  const data = cursor ? page.data : view.data?.positions
+  const retained = !current && !!page.error && !!last
+  const data = retained ? last.data : current
+  const anchor = browse.anchor
+  const missing =
+    anchor?.startsWith("position-") &&
+    !view.isFetching &&
+    !page.isFetching &&
+    (page.error ||
+      view.error ||
+      !current ||
+      "unavailable" in current ||
+      !current.items.some(
+        (row) =>
+          row.market_identity &&
+          row.outcome &&
+          "position-" + wallet.id + "-" + row.asset_id === anchor
+      ))
   return (
     <section className="grid gap-3">
-      <h2>Public positions</h2>
+      <h2 id="public-positions" tabIndex={-1}>
+        Public positions
+      </h2>
+      {missing && (
+        <p role="status" id={anchor} tabIndex={-1}>
+          The previous position could not be verified. Choose a current holding.
+        </p>
+      )}
+      {retained && (
+        <p role="status">Last verified page. The requested page could not be verified.</p>
+      )}
+      {cursor && page.error && <Button onClick={paging.first}>Return to first positions</Button>}
       {view.error && <ReadFailure error={view.error} retry={() => view.refetch()} />}
       {portfolio && (
         <p>
@@ -49,11 +85,11 @@ function Holdings({ wallet, choose }: { wallet: Wallet; choose: (market: NamedMa
           <>
             <p>
               {data.source} · {utc(data.observed_at)} {data.stale && " · Stale"} · Page{" "}
-              {paging.page}
+              {retained ? last.page : paging.page}
             </p>
             {!data.items.length && <p>No positions on this page.</p>}
-            {data.items.map((row, i) => (
-              <div key={row.asset_id + "-" + i} className="border-t py-3 grid gap-1">
+            {data.items.map((row) => (
+              <div key={row.asset_id} className="border-t py-3 grid gap-1">
                 <strong>
                   {row.title} · {row.outcome ?? "Outcome unknown"}
                 </strong>
@@ -65,12 +101,13 @@ function Holdings({ wallet, choose }: { wallet: Wallet; choose: (market: NamedMa
                   <RulesLink
                     identity={row.market_identity}
                     outcome={row.outcome}
-                    anchor={"position-" + wallet.id + "-" + row.asset_id}
+                    anchor={
+                      retained || page.error || view.error || page.isFetching || view.isFetching
+                        ? undefined
+                        : "position-" + wallet.id + "-" + row.asset_id
+                    }
                     choose={
-                      data.stale ||
-                      view.error ||
-                      page.error ||
-                      data.items.filter((item) => item.asset_id === row.asset_id).length !== 1
+                      data.stale || view.error || view.isFetching || page.error || page.isFetching
                         ? undefined
                         : choose
                     }
@@ -87,14 +124,29 @@ function Holdings({ wallet, choose }: { wallet: Wallet; choose: (market: NamedMa
         ))}
       <Pages
         paging={paging}
-        next={data && !("unavailable" in data) && data.more ? data.next_cursor : null}
+        resultsId="public-positions"
+        next={
+          current && !("unavailable" in current) && current.more && !page.error
+            ? current.next_cursor
+            : null
+        }
         labels={["Previous positions", "Next positions"]}
       />
     </section>
   )
 }
 
-function Detail({ wallet: w, s, build }: { wallet: Wallet; s: State; build: Props["build"] }) {
+function Detail({
+  wallet: w,
+  s,
+  build,
+  browse,
+}: {
+  wallet: Wallet
+  s: State
+  build: Props["build"]
+  browse: ReturnToWatch
+}) {
   const edit = s.edits[w.id]
   const label = edit?.label ?? w.label
   const conflict =
@@ -176,6 +228,7 @@ function Detail({ wallet: w, s, build }: { wallet: Wallet; s: State; build: Prop
       )}
       <Holdings
         wallet={w}
+        browse={browse}
         choose={(market) =>
           build({
             origin: "Public position",
@@ -188,18 +241,36 @@ function Detail({ wallet: w, s, build }: { wallet: Wallet; s: State; build: Prop
   )
 }
 
-export default function Wallets({ active, resume, build }: Props) {
+export default function Wallets({
+  active,
+  resume,
+  build,
+  visit,
+  directory,
+  remember,
+  anchor,
+}: Props) {
   const s = useWallets(active)
   const [connecting, connect] = useState(false)
   const [tradingWallet, chooseWallet] = useState<string | null>("")
-  const [id, select] = useState("")
+  const restored = directory?.watch
+  const [choice, setChoice] = useState({ visit, watch: restored })
+  if (active && choice.visit !== visit)
+    setChoice({ visit, watch: directory ? restored : choice.watch })
+  const id = choice.watch?.id ?? ""
   const [text, change] = useState("")
   const [label, name] = useState("")
   const [lookup, show] = useState<Awaited<ReturnType<typeof s.check.run>>>()
   const address = text.trim().toLowerCase()
   const valid = isWalletAddress(address)
   const rows = s.records.data
-  const item = rows?.find((w) => w.id === id)
+  const item = rows?.find((w) => w.id === id && w.address === choice.watch?.address)
+  function select(key: string) {
+    const row = rows?.find((w) => w.id === key)
+    const watch = row && { id: row.id, address: row.address, revision: row.revision }
+    setChoice({ visit, watch })
+    remember({ watch, pages: [], filter: "" })
+  }
   const existing = rows?.find((w) => w.address === lookup?.trading_wallet)
   const totals = s.reading?.report
   const edits = Object.values(s.edits)
@@ -376,9 +447,36 @@ export default function Wallets({ active, resume, build }: Props) {
           )}
         </div>
         {item ? (
-          <Detail key={item.id + item.revision} wallet={item} s={s} build={build} />
+          <Detail
+            key={visit + item.id + item.revision}
+            wallet={item}
+            s={s}
+            build={build}
+            browse={{
+              visit,
+              anchor: restored?.id === item.id ? anchor : undefined,
+              directory:
+                restored?.id === item.id &&
+                restored.address === item.address &&
+                restored.revision === item.revision
+                  ? directory
+                  : undefined,
+              remember: (page) =>
+                remember({
+                  ...page,
+                  // Visit history cannot outlive the bounded public continuation cache.
+                  pages: page.pages.length <= 160 ? page.pages : [],
+                  watch: { id: item.id, address: item.address, revision: item.revision },
+                }),
+            }}
+          />
         ) : (
           <Card as="section" className="grid gap-3 p-5 text-sm">
+            {id && rows && (
+              <p role="status" tabIndex={-1} id={anchor}>
+                This watch is no longer available. Choose a current wallet.
+              </p>
+            )}
             <h2>Find a trading wallet</h2>
             <Field>
               <FieldLabel stacked>

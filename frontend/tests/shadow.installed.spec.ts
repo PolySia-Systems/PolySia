@@ -7,6 +7,24 @@ import { AxeBuilder } from "@axe-core/playwright"
 import { checkDestinations, shadowTasks } from "./destinations.ts"
 checkDestinations(shadowTasks, "shadow")
 
+async function resolveWallet(page: Page, fixed?: string) {
+  await page.route("**/api/resolve-wallet?*", (route) => {
+    const address = fixed ?? new URL(route.request().url()).searchParams.get("address")
+    return route.fulfill({
+      json: {
+        requested_address: address,
+        trading_wallet: address,
+        wallet_type: null,
+        access: "view_only",
+        source: "Polymarket Gamma public profile",
+        observed_at: new Date().toISOString(),
+        stale: false,
+      },
+    })
+  })
+  await page.route("**/api/watch-view?*", (route) => route.abort())
+}
+
 async function independentDownload(page: Page, scope: "lifetime" | "period") {
   const file = page.waitForEvent("download")
   await page
@@ -1436,20 +1454,7 @@ test("interrupted watch changes and re-add retain independent records", async ({
   const before = await workspace()
   expect(await directory()).toHaveLength(0)
   const sent: string[] = []
-  await page.route("**/api/resolve-wallet?*", (route) =>
-    route.fulfill({
-      json: {
-        requested_address: address,
-        trading_wallet: address,
-        wallet_type: null,
-        access: "view_only",
-        source: "Polymarket Gamma public profile",
-        observed_at: new Date().toISOString(),
-        stale: false,
-      },
-    })
-  )
-  await page.route("**/api/watch-view?*", (route) => route.abort())
+  await resolveWallet(page, address)
   for (const path of ["watch", "unwatch"])
     await page.route("**/api/" + path, async (route) => {
       const command = route.request().postDataJSON()
@@ -1525,6 +1530,14 @@ test("the approved order, holding, permission and cumulative period must have in
   await expect(issue).toBeVisible()
   await expect(button("Start monitoring")).toHaveCount(0)
   await expect(button("Download shared-lifetime JSON")).toHaveCount(0)
+  const suppliedOnly = structuredClone(good)
+  suppliedOnly.config.members[good.state.journal[1].member].sizing = { mode: "mirror" }
+  await inject(suppliedOnly)
+  const retry = page.waitForResponse((response) => response.url().includes("/api/joint-report?"))
+  await button("Retry").click()
+  expect(await (await retry).json()).toEqual(suppliedOnly)
+  await expect(issue).toBeVisible()
+  await expect(button("Start monitoring")).toHaveCount(0)
   await button("Retry").click()
   const start = button("Start monitoring")
   await expect(start).toBeEnabled()
@@ -1578,6 +1591,8 @@ test("the approved order, holding, permission and cumulative period must have in
     "foreign",
     "equal units",
     "receivable",
+    "fee model",
+    "extra member",
   ]) {
     const wrong = structuredClone(quiet)
     const { opening, closing } = wrong.period
@@ -1585,6 +1600,8 @@ test("the approved order, holding, permission and cumulative period must have in
     const member = closing.members[key]
     const assets = member.assets
     const lot = assets["8090"]
+    if (failure === "fee model") wrong.policy.fee_model = "Free"
+    if (failure === "extra member") wrong.member_names[crypto.randomUUID()] = "Foreign"
     if (failure === "units") lot.open_units = "7.00"
     if (failure === "purchase") opening.members[key].assets["8090"].purchase_cost_usd = "3.00"
     if (failure === "asset fee") lot.fees_usd = "0.00"
@@ -2422,21 +2439,7 @@ test("an absent watch stays uncertain without blocking another address", async (
     finish = Promise.withResolvers<void>()
   const attempts: { id: string; label: string; address: string }[] = []
   let produced = 0
-  await page.route("**/api/resolve-wallet?*", (route) => {
-    const address = new URL(route.request().url()).searchParams.get("address")
-    return route.fulfill({
-      json: {
-        requested_address: address,
-        trading_wallet: address,
-        wallet_type: null,
-        access: "view_only",
-        source: "Polymarket Gamma public profile",
-        observed_at: new Date().toISOString(),
-        stale: false,
-      },
-    })
-  })
-  await page.route("**/api/watch-view?*", (route) => route.abort())
+  await resolveWallet(page)
   await page.route("**/api/watch", async (route) => {
     const input = route.request().postDataJSON()
     if (input.address !== a) return route.continue()
@@ -3840,6 +3843,14 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
     if (mode === cases[0][0]) await choose("Holding policy", "Exit on a later sale")
     await button("Entry rules and protection").click()
     await button("Customize this draft").click()
+    const reopen = mode === "1:1 share target"
+    if (reopen) {
+      await button("Which buys to copy").click()
+      await choose("Repeat buys", "Allow repeat buys")
+      await button("Reduce exposure").click()
+      await page.getByLabel("Stop loss · %", { exact: true }).fill("10")
+      await page.getByLabel("Sell floor · USD/share", { exact: true }).fill("0.35")
+    }
     await choose("Entry timing", "Late · last 20%")
     await expect(page.getByText(/^60 seconds · /)).toBeVisible()
     if (mode === cases[0][0]) {
@@ -3924,23 +3935,58 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
         tick: "0.001",
         minimum: "5",
         bid_size: "11",
-        ask_size: "11",
+        // The same ask level funds both buys. Selling at the bid does not replenish it.
+        ask_size: reopen ? "15" : "11",
         source_ms: at,
         received_ms: at + 5,
       },
     }
-    await page.locator("textarea").fill(JSON.stringify([buy]))
+    const later = (id: string, time: number, bid: string) => ({
+      ...buy,
+      id,
+      source_ms: time,
+      received_ms: time + 5,
+      book: { ...buy.book, bid, source_ms: time, received_ms: time + 5 },
+    })
+    const events = reopen
+      ? [
+          buy,
+          { ...later("stop", at + 1000, "0.44"), side: "TICK", book: undefined },
+          { ...later("reopen", at + 2000, "0.49"), shares: "6" },
+          // This separately timestamped book was already available at the protective check.
+          {
+            ...later("later-book", at + 4000, "0.44"),
+            side: "TICK",
+            book: { ...buy.book, bid: "0.44", source_ms: at + 1000, received_ms: at + 1005 },
+          },
+        ]
+      : [buy]
+    await page.locator("textarea").fill(JSON.stringify(events))
     await button("Review shared simulation").click()
     const started = page.waitForResponse((r) => r.url().endsWith("/api/joint-start"))
     await button("Start Replay").click()
     const { shared_account_id: id } = await (await started).json()
     await button("Open verified account").click()
-    for (let step = 0; step < 2; step++) {
-      const changed = page.waitForResponse((r) => r.url().endsWith("/api/joint-step"))
-      await button("Advance one step").click()
-      expect((await changed).ok()).toBe(true)
-      await expect(page.getByText(/Step .* verified ·/)).toBeVisible()
+    const steps: string[] = []
+    const fill = async () => {
+      for (const decision of ["approved", "matched"]) {
+        const [response] = await Promise.all([
+          page.waitForResponse((r) => r.url().endsWith("/api/joint-step")),
+          button("Advance one step").click(),
+        ])
+        expect(response.ok()).toBe(true)
+        const { step_id } = response.request().postDataJSON()
+        expect(await response.json()).toMatchObject({
+          shared_account_id: id,
+          step_id,
+          decision,
+          outcome: "committed",
+        })
+        steps.push(step_id)
+        await expect(page.getByText("Step " + step_id + " verified ·")).toBeVisible()
+      }
     }
+    await fill()
     const read = async () =>
       (await page.request.get("/api/joint-report?shared_account_id=" + id)).json()
     const report = await read()
@@ -3953,11 +3999,71 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
     expect(BigInt(report.state.cash_usd.replace(".", "")) + BigInt(debit.replace(".", ""))).toBe(
       50000000n
     )
-    await page.goto("/?tool=shared")
-    await page.getByLabel("Shared account ID").fill(id)
-    await button("Open account").click()
-    await expect(page.locator("#shared-" + id)).toContainText("Interval · " + mode + " r1")
+    const reopenAccount = async () => {
+      await page.goto("/?tool=shared")
+      await page.getByLabel("Shared account ID").fill(id)
+      await button("Open account").click()
+      await expect(page.locator("#shared-" + id)).toContainText("Interval · " + mode + " r1")
+      await expect(page.getByText("Account " + id, { exact: true })).toBeVisible()
+    }
+    await reopenAccount()
     expect((await read()).state).toEqual(report.state)
+    if (reopen) {
+      await fill()
+      await fill()
+      await reopenAccount()
+      const member = page.getByText("Frozen revision 1 · " + key, { exact: true }).locator("..")
+      await expect(member.getByRole("heading")).toContainText("Interval · " + mode)
+      await expect(member.getByText(/^Outcome 8090 ·/)).toHaveText(
+        "Outcome 8090 · 6.00 shares · Cost basis 3.030000 USD"
+      )
+      const current = await read()
+      expect(current.shared_account_id).toBe(id)
+      const matches = current.state.journal.filter((row: { kind: string }) => row.kind === "matched")
+      expect(matches).toMatchObject([
+        { order: { side: "BUY" }, result: { fills: [{ size: "9.00" }] } },
+        { order: { side: "SELL" }, result: { fills: [{ size: "9.00" }] } },
+        { order: { side: "BUY" }, result: { fills: [{ size: "6.00" }] } },
+      ])
+      expect(current.state.members[key].lots["8090"]).toMatchObject({
+        shares: "6.00",
+        cost_basis_usd: "3.030000",
+        source_entry_ms: at + 2000,
+      })
+      expect(current.state.journal.map((row: { step_id: string }) => row.step_id)).toEqual(steps)
+      for (const date of ["from", "through"])
+        await page.locator("input[name=" + date + "]").fill("2026-12-15")
+      await button("Show period").click()
+      const file = page.waitForEvent("download")
+      await button("Download shared-period JSON").click()
+      const { readFile } = await import("node:fs/promises")
+      const savedPeriod = JSON.parse(await readFile(await (await file).path(), "utf8"))
+      expect(savedPeriod.shared_account_id).toBe(id)
+      expect(savedPeriod.revisions[key]).toBe(1)
+      const { period } = savedPeriod
+      expect(period.status).toBe("reconciled")
+      expect(period.decisions).toMatchObject(
+        current.state.journal.map((evidence: unknown) => ({ member: key, asset: "8090", evidence }))
+      )
+      expect(period.decisions[2].observation.side).toBe("TICK")
+      expect(period.decisions[3].evidence.order.side).toBe("SELL")
+      expect(periodSchema(savedPeriod)).toBe(true)
+      const unprotected = structuredClone(savedPeriod)
+      delete unprotected.period.decisions[2].evidence.protection
+      expect(periodSchema(unprotected)).toBe(false)
+      expect(
+        periodSchema({
+          ...savedPeriod,
+          mode: "joint_shadow_forward",
+          policy: { ...savedPeriod.policy, sale_notices_allowed: false },
+        })
+      ).toBe(false)
+      expect(period.closing.cash_usd).toBe("46.345400")
+      expect(period.closing.members[key].assets["8090"]).toMatchObject({
+        open_units: "6.00",
+        purchase_cost_usd: "3.030000",
+      })
+    }
   }
 })
 

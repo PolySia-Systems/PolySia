@@ -1,4 +1,0 @@
-{
-  "anyOf": [{"$ref": "polysia.openapi.json#/components/schemas/Quote"}, {"type": "null"}],
-  "description": "One captured fixed-entry conversion at a matching executable ask. Requested shares round down to hundredths and assumed fees round up to millionths of a simulated USD. Visible depth can limit a fill."
-}

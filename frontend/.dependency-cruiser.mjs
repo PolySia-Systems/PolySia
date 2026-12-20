@@ -92,7 +92,7 @@ export default {
     edge(clients, ["^src/generated/api/(?:sdk|types)[.]gen[.]ts$", platform + "transport/"]),
     edge(platform + "transport/", [
       "^src/generated/api/(?:client/index|types[.]gen)[.]ts$",
-      "^src/generated/operations[.]json$",
+      "^src/generated/(?:operations|errors)[.]json$",
     ]),
     edge("^src/generated/api/", "^src/generated/api/"),
     edge(platform + "transport/values[.]ts$", modules + "@tanstack/react-query/"),

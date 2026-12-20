@@ -12,7 +12,7 @@ export function usePreferences() {
   return useQuery({ ...workspaceQuery, select: displayPreferences })
 }
 
-export function tabAppearance(): Appearance | undefined {
+function tabAppearance(): Appearance | undefined {
   return (document.documentElement.dataset.appearance as Appearance) || undefined
 }
 

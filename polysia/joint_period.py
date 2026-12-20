@@ -2,7 +2,10 @@
 
 from decimal import Decimal
 
-from polysia import joint_shadow
+from polysia import joint_shadow, strategy_policy
+from polysia.joint_tape import current_book
+from polysia.pricing import executable_price
+from polysia.public_identity import outcome_key
 from polysia.foundation import connect, validate_mode
 from polysia.shadow_period import Ledger, bounds, number, period_amount
 
@@ -30,6 +33,10 @@ class SharedJournal:
         self.members = {key: Ledger() for key in config["members"]}
         self.terminal = {}
         self.approvals = {}
+        self.openings = {}
+        self.protection = {}
+        self.protected_orders = {}
+        self.remaining_bids = {}
 
     def event(self, row):
         if "event_index" not in row:
@@ -41,10 +48,70 @@ class SharedJournal:
         member = self.config["members"].get(row["member"])
         if (event["id"] != row["source_id"] or event["received_ms"] != row["received_ms"]
                 or (row["member"] is not None and (not member or member["leader"] != event["leader"]))
-                or ("asset" in row and row["asset"] != event["asset"])
-                or ("side" in row and row["side"] != event["side"])):
+                or ("asset" in row and row["asset"] != event["asset"])):
             raise ValueError("Journal decision points to a different source event")
+        if row.get("protection") or row.get("side") == "SELL":
+            self.check_sale(row, event, member)
+        if "side" in row and row["side"] != event["side"] and not (
+                event["side"] == "TICK" and row["side"] == "SELL" and row.get("protection")):
+            raise ValueError("Order side differs from its source action")
         return event
+
+    def check_sale(self, row, event, terms):
+        key = row["member"], event["asset"]
+        trigger = row.get("protection")
+        prior = self.protection.get(key)
+        if not trigger:
+            if prior or event["side"] != "SELL" or terms["policy"] != strategy_policy.EXIT_ON_LATER_SALE:
+                raise ValueError("Missing sale trigger")
+            return
+        if prior and prior != trigger:
+            raise ValueError("Recorded protective trigger changed")
+        if prior and row["kind"] != "approved":
+            return
+        rules = terms["rules"]
+        holding = self.members[row["member"]].holdings[event["asset"]]
+        outcome, source_end = self.openings[key]
+        if (self.config["mode"] != "joint_shadow_replay" or not strategy_policy.protective(rules)
+                or not outcome or outcome_key(event) != outcome or event["source_ms"] <= source_end
+                or event["side"] not in ("TICK", "SELL") or event.get("unsupported")
+                or not holding.units or row["booked_ms"] != event["received_ms"]):
+            raise ValueError("Protective trigger is outside the attributed position")
+        book = current_book(self.events, event["asset"], event["received_ms"])
+        if not prior:
+            reason = strategy_policy.trigger(rules, holding.purchase_cost, holding.acquired, number(book["bid"]))
+            if not reason or trigger != dict(reason=reason, source_id=event["id"], triggered_ms=event["received_ms"],
+                                             shares=str(holding.units), bid=book["bid"], floor=rules["sell_floor"]):
+                raise ValueError("Protective trigger disagrees with the verified position or quote")
+            self.protection[key] = trigger
+        copied = event["side"] == "SELL" and terms["policy"] == strategy_policy.EXIT_ON_LATER_SALE
+        limit, issue = executable_price(dict(event, side="SELL"), book, one_sided=True, rules=rules,
+                                        trigger_bid=trigger["bid"], copied=copied)
+        if row["kind"] == "approved":
+            depth = self.remaining_bids.get((event["asset"], book["source_ms"]), book["bid_size"])
+            if (issue or not number(depth) or row["side"] != "SELL" or number(row["size"]) != holding.units
+                    or holding.units < number(book["minimum"])):
+                raise ValueError("Protective order exceeds eligible exposure or price")
+            self.protected_orders[row["intent_id"]] = (limit, dict(book, bid_size=depth), outcome, event["source_ms"])
+        elif issue and issue != "executable price outside reviewed guard":
+            raise ValueError("Protective trigger lacks executable evidence")
+
+    def check_order(self, row, approval):
+        order = row["order"]
+        if (row["source_id"] != approval["source_id"] or row["member"] != approval["member"]
+                or row["received_ms"] != approval["received_ms"]):
+            raise ValueError("Order disagrees with the recorded approval")
+        if expected := self.protected_orders.get(order["id"]):
+            if (number(order["limit"]), order["book"], outcome_key(row), row["source_ms"]) != expected:
+                raise ValueError("Protective order differs from the authorized sale")
+            if row["bid_before"] != order["book"]["bid_size"]:
+                raise ValueError("Protective order depth differs from the authorized bid")
+            if row.get("kind") == "matched":
+                fills = row["result"]["fills"]
+                remaining = number(row["bid_before"]) - sum((number(f["size"]) for f in fills), ZERO)
+                if (remaining != number(row["bid_after"])
+                        or any(number(f["price"]) != number(order["book"]["bid"]) for f in fills)):
+                    raise ValueError("Protective fill disagrees with the approved quote")
 
     def cash(self):
         return self.starting_cash + sum((m.cash - m.allocated for m in self.members.values()), ZERO)
@@ -65,7 +132,7 @@ class SharedJournal:
                 raise ValueError("Reservation overlaps another intent or lacks attribution")
             identity, reserve = row["intent_id"], row["reserve_usd"]
             if (not isinstance(identity, str) or not identity or identity in self.approvals
-                    or row["asset"] != event["asset"] or row["side"] != event["side"]
+                    or row["asset"] != event["asset"]
                     or row["side"] not in ("BUY", "SELL")
                     or (number(reserve) <= ZERO if row["side"] == "BUY" else number(reserve) != ZERO)):
                 raise ValueError("Invalid shared order approval")
@@ -77,14 +144,30 @@ class SharedJournal:
             order = row["order"]
             approval = self.approvals[order["id"]]
             disposition = (order["asset"], order["side"], number(row["reserve_usd"]), number(order["size"]))
-            if (member is None or row["source_id"] != approval["source_id"] or member_id != approval["member"]
-                    or member.pending.get(order["id"]) != disposition):
+            self.check_order(row, approval)
+            if member is None or member.pending.get(order["id"]) != disposition:
                 raise ValueError("Disposition does not match the attributed approved intent")
             if kind in SUPPRESSED:
                 member.post("unsent_entry_suppressed", dict(intent_id=order["id"]))
             else:
                 if self.cash() != number(row["cash_before_usd"]):
                     raise ValueError("Shared opening cash disagrees with the matched receipt")
+                key = member_id, order["asset"]
+                if order["side"] == "BUY":
+                    holding = member.holdings.get(order["asset"])
+                    if holding and not self.config["members"][member_id].get("rules", {}).get("repeat"):
+                        raise ValueError("Repeated entry was not enabled")
+                    if not holding or not holding.units:
+                        self.protection.pop(key, None)
+                        self.openings.pop(key, None)
+                    if strategy_policy.protective(self.config["members"][member_id].get("rules")) and row["result"]["fills"]:
+                        source = self.events[approval["event_index"]]
+                        outcome, end = self.openings.get(key, (outcome_key(source), 0))
+                        if not outcome or outcome != outcome_key(source) or outcome != outcome_key(row):
+                            raise ValueError("Uncertain protective position identity")
+                        self.openings[key] = outcome, max(end, source.get("source_until_ms", source["source_ms"]))
+                else:
+                    self.remaining_bids[order["asset"], order["book"]["source_ms"]] = row["bid_after"]
                 member.post(kind, dict(row, intent_id=order["id"]))
                 if self.cash() != number(row["cash_after_usd"]):
                     raise ValueError("Shared closing cash disagrees with the matched receipt")
@@ -142,6 +225,10 @@ class SharedJournal:
             for asset, holding in member.holdings.items():
                 lot = saved["lots"][asset]
                 if (holding.units != number(lot["shares"]) or holding.purchase_cost != number(lot["cost_basis_usd"])
+                        or holding.acquired != number(lot["acquired_shares"])
+                        or self.protection.get((key, asset)) != lot.get("protection")
+                        or ((key, asset) in self.openings and
+                            self.openings[key, asset] != (outcome_key(lot), lot["source_entry_ms"]))
                         or holding.receivable != number(lot.get("receivable_usd", 0))
                         or bool(lot.get("settlement_disputed")) != (asset in member.disputes)
                         or (lot.get("returned_ms") is not None and
@@ -152,8 +239,7 @@ class SharedJournal:
             if pending and pending["member"] == key:
                 order = pending["order"]
                 approval = self.approvals[order["id"]]
-                if approval["source_id"] != pending["source_id"] or approval["member"] != key:
-                    raise ValueError("Outstanding approval disagrees with the saved order")
+                self.check_order(pending, approval)
                 expected[order["id"]] = (order["asset"], order["side"], number(pending["reserve_usd"]), number(order["size"]))
             if member.pending != expected:
                 raise ValueError("Outstanding approval disagrees with the saved reservation")
@@ -174,7 +260,7 @@ def period_report(run, request, cfg, state, first, last, captured_ms):
               "exported_ms":captured_ms, "journal_through_seq":len(state["journal"]),
               "time_basis":"Forward journal booking time in UTC" if forward else "Simulated replay clock in UTC",
               "status":"reconciled", "limitations":notes, "opening":None, "closing":None,
-              "activity":None, "decisions":[], "valuation":"Shares are unmarked. Purchase cost includes buy fees."}
+              "activity":None, "decisions":[], "valuation":"Shares are unmarked. Purchase cost includes buy fees and resets on reopening. Flows retain all trades."}
     result = dict(shared_account_id=str(run), mode=cfg["mode"],
                   member_names={key:m["name"] for key,m in cfg["members"].items()}, period=period,
                   policy=dict(sale_notices_allowed=False if forward else cfg["sale_notices_allowed"],

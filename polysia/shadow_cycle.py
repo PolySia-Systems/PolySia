@@ -12,9 +12,9 @@ from polysia.foundation import connect, validate_mode
 from polysia.public_identity import condition_key, outcome_key, token_id, public_trade_key, same_source_facts
 from polysia.shadow_capacity import omitted_sale, ordinary_room, quarantined_future_sale, remember_omitted_sale
 from polysia.shadow_evidence import require_sale_terms, validate_observation
-from polysia.shadow_store import PollOwner, append, check_control, check_generation, control_version, now_ms, read, save
+from polysia.shadow_store import PollOwner, append, cancel_unsent, check_control, check_generation, control_version, now_ms, read, save
 
-from polysia.pricing import SIZE_PLACES, MAX_DELAY_MS, MAX_INTENTS, executable_price, fee, entry_target, number, timestamp
+from polysia.pricing import SIZE_PLACES, MAX_DELAY_MS, MAX_INTENTS, fresh_evidence, executable_price, fee, entry_target, number, timestamp
 
 D = Decimal
 MAX_OBSERVATIONS = 512
@@ -57,21 +57,6 @@ def omit_delivery(db, run_id, state, event, reason):
     usage["last_omission"] = dict(source_id=event["id"], at_ms=event["received_ms"], reason=reason)
     save(db, run_id, state)
     return reason
-
-
-def cancel_unsent(db, run_id, state, reason, when, *, include_sale=False):
-    pending = state["pending"]
-    if pending is None:
-        return
-    row = db.execute("SELECT intent FROM shadow_intents WHERE id=%s", (pending,)).fetchone()
-    intent = row[0]
-    if intent["side"] != "BUY" and not include_sale:
-        return
-    db.execute("UPDATE shadow_intents SET result=%s WHERE id=%s",
-               (Jsonb(dict(suppressed=reason)), pending))
-    state.update(pending=None, reserved="0")
-    kind = "unsent_entry_suppressed" if intent["side"] == "BUY" else "unsent_sale_suppressed"
-    append(db, run_id, kind, when, dict(intent_id=pending, reason=reason))
 
 
 def control(run_id, action, replay_ms=None, reason=None, *, generation=None, public_only=False, expected=None, receipt=False):
@@ -437,7 +422,8 @@ def decide(db, run_id, cfg, state, event, superseded):
     book = event.get("book")
     if not book and event.get("book_issue"):
         return event["book_issue"]
-    limit, reason = executable_price(event, book, one_sided=sale_trigger)
+    limit, reason = executable_price(event, book, one_sided=sale_trigger,
+                                     checked_ms=now_ms() if cfg["source"] == "public" else when)
     if reason:
         return reason
     minimum = number(book["minimum"], places=SIZE_PLACES)
@@ -511,19 +497,14 @@ def recover_locked(db, run_id, cfg, state):
     pending = UUID(state["pending"])
     intent = db.execute("SELECT intent FROM shadow_intents WHERE run_id=%s AND id=%s AND result IS NULL",
                         (run_id, pending)).fetchone()[0]
-    if cfg["source"] == "public":
-        checked = now_ms()
-        oldest = intent["received_ms"]
-        if cfg["policy"] == EXIT_ON_LATER_SALE:
-            oldest = min(intent["source_entry_ms"], intent["book"]["source_ms"], oldest)
-        if ((intent["side"] == "BUY" or cfg["policy"] == EXIT_ON_LATER_SALE)
-                and (checked < intent["received_ms"] or checked - oldest > MAX_DELAY_MS)):
-            cancel_unsent(db, run_id, state, "expired follower book before matching", checked, include_sale=True)
-            save(db, run_id, state)
-            return "expired"
     history = [dict(old, result=res) for old, res in db.execute(
         "SELECT intent,result FROM shadow_intents WHERE run_id=%s AND asset=%s AND result IS NOT NULL "
         "AND NOT(result ? 'suppressed') ORDER BY seq", (run_id, intent["asset"]))]
+    checked = now_ms() if cfg["source"] == "public" else intent["received_ms"]
+    if not fresh_evidence(intent["source_entry_ms"], intent["book"], intent["received_ms"], checked):
+        cancel_unsent(db, run_id, state, "expired signal or follower book before matching", checked, include_sale=True)
+        save(db, run_id, state)
+        return "expired"
     result = match([*history, intent], cfg["budget"])
     fills = result["fills"]
     size = sum((D(f["size"]) for f in fills), D(0))

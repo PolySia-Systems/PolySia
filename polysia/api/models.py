@@ -7,6 +7,7 @@ from pydantic import Field, StringConstraints
 from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS
 from polysia.research import (
     Address,
+    Asset,
     Allocation,
     EntryExample,
     DraftCreate,
@@ -32,7 +33,6 @@ Exact = Annotated[str, Field(pattern=r"^-?[0-9]+(?:\.[0-9]+)?$")]
 Amount = Annotated[str, Field(pattern=r"^[0-9]+(?:\.[0-9]+)?$")]
 Cursor = Annotated[str, Field(pattern="^[ -~]{1,4096}$")]
 Hash = Annotated[str, Field(pattern="^0x[0-9a-fA-F]{64}$")]
-Asset = Annotated[str, Field(pattern="^[0-9]{1,78}$")]
 Appearance = Literal["system", "dark", "light"]
 Sort = Literal["pnl", "volume"]
 Panel = Literal["activity", "positions", "closed", "history", "statistics"]
@@ -258,6 +258,8 @@ class Sample(Observed):
 
 
 class Quote(Strict):
+    """At the matching ask, round shares down to hundredths and fees up to millionths of a simulated USD. Visible depth can limit fills."""
+
     source_at: Instant
     ask_usd_per_share: Amount
     requested_shares: Amount

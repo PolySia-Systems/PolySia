@@ -1,6 +1,7 @@
 """Check package reachability, external provider boundaries and the sole submission owner."""
 
 import ast
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 import sys
 import tempfile
@@ -27,6 +28,16 @@ def violations(package):
     issues = []
     targets = {"fastapi", "starlette", "rich", "granian"}
     roots = set()
+    order = TopologicalSorter()
+    # Include real initializer imports and reexports. Implicit package loading
+    # affects reachability below, but is not a return import from every child.
+    for module in sorted(graph.modules):
+        if module == package.name or module.startswith(package.name + "."):
+            order.add(module, *sorted(graph.find_modules_directly_imported_by(module)))
+    try:
+        order.prepare()
+    except CycleError as error:
+        issues.append("import cycle: " + " -> ".join(error.args[1]))
     for module in graph.modules:
         if module == package.name:
             name = ""
@@ -102,6 +113,17 @@ class Architecture(unittest.TestCase):
 
     def test_application_graph_and_single_submission_boundary(self):
         self.assertEqual(violations(PACKAGE), [])
+
+    def test_indirect_import_cycle_through_package_reexport(self):
+        modules = {"shadow_worker": "def later(): from .helpers import acquire",
+                   "helpers.__init__": "from .nested import acquire",
+                   "helpers.nested": "from fixture import shadow_worker"}
+        problems = check_fixture(**modules)
+        self.assertEqual(len(problems), 1)
+        for name in ("fixture.shadow_worker", "fixture.helpers", "fixture.helpers.nested"):
+            self.assertIn(name, problems[0])
+        modules["helpers.nested"] = "def acquire(): pass"
+        self.assertEqual(check_fixture(**modules), [])
 
     def test_native_call_can_be_bound_without_allowing_a_second_submitter(self):
         self.assertEqual(check_fixture(shadow_match="submit = engine.submit_order"), [])

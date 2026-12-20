@@ -43,7 +43,7 @@ def initializer_failure(project, tail):
                         "AND granted AND mode = 'AccessExclusiveLock'\"")
             cause = "Database connection failed" if state == "connection" else f"Database initialization failed (SQLSTATE {state})"
             return f"{cause}. Inspect the database with docker compose --project-name {project} logs --tail 60 db."
-        if line == b"Unsupported workspace schema. Initialize a fresh database for this release.":
+        if line == b"Unsupported or incomplete workspace. Check the matching release and recovery tools.":
             return ("The installed storage schema is incompatible with this release. Preserve the existing "
                     "workspace and use its matching release or a verified backup and the recovery guide.")
         if line in (b"Workspace update in progress. Retry after Operations verifies the release.",

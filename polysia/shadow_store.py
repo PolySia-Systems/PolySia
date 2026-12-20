@@ -1,7 +1,5 @@
 """Shadow run snapshots, durable intent and append-only decision evidence."""
 
-from hashlib import sha256
-import json
 import re
 from decimal import Decimal
 from time import time_ns
@@ -10,8 +8,10 @@ from uuid import UUID, uuid4
 
 from psycopg.types.json import Jsonb
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, EXIT_POLICIES
-from polysia.foundation import connect, required_package_version, validate_mode
+from polysia.foundation import connect, control_stamp, database_instance, required_package_version, validate_mode
+from polysia.preview import review_stamp, terms_id
 from polysia.shadow_capacity import sale_capacity
+from polysia.pricing import MAX_DELAY_MS, MAX_INTENTS
 
 
 POLL_INTERVAL_MS = 10_000
@@ -92,9 +92,9 @@ def create(db, *, leader, budget, entry, policy, source, start_ms, draft=None, s
     config = dict(leader=leader, budget=format(budget, "f"), entry=format(entry, "f"), policy=policy,
                   mode="shadow", source=source, draft=draft, start_ms=start_ms,
                   fee_model=FEE_MODEL, settlement_model=SETTLEMENT_MODEL,
-                  capacity=dict(leaders=1, max_observations=512, max_intents=64, pending_orders=1),
+                  capacity=dict(leaders=1, max_observations=512, max_intents=MAX_INTENTS, pending_orders=1),
                   adverse_deviation="zero versus leader fill price", slippage="IOC limit at executable top of book",
-                  latency_limit_ms=30000, allocation="independent simulated USD, unleveraged",
+                  latency_limit_ms=MAX_DELAY_MS, allocation="independent simulated USD, unleveraged",
                   risk="entire allocated stake at risk", book_model="L1_MBP",
                   engine_version=required_package_version("nautilus-trader"),
                   sdk_version=required_package_version("polymarket-client"))
@@ -166,20 +166,6 @@ def reserve_subscription_slots(db, requested):
         raise ReaderLimit("Two supervised public wallet readers fit this workspace. Check the current holders.")
 
 
-def database_instance(db):
-    return db.execute("SELECT instance_id FROM public.schema_metadata").fetchone()[0]
-
-
-def control_stamp(db, scope, target, facts):
-    return instance_stamp(database_instance(db), scope, target, facts)
-
-
-def instance_stamp(instance, scope, target, facts):
-    """Bind the observed control state to one resource in one database lifetime."""
-    payload = [scope, str(instance), str(target), facts]
-    return sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
-
-
 def control_version(db, run_id, state):
     sequence = db.execute("""
         SELECT max(seq) FROM shadow_journal WHERE run_id=%s AND kind IN
@@ -196,6 +182,21 @@ def check_control(db, run_id, state, expected):
         raise ValueError("Control state changed. Inspect the current run before continuing.")
 
 
+def cancel_unsent(db, run_id, state, reason, when, *, include_sale=False):
+    pending = state["pending"]
+    if pending is None:
+        return
+    row = db.execute("SELECT intent FROM shadow_intents WHERE id=%s", (pending,)).fetchone()
+    intent = row[0]
+    if intent["side"] != "BUY" and not include_sale:
+        return
+    db.execute("UPDATE shadow_intents SET result=%s WHERE id=%s",
+               (Jsonb(dict(suppressed=reason)), pending))
+    state.update(pending=None, reserved="0")
+    kind = "unsent_entry_suppressed" if intent["side"] == "BUY" else "unsent_sale_suppressed"
+    append(db, run_id, kind, when, dict(intent_id=pending, reason=reason))
+
+
 def set_subscription(db, run_id, enabled, *, expected=None):
     db.execute("SELECT pg_advisory_xact_lock(81074021)")
     cfg, state = read(db, run_id, locked=True)
@@ -208,7 +209,6 @@ def set_subscription(db, run_id, enabled, *, expected=None):
         reserve_subscription_slots(db, 1)
     when = now_ms()
     if not enabled:
-        from polysia.shadow_cycle import cancel_unsent
         cancel_unsent(db, run_id, state, "subscription removed", when)
         state["paused"] = True
     state.update(supervised=enabled, generation=state.get("generation", 0) + 1, last_attempt_ms=None, poll_token=None,
@@ -227,7 +227,6 @@ def subscribe(run_id, enabled, *, expected=None, receipt=False):
 
 
 def activate_draft(draft_id, revision, *, review, supervised=False):
-    from polysia.preview import review_stamp
     validate_mode()
     draft_id = str(UUID(str(draft_id)))
     with connect() as db:
@@ -246,7 +245,7 @@ def activate_draft(draft_id, revision, *, review, supervised=False):
         if supplied_only(draft):
             raise ValueError("Public activity lacks the required action or market evidence. Use supplied Replay.")
         action = "activate_supervised" if supervised else "activate"
-        if review != review_stamp(db, action, draft):
+        if review != review_stamp(database_instance(db), action, draft, terms_id(draft)):
             raise ValueError("Review this saved revision again before activation")
         existing = db.execute("SELECT id FROM shadow_runs WHERE config->>'source'='public' "
                               "AND config->'draft'->>'id'=%s AND config->'draft'->>'revision'=%s "

@@ -45,6 +45,31 @@ export async function resolveResponses(api) {
 
 export const api = await resolveResponses(await json(entryPath))
 
+// All references here share a single OpenAPI root. Match the complete resolved
+// response map, including exceptional statuses and headers. Only group distinct
+// requests for the large control receipt measured on the production build.
+export function guardGroups() {
+  const groups = new Map()
+  return ({ operationId: id, parameters = [], requestBody, responses }) => {
+    const success = responses[200]?.content?.["application/json"]?.schema?.$ref
+    const share = success === "#/components/schemas/ControlReceipt"
+    const input = JSON.stringify([parameters, requestBody])
+    const separate = [
+      "health",
+      "prepareBackup",
+      "jointReview",
+      "jointStart",
+      "workspace",
+      "exploreBoard",
+    ].includes(id)
+    const key = separate ? id : JSON.stringify([responses, share ? null : input])
+    if (!groups.has(key)) groups.set(key, { guard: id, requests: new Map() })
+    const { guard, requests } = groups.get(key)
+    if (!requests.has(input)) requests.set(input, requests.size ? "request_" + id : "request")
+    return { guard, request: requests.get(input) }
+  }
+}
+
 export function readSettings(document) {
   const schemas = document.components.schemas
   const writable = Object.values(document.paths)
@@ -103,8 +128,6 @@ export async function registry() {
     if (name.endsWith(".schema.json"))
       ajv.addSchema({ $id: new URL(name, base).href, ...(await json("../contracts/" + name)) })
   }
-  const review = "../docs/api/selection-review-v1.schema.json"
-  ajv.addSchema({ $id: new URL(review, base).href, ...(await json(review)) })
   return ajv
 }
 

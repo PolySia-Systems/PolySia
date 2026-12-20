@@ -8,8 +8,8 @@ from psycopg.types.json import Jsonb
 from pydantic import Field, ValidationError
 
 from polysia.errors import Failure, WorkspaceError
-from polysia.foundation import connect
-from polysia.research import Address, Identifier, Name, Revision, Strict
+from polysia.foundation import connect, database_instance
+from polysia.research import Address, Asset, Identifier, Name, Revision, Strict
 
 Money = Annotated[str, Field(pattern=r"^[0-9]{1,14}(?:\.[0-9]{1,6})?$")]
 Time = Annotated[str, Field(json_schema_extra={"format": "date-time"})]
@@ -62,7 +62,7 @@ class Funds(Strict):
 
 
 class Holding(Strict):
-    asset: Annotated[str, Field(pattern="^[0-9]{1,78}$")]
+    asset: Asset
     shares: Money
 
 
@@ -87,7 +87,7 @@ class History(SectionEvidence):
 
 class OpenOrder(Strict):
     side: Literal["BUY","SELL"]
-    asset: Annotated[str, Field(pattern="^[0-9]{1,78}$")]
+    asset: Asset
     price: Money
     original: Money
     matched: Money
@@ -111,21 +111,21 @@ def conflict():
     raise WorkspaceError(Failure.CONFLICT, "Account access changed. Check the current connection.")
 
 
-def lifetime(db):
-    return db.execute("SELECT instance_id::text FROM schema_metadata").fetchone()[0]
-
-
 def directory(peer, db, *, locked=False):
-    instance = lifetime(db)
+    instance = database_instance(db)
     if locked:
         db.execute("SELECT pg_advisory_xact_lock(81074039)")
     if db.execute("SELECT held OR traffic ? 'private_held' FROM read_policy").fetchone() != (False,):
         conflict()
     rows = db.execute("""
-        SELECT DISTINCT ON (wallet) wallet,evidence FROM account_access
+        SELECT DISTINCT ON (wallet) wallet,operation::text,evidence FROM account_access
         WHERE lifetime=%s AND actor=%s ORDER BY wallet,(evidence->>'revision')::int DESC
     """, (instance, peer.actor)).fetchall()
-    prior = dict(rows)
+    prior = {}
+    for wallet,operation,evidence in rows:
+        if operation != evidence.get("operation"):
+            conflict()
+        prior[wallet] = evidence
     accounts = {}
     for offer in peer.identities():
         identity = Identity.model_validate(offer)

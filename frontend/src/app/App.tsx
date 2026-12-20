@@ -206,7 +206,15 @@ export function App() {
         <>
           {(visited.wallets || wallets) && (
             <Surface active={wallets}>
-              <Wallets active={wallets} resume={() => navigate("wallets")} build={open} />
+              <Wallets
+                active={wallets}
+                resume={() => navigate("wallets")}
+                build={open}
+                visit={key}
+                anchor={current.anchor}
+                directory={current.directory}
+                remember={saveDirectory}
+              />
             </Surface>
           )}
           {(visited.settings || preferences) && (

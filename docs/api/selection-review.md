@@ -1,7 +1,7 @@
 # Saved selection review
 `GET /api/selection-review?address=0x…` compares one immutable saved selection with one public standing from the SDK or cache. Read it on demand as an authorized client. Key queries by response version and canonical address, fence stale replies after a selection change and display the returned status, evidence times and action together.
 
-The [v1 schema](selection-review-v1.schema.json) defines four states with reasons and next actions. A 200 preserves the baseline even during temporary provider failure. Missing selection returns 404, malformed queries or scope overrides 400, storage failure 503.
+The [v1 schema](../../contracts/selection-review-v1.schema.json) defines four states with reasons and next actions. A 200 preserves the baseline even during temporary provider failure. Missing selection returns 404, malformed queries or scope overrides 400, storage failure 503.
 
 Compare the same canonical wallet, Predictions Data API v2 category (overall, sports or esports), provider window and ordinal PnL rank. Lower ranks are better. Use provider definitions for day, week, month and lifetime. Use the standing read time. Profile timestamps can reflect unrelated lifetime statistics.
 

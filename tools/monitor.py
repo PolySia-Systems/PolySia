@@ -77,7 +77,43 @@ def set_marker(project, image, port):
 
 
 
+def stop_companion(project, image):
+    from workspace import PREFIX, compatible_checkout, docker, inspect, require
+
+    monitor = project + "-monitor"
+    def running():
+        active = []
+        ids = docker("container", "ls", "-aq", "--no-trunc", "--filter", "label=" + PREFIX + "project=" + monitor)
+        for cid in ids.splitlines():
+            info = inspect("container", cid)
+            labels = info["Config"].get("Labels") or {}
+            service = labels.get(PREFIX + "service")
+            directory = Path(labels.get(PREFIX + "project.working_dir", ""))
+            require(info["Id"] == cid and labels.get(PREFIX + "project") == monitor
+                    and labels.get(PREFIX + "oneoff", "").lower() == "false"
+                    and service in {"collector", "metrics", "logs", "traces", "query", "grafana"}
+                    and info["Name"] == f"/{monitor}-{service}-1"
+                    and directory.is_absolute() and directory.resolve() == directory
+                    and directory.parts[-2:] == ("deploy", "monitoring"),
+                    "Unexpected monitoring service or checkout.")
+            compatible_checkout(project, directory.parents[1], ROOT)
+            if info["State"]["Running"]:
+                active.append(cid)
+        return active
+
+    # Stop only inspected IDs. Compose interpolation needs the start-only
+    # credentials and bind paths, which can be unavailable during recovery.
+    active = running()
+    if active:
+        subprocess.run(["docker", "container", "stop", *active], check=True, timeout=120,
+                       stdout=subprocess.DEVNULL)
+        require(not running(), "Monitoring shutdown was incomplete.")
+    set_marker(project, image, 0)
+
+
 def provision(project, port, image, *, stop=False, quiet=False):
+    if stop:
+        return stop_companion(project, image)
     monitor_port = os.getenv("POLYSIA_MONITOR_PORT") or str(int(port) + 1)
     if not monitor_port.isascii() or not monitor_port.isdecimal() or not 1 <= int(monitor_port) <= 65535 or int(monitor_port) == int(port):
         raise InstallError("Choose a distinct available loopback POLYSIA_MONITOR_PORT between 1 and 65535.")
@@ -102,10 +138,6 @@ def provision(project, port, image, *, stop=False, quiet=False):
                POLYSIA_ALERTING=str(alerting))
     command = ["docker", "compose", "--ansi", "never", "--env-file", os.devnull, "-f",
                str(DIRECTORY / "compose.yaml"), "--project-name", monitor]
-    if stop:
-        subprocess.run(command + ["down"], env=env, check=True, timeout=120)
-        set_marker(project, image, 0)
-        return
     if not quiet:
         present("Running", "Preparing the private monitoring services and Grafana overview.", stream=sys.stderr)
     output = subprocess.DEVNULL if quiet else None

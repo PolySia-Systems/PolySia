@@ -4,6 +4,7 @@ import json
 from hashlib import sha256
 
 from polysia import pricing
+from polysia.foundation import instance_stamp
 from polysia.shadow_capacity import sale_capacity
 from polysia.strategy_policy import EXIT_ON_LATER_SALE, HOLD_TO_RESOLUTION
 
@@ -41,13 +42,16 @@ def terms(draft):
                 budget_usd=draft["budget_usd"], entry_usd=draft["entry_usd"])
 
 
+def _digest(facts):
+    return sha256(json.dumps(facts, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def terms_id(draft):
-    return sha256(json.dumps(terms(draft), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return _digest(terms(draft))
 
 
-def review_stamp(db, action, draft):
-    from polysia.shadow_store import control_stamp
-    return control_stamp(db, action, draft["id"], [draft["revision"], terms_id(draft)])
+def review_stamp(instance, action, draft, digest):
+    return instance_stamp(instance, action, draft["id"], [draft["revision"], digest])
 
 
 def save_reference(review):
@@ -174,7 +178,7 @@ def with_preview(draft):
         )
     return dict(
         draft,
-        terms_id=terms_id(draft),
+        terms_id=_digest(facts),
         preview=(
             f"{draft['name']} follows {draft['address']} in Predictions. "
             f"{size_rule} Plan up to ${draft['entry_usd']} per {frequency} buy in each outcome, "

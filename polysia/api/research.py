@@ -114,8 +114,9 @@ def preview(body: DraftCreate | DraftEdit):
     draft = body.model_dump(exclude_unset=True)
     rendered = with_preview(draft)
     with store.connect() as db:
-        store.check_edit(db, draft)
-        review = review_stamp(db, "save", draft)
+        instance = store.database_instance(db)
+        store.check_edit(db, instance, draft)
+        review = review_stamp(instance, "save", draft, rendered["terms_id"])
         proposal = {}
         if body.revision:
             from polysia.foundation import validate_mode
@@ -127,7 +128,7 @@ def preview(body: DraftCreate | DraftEdit):
                                         mode="live", decision="disabled", authorized_debit="0", account=None)
         return dict(proposal, base=draft, rules=review_rules(body.policy), preview=rendered["preview"], terms_id=rendered["terms_id"],
                     review=review, save_reference=save_reference(review),
-                    activation_review=review_stamp(db, "activate", draft) if body.revision else None)
+                    activation_review=review_stamp(instance, "activate", draft, rendered["terms_id"]) if body.revision else None)
 
 
 @router.get("/draft-receipt", **operation("draftReceipt", response_model=m.DraftResult))
@@ -162,7 +163,7 @@ def rules(query: Annotated[m.Market, Query()]):
         responses={
             200: {
                 "content": {
-                    "application/json": {"schema": {"$ref": "../docs/api/selection-review-v1.schema.json"}}
+                    "application/json": {"schema": {"$ref": "selection-review-v1.schema.json"}}
                 }
             }
         },

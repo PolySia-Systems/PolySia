@@ -39,3 +39,10 @@ export function researchPick(
 export function savedTarget({ address, evidence }: Selection): Target {
   return { origin: "Saved research", picks: [researchPick(address, evidence)] }
 }
+
+export type Directory = {
+  pages: string[]
+  filter: string
+  watch?: { id: string; address: string; revision: number }
+}
+export type Browse = { directory?: Directory; remember: (view: Directory) => void }

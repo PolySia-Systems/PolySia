@@ -1,10 +1,12 @@
 """Private stopped-source receipts. Only the operator's recovery transaction imports them."""
+from collections import defaultdict
 from decimal import Decimal as D
+from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
 from polysia import execution as orders, read_limits
-from polysia.account_access import Subject
+from polysia.account_access import Access, Subject
 from polysia.execution import require
 
 
@@ -15,85 +17,399 @@ def ledger(db):
         SELECT to_jsonb(i) || jsonb_build_object('reserve',reserve::text)
         FROM execution_intents i ORDER BY id FOR UPDATE""")]
     events = [row for row, in db.execute("SELECT to_jsonb(e) FROM execution_events e ORDER BY seq")]
-    return dict(accounts=accounts,intents=intents,events=events)
+    return dict(accounts=accounts, intents=intents, events=events)
 
 
-def capture(db,source):
-    evidence = ledger(db)
-    require(all(a["lifetime"]==source and a["paused"] and a["stopped"] for a in evidence["accounts"]),
+def commitment(row, events, venues):
+    """Derive the balance from the dispatch and absolute venue evidence, never the saved status."""
+    approval = row["approved"]
+    order = approval["order"]
+    key = row["id"]
+    dispatched = native = latest = conflict = None
+    correcting = False
+    fills, posted = {}, {}
+    for entry in events:
+        kind = entry["kind"]
+        if kind == "dispatch":
+            route = entry["route_check"]
+            require(not dispatched and entry["generation"] == approval["generation"]
+                    and D(entry["quantity"]) == D(order["size"]) and D(entry["price"]) == D(order["limit"])
+                    and not route["blocked"] and route["route"] == approval["venue"]["route"],
+                    "Dispatch differs from the original order.")
+            dispatched = entry
+            continue
+        require(dispatched, "Missing dispatch.")
+        if conflict and kind in ("fill", "settled", "void", "order"):
+            correcting = True
+        if kind == "native":
+            require(native is None, "Duplicate native receipt.")
+            native = orders.native_fills(approval, entry)
+        elif kind in ("fill", "settled", "void"):
+            trade = entry["trade"]
+            if kind == "fill":
+                fill = orders.MatchedTrade.model_validate(entry)
+                values = D(fill.quantity), D(fill.price), D(fill.fee)
+                require(native is not None and trade not in fills and fill.side == order["side"]
+                        and orders.trade_cost(order, *values) == D(fill.cost), "Invalid posting.")
+                posted[trade] = values
+            else:
+                require(fills.get(trade) == dict(entry, kind="fill"), "Missing or repeated trade.")
+            fills[trade] = entry
+        elif kind == "order":
+            venue = entry["venue_order"]
+            require(orders.canonical_id(venue), "Invalid venue order")
+            require(venues.setdefault(venue, key) == key and type(entry["terminal"]) is bool
+                    and (not latest or latest["venue_order"] == venue and (not latest["terminal"]
+                        or entry["terminal"] and D(latest["cumulative"]) == D(entry["cumulative"])))
+                    and D(entry["cumulative"]) == sum(D(f["quantity"]) for f in fills.values()),
+                    "Inconsistent absolute order coverage.")
+            orders.verify_coverage(native, posted, entry["terminal"])
+            latest = entry
+        elif kind == "conflict":
+            require(not correcting and not (conflict and conflict["requires_resolution"]),
+                    "Cannot replace unresolved conflict")
+            conflict = entry
+        elif kind == "resolution":
+            require(latest and conflict and conflict["reference"] == entry["conflict"],
+                    "Unknown dispute resolution.")
+            conflict = None
+            correcting = False
+        else:
+            require(kind in ("leader_sale", "reconcile"), "Unexpected execution evidence.")
+    require(not correcting, "Missing dispute resolution.")
+    require(native is not None and (latest or not fills), "Missing native or order receipt.")
+    terminal = latest and latest["terminal"]
+    require(not latest or (all(f["venue_order"] == latest["venue_order"] for f in fills.values())
+            and D(latest["cumulative"]) == sum(D(f["quantity"]) for f in fills.values())),
+            "Posted trades differ from order evidence.")
+    cost = sum((D(f["cost"]) for f in fills.values()), D(0))
+    require(order["side"] == "SELL" or cost <= D(approval["reserve"]), "Excess cost.")
+    status, balance = orders.readback_balance(approval, cost, terminal, fills,
+                                             any(f["kind"] == "fill" for f in fills.values()))
+    return "disputed" if conflict else status, balance, fills
+
+
+def verify_admissions(events, intents, grant):
+    """Apply the original ceilings in journal order, before a later fill can release capacity.
+
+    Keep the bounded BUY set and only outstanding reductions. Closed sales contribute
+    proceeds to turnover and reduce open units, never the cumulative BUY spend.
+    """
+    active, terminal, disputed, triggers = {}, set(), set(), {}
+    sales, targets = defaultdict(orders.SaleHistory), {}
+    claims = defaultdict(set)
+    fills, sold = defaultdict(dict), defaultdict(D)
+    closed_fees = closed_turnover = D(0)
+    for row in events:
+        key, entry = row["intent"], row["evidence"]
+        kind = entry["kind"]
+        if kind in ("control", "withheld"):
+            for cancelled in entry["withheld"] if kind == "control" else [key]:
+                *_, approval = active.pop(cancelled)
+                if not orders.retained_reduction(approval):
+                    claims[approval["draft"]].difference_update(orders.policy.action_keys(approval["venue"]["signal"]))
+            if kind == "control" and entry["request"]["action"] == "tighten":
+                grant = grant.model_copy(update={"maximum":entry["request"]["maximum"]})
+            continue
+        a = intents[key]["approved"]
+        order = a["order"]
+        sale = order["side"] == "SELL"
+        reserve, charge = D(a["reserve"]), D(a["max_fee"])
+        if kind in ("approved", "dispatch", "leader_sale"):
+            # Only dispatch replaces its own reservation. An observation must
+            # see its opening, including unsettled fills and earlier reductions.
+            others = [r for i, r in active.items() if kind != "dispatch" or i != key]
+            lots = orders.inventory_by_opening(others, fills)
+            for opening, lot in lots.items():
+                if opening in sold:
+                    lot.sold += sold[opening]
+                    lot.reducing = True
+            if kind == "leader_sale":
+                signal = orders.SourceTrade.model_validate(entry["signal"]).model_dump(exclude_unset=True)
+                orders.claim_source(claims[a["draft"]], signal, others)
+                lot = orders.reduction_lot(lots, key, a["draft"], signal)
+                require(a["terms"].get("rules", {}).get("fraction_sold") and signal["side"] == "SELL"
+                        and a["terms"]["policy"] == orders.policy.EXIT_ON_LATER_SALE and key not in triggers
+                        and signal["received_ms"] < grant.expires_ms
+                        and signal["received_ms"] - signal["source_ms"] <= orders.pricing.MAX_DELAY_MS,
+                        "Unverified deferred sale")
+                sales[key].add(signal, lot.purchased)
+                continue
+            venue = orders.Venue.model_validate(a["venue"])
+            if kind == "approved":
+                # The claim survives closure. Dispatch rechecks the same
+                # immutable approval, never a second claim on its own source.
+                orders.claim_source(claims[a["draft"]], a["venue"]["signal"], others)
+            else:
+                # The receiver waits after approval. Recheck the recorded clock
+                # against the same source, book, policy and grant at handoff.
+                venue = venue.model_copy(update={"earliest_ms":entry["earliest"], "latest_ms":entry["at"]})
+            if sale:
+                size = D(order["size"])
+                lot = orders.reduction_lot(lots, a["opening"], a["draft"], a["venue"]["signal"])
+                require(0 < size <= lot.remaining and a["position_before"] == lot.basis()
+                        and D(a["owned"]) == lot.remaining and not reserve, "Unverified reduction inventory")
+                def target():
+                    if kind == "approved":
+                        targets[key] = sales[a["opening"]].add(a["venue"]["signal"], lot.purchased)
+                    return targets[key]
+
+                quantity, limit, fee, trigger, bid = orders.reduction_cost(
+                    lot, a["venue"]["signal"], order["book"], venue, triggers.get(a["opening"]), target)
+                require((size, D(order["limit"]), charge) == (quantity, limit, fee),
+                        "Unverified reduction quantity, limit or fee")
+                require((a["protective"], a["trigger_bid"], a["exit_reason"]) ==
+                        (bool(trigger), bid, trigger or "later leader sale"), "Unverified reduction trigger")
+                if trigger:
+                    triggers.setdefault(a["opening"], (trigger, bid))
+                orders.check_limits(grant, True, size, charge, used=None,
+                    traded=closed_turnover + orders.turnover(others, fills),
+                    fees=closed_fees + sum(D(r[-1]["max_fee"]) for r in others))
+            else:
+                used = sum((orders.commitment(i, r, fills) for i, _, _, r, _ in others), D(0))
+                size, limit, debit, fee, window = orders.entry_cost(grant, a["terms"], venue, others, fills, lots,
+                    D(a["available"]), used, closed_turnover=closed_turnover, closed_fees=closed_fees)
+                opening, basis = orders.entry_opening(lots, order["asset"], a["terms"], a["terms_id"],
+                                                      sales.keys() | triggers.keys())
+                require(a["position_id"] == (opening or key) and a.get("position_before") == basis,
+                        "Unverified entry inventory")
+                require(a["window"] == window and (D(order["size"]), D(order["limit"]), reserve, charge)
+                        == (size, limit, debit, fee),
+                        "Unverified original commitment")
+            status = "reserved" if kind == "approved" else "uncertain"
+        elif kind in ("fill", "settled", "void", "order", "conflict", "resolution"):
+            trades = fills[key]
+            if kind in ("fill", "settled", "void"):
+                trades[entry["trade"]] = entry
+            elif kind == "order" and entry["terminal"]:
+                terminal.add(key)
+            elif kind == "conflict":
+                disputed.add(key)
+                if sale and key not in active:
+                    closed_fees -= charge
+                    sold[a["opening"]] -= sum(D(f["quantity"]) for f in trades.values() if f["kind"] == "settled")
+                    closed_turnover -= orders.turnover([(key, a["draft"], "closed", D(0), a)], fills)
+            elif kind == "resolution":
+                disputed.remove(key)
+            cost = sum((D(f["cost"]) for f in trades.values()), D(0))
+            status, reserve = orders.readback_balance(a, cost, key in terminal, trades,
+                                                      any(f["kind"] == "fill" for f in trades.values()))
+            if key in disputed:
+                status = "disputed"
+        else:
+            continue
+        current = key, a["draft"], status, reserve, a
+        if sale and status == "closed":
+            # Absolute terminal observations may repeat. Only a transition out
+            # of active inventory realizes the sale, including after a dispute.
+            if active.pop(key, None) is None:
+                continue
+            closed_fees += charge
+            sold[a["opening"]] += sum(D(f["quantity"]) for f in fills[key].values() if f["kind"] == "settled")
+            closed_turnover += orders.turnover([current], fills)
+        else:
+            active[key] = current
+
+
+def verify_account(account, events, intents, receipts, grants, depth):
+    wallet, policy = account["wallet"], account["policy"]
+    grant = orders.Mandate.model_validate(policy)
+    require(account["stopped"] and account["paused"] and grant.wallet == wallet and events,
             "Stop every execution account before sealing.")
-    require(all(i["status"]!="reserved" for i in evidence["intents"]), "Unsent claims require a decision.")
+    first = events[0]
+    provision = first["evidence"]
+    actor, access = grants.get(provision.get("grant_revision"), (None, None))
+    require(first["intent"] is None and provision["kind"] == "provision" and first["reference"] == grant.reference
+            and actor == account["owner_ref"] and access and access["wallet"] == wallet
+            and access["signer"] == grant.signer and access["session"] == grant.session
+            and access["status"] in ("expired", "revoked"), "Original account grant unavailable.")
+    require(provision["revision"] == 1 and provision["account_usd"] == grant.account_usd,
+            "Invalid provision evidence")
+    owner = Access.model_validate(access)
+    subject = Subject(wallet=wallet, session=grant.session, lifetime=account["lifetime"], revision=owner.revision)
+    revision, generation, maximum = 1, grant.generation, provision["maximum"]
+    stopped = paused = False
+    pending = set()
+    recorded = set()
+    history = {}
+    for row in events[1:]:
+        key, entry = row["intent"], row["evidence"]
+        kind = entry["kind"]
+        if kind == "control":
+            request = entry["request"]
+            orders.check_control(row["reference"], request["action"], request["maximum"], maximum)
+            operator = entry.get("operator")
+            require((grant.host_intervention and request["action"] == "pause") if operator == "host" else operator == actor,
+                    "Unauthorized control operator")
+            require(key is None and request["revision"] == revision and entry["revision"] == revision + 1
+                    and request["session"] == grant.session and entry["withheld"] == sorted(pending),
+                    "Financial control gap.")
+            pending.clear()
+            revision += 1
+            if request["action"] == "tighten":
+                maximum = request["maximum"]
+            else:
+                paused = True
+                if request["action"] != "pause":
+                    stopped = True
+                    generation += 1
+            require((entry["paused"], entry["stopped"]) == (paused, stopped), "Unverified shutdown.")
+        elif kind == "approved":
+            require(key in intents and key not in history and not stopped and row["reference"] == "approved:"+key,
+                    "Missing or repeated original approval.")
+            intent = intents[key]
+            a, draft = intent["approved"], intent["draft"]
+            # The wallet's unique intent key persists even after cancellation.
+            source = draft, intent["source_action"]
+            require(source not in recorded, "Original economic action already recorded")
+            recorded.add(source)
+            orders.verify_ownership(a, key, subject, owner, grant)
+            orders.check_action(grant, a.get("opening"), paused, stopped)
+            event, book = orders.check_venue(grant, orders.Venue.model_validate(a["venue"]))
+            require(a["subject"]["revision"] < owner.revision, "Approval postdates the original grant")
+            require(a["control"] == entry["control"] == revision and a["generation"] == generation
+                    and a["source_action"] == intent["source_action"] == event["id"]
+                    and a["order"]["book"] == book and a["order"]["book_model"] == "L2_MBP"
+                    and a["order"]["side"] == ("SELL" if a.get("opening") else "BUY")
+                    and (a.get("opening") or event["side"] == "BUY" and event["leader"] == a["terms"]["address"])
+                    and draft == a["draft"] and receipts.get((draft, a["revision"])) == a["terms_id"]
+                    and entry.get("review") == orders.approval_stamp(subject.lifetime, a),
+                    "Missing or changed original approval or reviewed terms.")
+            history[key] = []
+            pending.add(key)
+        else:
+            require(key in history, "Execution event without approval.")
+            if kind in ("dispatch", "withheld"):
+                require(key in pending and not stopped, "Claim no longer available.")
+                pending.remove(key)
+            if kind == "dispatch":
+                try:
+                    route = orders.RouteCheck.model_validate(entry["route_check"])
+                except ValueError as exc:
+                    raise ValueError("Invalid dispatch evidence") from exc
+                require(type(entry["at"]) is int and entry["at"] < grant.expires_ms, "Expired dispatch evidence")
+                orders.check_dispatch(intents[key]["approved"]["venue"], entry["earliest"], entry["at"], route)
+            if kind == "withheld":
+                reason = entry.get("reason")
+                require(isinstance(reason, str) and reason.strip(), "Missing refusal reason.")
+                if "operation" in entry:
+                    operation = entry["operation"]
+                    require(isinstance(operation, str) and str(UUID(operation)) == operation
+                            and row["reference"] == "cancel:" + operation and "cancel" in grant.actions
+                            and type(entry.get("control")) is int and entry["control"] == revision
+                            and intents[key]["approved"]["order"]["side"] == "BUY"
+                            and reason == orders.CANCEL_REASON, "Invalid queued cancellation.")
+                else:
+                    require(row["reference"] == "withheld:" + key and reason != orders.CANCEL_REASON
+                            and set(entry) == {"kind", "reason"},
+                            "Invalid receiver refusal.")
+                continue
+            reference = row["reference"]
+            if kind in ("dispatch", "native"):
+                require(reference == kind + ":" + key, "Misattributed execution receipt.")
+            elif kind in ("fill", "settled", "void"):
+                require(reference == orders.posting_reference(entry), "Invalid posting reference")
+            elif kind == "conflict":
+                require(reference == "conflict:" + entry["reference"], "Invalid conflict reference")
+                orders.check_conflict(entry, intents[key]["approved"])
+            elif kind == "resolution":
+                require(reference == "resolved:" + entry["conflict"], "Invalid resolution reference")
+            elif kind == "reconcile":
+                require(orders.canonical_id(entry["operation"]) and reference == "reconcile:" + entry["operation"],
+                        "Invalid reconciliation reference")
+            elif kind in ("order", "leader_sale"):
+                if kind == "leader_sale":
+                    orders.check_action(grant, key, paused, stopped)
+                prefix = "order:" if kind == "order" else "leader-sale:"
+                require(reference.startswith(prefix) and orders.canonical_id(reference[len(prefix):]),
+                        "Invalid journal reference")
+            history[key].append(entry)
+    require(not pending and history.keys() == intents.keys(), "Unresolved or missing claims.")
+    require(stopped and (maximum, revision, generation + depth) ==
+            (grant.maximum, account["revision"], account["generation"]), "Incomplete financial restrictions.")
+    venues, postings, entries = {}, {}, []
+    for key, row in intents.items():
+        # Only a verified control, cancellation or receiver refusal consumes
+        # a pending claim without a dispatch history.
+        if history[key]:
+            status, reserve, fills = commitment(row, history[key], venues)
+        else:
+            status, reserve, fills = "withheld", D(0), {}
+        require((row["status"], D(row["reserve"])) == (status, reserve), "Unexplained change in commitments.")
+        postings[key] = fills
+        entries.append((key, row["draft"], status, reserve, row["approved"]))
+    orders.inventory_by_opening(entries, postings)
+    verify_admissions(events[1:], intents, grant.model_copy(update={"maximum":provision["maximum"]}))
+
+
+def verify(db, evidence, origin, depth, grants):
+    accounts = {a["wallet"]: a for a in evidence["accounts"]}
+    events, intents = defaultdict(list), defaultdict(dict)
+    previous = 0
+    for row in evidence["events"]:
+        require(row["wallet"] in accounts and row["seq"] > previous, "Unattributed or unordered event.")
+        events[row["wallet"]].append(row)
+        previous = row["seq"]
+    drafts = set()
+    for row in evidence["intents"]:
+        require(row["wallet"] in accounts and row["id"] not in intents[row["wallet"]], "Unattributed intent.")
+        intents[row["wallet"]][row["id"]] = row
+        drafts.add(row["draft"])
+    receipts = {(draft, revision): digest for draft, revision, digest in db.execute(
+        "SELECT draft_id::text,revision,terms_id FROM draft_receipts WHERE draft_id=ANY(%s::uuid[])",
+        (sorted(drafts),))} if drafts else {}
+    for wallet, account in accounts.items():
+        require(account["lifetime"] == origin, "Unrelated execution lifetime.")
+        verify_account(account, events[wallet], intents[wallet], receipts, grants, depth)
+
+
+def capture(db, origin, depth, grants):
+    evidence = ledger(db)
+    verify(db, evidence, origin, depth, grants)
     return evidence
 
 
-def restore(db,source,final):
+def restore(db, origin, depth, grants, final):
     """Require the sealed ledger to extend this exact backup, preserving the original posting prefix."""
     old = ledger(db)
-    require(final and final["events"][:len(old["events"])]==old["events"],
-            "Missing or conflicting execution history.")
-    prior = {row["wallet"]:row for row in old["accounts"]}
+    offset = len(old["events"])
+    require(final and final["events"][:offset] == old["events"], "Missing or conflicting execution history.")
+    verify(db, final, origin, depth, grants)
+    prior = {row["wallet"]: row for row in old["accounts"]}
     for account in final["accounts"]:
         wallet = account["wallet"]
-        before = prior.pop(wallet,None)
-        require(before and account["owner_ref"]==before["owner_ref"] and account["lifetime"]==source
-                and before["lifetime"]==source and before["stopped"] and before["paused"]
-                and account["stopped"] and account["paused"], "Account ownership or shutdown unverified.")
-        policy = before["policy"].copy()
-        revision = before["revision"]
-        generation = before["generation"]-1  # The clone fence advanced it once.
-        for event in final["events"][len(old["events"]):]:
-            entry = event["evidence"]
-            if event["wallet"]!=wallet or entry["kind"]!="control":
-                continue
-            request = entry["request"]
-            require(request["revision"]==revision and entry["revision"]==revision+1
-                    and request["session"]==policy["session"], "Financial control gap.")
-            revision += 1
-            if request["action"]=="tighten":
-                require(0<D(request["maximum"])<=D(policy["maximum"]),"Recovery cannot widen limits.")
-                policy["maximum"] = request["maximum"]
-            elif request["action"] in ("stop","handover"):
-                generation += 1
-            else:
-                require(request["action"]=="pause","Unverified execution control.")
-        require((policy,revision,generation)==(account["policy"],account["revision"],account["generation"])
-                and generation>policy["generation"],"Incomplete financial restrictions.")
-        db.execute("""UPDATE execution_accounts SET policy=%s,revision=%s,generation=%s
-                      WHERE wallet=%s""",(Jsonb(policy),revision,generation+1,wallet))
-    require(not prior,"Missing account restrictions.")
-    intents = {row["id"]:row for row in old["intents"]}
+        before = prior.pop(wallet, None)
+        require(before and account["owner_ref"] == before["owner_ref"] and before["lifetime"] == origin
+                and before["stopped"] and before["paused"] and before["revision"] <= account["revision"]
+                and before["generation"] <= account["generation"] + 1
+                and dict(before["policy"], maximum=account["policy"]["maximum"]) == account["policy"]
+                and D(before["policy"]["maximum"]) >= D(account["policy"]["maximum"]),
+                "Account ownership or shutdown unverified.")
+        if account["revision"] != before["revision"]:
+            db.execute("""UPDATE execution_accounts SET policy=%s,revision=%s,generation=%s
+                          WHERE wallet=%s""", (Jsonb(account["policy"]), account["revision"],
+                                                account["generation"] + 1, wallet))
+    require(not prior, "Missing account restrictions.")
+    intents = {row["id"]: row for row in old["intents"]}
     for row in final["intents"]:
-        key,approved = row["id"],row["approved"]
-        previous = intents.pop(key,None)
-        require(not previous or dict(previous,status=row["status"],reserve=row["reserve"])==row,
+        key, approved = row["id"], row["approved"]
+        previous = intents.pop(key, None)
+        require(not previous or dict(previous, status=row["status"], reserve=row["reserve"]) == row,
                 "The approved intent changed.")
-        require(approved["subject"]["lifetime"]==source and approved["wallet"]==row["wallet"]
-                and approved["order"]["id"]==key and row["draft"]==approved["draft"]
-                and approved["source_action"]==row["source_action"] and row["status"]!="reserved"
-                and db.execute("SELECT terms_id FROM draft_receipts WHERE draft_id=%s AND revision=%s",
-                    (row["draft"],approved["revision"])).fetchone()==(approved["terms_id"],),
-                "Missing original reviewed terms.")
-        db.execute("""INSERT INTO execution_intents VALUES (%s,%s,%s,%s,%s,%s,%s)
-                      ON CONFLICT(id) DO UPDATE SET status=EXCLUDED.status,reserve=EXCLUDED.reserve""",
-                   (key,row["wallet"],row["draft"],row["source_action"],row["status"],row["reserve"],Jsonb(approved)))
-    require(not intents,"Missing execution obligations.")
-    for row in final["events"][len(old["events"]):]:
+        if previous != row:
+            db.execute("""INSERT INTO execution_intents VALUES (%s,%s,%s,%s,%s,%s,%s)
+                          ON CONFLICT(id) DO UPDATE SET status=EXCLUDED.status,reserve=EXCLUDED.reserve""",
+                       (key, row["wallet"], row["draft"], row["source_action"], row["status"],
+                        row["reserve"], Jsonb(approved)))
+    require(not intents, "Missing execution obligations.")
+    for row in final["events"][offset:]:
         db.execute("""INSERT INTO execution_events(seq,wallet,intent,reference,booked_at,evidence)
             OVERRIDING SYSTEM VALUE VALUES (%s,%s,%s,%s,%s,%s)""",
-            (row["seq"],row["wallet"],row["intent"],row["reference"],row["booked_at"],Jsonb(row["evidence"])))
-    if final["events"]:
-        db.execute("SELECT setval(pg_get_serial_sequence('execution_events','seq'),%s)",(final["events"][-1]["seq"],))
-    for account in final["accounts"]:
-        wallet = account["wallet"]
-        rows,fills = orders.usage(db,wallet)
-        orders.inventory_by_opening(rows,fills)
-        for key,_,status,reserve,a in rows:
-            cost = sum(D(v["cost"]) for (i,_),v in fills.items() if i==key)
-            if a["order"]["side"]=="SELL":
-                require(not reserve and a.get("opening"),"Unattributed reduction.")
-                continue
-            require(status in ("closed","settling","disputed") and not reserve or reserve+cost==D(a["reserve"]),
-                    "Unexplained change in commitments.")
+            (row["seq"], row["wallet"], row["intent"], row["reference"], row["booked_at"], Jsonb(row["evidence"])))
+    if len(final["events"]) > offset:
+        # RESTART is transactional, including when the final ownership check fails.
+        following = int(final["events"][-1]["seq"]) + 1
+        db.execute(f"ALTER TABLE execution_events ALTER COLUMN seq RESTART WITH {following}")
 
 
 def late(target, digest, evidence, authorize):

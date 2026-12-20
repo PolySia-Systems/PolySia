@@ -1,13 +1,12 @@
 import { researchPick, savedTarget } from "../src/domain/target.ts"
 import rules from "../src/generated/entry.json" with { type: "json" }
-import { standingFacts, budgetFacts, rejection } from "./observations.ts"
+import { sample, initialPlan, unknownShortlist, standingFacts, budgetFacts, rejection } from "./observations.ts"
 import { exerciseWorkbench } from "./substitution.ts"
 import { test, expect, type Page } from "@playwright/test"
 import { AxeBuilder } from "@axe-core/playwright"
 import type { WorkspaceResponse as Workspace } from "../src/generated/api/types.gen.ts"
 import type { ExploreBoardResponse as Board } from "../src/generated/api/types.gen.ts"
 import type { DraftData as Draft } from "../src/generated/api/types.gen.ts"
-const sample = "http://127.0.0.1:18791"
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
 async function setup(page: Page) {
   const data: Workspace = await (await page.request.get(sample + "/api/workspace")).json()
@@ -17,29 +16,19 @@ async function setup(page: Page) {
     )
   ).json()
   const [a, b, c] = board.rows
-  data.selections = [a, b, c].map(({ address, name, ...row }) => ({
-    address,
-    name,
+  data.selections = [a, b, c].map((row) => ({
+    address: row.address,
+    name: row.name,
     visible: true,
     revision: 1,
     label: "",
     note: "",
     family: "predictions",
     saved_at: board.observed_at,
-    evidence: {
-      ...standingFacts(board, { address, name, ...row }, address.slice(2).padStart(64, "0")),
-      address,
-      name,
-      ...row,
-      source: standingSource,
-      period: board.period,
-      stale: false,
-      observed_at: board.observed_at,
-    },
+    evidence: standingFacts(board, row, row.address.slice(2).padStart(64, "0")),
   }))
-  const plan = { budget_usd: "50.00", entry_usd: "5.00", policy: "hold_to_resolution" as const }
   const saved = {
-    ...plan,
+    ...initialPlan,
     address: c.address,
     revision: 1,
     id: "baba0000-3030-4060-8000-012345678900",
@@ -92,21 +81,7 @@ async function setup(page: Page) {
         assessed.push(addresses)
         return r.fulfill({
           json: {
-            ...plan,
-            considered: addresses.length,
-            eligible: 0,
-            excluded: 0,
-            unknown: addresses.length,
-            universe: "Selected Predictions wallets",
-            entry_capacity: {
-              basis: "initial_budget",
-              spendable_usd: "50.00",
-              entry_usd: "5.00",
-              cash_allowances: 10,
-              remaining_approvals: 64,
-              hold: null,
-              full_allowance_entries: 10,
-            },
+            ...unknownShortlist(initialPlan, addresses.length, "Selected Predictions wallets"),
             results: addresses.map((address: string) => ({
               address,
               status: "insufficient_evidence",
@@ -813,10 +788,9 @@ test("a reused decision ID accepts new wording but rejects changed facts or a di
   const observed_at = "2026-12-01T10:00:00.001001Z",
     source = sampleSource,
     observation_id = "1".repeat(64)
-  const plan = { budget_usd: "50.00", entry_usd: "5.00", policy: "hold_to_resolution" as const }
   const choice = {
     ...budgetFacts(c.address, observed_at, "No verified activity."),
-    ...plan,
+    ...initialPlan,
     source,
     observed_at,
     observation_id,
@@ -836,21 +810,7 @@ test("a reused decision ID accepts new wording but rejects changed facts or a di
   await page.route("**/api/research-shortlist", (r) =>
     r.fulfill({
       json: {
-        ...plan,
-        universe: "Selected wallets",
-        considered: 1,
-        eligible: 0,
-        excluded: 0,
-        unknown: 1,
-        entry_capacity: {
-          basis: "initial_budget",
-          spendable_usd: "50.00",
-          entry_usd: "5.00",
-          cash_allowances: 10,
-          remaining_approvals: 64,
-          hold: null,
-          full_allowance_entries: 10,
-        },
+        ...unknownShortlist(initialPlan, 1),
         results: [
           {
             address,
@@ -891,7 +851,6 @@ test("a reused decision ID accepts new wording but rejects changed facts or a di
 })
 
 const sampleSource = "Polymarket Predictions Data API v2 and CLOB order book"
-const standingSource = "Polymarket Predictions Data API v2"
 for (const kind of ["standing", "budget"] as const) {
   test(
     "bad " + kind + " cannot reach Library before the same-revision correction",
@@ -901,33 +860,15 @@ for (const kind of ["standing", "budget"] as const) {
       const original = data.selections[2]
       const observed_at = board.observed_at,
         observation_id = "5".repeat(64)
-      const plan = { budget_usd: "50.00", entry_usd: "5.00", policy: "hold_to_resolution" as const }
       const status = "insufficient_evidence" as const,
         reason = "Insufficient activity"
       const reviewed = { ...a, pnl: "2.00" }
-      const evidence = {
-        ...standingFacts(board, reviewed, observation_id),
-        ...reviewed,
-        observation_id,
-        observed_at,
-        standing_observed_at: observed_at,
-        standing_available: true,
-        standing_stale: false,
-        standing_scope: { family: board.family, category: board.category, metric: "pnl_rank" },
-        period: board.period,
-        category: board.category,
-        sort: board.sort,
-        family: board.family,
-        provider_at: board.provider_at,
-        source: standingSource,
-        stale: false,
-        definitions: board.definitions,
-      }
+      const evidence = standingFacts(board, reviewed, observation_id)
       if (standing) data.selections.shift()
       const row = { ...original, name: a.name, address: a.address, evidence }
       const summary = {
         ...budgetFacts(c.address, observed_at, reason),
-        ...plan,
+        ...initialPlan,
         status,
         reason,
         observation_id,
@@ -953,7 +894,6 @@ for (const kind of ["standing", "budget"] as const) {
         return r.fulfill({
           json: {
             ...rest,
-            source: standingSource,
             address: a.address,
             observation_id,
             rows: [reviewed],
@@ -964,21 +904,7 @@ for (const kind of ["standing", "budget"] as const) {
       await page.route("**/api/research-shortlist", (r) =>
         r.fulfill({
           json: {
-            ...plan,
-            universe: "Selected wallets",
-            considered: 1,
-            eligible: 0,
-            excluded: 0,
-            unknown: 1,
-            entry_capacity: {
-              basis: "initial_budget",
-              spendable_usd: "50.00",
-              entry_usd: "5.00",
-              cash_allowances: 10,
-              remaining_approvals: 64,
-              hold: null,
-              full_allowance_entries: 10,
-            },
+            ...unknownShortlist(initialPlan, 1),
             results: [
               {
                 address: c.address,
@@ -1590,21 +1516,7 @@ for (const first of ["standing", "budget", "pending budget", "pending standing"]
       const { addresses, ...plan } = r.request().postDataJSON()
       return r.fulfill({
         json: {
-          ...plan,
-          universe: "Selected wallets",
-          considered: addresses.length,
-          eligible: 0,
-          excluded: 0,
-          unknown: addresses.length,
-          entry_capacity: {
-            basis: "initial_budget",
-            spendable_usd: plan.budget_usd,
-            entry_usd: plan.entry_usd,
-            cash_allowances: 10,
-            remaining_approvals: 64,
-            hold: null,
-            full_allowance_entries: 10,
-          },
+          ...unknownShortlist(plan, addresses.length),
           results: addresses.map((address: string, i: number) => ({
             address,
             observation_id: i === addresses.length - 1 ? decision : "9".repeat(64),

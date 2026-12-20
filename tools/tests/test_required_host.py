@@ -18,6 +18,8 @@ class RequiredHost(unittest.TestCase):
             ("no assertion", 'test("case", {plan:1}, t => {});'),
             ("cancel", 'test("case", {plan:1, signal:AbortSignal.timeout(10)}, async t => { t.assert.ok(true); await new Promise(resolve => setTimeout(resolve, 100)); });'),
             ("omitted", valid + '\nif (false) ' + valid.replace('"case"', '"missing"')),
+            ("duplicate", valid + valid),
+            ("substitution", valid.replace('"case"', '"case" + "other"')),
             ("empty", ""),
             ("absent", None),
         ):

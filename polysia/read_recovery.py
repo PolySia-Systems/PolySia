@@ -1,15 +1,51 @@
 """Stopped, nontrading read recovery. No HTTP entry point or private reactivation."""
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 import json
 
 from psycopg.types.json import Jsonb
 
 from polysia import execution_recovery, read_limits as limits
-from polysia.account_access import Access
+from polysia.account_access import Access, Identity
 
 
 def fingerprint(record):
     return sha256(json.dumps(record, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def ancestry(traffic, source):
+    lineage = traffic.get("lineage", [])
+    if (len(set([*lineage, source])) != len(lineage) + 1
+            or bool(lineage) != bool(traffic.get("recovered"))
+            or bool(lineage) != bool(traffic.get("private_held"))):
+        raise ValueError("Unverified recovery lineage.")
+    return lineage, lineage[0] if lineage else source
+
+
+def grants_at(db, origin):
+    grants = {}
+    for lifetime, operation, wallet, actor, value in db.execute(
+            "SELECT lifetime::text,operation::text,wallet,actor,evidence FROM account_access ORDER BY operation FOR UPDATE"):
+        entry = Access.model_validate(value)
+        if (lifetime, operation, wallet) != (origin, entry.operation, entry.wallet):
+            raise ValueError("Inconsistent original access evidence.")
+        grants[operation] = actor, value
+    return grants
+
+
+def terminal(value, sealed):
+    """Only the source clock and the original grant can establish expiry."""
+    entry = Access.model_validate(value)
+    if entry.status in ("readable", "expired"):
+        expiry = datetime.fromisoformat(entry.expires)
+        if expiry.tzinfo is not None and expiry <= datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=sealed):
+            if entry.status == "readable":
+                entry.status = "expired"
+                entry.revision += 1
+            return entry.model_dump()
+    if entry.status not in ("revoked", "rejected"):
+        raise ValueError("Reconcile pending requests and revoke readable access or wait for verified expiry before sealing.")
+    return value
 
 
 def seal(*, stopped=None):
@@ -27,16 +63,21 @@ def seal(*, stopped=None):
             # unknown response earns HTTP success, timeout or delivery credit.
             traffic.update(active={}, reconciled=dict(digest=digest, at=now, count=len(unresolved)))
             limits.update(db, traffic)
-        grants = db.execute("""SELECT actor, evidence FROM account_access
-                                WHERE lifetime=%s ORDER BY operation""", (source,)).fetchall()
+        lineage, origin = ancestry(traffic, source)
+        grants = grants_at(db, origin)
+        for operation, (actor, value) in grants.items():
+            closed = terminal(value, now)
+            if closed != value:
+                db.execute("UPDATE account_access SET evidence=%s WHERE operation=%s", (Jsonb(closed), operation))
+                grants[operation] = actor, closed
         changes = db.execute("""SELECT evidence FROM read_changes
                                  WHERE evidence->'request'->>'lifetime'=%s
                                  AND revision>(evidence->'request'->>'revision')::int
                                  ORDER BY revision""", (source,)).fetchall()
-        ledger = execution_recovery.capture(db,source)
+        ledger = execution_recovery.capture(db, origin, len(lineage), grants)
         db.execute("UPDATE read_policy SET held=true")
         return dict(source=source, execution=ledger, revision=rev, caps=caps.model_dump(), traffic=traffic, sealed=now,
-                    access=[[a, row] for a, row in grants], changes=[row[0] for row in changes])
+                    access=[[a, row] for a, row in grants.values()], changes=[row[0] for row in changes])
 
 
 def recover(record, target, trusted_digest, authorize):
@@ -49,6 +90,10 @@ def recover(record, target, trusted_digest, authorize):
                 or not authorize(target, trusted_digest)):
             raise ValueError("Unverified recovery point.")
         traffic = record["traffic"]
+        lineage, origin = ancestry(traffic, source)
+        if (ancestry(old, source) != (lineage, origin) or target in lineage
+                or old.get("recovered") != traffic.get("recovered")):
+            raise ValueError("Record belongs to another restoration.")
         if (traffic.get("active") or record["sealed"] < old.get("last", 0)
                 or record["sealed"] < traffic.get("last", 0) or now < record["sealed"]):
             raise ValueError("Unverified activity or clock.")
@@ -69,24 +114,32 @@ def recover(record, target, trusted_digest, authorize):
                        (receipt.request.reference, revision, Jsonb(value)))
         if revision != record["revision"] or caps.model_dump() != record["caps"]:
             raise ValueError("Missing restrictions.")
-        prior = {str(ref): (actor, row) for ref, actor, row in db.execute(
-            "SELECT operation, actor, evidence FROM account_access WHERE lifetime=%s", (source,))}
+        prior = grants_at(db, origin)
+        grants = {}
         for actor, value in record["access"]:
             entry = Access.model_validate(value)
-            original = prior.pop(entry.operation, None)
-            if (not original or original[0] != actor or original[1]["wallet"] != entry.wallet
-                    or original[1]["session"] != entry.session or entry.revision < original[1]["revision"]
-                    or entry.status not in ("revoked", "expired", "rejected")):
+            previous = prior.pop(entry.operation, None)
+            if not previous or actor != previous[0] or terminal(value, record["sealed"]) != value:
                 raise ValueError("Unresolved access. Keep the installation held.")
-            db.execute("UPDATE account_access SET evidence=%s WHERE lifetime=%s AND operation=%s",
-                       (Jsonb(value), source, entry.operation))
-        execution_recovery.restore(db, source, record.get("execution"))
+            original = previous[1]
+            if value != original:
+                allowed = {"pending": ("rejected", "revoked", "expired"),
+                           "readable": ("expired", "revoked"), "revoking": ("revoked",)}
+                if (entry.status not in allowed.get(original["status"], ())
+                        or entry.revision <= original["revision"]
+                        or any(value[field] != original[field] for field in Identity.model_fields)):
+                    raise ValueError("Access changed without original grant evidence.")
+                db.execute("UPDATE account_access SET evidence=%s WHERE operation=%s",
+                           (Jsonb(value), entry.operation))
+            grants[entry.operation] = actor, value
+        execution_recovery.restore(db, origin, len(lineage), grants, record.get("execution"))
         if prior or not authorize(target, trusted_digest):
             raise ValueError("Incomplete access history or ownership changed.")
         # Charge a full fresh window for any units outstanding at the seal.
         # An interrupted handoff can never increase the available amount.
         _, _, charges = limits.current(traffic, record["sealed"])
         recovered = dict(traffic, charges=[[now, r[1], r[2]] for r in charges],
-                         waiting={}, last=now, applied=None, private_held=True, recovered=trusted_digest)
+                         waiting={}, last=now, applied=None, private_held=True, recovered=trusted_digest,
+                         lineage=[*lineage, source])
         db.execute("UPDATE read_policy SET held=false,caps=%s,revision=%s,traffic=%s",
                    (Jsonb(caps.model_dump()), revision, Jsonb(recovered)))

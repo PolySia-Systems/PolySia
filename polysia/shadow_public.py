@@ -19,8 +19,8 @@ from polysia.public_identity import condition_key, same_condition, decimal_text,
 from polysia import public_books, read_limits
 from polysia.pricing import MAX_DELAY_MS, milliseconds
 from polysia.shadow_evidence import validate_observation
-from polysia.shadow_cycle import cancel_unsent, control, hold_conflicting_payouts, observe, recover, settle_due
-from polysia.shadow_store import PollOwner, append, check_generation, now_ms, read, remaining_poll_ms, save
+from polysia.shadow_cycle import control, hold_conflicting_payouts, observe, recover, settle_due
+from polysia.shadow_store import PollOwner, append, cancel_unsent, check_generation, now_ms, read, remaining_poll_ms, save
 
 
 ACTIVITY_PAGE_SIZE = 64

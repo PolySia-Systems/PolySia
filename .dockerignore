@@ -13,9 +13,6 @@
 !frontend/generator/
 !frontend/generator/package*.json
 !frontend/generator/*.mjs
-!docs/
-!docs/api/
-!docs/api/selection-review-v1.schema.json
 !frontend/package*.json
 !frontend/tsconfig*.json
 !frontend/index.html

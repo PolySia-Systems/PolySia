@@ -31,6 +31,67 @@ def observation(source="entry", leader=A, received=100, **changes):
                          ask_size="5", source_ms=when - 5, received_ms=when)), **changes)
 
 
+class ReplayChronology(unittest.TestCase):
+    def setUp(self):
+        from tests.test_strategy_policy import RULE
+        self.run = uuid4()
+        self.cfg = dict(mode="joint_shadow_replay", members={A:dict(leader=A, budget_usd="100",
+                        policy="exit_on_later_sale", sizing=dict(mode="mirror"), entry_usd="10",
+                        rules=dict(RULE, repeat=True, fraction_sold=True))})
+        self.state = joint.initial_state(START, "100", self.cfg["members"])
+        self.state["remaining_bids"] = {}
+
+    def claim(self, received, source, side="BUY", **terms):
+        event = observation(str(received), received=received, source_ms=START+source, side=side,
+                            condition="0x"+"7"*64, outcome_index=1)
+        event.update(shares="6", price="0.50" if side=="BUY" else "0.49")
+        event.update(terms)
+        event["book"].update(ask_size="20", bid_size="20")
+        self.state["clock_ms"] = event["received_ms"]
+        return joint._claim(self.run, self.cfg, self.state, A, event, event["book"], {"events":[event]})
+
+    def fill(self, size):
+        self.state = json.loads(json.dumps(self.state))
+        price = self.state["pending"]["order"]["limit"]
+        joint._post(self.state, dict(fills=[dict(size=size, price=price)] if size else []))
+
+    def test_strict_source_intervals_survive_partial_fills_and_restart(self):
+        self.assertEqual(self.claim(100, 90, shares="12"), "approved")
+        self.fill("12")
+        def reduce(received, source, before="90", **terms):
+            return self.claim(received, source, "SELL", shares="10" if before=="100" else "15",
+                              before_shares=before, contiguous=True, **terms)
+        self.assertEqual(reduce(210, 200, "100", source_until_ms=START+205), "approved")
+        self.assertEqual(D(self.state["pending"]["order"]["size"]), D("1.20"))
+        self.fill("1")
+        for received, source in enumerate((190, 200, 205), 220):
+            self.assertIn("ordering", reduce(received, source))
+            self.assertIsNone(self.state["pending"])
+        self.assertIn("discontinuous", reduce(240, 230, "89"))
+        self.assertEqual(reduce(260, 250), "approved")
+        self.assertEqual(D(self.state["pending"]["order"]["size"]), 2)
+        self.fill("2")
+        self.assertEqual(D(self.state["members"][A]["lots"]["YES01"]["shares"]), 9)
+
+    def test_purchase_fragments_and_latest_contributing_fill_fence_resolution(self):
+        fragments = [dict(id=str(t), source_ms=START+t, shares="3", price="0.50") for t in (80, 95)]
+        self.assertEqual(self.claim(100, 80, fragments=fragments, source_until_ms=START+95), "approved")
+        self.fill("6")
+        self.assertIn("ordering", self.claim(120, 94, "SELL", before_shares="100", contiguous=True))
+        self.assertEqual(self.claim(200, 150), "approved")
+        self.fill("6")
+        self.assertEqual(self.claim(240, 230), "approved")
+        self.fill(None)
+        terminal = observation("resolution", received=300, side="RESOLVE", condition="0x"+"7"*64,
+                               outcome_index=1, payout="1", source_ms=START+180)
+        with self.assertRaisesRegex(ValueError, "predates"):
+            joint._resolve(self.state, terminal)
+        self.assertFalse(self.state["terminal"])
+        self.assertEqual(joint._resolve(self.state, dict(terminal, source_ms=START+210)), "modeled resolution")
+        lot = self.state["members"][A]["lots"]["YES01"]
+        self.assertEqual((D(lot["settlement_shares"]), D(lot["receivable_usd"])), (12, 12))
+
+
 class EngineReceipts(unittest.TestCase):
     def test_condition_identity_across_restored_opposite_exposure(self):
         from polysia.joint_tape import canonical_request
@@ -372,6 +433,32 @@ class JointReplay(unittest.TestCase):
             self.assertEqual(joint.report(run),committed)
             self.assertEqual(post(dict(posting,step_id=str(uuid4()))).status_code,409)
 
+            # Count only the account and lifetime queries through the installed API.
+            execute = psycopg.Connection.execute
+            calls = []
+            def observed(db, query, *args, **kwargs):
+                if isinstance(query, str) and ("shadow_shared_accounts" in query or "schema_metadata" in query):
+                    calls.append(query)
+                return execute(db, query, *args, **kwargs)
+
+            command = dict(request, version=committed["version"], step_id=str(uuid4()), compact=True)
+            with patch.object(psycopg.Connection, "execute", observed):
+                first = post(command).json()
+                self.assertEqual(first["decision"], "approved")
+                self.assertLessEqual(len(calls), 5)
+                self.assertEqual(sum("UPDATE shadow_shared_accounts" in q for q in calls), 1)
+                calls.clear()
+                # The pending matcher may be occupied even though this step already committed.
+                with joint_workspace.MATCH_SLOT:
+                    self.assertEqual(post(command).json(), first)
+                    self.assertLessEqual(len(calls), 2)
+                    self.assertEqual(post(dict(command, version=first["current"]["version"],
+                                               step_id=str(uuid4()))).status_code, 409)
+            actual = joint.report(run)
+            self.assertEqual(actual["version"], first["current"]["version"])
+            self.assertEqual([r.get("step_id") for r in actual["state"]["journal"]],
+                             [request["step_id"], posting["step_id"], command["step_id"]])
+
     def test_weighted_timed_repeat_and_fraction_follow_the_reviewed_action(self):
         from tests.test_strategy_policy import RULE, window
         strategy = dict(RULE,windows=[window(80,100)],repeat=True,fraction_sold=True,max_entries=2)
@@ -420,7 +507,10 @@ class JointReplay(unittest.TestCase):
         for book in (dict(bid="0.48"),dict(bid_size="0"),dict(minimum="2"),{}):
             with self.subTest(book=book):
                 first = dict(exit1,book=dict(exit1["book"],**book))
-                tape = [start,first,first,exit2]
+                late = [dict(exit2, id=f"late-{t}", source_ms=START+t, received_ms=START+242000+i,
+                             book=event("book", 242000+i)["book"])
+                        for i,t in enumerate((240990,241000))]
+                tape = [start,first,first,*late,exit2]
                 key = reviewed(joint.create,uuid4(),members,"50",START,tape,weights=weights)
                 self.assertEqual(joint.advance(key),"approved")
                 self.assertEqual(joint.advance(key),"matched")
@@ -431,6 +521,7 @@ class JointReplay(unittest.TestCase):
                     self.assertIsNone(snapshot["pending"])
                 self.assertEqual(reviewed(joint.create,key,members,"50",START,tape,weights=weights),key)
                 end = self.complete(key)["state"]
+                self.assertEqual(sum("ordering" in j["kind"] for j in end["journal"]), 2)
                 sales = [D(j["order"]["size"]) for j in end["journal"] if j["kind"]=="matched"
                          and j["order"]["side"]=="SELL"]
                 self.assertEqual(sales,[3] if book else [D("1.20"),D("1.80")])

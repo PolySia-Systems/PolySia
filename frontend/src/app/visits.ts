@@ -1,4 +1,4 @@
-import type { Target } from "@/domain/target"
+import type { Directory, Target } from "@/domain/target"
 import type { Destination } from "./destinations"
 import { useLayoutEffect, useMemo, useState } from "react"
 
@@ -10,11 +10,11 @@ type Visit = {
   anchor?: string
   scroll?: number
   expired?: boolean
-  directory?: { pages: string[]; filter: string }
+  directory?: Directory
 }
 
 // Only opaque keys cross the History boundary. Editors and unresolved work stay in features.
-export function visitBook() {
+function visitBook() {
   const entries = new Map<string, Visit>()
   function remember(key: string, value: Visit) {
     entries.delete(key)
@@ -45,30 +45,35 @@ export function useVisits(route: Destination, key: string, expected: boolean) {
         row.scrollIntoView({ block: "nearest" })
       }
     }
-    const row = anchor && document.getElementById(anchor)
-    reset(row || undefined)
-    // A cached page may appear after its lazy import. Stop on user input or departure.
+    const restore = () => {
+      const row = anchor && document.getElementById(anchor)
+      if (!row || !row.getClientRects().length) return false
+      reset(row)
+      return true
+    }
+    const input = new AbortController()
     const watch = new MutationObserver(() => {
-      const found = anchor && document.getElementById(anchor)
-      if (found && found.getClientRects().length) {
-        watch.disconnect()
-        reset(found)
-      }
+      if (restore()) stop()
     })
-    if (anchor && !row) watch.observe(document.body, { childList: true, subtree: true })
-    const stop = () => watch.disconnect()
-    const timeout = setTimeout(stop, 4000)
-    window.addEventListener("keydown", stop)
-    window.addEventListener("pointerdown", stop)
+    function stop() {
+      watch.disconnect()
+      input.abort()
+    }
+    if (!restore()) {
+      reset()
+      // The anchor can require a lazy import and a fresh read. New input takes priority.
+      if (anchor) {
+        watch.observe(document.body, { childList: true, subtree: true, attributeFilter: ["id"] })
+        for (const event of ["keydown", "pointerdown", "wheel"])
+          window.addEventListener(event, stop, { signal: input.signal })
+      }
+    }
     const save = () => {
       book.update(key, { scroll: window.scrollY })
     }
     window.addEventListener("scroll", save)
     return () => {
-      clearTimeout(timeout)
       stop()
-      window.removeEventListener("keydown", stop)
-      window.removeEventListener("pointerdown", stop)
       window.removeEventListener("scroll", save)
     }
   }, [book, current, key, route])
