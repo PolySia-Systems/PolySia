@@ -37,7 +37,7 @@ function Table({
           "w-full caption-bottom text-sm",
           records && "[&_tr]:h-target",
           records && spacing !== "standard" && "pointer-fine:@min-[18rem]/density:[&_tr]:h-record",
-          density === "rankings" && "@min-[36rem]/density:[&_tbody_td]:h-row",
+          density === "rankings" && "[&_tbody_td]:h-row",
           density === "rankings" &&
             spacing === "auto" &&
             "[@media(height<50rem)_and_(pointer:fine)]:@min-[36rem]/density:[&_tbody_td]:h-dense-row",

@@ -253,3 +253,122 @@ export const shadowTasks = {
     },
   },
 } satisfies Partial<Record<Destination, Task>>
+
+export async function interruptedHistory(page: Page, name: string) {
+  const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
+  const account = {
+    wallet: "0x" + "7".repeat(40),
+    signer: "0x" + "8".repeat(40),
+    operation: crypto.randomUUID(),
+    session: crypto.randomUUID(),
+    network: "Polygon",
+    label: "Harbor",
+    status: "readable",
+    permission: "read",
+    paused: false,
+    revision: 3,
+    expires: new Date(Date.now() + 3600_000).toISOString(),
+  }
+  const scope = {
+    mode: "isolated",
+    lifetime: crypto.randomUUID(),
+    accounts: [account],
+    exercises: [],
+  }
+  const reads: string[] = []
+  let restored = false
+  await page.route("**/api/watched", (r) => r.fulfill({ json: { wallets: [] } }))
+  await page.route("**/api/connections", (r) => r.fulfill({ json: scope }))
+  await page.route("**/api/account-section", async (r) => {
+    const query = r.request().postDataJSON()
+    expect(query).toMatchObject({
+      lifetime: scope.lifetime,
+      wallet: account.wallet,
+      session: account.session,
+      revision: account.revision,
+    })
+    reads.push(query.section)
+    const observed = new Date().toISOString()
+    if (query.section === "history" && !restored) return r.abort("timedout")
+    const funds = query.section === "funds"
+    return r.fulfill({
+      json: {
+        ...query,
+        coverage: "complete",
+        observed,
+        verified_at: observed,
+        holdings: [],
+        history_count: query.section === "history" ? 12 : null,
+        source: funds
+          ? {
+              wallet: account.wallet,
+              session: account.session,
+              currency: "pUSD",
+              cash: "150.00",
+              reserved: "23.80",
+              observed,
+            }
+          : null,
+        balance: funds ? "150.00" : null,
+        available: funds ? "126.20" : null,
+        sell_commitments: funds ? {} : null,
+        orders: funds
+          ? ["1", "2", "3", "4"].map((asset) => ({
+              asset,
+              side: "BUY",
+              original: "17",
+              matched: "0",
+              price: "0.35",
+            }))
+          : null,
+      },
+    })
+  })
+  await button(page, "Wallets").click()
+  await button(page, "Connect account").click()
+  const cash = page.getByRole("group", { name: "Available cash in pUSD" })
+  await expect(cash).toHaveText("126.20 pUSD")
+  const retry = button(page, "Retry history")
+  await expect(page.getByText(/History missing/)).toBeVisible()
+  const notice = page
+    .getByRole("region", { name: "Needs review" })
+    .filter({ hasText: "Save unconfirmed" })
+  await expect(notice).toContainText(name)
+  for (const [width, height] of [
+    [1280, 720],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await page.evaluate(() => document.fonts.ready)
+    for (const element of [
+      cash,
+      page.getByText("23.80 pUSD", { exact: true }),
+      page.getByText(/4 open buys may still fill/),
+      page.getByText(/New buys disabled/),
+      retry,
+      notice,
+    ]) {
+      await expect(element).toBeInViewport({ ratio: 1 })
+      expect(
+        await element.evaluate((el) => {
+          const r = el.getBoundingClientRect()
+          return (
+            r.top + scrollY >= 0 &&
+            r.bottom + scrollY <= innerHeight &&
+            el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+          )
+        })
+      ).toBe(true)
+    }
+  }
+  const count = reads.length
+  restored = true
+  await retry.press("Enter")
+  await expect(page.getByText("12 history records")).toBeVisible()
+  expect(reads.slice(count)).toEqual(["history"])
+  await expect(notice).toBeVisible()
+  await expect(page.getByRole("table", { name: "Open orders" }).getByRole("row")).toHaveCount(5)
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await button(page, "Review draft save").click()
+  await expect(button(page, "Check saved draft")).toBeFocused()
+}

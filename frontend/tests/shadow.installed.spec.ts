@@ -4,7 +4,7 @@ import { status200 as periodSchema } from "../src/generated/checks/jointPeriod.v
 import { substitute } from "./substitution.ts"
 import { AxeBuilder } from "@axe-core/playwright"
 
-import { checkDestinations, shadowTasks } from "./destinations.ts"
+import { checkDestinations, shadowTasks, interruptedHistory } from "./destinations.ts"
 checkDestinations(shadowTasks, "shadow")
 
 async function resolveWallet(page: Page, fixed?: string) {
@@ -515,9 +515,17 @@ test("a restored snapshot without the linked run cannot turn a review into a new
   await expect(recovery).toBeFocused()
   await expect(recovery).toBeInViewport()
   // A scoped settings receipt cannot verify an unrelated draft or its missing run.
+  const snapshot = await (await page.request.get("/api/workspace")).json()
   await page.route("**/api/settings", (route) => {
     const body = route.request().postDataJSON()
-    return route.fulfill({ json: { ...body, revision: body.revision + 1 } })
+    expect(Object.keys(body.preferences)).toEqual(["time_zone"])
+    return route.fulfill({
+      json: {
+        period: snapshot.period,
+        preferences: { ...snapshot.preferences, ...body.preferences },
+        revision: body.revision + 1,
+      },
+    })
   })
   const menu = page.getByRole("button", { name: /Workspace menu/ })
   await menu.click()
@@ -3876,12 +3884,73 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
       await page.getByLabel("From %").fill("80")
     }
     await button("Preview draft").click()
-    const saved = page.waitForResponse((r) => r.url().endsWith("/api/draft"))
-    await button("Save inactive draft").click()
-    const response = await saved
-    expect(response.ok()).toBe(true)
-    const key = response.request().postDataJSON().id
-    await expect(page.getByText(/Inactive draft saved/)).toBeVisible()
+    let key: string
+    if (mode === cases[0][0]) {
+      // Only the account responses use the controlled peer. The installed
+      // draft write, independent witness and covering read are real.
+      let writes = 0
+      const observe = (request: Request) => {
+        if (request.url().endsWith("/api/draft") && request.method() === "POST") writes++
+      }
+      page.on("request", observe)
+      const committed =
+        Promise.withResolvers<import("../src/generated/api/types.gen.ts").PersistedDraft>()
+      await page.route(
+        "**/api/draft",
+        async (route) => {
+          const response = await route.fetch({ maxRedirects: 0, maxRetries: 0 })
+          expect(response.status()).toBe(200)
+          const record = await response.json()
+          expect(record).toMatchObject({
+            revision: 1,
+            id: route.request().postDataJSON().id,
+            name: "Interval · " + mode,
+          })
+          await page.route("**/api/workspace", (r) => r.abort("timedout"), { times: 1 })
+          committed.resolve(record)
+          await route.abort("connectionreset")
+        },
+        { times: 1 }
+      )
+      await button("Save inactive draft").click()
+      const receipt = await committed.promise
+      key = receipt.id
+      const snapshot = async () => {
+        const response = await page.request.get("/api/workspace", {
+          maxRedirects: 0,
+          maxRetries: 0,
+        })
+        expect(response.status()).toBe(200)
+        const state: import("../src/generated/api/types.gen.ts").Workspace = await response.json()
+        expect(state.drafts.filter((d) => d.id === key)).toEqual([receipt])
+        expect(state.linked_runs.filter((r) => r.draft_id === key)).toEqual([])
+      }
+      await expect(page.getByText(/Readback unavailable/)).toBeVisible()
+      await expect(button("Save inactive draft")).toBeDisabled()
+      await snapshot()
+      await interruptedHistory(page, receipt.name)
+      const check = button("Check saved draft")
+      await expect(check).toBeFocused()
+      await expect(page.locator("#save-" + key)).toContainText(receipt.address)
+      await check.press("Enter")
+      const result = page.locator("#save-" + key)
+      await expect(result).toContainText("Draft confirmed")
+      await expect(result).toBeFocused()
+      await expect(result).toContainText(receipt.address)
+      await expect(page.getByLabel("Draft name")).toHaveValue(receipt.name)
+      expect(writes).toBe(1)
+      await snapshot()
+      page.off("request", observe)
+      for (const endpoint of ["account-section", "watched", "connections"])
+        await page.unroute("**/api/" + endpoint)
+    } else {
+      const saved = page.waitForResponse((r) => r.url().endsWith("/api/draft"))
+      await button("Save inactive draft").click()
+      const response = await saved
+      expect(response.ok()).toBe(true)
+      key = response.request().postDataJSON().id
+      await expect(page.getByText(/Inactive draft saved/)).toBeVisible()
+    }
     await page.reload()
     await row(key).getByText("Reopen").click()
     await expect(page.getByRole("combobox", { name: "Copy size" })).toContainText(mode)

@@ -1,3 +1,4 @@
+import { interruptedHistory } from "./destinations.ts"
 import { researchPick, savedTarget } from "../src/domain/target.ts"
 import rules from "../src/generated/entry.json" with { type: "json" }
 import {
@@ -363,7 +364,7 @@ async function compareExamples(page: Page, wallet: string) {
   await button(page, "Risk limits").click()
   const market = page.getByLabel("Per market · USD", { exact: true })
   scenario.replay = true
-  await market.fill("2.50")
+  await market.fill("2.5")
   await expect(box).toContainText("Cannot verify · Debit unknown")
   scenario.replay = false
   await button(page, "Retry example").click()
@@ -372,8 +373,13 @@ async function compareExamples(page: Page, wallet: string) {
   await expect(result).toContainText("2.777500 USD would exceed your 2.50 USD")
   await button(page, "Edit per-market limit").press("Enter")
   await expect(market).toBeFocused()
-  await market.fill("2.78")
+  await expect(market).toHaveValue("2.5")
+  await market.fill("2.501")
+  await expect(box).toContainText("Correct the entry rules")
+  await market.fill("3")
   await expect(result).toContainText("2.777500 USD debit")
+  expect(calls.at(-1)).toMatchObject({ rules: { condition_usd: "3.00" } })
+  await expect(market).toHaveValue("3")
   await button(page, "Return to simple rules").click()
   await page.getByRole("combobox", { name: "Copy size" }).click()
   await page.getByRole("option", { name: "Fixed amount" }).click()
@@ -418,124 +424,6 @@ test("a verified changed preview preserves typed inputs and requires review agai
   expect(writes).toMatchObject([{ entry_usd: "7.50", review: "c".repeat(64) }])
 })
 
-async function interruptedHistory(page: Page) {
-  const account = {
-    wallet: "0x" + "7".repeat(40),
-    signer: "0x" + "8".repeat(40),
-    operation: crypto.randomUUID(),
-    session: crypto.randomUUID(),
-    network: "Polygon",
-    label: "Harbor",
-    status: "readable",
-    permission: "read",
-    paused: false,
-    revision: 3,
-    expires: new Date(Date.now() + 3600_000).toISOString(),
-  }
-  const scope = {
-    mode: "isolated",
-    lifetime: crypto.randomUUID(),
-    accounts: [account],
-    exercises: [],
-  }
-  const reads: string[] = []
-  let restored = false
-  await page.route("**/api/watched", (r) => r.fulfill({ json: { wallets: [] } }))
-  await page.route("**/api/connections", (r) => r.fulfill({ json: scope }))
-  await page.route("**/api/account-section", async (r) => {
-    const query = r.request().postDataJSON()
-    expect(query).toMatchObject({
-      lifetime: scope.lifetime,
-      wallet: account.wallet,
-      session: account.session,
-      revision: account.revision,
-    })
-    reads.push(query.section)
-    const observed = new Date().toISOString()
-    if (query.section === "history" && !restored) return r.abort("timedout")
-    const funds = query.section === "funds"
-    return r.fulfill({
-      json: {
-        ...query,
-        coverage: "complete",
-        observed,
-        verified_at: observed,
-        holdings: [],
-        history_count: query.section === "history" ? 12 : null,
-        source: funds
-          ? {
-              wallet: account.wallet,
-              session: account.session,
-              currency: "pUSD",
-              cash: "150.00",
-              reserved: "23.80",
-              observed,
-            }
-          : null,
-        balance: funds ? "150.00" : null,
-        available: funds ? "126.20" : null,
-        sell_commitments: funds ? {} : null,
-        orders: funds
-          ? ["1", "2", "3", "4"].map((asset) => ({
-              asset,
-              side: "BUY",
-              original: "17",
-              matched: "0",
-              price: "0.35",
-            }))
-          : null,
-      },
-    })
-  })
-  await button(page, "Wallets").click()
-  await button(page, "Connect account").click()
-  const cash = page.getByRole("group", { name: "Available cash in pUSD" })
-  await expect(cash).toHaveText("126.20 pUSD")
-  const retry = button(page, "Retry history")
-  await expect(page.getByText(/History missing/)).toBeVisible()
-  const notice = page
-    .getByRole("region", { name: "Needs review" })
-    .filter({ hasText: "Save unconfirmed" })
-  await expect(notice).toContainText("Delayed")
-  for (const [width, height] of [
-    [1280, 720],
-    [390, 844],
-  ]) {
-    await page.setViewportSize({ width, height })
-    await page.evaluate(() => document.fonts.ready)
-    for (const element of [
-      cash,
-      page.getByText("23.80 pUSD", { exact: true }),
-      page.getByText(/4 open buys may still fill/),
-      page.getByText(/New buys disabled/),
-      retry,
-      notice,
-    ]) {
-      await expect(element).toBeInViewport({ ratio: 1 })
-      expect(
-        await element.evaluate((el) => {
-          const r = el.getBoundingClientRect()
-          return (
-            r.top + scrollY >= 0 &&
-            r.bottom + scrollY <= innerHeight &&
-            el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
-          )
-        })
-      ).toBe(true)
-    }
-  }
-  const count = reads.length
-  restored = true
-  await retry.press("Enter")
-  await expect(page.getByText("12 history records")).toBeVisible()
-  expect(reads.slice(count)).toEqual(["history"])
-  await expect(notice).toBeVisible()
-  await expect(page.getByRole("table", { name: "Open orders" }).getByRole("row")).toHaveCount(5)
-  await page.setViewportSize({ width: 1280, height: 720 })
-  await button(page, "Review draft save").click()
-  await expect(button(page, "Check saved draft")).toBeFocused()
-}
-
 test("a late commit stays recoverable after negative readback, discard and navigation", async ({
   page,
 }) => {
@@ -563,7 +451,7 @@ test("a late commit stays recoverable after negative readback, discard and navig
   expect(create?.address).toBe(a.address)
   await expect(button(page, "Retry same draft")).toHaveCount(0)
   await expect(save).toBeDisabled()
-  await interruptedHistory(page)
+  await interruptedHistory(page, "Delayed")
   const check = button(page, "Check saved draft")
   const delayed = Promise.withResolvers<void>(),
     finish = Promise.withResolvers<void>()
@@ -615,7 +503,9 @@ test("a late commit stays recoverable after negative readback, discard and navig
     terms_id: saved.terms_id,
   })
   await button(page, "Builder").click()
-  await expect(page.getByText(create!.id, { exact: true })).toBeVisible()
+  await expect(
+    page.locator("#save-" + create!.id).getByText(create!.id, { exact: true })
+  ).toBeVisible()
   await button(page, "Check saved draft").click()
   await expect(page.getByText(/Readback found the exact inactive draft/)).toBeVisible()
   await expect(button(page, "Check saved draft")).toHaveCount(0)
@@ -665,13 +555,10 @@ test("a concurrent default already saved is not a change to save again", async (
   await page.route("**/api/settings", async (route) => {
     const body = route.request().postDataJSON()
     expect(body.revision).toBe(data.revision)
-    expect(body.preferences).toEqual({
-      ...data.preferences,
-      table_spacing: body.preferences.table_spacing,
-    })
+    expect(Object.keys(body.preferences)).toEqual(["table_spacing"])
     changes.push(body.preferences.table_spacing)
     data.revision++
-    data.preferences = body.preferences
+    Object.assign(data.preferences, body.preferences)
     if (changes.length === 2) return route.abort("connectionreset")
     return route.fulfill({
       json: { period: data.period, preferences: data.preferences, revision: data.revision },
@@ -710,6 +597,18 @@ test("a concurrent default already saved is not a change to save again", async (
     await expect(choice(label)).toHaveAttribute("aria-pressed", "true")
   }
   expect(changes).toEqual(["standard", "compact", "auto"])
+  await page.getByLabel("Time zone · IANA").fill("UTC")
+  data.preferences.table_spacing = "compact"
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")))
+  await expect(page.getByText(/Current settings could not be verified/)).toBeVisible()
+  await expect(save).toBeDisabled()
+  await expect(page.getByLabel("Time zone · IANA")).toHaveValue("UTC")
+  data.revision++
+  await button(page, "Check current settings").click()
+  await button(page, "Combine independent changes").click()
+  await expect(choice("Compact")).toHaveAttribute("aria-pressed", "true")
+  await expect(page.getByLabel("Time zone · IANA")).toHaveValue("UTC")
+  expect(changes).toHaveLength(3)
 })
 test("one visible shell preserves a dirty private edit through both independent and overlapping changes", async ({
   page,
@@ -1033,8 +932,12 @@ for (const first of ["defaults", "draft"])
         const update = route.request().postDataJSON()
         defaults++
         expect(update.revision).toBe(0)
-        Object.assign(data, update, { revision: 1 })
-        return route.fulfill({ json: { ...update, revision: 1 } })
+        expect(update.preferences).toEqual({ time_zone: "Europe/Helsinki" })
+        Object.assign(data.preferences, update.preferences)
+        data.revision++
+        return route.fulfill({
+          json: { period: data.period, preferences: data.preferences, revision: data.revision },
+        })
       })
       await page.goto("/?tool=library")
       const marker = "Synthetic private input " + first
@@ -2247,6 +2150,15 @@ for (const budget of ["50.00", "80.00"])
     await page.goto("/?tool=builder")
     await button(page, "Reopen").click()
     await name.fill("Rename only")
+    await page.getByRole("combobox", { name: "Copy size" }).click()
+    await page.getByRole("option", { name: "Percentage of trader shares" }).click()
+    if (budget === "50.00") {
+      await button(page, "Advanced · Entry rules and protection").click()
+      await button(page, "Customize this draft").click()
+      await button(page, "Which buys to copy").click()
+      await page.getByLabel("Maximum · USD/share", { exact: true }).fill("0.40")
+      await expect(button(page, "Edit price ceiling")).toBeVisible()
+    } else await expect(page.locator("#example-result")).toContainText("Would copy")
     const current = {
       ...saved,
       budget_usd: budget,
@@ -2268,6 +2180,10 @@ for (const budget of ["50.00", "80.00"])
     })
     await button(page, "Preview draft").click()
     await expect(page.getByText(/Editing authority changed/)).toContainText(budget)
+    await expect(page.locator("#example-result")).toHaveCount(0)
+    await expect(button(page, "Edit price ceiling")).toHaveCount(0)
+    await button(page, "Compare saved draft").click()
+    await expect(button(page, "Review saved version")).toBeFocused()
     await expect(name).toHaveValue("Rename only")
     expect(writes).toEqual([])
     await expect(button(page, "Combine independent changes")).toHaveCount(0)

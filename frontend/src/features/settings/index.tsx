@@ -46,9 +46,18 @@ export default function Settings({
           <p className="mt-1 text-sm text-muted-foreground">Workspace defaults</p>
         </div>
         <h2 className="text-sm font-normal text-muted-foreground">
-          Confirmed · revision {defaults.current.revision}
+          {defaults.readError ? "Last verified" : "Confirmed"} · revision{" "}
+          {defaults.current.revision}
         </h2>
       </div>
+      {defaults.readError && (
+        <Alert>
+          Current settings could not be verified. Your changes are still here.
+          <Button variant="outline" onClick={defaults.refresh}>
+            Check current settings
+          </Button>
+        </Alert>
+      )}
       <Preferences theme={theme} state={defaults} />
       <section className="grid gap-3">
         <h2>Reviewed choices</h2>

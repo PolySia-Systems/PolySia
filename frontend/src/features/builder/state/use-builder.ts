@@ -6,6 +6,7 @@ import { useAction, useProtect } from "@/platform/workspace/action"
 import {
   initialExample,
   samePlan,
+  normalizedRules,
   assessAmounts,
   rangeIssue,
   ruleIssues,
@@ -173,13 +174,14 @@ export function useBuilder(
   // One comparison candidate may supply a wallet for the illustration.
   // Never silently retarget an edit that already belongs to another wallet.
   const exampleWallet = input.address || (addresses.length === 1 ? addresses[0] : undefined)
+  const rules = input.rules && validRules ? normalizedRules(input.rules) : undefined
   const example = useExample(
-    exampleVisible && plan && validSize && validRules
+    exampleVisible && !different && !records.error && plan && validSize && validRules
       ? {
           ...plan,
           sizing: sizing ?? { mode: "fixed" },
           ...(exampleWallet && { id: input.id, revision: input.revision, address: exampleWallet }),
-          ...(input.rules && { rules: input.rules }),
+          ...(rules && { rules }),
         }
       : undefined
   )
@@ -421,7 +423,12 @@ export function useBuilder(
       }
       setPreview(undefined)
       setDescribed(target)
-      const data = await previewRequest.run({ ...input, ...plan, name: input.name.trim() })
+      const data = await previewRequest.run({
+        ...input,
+        ...plan,
+        ...(rules && { rules }),
+        name: input.name.trim(),
+      })
       if (data) setPreview({ target, data })
     },
     submit: () => proposal && proposal.review !== undefined && canSave && effects.submit(proposal),

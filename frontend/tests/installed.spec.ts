@@ -266,7 +266,12 @@ test("ordered research survives a denied save and a committed create with a lost
     gate.resolve()
   }
   await expect(page.getByText(/Readback found the exact inactive draft/)).toBeVisible()
-  await expect(answer).toBeFocused()
+  const confirmed = page
+    .getByRole("heading", { name: /Draft confirmed.*Weekly check/ })
+    .locator("..")
+  await expect(confirmed).toBeFocused()
+  await expect(confirmed).toContainText(aspen)
+  await expect(confirmed).toBeInViewport()
   expect(committed).toMatchObject({
     address: aspen,
     revision: 1,

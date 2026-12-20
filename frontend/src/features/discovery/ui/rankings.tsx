@@ -240,7 +240,7 @@ export function Rankings(props: Props) {
                 <TableCell
                   key={cell.id}
                   className={
-                    "@max-[36rem]:h-16 @max-[36rem]:text-caption @max-[18rem]:h-auto @max-[18rem]:min-w-0 " +
+                    "@max-[36rem]:text-caption @max-[18rem]:h-auto @max-[18rem]:min-w-0 " +
                     columnLayout[cell.column.id]
                   }
                 >

@@ -150,6 +150,20 @@ export function CopyPreview({ state: s }: { state: BuilderState }) {
     >
       {s.reviewing ? (
         <p>Editor example hidden during saved review. Your edits are preserved.</p>
+      ) : s.different || s.readError ? (
+        <p className="text-warning">
+          Cannot verify · Debit unknown. The saved version needs review. Your edits are still here.
+          {s.current && !s.readError && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={s.locked}
+              onClick={() => document.getElementById("review-current-draft")?.focus()}
+            >
+              Compare saved draft
+            </Button>
+          )}
+        </p>
       ) : !visible ? (
         <Button type="button" variant="outline" onClick={() => show(true)}>
           Compare two example buys

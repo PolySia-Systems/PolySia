@@ -1,5 +1,5 @@
 import { useLocation } from "@/platform/navigation/location"
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react"
+import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react"
 import {
   defaultScope,
   marketScope,
@@ -47,7 +47,15 @@ export function useRankingPage(
   const rankStart = useRef<HTMLHeadingElement>(null)
   const visit = visible ? entry.state.visit : undefined
   const inspecting = visible && entry.state.traderVisit === visit
-  const comparing = visible && entry.state.compareVisit === visit
+  // Opening comparison is transient. Paginating away must not leave a
+  // dialog waiting to reopen on Forward. Only expansion owns a history entry.
+  const [comparisonVisit, setComparisonVisit] = useState<string>()
+  if (comparisonVisit && comparisonVisit !== visit) setComparisonVisit(undefined)
+  const comparing =
+    visible &&
+    (comparisonVisit === visit ||
+      entry.state.fullComparisonVisit === visit ||
+      (restoreComparison && !entry.state.comparisonDismissed))
   const chartOnly = visible && entry.state.chartVisit === visit
   const fullComparison = comparing && entry.state.fullComparisonVisit === visit
   useEffect(() => {
@@ -104,13 +112,11 @@ export function useRankingPage(
   }, [inspecting, visit, focus, replace])
   const close = () => {
     if (inspecting || fullComparison) back()
-    else replace({ compareVisit: null })
+    else {
+      setComparisonVisit(undefined)
+      if (restoreComparison) replace({ comparisonDismissed: true })
+    }
   }
-  useLayoutEffect(() => {
-    if (restoreComparison && visible && entry.state.compareVisit === undefined)
-      replace({ compareVisit: visit })
-  }, [restoreComparison, visible, entry.state.compareVisit, replace, visit])
-
   // A new selection changes history state, but must not remount focused table cells.
   const { navigate, ...route } = useMemo(() => {
     const initial = defaultScope(savedPeriod)
@@ -174,7 +180,7 @@ export function useRankingPage(
     close,
     compare: (trigger: HTMLButtonElement) => {
       opener.current = trigger
-      replace({ compareVisit: visit })
+      setComparisonVisit(visit)
     },
     returnFocus: () => {
       const trigger = opener.current?.isConnected

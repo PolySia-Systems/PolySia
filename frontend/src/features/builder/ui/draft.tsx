@@ -206,7 +206,12 @@ export function DraftEditor({ state: s }: { state: BuilderState }) {
                 Opening the saved version discards your unsaved changes. Review it before editing
                 again.
               </p>
-              <Button variant="outline" disabled={s.locked} onClick={() => s.open(current)}>
+              <Button
+                id="review-current-draft"
+                variant="outline"
+                disabled={s.locked}
+                onClick={() => s.open(current)}
+              >
                 Review saved version
               </Button>
             </>
@@ -291,7 +296,8 @@ export function DraftRecovery({ state: s }: { state: BuilderState }) {
   useLayoutEffect(() => {
     const focused = document.activeElement
     if (pending && !wasPending.current && focused?.id === "draft-answer") {
-      document.getElementById("check-" + s.effects.open[0].intent.input.id)?.focus()
+      checking.current = s.effects.open[0].intent.input.id
+      document.getElementById("check-" + checking.current)?.focus()
     }
     if (resolution && checking.current === resolution.intent.input.id) {
       if (focused === document.body) document.getElementById("save-" + checking.current)?.focus()

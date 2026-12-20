@@ -16,8 +16,21 @@ export type Plan = Pick<
 export type EntryQuote = import("@/generated/api/types.gen").Quote
 export type Draft = import("@/generated/api/types.gen").PreviewData["body"]
 export type Rules = NonNullable<Draft["rules"]>
+// Normalize the outgoing copy only. An unfinished field stays as typed and
+// must pass ruleIssues before either request can run.
+export function normalizedRules(rules: Rules): Rules {
+  const result = { ...rules }
+  for (const key of Object.keys(rules) as (keyof Rules)[]) {
+    const raw = rules[key]
+    if (key.endsWith("_usd") && typeof raw === "string")
+      Object.assign(result, { [key]: dollars(raw)?.value ?? raw })
+  }
+  return result
+}
 function sameRules(a?: Rules, b?: Rules) {
   if (!a || !b) return a === b
+  a = normalizedRules(a)
+  b = normalizedRules(b)
   return (Object.keys({ ...a, ...b }) as (keyof Rules)[]).every((key) =>
     key === "windows"
       ? a.windows?.length === b.windows?.length &&
