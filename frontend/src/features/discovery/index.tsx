@@ -228,7 +228,11 @@ export function Discovery({
   function showList() {
     if (chartOnly) expand("chart")
     setView("table")
-    requestAnimationFrame(() => rankStart.current?.focus())
+    requestAnimationFrame(() => {
+      const row = active && document.getElementById("inspect-" + active.address)
+      if (row?.getClientRects().length) row.focus()
+      else rankStart.current?.focus()
+    })
   }
   const { rows, hidden, clear } = comparison
   const hasRows = !!board?.rows.length

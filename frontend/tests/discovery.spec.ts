@@ -547,6 +547,21 @@ test("system changes, shared tokens and restoration", async ({ page }) => {
   await expect(page.getByRole("dialog")).toContainText("Quasar")
   await page.keyboard.press("Escape")
   await expect(anchor).toBeFocused()
+  const selected = anchor.locator("xpath=ancestor::tr")
+  await expect(selected.locator('[data-metric="change"]')).toHaveText("+172,951.03")
+  await expect(table(page).getByRole("columnheader", { name: /PnL/ })).toHaveAttribute(
+    "aria-sort",
+    "descending"
+  )
+  await button(page, "Chart").press("Enter")
+  const chart = page.getByRole("region", { name: "Rank profile" })
+  await expect(chart.getByRole("combobox", { name: "Inspect chart trader" })).toContainText(
+    "Quasar"
+  )
+  await expect(chart).toContainText("+172,951.03 USDC")
+  await chart.getByRole("button", { name: "Back to rankings" }).press("Enter")
+  await expect(anchor).toBeFocused()
+  await reflow(page)
   await constrained.evaluate((node) => (node as Element).remove())
   await expect(button(page, "Chart")).toBeHidden()
   await expect(anchor).toBeFocused()
@@ -556,6 +571,24 @@ test("system changes, shared tokens and restoration", async ({ page }) => {
   await expect.poll(fit).toBeGreaterThanOrEqual(8)
   const rank = table(page).locator("tbody tr").first()
   const original = await rank.evaluate((row) => getComputedStyle(row).fontSize)
+  await expect(rank).toHaveCSS("height", "54px")
+  const nested = await rank.evaluateHandle((row) => {
+    const inner = document.createElement("table")
+    const field = inner.insertRow().insertCell()
+    field.textContent = "One line"
+    row.querySelector("td:nth-child(3)")!.append(inner)
+    return inner
+  })
+  const line = () => nested.evaluate((inner) => inner.rows[0].cells[0].offsetHeight)
+  const plain = await line()
+  expect(plain).toBeLessThan(30)
+  const spacing = await page.addStyleTag({ content: ":root { --dense-row-height:58px }" })
+  const neighbor = table(page).locator("tbody > tr").filter({ hasText: "Quasar" })
+  await expect(neighbor).toHaveCSS("height", "58px")
+  expect(await line()).toBe(plain)
+  await spacing.evaluate((node) => (node as Element).remove())
+  await nested.evaluate((inner) => inner.remove())
+  await expect(neighbor).toHaveCSS("height", "54px")
   await expect(rank).toHaveCSS("height", "54px")
   await button(page, "Collapse navigation").click()
   await expect(button(page, "Expand navigation")).toBeFocused()
@@ -789,6 +822,11 @@ for (const width of [375, 720, 1440]) {
 test.describe("touch and narrow layouts", () => {
   test.use({ hasTouch: true, viewport: { width: 375, height: 812 } })
   test("refresh cannot redirect an open inspection to another wallet", async ({ page }) => {
+    let chartFailures = 0
+    await page.route("**/assets/rank-chart-*.js", (r) => {
+      chartFailures++
+      return r.abort()
+    })
     const load = page.waitForResponse(board)
     await page.goto("/")
     const original = await (await load).json()
@@ -866,6 +904,20 @@ test.describe("touch and narrow layouts", () => {
     await expect(dialog).toContainText("Stale evidence")
     await page.keyboard.press("Escape")
     await expect(first).toBeFocused()
+    const exact = await first
+      .locator("xpath=ancestor::tr")
+      .locator('[data-metric="change"]')
+      .innerText()
+    await button(page, "Chart").tap()
+    await expect(page.getByText(/Chart unavailable/)).toBeVisible()
+    expect(chartFailures).toBe(1)
+    await button(page, "View exact rankings").tap()
+    await expect(first).toBeFocused()
+    await first.press("Enter")
+    await expect(dialog).toContainText(exact)
+    await expect(dialog).toContainText("USDC")
+    await expect(dialog).toContainText("Stale evidence")
+    await expect(button(page, "Try in Builder")).toHaveCount(0)
   })
   test("touch, close, full address, denied copy and comparison limit", async ({ page }, info) => {
     const reads: string[] = []

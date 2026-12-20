@@ -35,15 +35,17 @@ function Table({
         data-spacing={spacing}
         className={cn(
           "w-full caption-bottom text-sm",
-          records && "[&_tr]:h-target",
-          records && spacing !== "standard" && "pointer-fine:@min-[18rem]/density:[&_tr]:h-record",
-          density === "rankings" && "[&_tbody_td]:h-row",
+          records && "[&>:is(thead,tbody,tfoot)>tr]:h-target",
+          records &&
+            spacing !== "standard" &&
+            "pointer-fine:@min-[18rem]/density:[&>:is(thead,tbody,tfoot)>tr]:h-record",
+          density === "rankings" && "[&>tbody>tr>td]:h-row",
           density === "rankings" &&
             spacing === "auto" &&
-            "[@media(height<50rem)_and_(pointer:fine)]:@min-[36rem]/density:[&_tbody_td]:h-dense-row",
+            "[@media(height<50rem)_and_(pointer:fine)]:@min-[36rem]/density:[&>tbody>tr>td]:h-dense-row",
           density === "rankings" &&
             spacing === "compact" &&
-            "pointer-fine:@min-[36rem]/density:[&_tbody_td]:h-dense-row",
+            "pointer-fine:@min-[36rem]/density:[&>tbody>tr>td]:h-dense-row",
           className
         )}
         {...props}
@@ -53,7 +55,13 @@ function Table({
 }
 
 function TableHeader({ className, ...props }: React.ComponentProps<"thead">) {
-  return <thead data-slot="table-header" className={cn("[&_tr]:border-b", className)} {...props} />
+  return (
+    <thead
+      data-slot="table-header"
+      className={cn("[&>:is(thead,tbody,tfoot)>tr]:border-b", className)}
+      {...props}
+    />
+  )
 }
 
 function TableBody({ className, ...props }: React.ComponentProps<"tbody">) {
