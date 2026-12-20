@@ -789,7 +789,48 @@ for (const width of [375, 720, 1440]) {
 test.describe("touch and narrow layouts", () => {
   test.use({ hasTouch: true, viewport: { width: 375, height: 812 } })
   test("refresh cannot redirect an open inspection to another wallet", async ({ page }) => {
+    const load = page.waitForResponse(board)
     await page.goto("/")
+    const original = await (await load).json()
+    const changed = structuredClone(original)
+    changed.observed_at = "2026-12-13T14:33:15.001002+00:00"
+    changed.stale = true
+    const [firstRow, second, third] = changed.rows
+    changed.rows[1] = { ...third, rank: second.rank, pnl: second.pnl }
+    changed.rows[2] = { ...second, rank: third.rank, pnl: third.pnl }
+    firstRow.pnl = "-123456789.12345678"
+    const reordered = Promise.withResolvers<void>()
+    await page.route(
+      board,
+      async (r) => {
+        await reordered.promise
+        return r.fulfill({ json: changed })
+      },
+      { times: 1 }
+    )
+    await button(page, "Refresh rankings").tap()
+    await button(page, "Inspect Northstar").tap()
+    const details = page.getByRole("dialog")
+    const next = button(page, "Next trader")
+    await expect(details.locator("code")).toHaveText(firstRow.address)
+    await next.focus()
+    const rect = (await next.boundingBox())!
+    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2)
+    await page.mouse.down()
+    reordered.resolve()
+    try {
+      await expect(details).toContainText("−123,456,789.12345678")
+      await expect(details).toContainText("Stale evidence")
+      await expect(button(page, "Try in Builder")).toHaveCount(0)
+    } finally {
+      await page.mouse.up()
+    }
+    await expect(next).toBeFocused()
+    await expect(details.locator("code")).toHaveText(firstRow.address)
+    await next.press("Enter")
+    await expect(details.locator("code")).toHaveText(third.address)
+    await page.keyboard.press("Escape")
+    await expect(button(page, "Inspect Quasar")).toBeFocused()
     await expect(table(page)).toBeVisible()
     const release = Promise.withResolvers<void>()
     await page.route(
@@ -859,6 +900,17 @@ test.describe("touch and narrow layouts", () => {
       await expect(dialog.locator("code")).toHaveText(row.address)
       await expect(dialog).toContainText(`${index + 1} of ${source.rows.length} on this page`)
     }
+    const writes: string[] = []
+    page.on("request", (r) => {
+      if (r.method() !== "GET" && !r.url().endsWith("/api/entry-example")) writes.push(r.url())
+    })
+    await page.route("**/api/entry-example", (r) => r.continue())
+    await button(page, "Try in Builder").tap()
+    await expect(page.getByRole("article")).toContainText(source.rows[2].address)
+    await expect(page.getByRole("article")).not.toContainText(source.rows[1].address)
+    await page.getByLabel("Draft name").fill("Keep my pending draft")
+    await button(page, "Back to Discovery").click()
+    await expect(dialog.locator("code")).toHaveText(source.rows[2].address)
     await previous.press("Enter")
     await expect(dialog.locator("code")).toHaveText(source.rows[1].address)
     await page.goBack()
@@ -896,6 +948,11 @@ test.describe("touch and narrow layouts", () => {
     await expect(dialog.getByRole("status").filter({ hasText: "Copy unavailable" })).toContainText(
       "Select the full address"
     )
+    await button(page, "Close").tap()
+    await button(page, "Workspace menu · Discovery").tap()
+    await button(page, "Builder").tap()
+    await expect(page.getByLabel("Draft name")).toHaveValue("Keep my pending draft")
+    expect(writes).toEqual([])
   })
   test("extreme decimals, fractional clock, 320 reflow and doubled text", async ({
     page,

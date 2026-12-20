@@ -1,4 +1,3 @@
-import { useWorkspaceReturn } from "@/platform/workspace/query"
 import { Alert } from "@/components/ui/alert"
 import { Component, type ReactNode, lazy, Suspense, useState, useRef, useLayoutEffect } from "react"
 import { useVisits } from "./visits"
@@ -7,7 +6,11 @@ import { Navigation } from "@/workspace/navigation"
 import { Workspace } from "@/workspace/shell"
 import { ReadFailure } from "@/components/controls"
 import { Skeleton } from "@/components/ui/skeleton"
-import { usePreferences, useTabAppearance } from "@/platform/preferences/settings"
+import {
+  usePreferences,
+  useTabAppearance,
+  useWorkspaceReturn,
+} from "@/platform/preferences/settings"
 import { useLocation } from "@/platform/navigation/location"
 import { Discovery } from "@/features/discovery"
 import type { Target } from "@/domain/target"
@@ -75,8 +78,6 @@ export function App() {
     independent,
     discovery: discovering,
   } = active
-  const restoring = useWorkspaceReturn(building || wallets)
-  const shield = restoring.state !== "ready"
   const key: string = entry.state.visit
   const { current, next, saveDirectory, previousVisit } = useVisits(
     route,
@@ -86,6 +87,9 @@ export function App() {
   const { run, target } = current
   const origin = destinations.find((d) => d.id === previousVisit?.route && d.id !== route)?.label
   const [visited, setVisited] = useState(active)
+  // A review can outlive its destination. Back may reopen it during a reconnect.
+  const restoring = useWorkspaceReturn(visited.builder || visited.wallets)
+  const shield = restoring.state !== "ready"
   if (!visited[route]) setVisited({ ...visited, [route]: true })
   useLayoutEffect(() => {
     document.title = (destinations.find((d) => d.id === route)?.label ?? "Workspace") + " · PolySia"
