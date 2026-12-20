@@ -875,6 +875,7 @@ test("position continuation keeps the selected watch, page and focus through Bui
   let attempts = 0
   let missing = false
   let expired = false
+  let refresh: Promise<void> | undefined
   await page.route("**/api/watched", (r) => r.fulfill({ json: { wallets: [watch] } }))
   await page.route("**/api/watch-view?*", (r) =>
     r.fulfill({
@@ -885,11 +886,12 @@ test("position continuation keeps the selected watch, page and focus through Bui
       },
     })
   )
-  await page.route("**/api/watch-positions?*", (r) => {
+  await page.route("**/api/watch-positions?*", async (r) => {
     const query = new URL(r.request().url()).searchParams
     expect(query.get("id")).toBe(watch.id)
     expect(query.get("cursor")).toBe("page-two")
     if (expired) return r.abort()
+    if (refresh) await refresh
     const fault = faults[attempts++]
     return r.fulfill({ json: { ...second, ...(missing ? { items: [] } : fault) } })
   })
@@ -910,6 +912,7 @@ test("position continuation keeps the selected watch, page and focus through Bui
     })
   )
   await page.setViewportSize({ width: 1280, height: 720 })
+  await page.clock.install()
   await page.goto("/?tool=wallets")
   await page.getByText(watch.label, { exact: true }).click()
   await button(page, "Next positions").press("Enter")
@@ -925,17 +928,29 @@ test("position continuation keeps the selected watch, page and focus through Bui
   const inspect = button(page, "Inspect market rules")
   await expect(page.getByText("Token 76", { exact: true })).toBeVisible()
   await expect(button(page, "Next positions")).toBeDisabled()
-  await inspect.press("Enter")
-  await button(page, "Use this market").click()
-  await button(page, "Back to Wallets").click()
+  const other = button(page, "Watch another wallet")
+  async function returnToPositions(interact = false) {
+    await inspect.press("Enter")
+    await button(page, "Use this market").click()
+    const reply = Promise.withResolvers<void>()
+    refresh = reply.promise
+    await button(page, "Back to Wallets").click()
+    await expect(page.getByText("Reading positions…")).toBeVisible()
+    await page.clock.fastForward(5000)
+    if (interact) await other.press("Escape")
+    reply.resolve()
+    await expect(page.getByText("Reading positions…")).toHaveCount(0)
+    refresh = undefined
+  }
+  await returnToPositions()
   await expect(inspect).toBeFocused()
   await expect(page.getByText("Token 76", { exact: true })).toBeVisible()
   expect(page.url()).not.toContain("page-two")
+  await returnToPositions(true)
+  await expect(other).toBeFocused()
   await page.setViewportSize({ width: 390, height: 844 })
-  await inspect.click()
-  await button(page, "Use this market").click()
   missing = true
-  await button(page, "Back to Wallets").click()
+  await returnToPositions()
   await expect(page.getByText(/previous position could not be verified/)).toBeFocused()
   await expect(inspect).toHaveCount(0)
   await button(page, "Previous positions").click()
