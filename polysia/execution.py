@@ -361,21 +361,46 @@ class DeferredSale(Withheld):
     """Verified source change without an executable order. No reservation or future authority."""
 
 
-def reduction_history(db,wallet,opening,event,prior):
-    history = []
+class SaleHistory:
+    """One opening's contiguous source reductions, including deferred observations."""
+
+    def __init__(self):
+        self.ids = set()
+        self.fragments = set()
+        self.last = self.initial = self.remaining = None
+
+    def add(self, event, acquired):
+        fragments = policy.fragment_ids(event)
+        require(event["id"] not in self.ids and self.fragments.isdisjoint(fragments), "Source fill already claimed")
+        require(event.get("contiguous") and event.get("before_shares")
+                and (self.last is None or self.last < event["source_ms"]), "Unknown or discontinuous leader inventory")
+        before = D(event["before_shares"])
+        try:
+            sold = policy.source_terms(event)[0]
+            # Consecutive fractions telescope. Preserve the exact opening and
+            # residual quantities, then round the cumulative target only once.
+            prior = [] if self.initial is None else [(self.initial - self.remaining, self.initial)]
+            target = policy.reduction_target(acquired, [*prior, (sold, before)], pricing.CENT)
+        except ValueError as exc:
+            raise Withheld(str(exc)) from exc
+        self.ids.add(event["id"])
+        self.fragments.update(fragments)
+        self.initial = self.initial or before
+        self.remaining = before - sold
+        self.last = event.get("source_until_ms", event["source_ms"])
+        return target
+
+
+def reduction_history(db, wallet, opening, event, prior, acquired):
+    history = SaleHistory()
     for signal, in db.execute("""SELECT CASE WHEN e.evidence->>'kind'='leader_sale' THEN e.evidence->'signal'
            ELSE i.approved->'venue'->'signal' END FROM execution_events e
            JOIN execution_intents i ON i.id=e.intent WHERE e.wallet=%s AND
            ((e.intent=%s AND e.evidence->>'kind'='leader_sale') OR
             (i.approved->>'opening'=%s AND e.evidence->>'kind'='approved' AND i.id<>%s))
            ORDER BY e.seq""",(wallet,opening,opening,prior["order"]["id"] if prior else opening)):
-        require(not policy.same_action(signal,event),"Source fill already claimed")
-        history.append(signal)
-    history.append(event)
-    require(all(e.get("contiguous") and e.get("before_shares") for e in history)
-            and all(a.get("source_until_ms",a["source_ms"])<b["source_ms"]
-                    for a,b in zip(history,history[1:])),"Unknown or discontinuous leader inventory")
-    return history
+        history.add(signal, acquired)
+    return history.add(event, acquired)
 
 
 def reduction_basis(lot, event, book, latest, prior_trigger):
@@ -405,6 +430,29 @@ def reduction_basis(lot, event, book, latest, prior_trigger):
     return trigger, trigger_bid, copied
 
 
+def reduction_cost(lot, event, book, venue, prior_trigger, target, prior=None):
+    """Apply the same execution floor, minimums and proportional target at each admission."""
+    trigger, trigger_bid, copied = reduction_basis(lot, event, book, venue.latest_ms, prior_trigger)
+    rules = lot.approval["terms"].get("rules", {})
+    bid = D(book["bid"])
+    size = lot.remaining
+    if not trigger and rules.get("fraction_sold"):
+        size = min(size, target() - lot.sold)
+    limit,issue = pricing.executable_price(dict(event,side="SELL",received_ms=venue.latest_ms),book,
+                                           one_sided=True,rules=rules,trigger_bid=trigger_bid,copied=copied)
+    if not trigger and rules.get("fraction_sold") and (issue or size<D(book["minimum"])
+            or bid<limit or size*limit<D(venue.cash_min)):
+        raise DeferredSale(issue or "Price, precision or minimum leaves an unsold remainder")
+    require(not issue,str(issue))
+    if prior:
+        limit = max(limit,D(prior["order"]["limit"]))
+    require(bid>=limit and size>=D(book["minimum"]) and size*limit>=D(venue.cash_min)
+            and size==size.quantize(pricing.CENT),"Price, precision or minimum leaves an unsold remainder")
+    size = size.quantize(pricing.CENT)
+    charge = maximum_fee(size, limit, D(venue.fee_rate), True)
+    return size, limit, charge, trigger, trigger_bid
+
+
 def reduction(db,subject,grant,draft_id,opening,venue,private,event,book,others,fills,prior,identity,revision,owner,lots):
     """Only proven settled inventory may leave an attributed opening. Never replenish entry capacity."""
     funds,positions,_,snapshot = private
@@ -421,31 +469,11 @@ def reduction(db,subject,grant,draft_id,opening,venue,private,event,book,others,
         ON e.intent=i.id AND e.evidence->>'kind'='approved'
         WHERE i.wallet=%s AND approved->>'opening'=%s AND approved->>'protective'='true'
         ORDER BY e.seq LIMIT 1""",(subject.wallet,opening)).fetchone()
-    trigger, trigger_bid, copied = reduction_basis(lot, event, book, venue.latest_ms,
-                                                    prior_trigger[0] if prior_trigger else None)
-    rules = draft.get("rules", {})
-    residual, acquired, reduced = lot.remaining, lot.purchased, lot.sold
-    bid = D(book["bid"])
-    size = residual
-    if not trigger and rules.get("fraction_sold"):
-        history = reduction_history(db,subject.wallet,opening,event,prior)
-        try:
-            target = policy.reduction_target(acquired,[(policy.source_terms(e)[0],D(e["before_shares"])) for e in history],pricing.CENT)
-        except ValueError as exc:
-            raise Withheld(str(exc)) from exc
-        size = min(residual,target-reduced)
-    limit,issue = pricing.executable_price(dict(event,side="SELL",received_ms=venue.latest_ms),book,
-                                           one_sided=True,rules=rules,trigger_bid=trigger_bid,copied=copied)
-    if not trigger and rules.get("fraction_sold") and (issue or size<D(book["minimum"])
-            or bid<limit or size*limit<D(venue.cash_min)):
-        raise DeferredSale(issue or "Price, precision or minimum leaves an unsold remainder")
-    require(not issue,str(issue))
-    if prior:
-        limit = max(limit,D(prior["order"]["limit"]))
-    require(bid>=limit and size>=D(book["minimum"]) and size*limit>=D(venue.cash_min)
-            and size==size.quantize(pricing.CENT),"Price, precision or minimum leaves an unsold remainder")
-    size = size.quantize(pricing.CENT)
-    charge = maximum_fee(size, limit, D(venue.fee_rate), True)
+    def target():
+        return reduction_history(db, subject.wallet, opening, event, prior, lot.purchased)
+
+    size, limit, charge, trigger, trigger_bid = reduction_cost(
+        lot, event, book, venue, prior_trigger[0] if prior_trigger else None, target, prior)
     check_limits(grant, True, size, charge, used=None, traded=turnover(others, fills),
                  fees=sum((D(row[-1]["max_fee"]) for row in others), D(0)))
     order = dict(id=prior["order"]["id"] if prior else identity or str(uuid4()),asset=asset,side="SELL",
@@ -458,7 +486,7 @@ def reduction(db,subject,grant,draft_id,opening,venue,private,event,book,others,
                 cash=funds.source.cash,account_version=snapshot.revision,reflected="0",
                 external_reserve=funds.source.reserved,grant_revision=owner.operation,window=None,
                 opening=opening,position_id=opening,position_before=lot.basis(),protective=bool(trigger),trigger_bid=trigger_bid,exit_reason=trigger or "later leader sale",
-                owned=stamp(residual))
+                owned=stamp(lot.remaining))
 
 
 def turnover(entries,fills):
@@ -589,7 +617,8 @@ def entry_cost(grant, draft, venue, others, fills, lots, uncommitted, used, prio
     issue = policy.capacity_issue(rules,event["condition"],asset,debit,len(run),exposure,spent=spent)
     issue = issue or policy.protection_issue(rules,debit,size,D(book["tick"]))
     require(not issue,issue)
-    return size, limit, debit, charge
+    window, _ = policy.entry_window(rules, event, venue.earliest_ms, venue.latest_ms)
+    return size, limit, debit, charge, window
 
 
 def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identity=None, opening=None):
@@ -623,11 +652,10 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
         return reduction(db,subject,grant,draft_id,opening,venue,private,event,book,others,fills,prior,identity,revision,owner,lots)
     require(grant.strategies.get(draft_id)==digest and event["leader"]==draft["address"]
             and event["side"]=="BUY", "Strategy or source identity changed")
-    rules = draft.get("rules",{})
     used = sum((commitment(i,r,fills) for i,_,_,r,_ in others),D(0))
     included = reflected(private,others,fills)
     uncommitted = D(funds.available)-(used-included)
-    size, limit, debit, charge = entry_cost(grant, draft, venue, others, fills, lots, uncommitted, used, prior)
+    size, limit, debit, charge, window = entry_cost(grant, draft, venue, others, fills, lots, uncommitted, used, prior)
     active = [(key,lot) for key,lot in lots.items() if lot.asset==asset and lot.approval["draft"]==draft_id
               and (lot.remaining or lot.pending)]
     require(len(active)<=1,"Ambiguous active inventory")
@@ -648,7 +676,7 @@ def calculate(db, peer, subject, draft_id, venue, private, *, prior=None, identi
                 reserve=stamp(debit),max_fee=stamp(charge),currency="pUSD",available=stamp(uncommitted),
                 cash=funds.source.cash,account_version=snapshot.revision,reflected=stamp(included),
                 external_reserve=funds.source.reserved,grant_revision=owner.operation,
-                window=policy.entry_window(rules,event,venue.earliest_ms,venue.latest_ms)[0])
+                window=window)
 
 
 def approval_stamp(lifetime, approval):

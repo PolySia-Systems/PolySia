@@ -76,6 +76,18 @@ def authority_variants(ledger, reply):
         else:
             dispatch["at"] = min(approval["venue"]["expires_ms"], policy["expires_ms"]) + (field == "expired")
         yield field, data, None if field == "boundary" else "dispatch evidence"
+    # Keep route and mandate valid across the signal's inclusive lifetime.
+    # Installed examples use the default age. The portable draft has a tighter one.
+    for offset in (0, 1):
+        data, events, policy, approval, dispatch = variant()
+        venue = approval["venue"]
+        age = approval["terms"].get("rules", {}).get("age_seconds", 30)
+        boundary = venue["signal"]["source_ms"] + age * 1000
+        venue["expires_ms"] = max(venue["expires_ms"], boundary + 2)
+        approved = next(r["evidence"] for r in events if r["intent"] == key and r["evidence"]["kind"] == "approved")
+        approved["review"] = execution.approval_stamp(approval["subject"]["lifetime"], approval)
+        dispatch["at"] = boundary + offset
+        yield "dispatch age +" + str(offset), data, "signal expired before dispatch" if offset else None
     for field in ("foreign actor", "host stop", "empty reference", "stop limit", "provision"):
         data, events, _, _, _ = variant()
         last = next(r for r in reversed(events) if r["evidence"]["kind"] == "control")
@@ -178,6 +190,9 @@ class StoppedSource(TestCase):
         lifetime, grant, mandate, key, draft, route = (str(uuid4()) for _ in range(6))
         terms = dict(id=draft, revision=1, name="Test", address=peer.wallet,
                      budget_usd="3.00", entry_usd="2.02", policy="hold_to_resolution")
+        from tests.test_strategy_policy import RULE
+        from polysia.research import CopyRules
+        terms["rules"] = CopyRules.model_validate(dict(RULE, age_seconds=1)).model_dump(exclude_unset=True)
         digest = terms_id(terms)
         policy = dict(wallet=peer.wallet, session=peer.session, signer=peer.signer, environment="isolated",
                       network="Polygon", reference=mandate, generation=1, route=route, expires_ms=10000,
@@ -224,11 +239,79 @@ class StoppedSource(TestCase):
                      authoritative=True, fills=[dict(trade="t")])
         source = dict(accounts=[account], events=events, intents=[claim])
         _, settled, _ = next(receipt_variants(source, reply))
+        temporal = set()
         for case, ledger, error in (*receipt_variants(source, reply), *authority_variants(settled, reply)):
             with self.subTest(case=case):
+                rows = ledger["events"]
                 with self.assertRaisesRegex(ValueError, error) if error else nullcontext():
-                    execution_recovery.verify_account(ledger["accounts"][0], ledger["events"], {key:ledger["intents"][0]},
+                    execution_recovery.verify_account(ledger["accounts"][0], rows, {key:ledger["intents"][0]},
                                                       {(draft,1):digest}, grants, 0)
+                for row in rows:
+                    request = row["evidence"].get("request", {})
+                    if request.get("maximum") in ("2.019999", "2.020000"):
+                        approved = next(r["seq"] for r in rows if r["evidence"]["kind"] == "approved")
+                        dispatched = next(r["seq"] for r in rows if r["evidence"]["kind"] == "dispatch")
+                        when = "prior" if row["seq"] < approved else "later" if row["seq"] > dispatched else "queued"
+                        temporal.add((when, request["maximum"], error is None))
+        self.assertEqual(temporal, {("prior", "2.019999", False), ("prior", "2.020000", True),
+                                    ("later", "2.019999", True)})
+        self.check_fractional_exit(settled, key, grants, draft)
+
+    def check_fractional_exit(self, ledger, key, grants, draft):
+        # The same two owned units and the same two sold by the leader can
+        # authorize a different quantity when the leader's opening differs.
+        from tests.test_strategy_policy import RULE
+        data = deepcopy(ledger)
+        account, = data["accounts"]
+        policy = account["policy"]
+        policy.update(actions=["increase", "reduce", "reconcile"], fees="1", turnover="10", per_order="3")
+        buy, = data["intents"]
+        a = buy["approved"]
+        a["terms"].update(policy="exit_on_later_sale", rules=dict(RULE, fraction_sold=True))
+        digest = policy["strategies"][draft] = a["terms_id"] = terms_id(a["terms"])
+        events = data["events"]
+        events[1]["evidence"]["review"] = execution.approval_stamp(account["lifetime"], a)
+        stop = next(r for r in events if r["evidence"].get("request", {}).get("action") == "stop")
+        events.remove(stop)
+        identity = str(uuid4())
+        signal = dict(a["venue"]["signal"], id="exit", side="SELL", shares="2", price="0.49",
+                      source_ms=200, received_ms=201, contiguous=True, before_shares="2")
+        book = dict(a["order"]["book"], source_ms=202, received_ms=203)
+        route = dict(a["venue"]["restriction"], observed_ms=204)
+        sell = dict(a, opening=key, owned="2", source_action="exit", reserve="0", max_fee="0.010000",
+                    control=2, protective=False, trigger_bid=None, exit_reason="later leader sale",
+                    position_before=dict(acquired="2", cost="1.010000", remaining="2"),
+                    venue=dict(a["venue"], cash_min="0", signal=signal, book=book, earliest_ms=205, latest_ms=206, restriction=route),
+                    order=dict(a["order"], id=identity, side="SELL", size="2.00", limit="0.49", book=book))
+        exit_row = dict(buy, id=identity, approved=sell, source_action="exit")
+        native = dict(kind="native", cancelled=True, result=dict(status="CANCELED",
+                      events=["OrderSubmitted","OrderCanceled"], fills=[]))
+        approved = dict(kind="approved", control=2)
+        dispatch = dict(kind="dispatch", route_check=route, earliest=205, at=206, generation=1, quantity="2", price="0.49")
+        order = dict(kind="order", terminal=True, cumulative="0", venue_order=str(uuid4()))
+        for entry in (approved, dispatch, native, order):
+            suffix = str(uuid4()) if entry is order else identity
+            events.append(dict(intent=identity, wallet=account["wallet"], reference=entry["kind"]+":"+suffix, evidence=entry))
+        events.append(stop)
+        # Exercise the disputed size with both zero execution and actual settlement.
+        for filled in (False, True):
+            if filled:
+                venue = order["venue_order"]
+                trade = dict(trade_id="exit", size="2", price="0.49", fee="0.009996")
+                native.update(cancelled=False, result=dict(status="FILLED", events=["OrderSubmitted","OrderFilled"], fills=[trade]))
+                order["cumulative"] = "2"
+                for kind in ("fill", "settled"):
+                    entry = dict(kind=kind, trade="exit", side="SELL", venue_order=venue, quantity="2",
+                                 price="0.49", fee="0.009996", cost="0.970004")
+                    events.insert(-2, dict(events[-2], reference=kind+":"+venue+":exit", evidence=entry))
+            for seq, row in enumerate(events, 1):
+                row["seq"] = seq
+            for before in ("2", "4", "2"):
+                signal["before_shares"] = before
+                approved["review"] = execution.approval_stamp(account["lifetime"], sell)
+                with self.subTest(before=before, filled=filled):
+                    with self.assertRaisesRegex(ValueError, "reduction quantity") if before == "4" else nullcontext():
+                        execution_recovery.verify_account(account, events, {key:buy, identity:exit_row}, {(draft,1):digest}, grants, 0)
 
     def test_partial_terminal_dispute_and_void_preserve_trade_ownership(self):
         order = dict(side="BUY", size="4.00", limit="0.50", book=dict(tick="0.01"))

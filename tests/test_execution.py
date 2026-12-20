@@ -502,7 +502,7 @@ class Execution(TestCase):
         self.assertEqual(p.admissions,[key,quote.operation])
         self.verify_stopped(p, s)
 
-    def verify_stopped(self, p, s):
+    def verify_stopped(self, p, s, *, fractional=None):
         from polysia import execution_recovery
         with connect() as db:
             owner = access.selected(p, db, s)
@@ -510,7 +510,19 @@ class Execution(TestCase):
         with connect() as db:
             ledger = execution_recovery.ledger(db)
             subset = {name:[r for r in rows if r["wallet"] == s.wallet] for name, rows in ledger.items()}
-            execution_recovery.verify(db, subset, s.lifetime, 0, {owner.operation:(p.actor, revoked.model_dump())})
+            grants = {owner.operation:(p.actor, revoked.model_dump())}
+            if fractional:
+                # A sale of ten out of 120 would permit 1.00, not the recorded 1.20.
+                a = next(r["approved"] for r in subset["intents"] if r["id"] == fractional)
+                receipt = next(r["evidence"] for r in subset["events"] if r["intent"] == fractional)
+                original = receipt["review"]
+                a["venue"]["signal"]["before_shares"] = "120"
+                receipt["review"] = run.approval_stamp(s.lifetime, a)
+                with self.assertRaisesRegex(ValueError, "reduction quantity"):
+                    execution_recovery.verify(db, subset, s.lifetime, 0, grants)
+                a["venue"]["signal"]["before_shares"] = "100"
+                receipt["review"] = original
+            execution_recovery.verify(db, subset, s.lifetime, 0, grants)
 
     def portfolio(self, *, repeat=True, proportional=True, exposure=None, maximum="30.00"):
         draft = save_draft(dict(id=ref(),revision=0,name="Attributed buys",address=self.leader,
@@ -721,6 +733,8 @@ print(json.dumps([report.model_dump(),quote.model_dump()]))
                 else:
                     self.assertEqual(D(p.owned),9)
                     self.assertEqual(len(p.admissions),3)
+                run.control(p, s, ref(), 1, "stop")
+                self.verify_stopped(p, s, fractional=small.operation if minimum == "1" else None)
 
     def test_sibling_positions_share_a_token_but_never_each_others_inventory(self):
         def strategy(name):

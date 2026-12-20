@@ -96,6 +96,7 @@ def verify_admissions(events, intents, grant):
     proceeds to turnover and reduce open units, never the cumulative BUY spend.
     """
     active, terminal, disputed, triggers = {}, set(), set(), {}
+    sales, targets = defaultdict(orders.SaleHistory), {}
     fills, sold = defaultdict(dict), defaultdict(D)
     closed_fees = closed_turnover = D(0)
     for row in events:
@@ -111,6 +112,16 @@ def verify_admissions(events, intents, grant):
         order = a["order"]
         sale = order["side"] == "SELL"
         reserve, charge = D(a["reserve"]), D(a["max_fee"])
+        if kind == "leader_sale":
+            # Deferred sales consume leader inventory without authorizing an order.
+            lot = orders.inventory_by_opening(active.values(), fills)[key]
+            signal = entry["signal"]
+            require(a["terms"].get("rules", {}).get("fraction_sold") and signal["side"] == "SELL"
+                    and signal["leader"] == a["terms"]["address"] and signal["asset"] == order["asset"]
+                    and orders.outcome_key(signal) == orders.outcome_key(a["venue"]["signal"])
+                    and signal["source_ms"] > lot.last_source, "Unverified deferred sale")
+            sales[key].add(signal, lot.purchased)
+            continue
         if kind in ("approved", "dispatch"):
             others = [r for i, r in active.items() if i != key]
             lots = orders.inventory_by_opening(others, fills)
@@ -118,32 +129,38 @@ def verify_admissions(events, intents, grant):
                 lot.sold += sold[opening]
                 lot.reducing |= bool(sold[opening])
             venue = orders.Venue.model_validate(a["venue"])
+            if kind == "dispatch":
+                # The receiver waits after approval. Recheck the recorded clock
+                # against the same source, book, policy and grant at handoff.
+                venue = venue.model_copy(update={"earliest_ms":entry["earliest"], "latest_ms":entry["at"]})
             if sale:
                 size = D(order["size"])
                 lot = lots.get(a["opening"])
                 require(lot and not any(l.pending for l in lots.values() if l.asset == order["asset"])
                         and 0 < size <= lot.remaining and a["position_before"] == lot.basis()
                         and D(a["owned"]) == lot.remaining and not reserve, "Unverified reduction inventory")
-                trigger, bid, copied = orders.reduction_basis(lot, a["venue"]["signal"], order["book"],
-                    venue.latest_ms, triggers.get(a["opening"]))
+                def target():
+                    if kind == "approved":
+                        targets[key] = sales[a["opening"]].add(a["venue"]["signal"], lot.purchased)
+                    return targets[key]
+
+                quantity, limit, fee, trigger, bid = orders.reduction_cost(
+                    lot, a["venue"]["signal"], order["book"], venue, triggers.get(a["opening"]), target)
+                require((size, D(order["limit"]), charge) == (quantity, limit, fee),
+                        "Unverified reduction quantity, limit or fee")
                 require((a["protective"], a["trigger_bid"], a["exit_reason"]) ==
                         (bool(trigger), bid, trigger or "later leader sale"), "Unverified reduction trigger")
                 if trigger:
                     triggers.setdefault(a["opening"], a)
-                limit, issue = orders.pricing.executable_price(
-                    dict(a["venue"]["signal"], side="SELL", received_ms=venue.latest_ms), order["book"],
-                    one_sided=True, rules=a["terms"].get("rules", {}), trigger_bid=bid, copied=copied)
-                require(not issue and limit == D(order["limit"]), "Unverified reduction limit")
-                require(charge == orders.maximum_fee(size, D(order["limit"]), D(venue.fee_rate), True),
-                        "Unverified reduction fee")
                 orders.check_limits(grant, True, size, charge, used=None,
                     traded=closed_turnover + orders.turnover(others, fills),
                     fees=closed_fees + sum(D(r[-1]["max_fee"]) for r in others))
             else:
                 used = sum((orders.commitment(i, r, fills) for i, _, _, r, _ in others), D(0))
-                size, limit, debit, fee = orders.entry_cost(grant, a["terms"], venue, others, fills, lots,
+                size, limit, debit, fee, window = orders.entry_cost(grant, a["terms"], venue, others, fills, lots,
                     D(a["available"]), used, closed_turnover=closed_turnover, closed_fees=closed_fees)
-                require((D(order["size"]), D(order["limit"]), reserve, charge) == (size, limit, debit, fee),
+                require(a["window"] == window and (D(order["size"]), D(order["limit"]), reserve, charge)
+                        == (size, limit, debit, fee),
                         "Unverified original commitment")
             status = "reserved" if kind == "approved" else "uncertain"
         elif kind in ("fill", "settled", "void", "order", "conflict", "resolution"):
