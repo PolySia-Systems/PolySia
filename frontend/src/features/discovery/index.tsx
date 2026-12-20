@@ -3,7 +3,7 @@ import { SearchWallet } from "./ui/search"
 import { Alert } from "@/components/ui/alert"
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "@/components/ui/empty"
 import { observationTime } from "@/platform/format/time"
-import { lazy, Suspense, useState, useCallback } from "react"
+import { lazy, Suspense, useState, useCallback, useRef } from "react"
 import {
   ArrowLeft,
   ArrowRight,
@@ -33,7 +33,13 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ChoiceMenu, Segments, ReadFailure } from "@/components/controls"
 import { Rankings } from "./ui/rankings"
 import { Comparison, EvidenceSheet, TraderDetails } from "./ui/evidence"
-import { hasVolume, metrics, type Period } from "@/features/discovery/model/markets"
+import {
+  hasVolume,
+  metrics,
+  type Board,
+  type Trader,
+  type Period,
+} from "@/features/discovery/model/markets"
 import { rankingLabel, markets, periods, topics } from "./model/scope"
 import { useRankings } from "./state/use-rankings"
 import { WorkspaceNotice } from "@/workspace/shell"
@@ -49,6 +55,58 @@ const families = {
 const views = { table: "Rankings", chart: "Chart" }
 type View = keyof typeof views
 const RankChart = lazy(() => import("./ui/rank-chart"))
+function InspectionSteps({
+  board,
+  row,
+  step,
+  close,
+}: {
+  board: Board
+  row: Trader
+  step: (next: Trader) => void
+  close: () => void
+}) {
+  const index = board.rows.findIndex((item) => item.address === row.address)
+  const pressed = useRef<Trader | undefined>(undefined)
+  function move(delta: number) {
+    const target = board.rows[index + delta]
+    return (
+      <Button
+        variant="outline"
+        className="flex-1 px-2"
+        disabled={!target}
+        onPointerDown={() => {
+          pressed.current = target
+        }}
+        onPointerCancel={() => {
+          pressed.current = undefined
+        }}
+        onClick={(event) => {
+          if (target && (!event.detail || pressed.current === target)) step(target)
+          pressed.current = undefined
+        }}
+      >
+        {delta < 0 ? "Previous trader" : "Next trader"}
+      </Button>
+    )
+  }
+  return (
+    <div className="grid gap-1">
+      <div className="flex flex-wrap gap-x-3 items-center justify-between">
+        <Button variant="plain" size="plain" onClick={close}>
+          <ArrowLeft aria-hidden /> Back to rankings
+        </Button>
+        <span role="status" className="text-caption text-muted-foreground tabular-nums">
+          {index + 1} of {board.rows.length} on this page
+        </span>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {move(-1)}
+        {move(1)}
+      </div>
+    </div>
+  )
+}
 const boardLayout =
   "grid grid-cols-[minmax(0,2fr)_minmax(21rem,1fr)] items-start gap-(--gap) @max-[68rem]:gap-4 @max-[57rem]:grid-cols-1"
 function Loading() {
@@ -110,6 +168,7 @@ export function Discovery({
     isStale,
     changed,
     inspect,
+    step,
     highlight,
     market,
     sortBy,
@@ -457,6 +516,7 @@ export function Discovery({
                   <SheetTitle>Trader details</SheetTitle>
                   <SheetDescription>{rankingLabel(board)}</SheetDescription>
                 </SheetHeader>
+                {active && <InspectionSteps board={board} row={active} step={step} close={close} />}
                 {active ? (
                   <TraderDetails
                     board={board}

@@ -29,5 +29,11 @@ export function useLocation(onTraverse?: () => void) {
     history.replaceState({ ...history.state, ...update }, "")
     window.dispatchEvent(new Event("locationcommit"))
   }, [])
-  return { entry, push, replace, back: () => history.back() }
+  const pushView = useCallback(
+    (update: Record<string, unknown>) => {
+      push(location.href, { ...history.state, ...update })
+    },
+    [push]
+  )
+  return { entry, push, pushView, replace, back: () => history.back() }
 }

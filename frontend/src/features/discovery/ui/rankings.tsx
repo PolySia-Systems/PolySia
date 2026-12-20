@@ -115,6 +115,7 @@ export function Rankings({ board, selection, active, inspect, sortBy }: Props) {
         header: "Trader",
         cell: ({ row }) => (
           <Button
+            id={"inspect-" + row.original.address}
             variant="plain"
             size="plain"
             className="flex items-center min-h-target w-full justify-start text-start after:absolute after:inset-0"

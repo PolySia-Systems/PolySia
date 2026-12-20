@@ -1,5 +1,5 @@
 import { useLocation } from "@/platform/navigation/location"
-import { useCallback, useMemo, useRef, useState } from "react"
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react"
 import {
   defaultScope,
   marketScope,
@@ -42,12 +42,29 @@ export function useRankingPage(
   restoreComparison: boolean
 ) {
   const [panel, setPanel] = useState<"trader" | "compare" | null>(null)
-  const close = useCallback(() => setPanel(null), [setPanel])
-  const { entry, push, replace, back } = useLocation(close)
+  const dismiss = useCallback(() => setPanel(null), [])
+  const { entry, push, pushView, replace, back } = useLocation(dismiss)
   const focus: string = entry.state?.inspected ?? ""
   const opener = useRef<HTMLButtonElement | null>(null)
   const rankStart = useRef<HTMLHeadingElement>(null)
   const visit = visible ? entry.state.visit : undefined
+  const inspecting = visible && entry.state.traderVisit === visit
+  const last = useRef<{ visit: string; address: string } | null>(null)
+  useLayoutEffect(() => {
+    if (inspecting) {
+      last.current = { visit, address: focus }
+      setPanel("trader")
+    } else if (last.current) {
+      const previous = last.current
+      last.current = null
+      if (previous.visit === visit && focus !== previous.address)
+        replace({ inspected: previous.address })
+    }
+  }, [inspecting, visit, focus, replace])
+  const close = () => {
+    if (inspecting) back()
+    else dismiss()
+  }
   const [presented, present] = useState(visit)
   if (presented !== visit) {
     present(visit)
@@ -62,7 +79,7 @@ export function useRankingPage(
     const scope = search(filters)
     function navigate(next: Page, trail: string[] = [], backTo?: "previousPage") {
       push("?" + search(next), { trail, backTo })
-      close()
+      dismiss()
       if (cursor || next.cursor) rankStart.current?.focus()
     }
     function adjust(update: Partial<Scope>) {
@@ -80,7 +97,7 @@ export function useRankingPage(
       changed: scope !== search(initial) || Boolean(cursor),
       reset: () => navigate(initial),
     }
-  }, [savedPeriod, entry.search, push, close])
+  }, [savedPeriod, entry.search, push, dismiss])
 
   const highlight = useCallback(
     (row: Trader) => {
@@ -90,13 +107,12 @@ export function useRankingPage(
   )
   const inspect = useCallback(
     (row: Trader, trigger: HTMLButtonElement) => {
-      highlight(row)
       if (narrow) {
         opener.current = trigger
-        setPanel("trader")
-      }
+        pushView({ inspected: row.address, traderVisit: visit })
+      } else highlight(row)
     },
-    [highlight, narrow, setPanel]
+    [highlight, narrow, pushView, visit]
   )
   const trail: string[] = entry.state?.trail ?? []
 
@@ -106,6 +122,12 @@ export function useRankingPage(
     panel,
     rankStart,
     highlight,
+    step: (row: Trader) => {
+      opener.current = document.querySelector<HTMLButtonElement>(
+        "#inspect-" + CSS.escape(row.address)
+      )
+      highlight(row)
+    },
     inspect,
     close,
     compare: (trigger: HTMLButtonElement) => {
