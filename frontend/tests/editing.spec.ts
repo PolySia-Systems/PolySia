@@ -200,6 +200,130 @@ test("an error carrying a success diagnostic cannot disprove a committed edit", 
   expect(writes).toBe(1)
 })
 
+async function compareExamples(page: Page, wallet: string) {
+  const calls: unknown[] = []
+  const scenario = { wrong: false }
+  await page.route("**/api/entry-example", async (route) => {
+    const body = route.request().postDataJSON()
+    calls.push(body)
+    if (!scenario.wrong) return route.continue()
+    const response = await route.fetch()
+    const data = await response.json()
+    data.plan.address = "0x" + "7".repeat(40)
+    await route.fulfill({ response, json: data })
+  })
+  await page.getByRole("combobox", { name: "Copy size" }).click()
+  await page.getByRole("option", { name: "Percentage of trader shares" }).click()
+  const ratio = page.getByLabel("Share %")
+  const verdict = page.getByRole("region", { name: "Strategy example" })
+  const box = page.getByRole("region", { name: "Copy size example" })
+  const result = page.locator("#example-result")
+  const draft = page.getByLabel("Draft name")
+  const save = button(page, "Save inactive draft")
+  const advanced = button(page, "Advanced · Entry rules and protection")
+  await expect(result).toContainText("2.777500 USD debit")
+  expect(calls.at(-1)).toMatchObject({
+    address: wallet,
+    revision: 1,
+    sizing: { mode: "percentage", percent: "50" },
+  })
+  const name = await draft.inputValue()
+  await button(page, "9 shares").press("Enter")
+  await expect(verdict).toContainText("Skip · Below minimum")
+  await expect(verdict).toContainText("0 USD debit")
+  await expect(verdict).toContainText(/monitoring on/)
+  for (const [width, height] of [
+    [1280, 720],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await page.evaluate(() => {
+      window.scrollTo({ top: 0, behavior: "instant" })
+    })
+    await expect(verdict).toBeInViewport({ ratio: 1 })
+    await expect(box.getByRole("table")).toBeInViewport({ ratio: 1 })
+    for (const text of ["۱۲٫۵۰", "١٢٫٥٠", "12.50"]) {
+      await ratio.fill(text)
+      await expect(ratio).toHaveValue("12.50")
+    }
+    await expect(result).toContainText("Below minimum")
+    for (const invalid of ["12.", "1,250", "12.1234567", "−1", "1\u200b2"]) {
+      await ratio.fill(invalid)
+      await expect(ratio).toHaveValue(invalid)
+      await expect(ratio).toHaveAttribute("aria-invalid", "true")
+      await expect(verdict).toHaveCount(0)
+      await expect(save).toBeDisabled()
+    }
+    await expect(button(page, "100%")).toBeDisabled()
+    await button(page, "50%").press("Enter")
+    await expect(result).toContainText("Below minimum")
+  }
+  await button(page, "11 shares").press("Enter")
+  await expect(verdict).toContainText("2.777500 USD debit")
+  await ratio.fill("60")
+  const row = box
+    .getByRole("row")
+    .filter({ has: page.getByRole("rowheader", { name: /^9 shares/ }) })
+  const matches = () =>
+    row.evaluate((el) => {
+      const [trader, target] = el.querySelectorAll("th,td")
+      return trader.textContent.includes("4.50 USD") && target.textContent.includes("5.40 shares")
+    })
+  await expect(row).toContainText("5.40 shares")
+  expect(await matches()).toBe(true)
+  const swap = () =>
+    row.evaluate((el) => {
+      const [a, b] = [el.querySelector("th span:last-child bdi")!, el.querySelector("td bdi")!]
+      ;[a.textContent, b.textContent] = [b.textContent, a.textContent]
+    })
+  await swap()
+  expect(await matches()).toBe(false)
+  await swap()
+  expect(await matches()).toBe(true)
+  await button(page, "50%").click()
+  await advanced.press("Enter")
+  await button(page, "Customize this draft").click()
+  await button(page, "Which buys to copy").click()
+  const ceiling = page.getByLabel("Maximum · USD/share", { exact: true })
+  await ceiling.fill("۰٫۴۰")
+  await expect(ceiling).toHaveValue("0.40")
+  await expect(verdict).toContainText("Skip · Price above limit")
+  await expect(box).toContainText("Simulation · Size fits")
+  await expect(verdict).toContainText("0 USD debit")
+  await expect(box.getByRole("row").last()).toContainText("0.027500 USD fee")
+  await expect(box.getByRole("row").last()).not.toContainText("2.777500 USD")
+  const count = calls.length
+  await advanced.press("Enter")
+  await expect(advanced).toBeFocused()
+  await expect(verdict).toContainText("0.50 exceeds 0.40")
+  await button(page, "Edit price ceiling").press("Enter")
+  await expect(ceiling).toBeFocused()
+  expect(calls).toHaveLength(count)
+  await expect(draft).toHaveValue(name)
+  await expect(save).toHaveAccessibleDescription(/Price above limit.*0 USD debit/s)
+  expect(
+    await save.evaluate(
+      (el) =>
+        !!(
+          document.querySelector("#example-result")!.compareDocumentPosition(el) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+        )
+    )
+  ).toBe(true)
+  scenario.wrong = true
+  await ceiling.fill("0.51")
+  await expect(box).toContainText("Cannot verify · Debit unknown")
+  await expect(verdict).toHaveCount(0)
+  scenario.wrong = false
+  await button(page, "Retry example").click()
+  await expect(result).toContainText("2.777500 USD debit")
+  await button(page, "Return to simple rules").click()
+  await page.getByRole("combobox", { name: "Copy size" }).click()
+  await page.getByRole("option", { name: "Fixed amount" }).click()
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.reload()
+}
+
 test("a verified changed preview preserves typed inputs and requires review again", async ({
   page,
 }) => {
@@ -217,6 +341,8 @@ test("a verified changed preview preserves typed inputs and requires review agai
     { times: 1 }
   )
   await page.goto("/?tool=builder")
+  await button(page, "Reopen").click()
+  await compareExamples(page, saved.address)
   await button(page, "Reopen").click()
   const entry = page.getByLabel("Per entry · USD", { exact: true })
   await entry.fill("7.5")
@@ -379,6 +505,42 @@ test("a late commit stays recoverable after negative readback, discard and navig
   expect(count).toBe(1)
   expect(create?.address).toBe(a.address)
   await interruptedHistory(page)
+  const check = button(page, "Check saved draft")
+  const delayed = Promise.withResolvers<void>(),
+    finish = Promise.withResolvers<void>()
+  const wrong = {
+    ...saved,
+    name: create!.name,
+    address: create!.address,
+    budget_usd: create!.budget_usd,
+    entry_usd: create!.entry_usd,
+  }
+  let checks = 0
+  await page.route("**/api/workspace", async (r) => {
+    checks++
+    delayed.resolve()
+    await finish.promise
+    await r.fulfill({ json: { ...data, drafts: [wrong] } })
+  })
+  await page.getByLabel("Draft name").fill("Later local edit")
+  await check.evaluate((el) => {
+    el.click()
+    el.click()
+  })
+  await delayed.promise
+  try {
+    await expect(check).toBeDisabled()
+    await expect(page.getByText("Checking saved draft…")).toHaveCount(1)
+    expect(checks).toBe(1)
+    expect(count).toBe(1)
+  } finally {
+    finish.resolve()
+  }
+  await expect(check).toBeEnabled()
+  await expect(page.getByLabel("Draft name")).toHaveValue("Later local edit")
+  await expect(page.getByText(/Readback found/)).toHaveCount(0)
+  expect(checks).toBe(1)
+  await page.unroute("**/api/workspace")
   await button(page, "Discard changes").click()
   await button(page, "Confirm discard").click()
   await button(page, "Research library").click()
