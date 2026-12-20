@@ -118,6 +118,8 @@ test("features can move views and share navigation while peer, history and hook 
     'import {Button as Other} from "@base-ui/react/button";const Alias=Other;const Extra=()=> <Alias/>',
     'import {createElement as make} from "react";const Extra=()=>make(Base)',
     'const Extra=()=>React.createElement("button")',
+    'import {createElement as element} from "react";const render=element.bind(null,"button");const Extra=()=>render(null,"Read")',
+    'import R from "react";const Extra=()=>Reflect.apply(R.createElement,null,["button"])',
     'const Extra=()=> <div role="button"/>',
   ]) {
     put(button, valid + ";" + extra)
@@ -164,13 +166,15 @@ test("features can move views and share navigation while peer, history and hook 
     "/* eslint-disable-next-line react/forbid-elements */\nexport const Body=<select/>",
     'import {createElement as make} from "react";export const Body = make("select")',
     'import R from "react";const make=R.createElement;export const Body = make("button")',
+    'import {jsx as render} from "react/jsx-runtime";export const Body=render.call(null,"button",{})',
+    'import {createElement as element} from "react";const render=element.bind(null,"button");export const Body=()=>render(null,"Review")',
   ]) {
     put(nested, code)
     assert.throws(() => owners(dir.path), /shared control/, code)
   }
   put(
     nested,
-    'export const Body=<article><a href="/">Home</a><Choice value={[current]}>{options.map(x=><Item value={x}/>)}</Choice><Action aria-pressed={flag === true}/><Action aria-pressed={pinned}/><Action onClick={save}/></article>'
+    'import {createElement as make} from "react";export const Good=make(Action); export const Body=<article><a href="/">Home</a><Choice value={[current]}>{options.map(x=><Item value={x}/>)}</Choice><Action aria-pressed={flag === true}/><Action aria-pressed={pinned}/><Action onClick={save}/></article>'
   )
   owners(dir.path)
   put("node_modules/@base-ui/react/button/index.js", "export const Button = 1")
@@ -473,9 +477,29 @@ function checkControls(tree, file) {
   // raw controls through aliases, destructuring or object exports without a
   // second, incomplete model of every possible export expression.
   const binding = (node) => node.ctxt + ":" + node.value
+  const factories = new Set(["createElement", "jsx", "jsxs", "jsxDEV"])
+  const imports = new Map()
+  const namespaces = new Set()
+  const factoryHint =
+    "shared control " +
+    file +
+    " · compose Button or the qualified control from @/components/ui in JSX"
   const primitives = new Map()
   const consumed = new WeakSet()
   for (const statement of tree.body) {
+    if (["react", "react/jsx-runtime", "react/jsx-dev-runtime"].includes(statement.source?.value)) {
+      for (const spec of statement.specifiers ?? []) {
+        const part = spec.imported?.value ?? spec.orig?.value ?? spec.local?.value
+        if (factories.has(part)) {
+          assert.equal(spec.type, "ImportSpecifier", factoryHint)
+          imports.set(binding(spec.local), part)
+        } else if (
+          spec.type === "ImportDefaultSpecifier" ||
+          spec.type === "ImportNamespaceSpecifier"
+        )
+          namespaces.add(binding(spec.local))
+      }
+    }
     if (!statement.source?.value?.startsWith("@base-ui/react")) continue
     const hint = "shared control " + file
     assert.equal(statement.type, "ImportDeclaration", hint + " · do not re-export Base UI")
@@ -512,7 +536,6 @@ function checkControls(tree, file) {
       )
     }
   }
-  const factories = new Set(["createElement", "jsx", "jsxs", "jsxDEV"])
   const unwrap = (node) => {
     while (
       [
@@ -535,7 +558,10 @@ function checkControls(tree, file) {
       return factories.has(key.value) ? key.value : aliases.get(node.object.value + "." + key.value)
     }
     return node?.type === "Identifier"
-      ? (primitives.get(binding(node)) ?? aliases.get(node.value) ?? node.value)
+      ? (primitives.get(binding(node)) ??
+          imports.get(binding(node)) ??
+          aliases.get(node.value) ??
+          node.value)
       : node?.value
   }
   const tests = new Map()
@@ -548,7 +574,16 @@ function checkControls(tree, file) {
       repeated = true
     if (node.type === "FunctionDeclaration") owner = node.identifier.value
     if (node.type === "VariableDeclarator" && node.id.type === "Identifier") owner = node.id.value
-    if (node.type === "ImportDeclaration" && node.source.value.startsWith("@base-ui/react")) return
+    if (node.type === "ImportDeclaration") return
+    // Validate the reference itself. Following only the final call loses the
+    // element type through bind, apply, higher-order calls and re-exports.
+    if (!consumed.has(node)) {
+      if (node.type === "Identifier") assert.ok(!imports.has(binding(node)), factoryHint)
+      if (node.type === "MemberExpression" && namespaces.has(binding(node.object))) {
+        const key = node.property.expression ?? node.property
+        assert.ok(!factories.has(key.value), factoryHint)
+      }
+    }
     if (
       node.type === "JSXClosingElement" ||
       node.type === "TsTypeAnnotation" ||
@@ -618,6 +653,7 @@ function checkControls(tree, file) {
       )
     }
     if (node.type === "CallExpression" && factories.has(name(node.callee))) {
+      consumed.add(unwrap(node.callee))
       const tag = node.arguments[0]?.expression
       const target = name(tag)
       construction(target, owner, tag)
