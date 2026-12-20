@@ -184,6 +184,14 @@ test("features can move views and share navigation while peer, history and hook 
   for (const [code, reason] of [
     ["export const View=()=> <button/>", /Button/],
     [
+      'function View({compact}:{compact:boolean}){const opts:{Action?:"span"}=compact?{Action:"span"}:{};const {Action="button"}=opts;return <Action/>}',
+      /Button/,
+    ],
+    [
+      'const opts=compact?{}:{label:"span"};const {label:Tag="input"}=opts;const View=()=> <Tag/>',
+      /Input/,
+    ],
+    [
       'const parts=["button"] as const;const copy=[...parts] as const;const T=copy[0];export function View(){return <T/>}',
       /Button/,
     ],
@@ -261,6 +269,7 @@ test("features can move views and share navigation while peer, history and hook 
     'const parts=["button","span"] as const;const [,...rest]=[...parts];const T=rest[0];const Body=()=> <T/>',
     'function View({Action="span"}){return <Action/>}',
     'const {Action:T="button"}={Action:"span"} as const;const View=()=> <T/>',
+    'function View({compact}:{compact:boolean}){const opts:{Action?:"span"}=compact?{Action:"span"}:{};const {Action="article"}=opts;return <Action/>}',
     'const View=()=> <Open/>;import {Button as Open} from "@/components/ui/button"',
     'import {Button} from "@/components/ui/button";const View=()=> <Button/>',
   ]) {
@@ -682,6 +691,7 @@ function checkControls(tree, file) {
   index(tree)
   // Prove the possible values at the construction boundary. Each constant
   // record holds its own properties. No code from the consumer is executed.
+  const missing = Symbol("absent property")
   const component = Symbol("component")
   const unknown = Symbol("ambiguous intrinsic")
   const cache = new WeakMap()
@@ -723,9 +733,13 @@ function checkControls(tree, file) {
       }
       case "DefaultValue": {
         const supplied = values(node.value)
-        return supplied.length && !supplied.includes(component) && !supplied.includes(unknown)
-          ? supplied
-          : [...supplied, ...values(node.fallback)]
+        // A missing property is a real alternative until its default is applied.
+        const fallback = supplied.some(
+          (item) => item === missing || item === component || item === unknown
+        )
+        return fallback
+          ? [...supplied.filter((item) => item !== missing), ...values(node.fallback)]
+          : supplied
       }
       case "TupleTail":
         return values(node.value).map((tuple) => {
@@ -799,8 +813,8 @@ function checkControls(tree, file) {
         return values(node.object).flatMap((object) =>
           fields.flatMap((key) => {
             if (object instanceof Map) {
-              if (key === unknown) return [...object.values()].flat()
-              return [...(object.get(key) ?? []), ...(object.get(unknown) ?? [])]
+              if (key === unknown) return [...object.values(), [missing]].flat()
+              return [...(object.get(key) ?? [missing]), ...(object.get(unknown) ?? [])]
             }
             if (object?.startsWith?.(vendor)) return [object + "." + String(key)]
             return [factories.has(key) ? key : object === component ? component : unknown]
@@ -816,7 +830,8 @@ function checkControls(tree, file) {
     const control = candidates.find((value) => covered.has(value) || value?.startsWith?.(vendor))
     if (control) return control
     assert.ok(
-      candidates.length && !candidates.some((v) => v === unknown || v instanceof Map),
+      candidates.length &&
+        !candidates.some((v) => v === missing || v === unknown || v instanceof Map),
       factoryHint
     )
     return candidates[0]
