@@ -90,7 +90,7 @@ For each affected decision on 1280 × 720 and 390 × 844 check these pairs indep
 | UX30 | Preserve the observed value, source time and threshold that governed a past decision. Verify the decision survives newer observations and cache eviction. |
 | UX31 | Bind the selected run and exact UTC interval to the scoped skipped journal, including sequence and evidence. Verify export integrity and preserve the last verified export through malformed results. |
 | UX32 | Verify worker and running revision and distinguish idle, stopped, delayed and telemetry unavailable. Check collection loss and restart. Status and navigation confer no supervision authority. |
-| UX33 | Density controls are optional. If selected, verify legibility, keyboard and touch access, reset and absence of data or strategy effects. |
+| UX33 | Required. Settings → Appearance → Table spacing offers Auto (default and reset), Standard and Compact. Preserve a revisioned viewer choice separately from effective fit. Show any safety override and why. Use host space and field priorities, never data churn. Auto preserves ample Standard spacing and recovers useful rows under constraint. Verify isolation, legibility, keyboard, touch, reset, interrupted readback, conflicts, no automatic writes or extra reads and no strategy effects. |
 | UX34 | Complete critical tasks with a keyboard, visible focus and reliable return. Verify safe Escape and preservation of dirty edits. Custom shortcuts are optional. |
 | UX35 | A command palette is optional for a demonstrated navigation task. Test canonical action identity, focus return and absence of implicit financial actions. |
 

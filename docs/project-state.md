@@ -2,7 +2,9 @@
 
 ## Current source and continuation
 
-[Protected main](https://github.com/PolySia-Systems/PolySia/commits/main) is the integrated source. [Strategy and isolated execution](https://github.com/PolySia-Systems/PolySia/pull/64) reached main at `3b64c9f` ([required check](https://github.com/PolySia-Systems/PolySia/actions/runs/50047678065)). Fresh workspaces use schema 12. A branch or draft is a proposal. Check the [runtime and locks](technical-baseline.md) and [acceptance limits](acceptance.md#requirement-map).
+[Protected main](https://github.com/PolySia-Systems/PolySia/commits/main) includes [05B](https://github.com/PolySia-Systems/PolySia/pull/64) and the [completed audit](https://github.com/PolySia-Systems/PolySia/pull/65) at `a952a6b`. Both are closed. Fresh workspaces use schema 12. A branch or draft is a proposal. Check the [runtime and locks](technical-baseline.md) and [acceptance limits](acceptance.md#requirement-map).
+
+The assigned interface work carries forward the appearance decision before 06. Start with [Discovery → Builder and Wallets recovery](acceptance.md#interface-qualification). Independent slice review and owner decisions precede propagation. Separate authorization is required for isolated installation. No private, funded, Live, merge or 06 authority.
 
 No current Helsinki installation is verified. The owner reports a return to a pre-installation snapshot. Earlier release receipts describe their tested revisions only. Resume work solely from a current owner assignment. A checkout, test result or prior assignment grants no access, installation, trading or integration authority.
 

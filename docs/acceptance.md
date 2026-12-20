@@ -31,6 +31,23 @@ Start with the map. A result applies only to its stated milestone, release and e
 | A18 | Execution continuity | M0 and every meaningful handoff | partial | Previously exercised fresh-context continuation and recovery apply to their recorded revisions. Repeat with a fresh reviewer for changed guidance. |
 | A19 | Trusted acceptance and input boundaries | M0 harness; financial effect boundary before M4 | partial | Provider text remained outside authority in controlled checks; protected GitHub check and owner scope. Private consent and funded action remain separate gates. |
 
+## Interface qualification
+
+Q01, A10 and A11 carry the deferred appearance work on protected `a952a6b33234efeea5f5080d7ab41d6fc5206036` (tree `c9632a046e9245e1d1f3b25ad4518ea5170650b8`). UX33 is required. Preserve UX01–35 with their [conditions](product-interaction-requirements.md). The 17 December 2026 decision covers Discovery visual direction only, in Light and Dark at 1920 × 1080, 90% browser zoom, 125% scaling. Verified external input SHA-256 values follow.
+
+- Offline study `76febce6f455e9e9fa7ca89046d79ec0e82d4b0851d5de8363c6437577432b10`
+- Dark `58d79d619ac782834434778c682798856a42a87da5981e8571a7aaed7b68a1cd`
+- Light `5bee282da0a395773c7078a5dbb4c094a7f338fb3fde89314506a19431e70512`
+
+| Outcome | Owner, first failure and falsifier | Evidence and verdict |
+| --- | --- | --- |
+| G0, G5 · contributor route | [Entry](../AGENTS.md), [policy](capabilities.md#ui-skill-policy) and [offline check](../tools/tests/test_check.py). Missing design context could let a nested task invent a competing control. | Windows 11 development checkout, locked Node 26.15.1, CPython 3.14.11 diagnostics. Six focused tests passed including missing, empty, shadowing and missing workflow variants. Fresh root and Builder context resolved this checkout, both entries, no override. Read full bodies and followed the example to the installed copy-size cases. Cold review open. |
+| G1–G2 · controls | A directory exemption allows a second constructor to bypass keyboard, pending and focus behavior. [Architecture](../frontend/tests/architecture.mjs) must reject it even inside Button. Keep delegated triggers, status text and structural markup. Applies to every feature, workspace, app, primitive, portal and test substitute. | Check lint and architecture, then shared changes on real consumers and portal. Open. |
+| D1–D3, D6 · inspect, configure, recover | [Destinations](../frontend/src/app/destinations.ts), [tasks](../frontend/tests/destinations.ts), [Builder](../frontend/src/features/builder/ui/copy-size.tsx). A new selection must never inherit the preceding wallet's verdict or recovery. A delayed response with matching name and price but a different identity must fail. | Local Discovery baseline at 1280 × 720 shows seven complete rows. Library, Wallets, Builder, returns, real effects and interruptions remain open. |
+| D4–D5, G3–G5 · transfer and qualification | Preserve Independent, Forward and Replay, Operations and Settings with all populated modes, secondary views, overlays and return paths. Apply [required checks](product-interaction-requirements.md#required-check) and compare the eight base destinations against the candidate and installed tasks. | Open. No design score, human result, owner implementation decision, isolated installation, physical device, assistive or release credit. |
+
+For each changed family require verified source identity, applied duties, decision, real surface effect and rejecting proof. Keep unknown evidence open. Fresh review starts from AGENTS alone, then tests nested work, read-only copy and backend-only scope. Require a second use, valid neighbor and deficient case before propagation.
+
 ## Strategy and execution
 
 [05B](https://github.com/PolySia-Systems/PolySia/pull/64) integrated at `3b64c9f`. Independent engineering acceptance of the A1–A4 and B1–B4 corrections on `da156a5` and the [required run](https://github.com/PolySia-Systems/PolySia/actions/runs/50044461242) used tree `23f5de971f92bf2d289f84b328ff0ae7b64d2d87`. Schema 12, Shadow only. All 89 shipped hashes matched. Synthetic account responses, transaction faults, installed Chromium at 1280 × 720 and 390 × 844, and direct journal inspection bound the result. Live, M3, M4 and complete M5 remain open.

@@ -83,7 +83,7 @@
           {
             "object": "Intl",
             "property": "NumberFormat",
-            "message": "Use the financial formatters."
+            "message": "Use MetricValue from @/financial/values."
           },
           {
             "object": "Intl",
@@ -100,26 +100,86 @@
           "error",
           {
             "forbid": [
-              "button",
-              "input",
-              "textarea",
-              "select",
-              "optgroup",
-              "option",
-              "label",
-              "fieldset",
-              "legend",
-              "table",
-              "thead",
-              "tbody",
-              "tr",
-              "th",
-              "td",
-              "tfoot",
-              "caption",
-              "dialog",
-              "details",
-              "summary"
+              {
+                "element": "button",
+                "message": "Use Button from @/components/ui/button."
+              },
+              {
+                "element": "input",
+                "message": "Use InputField or FieldSet from @/components/ui/field."
+              },
+              {
+                "element": "textarea",
+                "message": "Use InputField or FieldSet from @/components/ui/field."
+              },
+              {
+                "element": "select",
+                "message": "Use Segments or ChoiceMenu from @/components/controls."
+              },
+              {
+                "element": "optgroup",
+                "message": "Use Segments or ChoiceMenu from @/components/controls."
+              },
+              {
+                "element": "option",
+                "message": "Use Segments or ChoiceMenu from @/components/controls."
+              },
+              {
+                "element": "label",
+                "message": "Use InputField or FieldSet from @/components/ui/field."
+              },
+              {
+                "element": "fieldset",
+                "message": "Use InputField or FieldSet from @/components/ui/field."
+              },
+              {
+                "element": "legend",
+                "message": "Use InputField or FieldSet from @/components/ui/field."
+              },
+              {
+                "element": "table",
+                "message": "Use Table from @/components/ui/table."
+              },
+              {
+                "element": "thead",
+                "message": "Use Table from @/components/ui/table."
+              },
+              {
+                "element": "tbody",
+                "message": "Use Table from @/components/ui/table."
+              },
+              {
+                "element": "tr",
+                "message": "Use Table from @/components/ui/table."
+              },
+              {
+                "element": "th",
+                "message": "Use Table from @/components/ui/table."
+              },
+              {
+                "element": "td",
+                "message": "Use Table from @/components/ui/table."
+              },
+              {
+                "element": "tfoot",
+                "message": "Use Table from @/components/ui/table."
+              },
+              {
+                "element": "caption",
+                "message": "Use Table from @/components/ui/table."
+              },
+              {
+                "element": "dialog",
+                "message": "Use Sheet from @/components/ui/sheet."
+              },
+              {
+                "element": "details",
+                "message": "Use Collapsible from @/components/ui/collapsible."
+              },
+              {
+                "element": "summary",
+                "message": "Use Collapsible from @/components/ui/collapsible."
+              }
             ]
           }
         ],

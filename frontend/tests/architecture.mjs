@@ -58,6 +58,8 @@ test("features can move views and share navigation while peer, history and hook 
   const raw = lint()
   assert.notEqual(raw.code, 0)
   assert.match(raw.log, /forbid-elements/)
+  assert.match(raw.log, /Button from @\/components\/ui\/button/)
+  assert.match(source("src/components/ui/button.tsx"), /export \{ Button \}/)
   put(
     alternate,
     'import {Button} from "@/components/ui/button"; export const Alternate = () => <Button>Review</Button>'
@@ -73,6 +75,7 @@ test("features can move views and share navigation while peer, history and hook 
   assert.notEqual(reinvented.code, 0)
   assert.match(reinvented.log, /forbid-elements/)
   assert.match(reinvented.log, /no-restricted-properties/)
+  assert.match(reinvented.log, /MetricValue from @\/financial\/values/)
   put("src/features/ledger/ui/total.tsx", 'import "@/financial/currency"')
   const views = join(dir.path, "src/features/ledger/ui")
   mkdirSync(join(views, "compact"))
@@ -90,6 +93,30 @@ test("features can move views and share navigation while peer, history and hook 
     'import "@/financial/currency";import {Action as Open} from "@/components/ui/action"; export const Body = <section><a href="/reports">Reports</a><Open/></section>'
   )
   for (const result of [graph(), lint()]) assert.equal(result.code, 0, result.log)
+  assert.throws(() => owners(dir.path), /shared control.*action.*Button/)
+  put(
+    "src/components/ui/action.tsx",
+    'import {Button} from "./button"; export const Action = () => <Button>Read</Button>'
+  )
+  const button = "src/components/ui/button.tsx"
+  const vendor = 'import {Button as Base} from "@base-ui/react/button";'
+  const valid = vendor + "export function Button(props) { return <Base {...props}/> }"
+  put(button, valid)
+  owners(dir.path)
+  for (const extra of [
+    "function Extra(){return <button/>}",
+    "const Duplicate = () => <Base/>",
+    'import {Button as Other} from "@base-ui/react/button";const Alias=Other;const Extra=()=> <Alias/>',
+    'import {createElement as make} from "react";const Extra=()=>make(Base)',
+    'const Extra=()=>React.createElement("button")',
+    'const Extra=()=> <div role="button"/>',
+  ]) {
+    put(button, valid + ";" + extra)
+    assert.throws(() => owners(dir.path), /shared control.*button.*Button/, extra)
+  }
+  put(button, vendor + "function Button({busy}) {return busy ? <Base disabled/> : <Base/>}")
+  assert.throws(() => owners(dir.path), /shared control.*button.*Button/)
+  put(button, valid + ';export const Message=()=> <section role="status">Saved</section>')
   owners(dir.path)
   put(nested, "const Local = () => <button>Review</button>; export const Body = <Local/>")
   const literal = lint()
@@ -285,7 +312,7 @@ test("shared CSS and product code keep control styling and financial presentatio
       assert.doesNotMatch(
         code,
         /\b(?:pnl|volume|amount|cash|reserved|available|matched|original|shares)\??\.(?:toFixed|toLocaleString)\(|(?<!=)\{\s*[\w.]+\.(?:pnl|volume|budget_usd|entry_usd|minimum_cost|spendable_usd|fees_usd|gross_usd|subtotal_usdc)\s*\}/i,
-        file
+        file + " · use MetricValue from @/financial/values"
       )
     }
   }
@@ -295,10 +322,68 @@ test("shared CSS and product code keep control styling and financial presentatio
 // Oxlint owns native elements and literal createElement calls. Cover indirect
 // construction and interactive roles that would also prohibit ordinary status text
 // under the broader prefer-tag-over-role rule.
-const covered = new Set(
+// Exactly one construction per listed part. Composing a public component is unrestricted.
+const sites = {
+  button: { Button: "Button" },
+  checkbox: { Checkbox: "Checkbox.Root Checkbox.Indicator" },
+  input: { Input: "Input", Textarea: "textarea" },
+  label: { Label: "label" },
+  field: {
+    FieldSet: "fieldset",
+    FieldLegend: "legend",
+    InputField: "Field.Root Field.Label Field.Description Field.Error",
+  },
+  table: {
+    Table: "table",
+    TableHeader: "thead",
+    TableBody: "tbody",
+    TableRow: "tr",
+    TableHead: "th",
+    TableCell: "td",
+  },
+  avatar: { Avatar: "Avatar.Root", AvatarFallback: "Avatar.Fallback" },
+  collapsible: {
+    Collapsible: "Collapsible.Root",
+    CollapsibleTrigger: "Collapsible.Trigger",
+    CollapsibleContent: "Collapsible.Panel",
+  },
+  "toggle-group": { ToggleGroup: "ToggleGroup", ToggleGroupItem: "Toggle" },
+  sheet: {
+    Sheet: "Dialog.Root",
+    SheetTrigger: "Dialog.Trigger",
+    SheetClose: "Dialog.Close",
+    SheetPortal: "Dialog.Portal",
+    SheetOverlay: "Dialog.Backdrop",
+    SheetContent: "Dialog.Popup",
+    SheetTitle: "Dialog.Title",
+    SheetDescription: "Dialog.Description",
+  },
+  slider: {
+    RangeSlider:
+      "Slider.Root Slider.Label Slider.Control Slider.Track Slider.Indicator Slider.Thumb",
+  },
+  tooltip: {
+    TooltipProvider: "Tooltip.Provider",
+    Tooltip: "Tooltip.Root",
+    TooltipTrigger: "Tooltip.Trigger",
+    TooltipContent: "Tooltip.Portal Tooltip.Positioner Tooltip.Popup",
+  },
+  select: {
+    Select: "Select.Root",
+    SelectGroup: "Select.Group",
+    SelectValue: "Select.Value",
+    SelectTrigger: "Select.Trigger Select.Icon",
+    SelectContent: "Select.Portal Select.Positioner Select.Popup Select.List",
+    SelectItem: "Select.Item Select.ItemText Select.ItemIndicator",
+    SelectScrollUpButton: "Select.ScrollUpArrow",
+    SelectScrollDownButton: "Select.ScrollDownArrow",
+  },
+}
+const covered = new Map(
   JSON.parse(source(".oxlintrc.json"))
     .overrides.map((item) => item.rules["react/forbid-elements"])
-    .find(Array.isArray)[1].forbid
+    .find(Array.isArray)[1]
+    .forbid.map(({ element, message }) => [element, message])
 )
 const roles = new Set([
   "button",
@@ -317,7 +402,36 @@ const roles = new Set([
   "menuitem",
 ])
 function checkControls(tree, file) {
+  const module = /^src\/components\/ui\/([\w-]+)\.tsx$/.exec(file)?.[1]
+  const allowed = new Set(
+    Object.entries(sites[module] ?? {}).flatMap(([owner, tags]) =>
+      tags.split(" ").map((tag) => owner + " " + tag)
+    )
+  )
   const aliases = new Map()
+  const vendor = "base:"
+  function construction(target, owner) {
+    if (covered.has(target)) {
+      assert.ok(
+        allowed.delete(owner + " " + target),
+        "shared control " + file + " · " + covered.get(target)
+      )
+    } else if (target?.startsWith?.(vendor)) {
+      const tag = target.slice(vendor.length)
+      const canonical = Object.entries(sites).find(([, declarations]) =>
+        Object.values(declarations).some((parts) => parts.split(" ").includes(tag))
+      )?.[0]
+      assert.ok(
+        allowed.delete(owner + " " + tag),
+        "shared control " +
+          file +
+          " · compose " +
+          tag +
+          " through @/components/ui/" +
+          (canonical ?? " (unqualified part)")
+      )
+    }
+  }
   const factories = new Set(["createElement", "jsx", "jsxs", "jsxDEV"])
   const unwrap = (node) => {
     while (
@@ -336,24 +450,54 @@ function checkControls(tree, file) {
     node = unwrap(node)
     if (node?.type === "MemberExpression" || node?.type === "JSXMemberExpression") {
       const key = node.property.expression ?? node.property
+      const base = name(node.object)
+      if (base?.startsWith?.(vendor)) return base + "." + key.value
       return factories.has(key.value) ? key.value : aliases.get(node.object.value + "." + key.value)
     }
     return node?.type === "Identifier" ? (aliases.get(node.value) ?? node.value) : node?.value
   }
   const tests = new Map()
-  function visit(node, repeated = false) {
+  function visit(node, repeated = false, owner) {
     if (!node || typeof node !== "object") return
     if (
       node.type === "CallExpression" &&
       ["map", "flatMap", "from"].includes(node.callee?.property?.value)
     )
       repeated = true
+    if (node.type === "FunctionDeclaration") owner = node.identifier.value
+    if (node.type === "VariableDeclarator" && node.id.type === "Identifier") owner = node.id.value
+    if (node.source?.value?.startsWith("@base-ui/react")) {
+      assert.equal(
+        node.type,
+        "ImportDeclaration",
+        "shared control " + file + " · do not re-export Base UI"
+      )
+      for (const spec of node.specifiers) {
+        const part = spec.imported?.value ?? spec.local.value
+        assert.equal(
+          spec.type,
+          "ImportSpecifier",
+          "shared control " + file + " · use named imports"
+        )
+        if (["mergeProps", "useRender"].includes(part)) {
+          assert.ok(
+            ["badge", "item"].includes(module),
+            "shared control " + file + " · compose Badge or Item"
+          )
+        } else aliases.set(spec.local.value, vendor + part)
+      }
+      return
+    }
     if (node.type === "ImportSpecifier" && node.imported)
       aliases.set(node.local.value, node.imported.value)
     if (node.type === "VariableDeclarator") {
       if (node.id.type === "Identifier") {
         const value = unwrap(node.init)
-        aliases.set(node.id.value, name(value))
+        const target = name(value)
+        if (target?.startsWith?.(vendor) && owner in (sites[module] ?? {})) {
+          // A named direct export (SheetClose or Select) can itself be composed.
+          construction(target, owner)
+        } else aliases.set(node.id.value, target)
         tests.set(node.id.value, value)
         if (value?.type === "ObjectExpression")
           for (const prop of value.properties)
@@ -361,7 +505,9 @@ function checkControls(tree, file) {
       }
       if (node.id.type === "ObjectPattern") {
         for (const prop of node.id.properties)
-          if (factories.has(prop.key?.value))
+          if (name(node.init)?.startsWith?.(vendor) && prop.key)
+            aliases.set(prop.value?.value ?? prop.key.value, name(node.init) + "." + prop.key.value)
+          else if (factories.has(prop.key?.value))
             aliases.set(prop.value?.value ?? prop.key.value, prop.key.value)
       }
     }
@@ -373,15 +519,14 @@ function checkControls(tree, file) {
           expression?.type === "BinaryExpression" &&
           ["==", "===", "!=", "!=="].includes(expression.operator)
         ),
-        "shared control for exclusive selection " + file
+        "shared control for exclusive selection " +
+          file +
+          " · use Segments or ChoiceMenu from @/components/controls"
       )
     }
     if (node.type === "JSXOpeningElement") {
       const tag = node.name.value
-      if (node.name.type === "Identifier" && /^[a-z]/.test(tag))
-        assert.ok(!covered.has(tag), "shared control " + file)
-      if (node.name.type === "JSXMemberExpression" || (/^[A-Z_$]/.test(tag) && aliases.has(tag)))
-        assert.ok(!covered.has(name(node.name)), "shared control " + file)
+      construction(tag && /^[a-z]/.test(tag) ? tag : name(node.name), owner)
     }
     // Interactive semantics belong to the primitive regardless of which element,
     // component alias, factory or props spread eventually receives the role.
@@ -390,23 +535,28 @@ function checkControls(tree, file) {
       (node.type === "KeyValueProperty" && node.key?.value === "role")
     ) {
       const value = node.value
-      assert.ok(!roles.has(name(value?.expression ?? value)), "shared control " + file)
+      const role = name(value?.expression ?? value)
+      assert.ok(
+        !roles.has(role),
+        "shared control " +
+          file +
+          " · " +
+          (covered.get(role) ?? "Use Segments or ChoiceMenu from @/components/controls.")
+      )
     }
     if (node.type === "CallExpression" && factories.has(name(node.callee))) {
       const tag = node.arguments[0]?.expression
-      // Literal createElement is already checked by Oxlint. Dynamic tag factories
-      // cannot prove that the caller supplied a structural element. Use JSX or a component.
-      if (node.callee.value !== "createElement" || tag?.type !== "StringLiteral") {
-        const target = name(tag)
-        assert.ok(
-          !covered.has(target) && (unwrap(tag)?.type === "StringLiteral" || /^[A-Z]/.test(target)),
-          "shared control " + file
-        )
-      }
+      const target = name(tag)
+      construction(target, owner)
+      assert.ok(
+        unwrap(tag)?.type === "StringLiteral" || /^[A-Z]/.test(target),
+        "shared control " + file + " · use a named component from @/components/ui"
+      )
     }
-    for (const child of Object.values(node)) visit(child, repeated)
+    for (const child of Object.values(node)) visit(child, repeated, owner)
   }
   visit(tree)
+  assert.deepEqual([...allowed], [], "Missing shared control in " + file + " " + [...allowed])
 }
 
 function owners(cwd) {
@@ -419,13 +569,13 @@ function owners(cwd) {
     assert.doesNotMatch(
       code,
       /(?:\/\/|\/\*)\s*(?:oxlint|eslint)-disable\b/,
-      "shared control " + file
+      "shared control " + file + " · remove the lint suppression"
     )
     const tree = parseSync(code, {
       syntax: "typescript",
       tsx: file.endsWith("x"),
     })
-    if (!file.replaceAll("\\", "/").startsWith("src/components/ui/")) checkControls(tree, file)
+    checkControls(tree, file.replaceAll("\\", "/"))
     for (const statement of tree.body) {
       if (!statement.source?.value.match(/\/sdk\.gen(?:\.ts)?$/) || statement.typeOnly) continue
       assert.equal(statement.type, "ImportDeclaration", file)
