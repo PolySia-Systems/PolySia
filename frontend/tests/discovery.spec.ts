@@ -111,9 +111,10 @@ test("recompose inspection first, swap the avatar and brand, retain the same rea
   })
   // The actual inspector action and the portal's recovery share the outline variant.
   // Keep the adjacent comparison action unchanged through substitution and restoration.
-  for (const probe of [false, true, false]) {
+  for (const [phase, probe] of [false, true, false].entries()) {
     const detach = await substitute(page, info, "inspection", probe)
     const area = page.getByRole("region", { name: "Inspection" })
+    await expect(area.locator("dl dt").first()).toHaveText("PnL · USDC")
     const standing = area.getByRole("button", { name: "Review wallet standing" })
     const profile = area.getByRole("button", { name: "Public profile & positions" })
     await area.getByRole("button", { name: "Standing & public profile" }).press("Enter")
@@ -132,9 +133,9 @@ test("recompose inspection first, swap the avatar and brand, retain the same rea
     expect(panelReads.at(-1)).toBe(wallet)
     await page.keyboard.press("Escape")
     await expect(profile).toBeFocused()
-    if (panelReads.length < 3) await detach()
+    expect(panelReads).toHaveLength(phase + 1)
+    if (phase < 2) await detach()
   }
-  expect(panelReads).toHaveLength(3)
   await expect(page.getByRole("heading", { name: "Wallet inspection" })).toBeVisible()
   await expect(page.locator("header img:visible")).toHaveJSProperty("complete", true)
   await expect
