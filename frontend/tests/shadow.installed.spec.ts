@@ -3935,7 +3935,8 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
         tick: "0.001",
         minimum: "5",
         bid_size: "11",
-        ask_size: "11",
+        // The same ask level funds both buys. Selling at the bid does not replenish it.
+        ask_size: reopen ? "15" : "11",
         source_ms: at,
         received_ms: at + 5,
       },
@@ -4018,6 +4019,12 @@ test("installed copy rules follow the reviewed revision through a timed Replay",
       )
       const current = await read()
       expect(current.shared_account_id).toBe(id)
+      const matches = current.state.journal.filter((row: { kind: string }) => row.kind === "matched")
+      expect(matches).toMatchObject([
+        { order: { side: "BUY" }, result: { fills: [{ size: "9.00" }] } },
+        { order: { side: "SELL" }, result: { fills: [{ size: "9.00" }] } },
+        { order: { side: "BUY" }, result: { fills: [{ size: "6.00" }] } },
+      ])
       expect(current.state.members[key].lots["8090"]).toMatchObject({
         shares: "6.00",
         cost_basis_usd: "3.030000",
