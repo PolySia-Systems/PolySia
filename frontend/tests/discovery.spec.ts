@@ -7,6 +7,33 @@ const board = /\/api\/explore-board\?/
 const button = (p: Page, name: string) =>
   p.getByRole("button", { name, exact: !name.startsWith("Inspect ") })
 const table = (p: Page) => p.getByRole("table", { name: "Trader rankings" })
+// Sample once. Waiting for the transition to finish would hide overlapping quotes.
+async function openEvidence(page: Page, open: () => Promise<void>, amount: string) {
+  const first = await page.evaluateHandle(() => {
+    const frame: string[] = []
+    document.addEventListener("focusin", function inspect(event) {
+      const sheet = event.target instanceof Element && event.target.closest('[role="dialog"]')
+      if (!(sheet instanceof HTMLElement)) return
+      document.removeEventListener("focusin", inspect)
+      requestAnimationFrame(() => {
+        const style = getComputedStyle(sheet)
+        frame.push(style.opacity, style.translate, sheet.innerText)
+      })
+    })
+    return frame
+  })
+  await open()
+  await page.waitForFunction((frame) => frame.length > 0, first)
+  const [opacity, translate, text] = await first.jsonValue()
+  await first.dispose()
+  expect([opacity, translate], "Keep the first focused quote opaque and still").toEqual([
+    "1",
+    "none",
+  ])
+  expect(text).toContain("Northstar")
+  expect(text).toContain("USDC")
+  expect(text).toContain(amount)
+}
 const option = async (p: Page, label: string, name: string) => {
   await p.getByRole("combobox", { name: label }).click()
   await p.getByRole("option", { name, exact: true }).click()
@@ -282,7 +309,7 @@ test("one metric and scope rule reaches table, inspector, chart and comparison",
   const exact = await first.locator(value).innerText()
   await expect(inspector.locator("dl").locator(value)).toHaveText(exact)
   await button(page, "Add to comparison").click()
-  await button(page, "Compare 1 selected trader").click()
+  await openEvidence(page, () => button(page, "Compare 1 selected trader").click(), exact)
   const sheet = page.getByRole("dialog")
   await expect(sheet).toContainText("Predictions · Sports · Week · Rank by PnL")
   await expect(sheet.locator(value)).toHaveText(exact)
@@ -1003,7 +1030,7 @@ test.describe("touch and narrow layouts", () => {
     const source = await (await firstPage).json()
     expect(source.rows[1].name).toBe(source.rows[2].name)
     expect(source.rows[1].address).not.toBe(source.rows[2].address)
-    await button(page, "Inspect Northstar").tap()
+    await openEvidence(page, () => button(page, "Inspect Northstar").tap(), "+284,730.58")
     const dialog = page.getByRole("dialog")
     await expect(dialog.locator("code")).toHaveText(/^0x[0-9a-f]{40}$/)
     await capture(page, info, "phone-details")

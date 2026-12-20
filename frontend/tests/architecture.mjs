@@ -285,8 +285,8 @@ test("shared CSS and product code keep control styling and financial presentatio
   const label = /<span className="sr-only">Close<\/span>/
   const ancestor = local.replace(label, "")
   const improved = ancestor.replace(
-    "transition duration-200",
-    "transition motion-reduce:transition-none duration-200"
+    "transition-opacity duration-150",
+    "transition-opacity motion-reduce:transition-none duration-150"
   )
   const digest = (body) => createHash("sha256").update(body).digest("hex")
   const pin = digest(ancestor)
@@ -307,8 +307,8 @@ test("shared CSS and product code keep control styling and financial presentatio
   assert.equal(
     candidate(ancestor, improved),
     local.replace(
-      "transition duration-200",
-      "transition motion-reduce:transition-none duration-200"
+      "transition-opacity duration-150",
+      "transition-opacity motion-reduce:transition-none duration-150"
     )
   )
   assert.throws(() => candidate(ancestor + " ", improved), /Untrusted component source/)

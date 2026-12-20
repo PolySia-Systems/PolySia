@@ -35,12 +35,10 @@ function SheetOverlay({ className, ...props }: SheetPrimitive.Backdrop.Props) {
 }
 
 const edges = {
-  right:
-    "inset-y-0 right-0 h-full border-l data-ending-style:translate-x-10 data-starting-style:translate-x-10",
-  left: "inset-y-0 left-0 h-full border-r data-ending-style:-translate-x-10 data-starting-style:-translate-x-10",
-  top: "inset-x-0 top-0 max-h-full border-b data-ending-style:-translate-y-10 data-starting-style:-translate-y-10",
-  bottom:
-    "inset-x-0 bottom-0 max-h-full border-t data-ending-style:translate-y-10 data-starting-style:translate-y-10",
+  right: "inset-y-0 right-0 h-full border-l",
+  left: "inset-y-0 left-0 h-full border-r",
+  top: "inset-x-0 top-0 max-h-full border-b",
+  bottom: "inset-x-0 bottom-0 max-h-full border-t",
 }
 function SheetContent({
   className,
@@ -55,7 +53,7 @@ function SheetContent({
       <SheetPrimitive.Popup
         data-slot="sheet-content"
         className={cn(
-          "@container fixed z-50 flex flex-col gap-4 overflow-y-auto overscroll-contain bg-popover bg-clip-padding wrap-anywhere p-5 text-sm text-popover-foreground shadow-lg transition duration-200 ease-in-out sm:p-7 max-[420px]:p-[clamp(1rem,5vw,1.25rem)] data-ending-style:opacity-0 data-starting-style:opacity-0",
+          "@container fixed z-50 flex flex-col gap-4 overflow-y-auto overscroll-contain bg-popover bg-clip-padding wrap-anywhere p-5 text-sm text-popover-foreground shadow-lg sm:p-7 max-[420px]:p-[clamp(1rem,5vw,1.25rem)]",
           edges[side],
           className
         )}
